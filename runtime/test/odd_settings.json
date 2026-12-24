@@ -1,0 +1,17 @@
+{
+    "//": "Whether a saved value can be an option's: read by odd_settings_test.mjs (js/cinder.js) and settings_test.cpp (core/settings.cpp), which must agree. type as in OptionType.",
+    "cases": [
+        { "type": 3, "fits": [true, false], "odd": [0, 1, "", "true", "false", "off", [], {}] },
+        { "type": 0, "fits": ["", "text", "0"], "odd": [0, 7, true, false, [], ["1"], {}] },
+        { "type": 1, "fits": [0, -1, 2.5], "odd": ["", "7", true, false, [], {}] },
+        { "type": 5, "fits": [0, 100, 2.5], "odd": ["", "100", true, [], {}] },
+        { "type": 4, "options": [0, 1], "fits": [0, 1], "odd": [2, "0", "", true, false, [], {}] },
+        { "type": 4, "options": ["a", "", null], "fits": ["a", ""], "odd": ["b", 0, false, [], {}] },
+        { "type": 4, "options": [], "fits": ["any", 3], "odd": [] },
+        { "type": 4, "options": [{ "w": 3, "h": { "z": 1, "a": [{ "y": 2, "b": 0 }, 5] } }, ["b", "a"]],
+          "fits": [{ "w": 3, "h": { "z": 1, "a": [{ "y": 2, "b": 0 }, 5] } }, { "h": { "a": [{ "b": 0, "y": 2 }, 5], "z": 1 }, "w": 3 }, ["b", "a"]],
+          "odd": [{ "w": 3 }, { "w": 3, "h": { "z": 1, "a": [5, { "y": 2, "b": 0 }] } }, { "w": 3, "h": { "z": 1, "a": [{ "y": 3, "b": 0 }, 5] } },
+                  { "w": 3, "h": { "z": 1, "a": [{ "y": 2, "b": 0 }, 5] }, "x": 1 }, ["a", "b"], ["b"], { "0": "b", "1": "a" }, "w", [], {}] },
+        { "type": 7, "fits": [0, "text", [], ["1"], {}, true], "odd": [] }
+    ]
+}

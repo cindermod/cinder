@@ -9,6 +9,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -34,6 +35,14 @@ uint8_t* resolve() {
     return g_fn;
 }
 
+// The function to make a SmolStr with. Linux maps have it as smol_str_new only (the name ui/modal.cpp
+// uses). Filters stay on smolstr_new: they would hook every short string Phoenix makes.
+uint8_t* resolve_make() {
+    if (uint8_t* fn = resolve()) return fn;
+    static uint8_t* const alt = cinder_symbol_opt("smol_str_new");
+    return alt;
+}
+
 u64 __fastcall smol_hook(ARGS8) {
     int n = g_count.load(std::memory_order_acquire);
     for (int i = 0; i < n; i++) {
@@ -51,7 +60,7 @@ bool cinder_smolstr_filter(SmolStrFilter filter) {
         g_tried = true;
         uint8_t* p = resolve();
         MH_STATUS st = p ? MH_CreateHook(p, (void*)&smol_hook, (void**)&g_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p, "smolstr_new");
         g_ok = st == MH_OK;
         vp_log("SmolStr::new hook: %s", MH_StatusToString(st));
     }
@@ -61,8 +70,10 @@ bool cinder_smolstr_filter(SmolStrFilter filter) {
     return true;
 }
 
+bool cinder_smolstr_can_make() { return resolve_make() != nullptr; }
+
 bool cinder_smolstr_make(void* out, const char* ptr, size_t len) {
-    uint8_t* fn = resolve();
+    uint8_t* fn = resolve_make();
     if (!fn) return false;
     using new_t = void(__fastcall*)(void* out, const char* ptr, size_t len);
     // Hooked: the trampoline skips the filters. Not hooked: the function itself.

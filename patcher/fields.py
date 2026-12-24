@@ -40,7 +40,6 @@ ANCHORS = {
     # chat pane: the composer's Entity<RichTextState> (2.0.101652: +0x18)
     "pane_composer": ("reset_composer", 0x6dfd681, "disp"),           # lea rdx, [rdi + 0x1830]
     # message text builder: MessageContentProps' message id (same on 2.0.101652)
-    "content_props_message_id": ("msg_text_build", 0x6baaa56, "disp"),  # mov rdx, [r15 + 0x1f8]
     # reply preview props (reply_quote's out): the replied-to message id and the author name's
     # Arc<str> length (its pointer is the word before); the name pointer's own store is reordered
     # between builds, the length's is not
@@ -213,6 +212,8 @@ def fields(img, syms):
                 break
             except P.PatchError as e:
                 why = why or str(e)
+            except Exception as e:
+                why = why or P.failed(e)
         else:
             errors.append((name, why))
     # Values phxpatch works out from code rather than from one instruction's operand.
@@ -223,6 +224,8 @@ def fields(img, syms):
             pass   # the runtime's default is right on this build
         except P.PatchError as e:
             errors.append((name, str(e)))
+        except Exception as e:
+            errors.append((name, P.failed(e)))
     return out, errors
 
 

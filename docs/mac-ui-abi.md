@@ -443,8 +443,8 @@ hook, ui/role_colors.cpp and the recolouring half of plugins/messageLogger/rende
   rich_text_glyph_runs (the span's layout `arc + 0x10` is the runs paint's self; checked live: "runs
   paint: self X, span layout X"). The run colours are changed in place as render.cpp does: "@" text
   in the mention colour, "Name is typing..." names (bright grey runs), short grey texts (member list
-  role headers). The mac mention colour is **hsl 0.637, 0.966, 0.771** (Windows 0.632, 1.0, 0.831),
-  read live. Reads go through `mac_safe_read` for each hook's first 200 calls (a bad layout turns
+  role headers). Which colour a mention has is in `core/mention_color.h`, which one a header has in `core/header_color.h` (that of a role's name with its " — N" count to the right in the same row; a message is never learned from), the same for all systems. Themes can't be read on
+  macOS, so there the colours of Discord's own themes count (read live: hsl 0.637, 0.966, 0.771, midnight's). Reads go through `mac_safe_read` for each hook's first 200 calls (a bad layout turns
   that hook's recolouring off with a log line). After that they are direct, but only inside
   `mac_guarded` on a thread the fault guard is armed on (the UI thread; ui_inject_mac.cpp arms it
   too): a fault turns that hook's recolouring off instead of crashing. On a thread the guard cannot
@@ -624,7 +624,7 @@ mac_sret_entry and calls the original through mac_sret_thunk):
 
 * `buffer_frame(x8 out, x0 self, x1 stream, x2 &Frame)`: the Frame's payload is a bytes::Bytes
   `{vtable, ptr, len, data}` at +0. Cinder reads the op from the first bytes, calls
-  cinder_js_gateway_send, and on a rewrite drops the old payload through `vt[4](&data, ptr, len)`
+  cinder_js_gateway_out, and on a rewrite drops the old payload through `vt[4](&data, ptr, len)`
   and puts `{STATIC_VTABLE, buf, n, 0}` in its place (the buffer stays in a ring of the last 8, wiped
   before reuse). **The token:** the log holds only the opcode, the lengths and which capability bits
   changed, e.g. "gateway out: op 2 rewritten, 2119 -> 1358 bytes, capability bits changed: 0".
@@ -663,7 +663,7 @@ Notifications, Backup & Restore); its styles follow `native_tree_style_ok()` lik
 and the status line comes from `mac_backup_status()` on the mac. Folders open in Finder (`NSWorkspace openURL:`).
 Export uses `NSSavePanel` and import uses `plat::pick_file` (`NSOpenPanel`), both `runModal` in a
 main-queue block after the click, then the same JSON handling as Windows: Cinder backups replace
-settings.json, Vencord backups go through `cinder_import_vencord`. **Checked live**: "Open user
+settings.json, Vencord backups go to `cinder_js_preview_vencord` (since 2026-12-22). **Checked live**: "Open user
 plugins folder" opened it ("open folder ...: ok"); the test build's `backup export <path>` /
 `backup import <path>` (the same functions without the panels) wrote `{"cinder": 1, "settings":
 ...}` and read it back ("Settings imported." on the page); "Export Settings" opened the save panel

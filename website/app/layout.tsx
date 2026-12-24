@@ -32,6 +32,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <a href="/project#team">Contributors</a>
               <a href="/install">Install</a>
               <a href="/security">Security</a>
+              <a href="/privacy">Privacy</a>
               <a href={links.discord}>Discord</a>
               <p>
                 An independent community project based on Vencord. Discord prohibits client

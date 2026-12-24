@@ -33,6 +33,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -132,9 +133,9 @@ void start() {
     g_flag = flag, g_channel = channel, g_changed = changed;
     g_rebuild = (rebuild_t)reb;
     MH_STATUS st = MH_CreateHook(key, (void*)&key_hook, (void**)&g_key_orig);
-    if (st == MH_OK) st = MH_EnableHook(key);
+    if (st == MH_OK) st = cinder_enable_hook(key);
     if (st == MH_OK) st = MH_CreateHook(upd, (void*)&update_hook, (void**)&g_update_orig);
-    if (st == MH_OK) st = MH_EnableHook(upd);
+    if (st == MH_OK) st = cinder_enable_hook(upd);
     vp_log("PinDMs: hooks %s", MH_StatusToString(st));
 }
 

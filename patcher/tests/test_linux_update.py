@@ -6,7 +6,8 @@ list is read. On Linux the launcher script's two calls are run too, with a stand
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import base64, contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -14,7 +15,14 @@ sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
 import linux_update as LU  # noqa: E402
 U = LU.U
+sys.path.insert(0, os.path.join(REPO, "install"))
+import sign_release  # noqa: E402
 
+SEED = bytes(range(32))   # a made-up release key: every release here is really signed and checked
+TEST_KEY = "ssh-ed25519 " + base64.b64encode(
+    U._ssh_string(b"ssh-ed25519") + U._ssh_string(sign_release.ed25519.public_key(SEED))).decode()
+_key = mock.patch.object(U, "RELEASE_KEY", TEST_KEY)
+setUpModule, tearDownModule = _key.start, _key.stop   # only while these tests run: the launcher's tests share the module
 BASE = "https://example.test/dl"
 OLD, NEW = "0.14.0+abc", "0.15.0+def"
 DISCORD = "2.0.101989"
@@ -39,6 +47,8 @@ def bundle_tar(version=NEW, extra=(), drop=()):
 
 
 class Web:
+    seed = SEED
+
     def __init__(self, version="0.15.0", build=NEW, builds=(DISCORD,), unlisted="try", tar=None, **extra):
         self.files = {"cinder-linux-x86_64.tar.gz": tar or bundle_tar(build), "install.sh": b"#!/bin/sh\n# install.sh " + version.encode()}
         roles = {"cinder-linux-x86_64.tar.gz": ("linux", "x86_64", "bundle"), "install.sh": ("any", "any", "script")}
@@ -53,6 +63,8 @@ class Web:
         self.asked = []
 
     def open(self, url, timeout=60):
+        if url == BASE + "/manifest.json.sig" and self.seed:
+            return io.BytesIO(sign_release.signature(self.seed, json.dumps(self.manifest).encode(), b"cinder-release-json")), url
         self.asked.append(url)
         if url == BASE + "/manifest.json":
             return io.BytesIO(json.dumps(self.manifest).encode()), url
@@ -491,8 +503,74 @@ def test_no_install_while_discord_runs_or_when_not_asked():
 
 def test_no_install_while_another_start_holds_the_lock():
     h = staged_home()
-    with U.file_lock(h.paths.lock):
+    with U.file_lock(h.paths.lock), mock.patch.object(LU, "INSTALL_WAIT", 1):
         assert h.apply(now=2000) == 0 and not h.runs
+
+
+def test_two_starts_at_once_install_an_update_once():
+    """The launcher asks for it before it takes start.lock. The second one waits here, installs nothing, and then goes on
+    with the launcher the first one wrote. Another try that failed leaves it the old one, which works too."""
+    import threading
+    for works in (True, False):
+        h, second = staged_home(), []
+        install, going, looked = h.install, threading.Event(), threading.Event()
+        held = U.lock_held
+
+        def lock_held(path):
+            got = held(path)
+            if got:
+                looked.set()
+            return got
+
+        def slow(cmd, env):   # the other start comes while the new release is going in
+            going.set()
+            assert looked.wait(20)      # (it found the lock taken)
+            time.sleep(0.5)
+            assert second == []         # and still waits
+            return install(cmd, env) if works else 1
+
+        def other():
+            assert going.wait(20)
+            second.append(LU.apply_staged(h.root, h.lx(), run=install, now=2000, tell=lambda *a: None))
+        t = threading.Thread(target=other)
+        with mock.patch.object(U, "lock_held", lock_held):
+            t.start()
+            first = LU.apply_staged(h.root, h.lx(), run=slow, now=2000, tell=lambda *a: None)
+            t.join(30)
+        assert (first, second) == (LU.EXIT_RELAUNCH if works else 0, [LU.EXIT_RELAUNCH]), (works, first, second)
+        assert len(h.runs) == (1 if works else 0) and h.read("app", "VERSION").strip() == (NEW if works else OLD)
+        # it starts the launcher again once, not over and over
+        assert h.apply(now=2000) == 0 and len(h.runs) == (1 if works else 0)
+
+
+def test_a_short_look_at_the_lock_does_not_cost_the_install():
+    """Another start tries update.lock for a moment, just when this one wants it: the release still goes in now."""
+    import threading
+    h, held = staged_home(), threading.Event()
+
+    def look():
+        with U.file_lock(h.paths.lock, timeout=0):
+            held.set()
+            time.sleep(0.5)
+    t = threading.Thread(target=look)
+    with mock.patch.object(LU, "_installing_elsewhere", return_value=False):    # (it had looked before that)
+        t.start()
+        assert held.wait(20)
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH and len(h.runs) == 1
+    t.join(20)
+
+
+def test_a_start_does_not_wait_for_a_check():
+    """It has update.lock too, and may download for minutes. Nor longer than INSTALL_WAIT for an install."""
+    h = staged_home()
+    t0 = time.monotonic()
+    with U.file_lock(h.paths.lock, timeout=0):
+        U.update_state(h.paths, lambda st: st.__setitem__("state", "checking"))
+        assert h.apply(now=2000) == 0 and time.monotonic() - t0 < 5
+        U.update_state(h.paths, lambda st: st.__setitem__("state", "applying"))
+        with mock.patch.object(LU, "INSTALL_WAIT", 1):
+            assert h.apply(now=2000) == 0 and time.monotonic() - t0 >= 1
+    assert not h.runs
 
 
 # ---------------------------------------------------------------- exactly the build asked for
@@ -586,6 +664,17 @@ class Racing(Web):
             self.during, during = None, self.during
             during()
         return super().open(url, timeout)
+
+
+def test_a_release_signed_with_another_key_is_not_offered():
+    for seed in (bytes(32), None):   # another key, no signature on the server
+        h, w = Home("auto"), Web()
+        w.seed = seed
+        h.tick(w, now=1000)
+        st = h.state()
+        assert st["state"] == "failed" and "latest" not in st, st
+        assert w.asked == [BASE + "/manifest.json"] + ([] if seed else [BASE + "/manifest.json.sig"])
+        assert ("404" in st["error"]) == (seed is None), st
 
 
 def test_an_install_clicked_during_a_check_is_for_the_offer_on_screen():
@@ -740,7 +829,7 @@ def test_a_download_deletes_nothing_through_a_link_or_a_mount():
     from unittest import mock
     h = Home("auto")
     theirs = write(os.path.join(h.paths.updates, "0.9.0", "usb", "x"), "mine")
-    with mock.patch.object(linux, "mounted_in", lambda p: p.endswith("0.9.0")), contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+    with mock.patch.object(U, "_mounted_in", lambda p: p.endswith("0.9.0")), contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
         h.tick(Web(), now=1000)
     assert h.state()["state"] == "staged" and os.path.isfile(theirs), h.state()
 
@@ -830,6 +919,188 @@ def test_update_now_and_the_mode_from_the_command_line():
     with contextlib.suppress(SystemExit):
         LU.want(c.root, c.lx(), opener=Web().open)
         raise AssertionError("a checkout install was offered a release")
+
+
+def test_one_round_at_a_time():
+    h = Home("auto")
+    w = Web()
+    with U.file_lock(h.paths.lock):
+        assert h.tick(w, now=1000) == 0 and not w.asked   # another round runs
+    h.tick(w, now=1000)
+    assert w.asked and h.state()["state"] == "staged"
+
+
+SHOWN = {"version": "0.15.0", "build": NEW}   # what the Updater page sends with Update now and Restart
+
+
+def test_install_clicked_while_busy_finishes_without_another_start():
+    for request, build in ((SHOWN, NEW), (SHOWN, REPLACEMENT), ({}, NEW)):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        click = Web(build=build)
+
+        def install():
+            U.write_json(h.paths.request, {"action": "install", **request})
+            h.tick(click, now=1001 + LU.CHECK_EVERY)   # the check started by the Updater page
+            assert not click.asked and os.path.isfile(h.paths.request)
+
+        w = Racing(install, build=build)
+        h.tick(w, now=1000 + LU.CHECK_EVERY)
+        assert not os.path.exists(h.paths.request)
+        st = h.state()
+        if request == SHOWN and build == NEW:
+            assert st["state"] == "staged" and st["wanted_for"] == SHOWN
+            assert staged_build(h) == NEW
+        else:
+            assert st["state"] == "available" and not st.get("wanted") and not st.get("wanted_for")
+            assert not os.path.exists(h.paths.stage("0.15.0"))
+            assert h.apply(now=1002 + LU.CHECK_EVERY) == 0 and not h.runs
+
+
+def test_a_repeated_click_during_the_follow_up_does_not_start_a_third_check():
+    h = Home("notify")
+    h.tick(Web(), now=1000)
+
+    class DoubleClick(Web):
+        def open(self, url, timeout=60):
+            if url == BASE + "/manifest.json" and self.asked.count(url) < 2:
+                U.write_json(h.paths.request, {"action": "install", **SHOWN})
+            return super().open(url, timeout)
+
+    w = DoubleClick()
+    h.tick(w, now=1000 + LU.CHECK_EVERY)
+    assert w.asked.count(BASE + "/manifest.json") == 2 and not os.path.exists(h.paths.request)
+    assert h.state()["state"] == "staged" and h.state()["wanted_for"] == SHOWN
+
+
+def test_restart_marks_the_release_without_a_check():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged"
+    w = Web()
+    U.write_json(h.paths.request, {"action": "restart", **SHOWN})
+    h.tick(w, now=1060)   # (the Updater page's Restart: Discord is closing to install it)
+    assert not w.asked and h.state()["state"] == "staged" and not os.path.exists(h.paths.request)
+    assert h.state().get("wanted_for") == SHOWN
+
+
+def test_a_restart_for_another_build_than_the_staged_one_installs_nothing():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    # the page was drawn for +replacement (a check saw it), and update.json went back to +def
+    U.write_json(h.paths.request, {"action": "restart", "version": "0.15.0", "build": REPLACEMENT})
+    h.tick(Web(), now=1060)
+    assert not h.state().get("wanted") and h.state()["state"] == "staged"
+    assert h.apply(now=1070) == 0 and not h.runs
+
+
+def helper_line(start):
+    """A /bin/sh line of updater_native.cpp: what comes before each, then the one that begins with start."""
+    with open(os.path.join(REPO, "runtime", "core", "updater_native.cpp"), encoding="utf-8") as f:
+        native = f.read()
+    line = ""
+    for at in (native.index("kRunLogged ="), native.index(start, native.index("kRunLogged +"))):
+        text = re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)
+        assert text, start
+        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', text[0])).replace('\\"', '"')
+    return line
+
+
+SAYS = ("import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
+        "print('from https://site.example/SECRET in /home/SECRET/x', file=sys.stderr)\n"  # private-check: ok, made up
+        "open(__file__ + '.ran', 'w').close()\n")
+
+
+def run_helpers(t):
+    """Runs both lines in the folder t, with a stand-in for linux.py. Returns what linux.py was started with."""
+    if not shutil.which("sh"):
+        raise unittest.SkipTest("no sh")
+    with subprocess.Popen([sys.executable, "-c", ""]) as p:   # (a process that is gone: Discord has closed)
+        p.wait()
+    data, app = os.path.join(t, "da ta"), os.path.join(t, "a b")
+    os.makedirs(data, exist_ok=True)
+    cli = write(os.path.join(app, "linux.py"), SAYS)
+    shutil.copy(os.path.join(REPO, "patcher", "buildinfo.py"), app)
+    launcher = write(os.path.join(app, "cinder"), b"#!/bin/sh\n: >\"$0.ran\"\n")
+    os.chmod(launcher, 0o755)
+    for start, more in (('"run --update-check', []), ('"while kill -0', [str(p.pid), launcher, "0.15.0", NEW])):
+        said = subprocess.run(["sh", "-c", helper_line(start), sys.executable, cli.replace(os.sep, "/"), data, *more],
+                              capture_output=True, text=True, timeout=60)
+        assert said.returncode == 0 and "SECRET" not in said.stdout + said.stderr, said
+        assert os.path.exists(cli + ".ran"), start     # whatever happens to the log
+        os.remove(cli + ".ran")
+    assert os.path.exists(launcher + ".ran")           # and Discord comes back
+    return ["--update-check"], ["--apply-staged", "--after-pid", str(p.pid), "--restart-for", "0.15.0", NEW]
+
+
+def test_the_helpers_of_the_updater_page_write_a_clean_log():
+    with tempfile.TemporaryDirectory() as t:
+        want = run_helpers(t)
+        with open(os.path.join(t, "da ta", "launcher.log"), encoding="utf-8") as f:
+            text = f.read()
+        lines = text.replace("\r", "").splitlines(keepends=True)
+        assert lines[0] == linux.buildinfo.LOG_FIRST and "SECRET" not in text, text
+        assert [json.loads(line) for line in lines if line.startswith("[")] == list(want), text
+        assert text.count("https://site.example in /home/~/x") == 2, text  # private-check: ok, made up
+        assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_the_helpers_of_the_updater_page_never_write_through_a_link():
+    for link in (os.link, os.symlink):
+        with tempfile.TemporaryDirectory() as t:
+            mine = write(os.path.join(t, "mine.txt"), "my own letter\n")
+            os.makedirs(os.path.join(t, "da ta"))
+            try:
+                link(mine, os.path.join(t, "da ta", "launcher.log"))
+            except OSError:
+                continue       # (Windows without the right to make one)
+            run_helpers(t)
+            with open(mine, encoding="utf-8") as f:
+                assert f.read() == "my own letter\n"
+            assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_an_update_from_the_page_goes_on_without_a_log():
+    for blocked in ("launcher.log/x", "runtime"):      # a folder where the log should be; no folder for what is said
+        with tempfile.TemporaryDirectory() as t:
+            write(os.path.join(t, "da ta", *blocked.split("/")), "in the way\n")
+            run_helpers(t)
+            with open(os.path.join(t, "da ta", *blocked.split("/")), encoding="utf-8") as f:
+                assert f.read() == "in the way\n"
+            assert os.path.isdir(os.path.join(t, "da ta", "launcher.log")) == (blocked != "runtime")
+
+
+def test_restart_waits_for_the_rest_of_discord():
+    h = staged_home()
+    seen = iter([True, True, False])
+    lx = h.lx()
+    lx.discord_running = lambda p: next(seen, False)
+    saved = LU.wait_exit
+    LU.wait_exit = lambda pid, **k: None
+    try:
+        assert LU.apply_staged(h.root, lx, run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == LU.EXIT_RELAUNCH
+    finally:
+        LU.wait_exit = saved
+    assert len(h.runs) == 1 and h.read("app", "VERSION").strip() == NEW
+
+
+def test_restart_installs_no_stage_of_another_build():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged" and h.state().get("wanted_for") == {"version": "0.15.0", "build": NEW}
+    saved = LU.wait_exit
+
+    def closing(pid, **k):   # while Discord closes, a check finds the release under another build
+        U.update_state(h.paths, lambda st: st.update(latest_build=REPLACEMENT))
+    LU.wait_exit = closing
+    try:
+        assert LU.apply_staged(h.root, h.lx(), run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == 0
+    finally:
+        LU.wait_exit = saved
+    assert not h.runs and h.read("app", "VERSION").strip() == OLD
 
 
 # ---------------------------------------------------------------- linux.py around it
@@ -977,8 +1248,499 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         assert calls.count("--apply-staged") == 2 and "--update-check" in calls, calls
 
 
+def _updates(h):
+    return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
+
+
+def test_a_failed_download_leaves_no_folder():
+    # the bundle checks out, install.sh (downloaded after it) doesn't: nothing of either is left
+    for broken in ("size", "sha"):
+        h = Home("auto")
+        w = Web()
+        good = w.files["install.sh"]
+        w.files["install.sh"] = good + b"x" if broken == "size" else b"X" * len(good)
+        h.tick(w, now=1000)
+        st = h.state()
+        assert st["state"] == "failed", st
+        assert _updates(h) == [], (broken, _updates(h))
+
+
+def test_a_failed_download_leaves_the_staged_release_alone():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    assert LU.staged(h.paths, "0.15.0") and _updates(h) == ["0.15.0"]
+    w = Web(version="0.16.0")
+    w.files["install.sh"] = b"X"
+    try:
+        LU.stage(h.paths, w.manifest, BASE, w.open)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a bad download was staged")
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_a_download_that_cannot_be_put_in_place_leaves_the_staged_release_usable():
+    # the old stage cannot be moved aside, or the new one cannot take its place
+    for stuck in ("0.15.0", ".new-0.15.0"):
+        h = Home("auto")
+        h.tick(Web(), now=1000)
+        rename = U._rename
+
+        def blocked(src, dst, *a, **k):
+            if os.path.basename(src) == stuck:
+                raise PermissionError("in use")
+            return rename(src, dst, *a, **k)
+        U._rename = blocked
+        try:
+            h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)
+        finally:
+            U._rename = rename
+        assert h.state()["state"] == "failed" and "in use" in h.state()["error"], (stuck, h.state())
+        assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW), stuck   # as it was
+        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) is None
+        h.tick(Web(build=REPLACEMENT), now=1000 + 2 * LU.CHECK_EVERY)
+        assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, stuck
+        assert h.apply(now=2000 + 2 * LU.CHECK_EVERY) == LU.EXIT_RELAUNCH
+
+
+def next_start(paths):
+    U.clean_stages(paths, validate=LU.staged_latest, intact=LU._intact)
+
+
+def test_a_record_that_fails_leaves_one_download_that_is_ready():
+    # the write of the new receipt or of "staged" fails, is lost, or update.json can't be opened from then on
+    for what in ("receipt", "staged"):
+        for how in ("full disk", "lost", "unreadable"):
+            h = Home("auto")
+            h.tick(Web(), now=1000)
+            U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+            before, write_json, hit, where = h.state(), U.write_json, [], (what, how)
+
+            def write_(path, obj):
+                if path == h.paths.state and not hit and (obj["state"] == "staged" if what == "staged" else
+                                                          obj["stage_sha256"] != before["stage_sha256"]):
+                    hit.append(how)
+                    if how == "full disk":
+                        raise OSError(28, "No space left on device")
+                    if how == "lost":
+                        return None
+                return write_json(path, obj)
+
+            def opened(path, *a, **k):
+                if hit and how == "unreadable" and path == h.paths.state:
+                    raise PermissionError("in use")
+                return open(path, *a, **k)
+            w = Web(build=REPLACEMENT)
+            with mock.patch.object(U, "write_json", write_), mock.patch.object(U, "open", opened, create=True):
+                try:
+                    LU.stage(h.paths, w.manifest, BASE, w.open)
+                except OSError as e:
+                    assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
+            assert hit, where
+            next_start(h.paths)
+            assert _updates(h) == ["0.15.0"], (where, _updates(h))
+            assert LU.staged(h.paths, "0.15.0", REPLACEMENT if what == "staged" else NEW), where
+            assert h.state()["latest_build"] == REPLACEMENT, where      # nothing else in it is lost
+            h.tick(w, now=1001)
+            h.tick(w, now=1000 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, (where, h.state())
+            assert h.apply(now=2000 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH, where
+
+
+def power_cuts(home, action, after):
+    """Runs action, and copies home before and after every step of it that changes a file, also with a deletion
+    half done: what is there when the computer goes off at that moment. (An exception would not do: new_stage
+    cleans up after one.) Then after(copy, step) for each copy. Returns the steps."""
+    copies, base, depth = [], tempfile.mkdtemp(), []
+
+    def copy(step):
+        to = os.path.join(base, str(len(copies)))
+        copytree(home, to, ignore=shutil.ignore_patterns("*.lock"))     # (Windows doesn't let anybody read those)
+        copies.append((to, step))
+        return to
+
+    def watched(name, f):
+        def call(*a, **k):
+            if depth or not str(a[0]).startswith(home):
+                return f(*a, **k)
+            depth.append(name)
+            try:
+                step = f"{name} {' '.join(os.path.basename(str(x)) for x in a[:2] if isinstance(x, str))}"
+                copy("before " + step)
+                if name == "rmtree" and os.path.isdir(a[0]):
+                    for half in ("staged.json", "app", "bundle"):       # (in whatever order the names come)
+                        part = os.path.join(copy(f"in {step}, without {half}"), os.path.relpath(a[0], home), half)
+                        if os.path.isdir(part):
+                            rmtree(part)
+                        elif os.path.exists(part):
+                            os.remove(part)
+                try:
+                    return f(*a, **k)
+                finally:
+                    copy("after " + step)
+            finally:
+                depth.pop()
+        return call
+    copytree, rmtree = shutil.copytree, shutil.rmtree
+    spots = [(shutil, "rmtree"), (os, "makedirs"), (os, "replace"), (U, "write_json")]
+    saved = [getattr(o, n) for o, n in spots]
+    for (o, n), f in zip(spots, saved):
+        setattr(o, n, watched(n, f))
+    try:
+        with contextlib.suppress(OSError):
+            action()
+    finally:
+        for (o, n), f in zip(spots, saved):
+            setattr(o, n, f)
+    for to, step in copies:
+        after(to, step)
+    rmtree(base)
+    return [step for _, step in copies]
+
+
+def test_a_power_cut_at_any_step_of_the_swap_loses_no_download():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+    w, ends = Web(build=REPLACEMENT), []
+
+    def one(root, step):
+        paths = U.Paths(root)
+        next_start(paths)
+        assert os.listdir(paths.updates) == ["0.15.0"], (step, os.listdir(paths.updates))
+        s = LU.staged(paths, "0.15.0")      # (checks the receipt and every file)
+        assert s, step
+        return s["build"]
+
+    def again(root, step):
+        made = tempfile.mkdtemp()
+        copy = os.path.join(made, "data")
+        shutil.copytree(root, copy)
+        build = one(copy, step)
+        ends.append(build)
+        power_cuts(root, lambda: next_start(U.Paths(root)),
+                   lambda inner, at: check(one(inner, (step, at)) == build, (step, at)))
+        shutil.rmtree(made)
+
+    def check(ok, what):
+        assert ok, what
+    steps = power_cuts(h.root, lambda: LU.stage(h.paths, w.manifest, BASE, w.open), again)
+    assert "after replace 0.15.0 .old-0.15.0" in steps and "after replace .new-0.15.0 0.15.0" in steps, steps
+    assert ends == sorted(ends, key=[NEW, REPLACEMENT].index) and set(ends) == {NEW, REPLACEMENT}
+
+
+CUT = """
+import os, sys
+sys.path[:0] = sys.argv[1:3]
+import test_linux_update as T
+T.setUpModule()     # (this process signs and trusts with the made-up key too)
+paths, cut, rename = T.U.Paths(sys.argv[3]), int(sys.argv[4]), T.U._rename
+
+def counted(src, dst, *a):
+    global cut
+    if not cut:
+        os._exit(9)
+    cut -= 1
+    rename(src, dst, *a)
+    if not cut:
+        os._exit(9)
+T.U._rename = counted
+w = T.Web(build=T.REPLACEMENT)
+T.LU.stage(paths, w.manifest, T.BASE, w.open)
+"""
+
+
+def test_a_killed_process_leaves_the_new_download_ready():
+    # really killed after its receipt is recorded: before, between and after the two renames
+    here = os.path.dirname(os.path.abspath(__file__))
+    for n, left in enumerate(([".new-0.15.0", "0.15.0"], [".new-0.15.0", ".old-0.15.0"], [".old-0.15.0", "0.15.0"])):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+        h.tick(Web(), now=1001)
+        assert h.state()["state"] == "staged", h.state()
+        # the release came out again, and the user asked for that one
+        U.save_state(h.paths, dict(h.state(), state="available", latest_build=REPLACEMENT, wanted=True,
+                                   wanted_for={"version": "0.15.0", "build": REPLACEMENT}))
+        r = subprocess.run([sys.executable, "-c", CUT, here, PATCHER, h.root, str(n)], timeout=120)
+        assert r.returncode == 9 and _updates(h) == left, (n, r.returncode, _updates(h))
+        w = Web(build=REPLACEMENT)
+        h.tick(w, now=1002)
+        assert not w.asked and _updates(h) == ["0.15.0"], (n, _updates(h))       # nothing is downloaded again
+        assert h.state()["state"] == "staged" and LU.staged(h.paths, "0.15.0", REPLACEMENT), (n, h.state())
+        assert h.apply(now=1003) == LU.EXIT_RELAUNCH, n       # as the user asked
+
+
+def test_the_next_start_cleans_a_download_cut_short():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    for name in ("0.16.0.new", "0.14.0"):
+        os.makedirs(os.path.join(h.paths.updates, name, "files"))
+    h.tick(Web(), now=1001)
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_interrupted_check_keeps_only_the_complete_current_build():
+    for damage in (None, "different build", "incomplete"):
+        h = staged_home()
+
+        def stop(url, timeout=60):
+            assert h.state()["state"] == "checking"
+            raise SystemExit("check interrupted")
+
+        try:
+            LU.check(h.paths, h.root, h.lx(), LU.config(h.paths), DISCORD, opener=stop, now=2000)
+        except SystemExit as exc:
+            assert str(exc) == "check interrupted"
+        assert h.state()["state"] == "checking"
+        if damage == "different build":
+            U.save_state(h.paths, dict(h.state(), latest_build="0.15.0+replacement"))
+        elif damage == "incomplete":
+            os.remove(os.path.join(h.paths.stage("0.15.0"), "bundle", "cinder-scan"))
+        os.makedirs(os.path.join(h.paths.updates, ".new-0.16.0"))
+        w = Web()
+        h.tick(w, now=2001)
+        assert not w.asked and not h.runs and h.state()["state"] == "checking"
+        assert _updates(h) == ([] if damage else ["0.15.0"]), damage
+        if not damage:
+            assert LU.staged_latest(h.paths, h.state())
+            h.tick(w, now=2001 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and w.asked == [BASE + "/manifest.json"]
+
+
+@contextlib.contextmanager
+def unreadable(h, nth):
+    """Only the nth open of update.json fails, as after a moment of wrong permissions. Yields the count of opens."""
+    seen = [0]
+
+    def locked(path, *args, **kwargs):
+        if path == h.paths.state:
+            seen[0] += 1
+            if seen[0] == nth:
+                raise PermissionError(13, "Permission denied", path)
+        return open(path, *args, **kwargs)
+    U.open = locked
+    try:
+        yield seen
+    finally:
+        del U.open
+
+
+def _yes(h):
+    U.write_json(h.paths.config, {"updates": "notify"})
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+
+
+def _cut_short(h):
+    """An install that was killed right after the new release was in."""
+    def killed(cmd, env):
+        h.install(cmd, env)
+        raise SystemExit("killed")
+    try:
+        LU.apply_staged(h.root, h.lx(), run=killed, now=1500, tell=lambda *a: None)
+    except SystemExit:
+        pass
+    assert h.state()["state"] == "applying"
+
+
+def _fails(h):
+    h.install_rc = 1
+
+
+READERS = {   # name: (what comes before, the run whose opens fail one after the other)
+    "check not due": (None, lambda h: h.tick(Web(), now=2000)),
+    "check": (None, lambda h: h.tick(Web(), now=1000 + LU.CHECK_EVERY)),
+    "yes": (_yes, lambda h: h.tick(Web(), now=2000)),
+    "other build": (None, lambda h: h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)),
+    "start": (None, lambda h: h.apply(now=2000)),
+    "failed install": (_fails, lambda h: h.apply(now=2000)),
+    "start after a cut": (_cut_short, lambda h: h.apply(now=2000)),
+    "check after a cut": (_cut_short, lambda h: h.tick(Web(), now=2000)),
+}
+
+
+def _ready(h):
+    """Whether the download is complete, and what is installed."""
+    return [n for n in _updates(h) if LU._intact(os.path.join(h.paths.updates, n), n)] == ["0.15.0"], LU.installed_build(h.root)
+
+
+def test_an_update_record_that_cannot_be_read_never_costs_the_download():
+    for name, (before, run) in READERS.items():
+        for nth in range(1, 60):
+            h = staged_home()
+            if before:
+                before(h)
+            with unreadable(h, nth) as seen:
+                run(h)
+            if seen[0] < nth:   # it needs no more opens than that
+                break
+            where = (name, nth, h.state(), _updates(h))
+            whole, have = _ready(h)
+            recorded = h.state()["state"] == "idle" and have == NEW
+            assert whole or recorded, where   # (also after an install whose end is not recorded)
+            assert h.state().get("latest") and h.state().get("checked_at"), where   # not written over with an empty one
+            assert os.path.isdir(h.app), where
+            if name in ("check not due", "check", "yes"):
+                assert LU.staged(h.paths, "0.15.0", NEW), where
+            if name == "yes":   # the user's yes counts in this round or in the next one
+                assert h.state().get("wanted") or os.path.exists(h.paths.request), where
+            # the next starts and checks: nothing is lost, and it goes in
+            h.install_rc = 0
+            U.write_json(h.paths.config, {"updates": "auto"})
+            for i in range(2, 6):
+                if h.state()["state"] == "idle" and LU.installed_build(h.root) in (NEW, REPLACEMENT):
+                    break
+                assert h.state()["state"] != "idle" and os.path.isdir(h.app), (where, h.state())
+                h.tick(Web(build=REPLACEMENT if name == "other build" else NEW), now=1000 + i * LU.CHECK_EVERY)
+                h.apply(now=1001 + i * LU.CHECK_EVERY)
+            else:
+                raise AssertionError((where, h.state()))
+            assert U.read_json(os.path.join(h.root, "linux.json"))["version"] == LU.installed_build(h.root), where
+        else:
+            raise AssertionError(f"{name} opens update.json again and again")
+        assert nth > 1, name
+
+
+def test_a_record_that_stays_unreadable_changes_nothing():
+    for name, (before, run) in READERS.items():
+        h = staged_home()
+        if before:
+            before(h)
+        with open(h.paths.state, "rb") as f:
+            record = f.read()
+        stage, runs = _ready(h), len(h.runs)
+
+        def denied(path, *args, **kwargs):
+            if path == h.paths.state:
+                raise PermissionError(13, "Permission denied", path)
+            return open(path, *args, **kwargs)
+        U.open = denied
+        try:
+            assert run(h) != LU.EXIT_RELAUNCH, name
+        finally:
+            del U.open
+        with open(h.paths.state, "rb") as f:
+            assert f.read() == record, name
+        assert _ready(h) == stage and len(h.runs) == runs, name
+        assert os.path.exists(h.paths.request) == (name == "yes"), name
+
+
+def _asked():
+    """Mode notify, 0.15.0 found and shown, and the user clicked Install for it."""
+    h, w = Home(), Web()
+    h.tick(w, now=1000)
+    assert h.state()["state"] == "available" and not h.state().get("wanted")
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+    return h, w
+
+
+def _downloads(w):
+    return sum(url.endswith(".tar.gz") for url in w.asked)
+
+
+def test_a_click_outlives_a_record_that_cannot_be_read():
+    # update.json fails before the request is taken (1), right after it (2), and at each later read
+    for nth in range(1, 60):
+        h, w = _asked()
+        with unreadable(h, nth) as seen:
+            h.tick(w, now=1001)
+        if seen[0] < nth:
+            break
+        if nth <= 2:
+            assert U.read_json(h.paths.request)["build"] == NEW and _downloads(w) == 0, nth
+        h.tick(w, now=1002)
+        h.tick(w, now=1000 + LU.RETRY_EVERY + 5)   # (a download that failed is tried again then)
+        assert h.state()["state"] == "staged" and staged_build(h) == NEW, (nth, h.state())
+        assert _downloads(w) == (1 if nth <= 2 else _downloads(w)), nth
+        assert not os.path.exists(h.paths.request) and not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)], nth
+        before = _downloads(w)
+        h.tick(w, now=1000 + LU.RETRY_EVERY + 6)
+        assert _downloads(w) == before, nth   # once: the click is used up
+    assert 2 < nth < 59
+
+
+def test_a_newer_click_is_not_replaced_by_the_one_given_back():
+    for newer in ({"action": "check"}, {"action": "install", "version": "0.15.0", "build": REPLACEMENT}):
+        h, w = _asked()
+        seen = [0]
+
+        def locked(path, *args, **kwargs):
+            if path == h.paths.state:
+                seen[0] += 1
+                if seen[0] == 2:   # the request is taken; the user clicks again before the read fails
+                    assert not os.path.exists(h.paths.request)
+                    U.write_json(h.paths.request, newer)
+                    raise PermissionError(13, "Permission denied", path)
+            return open(path, *args, **kwargs)
+        U.open = locked
+        try:
+            h.tick(w, now=1001)
+        finally:
+            del U.open
+        assert U.read_json(h.paths.request) == newer
+        assert not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)]
+        w = Web(build=REPLACEMENT)
+        h.tick(w, now=1002)
+        wanted = newer["action"] == "install"
+        assert h.state()["state"] == ("staged" if wanted else "available") and _downloads(w) == wanted, h.state()
+
+
+def test_another_check_leaves_an_active_download_alone():
+    h = Home("auto")
+
+    class Delayed(Web):
+        def open(self, url, timeout=60):
+            if url.endswith("/install.sh"):
+                assert h.state()["state"] == "downloading"
+                h.tick(Web(), now=1001)
+            return super().open(url, timeout)
+
+    h.tick(Delayed(), now=1000)
+    assert h.state()["state"] == "staged", h.state()
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_a_click_given_back_without_links_never_replaces_a_newer_one():
+    older, newer = {"action": "install", "version": "0.15.0", "build": NEW}, {"action": "check"}
+    link, exists = os.link, os.path.exists
+    for when in ("none", "before", "after the link failed", "just before it is written", "after"):
+        h, asked = Home(), []
+
+        def no_links(src, dst):
+            asked.append(dst)
+            if when == "after the link failed":
+                U.write_json(h.paths.request, newer)
+            raise PermissionError(1, "Operation not permitted")
+
+        def looked(path):   # (a look at whether there is one is not enough: the click comes right after it)
+            there = exists(path)
+            if when == "just before it is written" and path == h.paths.request:
+                U.write_json(h.paths.request, newer)
+            return there
+
+        def opened(path, *args, **kwargs):
+            if when == "just before it is written" and path == h.paths.request and not exists(path):
+                U.write_json(h.paths.request, newer)
+            return open(path, *args, **kwargs)
+        if when == "before":
+            U.write_json(h.paths.request, newer)
+        os.link, os.path.exists, U.open = no_links, looked, opened
+        try:
+            U.give_back_request(h.paths, older)
+        finally:
+            os.link, os.path.exists = link, exists
+            del U.open
+        if when == "after":
+            U.write_json(h.paths.request, newer)
+        assert asked == [h.paths.request], when
+        assert U.read_json(h.paths.request) == (older if when == "none" else newer), when
+        assert not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)], when
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
+    setUpModule()
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
             try:

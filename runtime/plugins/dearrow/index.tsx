@@ -164,6 +164,11 @@ export default definePlugin({
     description: "Makes YouTube embed titles and thumbnails less sensationalist, powered by Dearrow",
     tags: ["Media", "Utility"],
     authors: [Devs.Ven],
+    privacy: [
+        { text: "Sends the ID of YouTube videos in your chats to DeArrow, and loads titles and pictures from there.",
+          contacts: ["sponsor.ajay.app", "dearrow-thumb.ajay.app"] },
+    ],
+    security: [],
     requires: ["gateway.rewrite"],
     settings,
 

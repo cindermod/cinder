@@ -56,7 +56,7 @@ const settings = definePluginSettings({
 }).withPrivateSettings<{
     multiGreetChoices?: string[];
     unholyMultiGreetEnabled?: boolean;
-}>();
+}>(["multiGreetChoices", "unholyMultiGreetEnabled"]);
 
 // Discord's welcome stickers, as in Phoenix's table (id, format type, description).
 export const WELCOME_STICKERS = [
@@ -180,6 +180,8 @@ export default definePlugin({
     description: "Allows you to use any greet sticker instead of only the random one, from a join message's context menu (Phoenix's 'Wave to say hi!' button takes no right-click)",
     tags: ["Emotes", "Customisation"],
     authors: [Devs.Ven],
+    privacy: [],
+    security: [],
 
     settings,
 

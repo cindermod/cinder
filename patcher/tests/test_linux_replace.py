@@ -176,7 +176,7 @@ def test_mounts_are_read_from_the_kernels_list():
         os.makedirs(d)
         assert not linux.mounted_in(d) and linux.mounted_in(os.sep)
         line = "36 35 98:0 / " + os.path.join(d, "usb").replace(" ", "\\040") + " rw - ext4 /dev/x rw\n"
-        with mock.patch.object(linux, "open", lambda *a, **k: io.BytesIO(os.fsencode(line)), create=True):
+        with mock.patch.object(linux.buildinfo, "open", lambda *a, **k: io.BytesIO(os.fsencode(line)), create=True):
             assert linux.mounted_in(d) and not linux.mounted_in(os.path.join(home, "with")) and linux.mounted_in(home)
 
 
@@ -187,7 +187,7 @@ def test_mounts_are_seen_in_any_locale():
     for encoding in ("latin-1", "utf-8"):
         d = "/nowhere/m\u00fcsic"
         line = b"36 35 98:0 / " + (d + "/usb").encode(encoding) + b" rw - ext4 /dev/x rw\n"
-        with mock.patch.object(linux, "open", lambda *a, **k: io.BytesIO(line), create=True), \
+        with mock.patch.object(linux.buildinfo, "open", lambda *a, **k: io.BytesIO(line), create=True), \
                 mock.patch.object(linux.os.path, "realpath", lambda p: p), mock.patch.object(linux.os.path, "ismount", lambda p: False), \
                 mock.patch.object(linux.os, "fsencode", lambda p: p.encode(encoding)):
             assert linux.mounted_in(d) and not linux.mounted_in(d + "x"), encoding
@@ -479,6 +479,22 @@ def test_the_downloaded_discord_goes_only_when_nothing_is_mounted_in_it():
         assert r.returncode == 0 and "is a link" in r.stdout and os.path.isdir(os.path.join(app, "usb")), r
         r = sh(home, 'remove_owned_phoenix "$1"', app)
         assert r.returncode == 0 and not os.path.exists(app), r
+
+
+def test_what_is_left_of_a_discord_in_cinders_folder_is_never_purged():
+    """There a later --purge deletes themes and userplugins whole. Anywhere else the folder gets nothing of Cinder's."""
+    for inside in (True, False):
+        with made_up_home() as home:
+            data = os.path.join(home, "data")
+            app = os.path.join(data if inside else home, "userplugins", "phx")
+            write(os.path.join(data, "settings.json"), "{}")
+            downloaded(home, app, True)
+            write(os.path.join(app, "notes"))
+            r = sh(home, 'state_dir=$2; remove_owned_phoenix "$1"; holds_discord "$1" && echo held', app, data)
+            left = tree(app)
+            assert left.pop("notes") == "mine" and set(left) == ({".cinder-keep"} if inside else set()), (inside, left, r)
+            assert ("held" in r.stdout) == inside, (inside, r)
+            assert bool(linux.marked_discords(os.path.dirname(app))) == inside
 
 
 SWAP = '''phx_owned= prev_owned= pick_version=new pick_channel= dir_arg=$1 owned_default=$1

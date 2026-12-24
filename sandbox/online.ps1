@@ -21,7 +21,7 @@ Start-Cinder
 while ($true) {
   Start-Sleep 2
   if (Test-Path "$out\restart.flag") { Remove-Item "$out\restart.flag" -Force; Start-Cinder }
-  foreach ($f in "vpcore.log", "msglog.jsonl") {
+  foreach ($f in "cindercore.log", "msglog.jsonl") {
     if (Test-Path "$cinder\$f") { Copy-Item "$cinder\$f" "$out\$f" -Force -ErrorAction SilentlyContinue }
   }
   $alive = [bool](Get-Process Discord -ErrorAction SilentlyContinue)

@@ -44,6 +44,7 @@ int main() {
     check(cinder_js_error("TypeError", "    at start (plugins/x/index.js:12:3)\n    at <anonymous> (js/cinder.js:9)\n", ours), "TypeError at plugins/x/index.js:12:3 at js/cinder.js:9");
     check(cinder_js_error("SECRET", "    at SECRET (user:C:/Users/SECRET/SECRET.js:4:1)\n    at js/cinder.js:7:2\n", ours), "Error at a plugin's file:4:1 at js/cinder.js:7:2");   // private-check: ok, made up
     check(cinder_js_error("SyntaxError", "SECRET\nSECRET: hello SECRET:1:2\n    at js/SECRET.js:3", ours), "SyntaxError at a plugin's file:1:2 at a plugin's file:3");
+    check(cinder_js_error("TypeError", "    at start (user plugin 1 of 2:12:3)\n    at user plugin 1 of 2, file 3:4\n", ours), "TypeError at a plugin's file:12:3 at a plugin's file:4");
     check(cinder_js_error("", "", ours), "Error");
     std::string deep;
     for (int i = 0; i < 100; i++) deep += "    at a (js/cinder.js:1:1)\n";
@@ -68,8 +69,8 @@ int main() {
     }
     check(begun > 25 ? "all starts" : "too few starts", "all starts");
     size_t logs = 0;
-    cinder_logs([&](const std::string& name) { logs += name == "vpcore.log" || name == "ptb/launcher.log.1" || name == "install.log"; });
-    check(std::to_string(logs), "3");
+    cinder_logs([&](const std::string& name) { logs += name == "cindercore.log" || name == "vpcore.log" || name == "ptb/launcher.log.1" || name == "install.log"; });
+    check(std::to_string(logs), "4");
     printf("%d/%d\n", total - bad, total);
     return bad != 0;
 }

@@ -6,7 +6,7 @@ Making maps and signing them are two programs, run by two users:
 
 | | Maker: `tools/mapjob.py` | Signer: the maintainer, or `tools/mapsign.py` |
 | --- | --- | --- |
-| Reads | Discord's feed (`updates.discord.com`) and packages (`*.dl2.discordapp.net`) | only small JSON files the maker left. The automatic one also asks the feed which build is the newest |
+| Reads | Discord's feed (`updates.discord.com`) and packages (`*.dl2.discordapp.net`, `dl.discordapp.net`) | only small JSON files the maker left. The automatic one also asks the feed which build is the newest |
 | Has | nothing: no key, no login | the signing key |
 | Leaves | unsigned maps in a folder | signed maps in a folder of its own |
 | Runs | on a schedule, if a maintainer sets one up | by hand. The automatic one is **switched off** |
@@ -16,7 +16,7 @@ So a mistake in the part that takes strangers' files apart gives nobody the key 
 ## The maker
 
 ```
-python tools/mapjob.py --root <root> --cinder-min 0.39.0 [--channels stable,ptb,canary] [--platforms win,linux] [--clean-older-than 7d]
+python tools/mapjob.py --root <root> --cinder-min 0.96.0 [--channels stable,ptb,canary] [--platforms win,linux] [--clean-older-than 7d]
 ```
 
 Each run:
@@ -50,7 +50,7 @@ Nothing installs a schedule by itself; they are set up by hand on the build mach
 - **Windows Task Scheduler:** make a standard Windows user for it, without administrator rights, the key or a login to the map server. As that user:
 
   ```
-  powershell -ExecutionPolicy Bypass -File tools\schedule\register-windows-task.ps1 -Root D:\map-job -CinderMin 0.39.0
+  powershell -ExecutionPolicy Bypass -File tools\schedule\register-windows-task.ps1 -Root D:\map-job -CinderMin 0.96.0
   ```
 
   It registers "Cinder patch maps" every 6 hours (`-Every`), cleaning up after 7 days (`-CleanOlderThan`), only while that user is logged on, one instance at a time, stopped after 3 hours. Output goes to `<root>\job.log`. It refuses a user who has the key.
@@ -58,7 +58,7 @@ Nothing installs a schedule by itself; they are set up by hand on the build mach
 - **Linux, cron** (no systemd), in the `runner` user's crontab:
 
   ```
-  17 */6 * * * cd /srv/map-src && python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.39.0 --clean-older-than 7d >> /srv/map-job/job.log 2>&1
+  17 */6 * * * cd /srv/map-src && python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.96.0 --clean-older-than 7d >> /srv/map-job/job.log 2>&1
   ```
 
 **A schedule from before this** (with `--key-store` or `--to`) stops with exit code 2 and says why. Remove it, and set the job up again for a user without the key.
@@ -67,9 +67,10 @@ The `--cinder-min` in the schedule has to be raised by hand when a Cinder releas
 
 ## Signing
 
-**By hand** is the normal way, with one password for all maps:
+**By hand** is the normal way, with the key typed or pasted once for all maps:
 
 ```
+python tools/mappipeline.py key-check                 # is it the right key? Signs and stores nothing
 python tools/mappipeline.py sign --all <root>/maps
 python tools/mappipeline.py publish <root>/maps --out <tree> [--to maps@example.com:/srv/maps]
 ```
@@ -81,7 +82,7 @@ python tools/mappipeline.py publish <root>/maps --out <tree> [--to maps@example.
 - It is a plain file of at most 256 KB with exactly the parts a map has. Links, unknown parts, unknown symbol names and odd values are refused.
 - Discord's feed says right now that this build is the newest one of its channel, system and arch.
 - The maker's static check passed. A `verified` map is always signed by hand.
-- **It brings no code of its own.** A Linux or Mac map must not change any file. For Windows, the signer works out again what Cinder's patcher does (the crash reports and the Krisp check off, the loader for `vpcore.dll`, and the file header that belongs to it), and every byte has to match, as often as the patcher does it: one place for the Krisp check, two for the crash reports in each program. Only addresses are free, and each has to belong to its place in the file. It is the same check as for signing by hand (`tools/mapshape.py`, [patch-maps.md](patch-maps.md)).
+- **It brings no code of its own.** A Linux or Mac map must not change any file. For Windows, the signer works out again what Cinder's patcher does (the crash reports and the Krisp check off, the loader for `cindercore.dll`, and the file header that belongs to it), and every byte has to match, as often as the patcher does it: one place for the Krisp check, two for the crash reports in each program. Only addresses are free, and each has to belong to its place in the file. It is the same check as for signing by hand (`tools/mapshape.py`, [patch-maps.md](patch-maps.md)).
 - No other map of this build is signed already.
 
 What it can't notice is a **wrong address**. Cinder then calls the wrong function of Discord's. By accident that can crash Discord. Somebody who chooses the addresses on purpose, and knows Discord's code well, may do worse than that. The signer has no copy of Discord to check against, on purpose. Somebody who takes the maker over could do that to everybody who uses Cinder, and with automatic signing nobody would look first. That is the price of switching it on.
@@ -103,7 +104,7 @@ Only the automatic signer needs one. The maintainer stores it once, as the signe
 python tools/mappipeline.py key-setup [--key-store PATH]
 ```
 
-It asks for the map signing password without echo, checks that its key is `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise), and stores the key; the password itself is not kept. Nothing prints either. A key at another PATH leaves a note next to the usual place, without the key in it, so that the map job notices that this user has one.
+It asks for the key (32 random bytes in base64) without echo, checks that it belongs to `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise), and stores it. Nothing prints it. A key at another PATH leaves a note next to the usual place, without the key in it, so that the map job notices that this user has one.
 
 - **Windows:** a DPAPI blob (CurrentUser) in `%LOCALAPPDATA%\Cinder\map-signing\key.dpapi`. Only that Windows user on that machine can open it; a copy of the file elsewhere is useless.
 - **Linux / macOS:** the seed in base64 in `~/.config/cinder/map-signing/key`, mode 0600 in a 0700 folder. A key file another user owns or others can read is refused, and so is one in a folder others can write.
@@ -118,9 +119,15 @@ To rebuild the latest build of a target, move its `<name>.json` out of `<root>/m
 
 ## Rotating the key
 
-When the key may be known to someone else (see SECURITY.md), or just to rotate it:
-1. Make a new, long and random map signing password. Put the public key it gives in `patcher/map_pubkey.py` in a Cinder release, and say so in the release notes.
-2. Where the key is stored for the signer, delete the old key file and run `key-setup` with the new password. Maps signed with the old key aren't published any more (`publish` checks every signature against `map_pubkey.py`). Sign the unsigned maps in the job's `<root>/maps` again.
-3. Clients with the old release refuse maps signed with the new key and scan locally until they update; clients with the new release refuse maps signed with the old key.
+Every Cinder trusts one map key, so the new key, the maps and the release go together:
+
+1. Make 32 random bytes offline and keep them in base64. Put the public key into `patcher/map_pubkey.py`, and check with `key-check` that the two belong together. Everything in the release is built from that commit.
+2. Put the maps that stay into one folder: the new ones, and the old ones that are still needed. For each old one, check with the **old** public key that it is the published one, and that its content is right. Then take its signature out. `sign --all` complains about a map that still has the old one.
+3. Sign the folder with `sign --all`, and publish it into an **empty** tree. Maps with the old signature never get into it. Compare the tree with the list from step 2, and try the new release with it as a local folder before anything is uploaded.
+4. Upload the maps right before the release. Until people update, their Cinder refuses the new maps and scans Discord itself, or uses the map it already has. A new Cinder refuses the old maps in the same way.
+5. A map that is only on the server, and not in the new index, isn't used by anybody any more. Delete it later.
+6. Where the key is stored for the automatic signer, delete the old key file and run `key-setup` with the new one.
+
+If somebody else may know the old key, don't use step 2 for old maps: make them again. Then also follow [SECURITY.md](../SECURITY.md). Say it in the release notes in both cases.
 
 Tests: `tools/test_mapjob.py` (a fake fetch), `tools/test_mapsign.py` (hostile maps, a made-up key), `tools/test_mapkey.py` (a made-up key; DPAPI on Windows).

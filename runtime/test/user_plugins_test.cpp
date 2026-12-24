@@ -1,0 +1,456 @@
+// core/user_plugins.h: which files a user plugin is made of, and when it may run.
+// sh test/user_plugins_test.sh, on Windows test\user_plugins_test.cmd (from runtime).
+#include "core/user_plugins.h"
+#include "core/plugin_notes.h"
+#include <cstdarg>
+#include <cstdio>
+#include <set>
+
+using namespace userplugins;
+using nlohmann::json;
+static std::vector<std::string> g_log;
+void vp_log(const char* fmt, ...) {
+    char b[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    g_log.push_back(b);
+}
+static int bad = 0, all = 0;
+static void check(const char* what, bool pass) {
+    all++;
+    if (!pass) { bad++; printf("FAIL %s\n", what); }
+}
+
+int main() {
+    check("sha256: empty", sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    check("sha256: abc", sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    check("sha256: two blocks", sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    check("sha256: a million a", sha256(std::string(1000000, 'a')) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+
+    check("collapse", collapse("C:/u/a/../b/./c.js") == "C:/u/b/c.js" && collapse("/home/x/./y.js") == "/home/x/y.js");
+    check("relative names", relative_names("import a from './a'; import(\"../b.js\"); `./c`; '.d'; './cut\n'; \"x/./y\"") ==
+          (std::vector<std::string>{"./a", "../b.js", "./c"}));
+
+    std::map<std::string, std::string> disk{
+        {"/p/one.js", "import './lib/a'; import x from \"./gone\";"}, {"/p/lib/a.js", "import '../one'; import './b.js'"}, {"/p/lib/b.js", "b"},
+        {"/p/lib/unused.js", "u"}, {"/p/two/index.js", "import '../lib/b'"}, {"/p/two/readme.js", "never imported"}};
+    int reads = 0;
+    Reader read = [&](const std::string& p, std::string& out) {
+        reads++;
+        auto it = disk.find(p);
+        if (it == disk.end()) return false;
+        out = it->second;
+        return true;
+    };
+    Plugin one = collect("/p", "one.js", read);
+    check("a file and all it imports", one.files.size() == 3 && one.files.count("/p/lib/b.js") && one.entry == "/p/one.js");
+    check("a circle of imports ends", reads == 4);
+    check("a folder's index.js", collect("/p", "two/index.js", read).files.size() == 2);
+    disk["/p/lib/unused.js"] = "changed";
+    check("a file it doesn't import doesn't matter", collect("/p", "one.js", read).hash == one.hash);
+    disk["/p/lib/b.js"] = "b2";
+    Plugin changed = collect("/p", "one.js", read);
+    check("an imported file changed", changed.hash != one.hash && !changed.hash.empty());
+    disk["/p/gone.js"] = "now there";
+    check("a missing import turned up", collect("/p", "one.js", read).hash != changed.hash);
+    disk.erase("/p/gone.js");
+    disk["/q/one.js"] = disk["/p/one.js"]; disk["/q/lib/a.js"] = disk["/p/lib/a.js"]; disk["/q/lib/b.js"] = disk["/p/lib/b.js"];
+    check("the folder moved: still the same plugin", collect("/q", "one.js", read).hash == changed.hash);
+    check("no such file", collect("/p", "none.js", read).hash.empty() && collect("/p", "none.js", read).files.empty());
+    disk["/p/big.js"] = std::string(kMaxBytes + 1, 'x');
+    check("too big: no hash, so never allowed by it", collect("/p", "big.js", read).hash.empty());
+
+    std::set<std::string> enabled;
+    auto on = [&](const std::string& n) { return enabled.count(n) > 0; };
+    auto about = [](const char* n) { return nlohmann::json::array({{{"name", n}}}); };
+    Record r;
+    ran(r, one, about("One"));
+    r = parse(dump(r));
+    check("saved and read again", names_of(r.plugins["one.js"]) == std::vector<std::string>{"One"});
+    check("allowed and off: not loaded", decide(r, one, on) == Load::Off);
+    enabled = {"One"};
+    check("allowed and on", decide(r, one, on) == Load::Run);
+    check("changed and on: asked", decide(r, changed, on) == Load::Ask);
+    enabled.clear();
+    check("changed while off: asked when it is switched on", decide(r, changed, on) == Load::Waiting);
+    Plugin two = collect("/p", "two/index.js", read);
+    check("new: asked", decide(r, two, on) == Load::Ask);
+
+    answer(r, two.key, two.hash, false);
+    check("refused: not asked again", decide(r, two, on) == Load::Waiting);
+    Plugin two2 = two;
+    two2.hash = "other";
+    check("refused, then changed: asked", decide(r, two2, on) == Load::Ask);
+    answer(r, two.key, two.hash, true);
+    check("allowed: runs", decide(r, two, on) == Load::Run && flag_of(r.plugins[two.key], "fresh"));
+    check("the yes is for these files only", decide(r, two2, on) == Load::Ask);
+    answer(r, one.key, changed.hash, true);
+    check("a change allowed while off runs once, to be switched on", decide(r, changed, on) == Load::Run);
+    ran(r, two, nlohmann::json::array());
+    check("a plugin that defines nothing is tried again", decide(r, two, on) == Load::Run);
+    forget_missing(r, {"one.js"});
+    check("a file that is gone is forgotten", !r.plugins.contains(two.key) && r.plugins.contains("one.js") && decide(r, two, on) == Load::Ask);
+    r = parse("{\"plugins\": {\"one.js\": 7, \"two/index.js\": {\"sha256\": 1, \"allowed\": \"yes\", \"about\": [3, {}]}}}");
+    check("damaged entries allow nothing", decide(r, one, on) == Load::Ask && decide(r, two, on) == Load::Ask);
+    Plugin big = one;
+    big.hash.clear();
+    r.plugins["one.js"] = {{"sha256", ""}, {"allowed", true}};
+    check("no hash is never allowed", decide(r, big, on) == Load::Ask);
+    r.plugins["one.js"] = {{"big", true}};
+    check("too big: said once, then when it is switched on", decide(r, big, on) == Load::Waiting);
+
+    // ---- entries of the record with something of another type: left out, so asked again, and nothing throws
+    for (const char* wrong : {"7", "null", "[]", "{\"sha256\": 1}", "{\"allowed\": \"yes\"}", "{\"fresh\": 1}", "{\"turnOn\": []}", "{\"big\": \"\"}",
+             "{\"about\": {}}", "{\"about\": [3]}", "{\"about\": [{}]}", "{\"about\": [{\"name\": \"\"}]}", "{\"about\": [{\"name\": 1}]}",
+             "{\"about\": [{\"name\": \"A\", \"description\": 1}]}", "{\"about\": [{\"name\": \"A\", \"authors\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"security\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"privacy\": \"x\"}]}", "{\"about\": [{\"name\": \"A\", \"flux\": \"x\"}]}",
+             "{\"about\": [{\"name\": \"A\", \"protects\": \"x\"}]}", "{\"about\": [{\"name\": \"A\", \"required\": 1}]}", "{\"about\": [{\"name\": \"A\", \"options\": [1]}]}",
+             "{\"about\": [{\"name\": \"A\", \"options\": [{\"type\": \"3\"}]}]}", "{\"about\": [{\"name\": \"A\", \"options\": [{\"key\": 1}]}]}",
+             "{\"about\": [{\"name\": \"A\", \"options\": [{\"type\": 4, \"options\": [{\"label\": 1}]}]}]}"}) {
+        r = parse(std::string("{\"plugins\": {\"x.js\": {\"allowed\": true, \"sha256\": \"1\"}, \"one.js\": ") + wrong + "}}");
+        if (r.plugins.contains("one.js") || !r.plugins.contains("x.js") || decide(r, one, on) != Load::Ask) { check(wrong, false); break; }
+    }
+    check("damaged entries are left out, the others stay", r.plugins.size() == 1);
+    json whole = {{"name", "A"}, {"description", "d"}, {"authors", {"me"}}, {"privacy", json::array()}, {"security", {"s"}}, {"protects", true}, {"menus", json::array()}, {"flux", {"X"}}, {"gateway", {"Y"}},
+                  {"options", {{{"key", "k"}, {"type", 4}, {"description", ""}, {"default", nullptr}, {"options", {{{"label", "l"}, {"value", 1}}}}}}}};
+    r = {};
+    ran(r, one, json::array({whole}));
+    check("what Cinder writes itself is read again", parse(dump(r)).plugins == r.plugins);
+
+    // ---- whole sessions, one after the other, on a made-up disk
+    struct Machine {
+        std::map<std::string, std::string> files{{"/u/a.js", "definePlugin({ name: \"A\" })"}};
+        std::set<std::string> cut, own;              // files that throw after what they define; Cinder's own plugins
+        std::map<std::string, std::vector<std::string>> defines{{"a.js", {"A"}}, {"b.js", {"B"}}, {"two.js", {"T1", "T2"}}};
+        std::string record;
+        bool has_record = false, listed = true, ask = true, dead = false;
+        bool record_full = false, settings_full = false, settings_linked = false;
+        std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
+        std::map<std::string, std::string> broken;   // Cinder's list: name -> why
+        std::vector<std::string> log;                // what ran and what was written, in order
+        int changed = 0, loaded = 0, failed = 0;
+        Loader l;
+        void start() {
+            l = Loader();
+            l.own = own;
+            now = disk; log.clear(); loaded = failed = 0;
+            l.host.run = [this](const Plugin& p, json& about) {
+                log.push_back("run " + p.key);
+                if (dead) return false;
+                about = json::array();
+                for (const std::string& n : defines[p.key]) about.push_back({{"name", n}, {"enabledByDefault", true}, {"off", "x"}});
+                return !cut.count(p.key);
+            };
+            l.host.loaded = [](const std::string&) {};
+            l.host.blocked = [this](const std::string& n) { return broken.count(n) > 0; };
+            l.host.why = [this](const std::string& n) { return broken[n]; };
+            l.host.on = [this](const std::string& n) { return !broken.count(n) && now.count(n) && now[n]; };
+            l.host.has_switch = [this](const std::string& n) { return now.count(n) > 0; };
+            l.host.set_switch = [this](const std::string& n, bool v) { if (settings_linked) return false; now[n] = v; return true; };   // (settings.cpp notices a full disk later)
+            l.host.flush = [this] { if (settings_full) return false; if (!settings_linked) disk = now; log.push_back("settings"); return true; };
+            l.host.drop = [this](const std::string& n) { now.erase(n); };
+            l.host.write_record = [this](const std::string& s) { if (record_full) return false; record = s; has_record = true; log.push_back("record"); return true; };
+            l.host.changed = [this] { changed++; };
+            Disk d;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.ask = ask;
+            for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
+            d.read = [this](const std::string& p, std::string& out) { auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
+            l.load(d, loaded, failed);
+        }
+        void end() { if (!settings_full && !settings_linked) disk = now; }   // Discord is closed
+        void flip(const std::string& n, bool v) { now[n] = v; l.sync(n); }
+        bool ran(const char* key) const { return std::find(log.begin(), log.end(), std::string("run ") + key) != log.end(); }
+        bool asks(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return true; return false; }
+        bool say(const char* key, bool yes) { for (const json& q : l.questions()) if (q["key"] == key) return l.answer(key, q["sha256"], yes); return false; }
+        json stub(const char* n) const { for (const json& s : l.stubs) if (s["name"] == n) return s; return nullptr; }
+    };
+
+    Machine m;
+    m.start();
+    check("no record: a file that is there already is asked about, not run", !m.ran("a.js") && m.asks("a.js") && m.changed == 1);
+    m.start();
+    check("... at the next start as well", !m.ran("a.js") && m.asks("a.js"));
+    check("another version of it can't be answered", !m.l.answer("a.js", "other", true) && !m.l.answer("a.js", "", true) && m.asks("a.js"));
+    check("Allow: saved, and it doesn't run yet", m.say("a.js", true) && !m.ran("a.js") && !m.asks("a.js"));
+    m.end(); m.start();
+    check("the next start: runs, is on, and that is on the disk before the record forgets the answer",
+          m.ran("a.js") && m.now["A"] && m.log == (std::vector<std::string>{"run a.js", "settings", "record"}) && m.loaded == 1);
+    check("what is off for now isn't remembered", !parse(m.record).plugins["a.js"]["about"][0].contains("off"));
+    m.end(); m.start();
+    check("then without any question or new switch", m.ran("a.js") && m.log.size() == 1 && m.l.questions().empty());
+
+    // switched off and on in a session
+    m.flip("A", false); m.end(); m.start();
+    check("off: not loaded, and on the page with what it said", !m.ran("a.js") && m.stub("A")["enabledByDefault"] == true && !m.stub("A").contains("off"));
+    m.flip("A", true);
+    check("switched on during the session: loaded at once, no question", m.ran("a.js") && m.l.questions().empty() && m.changed == 2);
+    m.flip("A", false); m.flip("A", true);
+    check("... and only once", std::count(m.log.begin(), m.log.end(), "run a.js") == 1);
+    m.end();
+    m.files["/u/a.js"] += " ";
+    m.start();
+    check("changed: asked, not run", !m.ran("a.js") && m.asks("a.js") && m.l.questions()[0]["changed"] == true && m.l.questions()[0]["name"] == "A");
+    m.flip("A", false); m.flip("A", true);
+    check("switched on during the session: asked again, not run", !m.ran("a.js") && m.l.questions()[0]["count"] == 2);
+    check("Keep it off", m.say("a.js", false) && !m.now["A"]);
+    m.end(); m.start();
+    check("refused: not asked at the next start", !m.asks("a.js") && !m.ran("a.js"));
+    m.flip("A", true);
+    check("... but when it is switched on", m.asks("a.js") && !m.ran("a.js"));
+
+    // the switch can't be saved
+    for (bool linked : {false, true}) {
+        m = Machine(); m.start(); m.say("a.js", true); m.end();
+        (linked ? m.settings_linked : m.settings_full) = true;
+        m.start();
+        check("the switch isn't saved: it runs, and the answer stays in the record", m.ran("a.js") && flag_of(parse(m.record).plugins["a.js"], "fresh"));
+        m.end();
+        m.settings_full = m.settings_linked = false;
+        m.start();
+        check("... so the next start turns it on again", m.ran("a.js") && m.now["A"] && m.disk["A"] && !flag_of(parse(m.record).plugins["a.js"], "fresh"));
+    }
+    // answered, but the switch it had could not be turned on
+    m = Machine(); m.disk["A"] = false; m.start(); m.say("a.js", true); m.end(); m.start(); m.flip("A", false); m.end();
+    m.files["/u/a.js"] += " "; m.start();
+    m.flip("A", true); m.settings_full = true;
+    check("changed, switched on and allowed while settings.json can't be written", m.say("a.js", true));
+    m.settings_full = false; m.start();
+    check("... on after the next start all the same", m.ran("a.js") && m.now["A"] && m.disk["A"]);
+    // The same, and then the switch can't be saved at the next start either. A later "off" is what counts.
+    for (int off : {0, 1, 2}) {   // 0: never switched off, 1: after it ran, 2: right after the answer
+        m = Machine(); m.disk["A"] = false; m.start(); m.say("a.js", true); m.end(); m.start(); m.flip("A", false); m.end();
+        m.files["/u/a.js"] += " "; m.start();
+        m.flip("A", true); m.settings_full = true;
+        m.say("a.js", true);
+        check("the yes waits in the record", flag_of(parse(m.record).plugins["a.js"], "turnOn"));
+        if (off == 2) m.flip("A", false);
+        m.start();
+        check("it runs, unless it was switched off again", m.ran("a.js") == (off != 2) && m.now["A"] == (off != 2));
+        m.settings_full = false;
+        m.l.sync("A");
+        if (off == 1) m.flip("A", false);
+        if (off) m.end();
+        m.start();
+        check(off ? "switched off after the yes: stays off" : "not switched off: turned on again", m.now["A"] == !off);
+        m.end(); m.start();
+        check("... and at the start after that", m.now["A"] == !off && m.ran("a.js") == !off && !m.asks("a.js"));
+    }
+    // a new file has one switch, under its own name: the last click before the restart counts
+    for (bool on : {false, true}) {
+        m = Machine(); m.start(); m.say("a.js", true); m.flip("a.js", true); m.flip("a.js", false);
+        if (on) m.flip("a.js", true);
+        m.end(); m.start();
+        check(on ? "allowed, off and on again: on" : "allowed, then off: off", m.ran("a.js") && m.now["A"] == on);
+        m.end(); m.start();
+        check("... and at the start after that", m.ran("a.js") == on && m.now["A"] == on);
+    }
+    // a plugin that is called like its file: that switch is its own
+    for (bool clicked : {false, true}) {
+        m = Machine(); m.defines["a.js"] = {"a.js"}; m.start();
+        if (clicked) m.flip("a.js", true);
+        m.say("a.js", true); m.end(); m.start();
+        check("called like its file: on after Allow", m.ran("a.js") && m.now["a.js"]);
+        m.end(); m.start();
+        check("... and it keeps its settings", m.ran("a.js") && m.now["a.js"] && m.disk["a.js"]);
+        m.flip("a.js", false); m.end(); m.start();
+        check("... also when it is switched off", !m.ran("a.js") && m.disk.count("a.js") && !m.disk["a.js"]);
+    }
+    // what is no "off" by the user: a switch that could not be turned on, and Cinder's list
+    for (bool linked : {false, true}) {
+        m = Machine(); m.start(); m.say("a.js", true); m.end();
+        (linked ? m.settings_linked : m.settings_full) = true;
+        m.start();
+        if (!linked) m.broken["A"] = "";
+        m.l.sync("A"); m.l.sync("A");
+        check("off, but not by the user: the yes stays", flag_of(parse(m.record).plugins["a.js"], "fresh"));
+    }
+    // answered, but the answer could not be saved
+    m = Machine(); m.start(); m.record_full = true;
+    check("the answer can't be saved: says so", !m.say("a.js", true) && !m.asks("a.js"));
+    m.record_full = false; m.end(); m.start();
+    check("... it doesn't run, and is asked about again", !m.ran("a.js") && m.asks("a.js"));
+
+    // Cinder's list of what this version of Discord broke
+    m = Machine(); m.start(); m.say("a.js", true); m.end();
+    m.broken["A"] = "Discord changed. "; m.start();
+    check("just allowed, but on the list: not a line of it runs", !m.ran("a.js") && m.l.questions().empty());
+    check("... its card says why", m.stub("a.js")["off"] == "Off in this version of Discord: Discord changed. It comes back by itself.");
+    m.l.sync("a.js"); m.flip("a.js", true);
+    check("... also when it is switched on", !m.ran("a.js"));
+    m.now.erase("a.js"); m.end(); m.broken.clear(); m.start();
+    check("off the list: the answer still counts", m.ran("a.js") && m.now["A"]);
+    m.end(); m.files["/u/two.js"] = "x"; m.start(); m.say("two.js", true); m.end(); m.start();
+    check("two plugins in one file", m.ran("two.js") && m.now["T1"] && m.now["T2"]);
+    m.end(); m.broken["T2"] = ""; m.start();
+    check("one of them is on the list: none of the file runs, the other files do", !m.ran("two.js") && m.ran("a.js") && m.stub("T1")["off"] == "Off in this version of Discord. It comes back by itself.");
+    m.flip("T1", false); m.flip("T1", true);
+    check("... also when the other one is switched on", !m.ran("two.js"));
+    m = Machine(); m.start(); m.say("a.js", true); m.end(); m.broken["a.js"] = ""; m.start();
+    check("on the list under its file's name", !m.ran("a.js"));
+    Plugin names;
+    names.files = {{"/u/x.js", "a({name:'One', \"name\" : \"Two\", name :\n`Three`, name: four, rename, name"}};
+    check("names as they stand in the code", written_names(names) == (std::vector<std::string>{"One", "Two", "Three"}));
+
+    // damage
+    for (const char* bad_record : {"", "{", "[]", "null", "{\"plugins\": 3", "{\"plugins\": {\"a.js\": {\"allowed\": true, \"about\": [{\"name\": 7}]}}}"}) {
+        m = Machine(); m.start(); m.say("a.js", true); m.end(); m.record = bad_record; m.start();
+        check("record damaged: asked", !m.ran("a.js") && m.asks("a.js"));
+        if (json::parse(bad_record, nullptr, false).is_discarded()) check("... and it stays as it is", m.record == bad_record);
+    }
+    m = Machine(); m.start(); m.say("a.js", true); m.end(); m.has_record = false; m.record = "";
+    m.start();
+    check("record deleted: asked", !m.ran("a.js") && m.asks("a.js"));
+    m = Machine(); m.start(); m.say("a.js", true); m.end(); m.dead = true; m.start();
+    check("its code fails: tried again at the next start", m.failed == 1 && flag_of(parse(m.record).plugins["a.js"], "fresh"));
+    m = Machine(); m.start(); m.say("a.js", true); m.end(); m.listed = false;
+    auto files = m.files; m.files.clear(); m.start();
+    check("the folder can't be read: no answer is forgotten", parse(m.record).plugins.contains("a.js"));
+    m.listed = true; m.files = files; m.start();
+    check("... and it runs once it can be read", m.ran("a.js"));
+    m.files.clear(); m.start();
+    check("an empty folder that was read: forgotten", parse(m.record).plugins.empty());
+    m = Machine(); m.ask = false; m.start();
+    check("working on Cinder: runs, and leaves no trace", m.ran("a.js") && !m.has_record);
+
+    // ---- the list for the page (Loader::page)
+    {
+        using List = std::vector<std::string>;
+        auto entry = [](const std::string& n) {
+            json e = json::parse(R"({"description": "d", "authors": [], "options": [], "menus": [], "flux": [], "gateway": []})");
+            e["name"] = n;
+            return e;
+        };
+        auto names = [](const json& list, bool user) { List out; for (const json& p : list) if (p["user"] == user) out.push_back(p["name"].get<std::string>()); return out; };
+        auto card = [](const json& list, const std::string& n) { for (const json& p : list) if (p["name"] == n) return p; return json::object(); };
+        const std::string nul("Quiet\0", 6);
+        const json none = json::array(), ours = json::array({entry("Quiet"), entry("Loud")});
+        auto fresh = [&] { m = Machine(); m.own = {"Quiet", "Loud"}; m.start(); m.say("a.js", true); m.end(); };
+        auto page = [&](const json& now) { return m.l.page(ours, now); };
+
+        check("names: a control character or nothing is none", good_name("Quiet") && good_name("\xc3\x96l") && !good_name("") && !good_name(nul) &&
+              !good_name("a\nb") && !good_name("a\x7f") && !good_name("a\xc2\x85"));
+        fresh(); m.start();
+        json now = json::array({entry("Loud"), entry("A"), entry(nul), entry("A"), entry("Quiet")});
+        now[0]["description"] = "changed";
+        for (const char* k : {"required", "hidden", "enabledByDefault", "fileName"}) now[1][k] = true;
+        now[1]["off"] = "x"; now[1]["user"] = false;
+        json list = page(now);
+        check("page: Cinder's own first, then new names, each once", names(list, false) == List{"Quiet", "Loud"} && names(list, true) == List{"A"});
+        check("... Cinder's own as they were before", card(list, "Loud")["description"] == "d");
+        json a = card(list, "A");
+        check("... a user plugin isn't required, hidden, on by itself or without a switch", a["required"] == false && a["hidden"] == false &&
+              a["enabledByDefault"] == false && !a.contains("off") && !a.contains("fileName") && a["loaded"] == true);
+        m.l.host.may_be_off = [](const std::string&) { return true; };
+        check("... but off when something is off in this version of Discord", card(page(now), "A")["off"] == "x");
+        now = json::array({entry("A")});
+        now[0]["privacy"] = json::parse(R"([5, "Kept."])"); now[0]["security"] = json::parse("[7]");
+        a = card(page(now), "A");
+        check("a note that is no text costs only the note", a["privacy"] == json::parse(R"(["Kept."])") && !a.contains("security"));
+        now[0]["options"] = json::parse(R"([{"type": "3"}])");
+        check("one that isn't as expected: its file still has a card", names(page(now), true) == List{"A"});
+        for (int how : {0, 1, 2}) {
+            fresh(); m.start();
+            list = page(how == 0 ? json() : how == 1 ? none : json(json::value_t::discarded));
+            check("the later list fails or leaves it out: Cinder's own stay, and it has the card that is remembered",
+                  names(list, false) == List{"Quiet", "Loud"} && names(list, true) == List{"A"});
+        }
+        fresh(); m.start();
+        list = m.l.page(json(), json::array({entry("Loud"), entry("A")}));
+        check("the first list failed: the files that ran tell which is which", names(list, false) == List{"Loud"} && names(list, true) == List{"A"});
+
+        // a file that names no plugin, or stops before it does
+        for (int how : {0, 1, 2}) {
+            fresh();
+            if (how == 2) m.dead = true;
+            else m.defines["a.js"] = {};
+            if (how == 1) m.cut = {"a.js"};
+            m.start(); list = page(none);
+            check("no plugin named: a card with the file's name, and on", m.ran("a.js") && names(list, true) == List{"a.js"} && card(list, "a.js")["fileName"] == true && m.now["a.js"]);
+            m.end(); m.start();
+            check("... runs again while it is on", m.ran("a.js") && names(page(none), true) == List{"a.js"});
+            m.flip("a.js", false); m.end(); m.start();
+            check("... switched off: not a line of it runs at the next start", !m.ran("a.js") && names(page(none), true) == List{"a.js"} && !m.asks("a.js"));
+            m.flip("a.js", true);
+            check("... and on again", m.ran("a.js"));
+            m.end(); m.dead = false; m.cut.clear(); m.defines["a.js"] = {"A"}; m.start();
+            check("... names one later: that is on, and the file's switch is gone", m.ran("a.js") && m.now["A"] && !m.now.count("a.js"));
+        }
+        fresh(); m.start(); m.end(); m.dead = true; m.start();
+        check("one that ran before and now stops: the card it had", names(page(none), true) == List{"A"} && m.now["A"]);
+        m.flip("A", false); m.end(); m.start();
+        check("... whose switch keeps it from running", !m.ran("a.js"));
+        // two plugins in one file, and one of them isn't in the later list
+        fresh(); m.defines["a.js"] = {"A", "A2"}; m.start();
+        check("every name a file is remembered by has a card", names(page(json::array({entry("A")})), true) == List{"A", "A2"} && m.now["A"] && m.now["A2"]);
+        m.flip("A", false); m.flip("A2", false); m.end(); m.start();
+        check("... and all of them off keep it from running", !m.ran("a.js"));
+        // a plugin of another file that is off
+        fresh(); m.files["/u/b.js"] = "x"; m.start(); m.say("b.js", true); m.end(); m.start(); m.flip("B", false); m.end(); m.start();
+        list = page(json::array({entry("A"), entry("B"), entry("b.js")}));
+        check("a name of a file that is off: the card is that file's", m.ran("a.js") && !m.ran("b.js") && names(list, true) == List{"A", "B"} &&
+              card(list, "B")["loaded"] == false && !card(list, "B").contains("description"));
+        // everything it is remembered by is somebody else's
+        fresh(); m.start();
+        list = m.l.page(json::array({entry("A")}), none);
+        check("no name left: its file's name, which the log doesn't get", names(list, true) == List{"a.js"} && card(list, "a.js")["loaded"] == false && m.now["a.js"]);
+        // names that aren't the file's to take: Cinder's own, one with a NUL, and another file's
+        fresh(); m.files["/u/b.js"] = "x"; m.defines["a.js"] = {"Quiet", nul, "b.js"}; m.start();
+        list = page(json::array({entry("Quiet"), entry(nul), entry("b.js")}));
+        check("names of others: the file has its own card, and turns nothing else on", m.ran("a.js") && !m.ran("b.js") && names(list, true) == List{"b.js", "a.js"} &&
+              card(list, "b.js")["loaded"] == false && !m.now.count("Quiet") && !m.now.count("b.js"));
+        m.flip("a.js", false); m.end(); m.start();
+        check("... whose switch keeps it from running", !m.ran("a.js"));
+    }
+
+    // the numbers in the log are the ones of core/user_modules.h, which js.cpp gives the engine
+    g_log.clear();
+    Disk d;
+    d.folder = "/u"; d.keys = {"locked.js", "two.js"};
+    d.read = [](const std::string& p, std::string& out) { out = "x"; return p == "/u/two.js"; };
+    Machine n;
+    n.start();
+    n.l.items.clear(); n.l.stubs = json::array(); g_log.clear();
+    n.l.load(d, n.loaded, n.failed);
+    check("a file that can't be read keeps its number", g_log.size() == 1 && g_log[0].find("user plugin 2 is new") != std::string::npos);
+    check("a plugin that never ran is on the page under its file's name, and says so", n.l.stubs[0]["name"] == "two.js" && n.l.stubs[0]["fileName"] == true);
+    m = Machine(); m.start(); m.say("a.js", true); m.end(); m.start(); m.flip("A", false); m.end(); m.start();
+    check("... one that ran has its own name", !m.stub("A").is_null() && !m.stub("A").contains("fileName"));
+
+    bool named = false;
+    for (const std::string& line : g_log) named = named || line.find("a.js") != std::string::npos || line.find("two") != std::string::npos;
+    check("no file's name in the log", !g_log.empty() && !named);
+
+    Question q;
+    q.looked(true); q.ask();
+    check("asked at the start: the switch that is on is no second reason", !q.looked(true) && q.count == 1);
+    check("off and on again: asked again", !q.looked(false) && q.looked(true) && !q.looked(true));
+
+    // ---- what the Plugins page says about a plugin (core/plugin_notes.h), whatever its JavaScript said
+    {
+        using namespace plugin_notes;
+        using List = std::vector<std::string>;
+        const json odd = {{"privacy", {5, {{"a", 1}}, nullptr, "Kept.", ""}}, {"security", {{"no", "list"}}}};
+        check("notes: what is no text is left out, the rest stays", notes_of(odd, "privacy") == List{"Kept."} && notes_of(odd, "security").empty());
+        json many = {{"privacy", json::array()}, {"security", json::array()}};
+        for (int i = 0; i < 1000; i++) many["security"].push_back("Checked by Cinder " + std::to_string(i));
+        check("notes: five of Cinder's, one less after its own line", plugin_notes::read(many, false).security.size() == 5 && plugin_notes::read(many, true).security.size() == 4);
+        many["security"] = json::array({std::string(100000, 'x')});
+        check("notes: a long one is cut", plugin_notes::read(many, false).security[0].size() == 143);
+        check("a user plugin: the core says it itself, also when the list lacks it", plugin_notes::read(many, true).unchecked && plugin_notes::read(json::object(), true).unchecked);
+        const json twice = {{"security", {"Mine.", kUnchecked, kUnchecked}}, {"privacy", json::array()}};
+        check("... and only once", plugin_notes::read(twice, true).security == List{"Mine."});
+        check("an empty list says that there is nothing to say", plugin_notes::read(twice, true).privacy.empty());
+        check("no list, or no text in it, says nothing", plugin_notes::read(json::object(), true).privacy == List{kSilent} &&
+              plugin_notes::read(json::parse(R"({"privacy": [5]})"), true).privacy == List{kSilent} && plugin_notes::read(json::parse(R"({"privacy": "x"})"), true).privacy == List{kSilent});
+        check("one of Cinder's own gets neither", !plugin_notes::read(json::object(), false).unchecked && plugin_notes::read(json::object(), false).privacy.empty());
+        check("text: a short one stays", short_text("One\ntwo", 300, 4) == "One\ntwo" && short_text("", 300, 4).empty() && short_text("abc\n\n", 3, 1) == "abc");
+        check("text: too many lines", short_text("a\n\n\n\n\nb", 300, 4) == "a...");
+        check("text: too many characters, never half of one", short_text("\xc3\xb6\xc3\xb6\xc3\xb6", 2, 1) == "\xc3\xb6\xc3\xb6...");
+        check("text: no other sign starts a line", short_text("a\xe2\x80\xa8" "b\rc\x0b" "d", 300, 1) == "a b c d");
+    }
+
+    printf("%d/%d passed\n", all - bad, all);
+    return bad ? 1 : 0;
+}

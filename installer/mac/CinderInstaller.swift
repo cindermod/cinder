@@ -21,7 +21,7 @@
 // Uninstall runs `Cinder --takeover off` (puts all of that back), then removes
 // ~/Applications/Cinder.app, the Dock entry and Cinder's Discord copies
 // (~/Library/Application Support/Cinder/builds). Settings, plugin data and themes stay unless
-// "Also delete my settings" is ticked. Discord's app bundles are never touched.
+// "also delete all data" is ticked. Discord's app bundles are never touched.
 //
 // The same binary is Cinder.app/Contents/Helpers/Cinder Link.app (bundle id dev.inimi.cinder.link),
 // the discord:// handler: it passes the URL to Cinder.app and quits.
@@ -433,10 +433,18 @@ let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userp
 let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: "[0-9A-Za-z]", count: 6), "progress-detail.txt",
                 "stock-allowed", "takeover.json", "takeover.json.tmp", "takeover.json.broken", "takeover.json.broken-[1-9]",
                 "takeover.json.broken-[1-9][0-9]", "build-result.txt", "wait-cancel", "launcher.lock"]
-let dataNames = ["settings.json", "settings.json.tmp", "datastore.json", "datastore.json.tmp",
-                 "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "notification-log.json",
-                 "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "import-vencord.json",
-                 "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log", "launcher.log.1", "install.log",
+// settings.json.damaged-<unix time in milliseconds>-<0 to 99> is what the runtime keeps of settings it can't read.
+let damaged = "settings.json.damaged-" + String(repeating: "[0-9]", count: 13)
+// cinder-settings-before-import-<unix time>.json, or -<1 to 99>.json for more in one second: made before an import of Vencord settings.
+let beforeImport = "cinder-settings-before-import-" + String(repeating: "[0-9]", count: 10)
+let dataNames = ["settings.json", "settings.json.tmp", damaged + "-[0-9]", damaged + "-[1-9][0-9]",
+                 "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp",
+                 "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "msglog.jsonl.old", "notification-log.json",
+                 "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "user-plugins.json",
+                 "user-plugins.json.tmp", "import-vencord.json",
+                 "import-vencord.imported.json", "import-vencord.read.json", beforeImport + ".json", beforeImport + "-[1-9].json",
+                 beforeImport + "-[1-9][0-9].json", beforeImport + ".json.tmp", beforeImport + "-[1-9].json.tmp",
+                 beforeImport + "-[1-9][0-9].json.tmp", "cindercore.log", "cindercore.log.1", "vpcore.log", "vpcore.log.1", "launcher.log", "launcher.log.1", "install.log",
                  "install.log.1", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page",
                  "cinder.log", "cinder.log.1", "redirect.log", "redirect.log.1", "debug-cmd.txt"]
 
@@ -449,6 +457,16 @@ func removeNamed(_ patterns: [String], folders: [String], _ failed: inout [Strin
         if kind != .typeSymbolicLink && (kind == .typeDirectory) != folders.contains(name) { continue }
         do { try fm.removeItem(atPath: cinderHome + "/" + name) } catch { failed.append(cinderHome + "/" + name) }
     }
+}
+
+/// The signed patch maps the launcher kept (cinder_mac.py MAPS_DIR), and their folder when nothing else is in it.
+func removeMaps(_ failed: inout [String]) {
+    let dir = cinderHome + "/maps"
+    guard (try? fm.attributesOfItem(atPath: dir))?[.type] as? FileAttributeType == .typeDirectory else { return }
+    for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where fnmatch("stable-osx-arm64-[0-9]*.json", name, 0) == 0 {
+        do { try fm.removeItem(atPath: dir + "/" + name) } catch { failed.append(dir + "/" + name) }
+    }
+    rmdir(dir)
 }
 
 func doUninstall(purge: Bool, _ r: Reporter) -> String {
@@ -479,6 +497,7 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Removing Cinder...")
     removeFromDock()
     removeNamed(ourNames, folders: ourFolders, &failed)
+    removeMaps(&failed)
     rmdir(backups)   // only when empty: a backup that is still there was not given back
     if purge { removeNamed(dataNames, folders: dataFolders, &failed) }
     // The app last: a second try starts from it.
@@ -666,7 +685,7 @@ final class InstallerView: FlippedView {
         rects[.dock] = NSRect(x: m, y: y, width: 250, height: 26)
         check(.dock, dock, "Add to the Dock")
         rects[.purge] = NSRect(x: m + 260, y: y, width: w - m - (m + 260), height: 26)
-        check(.purge, purge, "Uninstall: also delete my settings")
+        check(.purge, purge, "Uninstall: also delete all data")
         y += 42
 
         if busy {
@@ -794,8 +813,8 @@ final class InstallerView: FlippedView {
                 : "!Discord is not installed for this Mac user. Install it from discord.com, open it once, then run this again.")
             return
         }
-        if !install && !confirm(purge ? "Uninstall Cinder and delete its settings and plugin data?"
-                                      : "Uninstall Cinder? Your settings are kept.", ok: "Uninstall") { return }
+        if !install && !confirm(purge ? "Uninstall Cinder and delete all its data?\n\nThis deletes the settings, plugins, themes, plugin data and logs in \(cinderHome). Other files of yours in it stay."
+                                      : "Uninstall Cinder? Your settings, plugins, themes and plugin data stay in \(cinderHome).", ok: "Uninstall") { return }
         if !cinderDiscordPids().isEmpty {
             if !confirm("Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?", ok: "Close Discord") { return }
             if !quitCinderDiscord() { setStatus("!Discord with Cinder could not be closed."); return }

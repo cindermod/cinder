@@ -3,7 +3,7 @@
 /dl tree the one-line installers read. Publishes nothing by itself.
 
     python tools/release.py --dist DIST [--asset PATH[=NAME] ...] [--out OUT] [--dl-out DIR]
-    python tools/release.py --dist DIST --draft             # also: a DRAFT GitHub release
+    python tools/release.py --dist DIST --draft --signed DL --tested CODE     # also: a DRAFT GitHub release
 
 DIST is what `python install/make_manifest.py --collect DIST` gathered on a build machine; --asset
 adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
@@ -13,20 +13,29 @@ adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
 OUT (default: a new temp folder) gets:
 
     OUT/dl/        install/make_manifest.py's release folder: install.sh, install.ps1,
-                   manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
+                   index.html, manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
                    https://cinder.inimi.dev/dl serves.
     OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
     OUT/notes.md   release notes from the commit titles since the previous v* tag
 
---dry-run (the default) prints the plan and touches no network. --dl-out DIR copies OUT/dl to DIR
+--dry-run (the default) prints the plan and touches no network, except with --maps ADDRESS, which reads
+the patch maps from there. --dl-out DIR copies OUT/dl to DIR
 (new or empty), ready for rsync; it does not rsync. --draft creates a DRAFT release on GitHub
 (token from GITHUB_TOKEN, never printed), uploads the assets and downloads each one back to check
-its size and SHA-256. Publishing the draft is done by hand on GitHub. Tag: v<version>, version
+its size and SHA-256. It needs the /dl folder that was tested and signed (install/sign_release.py), makes
+the same release again and stops when a byte differs. Its manifests and signatures become assets too:
+CinderInstaller.exe finds a newer release through them. Publishing the draft is done by hand on GitHub. Tag: v<version>, version
 from tools/version.py.
+
+A draft also needs published patch maps that aren't behind this commit's finders (tools/mapbehind.py):
+--new-maps DIR has the maps made again from this commit, to compare with. A draft always reads the maps
+from the address that every Cinder uses. A dry run looks at maps only with --maps WHERE, which can be
+another address or a folder. It says what would stop a draft, and still ends with exit code 0.
 
 Standard library only.
 """
 import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
+from pathlib import Path
 import stat, tempfile, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 from xml.parsers.expat import ExpatError
 
@@ -35,9 +44,13 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "install"))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
+sys.path.append(os.path.join(REPO, "patcher"))
 import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
-from installer_runtime import QJS_MARK, runtime_evidence  # noqa: E402
+import mapbehind  # noqa: E402
+import net  # noqa: E402
+import sign_release  # noqa: E402
+from installer_runtime import QJS_MARK, has_probes, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
 
 DOCS = os.path.join(REPO, "docs", "install.md")
@@ -45,6 +58,9 @@ DOCS_TABLE = "## What each system gets today"
 GITHUB_REPO = "cindermod/cinder"
 RELEASED_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")   # as make_manifest.py writes it
 API = "https://api.github.com"
+# The signed list, as /dl has it: one list for both places, so they can't say different things.
+SIGNED_ERRORS = (ValueError, KeyError, OSError, subprocess.SubprocessError, tarfile.TarError)   # what checking the signed folder can raise
+SIGNED_ASSETS = [name + end for name in sign_release.SIGNED for end in ("", ".sig")]
 
 
 # ---- asset names ----------------------------------------------------------------------------
@@ -152,7 +168,7 @@ def pe_rcdata(path, res_id):
 
 def embedded_version(path, name):
     """The version an asset says it was built as (X.Y.Z+hash), "" when it should say but does not,
-    None for assets that carry no version (vpcore, SHA256SUMS)."""
+    None for assets that carry no version (the runtime, SHA256SUMS)."""
     try:
         if name.startswith("cinder-windows-"):
             with zipfile.ZipFile(path) as z:
@@ -208,11 +224,11 @@ QJS_SUBMODULE = "runtime/third_party/quickjs"
 
 def runtime_binaries(path, name):
     """The Cinder runtime binaries in an asset, as (where, bytes): the standalone and
-    installer copies of vpcore.dll (stamp only off Windows), the
+    installer copies of cindercore.dll (stamp only off Windows), the
     libcinder.so in the Linux bundle, the libcinder.dylib in the macOS installer. [] for the rest."""
     if name.startswith("CinderInstaller-windows-"):
-        return [(f"{name} vpcore.dll", runtime_evidence(pe_rcdata(path, 1), pe_rcdata(path, 3)))]
-    if name.startswith("vpcore-"):
+        return [(f"{name} cindercore.dll", runtime_evidence(pe_rcdata(path, 1), pe_rcdata(path, 3)))]
+    if name.startswith("cindercore-"):
         with open(path, "rb") as f:
             return [(name, f.read())]
     if name.startswith("cinder-linux-"):
@@ -262,6 +278,19 @@ def quickjs_warnings(found, expected):
                 out.append(f"{where} was built with QuickJS {c[:12]}, the submodule is {expected[:12]} "
                            "(stale objects: build it again)")
     return out
+
+
+def refuse_probes(found):
+    """ValueError when a runtime in the release has the research probes. (A Windows installer is read on Windows only;
+    installer/build.py refuses such a runtime itself.)"""
+    for name, path in sorted(found.items()):
+        try:
+            binaries = runtime_binaries(path, name)
+        except (OSError, ValueError, struct.error, tarfile.TarError, zipfile.BadZipFile):
+            continue   # quickjs_warnings says so
+        for where, data in binaries:
+            if has_probes(data):
+                raise ValueError(f"{where} was built with the research probes (runtime\\build.cmd probes): build it without them")
 
 
 # ---- release notes --------------------------------------------------------------------------
@@ -333,7 +362,7 @@ def release_notes(version, messages, prev, names, base_url="https://cinder.inimi
               "```", f"curl -fsSL {base_url}/install.sh | sh      # Linux (x86-64), macOS (Apple silicon)",
               f"irm {base_url}/install.ps1 | iex          # Windows (x64)", "```", "",
               "Or download a file below: " + ", ".join(f"`{n}`" for n in names) + ".",
-              "The files are not signed. Check them against `SHA256SUMS`."]
+              "`manifest.json` and `manifest.txt` are signed. They have the checksum of every file."]
     return "\n".join(lines) + "\n"
 
 
@@ -415,9 +444,7 @@ def check_linux_elf(data, key):
 
 def check_linux_bundle(path, name):
     """Match make_manifest.collect's Linux payload without unpacking or running it."""
-    modules = sorted("patcher/" + n for n in os.listdir(os.path.join(REPO, "patcher"))
-                     if n.endswith(".py") and not n.startswith("."))
-    required = ("libcinder.so", "cinder-scan", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", *modules)
+    required = ("libcinder.so", "cinder-scan", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", *make_manifest.linux_patcher())
     try:
         with tarfile.open(path, "r:gz") as archive:
             members = {}
@@ -552,7 +579,8 @@ def build(args):
     # notes / notes_url: what the update notice and the Updater page show of this release.
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
                                   min_updater=getattr(args, "min_updater", None), notes=update_notes(messages),
-                                  notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}")
+                                  notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
+                                  older=getattr(args, "older", None))
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
@@ -570,6 +598,7 @@ def build(args):
 
     # Check the exact copies to be published. A concurrent build can replace the source files.
     found = {name: os.path.join(assets, name) for name in found}
+    refuse_probes(found)
     notes = release_notes(version, messages, prev, [r["name"] for r in rows])
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)
@@ -580,6 +609,31 @@ def build(args):
         "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
     }
+
+
+def use_signed_options(args):
+    """Makes the draft with the signed folder's own time and --min-updater. ValueError unless it is the tested
+    folder, signed with Cinder's key."""
+    sign_release.check(Path(REPO), Path(args.signed), args.tested)
+    m = json.loads((Path(args.signed) / "manifest.json").read_bytes().decode("utf-8"))
+    for name in ("released", "min_updater"):
+        if getattr(args, name) not in (None, m.get(name)):
+            raise ValueError(f"--{name.replace('_', '-')} is not what the signed release has")
+        setattr(args, name, m.get(name))
+
+
+def add_signed(plan, signed, tested):
+    """Puts the signed folder's manifests and signatures among the assets. ValueError unless the release just
+    made is that folder, byte by byte, and the folder is still the tested and signed one."""
+    sums = [(Path(folder) / sign_release.SUMS).read_bytes() for folder in (plan["dl"], signed)]
+    if sums[0] != sums[1]:
+        raise ValueError("the release made from --dist is not the signed one: other files, another commit, "
+                         "or another --older than its dry run had")
+    sign_release.check(Path(REPO), Path(signed), tested)     # again: making the release took a while
+    for name in SIGNED_ASSETS:
+        dst = os.path.join(plan["out"], "assets", name)
+        shutil.copy2(os.path.join(signed, name), dst)
+        plan["assets"].append({"name": name, "path": dst, "size": os.path.getsize(dst), "sha256": sha256_file(dst)})
 
 
 def copy_dl(plan, dest):
@@ -606,7 +660,7 @@ def print_plan(plan, args, out=sys.stdout):
     p(f"  {r['name']:<38} {r['size']:>10} bytes  sha256 {r['sha256']}  (sums of the files above)")
     p()
     p(f"/dl tree (install.sh / install.ps1 read it): {plan['dl']}")
-    p("  install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
+    p("  index.html, install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
       f"{plan['version']}/ ({len(plan['assets']) - 1} files)")
     if plan["manifest_missing"]:
         p(f"  the installers say 'not available yet' on: {', '.join(plan['manifest_missing'])}")
@@ -627,9 +681,10 @@ def print_plan(plan, args, out=sys.stdout):
     else:
         p("Dry run: nothing was sent anywhere. With --draft this would:")
         p(f"  1. check: clean tree, version from the commit titles, commit {(plan['head'] or '?')[:12]} on {args.repo}'s")
-        p(f"     default branch, no tag or release {plan['tag']} yet, every asset present and built from this commit")
+        p(f"     main, no tag or release {plan['tag']} yet, every asset present and built from this commit")
+        p("     and the signed folder (--signed) byte by byte the release made here")
         p(f"  2. create a DRAFT release {plan['tag']} (target {(plan['head'] or '?')[:12]}, the notes above)")
-        p(f"  3. upload {len(plan['assets'])} assets, then download each one back and check its size and sha256")
+        p(f"  3. upload {len(plan['assets'])} assets and the signed folder's {', '.join(SIGNED_ASSETS)}, then download each one back and check its size and sha256")
         p("  Publishing the draft (which creates the tag) is done by hand on GitHub.")
 
 
@@ -683,7 +738,7 @@ class GitHub:
         req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
         req.add_unredirected_header("Authorization", f"Bearer {self._token}")
         try:
-            resp = urllib.request.urlopen(req, timeout=600)
+            resp = urllib.request.urlopen(req, timeout=600, context=net.context())   # (as in discord_manifests.py)
         except urllib.error.HTTPError as e:
             try:
                 msg = json.loads(e.read().decode() or "{}").get("message", "")
@@ -790,6 +845,32 @@ def local_problems(plan, args):
     return problems
 
 
+def map_report(plan, args):
+    """[(level, map, why)]: how the published patch maps are behind this commit's finders. For a draft always
+    the ones users get: another place can be up to date while theirs is behind."""
+    where = mapbehind.mapapply.DEFAULT_MAP_BASE if args.draft else args.maps
+    return mapbehind.check(where, args.new_maps or [], [r["name"] for r in plan["assets"]], plan["version"])
+
+
+def map_problems(rows, args):
+    """The rows of map_report that stop a draft."""
+    stop = {mapbehind.MUST} | (set() if args.allow_ptb_behind else {mapbehind.PTB})
+    return [f"patch map {name}: {why}" + (" (or --allow-ptb-behind)" if level == mapbehind.PTB else "")
+            for level, name, why in rows if level in stop]
+
+
+def print_maps(rows, args, out=None):
+    out = out or sys.stdout
+    print("Patch maps that are behind this commit's finders:" if rows else
+          "Patch maps: the published ones are up to date with this commit's finders.", file=out)
+    stop = map_problems(rows, args)
+    for row in rows:
+        print(f"  {'STOPS A DRAFT' if map_problems([row], args) else 'only a note  '}  {row[1]}: {row[2]}", file=out)
+    if stop:
+        print("  docs/patch-maps.md, \"Before a release\", says what to do."
+              + ("" if args.draft else " This is a dry run, so it ends with exit code 0 all the same."), file=out)
+
+
 def github_repo_of(url):
     """owner/name of a github.com remote URL (https, ssh:// or git@github.com:owner/name), else None."""
     url = url.strip()
@@ -817,11 +898,13 @@ def origin_is(url, repo):
     return found is not None and found.lower() == repo.lower()
 
 
-def default_branch(gh, args):
-    """The repo's default branch, after fetching it and the tags from origin (so the notes start at
-    the newest tag and the branch check sees what GitHub has). Raises GitHubError."""
-    info = gh.request("GET", f"/repos/{args.repo}")
-    branch = (info or {}).get("default_branch") or "main"
+RELEASE_BRANCH = "main"   # GitHub's default branch is develop: new work goes there first
+
+
+def fetch_release_branch(args):
+    """RELEASE_BRANCH, after fetching it and the tags from origin (so the notes start at the newest
+    tag and the branch check sees what GitHub has). Raises GitHubError."""
+    branch = RELEASE_BRANCH
     rc, url = _run_git("remote", "get-url", "origin")
     if rc != 0 or not origin_is(url, args.repo):
         raise GitHubError(f"the git remote 'origin' is not github.com/{args.repo} ({url.strip() or 'none'})")
@@ -920,13 +1003,20 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
+    ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its versions")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
                     help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="print the plan, no network (the default)")
+    mode.add_argument("--dry-run", action="store_true", help="print the plan, no network except with --maps ADDRESS (the default)")
     mode.add_argument("--draft", action="store_true", help="create a DRAFT GitHub release and upload the assets")
+    ap.add_argument("--signed", metavar="DIR", help="for --draft: the /dl folder that was tested and signed")
+    ap.add_argument("--tested", metavar="CODE", help="for --draft: that folder's code (install/sign_release.py look)")
     ap.add_argument("--dl-out", metavar="DIR", help="also lay out the /dl tree in DIR (new or empty), ready to rsync")
     ap.add_argument("--allow-missing", action="store_true", help="--draft even when some assets are missing")
+    ap.add_argument("--maps", metavar="WHERE", help="for a dry run: look at the patch maps in this folder or at this address "
+                                                    f"(read from there). A draft always looks at {mapbehind.mapapply.DEFAULT_MAP_BASE}")
+    ap.add_argument("--new-maps", action="append", metavar="DIR", help="maps made again from this commit (repeatable)")
+    ap.add_argument("--allow-ptb-behind", action="store_true", help="--draft even when a PTB patch map is behind")
     ap.add_argument("--repo", default=GITHUB_REPO, help=f"default: {GITHUB_REPO}")
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):   # commit titles may hold characters a Windows console code page lacks
@@ -936,6 +1026,10 @@ def main(argv=None):
         ap.error("--released must be a UTC time like 2026-01-31T12:00:00Z")   # (`python -c` on Windows adds a \r)
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
+
+    if args.draft and args.maps is not None:
+        ap.error("--maps is for a dry run: a draft always looks at the maps users get, "
+                 f"{mapbehind.mapapply.DEFAULT_MAP_BASE}")
 
     gh = branch = None
     if args.draft:
@@ -953,9 +1047,17 @@ def main(argv=None):
             for x in early:
                 print(f"  {x}", file=sys.stderr)
             return 1
+        if not (args.signed and args.tested):
+            print("error: --draft needs --signed DIR and --tested CODE: a release goes out signed", file=sys.stderr)
+            return 2
+        try:
+            use_signed_options(args)
+        except SIGNED_ERRORS as e:
+            print(f"error: {args.signed}: {e}", file=sys.stderr)
+            return 1
         gh = GitHub(args.repo, token)
         try:
-            branch = default_branch(gh, args)   # also fetches the tags, before the notes are written
+            branch = fetch_release_branch(args)   # also fetches the tags, before the notes are written
         except GitHubError as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
@@ -967,11 +1069,25 @@ def main(argv=None):
     if args.dl_out:
         copy_dl(plan, args.dl_out)
     print_plan(plan, args)
+    maps = []
+    if args.draft or args.maps:
+        maps = map_report(plan, args)
+        print()
+        print_maps(maps, args)
+    elif args.new_maps:
+        print("\nPatch maps: not looked at. --new-maps also needs --maps in a dry run.")
+    else:
+        print("\nPatch maps: not looked at (--maps does, a draft always does).")
     if not args.draft:
         return 0
 
     try:
-        problems = local_problems(plan, args) + remote_problems(plan, args, gh, branch)
+        add_signed(plan, args.signed, args.tested)
+    except SIGNED_ERRORS as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    try:
+        problems = local_problems(plan, args) + map_problems(maps, args) + remote_problems(plan, args, gh, branch)
         if problems:
             print("not making the draft:", file=sys.stderr)
             for x in problems:

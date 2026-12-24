@@ -120,7 +120,32 @@ def test_build_map():
         m = pm.build_map(d, "win", "x64", "canary", "0.36.0", "supported", {"scans": "65/65"})
         assert m["status"] == "supported" and m["checks"] == {"scans": "65/65"}
         json.loads(pm.canonical_json(m))          # it is plain JSON
+        assert "removed" not in m
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0", removed=["gateway_peek", "row_message_id", "menu_user_kind_build"])
+        assert m["symbols"] == {} and m["fields"] == {} and m["missing"] == ["gateway_peek", "menu_user_kind_build"]
+        assert m["removed"] == ["gateway_peek", "menu_user_kind_build", "row_message_id"]
+        try:
+            pm.build_map(d, "win", "x64", "stable", "0.36.0", removed=["not_there"])
+            assert False, "only what is there can be removed"
+        except ValueError as e:
+            assert "not_there" in str(e)
+        # what the map before removed stays removed, also what this scan didn't find or report at all
+        last = {"removed": ["gateway_peek", "old_field", "old_symbol"], "missing": ["gateway_peek", "old_symbol", "other"]}
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0", removed=["row_message_id"], earlier=last)
+        assert m["removed"] == ["gateway_peek", "old_field", "old_symbol", "row_message_id"] and m["symbols"] == m["fields"] == {}
+        assert m["missing"] == ["gateway_peek", "menu_user_kind_build", "old_symbol"]
+        assert "removed" not in pm.build_map(d, "win", "x64", "stable", "0.36.0", earlier={"missing": ["gateway_peek"]})
+        # with a reason: a helper isn't missing; what was removed is, whatever could stand in for it
         info = json.load(open(os.path.join(d, "build.json")))
+        write(os.path.join(d, "build.json"), json.dumps({**info, "warnings": [*info["warnings"], {"patch": "symbol:ui_aux_1f", "error": "x"}]}).encode())
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0")
+        assert m["missing"] == ["menu_user_kind_build"] and m["not_in_this_build"] == {"ui_aux_1f": pm.map_notes.HELPER}
+        assert list(m)[list(m).index("missing") + 1] == "not_in_this_build"
+        text = pm.debug_jsonc(m, "x.json", info)
+        assert json.loads("\n".join(line.split("  // ")[0] for line in text.split("\n")[1:])) == m
+        last = {"removed": ["ui_aux_1f"], "missing": [], "not_in_this_build": {"ui_aux_1f": "x"}}
+        again = pm.build_map(d, "win", "x64", "stable", "0.36.0", earlier=last)
+        assert again["missing"] == ["menu_user_kind_build", "ui_aux_1f"] and "not_in_this_build" not in again
         write(os.path.join(d, "build.json"), json.dumps({**info, "status": "failed"}).encode())
         try:
             pm.build_map(d, "win", "x64", "stable", "0.36.0")
@@ -343,6 +368,8 @@ def test_debug_cli_and_notes():
 
 
 if __name__ == "__main__":
+    import mapneeds
+    mapneeds.NEEDS = {}                     # as conftest.py has it: these maps are made up
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
             fn()

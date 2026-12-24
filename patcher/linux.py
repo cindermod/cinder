@@ -61,11 +61,20 @@ sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 import keep  # noqa: E402  (backups: written once, never over another)
 from keep import PART  # noqa: E402
-from buildinfo import sha256_file  # noqa: E402
+from buildinfo import mounted_in, sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
+# The modules here that only the Windows and macOS scans, or work in the repo, use. They are not part
+# of the Linux app: not in the bundle (install/make_manifest.py), not copied into <data>/app, and not
+# in modules_hash, so changing a Windows finder does not rescan every Linux install. A list of what to
+# leave out, so that a new module is in by default (patcher/tests/test_linux_modules.py checks it).
+NOT_LINUX = frozenset(name + ".py" for name in (
+    "anchor_rules", "check", "elf_arm64", "fields", "gen_native_patterns", "mac_symbols", "mac_ui_symbols", "macho",
+    "map_notes", "native_anchors", "native_fields", "native_patterns", "pe_arm64", "phxpatch", "port_symbols",
+    "update", "winarm64_patch", "winarm64_symbols"))
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
 # long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
 SCAN_TIMEOUT = 120
+START_WAIT = 30   # and how long a second start waits for the one that is getting Cinder ready
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
@@ -91,7 +100,7 @@ EXIT_RELAUNCH = 6    # --apply-staged: a new Cinder release is in (linux_update.
 CHECK_EVERY = 6 * 3600   # the launcher's background release check (linux_update.CHECK_EVERY)
 # What a self-update keeps besides app/ (linux_update.py): a fresh install or an uninstall removes it.
 SELF_UPDATE_FILES = ("update.json", "update.json.lock", "update-request.json", "update.lock", "update-check.lock",
-                     "linux.json.prev")
+                     "update-stage.lock", "linux.json.prev")
 
 
 def data_dir():
@@ -660,8 +669,8 @@ def phoenix_sha256(path, root):
 
 
 def patcher_hash():
-    """Every patcher module and the scanner binary: a finder change anywhere rescans."""
-    # buildinfo's hash over every module here, for symbols-cache.json. The Windows and macOS builds
+    """The app's patcher modules and the scanner binary: a change to either rescans."""
+    # buildinfo's hash over app_modules, for symbols-cache.json. The Windows and macOS builds
     # (build.json) hash buildinfo.PATCHER_FILES instead: the modules their scan runs, which the frozen
     # Cinder.exe ships. Each list keys its own cache; making them one would rescan or rebuild every
     # install once for nothing. The scanner's hash joins it: a new cinder-scan rescans.
@@ -681,8 +690,13 @@ def internal_errors(errors):
     return [name for name, why in errors if INTERNAL_ERROR in why]
 
 
+def app_modules(folder=HERE):
+    """The names of the patcher modules the Linux app is made of, sorted."""
+    return sorted(n for n in os.listdir(folder) if n.endswith(".py") and n not in NOT_LINUX)
+
+
 def modules_hash():
-    return buildinfo.patcher_hash(HERE, sorted(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.py"))))
+    return buildinfo.patcher_hash(HERE, app_modules())
 
 
 class ScanFailed(SystemExit):
@@ -1162,7 +1176,7 @@ def exited(root, key, rc, secs, tell=None):
     n = old + 1
     st["crashes"] = {key: {"count": n, "at": int(time.time())}}
     save_state(root, st)
-    log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see vpcore.log")
+    log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see cindercore.log")
     if n < CRASH_LIMIT:
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
@@ -1260,7 +1274,7 @@ if [ -n "$advice" ]; then
       --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
    esac
    notify-send -a Cinder "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder." 2>/dev/null
-   exec "$bin" "$@"
+   exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
 fi
 [ -d "$rt" ] || (umask 077 && mkdir -p "$rt") 2>/dev/null
 case "${{1:-}}" in
@@ -1272,13 +1286,20 @@ esac
 # points discord:// at itself; `linux.py --relink` points it back at this script while it starts,
 # so links keep coming here (and get Cinder again once Cinder can run).
 stock() {{
-   [ -x "$bin" ] || exit 1
+   if [ ! -x "$bin" ]; then   # moved: linux.py may have written this script anew, for where Discord is now
+      [ -z "${{CINDERLAUNCH_MOVED:-}}" ] && [ -f "$0" ] && [ "$self" != "$(stat -Lc '%s %Y %i' "$0" 2>/dev/null)" ] &&
+         CINDERLAUNCH_MOVED=1 exec "$0" "$@"
+      unlock
+      exit 1
+   fi
+   unlock without-cinder
    [ -n {desktop_id} ] && ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --relink </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
    exec "$bin" "$@"
 }}
+self="$(stat -Lc '%s %Y %i' "$0" 2>/dev/null)"
 # Cinder's own updates (linux_update.py): a release downloaded and asked for goes in now, before
 # Discord starts (then this script, rewritten, starts again); every 6 hours, or when the Updater page
-# asks, a check runs in the background.
+# asks, a check runs in the background. (9>&-: this script may be here again with the lock below, which is not for them.)
 if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-pending)"' "$data/update.json" 2>/dev/null; then
    # A crash just after app/ moved aside leaves the updater itself in app.prev/.
    # Only this recovery call may use it. Scans, checks and user commands keep the configured CLI.
@@ -1291,23 +1312,64 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
       apply_cli="$data/app.prev/patcher/linux.py"
    fi
    said=$(note)
-   CINDER_DATA_DIR="$data" "$py" "$apply_cli" --apply-staged </dev/null >"$said" 2>&1
+   CINDER_DATA_DIR="$data" "$py" "$apply_cli" --apply-staged </dev/null >"$said" 2>&1 9>&-
    rc=$?
    say "$said"
    [ $rc = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
 fi
 if [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || [ -z "$(find "$data/update.json" -mmin -{check_mins} 2>/dev/null)" ]; }}; then
-   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
+   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 9>&- & )
 fi
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so start straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
+# One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
+# it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
+unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
+   [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
+   exec 9>&-
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED
+}}
+waited="${{CINDERLAUNCH_WAITED:-}}" ready=
+unset CINDERLAUNCH_WAITED
+if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
+   command -v flock >/dev/null 2>&1 && mkdir -p "$rt" 2>/dev/null && (: >>"$rt/start.lock") 2>/dev/null; then
+   exec 9>>"$rt/start.lock"
+   n=0
+   while flock -n 9 2>/dev/null; rc=$?; [ $rc = 1 ] && [ $n -lt {start_wait} ]; do n=$((n + 1)); sleep 1; done
+   if [ $rc = 1 ]; then   # (another code: no locks on this file system; it goes on without)
+      exec 9>&-
+      said=$(note)
+      echo "cinder: another start is still getting Cinder ready after {start_wait} s: Discord starts without it" >"$said"
+      say "$said"
+      notify-send -a Cinder "Cinder is still getting ready" "Discord opens without it this time." 2>/dev/null
+      stock "$@"
+   fi
+   export CINDERLAUNCH_LOCK=$$
+   if [ $n != 0 ]; then   # the other start is done, and may have written this script anew
+      [ -f "$0" ] && CINDERLAUNCH_WAITED=1 exec "$0" "$@"
+      unlock
+      exec "$bin" "$@"
+   fi
+   rm -f "$rt/start.stock" "$rt/start.ready"
+fi
+if [ -n "$waited" ]; then   # what the other start left
+   if [ "$(cat "$rt/start.stock" 2>/dev/null)" = "$want" ]; then
+      unlock
+      [ $# = 0 ] && exit 0   # it opened Discord without Cinder; only a link still has to go there
+      stock "$@"
+   fi
+   # It went on with Cinder, but a part of its scan is tried again: by the next start, not by those that waited.
+   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && [ -f "$rt/libcinder.so" ] && ready=1
+   rm -f "$rt/start.stock"
+fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
-if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
+if [ -z "$ready" ] && [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
    said=$(note)
-   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1
+   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1 9>&-
    say "$said"
    [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
+   unlock
    exec "$bin" "$@"   # Cinder was uninstalled from the question
 fi
 # Paused (install.sh --check-update): no Cinder release supports this Discord build yet, so it starts
@@ -1324,18 +1386,20 @@ if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    fi
    stock "$@"
 fi
-if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
+if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }}; then
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
    rc=$?
    say "$said"
    case $rc in
-      0) ;;
+      0) [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] || [ "$want" = "$(cat "$rt/stamp" 2>/dev/null)" ] ||
+            {{ printf '%s' "$want" >"$rt/start.ready"; }} 2>/dev/null ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
       *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: $cinder --status" 2>/dev/null
          stock "$@" ;;
    esac
 fi
+unlock
 # The symbols come from a signed map older than this Cinder: look for a refreshed one now and then, in the
 # background, for the next start (refresh_map).
 if [ -n "$(find "$rt/map-refresh" -mmin +360 2>/dev/null)" ]; then
@@ -1444,7 +1508,7 @@ def git_version(src):
 
 
 def copy_app(root, runtime, scanner):
-    """libcinder.so, cinder-scan and every patcher module into <root>/app, replaced as a whole. A file in the
+    """libcinder.so, cinder-scan and the patcher (app_modules) into <root>/app, replaced as a whole. A file in the
     old one that isn't Cinder's is kept (take_apart)."""
     app = app_dir(root)
     new = app + ".new"
@@ -1458,7 +1522,7 @@ def copy_app(root, runtime, scanner):
     except OSError as e:
         sys.exit(f"cinder: Cinder was not installed. {e.filename}: {e.strerror}")
     os.makedirs(os.path.join(new, "patcher"))
-    modules = sorted(glob.glob(os.path.join(HERE, "*.py")))
+    modules = [os.path.join(HERE, name) for name in app_modules()]
     # linux_update.py's shared half: next to it in a bundle, in launcher/ of a checkout (where
     # linux_update.py finds it)
     shared = os.path.join(os.path.dirname(HERE), "launcher", "updater.py")
@@ -1560,7 +1624,7 @@ def write_launcher(conf, root):
     # shlex.quote, not repr: Python's quoting is not the shell's (a path with a quote or a `$` would
     # be cut or run).
     q = shlex.quote
-    body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
+    body = LAUNCHER.format(start_wait=START_WAIT, version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
                            custom="yes" if root != default_data_dir() else "no",
                            new_folder=q(folder_advice(root, False)), repair=q(folder_advice(root, True)),
                            linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),
@@ -1923,6 +1987,7 @@ SIX = "[0-9A-Za-z]" * 6      # mktemp, in install.sh
 EIGHT = "[0-9a-z_]" * 8      # tempfile.mkstemp, in updater.py write_json
 SECONDS = "[0-9]" * 10       # a unix time
 CUT_SHORT = f"linux.json.{EIGHT}.tmp"   # save_conf: the name tempfile makes, and no other
+MILLIS = "[0-9]" * 13        # one in milliseconds
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", "launcher.json", STATE, *SELF_UPDATE_FILES,
               # beside a file and renamed over it, or taken by a round of the update: left when that was cut short
@@ -1934,11 +1999,14 @@ OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", 
               f".log.{SIX}", f".update-request.json.{SIX}"}
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
-DATA_NAMES = ("settings.json", "settings.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
-              "msglog.jsonl", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
-              "errors.json", "import-vencord.json", "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log.1",
+DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
+              "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
+              "msglog.jsonl", "msglog.jsonl.old", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
+              "errors.json", "user-plugins.json", "user-plugins.json.tmp", "import-vencord.json", "import-vencord.imported.json",
+              "import-vencord.read.json", *(f"cinder-settings-before-import-{SECONDS}{n}.json{tmp}" for n in ("", "-[1-9]", "-[1-9][0-9]") for tmp in ("", ".tmp", f".tmp.{SIX}")),
+              "cindercore.log", "cindercore.log.1", "vpcore.log", "vpcore.log.1", "launcher.log.1",
               "install.log", "install.log.1",
-              *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json")),
+              *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
 DATA_FOLDERS = ("userplugins", "themes")
 
@@ -1977,22 +2045,6 @@ def still_in_backup(root):
                   for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
 
 
-def mounted_in(path):
-    """Is another disk or folder mounted at path or anywhere below it? Yes too when that cannot be found out.
-    (Linux; elsewhere only at path itself)"""
-    real = os.path.realpath(path)
-    try:
-        with open("/proc/self/mountinfo", "rb") as f:   # (bytes: the locale can have another encoding than the disk)
-            # (the kernel writes a space, a tab, a newline and a backslash in a path as \\040, \\011, \\012 and \\134)
-            points = [re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8) & 255]), line.split(b" ")[4]) for line in f]
-    except (OSError, IndexError):
-        if sys.platform.startswith("linux"):
-            return True
-        points = []
-    here = os.fsencode(real.rstrip(os.sep) + os.sep)
-    return os.path.ismount(real) or any((p + b"/").startswith(here) for p in points)
-
-
 def discord_places(root):
     """The real folders of the Discord apps that are written down in root: the downloaded one and the one Cinder starts."""
     conf, installer = load_conf(root), install_conf(root)
@@ -2004,13 +2056,13 @@ def discord_places(root):
 
 
 def marked_discords(path):
-    """The real folders in path, or path itself, with the installer's marker of a downloaded Discord. One that an earlier
-    uninstall kept is written down nowhere else: its records went. OSError when not all of path can be read."""
+    """The real folders in path, or path itself, with the installer's marker of a downloaded Discord, or of what was
+    left of one (.cinder-keep). One that an earlier uninstall kept is written down nowhere else: its records went. OSError when not all of path can be read."""
     def fail(e):
         raise e
     found = set()
     for folder, below, files in os.walk(path, onerror=fail):
-        if ".cinder-phoenix" in files:
+        if {".cinder-phoenix", ".cinder-keep"} & set(files):
             found.add(os.path.realpath(folder))
             below.clear()
     return found
@@ -2065,7 +2117,8 @@ MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_a
     linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
-                 "stock", "stock.new", "told", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
+                 "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
+START_MARKS = ("start.lock", "start.stock", "start.ready")   # all there is in runtime when the first start of all failed
 RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
 
 
@@ -2095,9 +2148,11 @@ def our_folders(root):
         updates = bool(stages(root))
     except OSError:
         updates = True   # (it cannot be read: remove_folder says so)
+    # (names anybody could give a file: they only count beside an install)
+    installed = has(".", "linux.json") or has("app", *APP_LAST)
     return {d for d in APP_FOLDERS if has(d, *APP_LAST)} | \
         ({"updates"} if updates else set()) | \
-        ({"runtime"} if has("runtime", *RUNTIME_FILES[-4:]) else set()) | \
+        ({"runtime"} if has("runtime", *RUNTIME_FILES[-4:]) or (has("runtime", *START_MARKS) and installed) else set()) | \
         ({"venv"} if is_old_scanner_venv(os.path.join(root, "venv")) else set()) | \
         ({"venv" + REMOVING} if is_folder(os.path.join(root, "venv" + REMOVING)) else set())
 
@@ -2520,12 +2575,12 @@ def status(root):
                 print(f"             the install of Cinder {last.get('version')} was rolled back: {last.get('why', '')}")
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
-    print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
+    print(f"  logs       {os.path.join(root, 'cindercore.log')}, {os.path.join(root, 'launcher.log')}")
     print(share_hint(conf))
     return 0
 
 
-# vpcore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
+# cindercore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
 _OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|do not match this build")
 
 
@@ -2550,20 +2605,22 @@ def print_health(root):
     else:
         print("  health     no report yet (written when Discord starts with Cinder)")
     lines = []
+    # vpcore.log: what Cinder called it before 1.0.0. An update leaves it there; it is read while there is no new one.
+    core_log = "vpcore.log" if not os.path.lexists(os.path.join(root, "cindercore.log")) and os.path.lexists(os.path.join(root, "vpcore.log")) else "cindercore.log"
     try:
-        for line in buildinfo.read_log(root, "vpcore.log").splitlines():
+        for line in buildinfo.read_log(root, core_log).splitlines():
             if "vpcore loaded:" in line:
                 lines = []
             elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
                   and not line[13:].startswith(("symbol ", "field ", "hook "))):
                 lines.append(line[13:].rstrip())
     except buildinfo.NotALog as e:
-        print(f"  log        vpcore.log isn't written: {e}")
+        print(f"  log        {core_log} isn't written: {e}")
         return
     except OSError:
         return
     if lines:
-        print(f"  off        {len(lines)} parts off at the last start (vpcore.log):")
+        print(f"  off        {len(lines)} parts off at the last start ({core_log}):")
         for line in dict.fromkeys(lines):
             print(f"             {line[:140]}")
 

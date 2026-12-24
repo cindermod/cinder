@@ -76,5 +76,7 @@ check("a merge: only what no parent has", findInDiff(["diff --combined a b.md", 
 const added = (file, line) => findInDiff(["diff --git a/x b/x", "--- a/x", `+++ b/${file}`, "@@ -0,0 +1 @@", `+${line}`].join("\n")).length, OWN = ["security@", "contact@"].map(n => n + "inimi.dev");
 check("the project's addresses are fine on its website", OWN.map(a => added("website/app/page.tsx", a)), [0, 0]);
 check("only there, and only those", [added("docs/x.md", OWN[0]), added("a/website/x.md", OWN[0]), added("website/x.md", "x-" + OWN[0]), added("website/x.md", AT)], [1, 1, 1, 1]);
+check("the one for questions also in the README and the contribution guide", ["README.md", "CONTRIBUTING.md"].map(f => added(f, OWN[1])), [0, 0]);
+check("no other address there, and in no other README", [added("README.md", OWN[0]), added("CONTRIBUTING.md", AT), added("README.md", "x-" + OWN[1]), added("docs/README.md", OWN[1])], [1, 1, 1, 1]);
 check("a line that looks like a header", kinds(findInDiff(["diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -0,0 +1,2 @@", "+++ b/x", `+${ID}`].join("\n"))), ["a Discord id"]);
 done();

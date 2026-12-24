@@ -7,17 +7,29 @@
  * Vencord swaps a search result's reduced menu for the full message menu. Phoenix builds that
  * menu natively and its stock items cannot be moved over, so Cinder keeps Phoenix's search menu
  * (Pin, Mark Unread, Copy Message Link, Delete, Copy Message ID, Copy Author ID: Copy Author ID,
- * which Vencord adds, is already there) and appends the items plugins add to the message menu
- * (ui/nav_menus.cpp, menu_search_result_build). Plugins that need more than the message's id get
+ * which Vencord adds, is already there) and appends Copy Text and the items plugins add to the message
+ * menu (ui/nav_menus.cpp, menu_search_result_build). Plugins that need more than the message's id get
  * what Cinder has seen of the message; results older than what was loaded may only carry the id.
  */
 
 import { Devs } from "@utils/constants";
+import { copyWithToast } from "@utils/discord";
 import definePlugin from "@utils/types";
+import { Menu } from "@webpack/common";
 
 export default definePlugin({
     name: "FullSearchContext",
     description: "Makes the message context menu in message search results have all options you'd expect",
     tags: ["Utility"],
     authors: [Devs.Ven, Devs.Aria],
+    privacy: [],
+    security: [],
+
+    contextMenus: {
+        // Discord's own Copy Text, which its search menu leaves out.
+        "search-result"(children, { message }) {
+            if (!message?.content) return;
+            children.push(<Menu.MenuItem id="copy-text" label="Copy Text" icon="Copy" action={() => copyWithToast(message.content)} />);
+        },
+    },
 });

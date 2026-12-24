@@ -1,15 +1,18 @@
-"""One-line notes for the commented debug copy of a patch map (<name>.debug.jsonc).
+"""What a patch map says for people: why a symbol isn't in it (its "not_in_this_build"), and the one-line
+notes of the commented debug copy (<name>.debug.jsonc).
 
-Only tools/patchmap.py reads this; the installer and the runtime never do. Sources:
-docs/phoenix-binary-analysis.md (patches), docs/discord-updates.md,
+Only the tools that make, sign and publish maps read this; the installer and the runtime never do. Sources:
+runtime/ (what stands in for a symbol), docs/phoenix-binary-analysis.md (patches), docs/discord-updates.md,
 fields.py and phxpatch.py (fields), progress_text.DESCRIPTIONS (symbols).
 """
 import os
 import re
 
 try:
+    import cinder_symbols
     from progress_text import describe
 except ImportError:                                  # imported as patcher.map_notes
+    from . import cinder_symbols
     from .progress_text import describe
 
 # What each patch is for (the edits' "patch" value).
@@ -17,14 +20,15 @@ PATCHES = {
     "crash-reports-off": "crash reports off (Discord's mod scan, injected.rs, only runs to tag them)",
     "krisp-host-check": "Krisp's 'exe signed by Discord' check always passes (the patched exe is not signed)",
     "app-access": "opens Discord's access gate",
-    "entry-loader": "loads Cinder (vpcore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
+    "app-access-off": "gives Discord's access gate back where it was opened before",
+    "entry-loader": "loads Cinder (cindercore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
 }
 
 # Non-byte edits (the "kind" value).
 KINDS = {
     "strip_cert": "drops the Authenticode certificate blob at the end of the file (the patch breaks it anyway; "
                   "the new section goes where it was)",
-    "append_section": "appends the new section: a stub that calls LoadLibraryExW(vpcore.dll, app folder) "
+    "append_section": "appends the new section: a stub that calls LoadLibraryExW(cindercore.dll, app folder) "
                       "through Discord's own import, then jumps on to Discord's startup",
 }
 
@@ -54,7 +58,8 @@ FIELDS = {
     "composer_plus_bounds": "chat pane view: offset of the Rc cell with the '+' button's bounds",
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",
-    "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0 and 0x2b8)",
+    "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
+    "tokio_context": "tokio's thread-local Context: its offset from the thread pointer (negative)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",
     "settings_prev_off": "settings HostState: offset of the previous page (on_page_changed compares against it)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
@@ -68,17 +73,23 @@ FIELDS = {
     "ui_button_scale": "mana Button: offset of the scale byte",
     "ui_button_variant": "mana Button: offset of the variant byte",
     "ui_select_size": "leyline Select: size of a Select",
+    "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
+    "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
     "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
+    "picker_state": "ChatPaneView: offset of the message box's picker, u32 2: closed",
+    "picker_index": "ChatPaneView: offset of the picker's highlighted row",
+    "picker_kind": "ChatPaneView: offset of the character that opened the picker ('/': commands)",
     "ui_redraw_msg": "the window message that only draws (a value, not an offset)",
     "ui_redraw_token": "window RcBox: offset of the token the redraw handler compares first",
     "listeners_mouse_down": "gpui Window: offset of the mouse-down listener Vec",
     "listeners_mouse_move": "gpui Window: offset of the mouse-move listener Vec",
     "app_propagate": "gpui App: offset of the propagate-event byte",
     "window_modifiers": "gpui Window: offset of the keyboard modifiers (Shift is bit 0x10)",
+    "window_content_masks": "gpui Window: offset of the content mask stack's pointer (its length is 8 after it)",
     "spotify_poll_state": "Spotify auto-pause poll future: offset of its state byte",
     "text_run_size": "sizeof(ShapedRun) in a LineLayout",
     "text_paint_app": "text_paint: 0 when it has no App argument (Cinder passes the App it captured)",
@@ -95,11 +106,98 @@ TOP = {
     "symbols": "Discord functions the runtime finds by RVA; head is their first bytes, which the runtime checks",
     "fields": "struct offsets and sizes the runtime reads (vp-symbols.json fields)",
     "missing": "optional symbols the scan did not find on this build; what needs them stays off "
-               "(a symbol neither here nor in symbols wasn't looked for)",
+               "(a symbol in none of symbols, missing and not_in_this_build wasn't looked for)",
+    "not_in_this_build": "symbols the scan did not find either, but Cinder doesn't need them on this build, and why",
     "made": "when the map was made (seconds since 1970): a client never takes an older map over a newer one",
     "checks": "who checked this map, and how",
     "signature": "Ed25519 over the map without this key; null until signed",
 }
+
+
+# --- why a symbol isn't in a map
+
+# For a symbol that isn't in a build: what the runtime uses in its place there. Each choice is (the names
+# that have to be in the map, all of them, "#" marks a field; what the map then says). Without a choice whose
+# names are all there, the symbol is really missing. Only what the runtime's code does belongs here; the
+# comment says where. Per system: another one's runtime may not have the second way.
+INSTEAD = {("win", "x64"): {
+    "menu_item_new_u64": [("menu_item_new_inner",)],                                    # nav_menus.cpp, g_inner
+    "menu_items_push": [("menu_items_grow",)],                                          # nav_menus.cpp, push_item
+    "menu_guild_items_push": [("menu_guild_items_grow",)],
+    "rc_alloc": [("ui_alloc_or_oom",), ("rust_alloc",)],                                # nav_menus.cpp, nav_menus_install
+    "ui_alloc_or_oom": [("rust_alloc",)],                                               # native_page.cpp, win_alloc
+    "message_menu_item": [("message_menu_entry_item", "message_menu_collect")],         # context_menu.cpp
+    "message_menu_next": [("message_menu_collect",)],
+    "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
+    "ui_switch_description": [("ui_switch_inner_description",)],
+    "ui_flex_col": [("#ui_style_box",)],                                                # native_page.cpp, div_flex_col
+    "ui_site_account_panel": [("user_panels_child_call", "ui_child_any")],              # ui_inject.cpp, user_panels_install
+    "char_counter_state": [("char_counter_props",)],                                    # characterCounter/native.cpp
+    "display_name_paint": [("display_name_paint_40",)],                                 # display_name.cpp
+    "settings_set_page": [("#settings_page_off", "#settings_prev_off")],                # settings_entry.cpp, decode_offsets
+    "click_msg_command_mods": [("#window_modifiers",)],                                 # click_actions.cpp, g_shift_off
+}}
+HELPER = "only helps the scanner check other functions, Cinder itself never uses it"
+GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as many as it has
+FEWER = "this build has fewer of these places, and Cinder uses every one it has"
+MAX_REASON = 200
+
+
+def _has(m, name):
+    if not name.startswith("#"):
+        return name in m["symbols"]
+    v = m["fields"].get(name[1:])
+    return type(v) is int and v > 0                  # a field can say "not found" with a number below 1
+
+
+def reason(name, m):
+    """Why Cinder doesn't need the symbol `name`, which isn't in the map m, in one sentence; None when it is
+    really missing. It goes only by what is in m."""
+    if name in m["symbols"] or name in (m.get("removed") or ()):          # removed: wrong, so it is missed
+        return None
+    system = (m["discord"]["platform"], m["discord"]["arch"])
+    if system == ("win", "x64") and cinder_symbols.is_pattern_helper(name):
+        return HELPER
+    if system[0] in ("linux", "osx") and re.fullmatch(GATE + "[2-9]", name):
+        first = GATE[:-1] in m["symbols"]
+        return FEWER if first and not any(n.startswith(GATE) and n > name for n in m["symbols"]) else None
+    for names in INSTEAD.get(system, {}).get(name, ()):
+        if all(_has(m, n) for n in names):
+            kinds = [("the field " if n.startswith("#") else "") + n.lstrip("#") for n in names]
+            return f"Cinder uses {' and '.join(kinds)} instead"
+    return None
+
+
+def explain(m):
+    """The map m with its "missing" split: what is really missing stays there, and the rest goes to
+    "not_in_this_build" with its reason, right behind it. Without a reason for any, m as it is."""
+    gone = set(m["missing"]) | set(m.get("not_in_this_build") or {})
+    why = {n: r for n in sorted(gone) if (r := reason(n, m))}
+    out = {}
+    for k, v in m.items():
+        if k == "missing":
+            out[k] = sorted(gone - set(why))
+            if why:
+                out["not_in_this_build"] = why
+        elif k != "not_in_this_build":
+            out[k] = v
+    return out
+
+
+def odd(m):
+    """What is wrong with the form of m's "not_in_this_build", or None. For signing and publishing: the
+    installer takes a map whatever it says there."""
+    if "not_in_this_build" not in m:
+        return None
+    why = m["not_in_this_build"]
+    if not isinstance(why, dict) or not 0 < len(why) <= 1000:
+        return "not_in_this_build has a strange form"
+    for n, text in why.items():
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", n) or not isinstance(text, str) or not re.fullmatch(r"[ -~]{1,%d}" % MAX_REASON, text):
+            return "not_in_this_build has a strange entry"
+        if n in (m.get("symbols") or {}) or n in (m.get("missing") or ()):
+            return f"{n} is in not_in_this_build and somewhere else, too"
+    return None
 
 
 def _first_line(s):

@@ -10,6 +10,7 @@
 #include "core/js.h"
 #include "core/link_schemes.h"
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 using ShellExecuteW_t = HINSTANCE(WINAPI*)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
@@ -91,7 +92,7 @@ bool hook(const char* name, void* detour, void** orig) {
     HMODULE m = LoadLibraryW(L"shell32.dll");
     void* target = m ? (void*)GetProcAddress(m, name) : nullptr;
     MH_STATUS st = target ? MH_CreateHook(target, detour, orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -143,10 +144,13 @@ LRESULT CALLBACK on_msg(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_msg_hook, code, wp, lp);
 }
 
+// Discord's own window (gpui's class): one of Cinder's, like oneko's, can be there first and on top of it.
 BOOL CALLBACK find_window(HWND h, LPARAM out) {
     DWORD pid = 0;
+    wchar_t cls[32] = {};
     DWORD tid = GetWindowThreadProcessId(h, &pid);
     if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
+    if (!GetClassNameW(h, cls, 32) || wcscmp(cls, L"Zed::Window") != 0) return TRUE;
     *(DWORD*)out = tid;
     return FALSE;
 }

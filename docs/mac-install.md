@@ -32,8 +32,9 @@ Stock Discord keeps working as before. Running stock and Cinder at the same time
 **Repair / Update** reinstalls Cinder.app and rebuilds the patched copy. **Uninstall** first gives
 Discord back everything "Open Cinder when Discord opens" took over (Dock tile, discord:// links,
 login item, the background watcher), then removes Cinder.app, its Dock entry and the patched
-copies. Settings, plugins and themes (`~/Library/Application Support/Cinder`) stay unless
-"Uninstall: also delete my settings" is ticked. Discord's own app files are never changed.
+copies. Settings, plugins, themes, plugin data and logs (`~/Library/Application Support/Cinder`) stay
+unless "Uninstall: also delete all data" is ticked. Then those go, and any other file in that folder still stays. Discord's
+own app files are never changed.
 
 ## How it works
 
@@ -59,8 +60,9 @@ Electron host. The Phoenix app itself is installed per user, like on Windows:
    - `codesign --force --deep --sign -`. This is an ad-hoc signature with no hardened runtime and
      no entitlements, so dyld honours `DYLD_INSERT_LIBRARIES`. The official build's restricted
      entitlements (team id, keychain groups) cannot be kept without Discord's certificate;
-   - `vp-symbols.json` from `patcher/mac_symbols.py` (merged with `patcher/mac_ui_symbols.py`
-     when present), about 15 s;
+   - `vp-symbols.json` from a signed patch map when one fits this exact program and Cinder's finders
+     ([patch-maps.md](patch-maps.md#installing-from-a-map)); else from a scan with
+     `patcher/mac_symbols.py` and `patcher/mac_ui_symbols.py`, about 15 s. `launcher.log` says which;
    - `libcinder.dylib` and `vp-symbols.json` go beside the copy, outside its sealed bundle:
      `builds/phoenix-<ver>/{Discord.app, libcinder.dylib, vp-symbols.json, build.json}`.
    The newest 2 builds are kept.
@@ -308,8 +310,9 @@ Command line: `Cinder --takeover on|off|status [--app PATH]`. The watcher logs t
   supported yet, it offers stock Discord. The old copy stays until it is pruned.
 - Limitation: while you only ever open Cinder, nothing downloads Discord updates. Discord
   updates when stock Discord runs (with "Open Cinder when Discord opens" on: start Cinder with
-  Option held); Cinder picks the new build up on its next start. Windows works the same way (its
-  sign-in watcher only patches sooner, it does not download).
+  Option held); Cinder picks the new build up on its next start. On Windows it is the same for
+  Discord's own app, but Cinder says so when that stays behind, and it downloads newer builds itself when
+  its installer downloaded Discord.
 
 ## Building
 
@@ -317,7 +320,7 @@ On the Mac, from the repo:
 
     export PATH=$HOME/.local/node/bin:$PATH
     bash runtime/platform/mac/build.sh                              # runtime/out/mac/libcinder.dylib
-    PYTHON=~/venv/bin/python bash installer/mac/build.sh  # needs numpy, capstone, pyinstaller
+    PYTHON=~/venv/bin/python bash installer/mac/build.sh  # needs numpy, capstone, truststore, pyinstaller
 
 Output in `installer/out/mac/`: `CinderInstaller.dmg`, `CinderInstaller.zip` (both hold
 `Cinder Installer.app`), and `Cinder.app` (with `Contents/Helpers/Cinder Link.app`), `CinderUI`
@@ -336,7 +339,8 @@ anywhere.
                                      through LaunchServices, for ssh sessions; --takeover /
                                      --no-takeover: "Open Cinder when Discord opens" on / off,
                                      neither: as it was)
-    --uninstall [--yes] [--purge]    Uninstall (--purge: also settings)
+    --uninstall [--yes] [--purge]    Uninstall (--purge: also settings, plugins, themes, plugin
+                                     data and logs, without asking)
     --launch                         Start Cinder
 
 Variables named `CINDER_*` in the environment pass through `--launch` and the launcher to

@@ -162,6 +162,8 @@ export default definePlugin({
     description: "Allows you to send voice messages like on mobile. To do so, type /voicemessage and choose an Ogg Opus file",
     tags: ["Voice"],
     authors: [Devs.Ven, Devs.Vap, Devs.Nickyux],
+    privacy: [],
+    security: [],
     commands: [{
         name: "voicemessage",
         description: "Send an audio file (Ogg Opus) as a voice message",

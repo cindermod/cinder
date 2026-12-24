@@ -3,7 +3,7 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), urls = new Map();
-let clock = 1000, pictures = true, redraws = 0;
+let clock = 1000, pictures = true, redraws = 0, listRows = 2;   // listRows: __native.channelListRows()
 const absent = new Set();   // the pictures that aren't there (yet)
 const who = url => /avatars\/(\d+)/.exec(url)?.[1];
 const C = bootCinder({
@@ -12,7 +12,7 @@ const C = bootCinder({
     iconMarker: () => "[dots]",
     imageMarker: (url, w, h, radius, inText) => { urls.set(url, [w, h, radius, inText]); return pictures ? `[${who(url)}]` : ""; },
     imageReady: (url, w, h, radius) => pictures && urls.has(url) && w === 32 && h === 32 && radius === 16 && !absent.has(who(url)),
-    requestRedraw: () => redraws++,
+    requestRedraw: () => redraws++, channelListRows: () => listRows,
 });
 const { default: Plugin } = await bundle("plugins/typingIndicator");
 C.sync();
@@ -66,4 +66,14 @@ absent.add("2"); absent.delete("3");
 const gone = redraws;
 for (let i = 0; i < 60; i++) { if (i % 20 === 0) for (const id of ["2", "3", "4"]) typing(id); name(); clock += 300; C.tick(); }
 check("a picture that never comes: the dots stay, and nothing goes on for ever", [name(), redraws - gone <= 20 + 9], ["general [3][4][dots]", true]);
+// Every redraw draws the whole window on Linux and macOS, where no channel row takes plugin names yet:
+// nobody typing asks for one there.
+const during = fn => { const b = redraws; fn(); return redraws - b; };
+const runOut = () => { for (let i = 0; i < 12; i++) { clock += 1000; C.tick(); } };
+runOut();
+check("somebody typing draws the channel list again", during(() => typing("7")) > 0, true);
+check("and so does their typing running out", during(runOut) > 0, true);
+listRows = 0;
+check("no channel rows: typing draws nothing", during(() => typing("7")), 0);
+check("no channel rows: running out draws nothing", during(runOut), 0);
 done();

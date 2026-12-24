@@ -303,6 +303,10 @@ export default definePlugin({
     description: "Announces when users join, leave, or move voice channels via narrator",
     tags: ["Voice", "Accessibility"],
     authors: [Devs.Ven],
+    privacy: [],
+    security: [
+        { text: "Starts your system's speech program on Linux to read names aloud." },
+    ],
 
     settings,
 

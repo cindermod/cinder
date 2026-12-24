@@ -31,10 +31,12 @@
 #
 # Everything comes from one place, CINDER_BASE_URL (manifest.txt, the release files, this script),
 # over HTTPS only, and every file is checked against the SHA-256 the manifest lists. Phoenix comes
-# from Discord's own servers (https://*.dl2.discordapp.net/distro/phoenix/ only), checked the same way.
+# from Discord's own servers (only https://*.dl2.discordapp.net/distro/phoenix/ and
+# https://dl.discordapp.net/distro/phoenix/), checked the same way.
 #
 # The whole script is one function called on the last line, so a download cut short never runs.
 
+release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
 CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
@@ -110,6 +112,8 @@ Cinder installer (Linux and macOS) for Discord plugins
   --mode replace     launch Discord with Cinder from the menu, discord:// links or the `discord` command.
                      On macOS this applies to the Dock, links and login item.
   --mode alongside   open Cinder separately and keep your usual Discord shortcuts
+                     Without --mode: macOS asks; Linux takes alongside when a regular Discord app is
+                     installed and replace otherwise; a reinstall keeps what you had.
   --yes              no questions (defaults), --verbose every command, --dry-run change nothing
   --window           use the Linux graphical installer (zenity) without a terminal
   CINDER_BASE_URL    where releases come from (now: see the top of this script)
@@ -223,7 +227,7 @@ log_start() {
    head -c 4096 "$1" 2>/dev/null | tr -d '\000\r' | LC_ALL=C awk -v name="${1##*/}" -v note="$log_note" '
       BEGIN { d = "[0-9]"; dd = d d; day = dd dd "-" dd "-" dd; time = dd ":" dd ":" dd
               launcher = "^" day " " time "," dd d " "
-              shape = name ~ /^(vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
+              shape = name ~ /^(cindercore|vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
       NR == 1 { sub(/^\357\273\277/, "") }
       /^[ \t]*$/ { next }
       !seen { seen = 1
@@ -235,7 +239,7 @@ log_start() {
 }
 restart_old_logs() {
    [ -O "$1" ] || return 0
-   for old_log in vpcore cinder launcher redirect install; do
+   for old_log in cindercore vpcore cinder launcher redirect install; do
       for old_log in "$1/$old_log.log" "$1/$old_log.log.1"; do
          [ -s "$old_log" ] && plain_log "$old_log" || continue
          [ "$(log_start "$old_log")" != older ] || first_line | put_log "$old_log"
@@ -1080,10 +1084,10 @@ remove_tree() {
 cinders_phoenix() { [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.cinder-phoenix" ] && [ ! -L "$1/.cinder-phoenix" ]; }
 
 # holds_discord DIR: is DIR, or something in it, the Discord app this script downloaded or the one Cinder starts? Or one
-# that an earlier uninstall kept: its marker is all that still tells.
+# that an earlier uninstall kept: its marker, or the one from kept_phoenix, is all that still tells.
 holds_discord() {
    hd_dir=$(cd "$1" 2>/dev/null && pwd -P) || return 1
-   [ -z "$(find "$hd_dir" -name .cinder-phoenix -type f 2>/dev/null | head -n 1)" ] || return 0
+   [ -z "$(find "$hd_dir" -type f \( -name .cinder-phoenix -o -name .cinder-keep \) 2>/dev/null | head -n 1)" ] || return 0
    for hd in "${prev_owned:-}" "${prev_phoenix:-}"; do
       [ -n "$hd" ] && there "$hd" || continue
       [ -d "$hd" ] || hd=$(dirname "$(readlink -f "$hd" 2>/dev/null || printf '%s' "$hd")")
@@ -1160,7 +1164,14 @@ take_phoenix() {
 }
 
 # kept_phoenix DIR: the folder that take_phoenix left something in is the user's from now on. Said after the steps (kept_note).
+# In Cinder's data folder it gets a .cinder-keep, as install.ps1 gives one: a later --purge deletes themes and userplugins whole.
 kept_phoenix() {
+   if [ -d "${state_dir:-}" ]; then
+      kp_dir=$(cd "$1" && pwd -P) && kp_data=$(cd "$state_dir" && pwd -P) || return 1
+      case $kp_dir in "$kp_data"/*)
+         echo "Discord's app was in this folder. Cinder left what else is in it, and never deletes it." >"$1/.cinder-keep" || return 1 ;;
+      esac
+   fi
    rm -f "$1/.cinder-phoenix" "$1/.cinder-phoenix-files" || return 1
    echo "kept $1: $(cat "$work/phx.why")"
    printf 'kept %s: %s. Look through it, then move or delete it yourself.\n' "$(tilde "$1")" "$(cat "$work/phx.why")" >>"$work/phx.kept"
@@ -1251,7 +1262,8 @@ detect_system() {
    # A checkout installed over this script's install (linux.py --install from it names it in
    # linux.json's "source"; an install from this script drops that): install.conf is not what is
    # installed, so it is neither "up to date" nor this script's to check.
-   if [ "$os" = linux ] && grep -q '"source":' "$state_dir/linux.json" 2>/dev/null; then installed_version=; fi
+   from_checkout=''
+   if [ "$os" = linux ] && grep -q '"source":' "$state_dir/linux.json" 2>/dev/null; then installed_version='' from_checkout=1; fi
    if [ -z "$installed_version" ]; then
       if [ "$os" = macos ] && [ -f "$home/Applications/Cinder.app/Contents/Info.plist" ]; then
          installed_version=$(plist_version "$home/Applications/Cinder.app")
@@ -1353,6 +1365,24 @@ check_base() {
 # The base install.conf keeps: not one from the environment (a test server, a local folder).
 saved_base() { [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] && printf '%s' "$CINDER_BASE_URL"; return 0; }
 
+# fetch_small URL DEST MAX: fetch for a file of at most MAX bytes (a multiple of 512). More of it is never written.
+fetch_small() {
+   net_max=$3
+   fetch "$1" "$2" 2>"$work/net.txt"   # (the limit is for every file it writes, and the log may be longer)
+   fs_rc=$?
+   net_max=
+   cat "$work/net.txt" >&2
+   rm -f "$work/net.txt"
+   [ "$fs_rc" = 0 ] || return "$fs_rc"
+   [ "$(wc -c <"$2")" -le "$3" ] || { vlog "more than $3 bytes"; return 1; }
+}
+
+# limited COMMAND...: it can't write files over net_max bytes, if that is set.
+LIMIT='ulimit -f "$1" 2>/dev/null; shift; exec "$@"'
+limited() {
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@"; else "$@"; fi
+}
+
 # fetch URL DEST: one file, https only. With --dry-run, local paths and fixture folders stand in.
 fetch() {
    f_url=$1 f_dest=$2
@@ -1388,7 +1418,7 @@ fetch() {
       else wget_https "$f_url" "$f_dest"; fi
       return
    fi
-   if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
+   if need curl; then limited curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget_https "$f_url" "$f_dest"; fi
 }
 
@@ -1407,7 +1437,7 @@ wget_https() {
          wh_left=$((net_by - $(date +%s)))
          [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
          by_deadline wget -q --https-only --secure-protocol="$wh_tls" $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
-      else wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      else limited wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
       wh_rc=$?
       LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
       wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
@@ -1449,7 +1479,8 @@ wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --ver
 # by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
 # counts silence. (Not timeout(1): macOS and small systems have none.)
 by_deadline() {
-   "$@" &
+   if [ -n "${net_max:-}" ]; then sh -c "$LIMIT" sh $((net_max / 512)) "$@" &
+   else "$@" & fi
    step_pid=$!   # cleanup ends it too
    while kill -0 "$step_pid" 2>/dev/null; do
       if [ "$(date +%s)" -ge "$net_by" ]; then
@@ -1539,14 +1570,110 @@ download() {
 }
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
+# can_ssh_verify: whether ssh-keygen is there and can check signatures (OpenSSH before 8.1 has no -Y).
+can_ssh_verify() {
+   [ -x /usr/bin/ssh-keygen ] || return 1
+   case $(/usr/bin/ssh-keygen -Y x 2>&1 </dev/null) in *"option -- Y"* | *"option -- 'Y'"*) return 1 ;; esac
+}
+
+# ssh_verify_py KEY PURPOSE FILE SIGNATURE: the same with python3, for a Linux without ssh-keygen. Ed25519 as in
+# RFC 8032 and OpenSSH's PROTOCOL.sshsig, checking only (as patcher/ed25519.py and launcher/updater.py, which
+# aren't here yet). It says "the signature is good": ending with 0 alone is no yes. launcher/tests/test_installer_signature.py has the official test vectors.
+ssh_verify_py() {
+   python3 -I - "$@" <<'PY'
+import base64, hashlib, sys
+p = 2 ** 255 - 19
+q = 2 ** 252 + 27742317777372353535851937790883648493
+d = -121665 * pow(121666, p - 2, p) % p
+def add(P, Q):
+    a, b = (P[1] - P[0]) * (Q[1] - Q[0]) % p, (P[1] + P[0]) * (Q[1] + Q[0]) % p
+    c, e = 2 * P[3] * Q[3] * d % p, 2 * P[2] * Q[2] % p
+    E, F, G, H = b - a, e - c, e + c, b + a
+    return E * F % p, G * H % p, F * G % p, E * H % p
+def mul(s, P):
+    Q = (0, 1, 1, 0)
+    while s:
+        if s & 1: Q = add(Q, P)
+        P, s = add(P, P), s >> 1
+    return Q
+def point(raw):
+    y = int.from_bytes(raw, "little")
+    odd, y = y >> 255, y & (1 << 255) - 1
+    x2 = (y * y - 1) * pow(d * y * y + 1, p - 2, p) % p
+    x = pow(x2, (p + 3) // 8, p)
+    if (x * x - x2) % p: x = x * pow(2, (p - 1) // 4, p) % p
+    if y >= p or (x * x - x2) % p or (odd and not x): raise ValueError("not a point")
+    if x & 1 != odd: x = p - x
+    return x, y, 1, x * y % p
+def ed25519(public, data, sig):
+    if len(public) != 32 or len(sig) != 64: raise ValueError("wrong length")
+    A, R, s = point(public), point(sig[:32]), int.from_bytes(sig[32:], "little")
+    if s >= q: raise ValueError("not reduced")
+    k = int.from_bytes(hashlib.sha512(sig[:32] + public + data).digest(), "little") % q
+    L, M = mul(s, point(b"\x58" + b"\x66" * 31)), add(R, mul(k, A))
+    if (L[0] * M[2] - M[0] * L[2]) % p or (L[1] * M[2] - M[1] * L[2]) % p: raise ValueError("not made for this release")
+def fields(blob, count):
+    out = []
+    for _ in range(count):
+        n = int.from_bytes(blob[:4], "big")
+        if len(blob) < 4 + n: raise ValueError("cut short")
+        out, blob = out + [blob[4:4 + n]], blob[4 + n:]
+    if blob: raise ValueError("something after the end")
+    return out
+def check(pinned, purpose, data, armored):
+    lines = armored.decode("ascii").strip().splitlines()
+    if len(lines) < 3 or lines[0] != "-----BEGIN SSH SIGNATURE-----" or lines[-1] != "-----END SSH SIGNATURE-----": raise ValueError("not an SSH signature")
+    blob = base64.b64decode("".join(lines[1:-1]), validate=True)
+    if blob[:10] != b"SSHSIG\0\0\0\1": raise ValueError("not a version 1 SSH signature")
+    key, space, reserved, hashed, sig = fields(blob[10:], 5)
+    if key != base64.b64decode(pinned.split()[1], validate=True): raise ValueError("made with another key")
+    if space != purpose.encode() or reserved or hashed not in (b"sha512", b"sha256"): raise ValueError("made for something else")
+    (kind, public), (sig_kind, raw) = fields(key, 2), fields(sig, 2)
+    if kind != b"ssh-ed25519" or sig_kind != kind: raise ValueError("not an Ed25519 signature")
+    parts = space, reserved, hashed, hashlib.new(hashed.decode(), data).digest()
+    ed25519(public, b"SSHSIG" + b"".join(len(x).to_bytes(4, "big") + x for x in parts), raw)
+try:
+    check(sys.argv[1], sys.argv[2], *(open(name, "rb").read() for name in sys.argv[3:]))
+except Exception as e:
+    sys.exit(f"release signature: {e}")
+print("the signature is good")
+PY
+}
+
+verify_manifest() {
+   [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
+   if can_ssh_verify; then vm_by=ssh
+   elif [ "$os" = linux ] && need python3; then vm_by=python
+   else die "Setup stopped because there is no ssh-keygen that can check a release (OpenSSH 8.1 or newer). On Ubuntu and Debian it is in the package openssh-client, elsewhere in openssh."
+   fi
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 16384 2>>"$log" ||
+      die "could not download the release signature${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
+   if [ "$vm_by" = python ]; then
+      vlog "no ssh-keygen that can check signatures: python3 checks the release signature"
+      vm_said=$(ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" 2>>"$log") && [ "$vm_said" = "the signature is good" ] ||
+         die "Release signature verification failed"
+      return 0
+   fi
+   printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
+   /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
+      -s "$man.sig" <"$man" >>"$log" 2>&1 || die "Release signature verification failed"
+}
+
 load_manifest() {
    check_base
    man=$work/manifest.txt
-   fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
+   fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
+   case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
+   case $release in
+      *[!0-9.]* | .* | *. | *..* | *.*.*.*) release= ;;
+      *.*.*) ;;
+      *) release= ;;
+   esac
+   [ -n "$release" ] || die "Setup stopped because the release has no valid version number."
    vlog "manifest: Cinder $release ($release_build)"
 }
 
@@ -1586,6 +1713,17 @@ version_ge() {
       exit 0 }'
 }
 
+# 0 when this release is older than the installed Cinder. A signature never runs out, so an old release that is
+# offered again still has a good one: only this comparison keeps it from going over a newer Cinder. Not for a
+# checkout's install or an unknown version.
+older_release() {
+   [ -z "${from_checkout:-}" ] || return 1
+   or_mine=${installed_version:-}
+   or_mine=${or_mine%%[+-]*}
+   case $or_mine in '' | *[!0-9.]*) return 1 ;; esac
+   ! version_ge "$release" "$or_mine"
+}
+
 # 0 when this release supports Discord build $1 (or tries unlisted builds on this os-arch).
 supported() {
    compat "$1"
@@ -1597,13 +1735,28 @@ supported() {
 
 # ===================================================================== Phoenix
 
-# Discord's package host only, so a manifest can never point a download anywhere else.
+# Discord's package servers only, so a manifest can never point a download anywhere else. Discord's feed names either
+# of the two for the same package. install.ps1, make_manifest.py and tools/discord_manifests.py have the same rule
+# (tools/test_package_address.py compares them).
 discord_url_ok() {
-   case $1 in https://*) ;; *) return 1 ;; esac
-   h=${1#https://}
-   h=${h%%/*}
-   case $h in *[!A-Za-z0-9.-]* | '') return 1 ;; *.dl2.discordapp.net) ;; *) return 1 ;; esac
-   case ${1#https://"$h"} in /distro/phoenix/*) return 0 ;; *) return 1 ;; esac
+   (  # a shell of its own for LC_ALL: elsewhere a-z can take in letters like é
+      LC_ALL=C
+      case $1 in https://*) ;; *) exit 1 ;; esac
+      h=${1#https://}
+      h=${h%%/*}
+      case $h in
+         dl.discordapp.net) ;;
+         *.dl2.discordapp.net) case ${h%.dl2.discordapp.net} in *[!a-z0-9-]* | '') exit 1 ;; esac ;;
+         *) exit 1 ;;
+      esac
+      case ${1#https://"$h"} in *[!A-Za-z0-9._/-]* | *..*) exit 1 ;; /distro/phoenix/?*) exit 0 ;; *) exit 1 ;; esac
+   )
+}
+
+# passed_over WHAT URL: a Discord build that isn't offered because of its address. Said, not only logged.
+passed_over() {
+   printf '%s\n' "skipping $1: $2 is not an address of Discord's package servers" >>"$log"
+   warn "Left out $1: Cinder doesn't know the address Discord gave for it. Please report this."
 }
 
 # url_channel URL: the channel a Discord package belongs to, from its address.
@@ -1640,7 +1793,7 @@ phoenix_offers() {
    case $arch in x86_64) cdn_arch=x64 ;; *) cdn_arch=arm64 ;; esac
    awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k { print ($7 == 1 ? 0 : 1) "\t" $0 }' "$man" | sort -n | cut -f2- |
       while IFS='	' read -r _ _ v size sha url _; do
-         discord_url_ok "$url" || continue
+         discord_url_ok "$url" || { passed_over "Phoenix $v" "$url"; continue; }
          supported "$v" && ok=1 || ok=0
          printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$offers"
       done
@@ -1651,9 +1804,10 @@ phoenix_offers() {
       url=$(printf '%s' "$full" | json_field url)
       sha=$(printf '%s' "$full" | json_field package_sha256)
       v=$(printf '%s' "$full" | sed -n 's/.*"host_version": *\[\([^]]*\)\].*/\1/p' | tr -d ' ' | tr , .)
-      discord_url_ok "$url" || { vlog "skipping $ch: $url is not on Discord's package host"; continue; }
+      [ -n "$url" ] || { vlog "skipping $ch: no package in Discord's answer"; continue; }
+      discord_url_ok "$url" || { passed_over "Discord's latest $ch version" "$url"; continue; }
       case ${url#https://*/} in distro/phoenix/"$ch"/*) ;; *) vlog "skipping $ch: $url is not a package of this channel"; po_wrong="$po_wrong $ch"; continue ;; esac
-      grep -q "|$v|$url|" "$offers" && continue
+      grep -q "|$v|https://[^/|]*/${url#https://*/}|" "$offers" && continue   # the same package, whichever server it is on
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
       printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
    done
@@ -2092,6 +2246,14 @@ do_install() {
    fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
+   if older_release; then
+      if [ "$action" = update ]; then
+         section "Up to date"
+         say "  Cinder $installed_version is installed. The download server offers an older one ($release), so nothing changes."
+         return 0
+      fi
+      die "Cinder $installed_version is installed, and the download server offers an older one ($release). Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+   fi
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2537,7 +2699,7 @@ source_fallback() {
       say "  This is a Cinder checkout: build from source with"
       say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $phoenix_arg}"
    else
-      say "  To build it from source: git clone --recursive https://github.com/cindermod/cinder"
+      say "  To build it from source: git clone --recursive --branch main https://github.com/cindermod/cinder"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."
    fi
 }
@@ -2972,7 +3134,7 @@ do_uninstall() {
    section "Done"
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
-      "$([ -n "$purge" ] && ! settings_left && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")"
+      "$(data_note)"
    # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
    if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
       du_own=$(cd "$state_dir" 2>/dev/null && find app app.new app.old app.prev app.failed app.kept app.kept-* updates runtime ! -type d 2>/dev/null | head -n 10)
@@ -2983,10 +3145,29 @@ do_uninstall() {
    fi
 }
 
-# Are settings, themes or plugins still there? (--purge with linux.py gone deletes none.)
-settings_left() {
-   [ "$os" = linux ] && [ -z "$dry_run" ] || return 1
-   [ -f "$state_dir/settings.json" ] || [ -d "$state_dir/themes" ] || [ -d "$state_dir/userplugins" ]
+# data_note: what happened to the user's data, looked at and not assumed: without linux.py or Cinder.app
+# there is nobody left who deletes it.
+data_note() {
+   if [ -z "$purge" ]; then echo "Settings and plugins stay in $(tilde "$state_dir")"; return; fi
+   if [ -n "$dry_run" ]; then echo "A real run would also delete settings, plugins, themes and logs."; return; fi
+   for dn in settings.json datastore.json userplugins themes; do
+      if there "$state_dir/$dn"; then echo "Settings and plugins are still in $(tilde "$state_dir"): delete that folder yourself."; return; fi
+   done
+   echo "Settings, plugins, themes and logs were deleted."
+}
+
+same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
+
+# cinders_launcher FILE: is it the `cinder` that linux.py wrote (its is_our_launcher)?
+cinders_launcher() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF 'linux.py --install' "$1" 2>/dev/null; }
+
+# launcher_value FILE NAME: data (the data folder) or cli (its linux.py) of this `cinder` command, as linux.py's shlex.quote
+# wrote it. Nothing: it isn't Cinder's, or doesn't say.
+launcher_value() {
+   cinders_launcher "$1" || return 0
+   lf=$(sed -n "s/^$2=//p" "$1" | head -n 1)
+   case $lf in "'"*) lf=$(printf '%s' "$lf" | sed "s/^'//; s/'\$//; s/'\"'\"'/'/g") ;; esac
+   printf '%s' "$lf"
 }
 
 # CINDER_INSTALLER=1: linux.py's --uninstall would otherwise hand off to the saved install.sh (as
@@ -3155,6 +3336,11 @@ do_check_update() {
    fi
    load_manifest
    [ -n "$dry_run" ] || rm -f "$cu_note"
+   if older_release; then   # what it says about Discord is older than this Cinder too: no reason to pause or ask
+      [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }
+      say "Cinder $installed_version is installed. The download server offers an older one ($release), so nothing changes."
+      return 0
+   fi
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -3193,11 +3379,11 @@ do_check_update() {
             else
                # The request names the release and its exact build: the updater installs only that
                # one (another build of it, or a newer release, waits to be asked for again). They
-               # come from the unsigned manifest and go into JSON: version characters only.
+               # come from the manifest and go into JSON: version characters only.
                rq_build=${release_build:-$release}
                case "$release/$rq_build" in
                   /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
-                  *) # The manifest is not signed yet: the updater is asked only after the user's yes
+                  *) # Also with a signed release the updater is asked only after the user's yes
                      # (as check_run_update asks), unless the user set "updates": "auto".
                      su_rc=0
                      grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null ||
@@ -3246,7 +3432,8 @@ ask_unsupported() {
       say "$q"
       menu choice 1 "What now?" \
          "Update Discord, pause Cinder until it supports $t (recommended)" \
-         "Skip this Discord update for now (keep Discord ${current:-as it is} with Cinder)" \
+         "$(if [ -n "$phx_owned" ]; then echo "Skip this Discord update for now (keep Discord ${current:-as it is} with Cinder)"
+            else echo "Skip: leave Cinder on (Discord can still update itself)"; fi)" \
          "Update Discord and uninstall Cinder"
    fi
    case $choice in
@@ -3300,13 +3487,10 @@ install_offered() {
    fi
 }
 
-# The release manifest is not signed yet, so --check-update (which the launchers run with --gui)
-# installs an update only after the user says yes; otherwise nothing changes and the way to update
-# later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
-# manifest-signing PR).
+# --check-update still asks before installing a signed release.
 check_run_update() {
    if [ "$os" = linux ]; then cru_how="$(cinder_cmd) --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
-   # the version comes from the unsigned manifest and goes into a window: version characters only
+   # the version comes from the manifest and goes into a window: version characters only
    case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
    ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"
    cru_rc=$?
@@ -3365,7 +3549,7 @@ gui_choice() {
       r=$(osascript -e "button returned of (display dialog \"$1
 
 Pause: Discord updates and runs without Cinder until Cinder supports it.
-Skip: keep this Discord with Cinder for now.
+Skip: Cinder stays on. Discord can still update itself.
 Uninstall: remove Cinder.\" with title \"Cinder\" buttons {\"$c\", \"$b\", \"$a\"} default button \"$a\")" 2>/dev/null) || return 1
    elif need zenity && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "$dry_run" ]; then
       r=$(zenity --list --radiolist --title=Cinder --text="$1" --column= --column=Choice TRUE "$a" FALSE "$b" FALSE "$c" 2>/dev/null) || return 1

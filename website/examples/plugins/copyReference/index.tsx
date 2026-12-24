@@ -7,6 +7,8 @@ export default definePlugin({
     name: "CopyReference",
     description: "Copy a channel and message ID together",
     authors: [{ name: "You", id: 0n }],
+    privacy: [],
+    security: [],
 
     contextMenus: {
         message(children, { message }) {

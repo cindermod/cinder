@@ -1,7 +1,7 @@
 """The scheduled map job (docs/map-schedule.md): fetch new Discord builds, make their patch maps, and
 leave them unsigned in a folder. It has no key and no login, and it can't sign or publish.
 
-    python tools/mapjob.py --root DIR --cinder-min 0.39.0 [--channels stable,ptb,canary]
+    python tools/mapjob.py --root DIR --cinder-min 0.96.0 [--channels stable,ptb,canary]
                            [--platforms win,linux] [--clean-older-than 7d]
 
 It reads files from the internet with nobody watching, so it runs as a user who can do nothing with a

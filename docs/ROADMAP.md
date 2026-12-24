@@ -76,9 +76,8 @@ Milestones overlap; within each, items are in priority order.
    `--doctor` on Windows and macOS.
 5. **CI**: `run_all`, `qjs_smoke`, `test_symbol_decls` and later `tsc` on every PR.
    `check` runs on stored builds where licensing and size allow.
-   *Status:* `.github/workflows/ci.yml` (#110) has the JS, Python and installer tests, the Linux
-   runtime build with every C++ test, and a build under ASan and UBSan. Until 2027-01-01 it only
-   runs when started by hand, to save Actions minutes. See docs/building.md.
+   *Status:* every pull request gets type checks, linters and the tests its files can affect; every test
+   runs at night, also under ASan and UBSan. See docs/building.md.
 6. **Safe mode**: two quick crashes in a row start Discord with plugins off, and say so; also
    `cinder --safe`.
    *Status:* #93 (merged) falls back to plain Discord after a crash loop or a known-failed build;
@@ -99,8 +98,8 @@ Milestones overlap; within each, items are in priority order.
   5. message clicks and the hover bar;
   6. the native-plugin pipeline (11 plugins).
 
-  Some Linux functions are inlined, so they need new hook points: `rest_request` (RestAPI),
-  `gateway_ws_next` (instant inject) and `WrappedLine::paint`. Paint-time recolour also needs a
+  Some Linux functions are inlined, so they need new hook points: `gateway_ws_next` (instant
+  inject) and `WrappedLine::paint`. Paint-time recolour also needs a
   pre-hook stub on Linux.
 - **macOS**: first settle on one model: keep the twin files, or move the arm64 differences (sret thunks,
   pre-hooks) under the shared files, the way Linux moved Win32 under them. Then port what is off:

@@ -9,6 +9,7 @@ import unittest
 import build
 import build_coverage as coverage
 import handbook
+import publish
 from check_export import PreviewCheck, check_names
 
 
@@ -31,6 +32,12 @@ class SiteTests(unittest.TestCase):
         for leak in ('<a>Alice</a>', '{"name":"Alice"}', r'\"Alice\"', '<span>Alice</span>', '<p>By Alice, Bob</p>'):
             with self.assertRaisesRegex(ValueError, 'author name'):
                 check_names('library.html', leak, names)
+        for leak in ('<dd>Alice’s work</dd>', "<p>Thanks to Alice's plugin</p>", '<p>Alice&#x27;s</p>', '{"a":"Alice’s work"}'):
+            with self.assertRaisesRegex(ValueError, 'author name'):
+                check_names('builds.html', leak, names)
+        with self.assertRaisesRegex(ValueError, 'author name'):
+            check_names('project.html', '<p>Based on work by <b>x</b> and Alice.</p>', names)
+        check_names('project.html', '<p aria-label="x">Malice’s</p><script>Alice.x()</script>', names)
 
     def test_public_ratings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -77,3 +84,16 @@ class SiteTests(unittest.TestCase):
                     plain = unescape(re.sub(r'<[^>]+>', '', code))
                     self.assertEqual(plain, (examples / name).read_text(encoding='utf-8').strip())
         self.assertFalse(remaining, f'Examples missing from the guide: {remaining}')
+
+    def test_for_agents(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build.for_agents(Path(folder))
+            guide = (Path(folder) / 'agents.txt').read_text(encoding='utf-8')
+            index = (Path(folder) / 'llms.txt').read_text(encoding='utf-8')
+            self.assertTrue(all(publish.allowed(p.name) for p in Path(folder).iterdir()))
+        # Every link works away from the repository, and the index names each document once.
+        self.assertFalse(re.findall(r'\]\((?!https://)', guide + index))
+        links = re.findall(r'\((https://raw[^)]+)\)', index)
+        self.assertIn(build.RAW + 'docs/writing-plugins.md', links)
+        self.assertEqual(len(links), len(set(links)))
+        self.assertIn('## Out of scope', guide)

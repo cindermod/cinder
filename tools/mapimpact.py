@@ -19,6 +19,8 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "patcher"))
 import cinder_symbols  # noqa: E402
+import mapapply  # noqa: E402
+from buildinfo import map_finders  # noqa: E402
 from mapapply import FINDERS  # noqa: E402
 from progress_text import describe  # noqa: E402
 
@@ -90,13 +92,18 @@ def compare(new, old):
 
 
 def same(a, b):
-    """Whether two maps say the same about Discord (status, checks, dates and signature aside)."""
-    keys = ("format", "discord", "cinder_min", "files", "edits", "symbols", "fields", "missing")
-    return all(a.get(k) == b.get(k) for k in keys)
+    """Whether two maps say the same about Discord (status, checks, dates and signature aside). A Mac takes
+    only a map from exactly its own finders, so there two maps from other finders are never the same."""
+    keys = ("format", "discord", "cinder_min", "files", "edits", "symbols", "fields")
+    if (a.get("discord") or {}).get("platform") == "osx" and map_finders(a) != map_finders(b):
+        return False
+    # which of the symbols it hasn't are really missed (not_in_this_build) follows from the rest: other words, same map
+    gone = [set(m.get("missing") or ()) | mapapply.not_needed(m) for m in (a, b)]
+    return gone[0] == gone[1] and all(a.get(k) == b.get(k) for k in keys)
 
 
 def missing(m):
-    """The map's optional symbols that weren't found, without the helpers."""
+    """The map's optional symbols that weren't found and that Cinder misses there, without the helpers."""
     return sorted(n for n in m.get("missing") or () if cinder_symbols.is_declared(n) and not n.startswith(GATES))
 
 

@@ -1,11 +1,18 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
 import AuthorList from '../../components/AuthorList';
+import SourceCredit from '../../components/SourceCredit';
 import links from '../../components/links.json';
 import content from '../../generated/content.json';
 import plugins from '../../generated/plugins.json';
 
 export const metadata = { title: 'About Cinder' };
+
+function authorsOf(plugin: string) {
+  const entry = plugins.find(([name]) => name === plugin);
+  if (!entry) throw new Error('No plugin called ' + plugin);
+  return { plugin, ids: entry[3] };
+}
 
 export default function About() {
   return (
@@ -40,18 +47,12 @@ export default function About() {
             </a>
           </div>
           <ol className="milestones" aria-label="Project milestones">
-            <li>
-              <time dateTime="2026-12-18">18 Dec 2026</time>Linux gained text rendering support. The
-              project began publishing a plugin-by-plugin progress list in the repository.
-            </li>
-            <li>
-              <time dateTime="2026-12-19">19 Dec 2026</time>Patch maps gained a common interface so each
-              desktop platform can handle its own files.
-            </li>
-            <li>
-              <time dateTime="2026-12-20">20 Dec 2026</time>The Rust scanner joined the Linux launcher.
-              Work on Arm64 maps expanded to mobile research.
-            </li>
+            {content.milestones.map(({ date, day, text }) => (
+              <li key={date + text}>
+                <time dateTime={date}>{day}</time>
+                {text}
+              </li>
+            ))}
           </ol>
         </section>
         <section id="authors">
@@ -81,11 +82,23 @@ export default function About() {
             </div>
             <div>
               <dt>BetterFormattingRedux</dt>
-              <dd>Zerebos’s work is the basis for BetterFormatting.</dd>
+              <dd>
+                <SourceCredit
+                  {...authorsOf('BetterFormatting')}
+                  work="work is the basis for BetterFormatting."
+                  unnamed="The basis for BetterFormatting."
+                />
+              </dd>
             </div>
             <div>
               <dt>UpsideDownText</dt>
-              <dd>smokeygigabit’s Vencord plugin, adapted for Cinder.</dd>
+              <dd>
+                <SourceCredit
+                  {...authorsOf('UpsideDownText')}
+                  work="Vencord plugin, adapted for Cinder."
+                  unnamed="A Vencord plugin, adapted for Cinder."
+                />
+              </dd>
             </div>
             <div>
               <dt>DiscordPhoenixPatcher</dt>
@@ -138,7 +151,8 @@ export default function About() {
             You can{' '}
             <a href="https://github.com/cindermod/cinder">browse the source</a> or{' '}
             <a href="https://github.com/cindermod/cinder/issues/new">report a non-security bug</a> on
-            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a>.
+            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a> or email{' '}
+            <a href="mailto:contact@inimi.dev">contact@inimi.dev</a>.
           </p>
           <p id="safety">
             Keep security issues private and out of the Discord server. <a href="/security#report">Contact the security team</a> to

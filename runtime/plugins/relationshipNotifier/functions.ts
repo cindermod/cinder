@@ -16,9 +16,10 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { noticeAccountNow } from "@api/Notices";
 import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
-import { UserUtils } from "@webpack/common";
+import { UserStore, UserUtils } from "@webpack/common";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
@@ -45,9 +46,12 @@ export const removeGroup = (id: string) => mark(manuallyRemovedGroups, id);
 export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
     if (wasMine(manuallyRemovedFriends, id)) return;
 
+    const who = noticeAccountNow();
+    const me = UserStore.getCurrentUser()?.id;
     const user = await UserUtils.getUser(id)
         .catch(() => null);
-    if (!user) return;
+    // Cinder: another account can have signed in meanwhile, and it isn't about that one.
+    if (!user || UserStore.getCurrentUser()?.id !== me) return;
 
     switch (type) {
         case RelationshipType.FRIEND:
@@ -55,7 +59,8 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
                 notify(
                     `${getUniqueUsername(user)} removed you as a friend.`,
                     user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
+                    () => openUserProfile(user.id),
+                    who
                 );
             break;
         case RelationshipType.INCOMING_REQUEST:
@@ -63,7 +68,8 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
                 notify(
                     `A friend request from ${getUniqueUsername(user)} has been removed.`,
                     user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
+                    () => openUserProfile(user.id),
+                    who
                 );
             break;
     }

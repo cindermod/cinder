@@ -12,7 +12,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGES = {"win32": ("numpy", "capstone", "pefile", "truststore", "brotli", "pyinstaller"),      # requirements-build.txt
-            "darwin": ("numpy", "capstone", "pyinstaller")}                         # installer/mac/build.sh
+            "darwin": ("numpy", "capstone", "truststore", "pyinstaller")}                      # installer/mac/build.sh
 _NAME = re.compile(r"(licen[cs]e|copying|notice|copyright)", re.I)
 
 

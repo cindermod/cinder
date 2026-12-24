@@ -26,8 +26,8 @@ def windows_edits(exe="Discord.exe"):
     va, at, start, goes_on, first = 0x9000000, 0x8FF0600, 0x5000000, 0x4FFFE00, 0x90
     rel = lambda frm, to: struct.pack("<i", to - frm)                                                # noqa: E731
     body = (bytes.fromhex("4883ec28488d0d2500000031d241b800020000ff15") + rel(va + 25, 0x3000100) + bytes.fromhex("4883c428e9")
-            + rel(va + 34, goes_on) + b"\xcc" * 14 + "vpcore.dll\0".encode("utf-16-le"))
-    row = struct.pack("<8sIIIIIIHHI", b".vpload\0", 70, va, 512, at, 0, 0, 0, 0, 0x60000060)
+            + rel(va + 34, goes_on) + b"\xcc" * 14 + "cindercore.dll\0".encode("utf-16-le"))
+    row = struct.pack("<8sIIIIIIHHI", b".vpload\0", 78, va, 512, at, 0, 0, 0, 0, 0x60000060)
     return [edit(f, "crash-reports-off", a, *s.CRASH[i]) for f in (exe, CLIPS) for i, a in enumerate((0x2000100, 0x200011B))] + [
         edit(s.MEDIA, "krisp-host-check", 0x1300D71, *JUMP),
         {"file": exe, "patch": "entry-loader", "kind": "strip_cert", "offset": hex(at), "size": 10680, "file_size": at + 10680, "blob_sha256": "ab" * 32},
@@ -66,6 +66,41 @@ def test_good_maps_of_each_system():
     m = a_map(("ios", "arm64"), build="359.0")
     m["discord"]["app_build"] = "110123"
     assert why(m) is None
+
+
+def refusal(m):
+    return why(m) or ""
+
+
+def explained(**over):
+    """A Windows map with what stands in for the message menu's old functions, and its words for them."""
+    m = a_map(WIN)
+    for n in ("message_menu_entry_item", "message_menu_collect"):
+        m["symbols"][n] = {"rva": "0x1f00", "head": "90" * 16}
+    m["missing"] = [n for n in m["missing"] if n not in m["symbols"]] + ["ui_aux_1f"]
+    return {**s.map_notes.explain(m), **over}
+
+
+def test_the_reasons_are_signed_only_when_they_are_true():
+    m = explained()
+    said = m["not_in_this_build"]
+    assert why(m) is None and {"message_menu_item", "message_menu_next", "ui_aux_1f"} <= set(said) and not set(said) & set(m["missing"])
+    for odd in (None, [], {}, "x", list(said), {"message_menu_item": 5}, {"message_menu_item": None}, {"message_menu_item": ""},
+                {"message_menu_item": ["x"]}, {"message_menu_item": "x" * 201}, {"message_menu_item": "a\nb"}, {"../x": "x"}, {"": "x"}):
+        assert "not_in_this_build" in refusal(explained(not_in_this_build=odd)), odd
+    for untrue in ({"message_menu_item": "not used"}, {"toast_show": said["message_menu_item"]}, {"display_name_paint": "Cinder uses display_name_paint_40 instead"}):
+        m = explained(not_in_this_build=untrue)
+        m["missing"] = [n for n in m["missing"] if n not in untrue]
+        m["symbols"].pop("toast_show", None)
+        assert "isn't what this Cinder does" in refusal(m), untrue
+    assert "doesn't know" in refusal(explained(not_in_this_build={"not_a_symbol": "x"}))
+    for place in ("missing", "symbols"):
+        m = explained()
+        m[place] = [*m[place], "message_menu_item"] if place == "missing" else {**m[place], "message_menu_item": {"rva": "0x1f00", "head": "90" * 16}}
+        assert "somewhere else, too" in refusal(m), place
+    m = explained()                            # what stands in for it is gone again
+    del m["symbols"]["message_menu_collect"]
+    assert "message_menu_" in refusal(m)
 
 
 def test_a_verified_map_only_where_that_is_allowed():
@@ -139,6 +174,18 @@ def test_symbols_are_ones_cinder_knows():
     m = a_map()
     m["missing"].append(next(iter(m["symbols"])))
     assert "missing" in why(m)
+
+
+def test_what_a_map_takes_away():
+    need = s.cinder_symbols.required("w")
+    m = a_map(WIN)
+    gone = next(n for n in m["missing"] if n not in need)
+    for good in ([gone], [gone, "row_message_id"]):
+        assert why({**m, "removed": good}) is None, good
+    for bad in ([], [gone, gone], gone, [[]], None, ["not_a_symbol"], ["../x"], ["menu_ctx_message"],
+                [next(n for n in m["symbols"] if n not in need)] if set(m["symbols"]) - set(need) else ["x"], [need[0]]):
+        assert why({**m, "removed": bad}), bad
+    assert "can't do without" in why({**m, "removed": [need[0]]})
 
 
 def test_a_linux_mac_or_phone_map_changes_no_file():

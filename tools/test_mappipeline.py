@@ -68,6 +68,26 @@ def test_gate_failures_make_experimental():
         assert m["status"] == "experimental" and "clips.exe" in m["checks"]["static"]
 
 
+def test_a_new_map_removes_what_the_last_one_did():
+    """From map to map for the same Discord, in the same folder or another; --restore ends it."""
+    with tempfile.TemporaryDirectory() as d:
+        stock, out, other = stock_folder(d), os.path.join(d, "out"), os.path.join(d, "other")
+        path, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
+        assert "removed" not in m and "gateway_peek" in m["symbols"]
+        lost = {**m, "symbols": {}, "missing": sorted([*m["missing"], "gateway_peek"]), "removed": ["gateway_peek"]}
+        write(path, json.dumps(lost).encode())
+        write(os.path.join(out, "canary-win-x64-2.0.101989.json"), json.dumps(
+            {**lost, "discord": {**m["discord"], "channel": "canary"}, "removed": ["row_message_id"], "made": m["made"] + 99}).encode())
+        for _ in range(2):                              # the second one from the first
+            _, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
+            assert m["removed"] == ["gateway_peek"] and "gateway_peek" in m["missing"] and not m["symbols"]
+            assert m["fields"] and m["status"] == "verified-static"
+        _, m = mp.make_map(stock, "stable", "0.36.0", other, scan=fake_scan(), before=[out, os.path.join(d, "none")])
+        assert m["removed"] == ["gateway_peek"]
+        _, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan(), restore=["gateway_peek"])
+        assert "removed" not in m and "gateway_peek" in m["symbols"] and "gateway_peek" not in m["missing"]
+
+
 def test_platform_and_signed_maps_are_refused():
     with tempfile.TemporaryDirectory() as d:
         stock, out = stock_folder(d), os.path.join(d, "out")
@@ -84,12 +104,12 @@ def test_sign():
         stock, out = stock_folder(d), os.path.join(d, "out")
         path, _ = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
         before = open(path, "rb").read()
-        password = "made-up test password"            # never the real key
-        pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+        encoded = base64.b64encode(bytes(range(32))).decode()   # never the real key
+        pub = base64.b64encode(ed25519.public_key(bytes(range(32)))).decode()
         with pytest.raises(PermissionError):
-            mp.sign_file(path, "wrong", pub)
+            mp.sign_file(path, base64.b64encode(bytes(32)).decode(), pub)
         assert open(path, "rb").read() == before         # nothing written
-        signed = mp.sign_file(path, password, pub, unchecked=True)
+        signed = mp.sign_file(path, encoded, pub, unchecked=True)
         assert mp.pm.check_signature(json.load(open(path)), pub) and signed["signature"]
         assert json.load(open(os.path.join(out, "index.json")))["maps"][0]["signed"] is True
 
@@ -289,10 +309,10 @@ def test_status_local_map(tmp_path, monkeypatch):
     path, m = mp.make_map(stock_folder(root), "stable", "0.36.0", root, scan=fake_scan())
     target = m["discord"]
     assert mp.local_status(root, target) == "unsigned"
-    password = "test only"
-    pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+    encoded = base64.b64encode(bytes(range(32))).decode()
+    pub = base64.b64encode(ed25519.public_key(bytes(range(32)))).decode()
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
-    signed = mp.sign_file(path, password, pub, unchecked=True)
+    signed = mp.sign_file(path, encoded, pub, unchecked=True)
     assert mp.local_status(root, target) == "signed"
     write(path, json.dumps({**signed, "status": "changed"}).encode())
     assert mp.local_status(root, target) == "invalid-signature"
@@ -349,6 +369,28 @@ def test_macho_sections(tmp_path):
         mpl.macho_sections(str(p))
 
 
+def test_the_log_says_where_the_two_mac_finders_disagree(monkeypatch, capsys):
+    """Which one is taken doesn't change: mac_symbols' answer, as before."""
+    import mac_symbols
+    import mac_ui_symbols
+    import mapplatforms as mpl
+    first = {"same": 0x10, "other": 0x20, "refused": 0x30}
+    monkeypatch.setattr(mac_symbols, "build_map_image", lambda img, version: (
+        {"symbols": {n: {"rva": rva} for n, rva in first.items()}, "fields": {}}, ["gone: no unique match"]))
+
+    def build(img, problems):
+        problems += ["refused: expected 1, found 2", "gone: not here"]
+        return {"same": 0x10, "other": 0x21, "own": 0x40}
+    monkeypatch.setattr(mac_ui_symbols, "build", build)
+    monkeypatch.setattr(mac_ui_symbols, "fields", lambda img: {})
+    syms, _, problems, _ = mpl.PLATFORMS["osx"].find(None)
+    assert syms == first | {"own": 0x40}
+    assert problems == ["gone: no unique match", "refused: expected 1, found 2", "gone: not here"]
+    assert capsys.readouterr().err.splitlines() == [
+        "note: other: 0x20 is taken, its own Mac finder says 0x21",
+        "note: refused: 0x30 is taken, its own Mac finder refuses: expected 1, found 2"]
+
+
 @pytest.mark.parametrize("platform", ["ios", "osx"])
 def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     """ios and osx maps: the mac finders' symbols, no edits, the binary's patched hash its stock one,
@@ -361,8 +403,13 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
         import plistlib
         write(os.path.join(stock, *plat.PLIST.split("/")), plistlib.dumps({"CFBundleVersion": "127764"}))
     monkeypatch.setattr(type(plat), "image", lambda self, path: FakeImg(path))
-    monkeypatch.setattr(type(plat), "find", lambda self, img: ({"gateway_poll": 0x140}, {"rest_future_size": 8},
-                                                               ["rest_request: not here"], ["gateway_poll", "rest_request"]))
+    import buildinfo
+    ours = buildinfo.mac_finders_hash()
+
+    def find(self, img):
+        monkeypatch.setattr(buildinfo, "mac_finders_hash", lambda *a: "f" * 64)      # the files change during the scan
+        return {"gateway_poll": 0x140}, {"rest_future_size": 8}, ["rest_request: not here"], ["gateway_poll", "rest_request"]
+    monkeypatch.setattr(type(plat), "find", find)
     monkeypatch.setattr(type(plat), "REQUIRED_KEY", None)
     out = tmp_path / "out"
     path, m = mp.make_map(str(stock), "stable", "0.39.0", str(out), platform, "arm64", str(tmp_path / "work"),
@@ -375,6 +422,7 @@ def test_macho_symbols_only_map(tmp_path, monkeypatch, platform):
     assert h["patched_sha256"] == h["stock_sha256"]
     assert m["discord"].get("app_build") == ("127764" if platform == "ios" else None)
     assert m["checks"]["scanner"].startswith("python mac finders")
+    assert buildinfo.map_finders(m) == (ours if platform == "osx" else None)       # the ones from before the scan
     # a head that doesn't match fails the gate
     exe = os.path.join(stock, *plat.EXE.split("/"))
     b = bytearray(open(exe, "rb").read())

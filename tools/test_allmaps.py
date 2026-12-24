@@ -1,5 +1,6 @@
 """tools/allmaps.py, hostinfo.py and mapimpact.py with a made-up feed, downloads and scans: no network
 and no Discord files. python -m pytest tools/test_allmaps.py"""
+import base64
 import hashlib
 import io
 import json
@@ -16,15 +17,32 @@ import allmaps as am  # noqa: E402
 import hostinfo  # noqa: E402
 import mapimpact as mi  # noqa: E402
 
+SEED = bytes(range(32))                                     # a made-up key
+
+
+def sign(m, seed=SEED):
+    return m | {"signature": am.mp.pm.SIG_PREFIX + base64.b64encode(am.mp.ed25519.sign(seed, am.mp.pm.signing_bytes(m))).decode()}
+
+
+def use_key(monkeypatch, seed=SEED):
+    import map_pubkey
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", base64.b64encode(am.mp.ed25519.public_key(seed)).decode())
+
+
 CORE = {"gateway_peek": {"rva": "0x10", "head": "90" * 16}}
 PINS = {"dm_sort_key": {"rva": "0x20", "head": "91" * 16}}
+
+
+def mac_checks(finders=None, **more):
+    return {"static": "gate", "scanner": f"python mac finders patcher:x finders:{finders or am.buildinfo.mac_finders_hash()}"} | more
 
 
 def a_map(t, symbols=None, status="verified-static", missing=(), **more):
     return {"format": 1, "status": status, "discord": {k: t[k] for k in ("build", "platform", "arch", "channel")},
             "cinder_min": "0.39.0", "files": {"Discord.exe": {"stock_sha256": "ab" * 32, "patched_sha256": "cd" * 32}},
             "edits": [], "symbols": CORE | PINS if symbols is None else symbols, "fields": {}, "missing": list(missing),
-            "made": int(time.time()), "checks": {"static": "gate"}, "signature": None} | more
+            "made": int(time.time()), "checks": mac_checks() if t["platform"] == "osx" else {"static": "gate"},
+            "signature": None} | more
 
 
 class Feed:
@@ -113,10 +131,11 @@ def test_a_run_makes_what_is_missing_and_the_next_one_nothing(tmp_path, monkeypa
 def test_changed_finders_make_the_map_again_and_an_equal_one_keeps_its_signature(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, scan=lambda t: {"found": a_map(t, w.symbols)})
     w.symbols = CORE | PINS
+    use_key(monkeypatch)
     only = ("--channels", "stable", "--platforms", "win", "--arches", "x64")
     w.run(*only)
     name = "stable-win-x64-2.0.9.json"
-    signed = w.read(name) | {"signature": "ed25519:AAAA"}
+    signed = sign(w.read(name))
     with open(os.path.join(w.root, "maps", name), "w") as f:
         json.dump(signed, f)
     w.finders = "finders 2"
@@ -130,6 +149,42 @@ def test_changed_finders_make_the_map_again_and_an_equal_one_keeps_its_signature
     assert any("needs a signature" in x for x in r["targets"][0]["notes"])
     w.feed.package = "b"                                    # the same build number with other files
     assert results(w.run(*only)[1]) == {WIN: "same"}
+
+
+def test_the_maps_say_which_finders_made_them(tmp_path, monkeypatch):
+    """maps/finders.txt, which the check before a release reads. A scan with somebody's fix in it says nothing."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, scan=lambda t: {"found": a_map(t, w.symbols), "made_by": w.made_by})
+    only, name = ("--channels", "stable", "--platforms", "win", "--arches", "x64"), "stable-win-x64-2.0.9.json"
+    w.symbols, w.made_by = CORE | PINS, "a" * 64
+    folder = os.path.join(w.root, "maps")
+    w.run(*only)
+    assert am.mapbehind.records(folder) == {name: ("a" * 64, am.mapbehind.says(w.read(name)))}
+    monkeypatch.setattr(am.mapbehind, "finders", lambda platform: w.made_by)
+    good, bad = am.mapbehind.fresh([folder])
+    assert list(good) == [name] and bad == []
+    w.finders, w.made_by = "finders 2", "b" * 64                # newer finders say the same: that map counts for them, too
+    assert results(w.run(*only)[1]) == {WIN: "same"} and am.mapbehind.records(folder)[name][0] == "b" * 64
+    assert list(am.mapbehind.fresh([folder])[0]) == [name] and w.maps("replaced") == []
+    w.finders, w.symbols, w.made_by = "finders 3", CORE, None   # another map, by finders with a fix in them
+    assert results(w.run(*only)[1]) == {WIN: "made"} and am.mapbehind.records(folder) == {}
+
+
+def test_a_map_signed_with_another_key_is_made_again(tmp_path, monkeypatch):
+    """After the map key was replaced: also when nothing else changed and the new map says the same."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
+    only, name = ("--channels", "stable", "--platforms", "win", "--arches", "x64"), "stable-win-x64-2.0.9.json"
+    use_key(monkeypatch)
+    w.run(*only)
+    old = sign(w.read(name))
+    with open(os.path.join(w.root, "maps", name), "w") as f:
+        json.dump(old, f)
+    r = w.run(*only)[1]
+    assert results(r) == {WIN: "current"} and r["targets"][0]["signed"] and r["unsigned"] == 0 and len(w.scans) == 1
+    use_key(monkeypatch, bytes(32))
+    r = w.run(*only)[1]
+    assert results(r) == {WIN: "made"} and not r["targets"][0]["signed"] and r["unsigned"] == 1
+    assert w.read(name)["signature"] is None and [w.read(n, "replaced") for n in w.maps("replaced")] == [old]
+    assert results(w.run(*only)[1]) == {WIN: "current"} and len(w.scans) == 2          # once
 
 
 def test_a_failure_stops_nothing_and_is_not_repeated_until_the_finders_change(tmp_path, monkeypatch):
@@ -168,7 +223,7 @@ def test_new_builds_come_first_and_the_public_maps_count(tmp_path, monkeypatch):
     assert r["headline"] == ("stable 2.0.9 still has no map: Linux x64. canary moved to 2.0.12 and nobody has a map "
                              "for it: Mac arm64. Discord's feed didn't answer for every target, so a new build may be missing here.")
     assert w.scans == [] and not (tmp_path / "root" / "report.json").exists()
-    w.run("--channels", "stable,canary")
+    w.run("--channels", "stable,canary", "--jobs", "1")
     assert w.scans == ["stable-linux-x64-2.0.9.json", "canary-osx-arm64-2.0.12.json", "stable-win-x64-2.0.9.json"]
 
 
@@ -263,6 +318,7 @@ def test_make_unpacks_runs_the_worker_and_gives_the_space_back(tmp_path):
         os.makedirs(spec["out"])
         path = os.path.join(spec["out"], "m.json")
         json.dump(a_map(t), open(path, "w"))
+        am.mapbehind.record(spec["out"], t["name"], a_map(t), "c" * 64)
         json.dump({"map": path, "phases": {"scan": 2}}, open(os.path.join(job, "answer.json"), "w"))
         return 0, 123
 
@@ -270,8 +326,19 @@ def test_make_unpacks_runs_the_worker_and_gives_the_space_back(tmp_path):
     assert a["again"] and "cut off" in a["error"] and len(am.runs(root.work, "package")) == 1
     a = am.make(t, root, run, args, download, works)            # goes on from a copy, in a folder of its own
     assert a["found"]["discord"]["build"] == "2.0.9" and a["peak_mb"] == 123 and a["phases"]["scan"] == 2 and asked == [0, 500]
+    assert a["made_by"] == "c" * 64
+
+    def scans(cmd, log, timeout):
+        out = json.load(open(cmd[-1]))["out"]
+        os.makedirs(out)
+        json.dump(a_map(t), open(os.path.join(out, "m.json"), "w"))
+        am.mapbehind.record(out, t["name"], a_map(t), "c" * 64)
+        json.dump({"map": os.path.join(out, "m.json")}, open(os.path.join(os.path.dirname(cmd[-1]), "answer.json"), "w"))
+        return 0, 1
+    for fix, by in (({}, "c" * 64), ({"edits": [{}]}, None), ({"given": {"x": 1}}, None)):
+        assert am.scan(t, root, run, args, a["stock"], scans, **fix).get("made_by") == by        # with a fix, not these finders alone
     exe = os.path.join(run, "stable-win-x64-2.0.9", "stock", "Discord", "phoenix-2.0.9", "Discord.exe")
-    assert os.path.getsize(exe) == 0 and os.path.getsize(os.path.join(run, "stable-win-x64-2.0.9", "copy")) == 5000
+    assert os.path.getsize(exe) == 0 and os.path.getsize(os.path.join(run, "stable-win-x64-2.0.9-scan", "copy")) == 5000
     # the next run uses the package that is there, and says why a worker gave no answer
     for code, says in ((None, "longer than 1 minutes"), (9, "exit code 9")):
         def dies(cmd, log, timeout):
@@ -387,13 +454,14 @@ def test_check_writes_nothing(tmp_path, monkeypatch):
 
 def test_worker_answers_for_a_scan_that_fails(tmp_path, monkeypatch):
     spec = {"platform": "win", "arch": "x64", "name": "n", "stock": str(tmp_path / "stock"),
-            "channel": "stable", "cinder_min": "1", "out": str(tmp_path / "out"), "scratch": str(tmp_path / "scan")}
+            "channel": "stable", "cinder_min": "1", "out": str(tmp_path / "out"), "scratch": str(tmp_path / "scan"), "before": ["maps", "waiting"]}
     spec_path = str(tmp_path / "spec.json")
     (tmp_path / "spec.json").write_text(json.dumps(spec))
     win = type(am.mapplatforms.PLATFORMS["win"])
     monkeypatch.setattr(win, "available", lambda self: (True, ""))
 
     def scan(*a, **kw):
+        assert kw["before"] == ["maps", "waiting"]        # the maps this one replaces: what they remove stays removed
         os.makedirs(tmp_path / "scan" / "phoenix-2.0.9")
         (tmp_path / "scan" / "phoenix-2.0.9" / "build.json").write_text(
             json.dumps({"errors": [{"patch": "symbol:x", "error": "expected 1, found 2"}]}))
@@ -410,14 +478,6 @@ def test_worker_answers_for_a_scan_that_fails(tmp_path, monkeypatch):
     (tmp_path / "scan" / "phoenix-2.0.9" / "build.json").unlink()
     am.main(["_worker", spec_path])
     assert json.loads((tmp_path / "answer.json").read_text())["again"] is True
-
-
-def test_a_second_look_sees_each_target_before_its_map_is_put_away(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
-    seen = []
-    w.run("--channels", "stable", "--platforms", "win", "--arches", "x64",
-          look_at=lambda t, answer: seen.append((t["result"], answer["found"]["discord"]["build"], w.maps())))
-    assert seen == [("made", "2.0.9", [])]
 
 
 def test_the_root_and_the_lock(tmp_path, monkeypatch, capsys):
@@ -459,6 +519,13 @@ def test_run_measures_and_stops_a_child(tmp_path):
     assert total > free > 0 and hostinfo.disk_free(str(tmp_path / "not" / "there")) > 0
 
 
+def test_build_jobs(monkeypatch):
+    monkeypatch.setattr(hostinfo.os, "cpu_count", lambda: 8)
+    for free, jobs in ((0, 1), (699, 1), (1500, 2), (90000, 8), (None, 5)):       # nothing free isn't "not known"
+        monkeypatch.setattr(hostinfo, "memory", lambda: (None if free is None else 16000, free))
+        assert hostinfo.build_jobs() == jobs
+
+
 def test_vm_stat():
     text = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      1000.\nPages active:    5.\n"
             "Pages inactive:  2000.\nPages speculative: 100.\nPages purgeable:  20.\n\"Translation faults\": 1.\n")
@@ -482,6 +549,15 @@ def test_impact_names_plugins():
     assert mi.same(new, new | {"signature": "x", "made": 5}) and not mi.same(new, old)
 
 
+def test_mac_maps_from_other_finders_are_not_the_same():
+    """A Mac passes over a map from other finders than its own, so one that says the same must not stay in its place."""
+    at = {"build": "2", "platform": "osx", "arch": "arm64", "channel": "stable"}
+    by = lambda n, **o: a_map({**at, **o}, CORE) | {"checks": {"scanner": f"python mac finders patcher:{'0' * 64}" + n}}
+    one, two = f" finders:{'1' * 64}", f" finders:{'2' * 64}"
+    assert mi.same(by(one), by(one)) and not mi.same(by(one), by(two)) and not mi.same(by(one), by("")) and not mi.same(by(""), by(one))
+    assert mi.same(by(one, platform="ios"), by(two, platform="ios"))
+
+
 def test_every_shared_part_still_has_its_group():
     headings = [h for h, _ in mi.cinder_symbols.GROUPS]
     assert [k for k in mi.USES if not any(h.startswith(k) for h in headings)] == []
@@ -493,3 +569,55 @@ def test_a_package_that_ends_in_the_middle(tmp_path):
     (tmp_path / "x.distro").write_bytes(packed[:len(packed) // 2])
     with pytest.raises(ValueError, match="ends in the middle"):
         am.mapplatforms._Unbrotli(open(tmp_path / "x.distro", "rb"), am.mapplatforms._Limit(100000)).read(100000)
+
+
+ONLY_MAC = ("--channels", "stable", "--platforms", "osx", "--arches", "arm64")
+
+
+@pytest.mark.parametrize("scanner", ["python mac finders patcher:x", "python mac finders patcher:x finders:" + "1" * 64])
+def test_a_mac_map_from_other_finders_is_made_again(tmp_path, monkeypatch, scanner):
+    """Nothing else changed since that map: the same state, the same finders by allmaps' own count."""
+    w = World(tmp_path, monkeypatch, {MAC: "2.0.9"})
+    name = "stable-osx-arm64-2.0.9.json"
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "made"
+    path = tmp_path / "root" / "maps" / name
+    good = path.read_text()
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "current" and len(w.scans) == 1
+    path.write_text(json.dumps(json.loads(good) | {"checks": {"static": "gate", "scanner": scanner}}))
+    t = w.run("check", *ONLY_MAC)[1]["targets"][0]
+    assert (t["result"], t["why"]) == ("todo", "other Mac finders made it") and len(w.scans) == 1
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "made" and len(w.scans) == 2
+    assert am.buildinfo.map_finders(w.read(name)) == am.buildinfo.mac_finders_hash()
+    assert w.run(*ONLY_MAC)[1]["targets"][0]["result"] == "current" and len(w.scans) == 2
+
+
+def test_a_mac_map_with_an_ais_patch_is_not_made_again_on_every_run(tmp_path, monkeypatch):
+    fix = {"ai": {"answer": "approved", "by": "x", "when": "2026-01-01T00:00:00", "reason": "y", "fix": "finder patch 12 for modal_open"}}
+    w = World(tmp_path, monkeypatch, {MAC: "2.0.9"}, scan=lambda t: {"found": a_map(t, checks=mac_checks("1" * 64, **fix))})
+    t = w.run(*ONLY_MAC)[1]["targets"][0]
+    assert t["result"] == "made" and "only once that patch is in the repository" in " ".join(t["notes"])
+    t = w.run(*ONLY_MAC)[1]["targets"][0]
+    assert t["result"] == "current" and "only once that patch is in the repository" in t["why"] and len(w.scans) == 1
+    assert "only once that patch" in (tmp_path / "root" / "report.md").read_text()
+    # An address by hand is no patch, and a patched one from before the hash can't be told apart: both once more.
+    path = tmp_path / "root" / "maps" / "stable-osx-arm64-2.0.9.json"
+    m = json.loads(path.read_text())
+    for checks in (mac_checks("1" * 64, ai=fix["ai"] | {"fix": "addresses by hand for modal_open"}), {"static": "gate", **fix}):
+        path.write_text(json.dumps(m | {"checks": checks}))
+        assert w.run("check", *ONLY_MAC)[1]["targets"][0]["why"] == "other Mac finders made it"
+
+
+@pytest.mark.parametrize("finders, result", [(None, "waiting"), ("1" * 64, "todo"), ("", "todo")])
+def test_a_waiting_mac_map_from_other_finders_is_made_again(tmp_path, monkeypatch, finders, result):
+    w = World(tmp_path, monkeypatch, {MAC: "2.0.9"})
+    w.run(*ONLY_MAC)
+    root, name = tmp_path / "root", "stable-osx-arm64-2.0.9.json"
+    m = w.read(name) | {"checks": {"static": "gate"} if finders == "" else mac_checks(finders)}
+    (root / "maps" / name).unlink()
+    (root / "waiting").mkdir(exist_ok=True)
+    (root / "waiting" / name).write_text(json.dumps(m))
+    sha = Feed({MAC: "2.0.9"})(("stable",), ("osx",), ("arm64",))[0][0]["package_sha256"]
+    (root / "waiting" / am._review_name(name)).write_text(json.dumps(
+        {"finders": "finders 1", "package": sha, "edits": [], "fix": "", "answer": {}, "map": am._whole_sha256(m)}))
+    t = w.run("check", *ONLY_MAC)[1]["targets"][0]
+    assert t["result"] == result and (result == "waiting" or t["why"] == "other Mac finders made it")

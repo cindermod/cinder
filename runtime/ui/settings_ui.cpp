@@ -8,6 +8,7 @@
 // through a popup menu; Boolean options toggle on click.
 #include "ui/settings_ui.h"
 #include "core/plugins.h"
+#include "core/plugin_notes.h"
 #include "core/settings.h"
 #include <windows.h>
 #include "core/seh.h"
@@ -144,7 +145,7 @@ bool parse_number(const std::wstring& w, double& out) {
 }
 
 // ---- settings access
-bool enabled_of(const PluginDef& p) { return cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
+bool enabled_of(const PluginDef& p) { return !p.off && cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
 
 json value_of(const PluginDef& p, const PluginOption& o) {
     json v = cinder_setting(p.name, o.key);
@@ -328,7 +329,7 @@ void draw(HDC dc, int W, int H) {
     std::wstring sub = S.write_failed ? L"Could not write settings.json - the change applies until Phoenix restarts."
                                       : L"Changes are saved to settings.json right away. Open this window from Cinder in User Settings, or Ctrl+Shift+F10.";
 #if defined(_M_ARM64)
-    // The same reason vpcore.log gives, so nobody reports each plugin on its own.
+    // The same reason cindercore.log gives, so nobody reports each plugin on its own.
     sub += L"\n\nWindows ARM64 preview: Cinder's hooks into Discord are not ported to ARM64 yet, so plugins that change "
            L"Discord's windows, menus or messages do nothing for now. Plugins marked \"native part off\" also have code "
            L"written for x64 that stays off on ARM64. Each plugin's card says the same, so there is no need to report them one by one.";
@@ -342,11 +343,17 @@ void draw(HDC dc, int W, int H) {
         const PluginDef& p = plugins[i];
         const bool open = S.expanded[i], on = enabled_of(p);
         const int tx0 = x0 + ip, tx1 = x1 - ip - sw - px(44);   // text column; right side: chevron + switch
-        std::wstring name = widen(p.name), desc = widen(p.description), meta = L"by ";
-        for (size_t a = 0; a < p.authors.size(); a++) meta += (a ? L", " : L"") + widen(p.authors[a]);
+        std::string says = p.off ? std::string(p.off) + "\n" : "", by;
+        if (p.unchecked) says += std::string(p.unchecked) + "\n";
+        std::wstring name = widen(plugin_notes::short_text(p.name, 60, 1)), desc = widen(says + p.description), meta = L"by ";
+        for (const char* t : p.security) desc += L"\n" + widen(t);
+        if (cinder_setting_bool("Cinder", "privacyNotes", true))
+            for (const char* t : p.privacy) desc += L"\n" + widen(t);
+        for (size_t a = 0; a < p.authors.size(); a++) by += (a ? ", " : "") + std::string(p.authors[a]);
+        meta += widen(plugin_notes::short_text(by, 200, 1));
         meta += L"  \x00b7  " + std::to_wstring(p.options.size()) + (p.options.size() == 1 ? L" setting" : L" settings");
 #if defined(_M_ARM64)
-        // On every card, so nobody reports each plugin on its own (vpcore.log says the same once).
+        // On every card, so nobody reports each plugin on its own (cindercore.log says the same once).
         meta += cinder_plugin_has_native(p.name) ? L"\nWindows ARM64: Discord hooks not ported yet, native part off"
                                                  : L"\nWindows ARM64: Discord hooks not ported yet";
 #endif
@@ -598,6 +605,7 @@ void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, w
     const PluginDef& p = cinder_plugins()[h.plugin];
     bool ok = true;
     if (h.kind == kExpand) S.expanded[h.plugin] ^= 1;
+    else if (h.kind == kEnable && p.off) ok = true;   // off for this version of Discord: the saved choice stays
     else if (h.kind == kEnable) ok = cinder_setting_set_bool(p.name, "enabled", !enabled_of(p));
     else if (h.kind == kField) {
         if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h);

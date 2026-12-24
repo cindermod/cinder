@@ -27,6 +27,7 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Still send the events needed for badges to track your progress (eg: hours played, hours streamed)",
         default: true,
+        ifUnreadable: false,   // sends the least
         disabled() { return !this.store.disableAnalytics; }
     }
 });
@@ -39,6 +40,8 @@ export default definePlugin({
     description: "Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting",
     protects: "your activity from Discord's analytics",   // runs first; never sent without it where the host can stop it
     authors: [Devs.Cyn, Devs.Ven, Devs.Nuckyz, Devs.Arrow, Devs.Cramber],
+    privacy: [],
+    security: [],
     required: true,
     settings,
 
@@ -46,6 +49,10 @@ export default definePlugin({
         if (gameEvents.has(type)) return true;
         return streamEvents.has(type) && properties?.context === "stream" && properties.participant_type !== "receiver";
     },
+
+    // Should its handler fail, run out of time or not be running, these go as "{}" (Discord turns
+    // it down; nothing waits for the answer), never as they came: a failing NoTrack never tracks.
+    httpRefusable: ["POST /science", "POST /metrics/v2"],
 
     // Badge tracking off: Vencord swaps the analytics store for a stub, so no batch is ever sent.
     // Blocked before it starts, as SilentTyping blocks typing.

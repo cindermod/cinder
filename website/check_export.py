@@ -1,4 +1,5 @@
 """Check the actual Next.js output, including page anchors and repository links."""
+from html import unescape
 from html.parser import HTMLParser
 import json
 import re
@@ -9,6 +10,14 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
+
+
+PRIVACY_LINKS = {
+    'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
+    'https://github.com/cindermod/cinder#privacy',
+    'https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement',
+    'https://github.com/cindermod/cinder/commits/main/website/app/privacy/page.tsx',
+}
 
 
 class PreviewCheck(HTMLParser):
@@ -44,8 +53,14 @@ class PreviewCheck(HTMLParser):
 
 def check_names(page, text, names):
     # A hidden author must not be in the file at all, also not as data for the scripts. Look for a whole list item,
-    # tag or string: some names are ordinary words.
-    found = re.search(r'(?:>|"|, |>By )(' + '|'.join(map(re.escape, sorted(names))) + r')(?:<|\\?"|, )', text)
+    # tag or string, and for a possessive. Some names are ordinary words, so they may be part of other text.
+    any_name = '(' + '|'.join(map(re.escape, sorted(names))) + ')'
+    found = (re.search(r'(?:>|"|, |>By )' + any_name + r'(?:<|\\?"|, )', text)
+             or re.search(r'(?<![\w-])' + any_name + r"(?:['’]|&#x27;|&#39;|&rsquo;|\\u2019)s\b", text))
+    if not found and page == 'project.html':
+        # This page tells where Cinder comes from. None of it may name an author, wherever in the sentence.
+        prose = unescape(re.sub(r'(?s)<(script|style)\b.*?</\1>|<[^>]+>', '\n', text))
+        found = re.search(r'(?<![\w-])' + any_name + r'(?![\w-])', prose)
     if found:
         raise ValueError(f'{page}: contains the plugin author name {found[1]}')
 
@@ -73,7 +88,7 @@ def check_preview():
             raise ValueError(f'{page.name}: {exc}') from exc
         pages[page.name] = parser
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','guide.html','builds.html'}
+                'security.html','privacy.html','guide.html','builds.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -94,10 +109,12 @@ def check_preview():
                     continue
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
                     continue
-                if name == 'project.html' and link == 'mailto:contact@inimi.dev':
+                if name in ('project.html', 'privacy.html') and link == 'mailto:contact@inimi.dev':
+                    continue
+                if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name == 'developers.html' or name.startswith('dev-')) and link.startswith(repo):
+                if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
                     doc = link[len(repo):]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue

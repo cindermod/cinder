@@ -62,12 +62,10 @@ export const Toasts = {
     Position: { TOP: 0, BOTTOM: 1 },
     genId: () => String(Math.random()).slice(2),
     // Phoenix's own toast: message (neutral), success (check icon) and failure (error icon); the
-    // other Vencord types show as a message.
+    // other Vencord types show as a message (js/cinder.js turns the words into the host's numbers).
     show(data) {
         const message = String(data?.message ?? data?.text ?? data ?? "");
-        const type = data?.type ?? data?.variant;
-        const kind = type === "success" ? 1 : type === "failure" || type === "critical" || type === "error" ? 2 : 0;
-        if (!N.toast?.(message, kind)) console.info("a toast can't be shown here");
+        if (!N.toast?.(message, data?.type ?? data?.variant)) console.info("a toast can't be shown here");
     },
     pop() {},
     create: (message, type, options) => ({ message, type, id: Toasts.genId(), options }),
@@ -100,15 +98,16 @@ export {
 } from "cinder/stores";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
-import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
+import { UserStore as _Users, getSessionId as _getSessionId, asUser as _asUser } from "cinder/stores";
 import { RestAPI as RestAPI_ } from "cinder/rest";
 // Users fetched over REST: one request per id at a time, kept 10 minutes; ids Discord does not
-// know (404) are remembered too, so plugins that check many ids do not repeat requests.
+// know (404) are remembered too, so plugins that check many ids do not repeat requests. The answer has what Discord's
+// user objects have (getAvatarURL ...), but doesn't go into the user store: ValidUser takes who isn't in there for unknown.
 const _fetchedUsers = new Map();   // id -> { at, promise }
 function fetchUser(id) {
     const hit = _fetchedUsers.get(id);
     if (hit && Date.now() - hit.at < 600_000) return hit.promise;
-    const promise = RestAPI_.get({ url: `/users/${id}` }).then(r => r.body, e => {
+    const promise = RestAPI_.get({ url: `/users/${id}` }).then(r => _asUser(r.body), e => {
         if (e?.status !== 404) _fetchedUsers.delete(id);   // retry later after a transient failure
         throw e;
     });
@@ -129,6 +128,7 @@ export const useState = C.useState, useEffect = C.useEffect, useLayoutEffect = C
 export const useRef = C.useRef, useCallback = C.useCallback, useReducer = C.useReducer;
 
 // Discord's TextInput / TextArea: onChange gets the text (and the name). Drawn as Phoenix text fields.
+/** @param {{ value?: any, defaultValue?: any, onChange?: (text: string, name?: string) => void, placeholder?: string, name?: string, id?: string, type?: string, style?: Record<string, any> }} props */
 export function TextInput({ value, defaultValue, onChange, placeholder, name, id, type, style }) {
     return C.h("input", { type: type ?? "text", value, defaultValue, placeholder, name, id, style, onChange: e => onChange?.(e.currentTarget.value, name) });
 }

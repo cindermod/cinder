@@ -15,6 +15,7 @@ statically only (no ARM64 runtime yet, no device check). A platform with more th
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -327,15 +328,47 @@ class Win(Platform):
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):
             raise ValueError(f"{stock}: the stock folder must be Discord's phoenix-<build> folder")
-        runtime = os.path.join(work, "vpcore-placeholder.dll")
+        runtime = os.path.join(work, "cindercore-placeholder.dll")
         with open(runtime, "wb") as f:
-            f.write(b"placeholder: the map only records the entry loader that loads vpcore.dll\n")
+            f.write(b"placeholder: the map only records the entry loader that loads cindercore.dll\n")
         rc = update.build(source=os.path.dirname(os.path.normpath(stock)), out=work, version=name,
                           force=True, runtime=runtime, use_maps=False)
         folder = os.path.join(work, name)
         if rc != 0:
             raise RuntimeError(f"the scan of {name} failed (see {folder}*/build*.json)")
         return folder
+
+
+SOURCE_MARK = b"cinder-scan-source:"      # scanner/src/main.rs
+OTHER_SOURCE = "was built from other source than this checkout's"
+
+
+def scanner_source(repo):
+    """The checksum of scanner/'s source in this checkout, as scanner/build.rs puts it into cinder-scan, or None
+    when it isn't there (a copy without scanner/)."""
+    top = os.path.join(repo, "scanner")
+    files = ["Cargo.lock"]
+    for folder, _, names in os.walk(os.path.join(top, "src")):
+        rel = os.path.relpath(folder, top).replace(os.sep, "/")
+        files += [f"{rel}/{n}" for n in names if n.endswith(".rs")]
+    if len(files) == 1:
+        return None
+    h = hashlib.sha256()
+    try:
+        for name in sorted(files):
+            with open(os.path.join(top, *name.split("/")), "rb") as f:
+                data = f.read().replace(b"\r\n", b"\n")
+            h.update(f"{name}\0{len(data)}\0".encode() + data)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def built_from(program):
+    """The checksum of the source that a cinder-scan was built from, or None: it is from before they had one."""
+    with open(program, "rb") as f:
+        found = re.search(re.escape(SOURCE_MARK) + rb"([0-9a-f]{64})", f.read())
+    return found[1].decode() if found else None
 
 
 class Linux(Platform):
@@ -360,19 +393,21 @@ class Linux(Platform):
     def native(self):
         """(path or None, why not): the cinder-scan helper, from $CINDER_SCAN, else PATH, else
         scanner/target/release in this checkout. As patcher/linux.py's scanner_binary does, a
-        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran)."""
+        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran). So is a cinder-scan
+        that was built from other source than this checkout's: it has other finders than the ones that the
+        map would be noted for (mapbehind.finders)."""
         exe = "cinder-scan.exe" if os.name == "nt" else "cinder-scan"
         env = os.environ.get("CINDER_SCAN", "").strip()
-        if env and os.path.isfile(env):
-            return os.path.abspath(env), ""
-        found = shutil.which(exe)
-        if found:
-            return found, ""
-        built = os.path.join(REPO, "scanner", "target", "release", exe)
-        if os.path.isfile(built):
-            return built, ""
-        named = f"CINDER_SCAN={env} is not a file, " if env else ""
-        return None, f"{named}no {exe} on PATH or in scanner/target/release"
+        places = [os.path.abspath(env) if env and os.path.isfile(env) else None, shutil.which(exe),
+                  os.path.join(REPO, "scanner", "target", "release", exe)]
+        source, other = scanner_source(REPO), []
+        for path in places:
+            if path and os.path.isfile(path):
+                if source is None or built_from(path) == source:
+                    return path, ""
+                other.append(f"{path} {OTHER_SOURCE}")
+        named = f"CINDER_SCAN={env} is not a file, " if env and not places[0] else ""
+        return None, named + (", ".join(dict.fromkeys(other)) or f"no {exe} on PATH or in scanner/target/release")
 
     def python_ok(self):
         import importlib.util
@@ -445,8 +480,9 @@ class Linux(Platform):
         return names, syms, fields, [tuple(e) for e in errors + ferrors]
 
     def scanner_id(self, kind, helper):
-        """What made the map, for its checks: the helper's sha256 (cinder-scan has no --version), or
-        the patcher's hash as linux.py keys its scan cache by."""
+        """What made the map, for its checks: the helper's sha256, or a hash over every patcher module,
+        the finders included. (Not the hash linux.py keys its scan cache by: that one covers only the
+        modules of the Linux app.)"""
         import patchmap
         if kind == "cinder-scan":
             return f"cinder-scan sha256:{patchmap.sha256_file(helper)}"
@@ -679,14 +715,23 @@ class Arm64Symbols(Platform):
         return None
 
     def find(self, img):
-        """(symbols {name: rva}, fields, problems, names looked for) from both mac finders."""
+        """(symbols {name: rva}, fields, problems, names looked for) from both mac finders. Where mac_symbols has
+        a symbol (from an anchor rule, say), that one is taken. The log says when mac_ui_symbols' own finder
+        disagrees: when it finds another function, or refuses."""
         import mac_symbols
         import mac_ui_symbols
         m, problems = mac_symbols.build_map_image(img, "")
         syms = {n: s["rva"] for n, s in m["symbols"].items()}
         fields = dict(m.get("fields") or {})
-        for n, rva in mac_ui_symbols.build(img, problems).items():
-            syms.setdefault(n, rva)
+        refused = []
+        for n, rva in mac_ui_symbols.build(img, refused).items():
+            if syms.setdefault(n, rva) != rva:
+                print(f"note: {n}: {syms[n]:#x} is taken, its own Mac finder says {rva:#x}", file=sys.stderr, flush=True)
+        for p in refused:
+            n, _, why = str(p).partition(": ")
+            if n in syms:
+                print(f"note: {n}: {syms[n]:#x} is taken, its own Mac finder refuses: {why}", file=sys.stderr, flush=True)
+        problems += refused
         try:
             fields.update(mac_ui_symbols.fields(img))
         except Exception as e:                          # the UI's fields are all optional
@@ -716,6 +761,8 @@ class Arm64Symbols(Platform):
     def _scan_image(self, img, stock, work, name, exe, sha):
         import buildinfo
         import cinder_symbols
+        # Before the scan: the files may change while it runs. The Mac launcher compares it (buildinfo.map_finders).
+        mac = f" finders:{buildinfo.mac_finders_hash(PATCHER)}" if self.name == "osx" else ""
         syms, fields, problems, names = self.find(img)
         folder = os.path.join(work, name)
         os.makedirs(folder, exist_ok=True)
@@ -734,7 +781,7 @@ class Arm64Symbols(Platform):
         hard += edit_errors
         patcher_files = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
         info = {"version": name, "status": "failed" if hard else "ok",
-                "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
+                "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}{mac}",
                 "sources": {exe: sha}, "edits": edits, "errors": hard, "warnings": warnings}
         if self.app_build(stock):
             info["app_build"] = self.app_build(stock)
@@ -790,7 +837,7 @@ class Osx(MachOSymbols):
 
 
 class Ios(MachOSymbols):
-    """iOS arm64: Phoenix is the PhoenixFatClient framework inside the (decrypted) IPA, unpacked
+    """iOS arm64: Phoenix is the PhoenixFatClient framework inside the app's IPA, unpacked
     with its Payload/ folder. There is no iOS runtime yet, so every symbol is optional."""
     name = "ios"
     EXE = "Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
@@ -800,7 +847,7 @@ class Ios(MachOSymbols):
         return rel in (self.EXE, self.PLIST)
 
     def unpack(self, ipa, dest, keep=None):
-        """A decrypted IPA (a zip) into dest: the framework binary and the app's Info.plist."""
+        """The app's IPA (a zip, readable program file needed) into dest: the framework binary and the app's Info.plist."""
         return unpack_zip(ipa, dest, self.wants, keep)
 
     def app_build(self, stock):
@@ -857,7 +904,7 @@ class WinArm64(Arm64Symbols):
     IMAGE_FILE_MACHINE_ARM64). The mac arm64 finders run on Discord.exe through
     patcher/pe_arm64.py; patcher/winarm64_patch.py makes its edits, as update.build does on x64:
     crash-reports-off (the crash gate's DSN checks, which then leave the symbols) and the entry
-    loader (.vpload, loads vpcore.dll). Every symbol is optional until the ARM64 runtime has run on
+    loader (.vpload, loads cindercore.dll). Every symbol is optional until the ARM64 runtime has run on
     a device. The stock folder is Discord's phoenix-<build> folder, as on x64."""
     name = "win"
     EXES = ("Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe")

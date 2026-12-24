@@ -7,7 +7,7 @@
 // Anything else stays exactly as it is, also a file that doesn't begin as a log of Cinder's (cinder_log_start), and that log isn't written. There is no other file instead: nobody would look for
 // it, and it would need the same care everywhere. The other logs say so once. The same in patcher/buildinfo.py (open_log).
 #pragma once
-#include "core/log_clean.h"
+#include "log_clean.h"
 #include <cerrno>
 #include <filesystem>
 #include <optional>
@@ -60,7 +60,7 @@ struct CinderLogFolder {
 };
 #endif
 
-// The log of this name in Cinder's folder ("vpcore.log", "ptb/launcher.log"), open for reading and adding, or -1.
+// The log of this name in Cinder's folder ("cindercore.log", "ptb/launcher.log"), open for reading and adding, or -1.
 // create: make it when there is none.
 inline int cinder_log_open_fd(const std::filesystem::path& home, const std::string& name, bool create, CinderLogGot* got) {
     const size_t slash = name.find('/');

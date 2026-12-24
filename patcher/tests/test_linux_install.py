@@ -258,7 +258,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         cli = write(os.path.join(app, "linux.py"), "import os, sys, time\n"
                     "os.write(2, b'scan of /home/SEC'); time.sleep(0.2); os.write(2, b'RET/bin 1234567890'); os.write(1, b'12345678\\n')\n"  # private-check: ok, made up
                     "sys.exit(1)\n")
-        write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py")).read())
+        write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py"), encoding="utf-8").read())
         phoenix = write(os.path.join(h.home, "bin", "phoenix"), "#!/bin/sh\necho started\n", 0o755)
         conf = {"python": sys.executable, "cli": cli, "phoenix": phoenix, "runtime": os.path.join(h.home, "libcinder.so"),
                 "version": "0.9.0", "desktop_id": "none", "launcher": os.path.join(h.home, "bin", "cinder")}
@@ -270,7 +270,8 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         assert text == linux.buildinfo.LOG_FIRST + "from https://site.example end\nin /home/~/x\nscan of /home/~/bin :id\n", text  # private-check: ok, made up
         assert open(os.path.join(data, "vpcore.log")).read() == linux.buildinfo.LOG_FIRST
         assert open(os.path.join(data, "redirect.log")).read() == "12:00 my own letter\n"
-        assert os.listdir(os.path.join(data, "runtime")) == []
+        # nothing of what the helpers said, only the marks of a start that failed (with flock)
+        assert set(os.listdir(os.path.join(data, "runtime"))) == ({"start.lock", "start.stock"} if shutil.which("flock") else set())
 
 
 def test_the_check_before_a_start_gets_the_data_folder():
@@ -1868,6 +1869,18 @@ def test_a_purge_keeps_a_discord_that_an_earlier_uninstall_kept():
             assert where == ("themes",) or os.listdir(os.path.join(h.root, where[0])) == [where[1]], (where, said)
             rest = {n for n in ("themes", "userplugins", "venv", "venv.cinder-removing") if n != where[0]}
             assert not rest & set(os.listdir(h.root)), (where, os.listdir(h.root))
+
+
+def test_a_purge_keeps_what_was_left_of_a_discord():
+    """The files of the user's that an earlier uninstall found in the downloaded app (install.sh, kept_phoenix)."""
+    with temp_home() as h:
+        write(os.path.join(h.root, "userplugins", "mine.lua"), "")
+        notes = write(os.path.join(h.root, "userplugins", "Discord", "notes.txt"), "mine")
+        write(os.path.join(h.root, "userplugins", "Discord", ".cinder-keep"), "")
+        another_discord(h)
+        os.environ["CINDER_INSTALLER"] = "1"
+        code, said = quiet_uninstall(h, purge=True)
+        assert not code and os.path.isfile(notes) and os.listdir(os.path.join(h.root, "userplugins")) == ["Discord"], (code, said)
 
 
 def test_the_installer_keeps_a_discord_that_an_earlier_uninstall_kept():
