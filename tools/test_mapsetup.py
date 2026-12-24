@@ -267,6 +267,7 @@ CTRL_C = """
 import json, os, signal, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import allmaps as am, hostinfo
+signal.signal(signal.SIGINT, signal.default_int_handler)   # a test run in the background starts with it ignored
 def ctrl_c(after):
     threading.Timer(after, signal.raise_signal, [signal.SIGINT]).start()
 begun, start = [], time.monotonic()

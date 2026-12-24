@@ -165,7 +165,9 @@ NICE = {
     "settings_sidebar": "nothing on the Mac: only a test build asks for it",
     "rich_text_glyph_runs": "on Linux, icons in the middle of formatted text",
     "ui_site_account_panel": "the place above the account panel on older versions",
-    "user_panels_child_call": "the place above the account panel",
+    "user_panels_child_call user_panels_child": "the place above the account panel",
+    "settings_subnav": "no rows of Discord's own under Cinder's pages",
+    "settings_search_match settings_search_results #settings_query_off": "Discord's settings search finds Cinder's pages",
     "entity_read_rich_text rich_text_set_text entity_handle_clone entity_weak_drop #pane_composer": "plugins that read or write the message box",
     "click_hitbox_is_hovered click_row_render #app_propagate #listeners_mouse_down #listeners_mouse_move #row_message_id":
         "clicks on plugins' parts and on messages",

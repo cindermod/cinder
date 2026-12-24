@@ -38,7 +38,7 @@ static int g_broken_installs = 0, g_fine_installs = 0;
 static NativePatch g_broken_patch{"PinDMs", [] { g_broken_installs++; return true; }, true};
 static NativePatch g_fine_patch{"Fine", [] { g_fine_installs++; return true; }, true};
 
-static NativePatch g_absent_patch{"Absent", [] { return false; }, true, "text.dmRow"};
+static NativePatch g_absent_patch{"Absent", [] { return false; }, true, "loading.quotes"};
 static NativePatch g_waiting_patch{"Waiting", [] { return true; }, false};
 
 static BrokenList parse(const std::string& entries, const char* build = "phoenix-2.0.5") {
@@ -151,16 +151,16 @@ int main(int argc, char** argv) {
 
     // what the installs came to, for the Plugins page; nothing about one that the list has off
 #ifdef _WIN32
-    const char* dm_row = "missing";
+    const char* quotes = "missing";
 #else
-    const char* dm_row = "no";   // nothing for it on Linux yet
+    const char* quotes = "no";   // nothing for it on Linux yet
 #endif
     cinder_feature("menu.message", false);
     cinder_feature("menu.message", true);
     cinder_feature("menu.user", false);
     CHECK(nlohmann::json::parse(cinder_features_json()) == nlohmann::json({{"hook.Fine", "yes"}, {"hook.Absent", "missing"}, {"hook.Waiting", "missing"},
-        {"text.dmRow", dm_row}, {"menu.message", "yes"}, {"menu.user", "missing"}}));
-    CHECK(nlohmann::json::parse(cinder_health_json())["features"]["text.dmRow"] == dm_row);
+        {"loading.quotes", quotes}, {"menu.message", "yes"}, {"menu.user", "missing"}}));
+    CHECK(nlohmann::json::parse(cinder_health_json())["features"]["loading.quotes"] == quotes);
 
     // core/js.cpp plugins_lack: the pages read it from the plugin
     PluginDef def;

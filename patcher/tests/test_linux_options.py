@@ -9,7 +9,7 @@ import os, subprocess, sys, tempfile, unittest
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
-from test_linux_crash import shell_home, start, state, temp_root  # noqa: E402
+from test_linux_crash import LATE, shell_home, start, state, temp_root  # noqa: E402
 from test_linux_tell import in_terminal  # noqa: E402
 
 
@@ -47,7 +47,7 @@ def test_only_a_slip_of_the_hand_is_taken_for_an_option():
 
 
 def test_a_typo_in_a_terminal_is_said_and_everything_else_goes_to_discord():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         rc, said = in_terminal([s.launcher, "--updtae"], s.env)
         assert rc == 2 and "Did you mean" in said and " --update?" in said and not runs(s), said
@@ -61,7 +61,7 @@ def test_a_typo_in_a_terminal_is_said_and_everything_else_goes_to_discord():
 
 
 def test_the_version_needs_no_python():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         conf = {"launcher": s.launcher, "python": "/nowhere/python3", "cli": "/nowhere/linux.py", "phoenix": os.path.join(t, "discord"),
                 "runtime": os.path.join(t, "libcinder.so"), "desktop_id": "none", "version": "0.14.0+abc1234 (dev)"}
@@ -85,7 +85,7 @@ def test_help_is_short_and_for_users():
 def test_repair_mode_and_channel_go_to_the_installer():
     if os.name != "posix":
         raise unittest.SkipTest("runs sh")
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         with open(os.path.join(s.root, "install.sh"), "w") as f:
             f.write('echo "install.sh $*"\n')
@@ -101,7 +101,7 @@ def test_repair_mode_and_channel_go_to_the_installer():
 
 
 def test_keep_phoenix_alone_does_not_start_discord():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         linux.save_conf(s.root, {"phoenix": os.path.join(t, "discord"), "runtime": os.path.join(t, "libcinder.so")})
         rc, out, err = run(s, "--keep-phoenix")
@@ -119,7 +119,7 @@ def test_an_install_that_is_not_complete_names_the_installer():
 
 
 def test_safe_mode_is_for_one_start_and_counts_for_nothing():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         discord = os.path.join(t, "discord")
         with open(discord) as f:
@@ -146,7 +146,7 @@ def test_safe_mode_is_for_one_start_and_counts_for_nothing():
 
 
 def test_safe_mode_outlives_an_update_of_cinder_before_the_start():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         discord = os.path.join(t, "discord")
         with open(discord) as f:
@@ -168,7 +168,7 @@ def test_safe_mode_outlives_an_update_of_cinder_before_the_start():
 
 
 def test_safe_mode_while_discord_is_open_would_change_nothing():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         cli = os.path.join(t, "cli.py")
         with open(cli, "w") as f:
@@ -179,7 +179,7 @@ def test_safe_mode_while_discord_is_open_would_change_nothing():
 
 
 def test_another_python_takes_over_when_the_first_is_gone():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         edit(s, f"py={sys.executable}\n", "py=/gone/venv/bin/python3\n")
         tools = os.path.join(t, "tools")
