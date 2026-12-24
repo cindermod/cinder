@@ -80,6 +80,8 @@ async function everything() {
     }
     C.http("req:POST /channels/:id/messages", `/channels/${CHANNEL}/messages`, 0, JSON.stringify({ content: "SECRET words :SECRETemoji:" }));
     C.http("req:PATCH /channels/:id/messages/:id", `/channels/${CHANNEL}/messages/${MESSAGE}`, 0, JSON.stringify({ content: "SECRET words" }));
+    // Among those requests was the one that logs out: signed in again, for the plugins that wait until the account is certain.
+    event("READY", structuredClone(ready));
     for (let i = 0; i < 8; i++) { now += 5000; C.tick?.(); await settle(3); }
 }
 // Off by default, and only with it a message is sent somewhere.

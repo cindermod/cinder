@@ -65,4 +65,8 @@ export default definePlugin({
         removeSlotRenderer("accountpanel-above", render);
         SpotifyStore.stop();
     },
+
+    flux: {
+        READY() { SpotifyStore.accountChanged(); },
+    },
 });

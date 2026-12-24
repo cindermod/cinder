@@ -5,7 +5,7 @@
 //   then says how many are missing, and where.
 // - flush() is for the end of the process, a crash included: the thread gets a moment to finish, and what it has not
 //   written then, the caller writes. A signal handler may call it: it allocates nothing and never waits for a lock.
-// - Without a thread (none could be started, or the process is ending) every line is written by whoever logs it.
+// - Without a thread (not yet, none could be started, or the process is ending) every line is written by whoever logs it.
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -32,9 +32,11 @@ public:
     // Held while a line is made and added, never while one is written.
     std::mutex mu;
 
-    // Never ends and is never joined, so this object must never be freed.
-    void start(Write write) {
-        write_ = write;
+    // Lines go to the file from here on. Until start(), whoever logs one writes it.
+    void open(Write write) { write_ = write; }
+
+    // The thread. It never ends and is never joined, so this object must never be freed.
+    void start() {
         try {
             std::thread([this] { run(); }).detach();
             threaded_ = true;

@@ -23,10 +23,12 @@ $script = Join-Path $PSScriptRoot '..\install.ps1' | Resolve-Path
 $env:CINDER_BASE_URL = Join-Path $Fixtures 'release'
 $env:CINDER_FIXTURES = Join-Path $Fixtures 'fixtures'
 $env:CINDER_TEST_SCAN = Join-Path $Fixtures 'scan-detail.txt'   # the scan's records, replayed in First-Build
+# (-Channel asks which build, with -Update and -Repair too: nobody answers here, so those runs have -Yes)
 $runs = [ordered]@{
     'win-replace'      = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-alongside'    = @('-Yes', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-no-phoenix'   = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    'win-empty-answer' = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))   # Discord names no PTB or canary build
     'win-update'       = @('-Update', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-repair-mode'  = @('-Repair', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-check-update' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
@@ -59,6 +61,27 @@ $runs = [ordered]@{
     # Cinder's Phoenix older than the pinned one: -Repair keeps it, -Update downloads the pinned one
     'win-repair-keep'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-old'))
     'win-update-old'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-old'))
+    # a canary app, and a separate PTB Cinder, older than stable's pinned build: -Update doesn't move them
+    # to it; -CheckUpdate takes the newer build of their own channel once a release supports it
+    'win-update-canary' = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-canary'))
+    'win-update-ptb'   = @('-Update', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb'))
+    'win-check-canary' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-canary-new'))
+    'win-check-ptb'    = @('-CheckUpdate', '-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb-new'))
+    # the canary app is gone: that channel again when a release supports its build, else a message; never stable
+    'win-update-gone'  = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-repair-gone'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-gone-silent'  = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))   # Discord names no canary build
+    'win-gone-again'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-gone-stable'  = @('-Update', '-Yes', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    # the same with Discord's own app there: not that one unasked, unless the user changed to it
+    'win-update-gone-own' = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone-own'))
+    'win-repair-gone-own' = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone-own'))
+    'win-repair-moved' = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-moved'))
+    # Discord answers with another channel's package: never taken. An installed build newer than Discord's latest stays.
+    'win-wrong-ptb'    = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    'win-wrong-gone'   = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    'win-repair-newer' = @('-Repair', '-Yes', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-newer'))
+    'win-newer'        = @('-Yes', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-newer'))
     # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
     'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
@@ -74,6 +97,7 @@ $runs = [ordered]@{
     # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
+$wantExit = @{ 'win-update-gone' = 1; 'win-repair-gone' = 1; 'win-update-gone-own' = 1; 'win-repair-gone-own' = 1; 'win-wrong-ptb' = 1; 'win-wrong-gone' = 1; 'win-gone-silent' = 1 }   # the others: 0
 if (-not $PSBoundParameters.ContainsKey('Shell')) {
     # a pwsh from the Store can be on the PATH and still be refused (access denied) or hang; install.ps1 has to work in 5.1 anyway
     $starts = $false
@@ -94,6 +118,13 @@ $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
     'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
     'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
+    'win-check-canary' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
+    'win-gone-again' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
+    'win-wrong-ptb' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-wrong') }
+    'win-wrong-gone' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-wrong') }
+    'win-gone-silent' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-silent') }
+    'win-check-ptb' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
+    'win-empty-answer' = @{ CINDER_FIXTURES = (Join-Path $Out 'fixtures-empty') }
     'win-bad-pwsh' = @{ PATH = "$badPwsh;$env:PATH" }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
@@ -106,6 +137,14 @@ foreach ($l in (Join-Path $progs 'Discord.lnk'), (Join-Path $progs 'Discord Inc\
     $s = $wsh.CreateShortcut($l); $s.TargetPath = $stockExe; $s.Save()
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $Fixtures 'home-windows-empty\AppData\Local'), (Join-Path $Fixtures 'home-windows-empty\AppData\Roaming') | Out-Null
+# win-empty-answer's answers: a stable install doesn't need the other channels'
+$empty = Join-Path $Out 'fixtures-empty'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'fixtures') $empty -Recurse
+$emptied = 0
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $empty 'api') -Filter '*.json') {
+    if ([IO.File]::ReadAllText($f.FullName) -match '/distro/phoenix/(ptb|canary)/') { [IO.File]::WriteAllText($f.FullName, '{}'); $emptied++ }
+}
+if (-not $emptied) { "the fixtures have no answer for ptb or canary, so win-empty-answer shows nothing"; exit 2 }
 # win-gate's home: home-windows with Discord's Phoenix at 2.0.101321, its shortcut pointing at the copy
 $gateHome = Join-Path $Out 'home-windows-gate'
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows') $gateHome -Recurse
@@ -146,6 +185,69 @@ foreach ($j in 'install.json', 'launcher.json') {
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
 }
+# The homes with a canary app or a PTB Cinder: home-windows-old again, its app from that channel. In all but
+# the first this release is installed already, so only Discord can be new. In the two -new ones the app is newer than
+# stable's pinned build, so only their own channel has a newer one.
+foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('gone', 'canary', ''), @('ptb', 'ptb', '\ptb'), @('ptb-new', 'ptb', '\ptb'))) {
+    $v = if ($h[0] -like '*-new') { '2.0.101680' } else { '2.0.101321' }
+    $to = Join-Path $Out "home-windows-$($h[0])"
+    New-Item -ItemType Directory -Force -Path (Join-Path $to 'AppData\Local\Cinder'), (Join-Path $to 'AppData\Roaming') | Out-Null
+    $cinder = Join-Path $to "AppData\Local\Cinder$($h[2])"
+    New-Item -ItemType Directory -Force -Path $cinder | Out-Null
+    Copy-Item -Path (Join-Path $oldHome 'AppData\Local\Cinder\*') $cinder -Recurse
+    if ($v -ne '2.0.101321') { Rename-Item -LiteralPath (Join-Path $cinder 'phoenix\phoenix-2.0.101321') "phoenix-$v" }
+    Set-Content -LiteralPath (Join-Path $cinder 'phoenix\.cinder-phoenix') -Value $v, $h[1]
+    if ($h[0] -ne 'canary') { Set-Content -LiteralPath (Join-Path $cinder 'app\version.txt') -Value '0.9.0+fake' }
+    foreach ($j in 'install.json', 'launcher.json') {
+        $f = Join-Path $cinder $j
+        $t = [IO.File]::ReadAllText($f).Replace((Join-Path $oldHome 'AppData\Local\Cinder').Replace('\', '\\'), $cinder.Replace('\', '\\'))
+        [IO.File]::WriteAllText($f, $t.Replace('"channel": "stable"', "`"channel`": `"$($h[1])`"").Replace('2.0.101321', $v))
+    }
+}
+Move-Item -LiteralPath (Join-Path $Out 'home-windows-gone\AppData\Local\Cinder\phoenix') (Join-Path $Out 'gone-phoenix')
+# home-windows-gone again with Discord's own app (-gone-own), and as it is after the user changed to that app (-moved)
+$goneHome = Join-Path $Out 'home-windows-gone'
+foreach ($h in 'gone-own', 'moved') {
+    $to = Join-Path $Out "home-windows-$h"
+    Copy-Item -LiteralPath $goneHome $to -Recurse
+    Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows\AppData\Local\Discord') (Join-Path $to 'AppData\Local\Discord') -Recurse
+    foreach ($j in 'install.json', 'launcher.json') {
+        $f = Join-Path $to "AppData\Local\Cinder\$j"
+        $t = [IO.File]::ReadAllText($f).Replace("$goneHome\".Replace('\', '\\'), "$to\".Replace('\', '\\'))
+        if ($h -eq 'moved' -and $j -eq 'launcher.json') { $c = $t | ConvertFrom-Json; $c.PSObject.Properties.Remove('source'); $t = $c | ConvertTo-Json }
+        [IO.File]::WriteAllText($f, $t)
+    }
+}
+# home-windows-old again, with an app newer than anything Discord offers
+$newHome = Join-Path $Out 'home-windows-newer'
+Copy-Item -LiteralPath $oldHome $newHome -Recurse
+$np = Join-Path $newHome 'AppData\Local\Cinder\phoenix'
+Rename-Item -LiteralPath (Join-Path $np 'phoenix-2.0.101321') 'phoenix-2.0.101900'
+Set-Content -LiteralPath (Join-Path $np '.cinder-phoenix') -Value '2.0.101900', 'stable'
+foreach ($j in 'install.json', 'launcher.json') {
+    $f = Join-Path $newHome "AppData\Local\Cinder\$j"
+    [IO.File]::WriteAllText($f, [IO.File]::ReadAllText($f).Replace($oldHome.Replace('\', '\\'), $newHome.Replace('\', '\\')).Replace('2.0.101321', '2.0.101900'))
+}
+# Discord's answers, with stable's package for every channel
+$wrong = Join-Path $Out 'fixtures-wrong'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'fixtures') $wrong -Recurse
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $wrong 'api') -Filter '*.json') {
+    [IO.File]::WriteAllText($f.FullName, ([IO.File]::ReadAllText($f.FullName) -replace '(https://)(ptb|canary)(\.dl2\.discordapp\.net/distro/phoenix/)(ptb|canary)/', '${1}stable${3}stable/'))
+}
+# Discord's answers, without a package for canary
+$silent = Join-Path $Out 'fixtures-silent'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'fixtures') $silent -Recurse
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $silent 'api') -Filter '*.json') {
+    if ([IO.File]::ReadAllText($f.FullName) -match '/distro/phoenix/canary/') { [IO.File]::WriteAllText($f.FullName, '{}') }
+}
+# the same release, but it supports the build Discord offers (2.0.101700)
+$latest = Join-Path $Out 'release-latest'
+Copy-Item -LiteralPath (Join-Path $Fixtures 'release') $latest -Recurse
+$man = [IO.File]::ReadAllText((Join-Path $latest 'manifest.json')) | ConvertFrom-Json
+foreach ($p in $man.discord.PSObject.Properties) {
+    $p.Value.builds | Add-Member -NotePropertyName '2.0.101700' -NotePropertyValue ([pscustomobject]@{ status = 'ok'; cinder = '0.8.0'; gate = $false }) -Force
+}
+[IO.File]::WriteAllText((Join-Path $latest 'manifest.json'), ($man | ConvertTo-Json -Depth 20))
 # win-purge's and win-purge-in's homes: home-windows-installed with some data, a folder "settings" (Cinder has only a file
 # settings.json, so the folder is somebody else's) and the downloaded Discord
 # recorded as Cinder\phoenix\ (with the backslash), or moved to Cinder\mine\phoenix
@@ -208,11 +310,12 @@ foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
     $limit = if ($name -eq 'win-live') { 600000 } else { 180000 }
     if (-not $p.WaitForExit($limit)) { Write-Hanging $p $there; $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
     "{0,-18} exit {1}{2}" -f $name, $p.ExitCode, $(if (-not $Quiet) { "  $screen" })
-    if ($p.ExitCode -ne 0) { $fail++ }
+    if ($p.ExitCode -ne [int]$wantExit[$name]) { $fail++ }
 }
 if ($Only) { exit $fail }
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
-# Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps.
+# Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps. The console breaks a long
+# line in the middle of a word, so Has also takes the text without any spaces (Lacks doesn't: some texts end with one).
 function Screen-Text([string]$Name, [string]$File = 'screen') {
     $f = Join-Path $Out $(if ($File -eq 'log') { "$Name.$shellName.log" } else { "$Name.$shellName.$File.txt" })
     if (Test-Path -LiteralPath $f) { return (Get-Content -LiteralPath $f -Raw) -replace '\s+', ' ' }
@@ -221,7 +324,7 @@ function Screen-Text([string]$Name, [string]$File = 'screen') {
 function Has([string]$Name, [string[]]$Want, [string]$File = 'screen') {
     $t = Screen-Text $Name $File
     foreach ($w in $Want) {
-        if ($t.Contains($w)) { Write-Right ("{0,-18} has '{1}'" -f $Name, $w) } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
+        if ($t.Contains($w) -or $t.Replace(' ', '').Contains(($w -replace '\s+'))) { Write-Right ("{0,-18} has '{1}'" -f $Name, $w) } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
     }
 }
 function Lacks([string]$Name, [string[]]$Want, [string]$File = 'screen') {
@@ -280,6 +383,29 @@ Has 'win-purge' @("Discord's app stays: %LOCALAPPDATA%\Cinder\phoenix")
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
+Has 'win-update-canary' @('Get Cinder ready for your Discord'); Lacks 'win-update-canary' @("Download Discord's new app")
+Has 'win-update-ptb' @('Up to date'); Lacks 'win-update-ptb' @('Which Phoenix build?', "Download Discord's new app")
+foreach ($name in 'win-update-gone', 'win-repair-gone', 'win-update-gone-own', 'win-repair-gone-own') {
+    Has $name @('The Discord Canary app that Cinder downloaded is gone', 'Nothing was changed.', '-Channel canary', '-Channel stable')
+    Lacks $name @("Download Discord's new app", 'Installing')
+}
+Has 'win-repair-moved' @('Get Cinder ready for your Discord'); Lacks 'win-repair-moved' @("Download Discord's new app", 'is gone')
+Has 'win-wrong-ptb' @("Discord's answer for its ptb channel names a package of another channel. Nothing was changed.")
+Has 'win-wrong-gone' @("Discord's answer for its canary channel names a package of another channel. Nothing was changed.")
+foreach ($name in 'win-wrong-ptb', 'win-wrong-gone') { Lacks $name @("Download Discord's new app from Discord") }
+foreach ($name in 'win-repair-newer', 'win-newer') {
+    Has $name @('does not support Discord 2.0.101900 yet. It stays'); Lacks $name @("Download Discord's new app from Discord")
+}
+Has 'win-gone-silent' @('Discord gave no Canary build. Try again later.', '-Channel stable', 'Nothing was changed.')
+Lacks 'win-gone-silent' @('does not support a current Canary build', "Download Discord's new app from Discord")
+# (these runs can't answer, so they never see the menu -Detailed brings: the line itself is read)
+if (-not [IO.File]::ReadAllText($script).Contains('if ($gone -and ($Update -or -not ($script:Detailed -and $script:Interactive)))')) {
+    '-Update -Detailed with a PTB or canary app that is gone could take a stable build'; $fail++
+}
+foreach ($name in 'win-gone-again', 'win-gone-stable') { Has $name @("Download Discord's new app from Discord") }
+foreach ($name in 'win-check-canary', 'win-check-ptb') { Has $name @("Download Discord's new app from Discord"); Lacks $name @('Up to date') }
+Has 'win-empty-answer' @("download Discord's new desktop app from Discord (")
+Lacks 'win-empty-answer' @("cannot be found on this object")
 Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-dir-own' @("in Cinder's own folder, where Cinder replaces and deletes files.", 'It goes to %LOCALAPPDATA%\Cinder\phoenix instead.')
 Has 'win-dir-own' @('\AppData\Local\Cinder\phoenix and move the unpacked Phoenix to') 'log'
@@ -333,6 +459,10 @@ $logWant = [ordered]@{
     'win-cu-no-decoder' = @('with cinder', 'Cinder.exe --expand-brotli: ', 'verified ', 'cinder-windows-x86_64.zip')
     # -Update moves Cinder's own Phoenix to the pinned build, not to a newer supported one (2.0.101680)
     'win-update-old'  = @('Phoenix build: Phoenix 2.0.101652 ')
+    'win-gone-again'  = @('Phoenix build: Latest canary: Phoenix 2.0.101700 ')
+    'win-gone-stable' = @('Phoenix build: Latest stable: Phoenix 2.0.101700 ')
+    'win-check-canary' = @('Phoenix build: Latest canary: Phoenix 2.0.101700 ')
+    'win-check-ptb'   = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
     'win-channel'     = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
     'win-no-phoenix'  = @('Phoenix build: Phoenix 2.0.101652 ')
     'win-swap-cut'    = @('a swap was cut short', '+ move ', 'Cinder           0.8.1+old')

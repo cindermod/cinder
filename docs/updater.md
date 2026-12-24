@@ -220,7 +220,8 @@ happens next depends on why it failed:
   runtime, patcher, settings) as failed. `last.result` is `rolled-back` with `last.discord` the
   Discord build, and that release is not offered again for that Discord build. A new Discord
   build (or a newer release) offers it again.
-- Exit 8: Discord was opened meanwhile and runs from the old build. `last.result` is `retry` and the
+- Exit 8: Discord was opened meanwhile and runs from the old build, or Windows refused to have
+  `launcher.json` read, so nothing was built. `last.result` is `retry` and the
   release stays staged, but this is not one of the 3 tries below. It goes in when Discord closes. When
   Discord isn't running any more by then, or something else uses the old build, it is tried again after
   30 minutes, and after 5 such results in a row every 6 hours. Every time is in `launcher.log`.
@@ -622,32 +623,3 @@ It doesn't protect:
 - against an old release. Its signature stays good. Nothing that is installed goes to a lower version, but a new
   install can't know that there is a newer one, and a server can hide a new release from everybody.
 - when the private key is stolen. Then only a new key helps, and people have to install again by hand to get it.
-
-## Signing a release
-
-The key is an Ed25519 key of its own, not the one for the patch maps. The private half is kept offline.
-
-Once, before the first signed release: `python install/sign_release.py pin release.pub` writes the public key
-into the launcher and both installers. Everything in the release is built from that commit. Without a
-signature of that key they take nothing from a server, wherever it is, and without a key nothing at all from
-there. Only a local folder needs no signature. That is for tests: a dry run or `CINDER_ALLOW_LOCAL=1`.
-
-`python install/sign_release.py key-check` asks for the private key and only says whether it is the right one.
-
-For every release:
-
-1. Make the folder (`tools/release.py`) and test it, as a local folder (`CINDER_ALLOW_LOCAL=1`).
-2. `python install/sign_release.py look OUT/dl` prints the code of the tested folder. It is the SHA-256 of
-   `SHA256SUMS`, so it changes with every file.
-3. `python install/sign_release.py sign OUT/dl --tested CODE` checks that nothing changed since, that both
-   manifests say the same as the files, and that the installers and the Linux updater in the folder know this
-   key. Only then it asks for the private key, from the clipboard or pasted. It shows and stores nothing of it.
-   It has to be an OpenSSH key without a passphrase. Then it signs, and checks both signatures with the public
-   key, with its own code and with OpenSSH. The last line is `ALL GOOD: ...`, or `STOP: ...` with the reason.
-4. Upload the whole folder with `manifest.json.sig` and `manifest.txt.sig`, and switch it over at once. They are
-   not in `SHA256SUMS`, which was there first.
-5. Install and update from the server once before it is announced.
-
-`Cinder.exe` is packed, so step 3 can't look for the key in it. Step 5 shows that it has the right one.
-
-With another key, a Cinder that only knows the old one can't update by itself: people run the installer again.

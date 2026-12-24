@@ -52,7 +52,8 @@ static void log(Q& q, const std::string& line) {
 }
 static Q& fresh() {
     Q& q = *new Q;   // (its thread never ends)
-    q.start(disk);
+    q.open(disk);
+    q.start();
     return q;
 }
 static std::vector<std::string> lines(const std::string& s) {
@@ -78,6 +79,16 @@ int main() {
         bool order = v.size() == 500;
         for (size_t i = 0; i < v.size() && order; i++) order = v[i] == "12:00:00.000 line " + std::to_string(i);
         ok(order, "500 lines, all there and in order");
+    }
+    {
+        Q& q = *new Q;
+        q.open(disk);
+        log(q, "one");
+        ok(taken() == "12:00:00.000 one\n", "before its thread there is, whoever logs a line writes it");
+        q.start();
+        log(q, "two");
+        q.flush(5000);
+        ok(taken() == "12:00:00.000 two\n", "... and once it is there, each line is written once");
     }
     {
         Q& q = fresh();
@@ -169,7 +180,8 @@ int main() {
             pid_t p = fork();
             if (p == 0) {
                 q = new Q;
-                q->start([](const char* s, size_t n) { if (write(fd, s, n) < 0) _exit(3); });
+                q->open([](const char* s, size_t n) { if (write(fd, s, n) < 0) _exit(3); });
+                q->start();
                 signal(SIGSEGV, [](int) { q->flush(); _exit(7); });
                 for (int i = 0; i < 100; i++) log(*q, "line " + std::to_string(i));
                 raise(SIGSEGV);

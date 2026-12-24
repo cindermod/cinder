@@ -182,7 +182,8 @@ void open_log(const std::filesystem::path& dir) {
     g_log = cinder_log_open(dir, "cinder.log", g_log_ids, CinderLogUse::alone, &refused);
     if (g_log) {
         g_log_fd = fileno(g_log);
-        log_q().start(log_write);
+        log_q().open(log_write);
+        log_q().start();
     }
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }

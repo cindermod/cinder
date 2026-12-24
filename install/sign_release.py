@@ -9,7 +9,7 @@
 `sign` takes the private key (OpenSSH's format, without a passphrase) from the clipboard or from what is
 pasted, shows nothing of it and writes it nowhere. It has to be the other half of the public key that the
 launcher and both installers know. What it signs are manifest.json and manifest.txt: they hold the size and
-SHA-256 of every file. docs/updater.md, "Signing a release", has the order of the steps.
+SHA-256 of every file. docs/maintaining.md, "Signing a release", has the order of the steps.
 """
 import argparse
 import base64

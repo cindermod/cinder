@@ -30,8 +30,8 @@
 #   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
 #                  scan's missing functions (the live step list stays; -Verbose includes this)
 #
-# By default it says what matters in plain words and asks one question ("Install Cinder?"); the
-# detail is always written to install.log.
+# By default it says what matters in plain words and asks "Install Cinder?", the first time also whether
+# plugins should show privacy notes; the detail is always written to install.log.
 #
 # Everything comes from CINDER_BASE_URL over HTTPS and is checked against the manifest's SHA-256;
 # Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/ and https://dl.discordapp.net/distro/phoenix/,
@@ -124,7 +124,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
+$script:WantPhoenix = $false; $script:Takeover = @(); $script:NotesOff = $false; $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:Away = $null; $script:OwnDir = $null   # Linked-Elsewhere's answer; -Dir as a full path
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
@@ -997,6 +997,16 @@ function Find-Phoenix {
     $script:OsArch = "windows-$($script:Arch)"
 }
 
+# The PTB or canary app Cinder downloaded is gone, and Find-Phoenix found Discord's own (stable) app instead: not used unasked,
+# so Choose-Phoenix says what to do. Who changed to Discord's own app has no "source" in launcher.json any more.
+function Forget-OtherApp {
+    $owned = $script:Record['phoenix_owned']
+    if ($Phoenix -or $Channel -or $script:PhxHow -ne "Discord's own install" -or $script:Record['channel'] -notin 'ptb', 'canary') { return }
+    if (-not $owned -or $script:LCfg['source'] -ne $owned -or @(Phoenix-Builds $owned).Count) { return }
+    Log "the $($script:Record['channel']) app in $owned is gone: not changing to $($script:Phx)"
+    $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
+}
+
 # ===================================================================== downloads
 
 function Check-Base {
@@ -1432,6 +1442,22 @@ function Map-Fits([string]$Build) {
 
 # ===================================================================== Phoenix downloads
 
+# The channel this run may take Discord builds from: the one named with -Channel (a PTB/canary Cinder's
+# own), else the one Cinder's downloaded app is from (install.json's when that app is gone). "pinned" is
+# a tested build of stable.
+function Own-Channel {
+    if ($Channel) { return $Channel }
+    $c = if ($script:Phx) { $script:PhxChannel } else { $script:Record['channel'] }
+    if ($c -eq 'ptb' -or $c -eq 'canary') { return $c }
+    return 'stable'
+}
+
+# Is the release's tested build one that -Update moves Cinder's own Phoenix to? The tested builds are
+# stable's, so a PTB or canary app never moves to one.
+function Pinned-Newer([string]$Pinned) {
+    return [bool]($script:PhxOwned -and $Pinned -and (Own-Channel) -eq 'stable' -and ([version]$Pinned -gt [version]$script:PhxVersion))
+}
+
 function Phoenix-Offers {
     $offers = @()
     $script:WrongAnswers = @()   # the channels Discord answered for with a package of another one (never taken)
@@ -1449,18 +1475,20 @@ function Phoenix-Offers {
     }
     $chs = if ($Channel) { @($Channel) } else { @('stable', 'ptb', 'canary') }
     foreach ($ch in $chs) {
-        try { $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
-        $url = $j.full.url
+        # (an answer without a package, or without its version or hash, throws in strict mode: only this channel is left out)
+        try {
+            $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json
+            $url = $j.full.url; $v = $j.full.host_version -join '.'; $sha = $j.full.package_sha256
+        } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
         if (-not $url) { Log "skipping $ch`: no package in Discord's answer"; continue }
         if (-not (Discord-UrlOk $url)) { Say-PassedOver "Discord's latest $ch version" $url; continue }
         if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
-        $v = ($j.full.host_version -join '.')
         $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
         $listed = $offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at } | Select-Object -First 1
         if ($listed) { $listed.Latest = $ch; continue }   # (the release's list has it, with the package it was tested with)
         $sup = Supported $v
         $t = if ($sup) { "supported by Cinder $($script:Release)" } elseif ((Compat $v).status -eq 'bad') { "doesn't work with Cinder yet" } else { 'not tested with Cinder yet' }
-        $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
+        $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $sha
             Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch; Latest = $ch }
     }
     return $offers
@@ -1474,8 +1502,11 @@ function Choose-Phoenix {
     }
     if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
-    if ($Channel -and $script:WrongAnswers -contains $Channel -and -not ($Channel -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
-        Fail "Discord's answer for its $Channel channel names a package of another channel. Nothing was changed. Try again later."
+    # The PTB or canary app Cinder downloaded is gone: only that channel again, never another one unasked.
+    $own = Own-Channel
+    $gone = -not $script:Phx -and -not $Channel -and $own -ne 'stable'
+    if (($Channel -or $gone) -and $script:WrongAnswers -contains $own -and -not ($own -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
+        Fail "Discord's answer for its $own channel names a package of another channel. Nothing was changed. Try again later."
     }
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
@@ -1486,18 +1517,34 @@ function Choose-Phoenix {
     $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
     $latest = $offers | Where-Object { $Channel -and $_.Latest -eq $Channel } | Select-Object -First 1
     $ok = if ($latest) { $latest }
+        elseif ($gone) { $offers | Where-Object { $_.Latest -eq $own -and $_.Supported } | Select-Object -First 1 }
         elseif ($Channel) { if ($Channel -eq 'stable' -and -not $script:Phx) { $pinOk } }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
-    # A repair or an update never goes back to an older build of the same channel by itself: the app that is there stays.
+    # Never back to an older build of the same channel by itself: a repair or an update keeps the app that is there, and so
+    # does an install over Cinder's own app.
     $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
-    if (($Repair -or $Update) -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+    if (($Repair -or $Update -or $script:PhxOwned) -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
         $ok = $null
         if (-not (Supported $script:PhxVersion)) {
             Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
         }
     }
-    if ($Update -and -not $Channel) {
+    # (-Update never asks which channel; -Repair and an install do with -Detailed)
+    if ($gone -and ($Update -or -not ($script:Detailed -and $script:Interactive))) {
+        if (-not $ok) {
+            $n = @{ ptb = 'PTB'; canary = 'Canary' }[$own]
+            Say ''
+            if (-not ($offers | Where-Object { $_.Latest -eq $own })) {
+                Say-Para "Discord gave no $n build. Try again later. To use the stable app instead, run this installer with -Channel stable."
+                Fail "The Discord $n app that Cinder downloaded is gone, and Discord gave no new one. Nothing was changed."
+            }
+            Say-Para ("Cinder $($script:Release) does not support a current $n build yet. To install $n again anyway, run this installer with -Channel $own " +
+                "(Cinder $n is then its own app). To use the stable app instead, run it with -Channel stable.")
+            Fail "The Discord $n app that Cinder downloaded is gone. Nothing was changed."
+        }
+        $pick = [array]::IndexOf($offers, $ok) + 1
+    } elseif ($Update -and -not $Channel) {
         # -Update moves Cinder's own Phoenix to the pinned build when that is newer (Do-Install
         # calls this only then); never to an untested build.
         $pick = if ($pinOk -and (-not $script:PhxVersion -or [version]$pinOk.Version -gt [version]$script:PhxVersion)) {
@@ -1543,8 +1590,10 @@ function Find-Decoder {
 # A pwsh from the Store can be there and still be refused ("Access is denied"), or never get ready.
 function Pwsh-Starts([string]$Exe, [int]$Wait = 30000) {
     try {
-        $p = Start-Process $Exe -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '"exit 7"' -NoNewWindow -PassThru -ErrorAction Stop
-        $null = $p.Handle   # (see Wait-Process-Ticking)
+        # not Start-Process: Windows PowerShell opens the process again after that, and has no exit code when it has already ended
+        $how = New-Object Diagnostics.ProcessStartInfo $Exe, '-NoProfile -NonInteractive -Command "exit 7"'
+        $how.UseShellExecute = $false
+        $p = [Diagnostics.Process]::Start($how)
         if (-not $p.WaitForExit($Wait)) {
             try { $p.Kill() } catch { }
             $why = "no answer in $($Wait / 1000) seconds"
@@ -1800,6 +1849,7 @@ function Do-Install {
         Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings, plugins and themes stay), then install it."
     }
     Find-Phoenix
+    Forget-OtherApp
     Assert-NotInBuilds
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
@@ -1816,18 +1866,22 @@ function Do-Install {
     $pinned = $null
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $d.Value.pin) { $pinned = $d.Value.pin }
-    $pinnedNewer = $script:PhxOwned -and $pinned -and ([version]$pinned -gt [version]$script:PhxVersion)
-    if ($Update -and $script:Record['version'] -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer) {
+    $pinnedNewer = Pinned-Newer $pinned
+    # the build Do-CheckUpdate found on the app's own channel
+    $offeredNewer = $script:PhxOwned -and $script:PickPhx -and ([version]$script:PickPhx.Version -gt [version]$script:PhxVersion)
+    # (with no Discord app there, there is something to do: Choose-Phoenix)
+    if ($Update -and $script:Phx -and $script:Record['version'] -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer -and -not $offeredNewer) {
         Section 'Up to date'; Say "  Cinder $($script:ReleaseBuild) is installed."; return
     }
 
     # ---- questions first: none by default (the one is "Install Cinder?" below)
     $script:WantPhoenix = $false
-    # A Phoenix that is there stays: only -Update (to the pinned build, when it is newer than Cinder's
-    # own) or -Channel downloads another one. -Repair and plain re-runs never replace it.
+    # A Phoenix that is there stays: only -Update (to the pinned build, when Cinder's own is an older one
+    # of stable), -CheckUpdate (to the build it found) or -Channel downloads another one. -Repair and
+    # plain re-runs never replace it.
 
     # (A PTB/canary Cinder's -Channel names its channel: it downloads only without Discord's own.)
-    if (-not $script:Phx -or ($Channel -and $script:Side -eq 'stable') -or ($Update -and $pinnedNewer)) { Choose-Phoenix }
+    if (-not $script:Phx -or ($Channel -and $script:Side -eq 'stable') -or ($Update -and ($pinnedNewer -or $offeredNewer))) { Choose-Phoenix }
 
     $mode = $Mode
     if ($script:Side -ne 'stable') { $mode = 'Alongside' }   # Discord's shortcuts and discord:// stay stable's
@@ -1879,6 +1933,7 @@ function Do-Install {
     $script:GateNow = $gate
     $script:GateMaybe = $gateWorks -ne $false
     Log "mode: $mode; gate: $gate; gate patch for $v`: $(if ($null -eq $gateWorks) { 'unknown' } else { $gateWorks })"
+    $script:NotesOff = $fresh -and (Ask-NotesOff)
 
     # ---- the plan
     $script:Steps.Clear()
@@ -1921,7 +1976,7 @@ function Do-Install {
     Download-Step $sRt (Join-Url $rt.url) $dll $rt.size $rt.sha256
     $ps1 = Join-Path $script:Work 'install.ps1'
     Download-Step $sSelf (Join-Url $self.url) $ps1 $self.size $self.sha256
-    Run-Step $sPut { Put-App $zip $dll $ps1 }
+    Run-Step $sPut { Put-App $zip $dll $ps1; Save-NotesOff }
     Run-Step $sLnk { Set-EntryPoints $mode $desk }
     Run-Step $sReg { Register-Cinder $mode $gate $desk }
     Run-Step $sBuild { First-Build }
@@ -1997,6 +2052,34 @@ function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     }
     Say-Para $t
     Say-Para "Client mods are against Discord's Terms of Service and can put your account at risk."
+}
+
+# The question about privacy notes: only at the first install, and only with a person there. A settings.json, or the runtime's
+# copy of the last good one, means that Cinder was here before: what is in there counts, and nothing is asked. $true: no notes.
+# The same words are in install.sh, installer.cpp and CinderInstaller.swift (tools/test_notes_question.py).
+$NotesQuestion = 'Do you want to see privacy notes on plugins?'
+$NotesText = "Each plugin then says if it contacts another service, sends something about you or keeps data on this computer. You can change this later in Cinder's settings."
+function Notes-File { return Join-Path (Join-Path $script:LocalAppData 'Cinder') 'settings.json' }   # (PTB and Canary use it too)
+function Ask-NotesOff {
+    if (-not $script:Interactive -or $script:InstalledVersion -or $env:CINDER_DATA_DIR) { return $false }
+    if ((Is-There (Notes-File)) -or (Is-There ((Notes-File) + '.last-good.json'))) { return $false }
+    Section $NotesQuestion
+    Say-Para $NotesText
+    return (Menu 'Show privacy notes?' 1 @('Yes (recommended)', 'No')) -eq 2
+}
+# Only a "no" is written: without a setting Cinder shows them. Never over a file that is there by now.
+function Save-NotesOff {
+    if (-not $script:NotesOff) { return }
+    $file = Notes-File
+    Act "write $file (privacy notes on plugins: off)" {
+        $text = [Text.Encoding]::ASCII.GetBytes('{"plugins":{"Cinder":{"privacyNotes":false}}}' + "`n")
+        try { $f = New-Object IO.FileStream $file, ([IO.FileMode]::CreateNew) }
+        catch { Log "the answer about privacy notes was not saved, so they show: $_"; return }
+        $ok = $false
+        try { $f.Write($text, 0, $text.Length); $f.Flush($true); $ok = $true }
+        catch { Log "the answer about privacy notes was not saved, so they show: $_" }
+        finally { $f.Dispose(); if (-not $ok) { try { [IO.File]::Delete($file) } catch { } } }
+    }
 }
 
 # TEXT as lines of at most 92 characters, indented by two spaces.
