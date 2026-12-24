@@ -374,6 +374,9 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
     // The same items as the user menu's, so whatever makes and pushes those (the wrapper and push
     // function on 2.0.101321; the constructor and Cinder's push on 2.0.101652, each item read back).
     if (!g_ok_a || g_failed_a) return false;
+#if defined(__linux__)
+    if (!cinder_symbol_opt("context_menu_open")) return false;   // not found on Linux yet: said here, so the caller can do without
+#endif
     return modal_run_ui([nav, x, y](const void* ws, void* app, void*) {
         uint8_t* exe = cinder_exe_base();
         void* fn = cinder_symbol_opt("context_menu_open");   // pattern, confirmed in the hook table

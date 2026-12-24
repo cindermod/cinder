@@ -1896,7 +1896,7 @@
         openMenus.set(navId, { tree, owner, start: startOf(owner) });
         event?.preventDefault?.();
         event?.stopPropagation?.();
-        if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (no click on a plugin element yet)");
+        if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
     function navMenu(navId, a, b) {

@@ -561,7 +561,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   that run `action`, sliders listed as above; checkboxes and radios are plain items. Phoenix closes it
   (an item, a click elsewhere, Esc). It needs a click on a plugin element (or a Phoenix element
   from `addElementContextMenu`) first, for the position; it works right after start, before you
-  open anything.
+  open anything. On Linux it can't open a menu yet: the log says so, and the click does nothing.
 - Right-clicks on Phoenix's own elements, where Vencord patches an `onContextMenu` into Discord's
   component: `addElementContextMenu(name, handler)` / `removeElementContextMenu(name, handler)`
   from `cinder/ui` (in `start`/`stop`). The handler gets the right-click as an event, so
