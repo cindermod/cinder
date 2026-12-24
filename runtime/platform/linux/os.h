@@ -27,7 +27,8 @@ bool os_spawn(const char* const* argv);
 constexpr int kStillRunning = -2;
 int os_run_a_while(const char* const* argv, int ms);
 // Opens a link, or a file or folder, with the user's program for it (platform/linux/open.cpp). False: why
-// says what is missing. It can take some seconds, so never on Phoenix's threads.
+// says what is missing. It can take some seconds, and as long as the user needs where the desktop asks with
+// which program, so never on Phoenix's threads.
 bool os_open(const std::string& target, std::string& why);
 bool os_open_path(const std::wstring& path, std::string& why);   // the runtime's wide paths, "\\" or "/"
 // Runs argv with `input` as its stdin and waits for it: its exit status, or -1 when it could not start,

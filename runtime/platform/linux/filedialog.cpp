@@ -2,22 +2,16 @@
 // (org.freedesktop.portal.FileChooser on the session bus: GNOME, KDE and most others have it), else zenity's
 // or kdialog's. https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html
 #include "platform/linux/os.h"
-#include "platform/linux/dbus.h"
+#include "platform/linux/portal.h"
 #include "core/log.h"
 #include <cstdlib>
 #include <vector>
-#include <unistd.h>
 
 namespace {
-
-constexpr const char* kPortal = "org.freedesktop.portal.Desktop";
-constexpr const char* kPortalPath = "/org/freedesktop/portal/desktop";
 
 struct Picked {
     enum { chosen, cancelled, failed } how = failed;
     std::string path, why, kind;   // kind: why, without a service's own words (for the log)
-    void fail(const dbus::Bus& bus) { why = bus.error(); kind = bus.error_kind(); }
-    void fail(const char* text) { why = kind = text; }
 };
 
 std::string file_of_uri(const std::string& uri) {   // "" when it isn't a file here
@@ -32,12 +26,6 @@ std::string file_of_uri(const std::string& uri) {   // "" when it isn't a file h
     return out.find('\0') == std::string::npos ? out : "";
 }
 
-// An entry of an a{sv}: its key and its value's type; the value follows.
-void entry(dbus::Writer& w, const char* key, const char* type) {
-    w.align(8);
-    w.str(key);
-    w.sig(type);
-}
 void filter_entry(dbus::Writer& w, const std::string& name, const std::string& globs) {   // (sa(us))
     w.align(8);
     w.str(name);
@@ -51,68 +39,31 @@ void filter_entry(dbus::Writer& w, const std::string& name, const std::string& g
 }
 
 Picked from_portal(bool save, const std::string& title, const std::string& name, const std::string& filter) {
-    Picked p;
-    dbus::Bus bus;
-    if (!bus.open()) { p.fail(bus); return p; }
-    // The answer is a signal of a request object. Its path is known beforehand, and asked for before the
-    // call: a dialog can't answer before anybody listens.
-    std::string token = "cinder" + std::to_string(getpid());
-    std::string me = bus.name().substr(bus.name().empty() ? 0 : 1);
-    for (char& c : me) if (c == '.') c = '_';
-    std::string request = std::string(kPortalPath) + "/request/" + me + "/" + token;
-    if (!bus.match("type='signal',interface='org.freedesktop.portal.Request',member='Response'") ||
-        !bus.match(std::string("type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='") + kPortal + "'")) {
-        p.fail(bus);
-        return p;
-    }
-    dbus::Writer w;
-    w.str("");   // no parent window
-    w.str(title);
-    size_t options = w.array(8);
-    entry(w, "handle_token", "s");
-    w.str(token);
-    if (save && !name.empty()) { entry(w, "current_name", "s"); w.str(name); }
-    if (!filter.empty()) {
-        entry(w, "filters", "a(sa(us))");
-        size_t a = w.array(8);
+    PortalAnswer a = portal_ask("org.freedesktop.portal.FileChooser", save ? "SaveFile" : "OpenFile", title, [&](dbus::Writer& w) {
+        if (save && !name.empty()) { portal_option(w, "current_name", "s"); w.str(name); }
+        if (filter.empty()) return;
+        portal_option(w, "filters", "a(sa(us))");
+        size_t f = w.array(8);
         filter_entry(w, "Cinder settings", filter);
         filter_entry(w, "All files", "*");
-        w.end(a);
+        w.end(f);
+    });
+    if (a.how == PortalAnswer::closed) return {Picked::cancelled, "", "", ""};
+    if (a.how == PortalAnswer::failed) return {Picked::failed, "", a.why, a.kind};
+    dbus::Reader r(a.response.body);
+    r.u32();
+    for (size_t end = r.array(8); r.more(end);) {
+        r.align(8);
+        std::string key = r.str(), type = r.sig();
+        if (key != "uris" || type != "as") { r.skip(type); continue; }
+        std::string path;
+        size_t uris = r.array(4);
+        if (r.more(uris)) path = file_of_uri(r.str());
+        if (!path.empty()) return {Picked::chosen, path, "", ""};
+        break;
     }
-    w.end(options);
-    dbus::Message m;
-    if (!bus.call(kPortal, kPortalPath, "org.freedesktop.portal.FileChooser", save ? "SaveFile" : "OpenFile", "ssa{sv}", w, m, 25 * 1000)) {
-        p.fail(bus);
-        return p;
-    }
-    std::string portal = m.sender;
-    request = dbus::Reader(m.body).str();   // (portals before 0.9 choose their own)
-    for (;;) {   // as long as the user needs
-        if (bus.next(m, -1) != 1) { p.fail(bus); return p; }
-        if (m.sender == "org.freedesktop.DBus" && m.member == "NameOwnerChanged") {
-            dbus::Reader r(m.body);
-            r.str();
-            if (r.str() != portal) continue;   // (it was just started for this call)
-            p.fail("the desktop portal stopped");
-            return p;
-        }
-        if (m.path != request || m.sender != portal || m.member != "Response") continue;
-        dbus::Reader r(m.body);
-        uint32_t code = r.u32();
-        if (code == 1) { p.how = Picked::cancelled; return p; }
-        if (code != 0) { p.fail("the desktop portal showed no dialog"); return p; }
-        for (size_t end = r.array(8); r.more(end);) {
-            r.align(8);
-            std::string key = r.str(), type = r.sig();
-            if (key != "uris" || type != "as") { r.skip(type); continue; }
-            size_t uris = r.array(4);
-            if (r.more(uris)) p.path = file_of_uri(r.str());
-            break;
-        }
-        if (p.path.empty()) p.fail("the chosen place isn't a file on this computer");
-        else p.how = Picked::chosen;
-        return p;
-    }
+    const char* why = "the chosen place isn't a file on this computer";
+    return {Picked::failed, "", why, why};
 }
 
 Picked from_program(bool save, const std::string& title, const std::string& name, const std::string& filter) {

@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "platform/linux/dbus.h"
 #include "platform/linux/os.h"
+#include "platform/linux/portal.h"
 #include "platform/linux/ui_call.h"
 #include "core/js.h"
 #include "core/log.h"
@@ -34,25 +35,21 @@ std::string file_uri(const std::string& path) {
 }
 
 bool open_by_bus(const std::string& target) {
+    if (target[0] != '/') {   // (the portal may ask with which program; closing that is the user's own answer)
+        return portal_ask("org.freedesktop.portal.OpenURI", "OpenURI", target).how != PortalAnswer::failed;
+    }
     dbus::Bus bus;
     if (!bus.open()) return false;
     dbus::Writer w;
     dbus::Message m;
-    if (target[0] == '/') {   // a folder is opened, a file shown in its folder
-        struct stat st{};
-        bool folder = stat(target.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-        size_t a = w.array(4);
-        w.str(file_uri(target));
-        w.end(a);
-        w.str("");   // no startup id
-        return bus.call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
-                        folder ? "ShowFolders" : "ShowItems", "ass", w, m, 10 * 1000);
-    }
-    w.str("");   // no parent window
-    w.str(target);
-    w.end(w.array(8));   // no options
-    return bus.call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI",
-                    "OpenURI", "ssa{sv}", w, m, 10 * 1000);
+    struct stat st{};   // a folder is opened, a file shown in its folder
+    bool folder = stat(target.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    size_t a = w.array(4);
+    w.str(file_uri(target));
+    w.end(a);
+    w.str("");   // no startup id
+    return bus.call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
+                    folder ? "ShowFolders" : "ShowItems", "ass", w, m, 10 * 1000);
 }
 
 // App::open_url(&App, &str). It answers nothing: 1 called, -1 a fault.

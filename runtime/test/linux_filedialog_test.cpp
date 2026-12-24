@@ -150,7 +150,7 @@ static void with_a_bus() {
         p = pick([&] { d.asked("OpenFile"); d.accept(); d.respond(1, {}); });
         check("cancelled: nothing is said, and no second dialog", p.path.empty() && p.error.empty());
         p = pick([&] { d.asked("OpenFile"); d.accept(); d.respond(2, {}); });
-        check("the dialog failed, and there is no program: said", p.path.empty() && !p.error.empty());
+        check("the portal has no dialog to show, and there is no program: said", p.path.empty() && !p.error.empty());
         p = pick([&] {
             d.asked("OpenFile");
             d.accept();
@@ -163,6 +163,13 @@ static void with_a_bus() {
         program("zenity", kZenity);
         p = pick([&] { d.asked("OpenFile"); d.accept(); d.respond(0, {"sftp://server/x"}); });
         check("a place that is no file here: the next dialog", p.path == "/from/zenity");
+        p = pick([&] {
+            d.asked("SaveFile");
+            d.accept();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+            d.respond(2, {});
+        }, true, "backup.json", "*.json");
+        check("closed with Escape (the GTK portal says 2 then): nothing is said, and no second dialog", p.path.empty() && p.error.empty());
         p = pick([&] { d.wait_call("OpenFile"); d.refuse("org.freedesktop.DBus.Error.UnknownMethod"); });
         check("a portal without file dialogs: zenity", p.path == "/from/zenity" && p.error.empty());
         p = pick([&] { d.asked("OpenFile"); d.accept(); close(d.fd); d.fd = -1; });

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds test/linux_open_test.cpp with platform/linux/open.cpp, dbus.cpp and os.cpp and runs it with a fake
+# Builds test/linux_open_test.cpp with platform/linux/open.cpp, portal.cpp, dbus.cpp and os.cpp and runs it with a fake
 # xdg-open (Linux only; the part with a session bus needs dbus-daemon).
 set -e
 cd "$(dirname "$0")/.."
@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 mkdir -p out
 # shellcheck disable=SC2086
 ${CXX:-g++} -O1 -std=c++20 -w $SAN_FLAGS -I. -Itest -Ithird_party/json -Iplatform/linux/include test/linux_open_test.cpp \
-    platform/linux/open.cpp platform/linux/dbus.cpp platform/linux/os.cpp platform/linux/win32.cpp -ldl -pthread -o out/linux_open_test
+    platform/linux/open.cpp platform/linux/portal.cpp platform/linux/dbus.cpp platform/linux/os.cpp platform/linux/win32.cpp -ldl -pthread -o out/linux_open_test
 OPEN_DIR=$(mktemp -d)
 export OPEN_DIR
 trap 'rm -rf "$OPEN_DIR"' EXIT

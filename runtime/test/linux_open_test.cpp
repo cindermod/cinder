@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
         setenv("PATH", path.c_str(), 1);
         Daemon bus(g_dir);
         setenv("PATH", "/nowhere", 1);
-        auto asked = [&](const char* name, const char* method, const std::wstring& what, const char* sig, bool accept = true) {
+        auto asked = [&](const char* name, const char* method, const std::wstring& what, const char* sig, bool accept = true, int code = 0, int after_ms = 0) {
             Service s(g_dir, name);
             std::string got;
             bool ok = false;
@@ -192,7 +192,22 @@ int main(int argc, char** argv) {
                 got = r.str();
                 dbus::Writer w;
                 if (sig[0] != 'a') w.str("/request");
+                if (accept && sig[0] != 'a') {
+                    dbus::Writer watch;
+                    watch.str("type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='" + s.last.sender + "'");
+                    s.send(1, "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "org.freedesktop.DBus", "s", watch);
+                    dbus::Message m;
+                    s.get(m, 5000);   // (its answer)
+                }
                 if (accept) s.reply(sig[0] == 'a' ? "" : "o", w); else s.refuse("org.example.No");
+                if (accept && sig[0] != 'a') {   // the portal ends a request whose caller has gone
+                    pollfd gone{s.fd, POLLIN, 0};
+                    if (poll(&gone, 1, after_ms) > 0) got += " (left)";
+                    dbus::Writer r;
+                    r.u32(code);
+                    r.end(r.array(8));
+                    s.signal("/request", "org.freedesktop.portal.Request", "Response", "ua{sv}", r);
+                }
             }
             t.join();
             return std::string(ok ? "opened " : "not opened ") + got;
@@ -202,8 +217,13 @@ int main(int argc, char** argv) {
         check("no xdg-open: the file manager opens a folder",
               asked("org.freedesktop.FileManager1", "ShowFolders", cinder_wide(folder), "ass") == "opened file://" + g_dir + "/a%20b%C3%A9");
         check("... and shows a file", asked("org.freedesktop.FileManager1", "ShowItems", L"/a/none.log", "ass") == "opened file:///a/none.log");
-        check("... the portal opens a link", asked("org.freedesktop.portal.Desktop", "OpenURI", L"https://example.com/?a=b", "ssa{sv}") == "opened https://example.com/?a=b");
-        check("... which may not work either", asked("org.freedesktop.portal.Desktop", "OpenURI", L"x:y", "ssa{sv}", false) == "not opened x:y" &&
+        const char portal[] = "org.freedesktop.portal.Desktop";
+        const wchar_t link[] = L"https://example.com/?a=b";
+        check("... the portal opens a link, and is waited for while the user picks a program",
+              asked(portal, "OpenURI", link, "ssa{sv}", true, 0, 300) == "opened https://example.com/?a=b");
+        check("... the user closes that window: nothing is told", asked(portal, "OpenURI", link, "ssa{sv}", true, 1) == "opened https://example.com/?a=b");
+        check("... the portal found nothing to open it with: told", asked(portal, "OpenURI", link, "ssa{sv}", true, 2) == "not opened https://example.com/?a=b");
+        check("... which may not work either", asked(portal, "OpenURI", L"x:y", "ssa{sv}", false) == "not opened x:y" &&
                                                    why == "xdg-open (package xdg-utils) is missing");
     }
 

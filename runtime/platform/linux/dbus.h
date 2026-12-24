@@ -1,6 +1,6 @@
 #pragma once
 // A small D-Bus client: the user's session bus, for the notification service (platform/linux/notify.cpp) and
-// the desktop portal's file dialogs (platform/linux/filedialog.cpp). Phoenix's process has no D-Bus
+// the desktop portal (platform/linux/portal.h). Phoenix's process has no D-Bus
 // library, a distribution may lack libdbus, and only method calls and signals are needed.
 // The wire format: https://dbus.freedesktop.org/doc/dbus-specification.html. Little-endian only, as all of
 // Phoenix's Linux builds are. No file descriptors are passed.
