@@ -55,9 +55,12 @@ export function KeywordEntries() {
     if (!loaded) return <Paragraph>Loading your keywords...</Paragraph>;
 
     const entries = getEntries();
+    // What each row stands for. Two changes can come before the next draw, so they go by the entry and not by its place.
+    const rows = [...entries];
     const change = (i: number, part: Partial<KeywordEntry> | null, typed?: boolean) => {
-        const list = getEntries();   // (as they are now: two changes can come before the next draw)
-        saveEntries(part ? list.map((e, j) => j === i ? { ...e, ...part } : e) : list.filter((_, j) => j !== i), typed);
+        const old = rows[i], list = getEntries();
+        if (part) rows[i] = { ...old, ...part };
+        saveEntries(part ? list.map(e => e === old ? rows[i] : e) : list.filter(e => e !== old), typed);
         update();
     };
 

@@ -101,6 +101,15 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     C.uiInput(first, "changed"); C.uiClick(twice, 0); C.uiClick(twice, 0); renderAll();
     now += 400; C.tick();
     check("changes before the next draw all count", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["changed", "", "", ""]);
+    const regexes = () => JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex);
+    const remove = () => all().filter(x => x.click && textOf(x).trim() === "Delete")[0].click;
+    let button = remove();
+    C.uiInput(all().find(x => x.t === "input" && x.v === "changed").id, "typed"); C.uiClick(button, 0); renderAll();
+    now += 400; C.tick();
+    check("typed in and deleted at once: gone", regexes(), ["", "", ""]);
+    button = remove(); C.uiClick(button, 0); C.uiClick(button, 0); renderAll();
+    now += 400; C.tick();
+    check("a double click on Delete removes one", regexes(), ["", ""]);
 }
 ok("off by default", !P.enabledByDefault);
 done();
