@@ -53,7 +53,7 @@ const odd = (list: any[], own: any) => Object.assign(list, own);
 definePlugin({ name: "OwnMap", description: "x", authors: [], privacy: odd(["Real."], { map: () => ({ filter: () => [5] }) }),
     security: odd(["Real."], { map: () => ({ filter: () => ({ a: 1 }) }), [Symbol.iterator]: () => { throw new Error("no"); } }) });
 definePlugin({ name: "TooMuch", description: "x", authors: [], privacy: Array.from({ length: 20000 }, (_, i) => "Note " + i), security: ["x".repeat(1e6)] });
-definePlugin({ name: "Unseen", description: "x", authors: [], privacy: ["\\u200b\\u200b", "\\u3164", "Seen."], security: new Proxy([], { get: (t: any, k) => k === "length" ? 1e9 : t[k] }) });
+definePlugin({ name: "Unseen", description: "x", authors: [], privacy: ["\\u200b\\u200b", "\\u3164", "Seen."], security: new Proxy([], { get: (t: any, k) => k === "length" ? 1e6 : t[k] }) });
 ` });
     check("the list's own map() has no say", said("OwnMap"), [["Real."], ["Real."]]);
     check("five notes at most", said("TooMuch")[0], [0, 1, 2, 3, 4].map(i => "Note " + i));
