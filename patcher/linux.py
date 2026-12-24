@@ -2229,10 +2229,25 @@ def print_health(root):
             print(f"             {line[:140]}")
 
 
+def portal_dialogs():
+    """Whether a desktop portal here has file dialogs (its .portal file names the interface)."""
+    for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"):
+        folder = os.path.join(d, "xdg-desktop-portal", "portals")
+        try:
+            for name in os.listdir(folder):
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                    if "org.freedesktop.impl.portal.FileChooser" in f.read(65536):
+                        return True
+        except OSError:
+            pass
+    return False
+
+
 def doctor_helpers():
     return [
         ("Notifications", "notify", "notes from the launcher, such as why Discord started without Cinder", ["notify-send"]),
-        ("Dialogs", "dialog", "file pickers (backup import/export, uploads)", ["zenity", "kdialog"]),
+        ("Dialogs", "dialog", "file pickers (backup import/export, uploads)",
+         [] if portal_dialogs() else ["zenity", "kdialog"]),   # none: the desktop has its own
         ("Open links", "open", "opening links and folders", ["xdg-open"]),
     ]
 
@@ -2252,7 +2267,7 @@ def share_report(root):
         "Scanner": scanner_runnable(),
     }
     for label, _, _, programs in doctor_helpers():
-        checks[label] = any(shutil.which(p) for p in programs)
+        checks[label] = not programs or any(shutil.which(p) for p in programs)
     # A checkout can leave a stale install.conf. Never open a configured executable to
     # infer its version for a share report.
     record = {} if conf.get("source") else install_conf(root, bounded=True)
@@ -2268,7 +2283,7 @@ def doctor(root):
     missing = []
     print("Cinder doctor")
     for _, feature, what, progs in doctor_helpers():
-        have = next((p for p in progs if shutil.which(p)), None)
+        have = next((p for p in progs if shutil.which(p)), None) if progs else "the desktop's own"
         print(f"  {'ok  ' if have else 'MISS'}  {what}: {have or ' or '.join(progs)}")
         if not have:
             missing.append(feature)

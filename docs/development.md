@@ -175,7 +175,8 @@ Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cin
 Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
-through Phoenix's own clipboard.
+through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus
+(`dbus.cpp`); `zenity` or `kdialog` is only used where the desktop portal has no file dialog.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests
 and incoming and outgoing event rewrites. Text takes plugin colours: deleted messages in red,

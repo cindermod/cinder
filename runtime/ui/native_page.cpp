@@ -377,17 +377,22 @@ std::string read_file(const std::wstring& path, bool* ok) {
 }
 
 #ifndef _WIN32
-// A file picked in zenity's or kdialog's dialog, "" when cancelled or there is none.
-std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
-    std::string err;
+// A file picked in the desktop's dialog, "" when cancelled, or when there is none (err: why).
+std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name, std::string& err) {
     std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "",
                                      save ? "*.json" : "*.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
-    if (!err.empty()) vp_log("backup: %s", err.c_str());
     return cinder_wide(p);
+}
+// Where an export goes when there is no dialog to choose with: a new file in Cinder's folder.
+std::string export_name(const std::filesystem::path& dir, std::string name) {
+    const std::string stem = name.substr(0, name.rfind('.'));
+    std::error_code ec;
+    for (int i = 2; std::filesystem::exists(dir / name, ec) && i < 100; i++) name = stem + "-" + std::to_string(i) + ".json";
+    return name;
 }
 #else
 // A file picked in Windows' file dialog (IFileDialog), "" when cancelled or it failed.
-std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
+std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name, std::string&) {
     IFileDialog* dlg = nullptr;
     HRESULT hr = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&dlg));
@@ -424,18 +429,28 @@ DWORD WINAPI backup_thread(LPVOID param) {
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
+    std::string err;
     if (do_export) {
         SYSTEMTIME t;
         GetLocalTime(&t);
         wchar_t name[64];
         swprintf(name, 64, L"cinder-settings-backup-%04u-%02u-%02u.json", t.wYear, t.wMonth, t.wDay);
-        std::wstring file = pick_file(true, L"Export Cinder settings", name);
+        std::wstring file = pick_file(true, L"Export Cinder settings", name, err);
+#ifdef __linux__
+        if (!err.empty()) {
+            std::filesystem::path dir = wpath(native_page_cinder_dir());
+            std::string own = export_name(dir, cinder_utf8(name));
+            set_backup_status(cinder_settings_export_to(dir / own) ? "Settings exported to " + own + " in Cinder's folder (" + err + ")."
+                : "Could not export settings: " + err + ".");
+        }
+#endif
         if (!file.empty()) {
             set_backup_status(cinder_settings_export_to(wpath(file)) ? "Settings exported."
                 : "Could not export settings. Check settings.json and choose a separate, writable file.");
         }
     } else {
-        std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr);
+        std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr, err);
+        if (!err.empty()) set_backup_status("Nothing was imported: " + err + ".");
         if (!file.empty()) {
             bool ok;
             std::string text = read_file(file, &ok);

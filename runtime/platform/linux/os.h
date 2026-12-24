@@ -3,8 +3,8 @@
 // Each degrades to "not available" when the helper program or library is missing.
 #include <string>
 
-// A file chosen in zenity's or kdialog's open dialog; "" when cancelled or no dialog program
-// (error says which).
+// A file chosen in the desktop's open dialog (platform/linux/filedialog.cpp); "" when cancelled, or when there
+// is no dialog (error says why). It returns when the user is done.
 std::string os_pick_file(const std::string& title, std::string& error);
 // Same, as an open or save dialog, with a suggested file name and a filter ("*.json"; "" for all).
 std::string os_pick_file_ex(bool save, const std::string& title, const std::string& name, const std::string& filter,

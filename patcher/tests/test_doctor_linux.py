@@ -19,6 +19,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CINDER_DATA_DIR", str(root))
     monkeypatch.setenv("HOME", str(tmp_path / "private-user"))
     monkeypatch.setenv("WAYLAND_DISPLAY", "private-display")
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "private-share"))
     monkeypatch.setattr(linux, "scanner_runnable", lambda: False)
     monkeypatch.setattr(linux.shutil, "which",
                         lambda p: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
@@ -104,6 +105,18 @@ def test_only_regular_bounded_installer_records(home, monkeypatch, capsys):
     record.unlink()
     record.mkdir()
     assert "Discord: unknown" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
+
+
+def test_dialogs_of_the_desktop_portal(home, tmp_path, monkeypatch, capsys):
+    """With a portal that has file dialogs no program is missing; one without them doesn't count."""
+    no_actions(monkeypatch)
+    monkeypatch.setattr(linux.shutil, "which", lambda p: None)
+    portals = tmp_path / "private-share" / "xdg-desktop-portal" / "portals"
+    portals.mkdir(parents=True)
+    (portals / "wlr.portal").write_text("[portal]\nInterfaces=org.freedesktop.impl.portal.Screenshot;\n")
+    assert "Dialogs: fail" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
+    (portals / "gtk.portal").write_text("[portal]\nInterfaces=org.freedesktop.impl.portal.FileChooser;\n")
+    assert "Dialogs: pass" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
 
 
 def test_checkout_ignores_stale_installer_record(home, monkeypatch, capsys):

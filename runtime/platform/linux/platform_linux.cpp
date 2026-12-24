@@ -1,6 +1,5 @@
-// core/platform.h on Linux. Desktop services go through the helpers of platform/linux/os.cpp
-// (zenity/kdialog), "not available" when the program is missing.
-// clipboard_copy: platform/linux/clipboard.cpp. open_url: platform/linux/open.cpp.
+// core/platform.h on Linux. File dialogs: platform/linux/filedialog.cpp. clipboard_copy:
+// platform/linux/clipboard.cpp. open_url: platform/linux/open.cpp.
 #include "core/platform.h"
 #include "core/data_dir.h"
 #include "platform/linux/os.h"

@@ -172,37 +172,7 @@ bool os_have(const char* prog) {
 }
 
 // ---------------------------------------------------------------- desktop helpers (os.h)
-std::string os_pick_file_ex(bool save, const std::string& title, const std::string& name, const std::string& filter,
-                            std::string& error) {
-    int st = -1;
-    std::string out;
-    if (os_have("zenity")) {
-        std::vector<std::string> args = {"zenity", "--file-selection", "--title=" + title};
-        if (save) { args.push_back("--save"); args.push_back("--confirm-overwrite"); }
-        if (!name.empty()) args.push_back("--filename=" + name);
-        if (!filter.empty()) { args.push_back("--file-filter=" + filter); args.push_back("--file-filter=*"); }
-        std::vector<const char*> a;
-        for (auto& x : args) a.push_back(x.c_str());
-        a.push_back(nullptr);
-        out = os_run(a.data(), &st);
-    } else if (os_have("kdialog")) {
-        std::string start = name.empty() ? "." : name;
-        const char* a[] = {"kdialog", "--title", title.c_str(), save ? "--getsavefilename" : "--getopenfilename",
-                           start.c_str(), filter.empty() ? nullptr : filter.c_str(), nullptr};
-        out = os_run(a, &st);
-    } else {
-        error = "no file dialog program (zenity or kdialog)";
-        return "";
-    }
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-    if (st != 0) return "";   // cancelled
-    return out;
-}
-
-std::string os_pick_file(const std::string& title, std::string& error) {
-    return os_pick_file_ex(false, title, "", "", error);
-}
-
+// os_pick_file, os_pick_file_ex: platform/linux/filedialog.cpp.
 bool os_app_focused() { return false; }
 
 // os_decode_image: platform/linux/image.cpp.
