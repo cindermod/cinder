@@ -32,7 +32,9 @@ const KNOWN = {
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
         "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
         // what core/log_clean.h made of a request's route
-        "route.c_str()"],
+        "route.c_str()",
+        // storeSizes() of cinder/stores.js: how many users, members, messages there are
+        "counts.c_str()"],
     "core/links.cpp": ["name"],
     // why: give_up() is only called with fixed string literals
     "core/notice.cpp": ["why"],

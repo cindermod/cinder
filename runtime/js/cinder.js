@@ -2021,7 +2021,7 @@
             type: "VOICE_STATE_UPDATES",
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
         }));
-        globalThis.__cinder.uiSchedule?.();
+        globalThis.__cinder.uiSchedule?.(false, type, d);
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
         if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
     }
