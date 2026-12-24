@@ -1032,6 +1032,8 @@ def _rc_slot(c, size, what):
                     and ins[k - 1].op_str.startswith(o.split(",")[0] + ", "):
                 vt.add(o.split(",")[0])
                 continue
+            if not x.mnemonic.startswith("st"):        # a register set again is no vtable any more
+                vt -= set(o.split(", ")[:2] if x.mnemonic == "ldp" else o.split(", ")[:1])
             mm = re.match(r"^(x\d+), (x\d+), \[(x\d+), #(0x[0-9a-f]+|\d+)\]$", o) if x.mnemonic == "stp" else None
             if mm and mm.group(2) in vt:
                 hit.add(int(mm.group(4), 0))
@@ -1053,6 +1055,73 @@ def _rc_slot(c, size, what):
     return slot
 
 
+SELECT_RS = "leyline/src/hosted/select.rs"
+
+
+def _select(c):
+    """Leyline's Select, as phxpatch's _win_select finds it on x64: {"new", "label", "value",
+    "options", "option_size"}. Select::new(id: x0 ptr, x1 len, out: x8) is the most called function
+    referring to a hosted/select.rs Location that builds the id in place (`stp x0, x1, [xN, #..]`)
+    and writes into the whole Select (a store at 0x400 or past it); a tie leaves it unknown. Its
+    setters follow it within 0x2000 bytes, each moving the whole Select on (out: x8, select: x0,
+    arg: x1): label first (it copies a SharedString from [x1] and takes no x2), then value (an
+    Option by pointer: `ldrb wN, [x1]; cmp wN, #0xff`), then options (a Vec of options:
+    `mov wS, #option size; ldp xP, xL, [x1, #8]; madd`)."""
+    if "win:select" in c.memo:
+        return c.memo["win:select"]
+    size = _ui_sizes(c)["select"]
+    news = []
+    for f in _location_funcs(c, SELECT_RS):
+        ops = c.ops(f)
+        if c.size(f) > 0x400 or not any(m == "stp" and re.match(r"^x0, x1, \[x\d+, #", o) for m, o in ops[:40]):
+            continue
+        hi = [int(mm.group(1), 16) for m, o in ops if m.startswith("st")
+              for mm in [re.search(r"\[x\d+, #(0x[0-9a-f]+)\]$", o)] if mm]
+        if hi and 0x400 <= max(hi) < size:
+            news.append(f)
+    calls = sorted(((c.ncallers(f), f) for f in news), reverse=True)
+    if not calls:
+        raise M.MachOError("ui_select_new: no id constructor in hosted/select.rs")
+    if len(calls) > 1 and calls[0][0] == calls[1][0]:
+        raise M.MachOError(f"ui_select_new: {calls[0][1]:#x} and {calls[1][1]:#x} are called equally often")
+    new = calls[0][1]
+    movers = sorted(f for f in c.scan(0xFFFFFFFF, 0x52800002 | size << 5, maxsize=0x200) if new < f < new + 0x2000)
+    label = value = options = None
+    opt = 0
+    for f in movers:
+        ops = c.ops(f)
+        if size not in _moves(ops):
+            continue
+        head = ops[:24]
+        if value is None and any(m == "ldrb" and (mm := re.match(r"^w(\d+), \[x1\]$", o))
+                                 and ("cmp", f"w{mm.group(1)}, #0xff") in head for m, o in head):
+            value = f
+        elif options is None and any(m == "madd" for m, _ in head) and any(
+                m == "ldp" and re.match(r"^x\d+, x\d+, \[x1, #8\]$", o) for m, o in head):
+            mul = {o.split(", ")[2] for m, o in head if m == "madd"}
+            sizes = [_imm_of(o) for m, o in head if m == "mov" and re.match(r"^w\d+, #0x[0-9a-f]+$", o)
+                     and "x" + o.split(",")[0][1:] in mul]
+            if len(sizes) == 1:
+                options, opt = f, sizes[0]
+        elif label is None and value is None and options is None and _arg_bytes_spilled(c, f, "x1") == 0x18 \
+                and _writes_first(head, "2"):
+            label = f
+    if not (label and value and options) or not label < value < options or not 0x40 <= opt <= 0x400:
+        raise M.MachOError(f"ui_select setters after {new:#x}: label {label}, value {value}, options {options}")
+    c.memo["win:select"] = {"new": new, "label": label, "value": value, "options": options, "option_size": opt}
+    return c.memo["win:select"]
+
+
+def _writes_first(ops, n):
+    """True if the first instruction that touches x<n>/w<n> sets it (a `mov` into it): the function
+    takes no argument in that register."""
+    for m, o in ops:
+        regs = re.findall(r"\b[xw](\d+)\b", o)
+        if n in regs:
+            return m == "mov" and regs[0] == n
+    return True
+
+
 def ui_fields(c, out, problems):
     """The native pages' fields into out (each one proven, else left out with its reason in problems)."""
     steps = [
@@ -1064,6 +1133,7 @@ def ui_fields(c, out, problems):
         ("ui_button_slot", lambda: _rc_slot(c, _ui_sizes(c)["button"], "ui_button_slot")),
         ("ui_select_size", lambda: _ui_sizes(c)["select"]),
         ("ui_select_slot", lambda: _rc_slot(c, _ui_sizes(c)["select"], "ui_select_slot")),
+        ("ui_select_option_size", lambda: _select(c)["option_size"]),
         ("ui_text_input_size", lambda: _ui_sizes(c)["text_input"]),
         ("ui_element_id", lambda: _element_id(c)),
     ]
@@ -1075,27 +1145,96 @@ def ui_fields(c, out, problems):
     return out
 
 
+def _location_funcs(c, suffix):
+    """Functions referencing a panic Location {file ptr, len, line, col} whose file ends with
+    `suffix` (path separators either way, a separator right before it). Windows paths start
+    with the build's external/... prefix, so the mac's whole-path lookup misses them."""
+    key = "win:loc:" + suffix
+    if key in c.memo:
+        return c.memo[key]
+    norm = suffix.replace("\\", "/")
+    ends = np.array(sorted({h + len(suffix) for h in c.img.strings(suffix)}), dtype=np.uint64)
+    out = set()
+    if len(ends):
+        for sec_rva, q in c.img.qwords():
+            if len(q) < 2:
+                continue
+            hit = np.nonzero(np.isin(q[:-1] + q[1:], ends) & (q[1:] <= 400) & (q[1:] > len(suffix)))[0]
+            for i in hit.tolist():
+                path = c.location_path(sec_rva + 8 * i)
+                if not path or not path.replace("\\", "/").endswith("/" + norm):
+                    continue
+                for site in c.img.refs(sec_rva + 8 * i):
+                    try:
+                        out.add(c.img.func_of(site)[0])
+                    except M.MachOError:
+                        pass
+    c.memo[key] = out
+    return out
+
+
+_MEM = re.compile(r"^((?:[xwqsd]\d+|xzr|wzr)(?:, (?:[xwqsd]\d+|xzr|wzr))?), \[(x\d+|sp)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
+_REG_BYTES = {"x": 8, "w": 4, "q": 16, "d": 8, "s": 4}
+
+
+def _tail(c, a):
+    """a, or the function a only branches to (`b #t` as its first instruction: folded code)."""
+    ops = c.ops(a)
+    if ops and ops[0][0] == "b" and ops[0][1].startswith("#"):
+        return c.resolve(int(ops[0][1][1:], 16))
+    return a
+
+
+def _arg_bytes(c, a):
+    """_arg_bytes_spilled for x0, with a folded branch followed."""
+    return _arg_bytes_spilled(c, _tail(c, a), "x0")
+
+
+def _arg_bytes_spilled(c, a, arg):
+    """How many bytes a reads through its pointer argument `arg`: the furthest load through it, or
+    through the register it is reloaded into after a spill (`str arg, [B, #o]` ... `ldr xR, [B,
+    #o]`). None if it copies arg to another register, or (for x0, AnyElement::new::<T>) moves T
+    through memcpy."""
+    ops = c.ops(a)
+    if arg == "x0" and (c.memcpy_sizes(a) or _moves(ops)):
+        return None
+    live, slots, end = {arg}, set(), 0
+    for m, o in ops:
+        mm = _MEM.match(o)
+        if not mm:
+            if m == "mov" and o.endswith(f", {arg}") and arg in live:
+                return None
+            if m in ("bl", "blr"):
+                live = {r for r in live if r in {f"x{i}" for i in range(19, 29)}}
+            continue
+        regs, base, off = mm.group(1).split(", "), mm.group(2), int(mm.group(3) or "0", 0)
+        if m.startswith("st"):
+            if arg in regs and arg in live:
+                slots.add((base, off))
+            continue
+        if m.startswith("ld"):
+            if base in live:
+                end = max(end, off + _REG_BYTES[regs[0][0]] * len(regs))
+            for r in regs:
+                live.discard(r)
+            if len(regs) == 1 and (base, off) in slots and regs[0].startswith("x"):
+                live.add(regs[0])
+    return end
+
+
 def ui_child_str(c):
-    """Div::child::<SharedString>, as phxpatch finds it on Linux: Div::child::<String> converts the
-    String first, so its calls before the push are (conversion, SharedString's into_any); the one
-    such into_any (not Div's) is SharedString's, and child_str the most called copy whose only call
-    before the push is it."""
+    """Div::child::<SharedString>: of the into_any's the Div's children call (folded copies, which
+    only branch to their twin, read as that twin), the one that reads exactly a 0x18-byte
+    SharedString from its argument (spilled or not, no memcpy) must be the only one; child_str is
+    the most called copy that calls it (the mac's rule, with the spill and the folding seen
+    through)."""
     ui_switch_row(c)
-    push, thunks = U._push(c)
-    stops = {push, *thunks}
-    pre = {}
-    for copies in U._children(c).values():
-        for f in copies:
-            cs = c.calls(f)
-            k = next((i for i, t in enumerate(cs) if t in stops), None)
-            if k:
-                pre[f] = tuple(cs[:k])
-    div_any = U.ui_div_into_any(c)
-    str_any = _one({p[-1] for p in pre.values() if len(p) == 2 and p[-1] != div_any},
-                   "ui_child_str (into_any of a SharedString)")
-    if U._is_identity(c, str_any):
-        raise M.MachOError(f"ui_child_str: {str_any:#x} is AnyElement's identity move")
-    return U._top([(c.ncallers(f), f) for f, p in pre.items() if p == (str_any,)], "ui_child_str", floor=50)
+    by_tail = {}
+    for a, copies in U._children(c).items():
+        by_tail.setdefault(_tail(c, a), []).extend(copies)
+    str_any = _one({t for t in by_tail if not U._is_identity(c, t) and _arg_bytes(c, t) == 0x18},
+                   "ui_child_str (into_any of a 0x18-byte SharedString)")
+    return U._top([(c.ncallers(f), f) for f in set(by_tail[str_any])], "ui_child_str", floor=50)
 
 
 def _element_id(c):
@@ -1182,10 +1321,10 @@ UI_LOCATORS = {
     "ui_switch_inner_label": ui_switch_inner_label,
     "ui_switch_inner_description": ui_switch_inner_description,
     "ui_button_new": ui_button_new,
-    "ui_select_new": _ui_soft(U.ui_select_new),
-    "ui_select_label": _ui_soft(U.ui_select_label),
-    "ui_select_value": _ui_soft(U.ui_select_value),
-    "ui_select_options": _ui_soft(U.ui_select_options),
+    "ui_select_new": lambda c: _select(c)["new"],
+    "ui_select_label": lambda c: _select(c)["label"],
+    "ui_select_value": lambda c: _select(c)["value"],
+    "ui_select_options": lambda c: _select(c)["options"],
     "ui_select_option_new": _ui_soft(U.ui_select_option_new),
     "ui_field_state_new": _ui_soft(U.ui_field_state_new),
     "ui_field_state_text": _ui_soft(U.ui_field_state_text),
@@ -1431,7 +1570,8 @@ def fields(img, syms, problems):
             out["ws_message_tag"] = ws_message_tag(c, ws)
         except M.MachOError as e:
             problems.append(f"fields: win arm64: {e}")
-    ui_fields(c, out, problems)     # the native pages' sizes, slots and offsets
+    if "ui_div" in syms:            # the native pages' sizes, slots and offsets, once their finders ran
+        ui_fields(c, out, problems)
     if "settings_page_dispatch_table" in syms:     # what the runtime writes into it: u8 or u16 entries
         try:
             out["settings_jump_width"] = _dispatch(c)[3]

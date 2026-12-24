@@ -728,18 +728,96 @@ def test_ui_element_id():
             W._element_id(c)
 
 
+def test_ui_arg_bytes():
+    spill = [("sub", "sp, sp, #0x90"), ("mov", "x19, x8"), ("stur", "x0, [x29, #-0x58]"), ("bl", "#0x7000"),
+             ("ldur", "x8, [x29, #-0x58]"), ("ldr", "q0, [x8]"), ("ldr", "x9, [x8, #0x10]"), ("ret", "")]
+    c = UiFake({0x1000: (0x198, spill), 0x2000: (8, [("b", "#0x1000")]),
+                0x3000: (0x40, [("ldp", "q0, q1, [x0]"), ("ldr", "x8, [x0, #0x80]"), ("ret", "")]),
+                0x4000: (0x48, [("mov", "x1, x0"), ("mov", "w2, #0x2a0"), ("bl", "#0x900000"), ("ret", "")]),
+                0x5000: (0x40, [("bl", "#0x7000"), ("ldr", "q0, [x0]"), ("ret", "")])})
+    assert W._arg_bytes(c, 0x1000) == 0x18 and W._arg_bytes(c, 0x2000) == 0x18
+    assert W._arg_bytes(c, 0x3000) == 0x88
+    assert W._arg_bytes(c, 0x4000) is None    # moved on through memcpy
+    assert W._arg_bytes(c, 0x5000) == 0       # x0 is gone after the call
+
+
 def test_ui_child_str(monkeypatch):
-    PUSH, DIVANY, STRANY, CONV = 0x8000, 0x8100, 0x8200, 0x8300
-    kid = lambda *pre: (0x80, [*(("bl", f"#{t:#x}") for t in pre), ("bl", f"#{PUSH:#x}"), ("str", "x8, [x19, #0x80]")])
-    funcs = {0x1000: kid(STRANY), 0x1100: kid(STRANY), 0x2000: kid(CONV, STRANY), 0x3000: kid(DIVANY),
-             STRANY: (0x40, [("ldr", "x9, [x0, #0x10]"), ("ret", "")]),
-             **callers(0x1000, 60, 0x100000), **callers(0x1100, 5, 0x200000)}
+    STR, FOLD, DIV24 = 0x8000, 0x8100, 0x8200
+    spill = [("stur", "x0, [x29, #-0x58]"), ("bl", "#0x7000"), ("ldur", "x8, [x29, #-0x58]"),
+             ("ldr", "q0, [x8]"), ("ldr", "x9, [x8, #0x10]"), ("ret", "")]
+    funcs = {STR: (0x198, spill), FOLD: (8, [("b", f"#{STR:#x}")]),
+             DIV24: (0x1c4, [("ldp", "q0, q1, [x0]"), ("ldr", "x8, [x0, #0x80]"), ("ret", "")]),
+             **callers(0x1000, 60, 0x100000), **callers(0x1100, 70, 0x200000), **callers(0x1200, 5, 0x300000)}
     c = UiFake(funcs)
     monkeypatch.setattr(W, "ui_switch_row", lambda c: 0)
-    monkeypatch.setattr(W.U, "_push", lambda c: (PUSH, []))
-    monkeypatch.setattr(W.U, "_children", lambda c: {STRANY: [0x1000, 0x1100], CONV: [0x2000], DIVANY: [0x3000]})
-    monkeypatch.setattr(W.U, "ui_div_into_any", lambda c: DIVANY)
-    assert W.ui_child_str(c) == 0x1000
-    monkeypatch.setattr(W.U, "_children", lambda c: {STRANY: [0x1000], DIVANY: [0x3000]})   # no child::<String>
+    kids = {STR: [0x1000], FOLD: [0x1100, 0x1200], DIV24: [0x3000]}
+    monkeypatch.setattr(W.U, "_children", lambda c: kids)
+    assert W.ui_child_str(c) == 0x1100   # the folded copy is the same into_any
+    kids[0x8300] = [0x4000]
+    funcs[0x8300] = (0x40, [("ldr", "q0, [x0]"), ("ldr", "x9, [x0, #0x10]"), ("ret", "")])   # a second 0x18 reader
     with pytest.raises(M.MachOError, match="SharedString"):
         W.ui_child_str(c)
+
+
+def sel_label():
+    return (0x9c, [("mov", "x2, #-2"), ("mov", "x19, x8"), ("add", "x8, x0, #0x300"), ("stur", "x1, [x29, #-0x10]"),
+                   ("bl", "#0x7000"), ("ldur", "x9, [x29, #-0x10]"), ("ldr", "q0, [x9]"), ("ldr", "x9, [x9, #0x10]"),
+                   ("mov", "w2, #0x478"), ("b", "#0x900000")])
+
+
+SEL_LABEL_STR = (0x9c, [("mov", "x3, #-2"), ("mov", "x0, x1"), ("mov", "x1, x2"), ("bl", "#0x7100"),
+                        ("mov", "w2, #0x478"), ("b", "#0x900000")])
+SEL_VALUE = (0xbc, [("mov", "x2, #-2"), ("ldrb", "w10, [x1]"), ("cmp", "w10, #0xff"), ("add", "x0, x9, #0x2a0"),
+                    ("mov", "w2, #0x478"), ("b", "#0x900000")])
+SEL_OPTIONS = (0x80, [("mov", "w9, #0x138"), ("ldp", "x10, x8, [x1, #8]"), ("madd", "x8, x8, x9, x10"),
+                      ("add", "x0, x0, #0x200"), ("bl", "#0x7200"), ("mov", "w2, #0x478"), ("bl", "#0x900000"), ("ret", "")])
+SEL_NEW = (0x1dc, [("mov", "w8, #0x18"), ("strb", "w8, [x19, #0x10]"), ("stp", "x0, x1, [x19, #0x18]"),
+                   ("strb", "wzr, [x20, #0x473]"), ("ret", "")])
+
+
+def test_ui_select(monkeypatch):
+    funcs = {0x1000: SEL_NEW, 0x1400: sel_label(), 0x1500: SEL_LABEL_STR, 0x1600: SEL_VALUE, 0x1700: SEL_OPTIONS,
+             0x9000: SEL_NEW, **callers(0x1000, 100, 0x100000), **callers(0x9000, 25, 0x200000)}
+    monkeypatch.setattr(W, "_location_funcs", lambda c, s: {0x1000, 0x9000})
+    c = sizes_memo(UiFake(funcs))
+    assert W._select(c) == {"new": 0x1000, "label": 0x1400, "value": 0x1600, "options": 0x1700, "option_size": 0x138}
+    funcs2 = {**funcs, **callers(0x9000, 75, 0x300000)}   # 100 calls each: no Select::new
+    with pytest.raises(M.MachOError, match="equally often"):
+        W._select(sizes_memo(UiFake(funcs2)))
+    funcs3 = dict(funcs)
+    funcs3[0x1800], funcs3[0x1400] = funcs3[0x1400], (0x10, [("ret", "")])   # the label after the value
+    with pytest.raises(M.MachOError, match="label None"):
+        W._select(sizes_memo(UiFake(funcs3)))
+
+
+def test_ui_writes_first():
+    assert W._writes_first([("mov", "x2, #-2"), ("stur", "x2, [x29, #0x18]")], "2")
+    assert not W._writes_first([("mov", "x3, #-2"), ("mov", "x1, x2")], "2")
+    assert not W._writes_first([("ldr", "q0, [x2]")], "2")
+
+
+def rc_site(slot, vt=True):
+    return [("ldp", "x8, x9, [x29, #-0x50]"), ("str", f"x8, [x9, #{slot:#x}]"),
+            ("adrp", "x8, #0x11f24000"), ("add", "x8, x8, #0x4b0") if vt else ("ldr", "x8, [x8, #0x4b0]"),
+            ("str", f"x8, [x9, #{slot + 8:#x}]"), ("ret", ""), ("mov", "w2, #0x360"), ("bl", "#0x900000")]
+
+
+def rc_image(sites):
+    ops = [("nop", "")] * 64 + [o for s in sites for o in s]
+    c = UiFake({0x1000: (4 * len(ops), ops)})
+    words = np.array([0x52800002 | 0x360 << 5 if (m, o) == ("mov", "w2, #0x360") else 0 for m, o in ops], dtype=np.uint32)
+    c.img.text, c.img.text_rva = words, 0x1000
+    return c
+
+
+np = pytest.importorskip("numpy")
+
+
+def test_ui_rc_slot():
+    assert W._rc_slot(rc_image([rc_site(0x2e8)] * 24 + [rc_site(0x2f8)] * 3), 0x360, "slot") == 0x2e8
+    with pytest.raises(M.MachOError, match="not clear"):
+        W._rc_slot(rc_image([rc_site(0x2e8)] * 24 + [rc_site(0x2f8)] * 8), 0x360, "slot")
+    with pytest.raises(M.MachOError, match="no Rc setter"):
+        W._rc_slot(rc_image([rc_site(0x2e8, vt=False)] * 24), 0x360, "slot")
+    with pytest.raises(M.MachOError, match="not clear"):
+        W._rc_slot(rc_image([rc_site(0x2e8)] * 12), 0x360, "slot")
