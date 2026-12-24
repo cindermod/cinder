@@ -8,7 +8,7 @@
  * Cinder port of Vencord's SecretRingToneEnabler (Devs.AndrewDLO, Devs.FieryFlames, Devs.RamziAH).
  *
  * Phoenix picks the incoming call ring natively, a secret one about once in 1000, so the work is in
- * this plugin's native.cpp, Windows only for now. The Halloween and winter rings still win, as with
+ * this plugin's native.cpp, Windows and Linux for now. The Halloween and winter rings still win, as with
  * Vencord. Phoenix keeps its pick until it restarts: a change after the first call shows then.
  */
 

@@ -12,9 +12,9 @@
  * has its own floating media player behind an experiment (`2026-11-media-picture-in-picture`):
  * a playing video or voice message keeps playing in a card when you switch channels or scroll it
  * offscreen; the card can be dragged, moved to a corner, jumped back to its message or closed, and
- * Settings > Chat gets a toggle for it. While this plugin is on, Cinder answers that experiment as
+ * Settings > Appearance > Messages gets a toggle for it ("Sticky media playback", off by default). While this plugin is on, Cinder answers that experiment as
  * on (core/experiments.cpp; this plugin's native.cpp). Nothing is saved to your account by the
- * plugin itself. No button and no "loop": the player is Phoenix's. Windows only for now.
+ * plugin itself. No button and no "loop": the player is Phoenix's. Windows and Linux for now.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -27,7 +27,7 @@ const Native = VencordNative.pluginHelpers.PictureInPicture as {
 };
 
 export const statusText = (available: boolean) => available
-    ? "Phoenix's floating player is available while this plugin is on. It may also need \"Keep video and audio playing in a floating player\" turned on in Settings > Chat."
+    ? "Phoenix's floating player is available while this plugin is on. Turn on \"Sticky media playback\" too, in Discord's Settings > Appearance > Messages: it is off by default."
     : "Not available on this build: Cinder couldn't find Phoenix's experiment check here, so nothing changes.";
 
 function Status() {
@@ -44,7 +44,7 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "PictureInPicture",
-    description: "Keeps videos and voice messages playing in Discord's own floating player when you switch channels or scroll away (Vencord's adds a pop-out button instead). Windows only.",
+    description: "Keeps videos and voice messages playing in Discord's own floating player when you switch channels or scroll away (Vencord's adds a pop-out button instead). Windows and Linux.",
     tags: ["Media", "Utility"],
     authors: [Devs.Lumap],
     settings,

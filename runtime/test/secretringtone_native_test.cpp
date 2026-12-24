@@ -218,6 +218,10 @@ int main() {
         CHECK(phoenix() && g_protects == 0 && logged("off, the ring's roll was not compared on"));
         CHECK(ring(true, true) == false && phoenix());
     }
+    // Linux: the scanner checked it in the build it is, whichever.
+    reset("linux-0123456789ab");
+    cinder_install_native_patches(true);
+    CHECK(ring(true, true) == true && !phoenix());
     reset("phoenix-2.0.101989", false);
     cinder_install_native_patches(true);
     CHECK(logged("was not found on this build") && ring(true, true) == false && phoenix());

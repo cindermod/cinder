@@ -124,10 +124,12 @@ nlohmann::json set_camp_helper(const nlohmann::json& args) {
     return set_camp(args[0].get<bool>());
 }
 
-// The builds the check was compared on (phxpatch._call_idle_check, test_build_scans.py).
+// The builds the check was compared on (phxpatch._call_idle_check, test_build_scans.py). On Linux the
+// scanner checks on each build that what leaves the call is what the jne skips.
 constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
 
 bool checked_build(const char* build) {
+    if (cinder_build_is_scanned(build)) return true;
     for (const char* b : kCheckedBuilds)
         if (strcmp(build, b) == 0) return true;
     return false;
@@ -162,6 +164,6 @@ bool start() {
 
 // The plugin itself (definition) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only acts on the builds
-// in kCheckedBuilds. The helper only uses what start() found (nothing elsewhere).
+// checked_build() knows. The helper only uses what start() found (nothing elsewhere).
 static NativePatch reg{"DisableCallIdle", start, true};
 static NativeHelper camp{"DisableCallIdle", "setCamp", set_camp_helper, true};

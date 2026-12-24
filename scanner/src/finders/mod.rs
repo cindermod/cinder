@@ -4,6 +4,7 @@
 //! One module per group of finders; each ports the Python named in its header.
 pub mod clicks;
 pub mod composer;
+pub mod deferred;
 pub mod footer;
 pub mod gateway;
 pub mod menus;
@@ -12,7 +13,9 @@ pub mod modal;
 pub mod native;
 pub mod navmenus;
 pub mod net;
+pub mod notice;
 pub mod rest;
+pub mod services;
 pub mod settings;
 pub mod sites;
 pub mod text;
@@ -175,6 +178,27 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("gif_picker_chat_pick", "composer", composer::symbol),
     ("composer_plus_clicked", "composer", composer::symbol),
     ("chat_pane_update", "composer", composer::symbol),
+    ("gateway_ws_next", "gateway", gateway::symbol),
+    ("shown_notice_get", "notice", notice::symbol),
+    ("shown_notice_set", "notice", notice::symbol),
+    ("shown_notice_clear", "notice", notice::symbol),
+    ("shown_notice_dismiss_click", "notice", notice::symbol),
+    ("shown_notice_render_ret", "notice", notice::symbol),
+    ("message_notice_new", "notice", notice::symbol),
+    ("experiment_eval_bool", "services", services::symbol),
+    ("voice_call_idle_check", "services", services::symbol),
+    ("spotify_auto_pause_poll", "services", services::symbol),
+    ("tray_icon_load", "services", services::symbol),
+    ("ringtone_secret_roll", "services", services::symbol),
+    ("sound_play", "services", services::symbol),
+    ("sound_send", "services", services::symbol),
+    ("voice_sound_play", "services", services::symbol),
+    ("voice_sound_loop", "services", services::symbol),
+    ("pending_friends_row", "services", services::symbol),
+    ("pending_home_total", "services", services::symbol),
+    ("message_requests_count", "services", services::symbol),
+    ("idle_timer_poll", "services", services::symbol),
+    ("ui_deferred_into_any", "deferred", deferred::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -204,6 +228,9 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (composer::picker_fields, Some("composer")),  // picker_state .. picker_kind
     (composer::counter_fields, Some("composer")), // char_counter_remaining .. char_counter_upsell
     (composer::plus_fields, Some("composer")),    // composer_plus_bounds
+    (gateway::ws_fields, Some("gateway")),    // ws_message_tag
+    (services::spotify_fields, Some("services")),   // spotify_poll_state
+    (services::idle_fields, Some("services")),      // idle_timer_ms
 ];
 
 pub struct Found {

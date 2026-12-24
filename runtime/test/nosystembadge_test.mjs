@@ -26,7 +26,7 @@ check("native side registered under the plugin's name",
      /constexpr char kPlugin\[\] = "NoSystemBadge";/.test(native)], [true, true, true]);
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 check("tray_icon_load: looked up by the plugin and declared for the patcher",
-    [native.includes('cinder_symbol_opt("tray_icon_load")'), decls.includes('("tray_icon_load", "w", "")')], [true, true]);
+    [native.includes('cinder_symbol_opt("tray_icon_load")'), decls.includes('("tray_icon_load", "wl", "")')], [true, true]);
 
 // Taskbar: the shell's SetOverlayIcon (vtable slot 18), found from a TaskbarList Cinder makes and releases.
 check("SetOverlayIcon is slot 18 of ITaskbarList3", /constexpr size_t kSetOverlayIconSlot = 18;/.test(native), true);

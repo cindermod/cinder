@@ -122,6 +122,11 @@ int main() {
         CHECK(logged("NoPendingCount: off, the badge counts were not compared on"));
     }
 
+    // Linux: the scanner checked them in the build it is, whichever.
+    reset("linux-0123456789ab");
+    cinder_install_native_patches(true);
+    CHECK(both_enabled());
+
     // 2.0.101989 without one of the three symbols, or with two of them the same: nothing hooked.
     for (int which = 0; which < 6; which++) {
         reset("phoenix-2.0.101989", which != 0, which != 1, which != 2);

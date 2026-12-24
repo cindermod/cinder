@@ -36,7 +36,7 @@ GROUPS = [
         ("gateway_on_message", "wlm", "wl"),
         ("gateway_decode_text", "wlm", "wl"),
         ("gateway_poll", "wlm", "wl"),
-        ("gateway_ws_next", "wm", "w"),
+        ("gateway_ws_next", "wlm", "w"),
         ("gateway_utf8_got", "l", "l"),
         ("gateway_utf8_ret_a", "l", "l"),
         ("gateway_utf8_ret_b", "l", "l"),
@@ -104,7 +104,7 @@ GROUPS = [
         ("ui_child_switch", "m", ""),                  # no runtime lookup
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
-        ("ui_deferred_into_any", "wm", ""),
+        ("ui_deferred_into_any", "wlm", ""),
         ("ui_switch_new", "wlm", ""),
         ("ui_switch_label", "w", ""),
         ("ui_switch_description", "w", ""),
@@ -217,13 +217,13 @@ GROUPS = [
         ("role_text_color", "wm", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
-        ("shown_notice_get", "wm", ""),
-        ("shown_notice_set", "wm", ""),
-        ("shown_notice_clear", "wm", ""),
+        ("shown_notice_get", "wlm", ""),
+        ("shown_notice_set", "wlm", ""),
+        ("shown_notice_clear", "wlm", ""),
         ("shown_notice_dismiss", "m", ""),
-        ("shown_notice_dismiss_click", "w", ""),
-        ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
-        ("message_notice_new", "wm", ""),
+        ("shown_notice_dismiss_click", "wl", ""),
+        ("shown_notice_render_ret", "wlm", ""),         # a return address, not a function
+        ("message_notice_new", "wlm", ""),
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [
@@ -291,7 +291,7 @@ GROUPS = [
         ("profile_roles_section", "wm", ""),
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
-        ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
+        ("voice_call_idle_check", "wl", ""),            # disableCallIdle: an instruction, not a function
         ("emoji_query", "wl", ""),                     # favoriteEmojiFirst
         ("emoji_search", "wl", ""),                    # noServerEmojis
         ("emoji_rows_drop", "wl", ""),
@@ -302,18 +302,18 @@ GROUPS = [
         ("dm_sort_key", "w", ""),                      # pinDms
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
-        ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
+        ("spotify_auto_pause_poll", "wlm", ""),         # spotifyCrack
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
-        ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
-        ("sound_play", "w", ""),                       # notificationVolume
-        ("sound_send", "w", ""),
-        ("voice_sound_play", "w", ""),
-        ("voice_sound_loop", "w", ""),
+        ("ringtone_secret_roll", "wl", ""),             # secretRingTone: an instruction, not a function
+        ("sound_play", "wl", ""),                       # notificationVolume
+        ("sound_send", "wl", ""),
+        ("voice_sound_play", "wl", ""),
+        ("voice_sound_loop", "wl", ""),
         ("masked_link_paste", "wl", ""),               # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
@@ -321,13 +321,13 @@ GROUPS = [
         ("masked_link_download_warning", "w", ""),     # alwaysTrust
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
-        ("pending_friends_row", "w", ""),              # noPendingCount
-        ("pending_home_total", "w", ""),
-        ("message_requests_count", "w", ""),           # called, not hooked
-        ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("pending_friends_row", "wl", ""),              # noPendingCount
+        ("pending_home_total", "wl", ""),
+        ("message_requests_count", "wl", ""),           # called, not hooked
+        ("tray_icon_load", "wl", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
-        ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
-        ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
+        ("experiment_eval_bool", "wl", ""),             # core/experiments.cpp (pictureInPicture)
+        ("idle_timer_poll", "wl", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
@@ -392,6 +392,27 @@ LINUX_RUST_ONLY = (
     "gif_picker_chat_pick",
     "composer_plus_clicked",
     "chat_pane_update",
+    "gateway_ws_next",
+    "shown_notice_get",
+    "shown_notice_set",
+    "shown_notice_clear",
+    "shown_notice_dismiss_click",
+    "shown_notice_render_ret",
+    "message_notice_new",
+    "experiment_eval_bool",
+    "voice_call_idle_check",
+    "spotify_auto_pause_poll",
+    "tray_icon_load",
+    "ringtone_secret_roll",
+    "sound_play",
+    "sound_send",
+    "voice_sound_play",
+    "voice_sound_loop",
+    "pending_friends_row",
+    "pending_home_total",
+    "message_requests_count",
+    "idle_timer_poll",
+    "ui_deferred_into_any",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -411,6 +432,9 @@ LINUX_RUST_ONLY_FIELDS = (
     "char_counter_flair",
     "char_counter_upsell",
     "composer_plus_bounds",
+    "ws_message_tag",
+    "spotify_poll_state",
+    "idle_timer_ms",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

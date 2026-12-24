@@ -12,7 +12,7 @@
 
 // Machine-code stub:
 //   push rdi/rsi/rdx/rcx/r8/r9, rax, r10; sub rsp,0x88 (8 xmm saves; rsp is 16-aligned at the call)
-//   save xmm0-7; call cb(ctx, rdi, rsi, rdx, rcx, entry rsp); restore everything; jmp [trampoline]
+//   save xmm0-7 (xmm0 at entry rsp - 0xc8: kPrehookXmm0); call cb(ctx, rdi, rsi, rdx, rcx, entry rsp); restore everything; jmp [trampoline]
 // The saved arguments are at entry rsp - 8 (the first) to - 0x30 (the sixth): one the callback changes
 // there is what the function gets.
 void* make_prehook_stub(void* cb, uintptr_t id, void** target_trampoline_slot) {

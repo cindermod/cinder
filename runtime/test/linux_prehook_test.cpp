@@ -76,6 +76,7 @@ PHX static double sum(int n, ...) {   // variadic: al says that floats are in re
     return t;
 }
 static uint64_t g_seen[6], g_calls = 0, g_change = 0;
+static double g_change_float = 0;
 static bool g_aligned = false;
 static void on_many(uintptr_t ctx, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t rsp) {
     g_calls++;
@@ -83,6 +84,7 @@ static void on_many(uintptr_t ctx, uintptr_t a0, uintptr_t a1, uintptr_t a2, uin
     uint64_t seen[6] = {ctx, a0, a1, a2, a3, *(uint64_t*)(rsp + 8)};   // (the first stack argument)
     memcpy(g_seen, seen, sizeof seen);
     if (g_change) *(uint64_t*)(rsp - 0x10) = g_change;
+    if (g_change_float) *(double*)(rsp - kPrehookXmm0) = g_change_float;
     // What a callback may leave behind in the registers that aren't its caller's.
     asm volatile("mov $-1, %%rax\n mov %%rax, %%rcx\n mov %%rax, %%rdx\n mov %%rax, %%rsi\n mov %%rax, %%rdi\n mov %%rax, %%r8\n"
                  "mov %%rax, %%r9\n mov %%rax, %%r10\n mov %%rax, %%r11\n movq %%rax, %%xmm0\n movq %%rax, %%xmm1\n movq %%rax, %%xmm2\n"
@@ -114,7 +116,11 @@ static void stub_checks() {
     r = call();
     CHECK(g_calls == 2 && arrived(99) && r.a == g_two.a && r.b == 2.5);
     g_change = 0;
-    CHECK(sum(9, 1., 2., 3., 4., 5., 6., 7., 8., 9.) == 45. && g_calls == 3 && g_seen[0] == 2 && g_seen[1] == 9);
+    g_change_float = 0.25;   // the first float argument, where the stub saved it
+    r = call();
+    CHECK(g_calls == 3 && g_floats[0] == .25 && g_floats[1] == 1.5 && r.b == 2.5);
+    g_change_float = 0;
+    CHECK(sum(9, 1., 2., 3., 4., 5., 6., 7., 8., 9.) == 45. && g_calls == 4 && g_seen[0] == 2 && g_seen[1] == 9);
 }
 
 // ---- NoTypingAnimation: the dots' render and another animation ask the driver

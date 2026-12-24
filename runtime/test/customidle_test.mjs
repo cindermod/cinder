@@ -84,7 +84,7 @@ check("native side registered and gated under the plugin's name",
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 const patcher = fs.readFileSync(path.join(R, "../patcher/phxpatch.py"), "utf8");
 check("idle_timer_poll: looked up by the plugin and declared for the patcher",
-    [native.includes('cinder_symbol_opt("idle_timer_poll")'), decls.includes('("idle_timer_poll", "w", "")')], [true, true]);
+    [native.includes('cinder_symbol_opt("idle_timer_poll")'), decls.includes('("idle_timer_poll", "wl", "")')], [true, true]);
 check("idle_timer_ms: read by the plugin (off when absent) and derived by the patcher",
     [native.includes('cinder_field_opt("idle_timer_ms", kNoField)'), /"idle_timer_ms": lambda img: _idle_timer\(img\)\["off"\]/.test(patcher)], [true, true]);
 // The idle timer's own timeout is changed before each poll; threshold() (the AFK side) is not hooked.

@@ -110,6 +110,9 @@ static Bar look(Account who) {
     for (int frame = 0; frame < 4; frame++) {
         bar = {};
         ShownNotice n;
+        static int app;
+        ((get_t)g_hooks.at(f_get))(&n, who.a, who.b, &app);   // which bar is there; an empty one isn't drawn
+        if (n.text.cap == kNone) continue;
         renderer_get((get_t)g_hooks.at(f_get), &n, who.a, who.b);
         if (n.text.cap == kNone) continue;
         alignas(8) uint8_t m[0x98];
@@ -167,6 +170,25 @@ int main() {
     dismiss(A);
     CHECK(events() == "1 close");
     CHECK(look(A).text.empty() && g_own_dismissals == 0);
+
+    // Phoenix empties the slot when the channel changes: the notice is still there, with its button
+    reset();
+    notice_show(3, "three", "Open", 5);
+    CHECK(look(A).text == "three");
+    g_slot.clear();
+    ShownNotice other;
+    static int app;
+    ((get_t)g_hooks.at(f_get))(&other, A.a, A.b, &app);   // which bar is there? (the renderer comes only for one)
+    CHECK(other.text.cap != kNone && g_slot.size() == 1);
+    bar = look(A);
+    CHECK(bar.text == "three" && bar.colour == 5 && bar.button == "Open");
+    CHECK(events().empty());
+    dismiss(A);
+    CHECK(events() == "3 close" && look(A).text.empty());
+    notice_show(4, "four", "", 5);
+    CHECK(look(A).text == "four");
+    notice_clear(4);
+    CHECK(look(A).text.empty() && g_slot.empty());
 
     // The warning is up in A; B's bar is empty, so it shows there as well, and is still in A afterwards
     reset();

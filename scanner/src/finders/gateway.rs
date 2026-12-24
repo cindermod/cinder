@@ -1,7 +1,8 @@
 //! Ports `sym_gateway_peek` and `_linux_gateway` (phxpatch.py): the gateway hooks on Linux.
 //! See the Python docstrings for how peek, its two callers, the from_utf8 GOT slot and decode's
 //! callers are told apart.
-use super::util::{hex, rmatch, Miss, Scan, R};
+use super::util::{hex, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -20,6 +21,9 @@ pub struct Gateway {
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     if name == "gateway_peek" {
         return gateway_peek(s);
+    }
+    if name == "gateway_ws_next" {
+        return Ok(ws_next(s)?.next);
     }
     let g = find(s)?;
     Ok(match name {
@@ -178,4 +182,116 @@ fn search(s: &Scan) -> R<Gateway> {
         on_message: om[0],
         poll: polls.into_iter().next().unwrap(),
     })
+}
+
+/// Where gateway_poll waits for its next input, and the tag of a websocket message there.
+pub struct WsNext {
+    pub next: u64,
+    pub message_tag: i64,
+}
+
+/// `{"ws_message_tag": _}` (cinder-scan only, like gateway_ws_next).
+pub fn ws_fields(s: &Scan) -> R<Fields> {
+    Ok(vec![("ws_message_tag".to_string(), ws_next(s)?.message_tag)])
+}
+
+/// gateway_ws_next(out, &{flags, inputs}, cx), phxpatch's `_gateway_ws` for the Linux code: the
+/// task's poll of its merged input (websocket messages, commands, timers), the one call in
+/// gateway_poll whose result tag is compared with -2 (Poll::Pending) and goes through a jump table
+/// one of whose cases, and only one, decodes a text message. That case's tag is Ready(Message)'s,
+/// which the runtime writes when it injects.
+pub fn ws_next(s: &Scan) -> R<Arc<WsNext>> {
+    s.memo("gateway_ws_next", || {
+        let g = find(s)?;
+        let (b, e) = s.func_of(g.poll)?;
+        let ins = s.disasm(b, e)?;
+        let mut hits = Vec::new();
+        for d in dispatches(&ins) {
+            let mut msg = Vec::new();
+            for case in 0..d.kinds {
+                let raw = s.img.read(d.table + 4 * case, 4);
+                if raw.len() < 4 { break; }
+                let at = (d.table as i64 + i32::from_le_bytes(raw[..4].try_into().unwrap()) as i64) as u64;
+                if !(b..e).contains(&at) { break; }
+                if reaches(&s.disasm(at, e.min(at + 0x400))?, g.decode_text) { msg.push(case); }
+            }
+            if msg.len() == 1 { hits.push((d.next, d.base + msg[0] as i64)); }
+        }
+        hits.sort();
+        hits.dedup();
+        match hits[..] {
+            [(next, message_tag)] => Ok(WsNext { next, message_tag }),
+            _ => miss!("gateway_ws_next: expected 1 input poll with 1 Message case in gateway_poll, found {}", hits.len()),
+        }
+    })
+}
+
+/// A poll whose result is taken apart by a jump table: `next` called, tag - `base` the case.
+struct Dispatch { next: u64, base: i64, kinds: u64, table: u64 }
+
+/// Every `call F; mov R, [out]; cmp R, -2` in `ins` followed by `mov rax, R; sub rax, base; mov ecx,
+/// kinds; cmovge rcx, rax; lea rax, [table]` (Linux keeps the default case, `kinds`, last in the table).
+fn dispatches(ins: &[Ins]) -> Vec<Dispatch> {
+    let mut out = Vec::new();
+    for (k, x) in ins.iter().enumerate() {
+        if x.mnemonic != "call" || !x.op_str.starts_with("0x") { continue; }
+        let Some(reg) = ins[k + 1..].iter().take(4).filter(|y| y.mnemonic == "cmp")
+            .find_map(|y| rmatch(r"(r\w+), -2$", &y.op_str).map(|m| m[1].to_string())) else { continue };
+        let body = &ins[k + 1..ins.len().min(k + 70)];
+        for j in 0..body.len().saturating_sub(4) {
+            let w = &body[j..];
+            if w[0].mnemonic != "mov" || w[0].op_str != format!("rax, {reg}") || w[1].mnemonic != "sub"
+                || w[2].mnemonic != "mov" || w[3].mnemonic != "cmovge" || w[3].op_str != "rcx, rax" { continue; }
+            let base = rmatch(r"rax, (0x[0-9a-f]+)$", &w[1].op_str).and_then(|m| parse_int(&m[1]));
+            let kinds = rmatch(r"ecx, (0x[0-9a-f]+|\d+)$", &w[2].op_str).and_then(|m| int0(&m[1]));
+            let table = w[4..].iter().take(4).find(|y| y.mnemonic == "lea" && y.op_str.starts_with("rax,")).and_then(rip_target);
+            let (Some(base), Some(kinds), Some(table)) = (base, kinds, table) else { continue };
+            if (0x10..=0x40).contains(&base) && (5..=12).contains(&kinds) {
+                let Some(next) = parse_int(&x.op_str) else { continue };
+                out.push(Dispatch { next: next as u64, base, kinds: kinds as u64, table });
+            }
+            break;
+        }
+    }
+    out
+}
+
+/// Whether the code from its start to its first direct jump or return calls `target`.
+fn reaches(ins: &[Ins], target: u64) -> bool {
+    let want = hex(target);
+    for x in ins {
+        if x.mnemonic == "ret" || (x.mnemonic == "jmp" && x.op_str.starts_with("0x")) { return false; }
+        if x.mnemonic == "call" && x.op_str == want { return true; }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::finders::util::asm;
+
+    /// 2.0.102170's poll of the task's input, cut to what matters.
+    const POLL: &str = "mov rdx, qword ptr [rsp + 8]; call 0x180a1810; mov r14, qword ptr [rsp + 0xd0]; cmp r14, -2; je 0x17a718c0; \
+        mov rax, qword ptr [rsp + 0x108]; call 0x17734460; mov rax, r14; sub rax, 0x18; mov ecx, 8; cmovge rcx, rax; \
+        lea rax, [rip + 0x1000]; movsxd rcx, dword ptr [rax + rcx*4]; add rcx, rax; jmp rcx";
+
+    #[test]
+    fn reads_the_dispatch_of_a_polled_input() {
+        let d = dispatches(&asm(POLL));
+        assert_eq!(d.iter().map(|d| (d.next, d.base, d.kinds)).collect::<Vec<_>>(), [(0x180a1810, 0x18, 8)]);
+        for (from, to) in [("cmp r14, -2", "cmp r14, -1"), ("mov ecx, 8", "mov ecx, 3"), ("sub rax, 0x18", "sub rax, 2"),
+                           ("mov rax, r14", "mov rax, r12"), ("cmovge", "cmovae"), ("lea rax", "lea rdx")] {
+            assert!(POLL.contains(from));
+            assert!(dispatches(&asm(&POLL.replacen(from, to, 1))).is_empty(), "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn a_case_reaches_its_call_before_it_leaves() {
+        assert!(reaches(&asm("mov rax, 1; je 0x10; jmp rcx; call 0x20"), 0x20));   // an inner jump table goes on
+        assert!(!reaches(&asm("mov rax, 1; jmp 0x10; call 0x20"), 0x20));
+        assert!(!reaches(&asm("ret ; call 0x20"), 0x20));
+        assert!(!reaches(&asm("call 0x21"), 0x20));
+    }
 }

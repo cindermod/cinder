@@ -47,7 +47,8 @@ int override_in(const Override (&list)[N], std::string_view name) {
 }
 inline int override_for(std::string_view name) { return override_in(kOverrides, name); }
 
-// The exe's read-only sections (no IMAGE_SCN_MEM_WRITE), from its PE headers: a definition there
+// The exe's read-only sections (no IMAGE_SCN_MEM_WRITE), from its PE headers, or an ELF's segments
+// without PF_W and what is made read-only after relocation (PT_GNU_RELRO): a definition there
 // can't change or go away, so its address always means the same name. Anything else (writable
 // .data, the heap, a header that doesn't parse) is never cached.
 class ReadOnly {
@@ -55,6 +56,7 @@ public:
     // image: the module's base as loaded (sections at their virtual addresses).
     static ReadOnly of(const uint8_t* image) {
         ReadOnly ro;
+        if (image && std::memcmp(image, "\x7f" "ELF\x02", 5) == 0) return of_elf(image);
         if (!image || image[0] != 'M' || image[1] != 'Z') return ro;
         uint32_t pe = 0;
         std::memcpy(&pe, image + 0x3c, 4);
@@ -85,6 +87,28 @@ public:
     }
     size_t size() const { return n_; }
 private:
+    static ReadOnly of_elf(const uint8_t* image) {
+        ReadOnly ro;
+        uint64_t phoff = 0;
+        uint16_t entsize = 0, count = 0;
+        std::memcpy(&phoff, image + 32, 8);
+        std::memcpy(&entsize, image + 54, 2);
+        std::memcpy(&count, image + 56, 2);
+        if (phoff != 64 || entsize != 56 || count > 64) return ro;   // (right after the header, in the first page)
+        for (uint16_t i = 0; i < count && ro.n_ < kMax; i++) {
+            const uint8_t* ph = image + phoff + size_t(i) * entsize;
+            uint32_t type = 0, flags = 0;
+            uint64_t va = 0, size = 0;
+            std::memcpy(&type, ph, 4);
+            std::memcpy(&flags, ph + 4, 4);
+            std::memcpy(&va, ph + 16, 8);
+            std::memcpy(&size, ph + 40, 8);
+            const bool fixed = type == 1 && (flags & 6) == 4;   // PT_LOAD, readable and not writable
+            if (!(fixed || type == 0x6474e552) || !size) continue;
+            ro.r_[ro.n_++] = {uintptr_t(image) + va, uintptr_t(image) + va + size};
+        }
+        return ro;
+    }
     static constexpr size_t kMax = 16;
     struct Range { uintptr_t lo, hi; } r_[kMax]{};
     size_t n_ = 0;

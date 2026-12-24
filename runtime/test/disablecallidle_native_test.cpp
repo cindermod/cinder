@@ -261,6 +261,10 @@ int main() {
         CHECK(logged("DisableCallIdle: off, the call idle check was not compared on"));
         CHECK(helper({true}) == false && code_is(0x01));
     }
+    // Linux: the scanner checked it in the build it is, whichever.
+    reset("linux-0123456789ab");
+    cinder_install_native_patches(true);
+    CHECK(helper({true}) == true && !code_is(0x01));
     reset("phoenix-2.0.101989", false);
     cinder_install_native_patches(true);
     CHECK(logged("call idle check not found") && helper({true}) == false && code_is(0x01));

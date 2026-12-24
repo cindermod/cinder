@@ -75,10 +75,12 @@ u64 __fastcall total_hook(u64 store, u64 a2, u64 a3, u64 a4) {
 }
 
 // The builds the three functions were compared on (phxpatch._pending_counts,
-// test_build_scans.py). Elsewhere the finder's shape checks could pass on something else.
+// test_build_scans.py). Elsewhere the finder's shape checks could pass on something else (Linux'
+// check the whole of each: scanner/src/finders/services.rs).
 constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
 
 bool checked_build(const char* build) {
+    if (cinder_build_is_scanned(build)) return true;
     for (const char* b : kCheckedBuilds)
         if (strcmp(build, b) == 0) return true;
     return false;
@@ -113,5 +115,5 @@ bool start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only hooks on the
-// builds in kCheckedBuilds (it reads no struct offsets).
+// builds checked_build() knows (it reads no struct offsets).
 static NativePatch reg{"NoPendingCount", start, true};

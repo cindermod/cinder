@@ -21,6 +21,9 @@
 // it without Phoenix's own dismiss (which reports a game-launch failure event).
 // Each account has its slot, so what Cinder put there is kept per slot too: a notice left in one account
 // neither hides the one that stays (keep) in another, nor is lost when a notice is closed there.
+// Phoenix empties the slot when you go to another channel (its own notice is about what you just did);
+// Cinder's stays until it is closed, as with Vencord, so it is put back at the next lookup. That is the one
+// that decides which bar there is: the renderer isn't called for an empty slot.
 #include "core/notice.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
@@ -31,6 +34,7 @@
 #include "core/seh.h"
 #include <intrin.h>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -50,6 +54,14 @@ using Get = uint64_t (*)(void* out, uint64_t a, uint64_t b, void* app);
 using Set = void (*)(uint64_t a, uint64_t b, ShownNotice* v, void* app);
 using Clear = void (*)(const uint64_t* sel, uint8_t flag, void* app);
 using Clone = void (*)(RString* out, const RString* src);
+#ifdef __linux__
+// String::clone there: Phoenix's allocator is malloc (core/symbols.cpp), so a String of ours is one of its own.
+void clone_malloc(RString* out, const RString* src) {
+    void* p = src->len ? malloc(src->len) : nullptr;
+    if (p) memcpy(p, src->ptr, src->len);
+    *out = p ? RString{src->len, (const uint8_t*)p, src->len} : RString{0, (const uint8_t*)1, 0};
+}
+#endif
 using New = void* (*)(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label);
 using Click = void (*)(void* self, void* event, void* window, void* app);
 
@@ -72,7 +84,7 @@ std::atomic<bool> g_pending{false};
 struct Slot {
     uint64_t a = 0, b = 0;     // the account scope
     uint64_t id = 0;           // Cinder's notice in it (0: none / not ours)
-    std::string button;        // its second button's label ("" = none)
+    std::string text, button;  // its text, and its second button's label ("" = none)
     int colour = 4;
     bool closed = false;       // the notice that stays was dismissed here
     uint64_t back_at = 0;      // when that one was last put back here
@@ -127,6 +139,11 @@ RString phoenix_string(const std::string& s) {
     return out;
 }
 
+void put(const Slot& s, uint64_t id, const std::string& text, void* app) {
+    ShownNotice v{phoenix_string(text), phoenix_string("cinder:" + std::to_string(id))};
+    g_set(s.a, s.b, &v, app);
+}
+
 void run_ops(uint64_t a, uint64_t b, void* app) {
     std::deque<Op> ops;
     {
@@ -138,9 +155,9 @@ void run_ops(uint64_t a, uint64_t b, void* app) {
         if (op.show) {
             Slot& s = op.back ? slot_of(op.a, op.b) : slot_of(a, b);
             if (op.back && (op.id != g_keep.id || s.id || s.closed)) continue;   // (dismissed or replaced meanwhile)
-            ShownNotice v{phoenix_string(op.text), phoenix_string("cinder:" + std::to_string(op.id))};
-            g_set(s.a, s.b, &v, app);
+            put(s, op.id, op.text, app);
             s.id = op.id;
+            s.text = op.text;
             s.button = op.button;
             s.colour = op.colour;
             if (op.keep && !op.back) {
@@ -171,7 +188,7 @@ void queue_op(Op op) {
     native_page_request_redraw();   // the next frame's notice lookup runs it
 }
 
-// This account's bar is being drawn and is free: the notice that stays comes (back) there. Not more than
+// This account's bar is looked up and is free: the notice that stays comes (back) there. Not more than
 // once a second, in case it doesn't take. (Apart from hook_get: no __try beside an object to destroy.)
 void bring_back(uint64_t a, uint64_t b) {
     Slot& s = slot_of(a, b);
@@ -195,6 +212,13 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
     uint64_t id = 0;
     SEH_TRY { id = ours((const uint8_t*)out); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
     Slot* s = t_busy ? nullptr : find_slot(a, b);
+    if (s && s->id && id != s->id && app && empty(out)) {   // emptied by Phoenix (None: nothing in out to free)
+        t_busy = true;
+        put(*s, s->id, s->text, app);
+        r = g_get_orig(out, a, b, app);
+        t_busy = false;
+        SEH_TRY { id = ours((const uint8_t*)out); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
+    }
     if (s && s->id && id != s->id) {
         // Our notice is gone (a game-launch failure took the slot...).
         uint64_t gone = s->id;
@@ -205,8 +229,8 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
         t_rendering = id;
         t_rendering_a = a;
         t_rendering_b = b;
-        if (g_keep.id && !t_busy && empty(out)) bring_back(a, b);
     }
+    if (g_keep.id && !t_busy && empty(out)) bring_back(a, b);
     return r;
 }
 
@@ -267,7 +291,11 @@ bool notice_install(uint8_t* exe) {
     uint8_t* get = cinder_symbol_opt("shown_notice_get");
     g_set = (Set)cinder_symbol_opt("shown_notice_set");
     g_clear = (Clear)cinder_symbol_opt("shown_notice_clear");
+#ifdef __linux__
+    g_clone = clone_malloc;
+#else
     g_clone = (Clone)cinder_symbol_opt("string_clone");
+#endif
     uint8_t* mnew = cinder_symbol_opt("message_notice_new");
     uint8_t* dismiss = cinder_symbol_opt("shown_notice_dismiss_click");
     if (!get || !g_set || !g_clear || !g_clone || !dismiss) {

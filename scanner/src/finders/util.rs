@@ -534,6 +534,15 @@ pub fn rsearch<'t>(pattern: &str, s: &'t str) -> Option<regex::Captures<'t>> {
     tre(pattern).captures(s)
 }
 
+/// Instructions from text ("mov rax, rbx; ret "), for the finders' shape tests: one byte each, from 0x1000.
+#[cfg(test)]
+pub fn asm(text: &str) -> Vec<Ins> {
+    text.split("; ").enumerate().map(|(i, l)| {
+        let (m, o) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
+        Ins { address: 0x1000 + i as u64, size: 1, mnemonic: m.into(), op_str: o.into() }
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
