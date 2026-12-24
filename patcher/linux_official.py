@@ -205,12 +205,21 @@ def running(phoenix, exes):
     return next((e for e in sorted(exes) if e.endswith(os.sep + BINARY) and root and root_of(e) == root), None)
 
 
+def updates_itself(root):
+    """Whether Discord can update what is in this folder: without its installer.db (an SQLite file) it turns that off."""
+    return read(os.path.join(root, "installer.db")).startswith(b"SQLite format 3\0")
+
+
 def notes(phoenix):
     """Lines for --status and --doctor."""
     at = where(phoenix)
     if not at:
         return []
-    out = [f"from Discord's own package, which keeps it up to date ({at[0]})"]
+    if updates_itself(at[0]):
+        out = [f"from Discord's own package, which keeps it up to date ({at[0]})"]
+    else:
+        out = [f"from Discord's own package ({at[0]})",
+               "Discord doesn't update this copy at the moment: its record installer.db is missing or damaged"]
     if not selected(at[0]):   # (a choice in Discord's settings; Cinder goes on with this copy)
         out.append("Discord's own launcher is set to the regular app now: this copy may no longer be updated "
                    f"({settings_file(at[0])})")

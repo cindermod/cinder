@@ -1478,7 +1478,9 @@ find_phoenix() {
       if [ -n "$phx" ]; then
          root=$(linux_phoenix_root "$phx")
          if linux_official "$phx" >/dev/null; then
-            phx_version=${root##*/phoenix-} phx_how="from Discord's own package, which keeps it up to date"
+            phx_version=${root##*/phoenix-} phx_how="from Discord's own package"
+            # (without that record, an SQLite file, Discord doesn't update it)
+            [ "$(head -c 15 "${root%/phoenix-*}/installer.db" 2>/dev/null)" != "SQLite format 3" ] || phx_how="$phx_how, which keeps it up to date"
          elif [ -f "$root/.cinder-phoenix" ]; then
             phx_owned=$root
             phx_version=$(sed -n 1p "$root/.cinder-phoenix")

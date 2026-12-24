@@ -280,6 +280,17 @@ def test_it_never_ends():
         assert linux.phoenix_expired(loose)
 
 
+def test_discord_can_not_update_it():
+    """Without its installer.db Discord turns its updates off. Then Cinder doesn't say that Discord keeps it up to date."""
+    with official() as (h, b):
+        db = os.path.join(h.cfg, "installer.db")
+        assert any("keeps it up to date" in x for x in lo.notes(b[NEW]))
+        for broken in (lambda: write(db, "not a database"), lambda: os.remove(db)):
+            broken()
+            said = lo.notes(b[NEW])
+            assert not any("keeps it up to date" in x for x in said) and any("installer.db" in x for x in said), said
+
+
 def test_no_build_is_left():
     with official() as (h, b):
         installed(h, b[NEW])

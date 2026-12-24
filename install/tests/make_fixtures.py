@@ -354,6 +354,7 @@ def official_discord(h, versions=(OFFICIAL_OLD, OFFICIAL_NEW), nxt: "str | bytes
     if nxt is not None:
         write(os.path.join(cfg, "install-state", "phoenix.toml"), nxt if isinstance(nxt, bytes) else f'next = "{nxt}"\n')
     write(os.path.join(cfg, "install-state", "app.toml"), 'next = "1.0.176"\n')
+    write(os.path.join(cfg, "installer.db"), b"SQLite format 3\0" + bytes(84))
     if distribution:   # (no such file before Discord has written one)
         write(os.path.join(cfg, "launcher_settings.toml"), f'distribution = "{distribution}"\n')
     write(os.path.join(cfg, "phoenix", "app.lock"), "")                                # the data all builds share
