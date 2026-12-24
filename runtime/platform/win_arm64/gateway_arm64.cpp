@@ -47,7 +47,6 @@ bool g_pass = false;
 // Which parts really run (on, not passthru): for core/js.cpp's hostInfo, so a plugin that needs one
 // shows as not available instead of looking as if it worked.
 std::atomic<bool> g_events_on{false}, g_send_on{false};
-std::atomic<int> g_send_in{0};   // send paths hooked (install_out)
 
 // ---- passthru: what each hook saw, logged at 1..5, then 10, 100, 1000, ...
 enum Count { kParseA, kParseB, kSend, kOnMessage, kWsNext, kCounts };
@@ -104,10 +103,8 @@ BufferFrame g_bf_orig[2] = {};
 const void* g_static_vtable = nullptr;
 MainGateway g_main;   // which websocket is the main gateway (core/gateway_main.h)
 // Replacement payloads stay alive for a while after the call: tungstenite hands the frame back
-// inside a WriteBufferFull error (to retry later) instead of copying it. Wiped when dropped.
-std::mutex g_sent_mu;
-std::deque<std::string> g_sent;
-constexpr size_t kSentKept = 8;
+// inside a WriteBufferFull error (to retry later) instead of copying it.
+SentFrames& g_sent = *new SentFrames;   // (never destroyed: Phoenix may still send at exit)
 
 // What gateway_frame_out (platform/win_arm64/gateway_frame.h) calls, for one frame.
 struct FrameCalls {
@@ -158,23 +155,7 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     } else {
         vp_log("gateway out: op %d rewritten, %zu -> %zu bytes", op, len, res.size());
     }
-    {
-        std::lock_guard<std::mutex> lk(g_sent_mu);
-        g_sent.push_back(std::move(res));
-        const uint8_t* buf = (const uint8_t*)g_sent.back().data();
-        size_t n = g_sent.back().size();
-        calls.drop((void*)frame[3], ptr, len);   // drop the old payload
-        frame[0] = (uint64_t)g_static_vtable;
-        frame[1] = (uint64_t)buf;
-        frame[2] = n;
-        frame[3] = 0;
-        while (g_sent.size() > kSentKept) {
-            std::string& old = g_sent.front();
-            volatile char* p = old.data();
-            for (size_t i = 0; i < old.size(); i++) p[i] = 0;
-            g_sent.pop_front();
-        }
-    }
+    gateway_frame_replace(g_sent, frame, g_static_vtable, calls.drop, ptr, len, std::move(res));
     orig(out, self, stream, frame);
 }
 void buffer_frame_a(void* out, void* self, void* stream, uint64_t* frame) { buffer_frame(0, out, self, stream, frame); }
@@ -395,18 +376,20 @@ void install_out() {
     if (g_pass) vp_log("arm64 passthru: bytes STATIC_VTABLE %s", g_static_vtable ? "found (slot 0 is the clone)" : "NOT found");
     void* fns[2] = {(void*)&buffer_frame_a, (void*)&buffer_frame_b};
     const char* names[2] = {"ws_buffer_frame_a", "ws_buffer_frame_b"};
-    int n = 0;
-    for (int i = 0; i < 2; i++) {
-        if (!cinder_symbol_opt(names[i])) { vp_log("gateway out: %s missing", names[i]); continue; }
-        if (arm64_hook_sret(names[i], fns[i], (void**)&g_bf_orig[i])) n++;
-    }
-    vp_log("gateway out: %d of 2 websocket send paths hooked", n);
-    g_send_in = n;
-    g_send_on = !g_pass && g_static_vtable && n > 0;
-    // a send path queued and then not written: on only while one is in
-    auto out = [] { if (--g_send_in <= 0) g_send_on = false; };
-    for (int i = 0; i < 2; i++)
-        if (g_bf_orig[i]) cinder_hooks_when_out(cinder_symbol(names[i]), out);
+    struct Unit {
+        std::optional<HookUnit> u;
+        void begin() { u.emplace(); }
+        void end() { u.reset(); }
+        void fail() { cinder_hooks_unit_fail(); }
+    } unit;
+    const SendPaths in = gateway_send_paths(g_pass, unit, [&](int i) {
+        if (!cinder_symbol_opt(names[i])) { vp_log("gateway out: %s missing", names[i]); return -1; }
+        return arm64_hook_sret(names[i], fns[i], (void**)&g_bf_orig[i]) ? 1 : 0;
+    });
+    vp_log("gateway out: %d of 2 websocket send paths hooked", in.count());
+    g_send_on = gateway_send_on(g_pass, g_static_vtable != nullptr, in);
+    // queued and then not written (with its partner): sending through the plugins off again
+    if (g_send_on) cinder_hooks_when_out(cinder_symbol(names[0]), [] { g_send_on = false; });
 }
 }  // namespace
 

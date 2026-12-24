@@ -100,6 +100,58 @@ int main() {
     c.can_replace = true;
     c.answer.clear();
 
+    // the replaced payload: kept in a SentFrames (core/sent_frames.h), the old one dropped once, the Bytes made static
+    {
+        SentFrames sent;
+        static int vtable;
+        const std::string old = R"({"op":3,"d":{}})";
+        uint64_t frame[4] = {0x1111, (uint64_t)old.data(), old.size(), 0x2222};
+        std::vector<std::string> drops;
+        auto drop = [&](void* data, const uint8_t* ptr, size_t len) {
+            drops.push_back(std::to_string((uint64_t)data) + " " + std::string((const char*)ptr, len));
+        };
+        gateway_frame_replace(sent, frame, &vtable, drop, (const uint8_t*)old.data(), old.size(), std::string("new one"));
+        check("the old payload is dropped once, with its own data word", drops.size() == 1 && drops[0] == std::to_string(0x2222) + " " + old);
+        check("the Bytes is a static one over the kept text",
+              frame[0] == (uint64_t)&vtable && std::string((const char*)frame[1], frame[2]) == "new one" && frame[3] == 0);
+        const uint64_t first = frame[1];
+        for (size_t k = 1; k < SentFrames::kKept; k++) {
+            uint64_t f[4] = {0, (uint64_t)old.data(), old.size(), 0};
+            gateway_frame_replace(sent, f, &vtable, drop, (const uint8_t*)old.data(), old.size(), "frame " + std::to_string(k));
+        }
+        check("it stays where it is while newer ones come, up to SentFrames' count",
+              (uint64_t)first == frame[1] && std::string((const char*)first, 7) == "new one" && drops.size() == SentFrames::kKept);
+    }
+
+    // the two send paths: with hooks on one unit, both or neither, and sending on only with both in
+    {
+        struct Unit {
+            std::vector<std::string> log;
+            void begin() { log.push_back("begin"); }
+            void end() { log.push_back("end"); }
+            void fail() { log.push_back("fail"); }
+        };
+        auto paths = [](bool pass, Unit& u, int a, int b) {
+            return gateway_send_paths(pass, u, [&](int i) { return i == 0 ? a : b; });
+        };
+        Unit u;
+        SendPaths p = paths(false, u, 1, 1);
+        check("hooks on: both in one unit", u.log == std::vector<std::string>{"begin", "end"} && p.count() == 2 && gateway_send_on(false, true, p));
+        u.log.clear();
+        p = paths(false, u, 1, -1);
+        check("one path's function missing: the unit fails, sending stays off",
+              u.log == std::vector<std::string>{"begin", "fail", "end"} && !gateway_send_on(false, true, p));
+        u.log.clear();
+        p = paths(false, u, 0, 1);
+        check("one hook not made: sending stays off (the hook function failed the unit)", u.log == std::vector<std::string>{"begin", "end"}
+              && !gateway_send_on(false, true, p));
+        check("no static Bytes vtable: off", !gateway_send_on(false, false, paths(false, u, 1, 1)));
+        u.log.clear();
+        p = paths(true, u, 1, -1);
+        check("passthru: each on its own, no unit, and nothing goes through the plugins",
+              u.log.empty() && p.in[0] && !p.in[1] && !gateway_send_on(true, true, paths(true, u, 1, 1)));
+    }
+
     check("op of the first ten bytes", gateway_frame_op((const uint8_t*)"{\"op\":12,\"d\"", 10) == 12 && gateway_frame_op((const uint8_t*)"{\"op\":1", 7) == -1
           && gateway_frame_op((const uint8_t*)"{\"op\":x,\"d\"", 10) == -1 && gateway_frame_op((const uint8_t*)"{\"op\":1234", 10) == -1);
     return bad;
