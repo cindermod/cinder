@@ -402,7 +402,7 @@ def test_shell_crashes_then_stock_then_retry():
 
 def test_shell_discord_opens_in_every_fallback_on_a_disk_that_cannot_be_written():
     """Folders where the launcher writes its files: every write fails, as on a read-only or full disk (also for root)."""
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         rt = os.path.join(s.root, "runtime")
         linux.write_stock(s.root, s.key, "why")
@@ -412,13 +412,13 @@ def test_shell_discord_opens_in_every_fallback_on_a_disk_that_cannot_be_written(
         os.utime(os.path.join(rt, "told"), (old, old))
         rc, runs = start(s, "ok", "link")
         assert rc == 0 and runs == ["ran preload=none args=link"], (rc, runs)
-    with tempfile.TemporaryDirectory() as t:    # the first crash can't be counted: Discord opens without Cinder
+    with tempfile.TemporaryDirectory(**LATE) as t:    # the first crash can't be counted: Discord opens without Cinder
         s = shell_home(t)
         os.makedirs(os.path.join(s.root, linux.STATE + ".new"))
         for _ in range(2):
             rc, runs = start(s, "segv", "link")
             assert rc == 0 and len(runs) == 2 and runs[1] == "ran preload=none args=link", (rc, runs)
-    with tempfile.TemporaryDirectory() as t:    # nor when the report fails altogether
+    with tempfile.TemporaryDirectory(**LATE) as t:    # nor when the report fails altogether
         s = shell_home(t)
         text = open(s.launcher).read()
         with open(s.launcher, "w") as f:
