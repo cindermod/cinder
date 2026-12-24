@@ -108,6 +108,37 @@ def test_the_jobs_are_those_of_the_workflow():
     assert green and green[1].split() == ["success"] * (len(jobs[1::2]) - 1)
 
 
+def test_only_a_new_description_checks_nothing_and_answers_nothing():
+    """Such a run stops no other one, skips every job, and its last job isn't called "checks": that answer stays the other run's."""
+    whole = checks.text(".github/workflows/checks.yml")
+    only = "github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
+    jobs = re.split(r"^  ([\w-]+):[^\n]*\n", whole.split("\njobs:\n")[1], flags=re.M)
+    for name, body in zip(jobs[1::2], jobs[2::2]):
+        first = "    if: ${{ !(" + only + ") }}\n" if name != "checks" else "    name: ${{ " + only + " && 'only the description changed' || 'checks' }}\n"
+        assert body.startswith(first), name
+    assert "        if: ${{ !(" + only + ") }}\n" in jobs[-1]
+    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.sha }}\n" in whole
+
+
+def test_the_dry_runs_of_the_installer(monkeypatch, tmp_path, capsys):
+    def due(*files, gone=()):
+        return checks.needs_dry_runs(picked(*files, gone=gone), [*files, *gone])
+    for f in ("install/install.ps1", "install/compat.json", "install/tests/run_windows.ps1", "install/tests/make_fixtures.py", ".github/workflows/checks.yml"):
+        assert due(f), f
+    assert due(gone=["docs/a-page-that-is-gone.md"])
+    assert not due("install/install.sh", "install/tests/run_sh.sh", "docs/install.md")
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    checks.main(["pick", "--files", "docs/install.md"])
+    checks.main(["pick", "--files", "install/install.ps1"])
+    assert re.findall(r"install=(\w+)", out.read_text()) == ["false", "true"]
+    # the steps run unless the answer is "false": an answer that is missing leaves nothing out
+    job = checks.text(".github/workflows/checks.yml").split("\n  windows-install:\n")[1].split("\n  website:\n")[0]
+    assert job.count("if: steps.pick.outputs.install != 'false'") == 2 and job.count("        if: ") == 2
+    assert "run_windows.ps1" in job and "'pwsh', 'powershell.exe'" in job
+    capsys.readouterr()
+
+
 @pytest.mark.parametrize("code, says, red", [(0, "3 passed in 0.1s", False), (0, "2 skipped in 0.1s", True), (5, "1 skipped in 0.1s", True),
                                              (5, "no tests ran in 0.1s", True), (0, "1 passed, 2 skipped in 0.1s", False), (1, "1 failed, 1 passed in 1s", True)])
 def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
