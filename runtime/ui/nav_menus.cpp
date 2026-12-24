@@ -182,7 +182,12 @@ void run_item(const std::string& nav, const std::string& plugin, const std::stri
               const std::function<void()>& native) {
     if (native) {
         try { native(); }
-        catch (...) { vp_log("menus: %s of %s threw", id.c_str(), plugin.c_str()); }
+        catch (...) {
+#ifdef __linux__
+            cinder_exception_stopped(__builtin_return_address(0));   // a panic of Phoenix's
+#endif
+            vp_log("menus: %s of %s threw", id.c_str(), plugin.c_str());
+        }
     } else {
         cinder_js_menu_action(plugin, nav + "|" + id);   // navMenu keys actions by menu and id
     }
