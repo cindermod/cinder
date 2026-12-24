@@ -2,6 +2,12 @@
 
 Questions before you start? Ask in our [Discord server](https://discord.gg/qjFwxh7JRA) or write to
 [contact@inimi.dev](mailto:contact@inimi.dev). For a security problem, follow [SECURITY.md](SECURITY.md) instead.
+Everyone who takes part follows our [code of conduct](CODE_OF_CONDUCT.md).
+
+## Where changes go
+
+Start your branch from `develop` and open the pull request against it. `main` is what gets released, and it only takes what
+the next release still needs. The tests run by themselves on every pull request, and it can be merged when `checks` is green.
 
 ## Commit and PR titles
 
@@ -24,14 +30,31 @@ feat(core)!: drop the old symbol map format
   - For every other type the scope is optional and lowercase, e.g. `mac`, `linux`, `windows`, `core`,
     `installer`, `patcher`, `settings`, `menus`.
 - **Subject:**
-  - Imperative and lowercase: "add", "fix", "keep".
-  - A name or identifier can start it as written, e.g. `RestAPI`, `IDENTIFY`.
+  - Imperative, and it starts in lowercase: "add", "fix", "keep".
+  - An identifier can start it as written, e.g. `RestAPI`, `IDENTIFY`. A first word with only its first letter in
+    uppercase is refused, also a name such as `Discord` or `Windows`: put another word first.
   - No full stop at the end.
 - **Length:** at most 100 characters for the whole title.
 - **Breaking change:** add `!` before the colon.
 - **Left as they are:**
   - The titles git and GitHub write themselves: `Merge pull request #...`, `Merge branch ...`, `Revert "..."`.
   - `fixup!` and `squash!` commits.
+
+### Milestones
+
+The website's About page has a timeline of Cinder's big steps, made from the commits. For one of those, add a line to the
+last paragraph of the message of the commit, or of the merge that brings it in:
+
+```
+feat(linux): colour Discord with themes
+
+X-Milestone: Themes work on Linux.
+```
+
+- **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
+- **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
+- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
+- **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
 
 ### Checking titles
 
@@ -46,7 +69,7 @@ To check by hand:
 
 ```
 node tools/commit-title.mjs "plugin(PinDMs): sort by last message"
-node tools/commit-title.mjs --range origin/main..HEAD
+node tools/commit-title.mjs --range origin/develop..HEAD
 ```
 
 ## Nothing private
@@ -75,11 +98,17 @@ fine with their surname or their own address. The README says how Cinder is made
 
 ### The check
 
-`node tools/private-check.mjs --range origin/main..HEAD` looks at every commit of your branch for the most common slips
+`node tools/private-check.mjs --range origin/develop..HEAD` looks at every commit of your branch for the most common slips
 (user folders, mail addresses, real Discord ids, private addresses, tokens) and for AI lines. It names the place, never what
 it found. `--message FILE` checks a description before you post it. The `commit-msg` hook runs it on what you commit; in a
 merge only what you add yourself counts. If a line is fine on purpose, write `private-check: ok` and the reason into it. The
 check can't judge a picture or a sentence, so read your change once as a stranger would.
+
+## Plugins
+
+Every plugin that comes with Cinder has a `privacy` and a `security` list in its `definePlugin`: what it sends where, what it
+keeps or shows, and which protection it weakens. An empty list says that there is nothing to say.
+[Writing plugins](docs/writing-plugins.md#privacy-and-security-notes) says what counts. A reviewer compares them with the code.
 
 ## Progress
 
@@ -115,5 +144,6 @@ python tools/version.py --full     # 0.4.2+1a2b3c4
 python tools/version.py --explain  # every step and what it bumped
 ```
 
-A copy without git history (a `git archive` tree) can't work out its version. Build it with
+The version needs the full history. In a shallow clone (`git clone --depth 1`) it comes out as 0.0.0: run
+`git fetch --unshallow` first. A copy without git history (a `git archive` tree) can't work it out either. Build it with
 `CINDER_VERSION=$(python tools/version.py)` and `CINDER_BUILD_HASH=<commit>` set from a checkout.

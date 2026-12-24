@@ -370,7 +370,7 @@ Three of the functions above have no body of their own in the Linux builds: `res
 to do in Cinder, so nothing has to be called (`runtime/platform/linux/rest_request.h`, used by
 `core/rest.cpp`). `scanner/src/finders/rest.rs` checks each layout below on the build it scans, and
 leaves its field out of the map when one differs; RestAPI is then off, with the reason in
-`vpcore.log`.
+`cindercore.log`.
 
 **The request future.** `rest_request` only moves its arguments into a boxed future. The poll's first
 state reads them back, at the offsets Windows has: Method (24 bytes) at `+0x00`, `&Client` at `+0x18`,

@@ -147,7 +147,7 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
-- **Your token:** Cinder doesn't read your login token. It hides it from plugins and passes it on to Discord unread.
+- **Your token:** Cinder doesn't read your login token. The most it does is hide it from plugins and pass it on to Discord unread.
   "Unread" means that nothing is taken out of the token or worked out from it. Cinder does handle the messages that have
   it in them: IDENTIFY and RESUME, with which Discord's client signs in, and READY, which can bring a new one. On
   Windows, Linux and macOS, Cinder's JavaScript and the plugins get these messages without the token. What native code does:
@@ -204,12 +204,21 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 
 | Address | When | What the request shows | Turn it off |
 | --- | --- | --- | --- |
-| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (macOS). To download a release | The file's name | The Updater plugin's settings, `cinder --updates off` on Linux |
+| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | On Linux, `cinder --updates off` turns the look every 6 hours off. On Windows, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` stops looking for and installing new versions, but [the list is still read](#updates-off-on-windows). The Updater plugin's switch only chooses between installing by itself and asking first |
 | `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
-| `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix | The version's name | Have Discord install Phoenix |
+| `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours to see which version is the newest, sooner when that failed or the version here is too old (Windows) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. The look every 6 hours can't be turned off |
+| `https://github.com/cindermod/cinder/releases` | The Windows installer window opens and looks for a newer installer, or downloads it when you choose so | The file's name | Use `install.ps1` |
+| PyPI, through pip | The Linux installer unpacks Phoenix and finds no Brotli decoder (`brotli`, Node.js or Python's `brotli` module) | The name of the `brotli` package, and what pip says about itself: its version, your Python, system and processor type | Install `brotli` first |
 
 As with any download, the server also sees your IP address and the name of the program that asks. No account
 data, messages, ids or plugin lists are sent.
+
+#### Updates off on Windows
+
+`launcher.json` is in `%LOCALAPPDATA%\Cinder`, for Cinder PTB in `%LOCALAPPDATA%\Cinder\ptb` and for Cinder Canary in
+`%LOCALAPPDATA%\Cinder\canary`. With `"updates": "off"` in it, Cinder doesn't look for new versions of itself any more and
+installs none. It still reads the release list from `cinder.inimi.dev/dl` every 6 hours (15 minutes after a failure): the
+list also says which versions of Discord are known not to work with Cinder. If yours is one, Cinder is paused and says so.
 
 Discord goes on talking to its own servers. Cinder changes this:
 
@@ -220,9 +229,19 @@ Discord goes on talking to its own servers. Cinder changes this:
   Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.
 - **Connecting:** Cinder asks Discord for the full list of servers and channels, not only for what changed
   since the last start, because plugins need it.
+- **Favourite emoji:** when Discord says that your emoji settings changed, but not which emoji are your favourites,
+  Cinder asks Discord for them, also with no plugin on.
 
 A plugin you turn on can contact other services. For example, ClearURLs loads its rules from GitHub,
 Translate sends the text to the translator you pick, and Dearrow sends the ids of YouTube videos in embeds.
+
+SpotifyShareCommands and SpotifyControls contact Spotify (`api.spotify.com`). Both use the Spotify account you connected to Discord: Cinder asks
+Discord for its access token and sends that to Spotify with each request.
+
+- **SpotifyShareCommands:** when you use `/album` or `/artist` and Discord doesn't say which album or artist it is, it asks
+  Spotify for the song by its id. `/track` doesn't.
+- **SpotifyControls:** while it is on, it asks Spotify every few seconds what is playing, and sends what you press in the
+  player (play, next, volume and so on).
 
 ### Message history
 
@@ -237,7 +256,7 @@ Making maps and signing them are separate (docs/map-schedule.md). The program th
 builds and takes them apart (tools/mapjob.py) runs as a user without the signing key and without a login
 to the map server, and doesn't start as a user who has the key. It leaves unsigned maps in a folder.
 
-The maintainer signs them by hand, with a password. A signer that runs by itself exists
+The maintainer signs them by hand, with a key of 32 random bytes that only the maintainer has. A signer that runs by itself exists
 (tools/mapsign.py) and is switched off; only the maintainer can switch it on. It reads only the maps, as
 if an attacker had written them: the build has to be the one Discord offers now, a Linux or Mac map must
 change no file, and a Windows map must change exactly what Cinder's patcher does, byte for byte, with

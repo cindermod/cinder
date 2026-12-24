@@ -19,6 +19,8 @@ export default definePlugin({
     description: "Disables F1 help bind.",
     tags: ["Utility"],
     authors: [Devs.Cyn],
+    privacy: [],
+    security: [],
 
     onOpenLink(url: string) {
         if (/^https:\/\/(support|help)\.discord\.com([/?#]|$)/i.test(url) && globalThis.__native.keyPressedWithin(VK_F1, 1500)) return false;

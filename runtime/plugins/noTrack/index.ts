@@ -40,6 +40,8 @@ export default definePlugin({
     description: "Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting",
     protects: "your activity from Discord's analytics",   // runs first; never sent without it where the host can stop it
     authors: [Devs.Cyn, Devs.Ven, Devs.Nuckyz, Devs.Arrow, Devs.Cramber],
+    privacy: [],
+    security: [],
     required: true,
     settings,
 

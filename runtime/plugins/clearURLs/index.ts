@@ -99,6 +99,13 @@ export default definePlugin({
     description: "Automatically removes tracking elements from URLs you send",
     tags: ["Privacy", "Utility"],
     authors: [Devs.adryd, Devs.thororen],
+    privacy: [
+        { text: "Downloads its list of link rules from GitHub.",
+          contacts: ["raw.githubusercontent.com"] },
+    ],
+    security: [
+        { text: "Changes the links you send by rules that it downloads from GitHub." },
+    ],
     requires: ["message.send"],
 
     settings,
