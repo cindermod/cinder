@@ -31,7 +31,7 @@ const C0 = bootCinder({ now: () => 1000 });
 ok("keys: from what platform/linux/keys.cpp could hook", vpcore.includes('cinder_feature("keys", linux_keys_on())'));
 check("core/vpcore.cpp records each of them, and nothing cinder.js doesn't know", [Object.keys(FEATURE_SYMBOLS).filter(f => !recorded.has(f)), [...recorded].filter(f => !C0.host.features().includes(f) && !f.startsWith("hook."))], [[], []]);
 
-// The hooks of native.cpp files: none of their symbols is looked for on Linux (cinder_symbols.py, "Native plugins").
+// The hooks of native.cpp files: one works when every symbol it uses is looked for on Linux (cinder_symbols.py, "l").
 const symbols = symbolPlatforms();
 const hooks = Object.fromEntries(patches.map(([d, name]) => {
     const used = [...read(`plugins/${d}/native.cpp`).matchAll(/cinder_(?:symbol_opt|symbol|hook)\("(\w+)"/g)].map(m => m[1]).filter(s => !s.startsWith("rust_"));

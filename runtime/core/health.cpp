@@ -27,8 +27,7 @@ State& st() { static State* s = new State; return *s; }
 // compares this with patcher/cinder_symbols.py). Everything else that is off was not found in this build.
 #ifdef __linux__
 const std::set<std::string, std::less<>> kNotHere = {
-    "assets", "channel.click", "loading.quotes", "menu.element", "slot.account", "text.channelRow", "text.dmRow",
-    "text.memberRow",
+    "assets", "loading.quotes",
 };
 #else
 const std::set<std::string, std::less<>> kNotHere;

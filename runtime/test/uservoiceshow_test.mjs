@@ -38,6 +38,11 @@ ok("a channel one can't join: a lock", row("2").startsWith("[icons/VoiceLock.svg
 voice("2", "22");
 check("a channel one can't see: nothing", row("2"), "");
 voice("2", "20");
+flux("CHANNEL_CREATE", { id: "30", type: 1, recipient_ids: ["2"], recipients: [{ id: "2", username: "u2" }] });
+flux("CHANNEL_CREATE", { id: "31", type: 3, recipient_ids: ["2", "3"], recipients: [{ id: "2", username: "u2" }, { id: "3", username: "u3" }] });
+ok("a DM's row: the icon of its person", C.dmDecoration("30", "2").startsWith("[icons/VoiceNormal.svg "), C.dmDecoration("30", "2"));
+check("a group DM's row: nobody's icon", [C.dmDecoration("31", "2"), C.dmDecoration("31", "")], ["", ""]);
+wait();
 icons = false;
 check("no icons in text: two words, not the whole sentence", row("2"), "in voice");
 icons = true;

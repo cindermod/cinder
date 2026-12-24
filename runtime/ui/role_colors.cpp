@@ -21,6 +21,7 @@
 #include <unordered_set>
 #include "json.hpp"
 #include "MinHook.h"
+#include "core/prehook.h"
 #include "core/symbols.h"
 #include "ui/name_colors.h"
 
@@ -101,6 +102,24 @@ void* __fastcall leaf_hook(void* out, void* in, void** env) {
     return r;
 }
 
+#ifdef __linux__
+// The voice rows of the channel list are a view of their own on Linux. What makes the name's element gets
+// a style with the colours to pick from, the guild and the user (scanner/src/finders/lists.rs checks the
+// places): the one of a name that stands out is left as it is, the other two become the role's.
+void* g_styled_tramp = nullptr;
+void on_name_styled(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t style, uintptr_t) {
+    u64 guild = 0, user = 0;
+    if (style < 0x10000 || !read_u64(style + 0x80, &guild) || !read_u64(style + 0x88, &user) || !guild || !user) return;
+    int32_t rgb = color_for("voice", guild, user);
+    if (rgb <= 0) return;
+    const uint32_t colour = ((uint32_t)rgb << 8) | 0xff;
+    memcpy((void*)(style + 0x94), &colour, 4);
+    memcpy((void*)(style + 0x98), &colour, 4);
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("colors: voice user name coloured (%06x), in the channel list", rgb);
+}
+#endif
+
 bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
     uint8_t* target = cinder_symbol_opt(sym);
     if (!target) { vp_log("colors: %s not found on this build", sym); return false; }
@@ -165,7 +184,13 @@ bool role_colors_install() {
     uint8_t* tc = cinder_symbol_opt("role_text_color");
     if (!tc) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
     g_text_color = (text_color_t)tc;
+#ifdef __linux__
+    void* stub = make_prehook_stub((void*)&on_name_styled, 0, &g_styled_tramp);
+    const bool styled = stub && hook_at(exe, "voice_name_styled", stub, &g_styled_tramp);
+#else
+    const bool styled = false;
+#endif
     // The leaf first, so the row hook never sets state that nothing reads.
-    if (!hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf)) return false;
-    return hook_at(exe, "voice_user_row", (void*)&row_hook, (void**)&g_row);
+    if (!hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf)) return styled;
+    return hook_at(exe, "voice_user_row", (void*)&row_hook, (void**)&g_row) || styled;
 }

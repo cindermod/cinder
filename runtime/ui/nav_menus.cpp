@@ -359,6 +359,8 @@ void append_a(void* vec, const Ctx& c) {
 // plugin's menu (nav "cinder-open:<n>", which the JS side serves); it runs on the UI thread between
 // frames. The opener is the same code on 2.0.101321 and 2.0.101652 (items from the 5th argument,
 // App from the 6th); off the baseline it is taken from the symbol map only, and only if it starts so.
+// Linux: the same function by its slot, which the scanner reads from the role menu's call of it along with
+// what that hands on (scanner/src/finders/navmenus.rs); the C signature is the same in both ABIs.
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenCtxSlot = 0x6c8, kOpenCtxRva = 0x649b810;
 // sub rsp, 0x68; mov rax, [rsp+0x98]; mov r9, [rsp+0x90]
 constexpr uint8_t kOpenCtxHead[] = {0x48, 0x83, 0xec, 0x68, 0x48, 0x8b, 0x84, 0x24, 0x98, 0x00, 0x00, 0x00,
@@ -377,11 +379,13 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
         void* fn = cinder_symbol_opt("context_menu_open");   // pattern, confirmed in the hook table
         static bool told = false;
         if (fn && !told) { told = true; vp_log("menus: context menu opener from the symbol map (+%#llx)", (unsigned long long)((uint8_t*)fn - exe)); }
+#ifndef __linux__
         uint8_t head[sizeof kOpenCtxHead];
         if (fn && !cinder_is_baseline() && (!read_bytes(fn, head, sizeof head) || memcmp(head, kOpenCtxHead, sizeof head) != 0)) {
             vp_log("menus: the context menu opener does not start as on the known builds, openContextMenu off");
             return;
         }
+#endif
         if (!fn) {
             if (!cinder_is_baseline()) { vp_log("menus: no context menu opener on this build, openContextMenu off"); return; }
             fn = *(void**)(exe + kHooksRva + kOpenCtxSlot);
@@ -912,13 +916,15 @@ bool nav_menus_install() {
         }
 #endif
         if (g_fn[f]) found++;
-        else if (f < KIND_BUILD || !kinds_optional)
+    }
+    for (int f = 0; f < kFns; f++) {
+        // A build has either these three or what they were inlined from.
+        const Fn instead = f == ITEM_NEW ? ITEM_INNER : f == PUSH_A ? GROW_A : f == PUSH_B ? GROW_B : kFns;
+        if (g_fn[f] || (instead != kFns && g_fn[instead]) || (f >= KIND_BUILD && kinds_optional)) continue;
 #if defined(__linux__)
-            if (f == RC_ALLOC) vp_log("menus: menu_chain_alloc not found on this build");
-            else vp_log("menus: %s not found on this build", kDef[f]);
-#else
-            vp_log("menus: %s not found on this build", kDef[f]);
+        if (f == RC_ALLOC) { vp_log("menus: menu_chain_alloc not found on this build"); continue; }
 #endif
+        vp_log("menus: %s not found on this build", kDef[f]);
     }
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).

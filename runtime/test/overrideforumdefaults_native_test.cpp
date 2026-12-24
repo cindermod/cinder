@@ -101,6 +101,7 @@ int main() {
     }
     getter layout = (getter)g_hooks[g_layout_fn].detour, sort = (getter)g_hooks[g_sort_fn].detour;
 
+#ifdef WINDOWS_GATE
     // Builds the getters were not compared on: no hooks, whichever way Cinder starts it.
     for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
         reset(other);
@@ -111,6 +112,12 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("OverrideForumDefaults: off, the forum getters were not compared on"));
     }
+#else
+    // Linux: the scanner checks the getters' code, so the build's number doesn't matter.
+    reset("phoenix-2.0.102170");
+    cinder_install_native_patches(true);
+    CHECK(both_enabled());
+#endif
 
     // 2.0.101989 without one of the symbols, or with both the same function: nothing hooked.
     for (int which = 0; which < 3; which++) {

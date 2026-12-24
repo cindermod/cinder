@@ -3168,6 +3168,7 @@
         // Text after the name in a DM list row (ui/dm_row.cpp): decorators with props.type "dm".
         dmDecoration(channelId, userId) {
             const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
+            if (channel.type === 3) return "";   // a group: its row gives one of its people, but is nobody's
             const uid = userId || channel.recipients?.[0]?.id || channel.recipient_ids?.[0];
             if (!uid) return "";
             const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };

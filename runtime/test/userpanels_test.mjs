@@ -13,12 +13,13 @@ const inject = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8");
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 const fn = name => inject.replace(/\r\n/g, "\n").match(new RegExp(`\\n[^\\n]*\\b${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`))?.[0] ?? "";
 
-check("declared for the patcher, Windows only and optional", decls.includes(`("user_panels_child_call", "w", "")`), true);
+check("declared for the patcher, Windows and Linux, optional", decls.includes(`("user_panels_child_call", "wl", "")`), true);
 check("installed only where the account_panel site is not hooked",
     [/if \(g_account_hooked\)\s+vp_log\([^;]*\);\s+else if \(!native_page_ready\(\)\)\s+vp_log\([^;]*\);\s+else\s+g_account_cards = user_panels_install\(exe\);/.test(inject), /if \(st == MH_OK && strcmp\(s\.name, "account_panel"\) == 0\) \{\s+g_account_hooked = true;/.test(inject)].every(Boolean), true);
 const install = fn("user_panels_install");
-check("the call is checked to be `call rel32` to ui_child_any before it is changed",
-    /if \(at\[0\] != 0xe8 \|\| at \+ 5 \+ \*\(const int32_t\*\)\(at \+ 1\) != child\) \{/.test(install), true);
+check("the call is checked to go to the function that adds a card before it is changed",
+    install.includes("void* target = at[0] == 0xe8 ? at + 5 + *(const int32_t*)(at + 1) : nullptr;")
+    && /if \(target != child\) \{\s+vp_log\([^;]*\);\s+return false;/.test(install), true);
 check("the original is set before the call is redirected",
     install.indexOf("g_cards_child = (CardChildFn)child;") > 0 &&
     install.indexOf("g_cards_child = (CardChildFn)child;") < install.indexOf("*(volatile int32_t*)(at + 1) = rel32;"), true);

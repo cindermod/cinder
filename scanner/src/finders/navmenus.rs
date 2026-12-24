@@ -52,6 +52,9 @@
 //!     size, moves the item there, writes the Vec {1, ptr, 1} where the item was made and calls
 //!     menu_role_open(cx, &_, &Vec, &_, x, y) next. Windows' (cx, view, x, y, &Vec) in the SysV
 //!     ABI: the floats go in xmm0/xmm1 and the Vec is the third integer argument (rdx).
+//!   - context_menu_open(&workspace handle, SmolStr* key, Vec* items, App*, f32 x, f32 y): the hook of
+//!     the workspace table (modal.rs) that menu_role_open calls with the role's menu. Plugins' own
+//!     menus open with it.
 //!   - the emoji picker's menu, a builder chain as on Windows (runtime/ui/nav_menus.cpp
 //!     append_chain), in the SysV ABI: menu_emoji_build(out menu, &_, &emoji, ...), the one function
 //!     referring to "Copy Emoji Image Link", "Favorite Emoji" and
@@ -150,6 +153,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_search_result_build" => m.search.clone()?,
         "menu_role_item" => m.role.clone()?.item,
         "menu_role_open" => m.role.clone()?.open,
+        "context_menu_open" => context_menu(s, m.role.clone()?.open)?,
         "menu_emoji_build" => m.emoji.clone()?.build,
         "menu_chain_item_new" => m.emoji.clone()?.item_new,
         "menu_chain_icon" => m.emoji.clone()?.icon,
@@ -449,6 +453,44 @@ fn role_menu(s: &Scan, chan: &R<Chan>) -> R<Role> {
     Ok(Role { item, open })
 }
 
+/// The hook menu_role_open calls: it asks for the workspace hook table and keeps the function of one
+/// slot, which it then calls with its own arguments moved on.
+fn context_menu(s: &Scan, open: u64) -> R<u64> {
+    let table = super::modal::find(s)?;
+    let Some(slot) = opener_slot(&body(s, open)?, table.table) else {
+        miss!("context_menu_open: menu_role_open {open:#x} does not hand its menu to the hook table as known")
+    };
+    match table.hooks.get(&slot) {
+        Some(&f) if s.lx_fn(f).is_some_and(|(b, _)| b == f) => Ok(f),
+        _ => miss!("context_menu_open: slot {slot:#x} of the workspace hook table has no such function"),
+    }
+}
+
+/// The slot menu_role_open(ws, &key, &Vec, &&mut App, x, y) calls: `rdi = App; call table; f = [rax + slot]; ..; f(ws, key in the
+/// stack, Vec in the stack, App, x, y)`.
+fn opener_slot(ins: &[Ins], table: u64) -> Option<u64> {
+    let get = ins.iter().position(|x| call_target(x) == Some(table))?;
+    let arg = |k: usize, reg: &str| ins[..k].iter().rev().take(16)
+        .find_map(|x| x.op_str.strip_prefix(&format!("{reg}, ")).filter(|_| matches!(x.mnemonic.as_str(), "mov" | "lea")).map(str::to_string));
+    let kept = |from: &str| ins[..get].iter().find_map(|x| rmatch(&format!(r"(r\w+), {from}$"), &x.op_str).filter(|_| x.mnemonic == "mov").map(|m| m[1].to_string()));
+    let (f, slot, at) = ins.iter().enumerate().skip(get + 1).take(6).find_map(|(i, x)| {
+        let m = rmatch(r"(r\w+), qword ptr \[rax \+ (0x[0-9a-f]+)\]$", &x.op_str).filter(|_| x.mnemonic == "mov")?;
+        Some((m[1].to_string(), parse_int(&m[2])? as u64, i))
+    })?;
+    let call = ins.iter().enumerate().skip(at).find(|(_, x)| x.mnemonic == "call" && x.op_str == f)?.0;
+    let near = &ins[call.saturating_sub(12)..call];
+    let stack = |v: Option<String>| v.is_some_and(|v| v.starts_with("[rsp"));
+    // the workspace's handle, and the two floats, are its own
+    if arg(call, "rdi")? != kept("rdi")? || !stack(arg(call, "rsi")) || !near.iter().any(|x| float_load(x, "xmm0")) || !near.iter().any(|x| float_load(x, "xmm1")) {
+        return None;
+    }
+    // the Vec: rdx points at where its 24 bytes were copied, out of the third argument
+    let vec = kept("rdx")?;
+    if !stack(arg(call, "rdx")) || !near.iter().any(|x| x.op_str.ends_with(&format!("xmmword ptr [{vec}]"))) { return None; }
+    let app = kept(r"qword ptr \[rcx\]")?;
+    (arg(call, "rcx")? == app && arg(get, "rdi")? == app).then_some(slot)
+}
+
 fn search_result(s: &Scan, chan: &R<Chan>) -> R<u64> {
     let f = builder(s, "discord-desktop-search/src\\nav\\menus\\message_search.rs", "Search with Google", "menu_search_result_build")?;
     let grow = chan.clone().map_err(|_| Miss::Error("menu_search_result_build: menu_items_grow not known".into()))?.items_grow;
@@ -648,4 +690,29 @@ fn some_from_rdx(ins: &[Ins]) -> bool {
         if one_tag { return true; }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_role_menu_is_handed_to_a_hook() {
+        let open = ["mov r14, rdx", "movss dword ptr [rsp + 0xc], xmm1", "movss dword ptr [rsp + 8], xmm0", "mov rbx, rsi", "mov r12, rdi", "mov r15, qword ptr [rcx]",
+                    "mov rdi, r15", "call 0x5000", "test rax, rax", "je 0x9000", "mov r13, qword ptr [rax + 0x6c0]", "call 0x6000",
+                    "lea rdx, [rsp + 0x30]", "movups xmm0, xmmword ptr [r14]", "movaps xmmword ptr [rdx], xmm0", "lea rsi, [rsp + 0x50]", "mov rdi, r12",
+                    "movss xmm0, dword ptr [rsp + 8]", "movss xmm1, dword ptr [rsp + 0xc]", "mov rcx, r15", "call r13"];
+        let code = |lines: &[&str]| -> Vec<Ins> {
+            lines.iter().enumerate().map(|(i, l)| {
+                let (m, o) = l.split_once(' ').unwrap_or((l, ""));
+                Ins { address: i as u64, size: 1, mnemonic: m.into(), op_str: o.into() }
+            }).collect()
+        };
+        let with = |from: &str, to: &'static str| -> Vec<Ins> { code(&open.map(|l| if l == from { to } else { l })) };
+        assert_eq!(opener_slot(&code(&open), 0x5000), Some(0x6c0));
+        assert_eq!(opener_slot(&code(&open), 0x5001), None);
+        assert_eq!(opener_slot(&with("mov rdi, r12", "mov rdi, rbx"), 0x5000), None);       // another first argument
+        assert_eq!(opener_slot(&with("mov rcx, r15", "mov rcx, r14"), 0x5000), None);       // not the App
+        assert_eq!(opener_slot(&with("movss xmm1, dword ptr [rsp + 0xc]", "nop"), 0x5000), None);
+    }
 }

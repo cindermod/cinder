@@ -152,7 +152,8 @@ GROUPS = [
     ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
         ("ui_site_rail_item", "wlm", ""),
         ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
-        ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
+        ("user_panels_child_call", "wl", ""),          # a call site: used where ui_site_account_panel is gone
+        ("user_panels_child", "l", ""),               # Linux: what that call goes to, a copy of ui_child_any
         ("ui_site_typing", "wlm", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
@@ -195,10 +196,11 @@ GROUPS = [
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wlm", ""),
         ("header_author_name", "wlm", ""),
-        ("member_row_a", "wm", ""),
-        ("member_row_b", "wm", ""),
-        ("member_row_c", "wm", ""),
-        ("dm_row_render", "wm", ""),
+        ("member_row_a", "wlm", ""),
+        ("member_row_b", "wlm", ""),
+        ("member_row_c", "wlm", ""),
+        ("member_row_d", "l", ""),                    # Linux has a fourth
+        ("dm_row_render", "wlm", ""),
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
@@ -212,9 +214,10 @@ GROUPS = [
         ("paint_glyph_plain", "w", ""),
     ]),
     ("Name colours: role colours in voice rows and names (ui/role_colors.cpp)", [
-        ("voice_user_row", "wm", ""),
-        ("voice_name_leaf", "wm", ""),
-        ("role_text_color", "wm", ""),
+        ("voice_user_row", "wlm", ""),
+        ("voice_name_leaf", "wlm", ""),
+        ("role_text_color", "wlm", ""),
+        ("voice_name_styled", "l", ""),               # Linux: the names in the channel list's voice rows
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wlm", ""),
@@ -262,19 +265,20 @@ GROUPS = [
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
-        ("user_profile_open", "w", ""),
+        ("user_profile_open", "wl", ""),
         ("menu_search_result_build", "wlm", ""),
-        ("context_menu_open", "w", ""),
+        ("context_menu_open", "wl", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
-        ("channel_list_label", "w", ""),
-        ("channel_list_item", "wm", ""),
-        ("channel_list_click", "w", ""),               # ui/channel_click.cpp
+        ("channel_list_label", "wl", ""),
+        ("channel_list_item", "wlm", ""),
+        ("channel_list_click", "wl", ""),               # ui/channel_click.cpp
+        ("click_event_now", "l", ""),                 # Linux: the click being handled
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
-        ("slider_new", "w", ""),                       # volumeBooster
-        ("volume_to_slider_position", "w", ""),
-        ("volume_slider_call_ret", "w", ""),           # a return address, not a function
+        ("slider_new", "wl", ""),                       # volumeBooster
+        ("volume_to_slider_position", "wl", ""),
+        ("volume_slider_call_ret", "wl", ""),           # a return address, not a function
         ("char_counter_state", "w", ""),               # characterCounter
         ("char_counter_render", "wlm", ""),
         ("char_counter_number_call", "l", ""),         # (its number's one SmolStr::new call)
@@ -287,10 +291,10 @@ GROUPS = [
         ("gif_tab_view_store", "wl", ""),              # an instruction, not a function
         ("gif_tab_load_favorites", "wl", ""),          # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "wl", ""),            # dontRoundMyTimestamps
-        ("profile_roles_count", "w", ""),              # alwaysExpandRoles
-        ("profile_roles_section", "wm", ""),
-        ("rtc_panel_text", "w", ""),                   # callTimer
-        ("rtc_status_label", "w", ""),
+        ("profile_roles_count", "wl", ""),              # alwaysExpandRoles
+        ("profile_roles_section", "wlm", ""),
+        ("rtc_panel_text", "wl", ""),                   # callTimer
+        ("rtc_status_label", "wl", ""),
         ("voice_call_idle_check", "wl", ""),            # disableCallIdle: an instruction, not a function
         ("emoji_query", "wl", ""),                     # favoriteEmojiFirst
         ("emoji_search", "wl", ""),                    # noServerEmojis
@@ -299,14 +303,14 @@ GROUPS = [
         ("composer_plus_clicked", "wl", ""),           # betterUploadButton
         ("chat_pane_update", "l", ""),                 # (its right click)
         ("composer_render", "wm", ""),
-        ("dm_sort_key", "w", ""),                      # pinDms
-        ("dm_order_update", "w", ""),
-        ("dm_order_rebuild", "w", ""),
+        ("dm_sort_key", "wl", ""),                      # pinDms
+        ("dm_order_update", "wl", ""),
+        ("dm_order_rebuild", "wl", ""),
         ("spotify_auto_pause_poll", "wlm", ""),         # spotifyCrack
-        ("forum_default_layout", "w", ""),             # overrideForumDefaults
-        ("forum_default_sort", "w", ""),
-        ("typing_dots_anim", "w", ""),                 # noTypingAnimation
-        ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
+        ("forum_default_layout", "wl", ""),             # overrideForumDefaults
+        ("forum_default_sort", "wl", ""),
+        ("typing_dots_anim", "wl", ""),                 # noTypingAnimation
+        ("typing_dots_anim_ret", "wl", ""),             # a return address, not a function
         ("msg_image_link_hide", "wl", ""),             # imageLink
         ("msg_image_link_reply", "wl", ""),            # imageLink
         ("ringtone_secret_roll", "wl", ""),             # secretRingTone: an instruction, not a function
@@ -360,6 +364,7 @@ LINUX_RUST_ONLY = (
     "menu_search_result_build",
     "menu_role_item",
     "menu_role_open",
+    "context_menu_open",
     "menu_emoji_build",
     "menu_chain_item_new",
     "menu_chain_icon",
@@ -436,6 +441,36 @@ LINUX_RUST_ONLY = (
     "gif_tab_new",
     "gif_tab_view_store",
     "gif_tab_load_favorites",
+    "channel_list_item",
+    "channel_list_label",
+    "channel_list_click",
+    "click_event_now",
+    "member_row_a",
+    "member_row_b",
+    "member_row_c",
+    "member_row_d",
+    "dm_row_render",
+    "voice_user_row",
+    "voice_name_leaf",
+    "role_text_color",
+    "voice_name_styled",
+    "user_panels_child_call",
+    "user_panels_child",
+    "typing_dots_anim",
+    "typing_dots_anim_ret",
+    "rtc_panel_text",
+    "rtc_status_label",
+    "slider_new",
+    "volume_slider_call_ret",
+    "volume_to_slider_position",
+    "profile_roles_count",
+    "profile_roles_section",
+    "forum_default_layout",
+    "forum_default_sort",
+    "user_profile_open",
+    "dm_sort_key",
+    "dm_order_update",
+    "dm_order_rebuild",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -465,6 +500,17 @@ LINUX_RUST_ONLY_FIELDS = (
     "hover_bar_delete_only",
     "render_image_shift",
     "content_props_message_id",
+    "channel_item_id",
+    "channel_item_name",
+    "member_row_a_name",
+    "member_row_b_name",
+    "member_row_c_name",
+    "member_row_d_name",
+    "dm_row_channel",
+    "dm_row_name",
+    "dm_key_flag",
+    "dm_key_channel",
+    "dm_order_version",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

@@ -137,6 +137,7 @@ DESCRIPTIONS = {
     "ui_site_rail_item": "the server list sidebar",
     "ui_site_account_panel": "the account panel (bottom left)",
     "user_panels_child_call": "the account panel's cards",
+    "user_panels_child": "the account panel's card builder",
     "ui_site_typing": "the typing indicator",
     "ui_site_chatbar_gift": "the chat bar's gift button",
     "ui_site_chatbar_gif": "the chat bar's GIF button",
@@ -174,6 +175,7 @@ DESCRIPTIONS = {
     "member_row_a": "the member list row, part 1",
     "member_row_b": "the member list row, part 2",
     "member_row_c": "the member list row, part 3",
+    "member_row_d": "the member list row, part 4",
     "dm_row_render": "the direct message list row",
     "dm_list_keys": "the DM list's row keys",
     "dm_list_heights": "the DM list's row heights",
@@ -190,6 +192,7 @@ DESCRIPTIONS = {
     "voice_user_row": "the voice channel user row",
     "voice_name_leaf": "the voice channel user name",
     "role_text_color": "the role colour of names",
+    "voice_name_styled": "the voice user name's style",
     # Notices
     "shown_notice_get": "the notice bar reader",
     "shown_notice_set": "the notice bar setter",
@@ -266,6 +269,7 @@ DESCRIPTIONS = {
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
     "channel_list_click": "clicks on channels",
+    "click_event_now": "the click being handled",
     # Opened spoilers
     "spoiler_is_open": "opened spoilers",
     # Native plugins

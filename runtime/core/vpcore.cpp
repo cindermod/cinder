@@ -651,6 +651,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool dm_row_install(); cinder_feature("text.dmRow", dm_row_install()); }
     // Member list rows: MemberRowProps has the same fields (+0x220..+0x2a5: name +0x240, user
     // +0x270, is_owner +0x29e) in all three builders on both builds; they take 5-6 arguments.
+    // Linux has a fourth, and one whose fields sit 0x10 lower: the map says where each has the name.
     { extern bool member_row_install(); cinder_feature("text.memberRow", member_row_install()); }
     // Voice name colours: the voice user row still takes 9 arguments with the user id at
     // *(a5 + 0x48), and its name leaf is still (out, in, env) styling a 0x88-byte Div.
@@ -661,7 +662,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool channel_list_install(); cinder_feature("text.channelRow", channel_list_install()); }
     // Opened spoilers: on Windows builds it lists itself, on Linux where the scan found the check.
     { extern bool spoilers_install(); cinder_feature("spoilers.reveal", spoilers_install()); }
-    // Clicks on channel rows: only on the builds it lists itself.
+    // Clicks on channel rows: on Windows only on the builds it lists itself, on Linux where the scanner
+    // checked the click.
     { extern bool channel_click_install(); cinder_feature("channel.click", channel_click_install()); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.

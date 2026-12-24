@@ -11,6 +11,7 @@ pub mod gateway;
 pub mod gifs;
 pub mod images;
 pub mod links;
+pub mod lists;
 pub mod menus;
 pub mod message;
 pub mod misc;
@@ -151,6 +152,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("menu_search_result_build", "navmenus", navmenus::symbol),
     ("menu_role_item", "navmenus", navmenus::symbol),
     ("menu_role_open", "navmenus", navmenus::symbol),
+    ("context_menu_open", "navmenus", navmenus::symbol),
     ("menu_emoji_build", "navmenus", navmenus::symbol),
     ("menu_chain_item_new", "navmenus", navmenus::symbol),
     ("menu_chain_icon", "navmenus", navmenus::symbol),
@@ -227,6 +229,36 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("gif_tab_new", "gifs", gifs::symbol),
     ("gif_tab_view_store", "gifs", gifs::symbol),
     ("gif_tab_load_favorites", "gifs", gifs::symbol),
+    ("channel_list_item", "lists", lists::symbol),
+    ("channel_list_label", "lists", lists::symbol),
+    ("channel_list_click", "lists", lists::symbol),
+    ("click_event_now", "lists", lists::symbol),
+    ("member_row_a", "lists", lists::symbol),
+    ("member_row_b", "lists", lists::symbol),
+    ("member_row_c", "lists", lists::symbol),
+    ("member_row_d", "lists", lists::symbol),
+    ("dm_row_render", "lists", lists::symbol),
+    ("voice_user_row", "lists", lists::symbol),
+    ("voice_name_leaf", "lists", lists::symbol),
+    ("role_text_color", "lists", lists::symbol),
+    ("voice_name_styled", "lists", lists::symbol),
+    ("user_panels_child_call", "panels", lists::symbol),
+    ("user_panels_child", "panels", lists::symbol),
+    ("typing_dots_anim", "lists_more", lists::symbol),
+    ("typing_dots_anim_ret", "lists_more", lists::symbol),
+    ("rtc_panel_text", "lists_more", lists::symbol),
+    ("rtc_status_label", "lists_more", lists::symbol),
+    ("slider_new", "lists_more", lists::symbol),
+    ("volume_slider_call_ret", "lists_more", lists::symbol),
+    ("volume_to_slider_position", "lists_more", lists::symbol),
+    ("profile_roles_count", "lists_more", lists::symbol),
+    ("profile_roles_section", "lists_more", lists::symbol),
+    ("forum_default_layout", "lists_more", lists::symbol),
+    ("forum_default_sort", "lists_more", lists::symbol),
+    ("user_profile_open", "lists_more", lists::symbol),
+    ("dm_sort_key", "dm_order", lists::symbol),
+    ("dm_order_update", "dm_order", lists::symbol),
+    ("dm_order_rebuild", "dm_order", lists::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -264,6 +296,10 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (message::reply_fields, Some("message")), // reply_ref_id, reply_author_name_len
     (message::hover_fields, Some("message")), // hover_bar_extra_kinds, hover_bar_delete_only
     (content::fields, Some("message")),       // content_props_message_id
+    (lists::item_fields, Some("lists")),      // channel_item_id, channel_item_name
+    (lists::member_fields, Some("lists")),    // member_row_a_name .. member_row_d_name
+    (lists::dm_row_fields, Some("lists")),    // dm_row_channel, dm_row_name
+    (lists::dm_order_fields, Some("dm_order")), // dm_key_flag, dm_key_channel, dm_order_version
 ];
 
 pub struct Found {
@@ -363,6 +399,7 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("themes") => 100,
         Some("menus") => 100,
         Some("navmenus") => 200,
+        Some("lists") | Some("lists_more") => 100,
         Some(_) => 20,
         // an index, a native part, a UI site, or fields of their own: viewport and
         // listener_fields (places 3 and 8 in FIELDS) take ~40 ms

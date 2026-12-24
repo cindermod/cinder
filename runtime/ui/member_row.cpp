@@ -11,6 +11,10 @@
 // menus and mentions keep the real name. Only member_row_b's layout has been seen, so decorators are
 // only added there; a/c (other row variants that read is_owner at the same offset) get the crown.
 // Checked live: short names stay inline, long ones become an Arc<str> and Phoenix truncates them.
+//
+// Linux has four of these builders, and one's props are 0x10 bytes shorter before the name. The
+// scanner (scanner/src/finders/lists.rs) reads where each keeps the name (member_row_*_name) and
+// checks that the user's id and the flags lie around it as on Windows, so all of them are changed.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -36,9 +40,16 @@ using u64 = uint64_t;
 #define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
 using fn_t = u64(__fastcall*)(ARGS12);
 
-const char* const kRows[3] = {"member_row_a", "member_row_b", "member_row_c"};   // symbol names
-constexpr size_t kGuild = 0x08, kName = 0x240, kUser = 0x270, kIsOwner = 0x29e;
-fn_t g_o[3];
+constexpr size_t kGuild = 0x08, kName = 0x240, kUserAt = 0x30, kOwnerAt = 0x5e;   // the last two: from the name on
+#ifdef __linux__
+constexpr int kCount = 4;
+const char* const kRows[kCount] = {"member_row_a", "member_row_b", "member_row_c", "member_row_d"};   // symbol names
+#else
+constexpr int kCount = 3;
+const char* const kRows[kCount] = {"member_row_a", "member_row_b", "member_row_c"};
+#endif
+size_t g_name[kCount];   // where a row's props have the name; 0: layout not known, the row is only logged
+fn_t g_o[kCount];
 
 bool snowflake(u64 v) { return v > (1ull << 32) && v < (1ull << 62); }
 
@@ -105,11 +116,11 @@ bool smol_text(const uint8_t* at, std::string& out) {
     return guarded_string(p, n, 1000, &out);
 }
 
-void decorate(uint8_t* p, u64 guild, u64 user) {
-    std::string text = decoration_for(guild, user, p[kIsOwner] == 1);
+void decorate(uint8_t* p, size_t at, u64 guild, u64 user) {
+    std::string text = decoration_for(guild, user, p[at + kOwnerAt] == 1);
     if (text.empty()) return;
     std::string name;
-    if (!smol_text(p + kName, name)) return;
+    if (!smol_text(p + at, name)) return;
     name += "  ";
     name += text;
     alignas(8) uint8_t fresh[24];
@@ -121,51 +132,75 @@ void decorate(uint8_t* p, u64 guild, u64 user) {
         cinder_smolstr_drop(fresh);
         return;
     }
-    if (p[kName] == 25) {
+    if (p[at] == 25) {
         static std::atomic<bool> logged{false};
-        if (!logged.exchange(true)) vp_log("member row: replacing a shared name (strong %lld)", **(long long**)(p + kName + 8));
+        if (!logged.exchange(true)) vp_log("member row: replacing a shared name (strong %lld)", **(long long**)(p + at + 8));
     }
-    cinder_smolstr_drop(p + kName);
-    memcpy(p + kName, fresh, 24);
+    cinder_smolstr_drop(p + at);
+    memcpy(p + at, fresh, 24);
+    static std::atomic<int> told{0};
+    if (told.fetch_add(1) < 2) vp_log("member row: decorator on a name (%zu bytes)", name.size());
 }
 
 void before(int which, u64 props) {
     if (props < 0x10000) return;
     uint8_t* p = (uint8_t*)props;
-    // The offsets are fixed, not from the map: on a build where the row changed, these reads may leave it.
+    const size_t at = g_name[which] ? g_name[which] : kName;
+    // The user's and the flags' offsets are fixed, not from the map: on a build where the row changed, these reads may leave it.
     u64 guild = 0, user = 0;
     uint8_t is_owner = 0xff;
-    if (!guarded_copy(&guild, p + kGuild, 8) || !guarded_copy(&user, p + kUser, 8) || !guarded_copy(&is_owner, p + kIsOwner, 1)) return;
+    if (!guarded_copy(&guild, p + kGuild, 8) || !guarded_copy(&user, p + at + kUserAt, 8) || !guarded_copy(&is_owner, p + at + kOwnerAt, 1)) return;
     if (!snowflake(guild) || !snowflake(user) || is_owner > 1) return;
-    if (which != 1) {   // rows a and c: not seen drawn yet, so their layout is unchecked; log only
-        static std::atomic<bool> seen[3];
-        if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abc"[which], (unsigned long long)guild, (unsigned long long)user);
-        return;
-    }
+    static std::atomic<bool> seen[kCount];
+    if ((!g_name[which] || which != 1) && !seen[which].exchange(true))
+        vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abcd"[which], (unsigned long long)guild, (unsigned long long)user);
+    if (!g_name[which]) return;   // Windows' rows a and c: not seen drawn yet, so their layout is unchecked; log only
     if (cinder_plugin_enabled("ForceOwnerCrown", false)) {
         u64 owner = owner_of(guild);
-        if (owner) p[kIsOwner] = owner == user;
+        if (owner) p[at + kOwnerAt] = owner == user;
     }
-    decorate(p, guild, user);
+    decorate(p, at, guild, user);
 }
 
 u64 __fastcall h0(ARGS12) { before(0, a2); return g_o[0](PASS12); }
 u64 __fastcall h1(ARGS12) { before(1, a2); return g_o[1](PASS12); }
 u64 __fastcall h2(ARGS12) { before(2, a2); return g_o[2](PASS12); }
+#ifdef __linux__
+u64 __fastcall h3(ARGS12) { before(3, a2); return g_o[3](PASS12); }
+#endif
+
+// Where each row's props have the name (g_name).
+void layouts() {
+#ifdef __linux__
+    const int64_t at[kCount] = {cinder_field("member_row_a_name", kNoField), cinder_field("member_row_b_name", kNoField),
+                                cinder_field("member_row_c_name", kNoField), cinder_field("member_row_d_name", kNoField)};
+    for (int i = 0; i < kCount; i++) g_name[i] = at[i] > 0 && at[i] < 0x1000 ? (size_t)at[i] : 0;
+#else
+    g_name[1] = kName;
+#endif
+}
 }  // namespace
 
 bool member_row_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
-    void* hs[3] = {(void*)&h0, (void*)&h1, (void*)&h2};
+#ifdef __linux__
+    void* hs[kCount] = {(void*)&h0, (void*)&h1, (void*)&h2, (void*)&h3};
+#else
+    void* hs[kCount] = {(void*)&h0, (void*)&h1, (void*)&h2};
+#endif
+    layouts();
     int ok = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < kCount; i++) {
         uint8_t* p = cinder_symbol_opt(kRows[i]);
         if (!p) { vp_log("member row: %s not found", kRows[i]); continue; }
+#ifdef __linux__
+        if (!g_name[i]) { vp_log("member row: %s's layout not known on this build, left alone", kRows[i]); continue; }
+#endif
         MH_STATUS st = MH_CreateHook(p, hs[i], (void**)&g_o[i]);
         if (st == MH_OK) st = MH_EnableHook(p);
         if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i], MH_StatusToString(st));
     }
-    vp_log("member row: %d/3 hooks", ok);
+    vp_log("member row: %d/%d hooks", ok, kCount);
     return ok > 0;
 }
