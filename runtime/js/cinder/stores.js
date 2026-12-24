@@ -393,14 +393,18 @@ const spotifyTracks = new Map();   // track id -> Web API track, or the time its
 const spotifyLookups = new Map();  // track id -> { at, promise }: this account's lookups on their way
 let spotifyToken = null;
 // For the account of generation `gen`: null if another is in when an answer lands.
+// None is asked for while Cinder isn't sure whose answers Discord gives (twoAccounts(), cinder/accounts.js):
+// it could be the other account's.
+const unsure = () => N.changesHeld?.() === true;
 async function spotifyAccessToken(force, gen) {
     if (spotifyToken && !force) return spotifyToken;
+    if (unsure()) return null;
     const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
-    if (gen !== accountGen) return null;
+    if (gen !== accountGen || unsure()) return null;
     const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
     if (!c) return spotifyToken = null;
     const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${c.id}/access-token` });
-    if (gen !== accountGen) return null;
+    if (gen !== accountGen || unsure()) return null;
     return spotifyToken = body?.access_token ?? null;
 }
 // The Web API track, or null. One lookup is for one account: after a switch it stops (no new token,
@@ -424,6 +428,7 @@ async function askSpotify(id, gen) {
 function lookupSpotifyTrack(id) {
     const have = spotifyTracks.get(id), now = Date.now();
     if (typeof have === "object" || (typeof have === "number" && now - have < SPOTIFY_RETRY_MS)) return Promise.resolve();
+    if (!spotifyToken && unsure()) return Promise.resolve();   // (not a failure: no pause after it)
     const running = spotifyLookups.get(id);
     if (running && now - running.at < SPOTIFY_RETRY_MS) return running.promise;
     const mine = { at: now };

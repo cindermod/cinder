@@ -6,10 +6,10 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 let clock = 1_800_000_000_000;
 Date.now = () => clock;
-let on = false;
+let on = false, held = false;   // held: two accounts are connected, or one has just left
 const rest = [], logs = [];
 const C = bootCinder({
-    now: () => clock, pluginEnabled: () => on,
+    now: () => clock, pluginEnabled: () => on, changesHeld: () => held,
     log: (_, text) => logs.push(String(text)),
     rest: (id, method, url, body) => { rest.push({ id, method, url, body }); return true; },
 });
@@ -149,6 +149,38 @@ ready("7", "bea");
 fetches[0].answer(200, webTrack("t6"));
 await settle();
 check("another account now: no message, no text, no new request", [S.accountGeneration() - gen, posts(), local, asked()], [1, [], [], [0, 0, 1]]);
+
+// ---- not sure whose answers Discord gives: no token is asked for, and none is kept
+reset();
+held = true;
+ready("1", "alice");
+play("t7");
+C.runCommand("/album", "12");
+await settle();
+check("two accounts: nothing asked, says that it failed", [asked(), posts(), local], [[0, 0, 0], [], [["12", "Failed to find the album on spotify."]]]);
+held = false;
+C.runCommand("/album", "12");
+await settle();
+check("sure again: asked at once, no pause", asked(), [1, 0, 0]);
+held = true;
+answer(CONNECTIONS, [{ type: "spotify", id: "conn" }]);
+await settle();
+check("unsure when the connections come: no token is asked for", asked(), [1, 0, 0]);
+held = false;
+clock += 60_001;
+C.runCommand("/album", "12");
+await settle();
+answer(CONNECTIONS, [{ type: "spotify", id: "conn" }]);
+await settle();
+held = true;
+answer(TOKEN, { access_token: "SECRETtoken" });
+await settle();
+check("unsure when the token comes: not used", fetches.length, 0);
+held = false;
+clock += 60_001;
+C.runCommand("/album", "12");
+await settle();
+check("... nor kept: the next lookup asks again", asked(), [3, 1, 0]);
 
 // ---- nothing plays; and no log line has the token
 reset();
