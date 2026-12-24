@@ -937,26 +937,135 @@ def _switch_new(c):
 
 
 def _const_w(ops, k, reg):
-    """The constant in w<reg> at ops[k] (the last `mov wR, #imm` before it, wzr = 0), else None."""
+    """The constant in w<reg> at ops[k] (the last `mov wR, #imm` before it, wzr = 0), else None.
+    Stores and compares only read their first register; anything else that names it first sets it."""
     if reg == "zr":
         return 0
     for m, o in reversed(ops[:k]):
+        if m.startswith(("st", "cmp", "cmn", "tst", "cb", "tb")):
+            continue
         if o.startswith(f"w{reg}, ") or o.startswith(f"x{reg}, "):
             mm = _MOVW.match(o)
             return int(mm.group(2), 0) & 0xFFFFFFFF if m == "mov" and mm and mm.group(1) == reg else None
     return None
 
 
-def _switch_inner(c, pred, what):
-    """A setter on the Switch's inner part (out: x8, inner: x0, arg: x1) that moves the whole inner
-    part to out (`mov w2, #inner`): of those matching pred(first 24 ops), the one with the most call
-    sites that move a whole Switch soon after (`mov w2, #size` within 0x80 bytes): the mac's, with
-    this build's sizes."""
+_REG = re.compile(r"^[xwqs](\d+)$")
+
+
+def _x1_copies(ops):
+    """{(destination offset from x0, source offset from x1)} of the bytes ops copies from [x1] to
+    [x0 + d] through registers, following x0/x1 into other registers, adds and writeback loads,
+    and spills to the stack (str/stur/stp, then ldr/ldur/ldp of the same slot). A call ends what
+    the caller-saved registers hold."""
+    val = {"x0": ("x0", 0), "x1": ("x1", 0)}   # register -> (argument, offset)
+    data = {}                                  # register -> (source offset, bytes)
+    slot = {}                                  # (base, offset) -> what a register held
+    out = set()
+
+    def mem(o):
+        mm = re.match(r"^(.*?), \[(x\d+|sp)(?:, #(-?0x[0-9a-f]+|-?\d+))?\](!?)$", o)
+        if not mm:
+            return None
+        return mm.group(1).split(", "), mm.group(2), int(mm.group(3) or "0", 0), mm.group(4) == "!"
+
+    def clear(r):
+        val.pop(r, None)
+        data.pop(r, None)
+
+    for m, o in ops:
+        if m in ("bl", "blr"):
+            for r in list(val) + list(data):
+                n = _REG.match(r)
+                if n and int(n.group(1)) < 19 or r[0] in "qs":
+                    clear(r)
+            continue
+        if m == "mov" and re.match(r"^x\d+, x\d+$", o):
+            d, s = o.split(", ")
+            clear(d)
+            if s in val:
+                val[d] = val[s]
+            continue
+        if m == "add" and (mm := re.match(r"^(x\d+), (x\d+), #(0x[0-9a-f]+|\d+)$", o)):
+            d, s, k = mm.group(1), mm.group(2), int(mm.group(3), 0)
+            v = val.get(s)
+            clear(d)
+            if v:
+                val[d] = (v[0], v[1] + k)
+            continue
+        a = mem(o) if m in ("ldr", "ldur", "ldp", "ldrb", "str", "stur", "stp") else None
+        if a is None:
+            first = o.split(", ")[0] if o else ""
+            if _REG.match(first) and not m.startswith(("st", "cmp", "cmn", "tst", "b", "cb", "tb")):
+                clear(first)
+            continue
+        regs, base, off, wb = a
+        bv = val.get(base)
+        if m.startswith("st"):
+            for k, r in enumerate(regs):
+                width = 16 if r[0] == "q" else 8 if r[0] == "x" else 4
+                at = off + k * width
+                if base in ("sp", "x29"):
+                    slot[(base, at)] = ("val", val[r]) if r in val else ("data", data[r]) if r in data else None
+                elif bv and bv[0] == "x0" and r in data:
+                    src, n = data[r]
+                    out |= {(bv[1] + at + i, src + i) for i in range(n)}
+            continue
+        for k, r in enumerate(regs):                   # a load
+            width = 16 if r[0] == "q" else 8 if r[0] == "x" else 1 if m == "ldrb" else 4
+            at = off + k * width
+            held = slot.get((base, at)) if base in ("sp", "x29") else None
+            clear(r)
+            if held and held[0] == "val":
+                val[r] = held[1]
+            elif held and held[0] == "data":
+                data[r] = held[1]
+            elif bv and bv[0] == "x1" and m != "ldrb":
+                data[r] = (bv[1] + at, width)
+        if wb and bv:
+            val[base] = (bv[0], bv[1] + off)
+    return out
+
+
+def _string_setter(c, f, off):
+    """True if f copies a whole 0x18-byte string from [x1] to [x0 + off]."""
+    return _x1_copies(c.ops(f)) >= {(off + i, i) for i in range(0x18)}
+
+
+def _switch_none_at(c, off):
+    """True if Switch::new, building the inner part, sets the Option at inner + off to None
+    (`strb wN, [xB, #base + off]` with wN = 0xff, where `add x0, xB, #base` is the inner part
+    it hands to the call that moves the inner part in)."""
+    sw, inner = _switch_new(c)["fn"], _switch_new(c)["inner"]
+    ops = c.ops(sw)
+    bases = set()
+    for k, (m, o) in enumerate(ops):
+        mm = re.match(r"^x0, (x\d+), #(0x[0-9a-f]+)$", o) if m == "add" else None
+        if not mm:
+            continue
+        t = next((y for x, y in ops[k + 1:k + 4] if x == "bl"), None)
+        if t and inner in c.memcpy_sizes(c.resolve(int(t[1:], 16))) | _moves(c.ops(c.resolve(int(t[1:], 16)))):
+            bases.add((mm.group(1), int(mm.group(2), 16)))
+    for k, (m, o) in enumerate(ops):
+        mm = re.match(r"^w(\d+), \[(x\d+), #(0x[0-9a-f]+)\]$", o) if m == "strb" else None
+        if mm and (mm.group(2), int(mm.group(3), 16) - off) in bases and _const_w(ops, k, mm.group(1)) == 0xff:
+            return True
+    return False
+
+
+def _switch_inner(c, pred, what, off):
+    """A setter on the Switch's inner part (out: x8, inner: x0, arg: x1 = &SharedString) that moves
+    the whole inner part to out (`mov w2, #inner`): of those matching pred(first 24 ops) that copy
+    the 0x18-byte string from [x1] to inner + off, the one with the most call sites that move a
+    whole Switch soon after (`mov w2, #size` within 0x80 bytes): the mac's, with this build's
+    sizes. Switch::new must set that field to None (0xff), or it is no Option<SharedString>."""
     inner, size = _switch_new(c)["inner"], _ui_sizes(c)["switch"]
+    if not _switch_none_at(c, off):
+        raise M.MachOError(f"{what}: Switch::new does not set inner + {off:#x} to None")
     fs = c.scan(0xFFFFFFFF, 0x52800002 | inner << 5, maxsize=0x200)
     scored = []
     for f in fs:
-        if not pred(c.ops(f)[:24]):
+        if not pred(c.ops(f)[:24]) or not _string_setter(c, f, off):
             continue
         n = 0
         for s in c.sites(f):
@@ -970,12 +1079,12 @@ def ui_switch_inner_label(c):
     """Switch inner label setter: checks the old Option<SharedString> at inner+0x98 first
     (`ldrb wN, [x0, #0x98]!`, as on the mac)."""
     return _switch_inner(c, lambda ops: any(m == "ldrb" and o.endswith(", #0x98]!") for m, o in ops),
-                         "ui_switch_inner_label")
+                         "ui_switch_inner_label", 0x98)
 
 
 def ui_switch_inner_description(c):
     """Switch inner description setter: inner+0xb0 (`add x0, x0, #0xb0`, as on the mac)."""
-    return _switch_inner(c, lambda ops: ("add", "x0, x0, #0xb0") in ops, "ui_switch_inner_description")
+    return _switch_inner(c, lambda ops: ("add", "x0, x0, #0xb0") in ops, "ui_switch_inner_description", 0xb0)
 
 
 def _button_new(c):
@@ -1011,12 +1120,12 @@ def ui_button_new(c):
     return _button_new(c)["fn"]
 
 
-def _rc_slot(c, size, what):
+def _rc_slot(c, size, what, ctor):
     """The Rc<dyn Fn> callback slot Phoenix's setters fill most often on a value of `size` bytes:
     `stp xP, xV, [xR, #X]` (or `str xP, [xR, #X]` and `str xV, [xR, #X + 8]`) with xV the vtable
     (`adrp xV; add xV, xV, #lo`), at most 64 instructions before the value is moved on (`mov w2,
     #size`; the stores sit in the closure's own block, the move after it). The most common X (over
-    20 setters, 4x the next), with X + 16 <= size."""
+    20 setters, 4x the next), with X + 16 <= size, that the constructor ctor clears (`str xzr`)."""
     w = c.img.text
     sites = np.nonzero(w == np.uint32(0x52800002 | size << 5))[0]
     counts = {}
@@ -1052,6 +1161,9 @@ def _rc_slot(c, size, what):
     (slot, n), *rest = sorted(counts.items(), key=lambda kv: -kv[1])[:2]
     if n < 20 or (rest and rest[0][1] * 4 > n):
         raise M.MachOError(f"{what}: slot {slot:#x} ({n} setters) is not clear" + (f" ({rest[0][0]:#x}: {rest[0][1]})" if rest else ""))
+    # The constructor starts the slot empty (None: a null pointer), as Button::new and Select::new do.
+    if not any(m == "str" and re.match(rf"^xzr, \[x\d+, #{slot:#x}\]$", o) for m, o in c.ops(ctor)):
+        raise M.MachOError(f"{what}: the constructor {ctor:#x} does not clear slot {slot:#x}")
     return slot
 
 
@@ -1087,7 +1199,7 @@ def _select(c):
     new = calls[0][1]
     movers = sorted(f for f in c.scan(0xFFFFFFFF, 0x52800002 | size << 5, maxsize=0x200) if new < f < new + 0x2000)
     label = value = options = None
-    opt = 0
+    labels, opt = [], 0
     for f in movers:
         ops = c.ops(f)
         if size not in _moves(ops):
@@ -1103,9 +1215,13 @@ def _select(c):
                      and "x" + o.split(",")[0][1:] in mul]
             if len(sizes) == 1:
                 options, opt = f, sizes[0]
-        elif label is None and value is None and options is None and _arg_bytes_spilled(c, f, "x1") == 0x18 \
+        elif value is None and options is None and _arg_bytes_spilled(c, f, "x1") == 0x18 \
                 and _writes_first(head, "2"):
-            label = f
+            labels.append(f)
+    # The label drops the old string with the call the value setter drops its old value with first
+    # (a list read the same way would drop something else).
+    drop = c.calls(value)[:1] if value else []
+    label = next((f for f in labels if drop and c.calls(f)[:1] == drop), None)
     if not (label and value and options) or not label < value < options or not 0x40 <= opt <= 0x400:
         raise M.MachOError(f"ui_select setters after {new:#x}: label {label}, value {value}, options {options}")
     c.memo["win:select"] = {"new": new, "label": label, "value": value, "options": options, "option_size": opt}
@@ -1130,9 +1246,9 @@ def ui_fields(c, out, problems):
         ("ui_switch_inner", lambda: _switch_new(c)["inner"]),
         ("ui_switch_slot", lambda: _switch_new(c)["slot"]),
         ("ui_button_size", lambda: _ui_sizes(c)["button"]),
-        ("ui_button_slot", lambda: _rc_slot(c, _ui_sizes(c)["button"], "ui_button_slot")),
+        ("ui_button_slot", lambda: _rc_slot(c, _ui_sizes(c)["button"], "ui_button_slot", _button_new(c)["fn"])),
         ("ui_select_size", lambda: _ui_sizes(c)["select"]),
-        ("ui_select_slot", lambda: _rc_slot(c, _ui_sizes(c)["select"], "ui_select_slot")),
+        ("ui_select_slot", lambda: _rc_slot(c, _ui_sizes(c)["select"], "ui_select_slot", _select(c)["new"])),
         ("ui_select_option_size", lambda: _select(c)["option_size"]),
         ("ui_text_input_size", lambda: _ui_sizes(c)["text_input"]),
         ("ui_element_id", lambda: _element_id(c)),
@@ -1234,6 +1350,9 @@ def ui_child_str(c):
         by_tail.setdefault(_tail(c, a), []).extend(copies)
     str_any = _one({t for t in by_tail if not U._is_identity(c, t) and _arg_bytes(c, t) == 0x18},
                    "ui_child_str (into_any of a 0x18-byte SharedString)")
+    # 0x18 bytes also fits a String: a SharedString's into_any tests its tag (`cmp wN, #0x19`).
+    if not any(m == "cmp" and re.match(r"^w\d+, #0x19$", o) for m, o in c.ops(str_any)):
+        raise M.MachOError(f"ui_child_str: {str_any:#x} does not test a SharedString's tag")
     return U._top([(c.ncallers(f), f) for f in set(by_tail[str_any])], "ui_child_str", floor=50)
 
 

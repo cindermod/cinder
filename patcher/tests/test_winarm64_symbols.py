@@ -744,7 +744,7 @@ def test_ui_arg_bytes():
 def test_ui_child_str(monkeypatch):
     STR, FOLD, DIV24 = 0x8000, 0x8100, 0x8200
     spill = [("stur", "x0, [x29, #-0x58]"), ("bl", "#0x7000"), ("ldur", "x8, [x29, #-0x58]"),
-             ("ldr", "q0, [x8]"), ("ldr", "x9, [x8, #0x10]"), ("ret", "")]
+             ("ldr", "q0, [x8]"), ("ldr", "x9, [x8, #0x10]"), ("cmp", "w9, #0x19"), ("ret", "")]
     funcs = {STR: (0x198, spill), FOLD: (8, [("b", f"#{STR:#x}")]),
              DIV24: (0x1c4, [("ldp", "q0, q1, [x0]"), ("ldr", "x8, [x0, #0x80]"), ("ret", "")]),
              **callers(0x1000, 60, 0x100000), **callers(0x1100, 70, 0x200000), **callers(0x1200, 5, 0x300000)}
@@ -753,6 +753,10 @@ def test_ui_child_str(monkeypatch):
     kids = {STR: [0x1000], FOLD: [0x1100, 0x1200], DIV24: [0x3000]}
     monkeypatch.setattr(W.U, "_children", lambda c: kids)
     assert W.ui_child_str(c) == 0x1100   # the folded copy is the same into_any
+    funcs[STR] = (0x198, [x for x in spill if x[0] != "cmp"])   # 0x18 bytes, but no tag: a String
+    with pytest.raises(M.MachOError, match="tag"):
+        W.ui_child_str(UiFake(funcs))
+    funcs[STR] = (0x198, spill)
     kids[0x8300] = [0x4000]
     funcs[0x8300] = (0x40, [("ldr", "q0, [x0]"), ("ldr", "x9, [x0, #0x10]"), ("ret", "")])   # a second 0x18 reader
     with pytest.raises(M.MachOError, match="SharedString"):
@@ -768,6 +772,7 @@ def sel_label():
 SEL_LABEL_STR = (0x9c, [("mov", "x3, #-2"), ("mov", "x0, x1"), ("mov", "x1, x2"), ("bl", "#0x7100"),
                         ("mov", "w2, #0x478"), ("b", "#0x900000")])
 SEL_VALUE = (0xbc, [("mov", "x2, #-2"), ("ldrb", "w10, [x1]"), ("cmp", "w10, #0xff"), ("add", "x0, x9, #0x2a0"),
+                    ("bl", "#0x7000"),
                     ("mov", "w2, #0x478"), ("b", "#0x900000")])
 SEL_OPTIONS = (0x80, [("mov", "w9, #0x138"), ("ldp", "x10, x8, [x1, #8]"), ("madd", "x8, x8, x9, x10"),
                       ("add", "x0, x0, #0x200"), ("bl", "#0x7200"), ("mov", "w2, #0x478"), ("bl", "#0x900000"), ("ret", "")])
@@ -784,6 +789,10 @@ def test_ui_select(monkeypatch):
     funcs2 = {**funcs, **callers(0x9000, 75, 0x300000)}   # 100 calls each: no Select::new
     with pytest.raises(M.MachOError, match="equally often"):
         W._select(sizes_memo(UiFake(funcs2)))
+    funcs4 = dict(funcs)   # a first 0x18-byte reader that drops something else (a list): no label
+    funcs4[0x1400] = (0x9c, [("bl", "#0x7300") if x == ("bl", "#0x7000") else x for x in sel_label()[1]])
+    with pytest.raises(M.MachOError, match="label None"):
+        W._select(sizes_memo(UiFake(funcs4)))
     funcs3 = dict(funcs)
     funcs3[0x1800], funcs3[0x1400] = funcs3[0x1400], (0x10, [("ret", "")])   # the label after the value
     with pytest.raises(M.MachOError, match="label None"):
@@ -802,9 +811,13 @@ def rc_site(slot, vt=True):
             ("str", f"x8, [x9, #{slot + 8:#x}]"), ("ret", ""), ("mov", "w2, #0x360"), ("bl", "#0x900000")]
 
 
+CTOR, CTOR_KEEPS = 0x900000, 0x900100
+
+
 def rc_image(sites):
     ops = [("nop", "")] * 64 + [o for s in sites for o in s]
-    c = UiFake({0x1000: (4 * len(ops), ops)})
+    c = UiFake({0x1000: (4 * len(ops), ops), CTOR: (8, [("str", "xzr, [x8, #0x2e8]"), ("ret", "")]),
+                CTOR_KEEPS: (8, [("str", "x9, [x8, #0x2e8]"), ("ret", "")])})
     words = np.array([0x52800002 | 0x360 << 5 if (m, o) == ("mov", "w2, #0x360") else 0 for m, o in ops], dtype=np.uint32)
     c.img.text, c.img.text_rva = words, 0x1000
     return c
@@ -814,10 +827,59 @@ np = pytest.importorskip("numpy")
 
 
 def test_ui_rc_slot():
-    assert W._rc_slot(rc_image([rc_site(0x2e8)] * 24 + [rc_site(0x2f8)] * 3), 0x360, "slot") == 0x2e8
+    assert W._rc_slot(rc_image([rc_site(0x2e8)] * 24 + [rc_site(0x2f8)] * 3), 0x360, "slot", CTOR) == 0x2e8
     with pytest.raises(M.MachOError, match="not clear"):
-        W._rc_slot(rc_image([rc_site(0x2e8)] * 24 + [rc_site(0x2f8)] * 8), 0x360, "slot")
+        W._rc_slot(rc_image([rc_site(0x2e8)] * 24 + [rc_site(0x2f8)] * 8), 0x360, "slot", CTOR)
+    with pytest.raises(M.MachOError, match="does not clear"):
+        W._rc_slot(rc_image([rc_site(0x2e8)] * 24), 0x360, "slot", CTOR_KEEPS)
     with pytest.raises(M.MachOError, match="no Rc setter"):
-        W._rc_slot(rc_image([rc_site(0x2e8, vt=False)] * 24), 0x360, "slot")
+        W._rc_slot(rc_image([rc_site(0x2e8, vt=False)] * 24), 0x360, "slot", CTOR)
     with pytest.raises(M.MachOError, match="not clear"):
-        W._rc_slot(rc_image([rc_site(0x2e8)] * 12), 0x360, "slot")
+        W._rc_slot(rc_image([rc_site(0x2e8)] * 12), 0x360, "slot", CTOR)
+
+
+SW_LABEL = [("mov", "x2, #-2"), ("mov", "x19, x8"), ("stur", "x0, [x29, #-0x20]"), ("ldrb", "w9, [x0, #0x98]!"),
+            ("stp", "x1, x0, [x29, #-0x30]"), ("cmp", "w9, #0xff"), ("ldur", "x20, [x29, #-0x20]"),
+            ("ldr", "x1, [x20, #0xa0]!"), ("bl", "#0x7000"), ("ldp", "x9, x10, [x29, #-0x30]"),
+            ("sub", "x11, x10, #0x80"), ("ldr", "q0, [x9]"), ("ldr", "x8, [x11]"), ("ldr", "x9, [x9, #0x10]"),
+            ("str", "q0, [x10]"), ("str", "x9, [x10, #0x10]"), ("mov", "w2, #0x1f0"), ("b", "#0x900000")]
+SW_DESC = [("mov", "x2, #-2"), ("str", "x1, [x29, #0x10]"), ("str", "x0, [x29, #0x20]"), ("add", "x0, x0, #0xb0"),
+           ("bl", "#0x7000"), ("ldr", "x8, [x29, #0x10]"), ("ldr", "x9, [x29, #0x20]"), ("ldr", "q0, [x8]"),
+           ("ldr", "x8, [x8, #0x10]"), ("stur", "q0, [x9, #0xb0]"), ("stur", "x8, [x9, #0xc0]"),
+           ("mov", "w2, #0x1f0"), ("b", "#0x900000")]
+
+
+def test_ui_x1_copies():
+    assert W._x1_copies(SW_LABEL) == {(0x98 + i, i) for i in range(0x18)}   # through stp/ldp and a writeback
+    assert W._x1_copies(SW_DESC) == {(0xb0 + i, i) for i in range(0x18)}
+    lost = [x for x in SW_DESC if x != ("ldr", "x9, [x29, #0x20]")]          # x9 never holds the inner part
+    assert W._x1_copies(lost) == set()
+    called = SW_DESC[:7] + [("bl", "#0x7100")] + SW_DESC[7:]                 # a call ends x8 and x9
+    assert W._x1_copies(called) == set()
+
+
+def sw_new(none_at=(0x2b8, 0x2d0)):
+    return (0x130, [("mov", "w22, #0xff"), *[("strb", f"w22, [x19, #{a:#x}]") for a in none_at],
+                    ("add", "x0, x19, #0x220"), ("add", "x1, x19, #8"), ("bl", "#0x6000"), ("ret", "")])
+
+
+def test_ui_switch_inner():
+    INNER_NEW = (0x1e0, [("mov", "w2, #0x1f0"), ("mov", "x20, x8"), ("bl", "#0x900000"), ("ret", "")])
+    funcs = {0x5000: sw_new(), 0x6000: INNER_NEW, 0x1000: (0xbc, SW_LABEL), 0x2000: (0x94, SW_DESC),
+             0x3000: (0xbc, [x for x in SW_LABEL if x[1] != "q0, [x10]"]),      # copies only 8 of the bytes
+             **callers(0x1000, 12, 0x100000), **callers(0x2000, 12, 0x200000), **callers(0x3000, 40, 0x300000)}
+    for k in (0x100000, 0x200000, 0x300000):     # each call site moves a whole Switch right after
+        for f in range(k, k + 0x100 * 40, 0x100):
+            if f in funcs:
+                funcs[f] = (0x10, funcs[f][1][:1] + [("mov", "w2, #0x260"), ("ret", "")])
+
+    def ctx(funcs):
+        c = sizes_memo(UiFake(funcs))
+        c.memo["win:switch_new"] = {"fn": 0x5000, "checked": 0x258, "inner": 0x1f0, "slot": 0x248}
+        return c
+    assert W.ui_switch_inner_label(ctx(funcs)) == 0x1000
+    assert W.ui_switch_inner_description(ctx(funcs)) == 0x2000
+    with pytest.raises(M.MachOError, match="to None"):
+        W.ui_switch_inner_description(ctx({**funcs, 0x5000: sw_new(none_at=(0x2b8,))}))
+    with pytest.raises(M.MachOError, match="to None"):    # 0xff in another register than the stores use
+        W.ui_switch_inner_label(ctx({**funcs, 0x5000: (0x130, [("mov", "w21, #0xff")] + sw_new()[1][1:])}))
