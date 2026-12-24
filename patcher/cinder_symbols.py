@@ -184,7 +184,7 @@ GROUPS = [
         ("chat_pane_type_id", "wl", ""),
     ]),
     ("Opened spoilers (ui/spoilers.cpp)", [
-        ("spoiler_is_open", "w", ""),
+        ("spoiler_is_open", "wl", ""),
     ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
@@ -193,8 +193,8 @@ GROUPS = [
         ("ui_node_keyed_element", "wm", ""),
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
-        ("header_time_build", "wm", ""),
-        ("header_author_name", "wm", ""),
+        ("header_time_build", "wlm", ""),
+        ("header_author_name", "wlm", ""),
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
@@ -278,14 +278,14 @@ GROUPS = [
         ("char_counter_state", "w", ""),               # characterCounter
         ("char_counter_render", "wm", ""),
         ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
-        ("hover_bar_render", "wm", ""),                # showAllMessageButtons
+        ("hover_bar_render", "wlm", ""),               # showAllMessageButtons
         ("gif_picker_new", "w", ""),                   # betterGifPicker
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
-        ("gif_picker_chat_pick", "w", ""),             # gifPaste
-        ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
-        ("gif_tab_view_store", "w", ""),               # an instruction, not a function
-        ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
-        ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
+        ("gif_picker_chat_pick", "wl", ""),            # gifPaste
+        ("gif_tab_new", "wl", ""),                     # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_view_store", "wl", ""),              # an instruction, not a function
+        ("gif_tab_load_favorites", "wl", ""),          # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
+        ("relative_time_bucket", "wl", ""),            # dontRoundMyTimestamps
         ("profile_roles_count", "w", ""),              # alwaysExpandRoles
         ("profile_roles_section", "wm", ""),
         ("rtc_panel_text", "w", ""),                   # callTimer
@@ -294,7 +294,7 @@ GROUPS = [
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
-        ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("reply_quote", "wlm", ""),                    # replyTimestamp
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
@@ -305,25 +305,25 @@ GROUPS = [
         ("forum_default_sort", "w", ""),
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
-        ("msg_image_link_hide", "w", ""),              # imageLink
-        ("msg_image_link_reply", "w", ""),             # imageLink
+        ("msg_image_link_hide", "wl", ""),             # imageLink
+        ("msg_image_link_reply", "wl", ""),            # imageLink
         ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
         ("sound_play", "w", ""),                       # notificationVolume
         ("sound_send", "w", ""),
         ("voice_sound_play", "w", ""),
         ("voice_sound_loop", "w", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
-        ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
-        ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
-        ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
-        ("masked_link_download_warning", "w", ""),     # alwaysTrust
-        ("masked_link_download_ret", "w", ""),         # a return address, not a function
-        ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
+        ("masked_link_domain_trusted", "wl", ""),      # alwaysTrust
+        ("masked_link_domain_trusted_ret", "wl", ""),  # a return address, not a function
+        ("masked_link_domain_trusted_ret2", "wl", ""),  # a return address, not a function (2.0.101989)
+        ("masked_link_download_warning", "wl", ""),    # alwaysTrust
+        ("masked_link_download_ret", "wl", ""),        # a return address, not a function
+        ("masked_link_download_attachment_ret", "wl", ""),  # a return address, not a function
         ("pending_friends_row", "w", ""),              # noPendingCount
         ("pending_home_total", "w", ""),
         ("message_requests_count", "w", ""),           # called, not hooked
         ("tray_icon_load", "w", ""),                   # noSystemBadge
-        ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
+        ("jump_rejection_for_message", "wl", ""),      # noUnblockToJump
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
@@ -370,6 +370,25 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "header_time_build",
+    "header_author_name",
+    "reply_quote",
+    "relative_time_bucket",
+    "hover_bar_render",
+    "spoiler_is_open",
+    "msg_image_link_hide",
+    "msg_image_link_reply",
+    "masked_link_domain_trusted",
+    "masked_link_domain_trusted_ret",
+    "masked_link_domain_trusted_ret2",
+    "masked_link_download_warning",
+    "masked_link_download_ret",
+    "masked_link_download_attachment_ret",
+    "jump_rejection_for_message",
+    "gif_tab_new",
+    "gif_tab_view_store",
+    "gif_tab_load_favorites",
+    "gif_picker_chat_pick",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -379,6 +398,11 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "header_name_color",
+    "reply_ref_id",
+    "reply_author_name_len",
+    "hover_bar_extra_kinds",
+    "hover_bar_delete_only",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

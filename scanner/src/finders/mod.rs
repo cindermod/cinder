@@ -5,7 +5,10 @@
 pub mod clicks;
 pub mod footer;
 pub mod gateway;
+pub mod gifs;
+pub mod links;
 pub mod menus;
+pub mod message;
 pub mod misc;
 pub mod modal;
 pub mod native;
@@ -154,6 +157,25 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
     ("tokio_enter", "net", rest::symbol),
+    ("header_time_build", "message", message::symbol),
+    ("header_author_name", "message", message::symbol),
+    ("reply_quote", "message", message::symbol),
+    ("relative_time_bucket", "message", message::symbol),
+    ("hover_bar_render", "message", message::symbol),
+    ("spoiler_is_open", "message", message::symbol),
+    ("msg_image_link_hide", "links", links::symbol),
+    ("msg_image_link_reply", "links", links::symbol),
+    ("masked_link_domain_trusted", "links", links::symbol),
+    ("masked_link_domain_trusted_ret", "links", links::symbol),
+    ("masked_link_domain_trusted_ret2", "links", links::symbol),
+    ("masked_link_download_warning", "links", links::symbol),
+    ("masked_link_download_ret", "links", links::symbol),
+    ("masked_link_download_attachment_ret", "links", links::symbol),
+    ("jump_rejection_for_message", "links", links::symbol),
+    ("gif_tab_new", "gifs", gifs::symbol),
+    ("gif_tab_view_store", "gifs", gifs::symbol),
+    ("gif_tab_load_favorites", "gifs", gifs::symbol),
+    ("gif_picker_chat_pick", "gifs", gifs::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -179,6 +201,9 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (message::color_fields, Some("message")), // header_name_color
+    (message::reply_fields, Some("message")), // reply_ref_id, reply_author_name_len
+    (message::hover_fields, Some("message")), // hover_bar_extra_kinds, hover_bar_delete_only
 ];
 
 pub struct Found {
@@ -525,11 +550,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_122() {
+    fn symbols_are_unique_and_141() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 122);
+        assert_eq!(n.len(), 141);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 122);
+        assert_eq!(n.len(), 141);
     }
 }
