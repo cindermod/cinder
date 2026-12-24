@@ -25,8 +25,8 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { RestAPI, UserStore } from "@webpack/common";
-import { requestTracker, twoAccounts } from "cinder/accounts";
-import { accountGeneration } from "cinder/stores";
+import { requestTracker } from "cinder/accounts";
+import { accountCertain, accountGeneration } from "cinder/stores";
 
 const settings = definePluginSettings({
     backgroundCheck: {
@@ -112,11 +112,11 @@ export default definePlugin({
 
     async check() {
         // While Cinder isn't sure whose answers Discord gives, the list could be another account's.
-        if (twoAccounts()) return this.checkSoon();
+        if (!accountCertain()) return this.checkSoon();
         const asked = accountGeneration();
         try {
             const { body } = await RestAPI.get({ url: "/auth/sessions" });
-            if (asked === accountGeneration() && !twoAccounts() && Array.isArray(body?.user_sessions)) await checkSessions(body.user_sessions);
+            if (asked === accountGeneration() && accountCertain() && Array.isArray(body?.user_sessions)) await checkSessions(body.user_sessions);
         } catch { }
     },
 
@@ -140,7 +140,7 @@ export default definePlugin({
 
     httpResponse: {
         "GET /auth/sessions"(body, { status, path }) {
-            if (!requests.answered(path) || twoAccounts()) return;
+            if (!requests.answered(path) || !accountCertain()) return;
             if (status === 200 && Array.isArray(body?.user_sessions)) checkSessions(body.user_sessions);
         },
     },

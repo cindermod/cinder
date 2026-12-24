@@ -191,6 +191,45 @@ await save();
 check("its answer comes after the switch: dropped", [notes, savedOf("2")], [[], [["b1", "office"], ["b2", ""]]]);
 stored.set("BetterSessions.backgroundCheck", "false");
 
+// The second account signs in: its lists can come before its READY.
+const signIn = () => C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "t" } }));
+await restart();
+signIn();
+phoenixAsks();
+await phoenixGets(B);
+await save();
+check("a list that comes while the second account signs in isn't saved as the first one's", [notes, savedOf("1")], [[], [["a1", "my PC"], ["a2", ""]]]);
+phoenixAsks();
+await login("2", "b1");
+await phoenixGets([...B, session("b5", "Linux", "Edge", "Bern, Switzerland")]);
+await save();
+check("nor one asked for then and answered after the READY: whose it is isn't clear", [notes, savedOf("1"), savedOf("2")],
+    [[], [["a1", "my PC"], ["a2", ""]], [["b1", "office"], ["b2", ""]]]);
+
+stored.set("BetterSessions.backgroundCheck", "true");
+await restart();
+waiting = [];
+await wait(C, 20 * 60_000);
+signIn();
+waiting[0](B);
+await settle();
+await save();
+check("the plugin's own check, answered while somebody signs in: dropped", [waiting.length, notes, savedOf("1")], [1, [], [["a1", "my PC"], ["a2", ""]]]);
+await wait(C, 20 * 60_000);
+check("and none is sent then", waiting.length, 1);
+stored.set("BetterSessions.backgroundCheck", "false");
+
+// A session of the first account goes on after the second one's READY: the stores still have the second.
+await restart();
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "u1" }, session_id: "s1", guilds: [] } }));
+await login("2", "b1");
+C.intercept("send:6", JSON.stringify({ op: 6, d: { token: "t", session_id: "s1", seq: 1 } }));
+C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }));
+phoenixAsks();
+await phoenixGets(A);
+await save();
+check("the other account's session is resumed: its list isn't saved as the second one's", [notes, savedOf("2")], [[], [["b1", "office"], ["b2", ""]]]);
+
 // Not sure whose answers Discord gives.
 await restart();
 held = true;
