@@ -200,13 +200,15 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
             "update-request.json.ab_d3fgh.tmp", f"update-request.json.1700000000.{hexes}.taking", "symbols-cache.json.new",
             "phoenix-hash.json.new", "launcher-state.json.new", "install.conf.tmp", "install.sh.tmp", ".log.aB3xY9", ".update-request.json.aB3xY9",
             "linux.json.ab_d3fgh.tmp", "launcher.json.tmp.aB3xY9", "update-request.json.tmp.aB3xY9")
-    data = ("settings.json", "settings.json.tmp", "datastore.json.tmp", "datastore.json.bad-1700000000", "notification-log.json.tmp",
+    data = ("settings.json", "settings.json.tmp", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-12",
+            "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "notification-log.json.tmp",
             "health.json.tmp", "settings.json.tmp.aB3xY9", "datastore.json.tmp.aB3xY9", "notification-log.json.tmp.aB3xY9",
             "health.json.tmp.aB3xY9", "vpcore.log.1", "launcher.log.1", "install.log.1")
     theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.bak", "update.json.old copy.tmp",
               "update-request.json.mine.taking", f"update-request.json.170000000.{hexes}.taking", "symbols-cache.json.old",
               ".log.my-log", ".log.a.b.cd", ".log.123456.txt", ".log.aB3xY", ".log.\u00e5\u00e4\u00f6\u00e5\u00e4\u00f6",
-              ".update-request.json.my-own", "settings.json.bak", "settings.json.tmp.mine", "linux.json.mine.tmp", "settings.json.mine", "datastore.json.bak", "datastore.json.bad-mine",
+              ".update-request.json.my-own", "user-plugins.json.bak", "user-plugins.json.mine", "settings.json.bak", "settings.json.tmp.mine", "linux.json.mine.tmp", "settings.json.mine", "settings.json.damaged-mine",
+              "settings.json.damaged-1700000000-0", "settings.json.damaged-1700000000123-100", "settings.json.last-good.json.mine", "datastore.json.bak", "datastore.json.bad-mine",
               "datastore.json.bad-17000000001", "msglog.jsonl.mine", "notification-log.json.mine", "vpcore.log.mine", "vpcore.log.10",
               "launcher.log.mine", "install.log.mine")
     for purge in (False, True):
@@ -284,6 +286,23 @@ def test_the_last_report_survives_what_it_cannot_read():
             assert rc == 0 and os.path.join("app", "notes.txt") in said, said
             assert (os.path.join("runtime", "private") + " (could not look into it)" in said) == said_so, said
             assert os.path.isfile(os.path.join(private, "a.txt"))
+
+
+def test_the_marks_of_a_first_start_that_failed_go_too():
+    """runtime has nothing else then. A file beside them stays, and without an install they are somebody's."""
+    for marks in (linux.START_MARKS, *((m,) for m in linux.START_MARKS)):
+        for theirs in ((), ("notes.txt",)):
+            for installed in (True, False):
+                with t.temp_home() as h:
+                    if installed:
+                        linux.save_conf(h.root, {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"})
+                    for n in (*marks, *theirs):
+                        t.write(os.path.join(h.root, "runtime", n), "x")
+                    rc, said = uninstall(h, purge=False)
+                    d = os.path.join(h.root, "runtime")
+                    left = sorted(os.listdir(d)) if os.path.isdir(d) else None
+                    want = sorted(theirs) or None if installed else sorted((*marks, *theirs))
+                    assert rc == 0 and left == want, (marks, theirs, installed, left, said)
 
 
 def test_a_file_of_the_users_in_app_or_runtime_stays():

@@ -18,7 +18,7 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
 Asset names say what they are and for which os-arch (os-arch as the installers name it):
 
   cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
-  vpcore-windows-<arch>.dll              the Windows runtime
+  cindercore-windows-<arch>.dll          the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
   cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (patcher/*.py) + VERSION
                                          + LICENSE + THIRD_PARTY_NOTICES.md
@@ -42,16 +42,16 @@ import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarf
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "patcher"))
-from buildinfo import sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
+from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
-ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
+ASSET_RE = re.compile(r"(?P<kind>cinder|cindercore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
 # (kind, os, ext) -> role the installers look for
 ROLES = {
     ("cinder", "windows", "zip"): "app",
-    ("vpcore", "windows", "dll"): "runtime",
+    ("cindercore", "windows", "dll"): "runtime",
     ("CinderInstaller", "windows", "exe"): "gui-installer",
     ("cinder", "linux", "tar.gz"): "bundle",
     ("CinderInstaller", "macos", "zip"): "installer",
@@ -118,6 +118,12 @@ def check_compat(compat):
         for v, b in builds.items():
             if not VERSION_RE.fullmatch(v):
                 raise ValueError(f"compat.json {key}: {v} is not a Discord build number (a.b.c)")
+            if b.get("status") == "bad":     # known not to work: wins over a signed patch map
+                if not key.startswith("windows-"):
+                    raise ValueError(f"compat.json {key} {v}: only the Windows installer knows the status bad")
+                if v == entry.get("pin") or "url" in b or "cinder" in b:
+                    raise ValueError(f"compat.json {key} {v}: a bad build has no url or cinder, and isn't the pin")
+                continue
             if b.get("status") not in ("ok", "partial"):
                 raise ValueError(f"compat.json {key} {v}: status must be ok or partial")
             if not VERSION_RE.fullmatch(str(b.get("cinder", ""))):
@@ -149,6 +155,15 @@ def write_script(src, dst):
         f.write(data)
 
 
+APP_LIST = "cinder-files.txt"   # in Windows' app folder: what an uninstall may delete there
+
+
+def app_list(names):
+    """APP_LIST's text for these files of the app folder (paths relative to it)."""
+    names = {n.replace("\\", "/") for n in names} | {"cindercore.dll"}
+    return "".join(n + "\n" for n in sorted(names - {APP_LIST}))
+
+
 def collect(dist):
     """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
     Only what was built is collected; nothing is built here."""
@@ -165,17 +180,20 @@ def collect(dist):
         stamp = os.path.join(REPO, "installer", "out", "version.txt")
         full = open(stamp, encoding="utf-8").read().strip() if os.path.isfile(stamp) else cinder_version()[1]
         with zipfile.ZipFile(os.path.join(dist, "cinder-windows-x86_64.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+            packed = []
             for root, _, files in os.walk(pyi):
                 for f in sorted(files):
-                    if f.lower() == "vpcore.dll":
-                        continue   # shipped on its own
+                    if f.lower() in (RUNTIME_DLL, OLD_RUNTIME_DLL, APP_LIST):
+                        continue   # shipped on its own; written below
                     full_path = os.path.join(root, f)
-                    z.write(full_path, os.path.relpath(full_path, pyi).replace("\\", "/"))
+                    packed.append(os.path.relpath(full_path, pyi).replace("\\", "/"))
+                    z.write(full_path, packed[-1])
+            z.writestr(APP_LIST, app_list(packed))
             # the build it is (X.Y.Z+hash, -dirty when built from uncommitted changes), checked by
             # tools/release.py like the Linux bundle's VERSION
             z.writestr("VERSION", full + "\n")
         note("cinder-windows-x86_64.zip")
-    for src, name in ((os.path.join(REPO, "runtime", "out", "vpcore.dll"), "vpcore-windows-x86_64.dll"),
+    for src, name in ((os.path.join(REPO, "runtime", "out", RUNTIME_DLL), "cindercore-windows-x86_64.dll"),
                       (os.path.join(REPO, "installer", "out", "CinderInstaller.exe"), "CinderInstaller-windows-x86_64.exe"),
                       (os.path.join(REPO, "installer", "out", "mac", "CinderInstaller.zip"), "CinderInstaller-macos-arm64.zip")):
         if os.path.isfile(src):
@@ -304,7 +322,7 @@ def manifest_text(m):
     for key, entry in m["discord"].items():
         rows.append(("unlisted", key, entry.get("unlisted", "pause")))
         for v, b in entry.get("builds", {}).items():
-            rows.append(("compat", key, v, b["status"], b["cinder"], 1 if b.get("gate") else 0))
+            rows.append(("compat", key, v, b["status"], b.get("cinder", "-"), 1 if b.get("gate") else 0))
             if "url" in b:
                 rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0))
     for r in rows:

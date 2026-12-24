@@ -47,7 +47,7 @@ bool path_exists(const fs::path& p) {
 }
 std::string mode_of(const json& cfg) {
     std::string m = str_of(cfg, "updates", "notify");
-    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (notify until releases are signed)
+    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (asking first is the default on purpose, also with signed releases)
 }
 bool g_watcher_in_our_job = false;   // the watcher we started could not leave Discord's job object
 
@@ -188,7 +188,7 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
     }
     json req = {{"action", action}, {"at", utc_now()}};
     // Install and Restart name the release the page or notice showed (version, build): the
-    // launcher installs only that one (the manifest is not signed yet, and a check may have found
+    // launcher installs only that one (a check may have found
     // another meanwhile). Version characters only; anything else is left out.
     auto str_or_none = [&](int i) { return i < argc && JS_IsString(argv[i]) ? str_arg(ctx, argc, argv, i) : std::string(); };
     std::string version = str_or_none(1), build = str_or_none(2);

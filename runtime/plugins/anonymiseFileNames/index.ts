@@ -46,7 +46,8 @@ const settings = definePluginSettings({
     consistent: {
         description: "Consistent filename",
         type: OptionType.STRING,
-        default: "image"
+        default: "image",
+        ifUnreadable: null,   // a random name
     },
 }, {
     randomisedLength: {
@@ -89,9 +90,12 @@ const slots: Slot[] = [];
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 const lastPart = (u: unknown) => typeof u === "string" ? u.slice(u.lastIndexOf("/") + 1) : "";
 
+// Off only when it is switched off: a value that is neither (settings.json can hold anything) counts as on.
+const on = () => settings.store.anonymiseByDefault !== false;
+
 // The name this slot asks for: a new anonymised one, or the original with the setting off.
 function nameFor(originalFileName: string) {
-    if (typeof originalFileName !== "string" || !settings.store.anonymiseByDefault) return originalFileName;
+    if (typeof originalFileName !== "string" || !on()) return originalFileName;
     return anonymise(originalFileName);
 }
 
@@ -120,6 +124,8 @@ function sentName(channel: string, a: any, nonce: unknown) {
     const name = sentNameAsSlot(channel, a, nonce);
     return name === a.filename ? name : spoilerOf(a.filename) + unmarked(name);
 }
+const renamed = (channel: string, list: any[], nonce: unknown) =>
+    list.map(a => a?.filename ? { ...a, filename: sentName(channel, a, nonce) } : a);
 function sentNameAsSlot(channel: string, a: any, nonce: unknown) {
     const key = nonce !== undefined && nonce !== null && nonce !== "" ? `${channel}/${nonce}/${a.id}/${a.filename}` : "";
     if (key && tried.has(key)) return tried.get(key)!;
@@ -162,22 +168,16 @@ function anonymise(fileName: string) {
     const spoiler = spoilerOf(fileName), originalFileName = unmarked(fileName);
     const ext = endingOf(originalFileName);   // only what says which kind of file it is
 
-    const newFilename = (() => {
-        switch (settings.store.method) {
-            case Methods.Random:
-                const chars = "0123456789bdfhjkmnpqrstvwxz";
-                return Array.from(
-                    { length: settings.store.randomisedLength },
-                    () => chars[Math.floor(Math.random() * chars.length)]
-                ).join("") + ext;
-            case Methods.Consistent:
-                return settings.store.consistent + ext;
-            case Methods.Timestamp:
-                return Date.now() + ext;
-        }
-    })() ?? originalFileName;
-
-    return spoiler + newFilename;
+    // Never the original: a method that isn't known, or a consistent name that is no text or empty, is Random.
+    const { method, consistent } = settings.store;
+    if (method === Methods.Timestamp) return spoiler + Date.now() + ext;
+    if (method === Methods.Consistent && typeof consistent === "string" && consistent) return spoiler + consistent + ext;
+    const chars = "0123456789bdfhjkmnpqrstvwxz";
+    const length = Math.floor(Number(settings.store.randomisedLength));
+    return spoiler + Array.from(
+        { length: length >= 1 ? Math.min(length, 200) : 7 },
+        () => chars[Math.floor(Math.random() * chars.length)]
+    ).join("") + ext;
 }
 
 export default definePlugin({
@@ -189,6 +189,15 @@ export default definePlugin({
     // Runs before slow plugins (Translate), and a message is never sent without it where the host
     // can stop it (js/cinder.js "answers that come later").
     protects: "file names",
+    // What it has to protect in a body (js/cinder.js light()): a request without a file name it
+    // would change is never held back for it, failing or cut off (a message without files, an
+    // upload with the setting off).
+    httpGuards: {
+        "POST /channels/:id/attachments": body => on() && Array.isArray(body?.files) && body.files.some(f => typeof f?.filename === "string"),
+        "POST /channels/:id/messages": body => Array.isArray(body?.attachments) && body.attachments.some(a => a?.filename),
+        "POST /channels/:id/threads": body => Array.isArray(body?.message?.attachments) && body.message.attachments.some(a => a?.filename),
+        "POST /interactions": body => Array.isArray(body?.data?.attachments) && body.data.attachments.some(a => a?.filename),
+    },
 
     httpRequest: {
         "POST /channels/:id/attachments"(body, { path }) {
@@ -206,8 +215,19 @@ export default definePlugin({
         "POST /channels/:id/messages"(body, { path }) {
             if (!Array.isArray(body?.attachments) || !body.attachments.length) return;
             const channel = channelOf(path);
-            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: sentName(channel, a, body.nonce) } : a);
-            return { ...body, attachments };
+            return { ...body, attachments: renamed(channel, body.attachments, body.nonce) };
+        },
+        // A forum post: its first message comes with it (the files were uploaded to the forum).
+        "POST /channels/:id/threads"(body, { path }) {
+            const m = body?.message;
+            if (!m || typeof m !== "object" || !Array.isArray(m.attachments) || !m.attachments.length) return;
+            return { ...body, message: { ...m, attachments: renamed(channelOf(path), m.attachments, m.nonce ?? body.nonce) } };
+        },
+        // A slash command's file options (uploaded to the channel it is used in, first).
+        "POST /interactions"(body) {
+            const d = body?.data;
+            if (!d || typeof d !== "object" || !Array.isArray(d.attachments) || !d.attachments.length) return;
+            return { ...body, data: { ...d, attachments: renamed(String(body.channel_id ?? ""), d.attachments, body.nonce) } };
         },
     },
     httpResponse: {
