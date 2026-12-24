@@ -1,5 +1,5 @@
-# install.ps1 Complete-Install: what opens Cinder (Discord's shortcuts, discord://, the line in Windows' list of apps, the sign-in
-# entry) is changed only once Cinder is ready, and when something fails, it is as it was before that run. Loads the functions from
+# install.ps1 Complete-Install: what opens Cinder (Discord's shortcuts, discord://, the line in Windows' list of apps)
+# is changed only once Cinder is ready, and when something fails, it is as it was before that run. Loads the functions from
 # the script's syntax tree and runs them on real .lnk files in a temp folder and a registry key of its own.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_entry_points_last.ps1
 # It really deletes, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
@@ -13,7 +13,7 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Complete-Install', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
+foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In') {
@@ -134,7 +134,7 @@ try {
             Check "${what}: and says what is there" "$($script:Said[0]) | $($script:Started.Count) started" 'Discord''s shortcuts and links are as they were, and nothing opens Cinder. Its files are in Cinder. | 0 started'
         } else {
             Check "${what}: the Cinder from before is back, with its settings and record" "$(App) | $(Json $script:LauncherCfg) | $(Json $script:RecordPath)" "1.0.0 | $cfg | $rec"
-            Check "${what}: and says so, and its watcher runs again" "$($script:Said -join ' ') | $($script:Started -join ' ')" 'The Cinder from before is back in its place, and opens as before. | 1.0.0 --watch'
+            Check "${what}: and says so" "$($script:Said -join ' ') | $($script:Started.Count) started" 'The Cinder from before is back in its place, and opens as before. | 0 started'
         }
         Check "${what}: the next try works" (Install $to 'works' 0 $mode) 'done'
         $good = Entries
@@ -156,7 +156,7 @@ try {
         Check "${what}: what the first build saved is still there" "$($set['allowed'].'2.0.9') $($set['app_access']) $([bool]$set['url_handler'])" "install True $($mode -eq 'Replace')"
         Check "${what}: the record" "$($r['version']) $($r['mode']) $(@($r['takeover'] | Where-Object { $_ }).Count)" "$to $mode $(if ($mode -eq 'Replace') { 3 } else { 0 })"
         $n = @([regex]::Matches($good, '(?m)Discord\.lnk > Cinder\\app\\Cinder\.exe')).Count
-        Check "${what}: who opens Cinder" "$n $($good.Contains('Cinder.lnk > Cinder\app\Cinder.exe')) $($good.Contains("DisplayVersion=$to")) $($good.Contains('Cinder="Cinder\app\Cinder.exe" --watch'))" "$(if ($mode -eq 'Replace') { 2 } else { 0 }) True True True"
+        Check "${what}: who opens Cinder" "$n $($good.Contains('Cinder.lnk > Cinder\app\Cinder.exe')) $($good.Contains("DisplayVersion=$to")) $($good.Contains('--watch')) $($good.Contains('gate only'))" "$(if ($mode -eq 'Replace') { 2 } else { 0 }) True True False False"
         $steps = $script:Now
 
         # each step after the new files fails once
@@ -176,6 +176,17 @@ try {
         # Discord is open: not a failure
         Start-Pc $from
         Check "${what}: Discord is open" "$(Install $to 'open' 0 $mode) | $((Entries) -ceq $good) | $($script:InUse)" 'done | True | Close Discord completely. Cinder then finishes by itself in a few minutes.'
+    }
+    # a Cinder from before 1.0: its sign-in entry and its shortcut for Discord without plugins go with the first run that works
+    foreach ($c in @('works', $false), @('fails', $true)) {
+        Start-Pc 'Replace'
+        $run = "`"$script:AppDir\Cinder.exe`" --watch"; $gate = "$top\programs\Cinder (access gate only).lnk"
+        Set-ItemProperty -LiteralPath $script:RunKey -Name 'Cinder' -Value $run
+        New-Shortcut $gate "$script:AppDir\Cinder.exe" '--gate-only' $top 'Discord' $null
+        $before = Entries
+        $null = Install '2.0.0' $c[0] 0
+        $now = Get-RegValue $script:RunKey 'Cinder'
+        Check "a Cinder from before 1.0, the update $($c[0])" "$($now -eq $run) $(Test-Path -LiteralPath $gate) $((Entries) -ceq $before) | theirs: $(Get-RegValue $script:RunKey 'Discord') | $($script:Started -join ' ')" "$($c[1]) $($c[1]) $($c[1]) | theirs: theirs | $(if ($c[1]) { '1.0.0' } else { '2.0.0' }) --watch"
     }
     # a shortcut that was gone before this run: an update leaves it so, and its original stays for the uninstall; a repair brings it back
     foreach ($Update in $true, $false) {

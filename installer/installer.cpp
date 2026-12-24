@@ -20,7 +20,7 @@
 //
 // Channels (as install.ps1 -Channel): Cinder for Discord PTB or Canary is a Cinder of its own beside
 // stable's, in Cinder\ptb (or Cinder\canary): app, builds and the launcher's files there, "Cinder PTB"
-// shortcuts, sign-in entry and Apps & Features entry (key Cinder-ptb). Cinder.exe there knows its
+// shortcuts and Apps & Features entry (key Cinder-ptb). Cinder.exe there knows its
 // channel from its folder. Settings and plugins (Cinder\) are shared. Only installed channels are
 // offered; stable is the default. "--channel ptb" (or a copy run from Cinder\ptb) picks one.
 //
@@ -159,7 +159,7 @@ std::wstring cinder_root() { return local_app() + L"\\Cinder"; }
 // The chosen channel's Cinder: stable's is Cinder itself, PTB's Cinder\ptb, canary's Cinder\canary.
 std::wstring cinder_home(int ch) { return ch == 0 ? cinder_root() : cinder_root() + L"\\" + kChannelId[ch]; }
 std::wstring cinder_home() { return cinder_home(S.channel); }
-// "Cinder", "Cinder PTB", "Cinder Canary": Start Menu name, sign-in entry and Apps & Features name.
+// "Cinder", "Cinder PTB", "Cinder Canary": Start Menu name and Apps & Features name.
 std::wstring lnk_name() { return std::wstring(L"Cinder") + kChannelSuffix[S.channel]; }
 std::wstring app_dir() { return cinder_home() + L"\\app"; }
 std::wstring builds_dir() { return cinder_home() + L"\\builds"; }
@@ -626,7 +626,7 @@ bool close_cinder_discord() {
     return cinder_discord_pids().empty();
 }
 
-// The background watcher ("Cinder.exe --watch", started at sign-in) keeps Cinder\app\Cinder.exe
+// The background watcher ("Cinder.exe --watch") keeps Cinder\app\Cinder.exe
 // open: stop it (it holds no state) before the app folder is replaced or removed. Also a
 // self-update's applier (launcher/updater.py), which runs from Cinder\updates\<version>\app.
 // True when it stopped one.
@@ -665,14 +665,8 @@ bool stop_cinder_watcher() {
     return stopped;
 }
 
-// Sign-in entry for the watcher, which patches each Discord update as soon as Discord installs
-// it (so starting Cinder after an update never waits for the patcher, or falls back to stock).
-const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";   // value: lnk_name()
-
-void set_watcher_autostart(const std::wstring& exe) {
-    std::wstring cmd = L"\"" + exe + L"\" --watch";
-    RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str(), REG_SZ, cmd.c_str(), (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
-}
+// Where a Cinder before 1.0 started its watcher at sign-in (value: lnk_name()). Only to remove it.
+const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 // Whether a Cinder has this lock of launcher/cinder.py (single_instance).
 bool lock_held(const wchar_t* name) {
@@ -1347,7 +1341,10 @@ void add_entries(const std::wstring& exe, const std::wstring& app, bool desktop,
     else DeleteFileW(desktop_lnk().c_str());
     CoUninitialize();
     register_uninstall(app + L"\\CinderInstaller.exe", version);
-    set_watcher_autostart(exe);
+    // What an older Cinder set and this one doesn't (as install.ps1 Remove-OldEntries). One that stays does no harm.
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
+    const std::wstring lnk = lnk_in(FOLDERID_Programs, lnk_name() + L" (access gate only)");
+    if (!lnk.empty()) DeleteFileW(lnk.c_str());
 }
 
 std::wstring install_app(bool desktop) {
@@ -1520,7 +1517,7 @@ std::wstring install_app(bool desktop) {
     if (state == setup::Now::kBackground) {
         if (exists(exe)) add_entries(exe, app, desktop, version);   // (now: nobody is there for it any more once this window is closed)
         // No watcher yet: it would find no build and ask about this Discord (install.ps1 -CheckUpdate) in the middle of the
-        // setup, then wait for launcher.lock to build it. It starts when the setup has ended (worker), or at the next sign-in.
+        // setup, then wait for launcher.lock to build it. It starts when the setup has ended (worker).
         static int installs = 0;
         still_runs = {++installs, pi.hProcess, 1, S.channel, exe, app, L"", awake, asks};
         return !awake ? still_paused() : L"Cinder is installed. It is still setting itself up in the background, which takes a while on this PC. When that is done, open \"" +

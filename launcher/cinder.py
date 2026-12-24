@@ -1808,13 +1808,36 @@ def self_command(*args):
     return [sys.executable, os.path.join(HERE, "cinder.py"), *(["--channel", CHANNEL] if CHANNEL != "stable" else []), *args]
 
 
+def drop_sign_in_entry(exe=None):
+    """A Cinder before 1.0 started this watcher at every sign-in. Its entry goes, when it is the one for this
+    Cinder.exe. Returns whether it did."""
+    if sys.platform != "win32" or not (exe or buildinfo.FROZEN):
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as k:
+            now = winreg.QueryValueEx(k, LNK_NAME)[0]
+            if not isinstance(now, str) or now.lower() != f'"{exe or sys.executable}" --watch'.lower():
+                return False
+            winreg.DeleteValue(k, LNK_NAME)
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        log.warning("the old sign-in entry stays: %s", e)
+        return False
+    log.info("removed the old sign-in entry")
+    return True
+
+
 def watch(a):
-    """Background mode (started at sign-in): Discord updates itself, which installs a new
+    """Background mode: Discord updates itself, which installs a new
     phoenix-<ver> next to the old one and never touches Cinder's builds. Patch each new build as
     soon as it appears, so the next start of Cinder is instant and never falls back to stock.
     Each build runs in a child launcher (--build-only, below normal priority), so the patcher's
     memory is returned as soon as it is done. A build that failed is retried only when the
     Discord build, the runtime or the patcher changes. One watcher per user."""
+    drop_sign_in_entry()     # (also when another watcher runs already)
     try:
         lock = single_instance(os.path.join(CINDER_HOME, "watch.lock"), timeout=0)
         lock.__enter__()

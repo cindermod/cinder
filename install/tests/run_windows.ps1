@@ -376,7 +376,7 @@ foreach ($name in 'win-replace', 'win-update') {
 foreach ($name in 'win-replace', 'win-update') {
     $f = Join-Path $Out "$name.$shellName.log"
     $t = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw } else { '' }
-    $at = @('Cinder.exe" --build-only', 'would: shortcut ', 'would: set HKCU:', 'would: Apps & Features entry', 'would: sign-in watcher', 'would start the watcher' | ForEach-Object { $t.IndexOf($_) })
+    $at = @('Cinder.exe" --build-only', 'would: shortcut ', 'would: set HKCU:', 'would: Apps & Features entry', 'would start the watcher' | ForEach-Object { $t.IndexOf($_) })
     if ($at -notcontains -1 -and "$at" -eq "$($at | Sort-Object)") { Write-Right ("{0,-18} log has the first build before the shortcuts and entries" -f $name) }
     else { "{0,-18} log has another order: {1}" -f $name, "$at"; $fail++ }
 }
@@ -395,12 +395,11 @@ foreach ($name in 'win-replace', 'win-gate') {
     if ($n -eq 0) { "{0,-18} log has no Discord shortcut taken over" -f $name; $fail++ }
 }
 
-# The shortcuts a real run writes: Cinder's own, the gate-only one with its argument, and the
+# The shortcuts a real run writes: Cinder's own, and the
 # Discord shortcuts taken over (Cinder.exe, keeping Discord's icon).
 $exe = Join-Path $lnkHome 'AppData\Local\Cinder\app\Cinder.exe'
 $want = [ordered]@{
     'Cinder.lnk'                    = @($exe, '', "$exe,0")
-    'Cinder (access gate only).lnk' = @($exe, '--gate-only', "$exe,0")
     'Discord.lnk'                   = @($exe, '', "$stockExe,0")
     'Discord Inc\Discord.lnk'       = @($exe, '', "$stockExe,0")
 }
@@ -410,5 +409,6 @@ foreach ($n in $want.Keys) {
     if (($got -join '|') -eq ($want[$n] -join '|')) { Write-Right ("{0,-18} {1}: ok" -f 'win-lnk', $n) }
     else { "{0,-18} {1}: got '{2}', want '{3}'" -f 'win-lnk', $n, ($got -join '|'), ($want[$n] -join '|'); $fail++ }
 }
+if (Test-Path -LiteralPath (Join-Path $progs 'Cinder (access gate only).lnk')) { "{0,-18} makes a shortcut for the access gate only" -f 'win-lnk'; $fail++ }
 if ($Quiet) { "{0}: {1} runs, {2} checks right, {3} wrong" -f $shellName, $runs.Count, $right, $fail }
 exit $fail
