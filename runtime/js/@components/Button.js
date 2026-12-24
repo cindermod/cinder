@@ -23,6 +23,7 @@ const HOVER = {
 };
 const PADDING = { min: "2px 4px", xs: "2px 8px", small: "4px 12px", medium: "6px 16px", large: "8px 20px", iconOnly: 4 };
 
+/** @param {{ variant?: string, color?: string, look?: string, size?: string, disabled?: boolean, onClick?: (e: any) => void, style?: Record<string, any>, children?: any, [prop: string]: any }} props */
 export function Button({ variant = "primary", color, look, size = "medium", disabled, onClick, style, children, ...rest }) {
     const kind = COLORS[variant] ? variant : COLORS[color] ? color : "primary";
     const [bg, fg] = COLORS[kind];
