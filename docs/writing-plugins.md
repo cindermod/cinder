@@ -531,7 +531,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 - **Write it with an `n` at the end**, as in Vencord, or as text (`id: "100000000000000001"`). A plain number loses its last
   digits: Cinder doesn't use it and says so in `cindercore.log`. Anything else that isn't a Discord ID is ignored. The plugin runs either way.
 - Cinder's website shows names only.
-- For a plugin that doesn't come with Cinder, its window says that Cinder hasn't checked who made it: anybody can write any name and ID into a file.
+- For a plugin that doesn't come with Cinder, its window says that Cinder hasn't checked the profile: anybody can write any name and ID into a file.
+  It shows its first 20 authors, 60 characters of each name.
 
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with

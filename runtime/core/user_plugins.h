@@ -16,6 +16,7 @@
 #include <vector>
 #include "json.hpp"
 #include "core/log.h"
+#include "core/plugin_notes.h"
 
 namespace userplugins {
 
@@ -534,9 +535,12 @@ public:
         for (const Item& u : items) {
             if (!u.question.open) continue;
             const nlohmann::json e = entry_of(record, u.files.key);
-            const std::string file = u.files.key.substr(0, u.files.key.find('/'));   // "name.js", or the folder's name
+            const std::string file = plugin_notes::short_name(u.files.key.substr(0, u.files.key.find('/')));   // "name.js", or the folder's name
             std::string shown;
-            for (const std::string& n : names_of(e)) shown += (shown.empty() ? "" : ", ") + n;
+            // They stand in the question above what allowing it means, so they can't push that away.
+            const std::vector<std::string> names = names_of(e);
+            for (size_t i = 0; i < names.size() && i < 5; i++) shown += (shown.empty() ? "" : ", ") + plugin_notes::short_name(names[i]);
+            if (names.size() > 5) shown += " and " + std::to_string(names.size() - 5) + " more";
             out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", file}, {"name", shown.empty() ? file : shown},
                            {"changed", !shown.empty() && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
                            {"problem", u.files.hash.empty() ? "big" : ""}});

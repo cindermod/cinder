@@ -2408,7 +2408,7 @@ void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
 }
 
 // A name is one line on its card: a plugin's own can be as long as it likes.
-const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_text(p.name, 60, 1)); }
+const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_name(p.name)); }
 
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
@@ -2454,6 +2454,10 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
 // Anybody can write any name and id into a plugin, so next to the ids of one that isn't Cinder's it says so.
 void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
     const bool links = std::any_of(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; });
+    // Above the names, where they can't push it away.
+    if (links && p.unchecked)
+        add_label(parent, std::count_if(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; }) == 1 ? "The plugin's own file names this profile. Cinder hasn't checked it."
+                                                                                       : "The plugin's own file names these profiles. Cinder hasn't checked them.", 13, 0, g_look.muted);
     if (!links) {
         std::string names;
         for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
@@ -2486,7 +2490,7 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
         add_div(parent, row);
     }
     (void)hover;   // (Linux: the button shows it)
-    if (links && p.unchecked) add_label(parent, "The plugin's own file names this profile. Cinder hasn't checked it.", 13, 0, g_look.muted);
+    if (p.more_authors) add_label(parent, pooled("and " + std::to_string(p.more_authors) + " more"), 14, 0, g_look.muted);
     if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
 

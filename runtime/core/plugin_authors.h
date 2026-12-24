@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 #include "json.hpp"
+#include "core/plugin_notes.h"
 
 // 0 for anything that isn't a Discord id: 17 to 20 digits that fit.
 inline uint64_t parse_author_id(std::string_view s) {
@@ -30,6 +31,27 @@ inline std::vector<uint64_t> read_author_ids(const nlohmann::json& plugin, size_
     for (size_t i = 0; i < count; i++)
         if ((*f)[i].is_string()) ids[i] = parse_author_id((*f)[i].get_ref<const std::string&>());
     return ids;
+}
+
+// The authors as Cinder's pages show them. A user plugin can have any number of them with any text in them, so of those the
+// names are cleaned and only the first are kept. Throws nlohmann's exception for a name that isn't text.
+struct ShownAuthors {
+    std::vector<std::string> names;
+    std::vector<uint64_t> ids;   // as many as names
+    size_t more = 0;             // how many were left out
+};
+constexpr size_t kShownAuthors = 20;
+inline ShownAuthors read_authors(const nlohmann::json& plugin, bool user) {
+    ShownAuthors out;
+    const nlohmann::json& list = plugin.at("authors");
+    out.ids = read_author_ids(plugin, list.size());
+    for (const nlohmann::json& a : list) {
+        if (user && out.names.size() == kShownAuthors) { out.more++; continue; }
+        const std::string name = a.get<std::string>();
+        out.names.push_back(user ? plugin_notes::short_name(name) : name);
+    }
+    out.ids.resize(out.names.size());
+    return out;
 }
 
 // Discord's page of a person, "" for no id. Only ever opened by a click (ui/native_page.cpp).

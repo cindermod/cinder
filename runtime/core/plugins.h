@@ -61,6 +61,7 @@ struct PluginDef {
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
     std::vector<uint64_t> author_ids;   // the authors' Discord ids, in the order of authors, 0 for none (core/plugin_authors.h)
+    size_t more_authors = 0;   // a user plugin's that authors leaves out
     bool file_name = false;   // a user plugin that has not run yet, or that names none: its name is its file's, which the log must not have
     // One sentence each, from the plugin's `privacy` and `security`: the page shows them under the description.
     std::vector<const char*> privacy, security;

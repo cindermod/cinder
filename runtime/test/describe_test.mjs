@@ -53,10 +53,6 @@ C.describe();
 const told = logs.filter(l => l.includes("plain number"));
 check("... and said once, with the plugin and how to write it", [told.length, /plugin PlainNumber:.*id: 1234n.*id: "1234"/.test(told[0]), /Alice|Bob|\d{5}/.test(told[0])], [1, true, false]);
 
-C.beginUser();
-await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Theirs", description: "x", authors: [{ name: "Alice", id: 100000000000000001n }] });` });
-check("a user plugin's ids are kept too", JSON.parse(C.endUser()).map(p => [p.name, p.authorIds]), [["Theirs", ["100000000000000001"]]]);
-
 // Privacy and security notes: sentences, whatever is there.
 await bundle({ ts: `
 import definePlugin from "@utils/types";
@@ -100,10 +96,15 @@ on.delete("LateAuthors"); C.syncOne("LateAuthors"); C.syncOne("LateAuthors");
 check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors stop"]);
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
-check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 19]);
+check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 18]);
 for (const [what, name] of [["a NUL", "Odd\\0"], ["a line break", "Odd\\n"], ["a C1 sign", "Odd\\x85"], ["nothing", ""]]) {
     refused = "";
     try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "${name}", description: "x" });` }); } catch (e) { refused = e.message; }
-    check(`a name with ${what} in it is refused`, [/control character/.test(refused), JSON.parse(C.describe()).length], [true, 19]);
+    check(`a name with ${what} in it is refused`, [/control character/.test(refused), JSON.parse(C.describe()).length], [true, 18]);
 }
+
+// Last, as every definition after beginUser() counts as a user's.
+C.beginUser();
+await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Theirs", description: "x", authors: [{ name: "Alice", id: 100000000000000001n }] });` });
+check("a user plugin's ids are kept too", JSON.parse(C.endUser()).map(p => [p.name, p.authorIds]), [["Theirs", ["100000000000000001"]]]);
 done();
