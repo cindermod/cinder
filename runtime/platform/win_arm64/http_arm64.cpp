@@ -29,6 +29,7 @@
 #include <unordered_map>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 
 void rest_capture(const uint8_t* future);   // platform/win_arm64/rest_arm64.cpp
 
@@ -130,9 +131,14 @@ void log_route(const char* what, const std::string& route, int status) {
     if (g_logged.load() >= kLogLines) return;
     int n = ++g_logged;
     if (n > kLogLines) return;
-    const char* end = n == kLogLines ? " (route log ends here)" : "";
-    if (status) vp_log("http: %s%s %s -> %d%s", g_pass ? "passthru " : "", what, route.c_str(), status, end);
-    else vp_log("http: %s%s %s%s", g_pass ? "passthru " : "", what, route.c_str(), end);
+    // route: what core/log_clean.h makes of it (as core/http.cpp), so codes, tokens and names in a
+    // path never reach the log, also where route_of keeps them for the plugins
+    if (status)
+        vp_log("http: %s%s %s -> %d%s", g_pass ? "passthru " : "", what, cinder_log_route(route).c_str(), status,
+               n == kLogLines ? " (route log ends here)" : "");
+    else
+        vp_log("http: %s%s %s%s", g_pass ? "passthru " : "", what, cinder_log_route(route).c_str(),
+               n == kLogLines ? " (route log ends here)" : "");
 }
 
 void hook_poll(int64_t* out, uint8_t* self, void* cx) {
