@@ -2539,7 +2539,7 @@ def main(argv=None):
         if a.started and not a.build_only:
             confirm_start(a.started, a)   # outside the lock: a second start is not held up
             pass_on_links(a)     # (when the first Discord crashed and another one was opened)
-            if not a.previous:   # (that build keeps what it was made with)
+            if not getattr(a, "previous", False):   # (that build keeps what it was made with)
                 refresh_map(a, os.path.basename(a.started[2]))
         return rc
     except Exception as e:
