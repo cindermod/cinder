@@ -9,6 +9,9 @@
 // Places are named, not values: a module and the offset in it, a number under 0x10000 (null, or an offset from it), and of
 // anything else only whether there is memory. What lies in a register can be somebody's text, and people share this log.
 // Only a file that holds code is named, never another one that is mapped (a picture, a font).
+// Some compilers (Ubuntu's) put in forms of memmove and read that check a size and end the program when it is wrong. In the
+// handler of a crash that would hide the crash itself.
+#undef _FORTIFY_SOURCE
 #include "platform/linux/crash_trace.h"
 #include <atomic>
 #include <cerrno>
