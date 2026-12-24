@@ -320,7 +320,14 @@ def pc(exe):
             if not more:
                 raise
             time.sleep(0.1)
-    shutil.rmtree(raw(p.top))
+    for more in range(50)[::-1]:   # (the uninstall's last step may still be taking Cinder's own folder away, in here)
+        try:
+            shutil.rmtree(raw(p.top))
+            break
+        except FileNotFoundError:
+            if not more:
+                raise
+            time.sleep(0.1)
 
 
 def raw(path):
