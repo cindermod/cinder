@@ -61,7 +61,9 @@ const KNOWN = {
     "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
     "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
-    "platform/linux/os.cpp": ["strerror(rc)", "n", "launcher.c_str()"],
+    "platform/linux/os.cpp": ["strerror(rc)", "strerror(errno)", "n", "launcher.c_str()"],
+    // a class's name in the code, and the file name of the program or library that a stopped exception came through
+    "platform/linux/win32.cpp": ['type ? type->name() : ""', 'file ? file + 1 : "?"'],
     "platform/mac/backup_mac.mm": ["s.c_str()", "p.c_str()"],
     "platform/mac/decor_mac.cpp": ["name"],
     "platform/mac/gateway_mac.cpp": ["which", "name", "names[i]"],
