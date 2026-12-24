@@ -341,7 +341,7 @@ def test_the_shell_knows_a_folder_with_only_the_installers_files():
                     os.symlink("nowhere", os.path.join(d, n[:-1]))
                 else:
                     write(os.path.join(d, n), "")
-            r = subprocess.run([shutil.which("sh"), "-c", '. "$1"; PATH=/nothing; only_the_installers "$2"', "sh", lib, d], capture_output=True, text=True, timeout=60)
+            r = subprocess.run([shutil.which("sh") or "sh", "-c", '. "$1"; PATH=/nothing; only_the_installers "$2"', "sh", lib, d], capture_output=True, text=True, timeout=60)
             assert (r.returncode == 0) == want and not r.stderr, (names, r)
 
 
@@ -957,7 +957,7 @@ def test_an_uninstall_without_a_proof_changes_nothing_at_all():
         with temp_home() as h:
             other = os.path.join(h.home, "dotfiles")
             for n in ("notes.txt", "settings.json", "linux.json", "backup/bin/discord", "backup/bin/cinder", "backup/applications/foo.desktop",
-                      "backup/applications/" + linux.desktop_files({})[0], "backup/bin/x.part"):
+                      f"backup/applications/{linux.DEFAULT_DESKTOP_ID}.desktop", "backup/bin/x.part"):
                 write(os.path.join(other, *n.split("/")), "mine")
             conf = json.loads(record(h.root, python="p"))
             with contextlib.redirect_stderr(io.StringIO()):
@@ -1174,7 +1174,7 @@ def test_a_shell_without_patterns_sees_the_files_too():
     script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
     with temp_home() as h:
         notes = write(os.path.join(h.root, "notes.txt"), "mine")
-        r = subprocess.run([shutil.which("bash"), script, "--yes"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+        r = subprocess.run([shutil.which("bash") or "bash", script, "--yes"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
                            env={"HOME": h.home, "PATH": os.environ["PATH"], "TMPDIR": h.home, "SHELLOPTS": "noglob", "CINDER_ALLOW_LOCAL": "1",
                                 "CINDER_BASE_URL": os.path.join(h.home, "no release")})
         said = r.stdout + r.stderr
@@ -1272,7 +1272,7 @@ def test_the_script_finds_the_command_as_linux_py_does():
                 path = os.pathsep.join((os.path.join(h.home, "none"), "tools", os.path.dirname(launcher), os.environ["PATH"]))
                 with open(script, encoding="utf-8") as f:
                     lib = write(os.path.join(h.home, "lib.sh"), "".join(f.read().splitlines(True)[:-1]))
-                r = subprocess.run([shutil.which("sh"), "-c", '. "$1"; home=$HOME bindir=$HOME/.local/bin; own_command "$2"; echo; '
+                r = subprocess.run([shutil.which("sh") or "sh", "-c", '. "$1"; home=$HOME bindir=$HOME/.local/bin; own_command "$2"; echo; '
                                     'launcher_of "$3" "$2" && echo own; launcher_of "$3" "$2" 1 && echo recorded; :', "sh", lib, h.root, launcher],
                                    env={"HOME": h.home, "PATH": path}, capture_output=True, text=True, timeout=60)
                 os.environ["PATH"] = path
@@ -1322,16 +1322,16 @@ def test_a_cinder_installed_with_sudo_can_be_removed():
             linux.refuse_sudo(install=False)
             assert "without sudo" in refused(linux.refuse_sudo, True)
         with mock.patch.object(linux.os, "stat", roots(h.root)):
-            assert f"sudo chown -R -- {os.getuid()}:{os.getgid()} {h.root}" in linux.folder_problem(h.root)
+            assert f"sudo chown -R -- {os.getuid()}:{os.getgid()} {h.root}" in (linux.folder_problem(h.root) or "")
         shared = os.path.join(h.home, "shared")
         write(os.path.join(shared, "x"), "")
         with mock.patch.object(linux.os, "stat", roots(shared)):
-            assert "chown" not in linux.folder_problem(shared)      # (a folder of the system's, by mistake)
+            assert "chown" not in (linux.folder_problem(shared) or "chown")      # (a folder of the system's, by mistake)
         link = os.path.join(h.home, "data", "cinder")               # (the default folder is a link to a new disk of root's)
         os.makedirs(os.path.dirname(link))
         os.symlink(shared, link)
         with mock.patch.object(linux.os, "stat", roots(link)), mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.dirname(link)}):
-            assert linux.default_data_dir() == link and "chown" not in linux.folder_problem(link)
+            assert linux.default_data_dir() == link and "chown" not in (linux.folder_problem(link) or "chown")
         # the script: `id` and `stat` say what they would say there
         shims = os.path.join(h.home, "shims")
         write(os.path.join(shims, "id"), "#!/bin/sh\necho ${SHIM_ID:-1000}\n", 0o755)
@@ -1958,7 +1958,7 @@ def test_a_purge_keeps_discords_app_and_says_so():
                 assert "Discord's app is in there" in said, (where, owned, said)
                 assert not code, (where, code, said)
                 top = os.path.join(h.root, where[0])
-                assert where == ("themes",) or os.listdir(top) == [where[1]], (where, os.listdir(top))
+                assert where == ("themes",) or os.listdir(top) == list(where[1:2]), (where, os.listdir(top))
                 rest = {n for n in ("themes", "userplugins", "venv", "venv.cinder-removing") if n != where[0]}
                 assert not rest & set(os.listdir(h.root)), (where, os.listdir(h.root))
 
@@ -1986,7 +1986,7 @@ def test_a_purge_keeps_a_discord_that_an_earlier_uninstall_kept():
             code, said = quiet_uninstall(h, purge=True)
             assert os.path.isfile(os.path.join(app, "bin", "discord-phoenix")), (where, said)
             assert "Discord's app is in there" in said and not code, (where, code, said)
-            assert where == ("themes",) or os.listdir(os.path.join(h.root, where[0])) == [where[1]], (where, said)
+            assert where == ("themes",) or os.listdir(os.path.join(h.root, where[0])) == list(where[1:2]), (where, said)
             rest = {n for n in ("themes", "userplugins", "venv", "venv.cinder-removing") if n != where[0]}
             assert not rest & set(os.listdir(h.root)), (where, os.listdir(h.root))
 

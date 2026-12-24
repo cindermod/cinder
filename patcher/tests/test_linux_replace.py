@@ -293,7 +293,7 @@ def test_a_missing_tool_makes_no_folder_look_empty():
             for n in os.listdir(tools):
                 os.remove(os.path.join(tools, n))
             for n in tools_there:
-                os.symlink(shutil.which(n), os.path.join(tools, n))
+                os.symlink(shutil.which(n) or n, os.path.join(tools, n))
             r = sh(home, 'PATH=$2; cinders_folder "$1" && echo yes || echo no', root, tools)
             assert r.stdout == "no\n", (tools_there, r)
 

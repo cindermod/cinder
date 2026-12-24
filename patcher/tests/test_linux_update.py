@@ -841,7 +841,8 @@ def test_an_update_stops_at_a_folder_that_is_not_cinders():
     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
         assert h.apply(now=3000) == 0
     assert not h.runs and h.read("app", "VERSION").strip() == OLD and h.read("app.prev", "VERSION") == "my own file"
-    assert h.state()["state"] != "applying" and "in the way" in h.state()["last"]["why"], h.state()
+    st: dict = h.state()
+    assert st["state"] != "applying" and "in the way" in st["last"]["why"], st
 
 
 def test_an_install_cut_short_is_put_back():
