@@ -1,0 +1,174 @@
+# install.ps1 Complete-Install: what opens Cinder (Discord's shortcuts, discord://, the line in Windows' list of apps, the sign-in
+# entry) is changed only once Cinder is ready, and when something fails, it is as it was before that run. Loads the functions from
+# the script's syntax tree and runs them on real .lnk files in a temp folder and a registry key of its own.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_entry_points_last.ps1
+# It really deletes, so nothing below runs on a PC that somebody uses: only on GitHub Actions, or in a virtual machine
+# made for this whose user is called "cinder".
+if (-not ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted' -and $env:USERNAME -eq 'runneradmin') -and
+    ((Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine' -or $env:USERNAME -ne 'cinder')) {
+    'refused: only on GitHub Actions, or in a virtual machine for tests with the user "cinder"'; exit 2
+}
+$ErrorActionPreference = 'Stop'
+$err = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
+if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
+. (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
+foreach ($name in 'Complete-Install', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
+        'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
+        'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
+        'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link') {
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
+    . ([scriptblock]::Create($f.Extent.Text))
+}
+$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$DiscordLnks' }, $true)
+. ([scriptblock]::Create($f.Extent.Text))
+
+$top = Join-Path ([IO.Path]::GetTempPath()) ('cinder-order-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $top | Out-Null
+$top = (Get-Item -LiteralPath $top).FullName
+$reg = 'HKCU:\Software\' + (Split-Path -Leaf $top)
+$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:SideName = ''; $script:AppExe = 'Discord.exe'
+$script:DiscordDir = "$top\Discord"; $script:CinderHome = "$top\Cinder"; $script:AppDir = "$top\Cinder\app"
+$script:ProgramsDir = "$top\programs"; $script:DesktopDir = "$top\desktop"; $script:TaskbarDir = "$top\taskbar"
+$script:RecordPath = "$top\Cinder\install.json"; $script:LauncherCfg = "$top\Cinder\launcher.json"
+$script:ProtoRoot = "$reg\discord"; $script:ProtoKey = "$($script:ProtoRoot)\shell\open\command"; $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
+$script:UninstallKey = "$reg\Uninstall\Cinder"; $script:RunKey = "$reg\Run"
+$script:Phx = $script:DiscordDir; $script:PhxOwned = $null; $script:PhxVersion = '2.0.9'; $script:PhxChannel = 'stable'
+$CinderAppDll = 'cindercore.dll'; $DryRun = $false; $script:KeptStill = @(); $script:NotBack = @(); $script:Kept = $null
+if (-not ('CinderRemover2' -as [type])) { Add-Type 'public static class CinderRemover2 { public static bool Halted = false; }' }
+
+# What an install changes goes through Act or Save-Json: each of these can fail here, the nth of a run.
+${function:Save-Json-Real} = ${function:Save-Json}
+function Step-Now([string]$What) { $script:Now++; $script:Names += $What.Replace("$top\", ''); if ($script:Now -eq $script:FailAt) { throw "made up: $What" } }
+function Act([string]$What, [scriptblock]$Do, [string]$Real) { if ($script:Counts) { Step-Now $What }; & $Do }
+function Save-Json([string]$Path, $Obj) { if ($script:Counts) { Step-Now "write $(Split-Path -Leaf $Path)" }; Save-Json-Real $Path $Obj }
+function Run-Step([int]$I, [scriptblock]$Body) { $script:Order += $I; & $Body | Out-Null }
+function Log { }
+function Say([string]$Text) { $script:Said += $Text.Trim() }
+function Short([string]$Path) { return $Path.Replace("$top\", '') }
+function Saved-Base { return $null }
+function Compat { return @{ status = 'ok'; gate = $null } }
+function Watcher-Runs { return $true }
+function Get-RegValue([string]$Key, [string]$Name) { try { return (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { return $null } }
+function Start-Process($Exe, $ArgumentList) { $script:Started += "$([IO.File]::ReadAllText($Exe)) $ArgumentList"; return [pscustomobject]@{ Id = 0 } }
+function Stage-App { return "$top\stage" }
+function Assert-NoDiscord { }
+function Linked-Elsewhere([switch]$Install) { }
+function Remove-Whole([string]$Path) { if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force } }
+function Remove-Unused([string]$Path) { Remove-Whole $Path }
+function Set-Aside([string]$Folder) { Remove-Whole $Folder }
+# Cinder.exe --build-only: writes down which Discord it may build for, and what of this run was there by then
+function First-Build {
+    $script:AtBuild = Entries
+    $script:InUse = $null
+    $script:Settings = To-Hash (Read-Json $script:LauncherCfg)
+    if ($script:Build -eq 'fails') { throw 'setup for this version of Discord failed' }
+    $script:Settings['allowed'] = @{ '2.0.9' = 'install' }
+    Save-Json-Real $script:LauncherCfg $script:Settings
+    if (-not (Reload-Settings)) { throw 'not read' }
+    if ($script:Build -eq 'open') { $script:InUse = 'Discord is open' }
+    if ($script:Build -eq 'gone') { Remove-Item -LiteralPath "$script:AppDir\Cinder.exe" }
+}
+
+function Put([string]$File, [string]$Text) { New-Item -ItemType Directory -Force -Path (Split-Path $File) | Out-Null; [IO.File]::WriteAllText($File, $Text) }
+function Tree([string]$Key) {
+    if (-not (Test-Path -LiteralPath $Key)) { return "$(Split-Path -Leaf $Key): none" }
+    foreach ($k in @(Get-Item -LiteralPath $Key) + @(Get-ChildItem -LiteralPath $Key -Recurse)) { "$($k.Name.Replace((Split-Path -Leaf $reg), '')): $(($k.GetValueNames() | Sort-Object | ForEach-Object { "$_=$($k.GetValue($_))" }) -join ', ')" }
+}
+# What opens Cinder or Discord: each shortcut's target, and the registry
+function Entries {
+    $l = foreach ($d in 'programs', 'desktop', 'taskbar') {
+        foreach ($e in @(Get-ChildItem -LiteralPath "$top\$d" -Recurse -Filter *.lnk | Sort-Object FullName)) { $s = Read-Shortcut $e.FullName; "$($e.FullName) > $($s.target) $($s.args) $($s.icon)" }
+    }
+    return ((@($l) + @(Tree $script:ProtoRoot) + @(Tree $script:UninstallKey) + @(Tree $script:RunKey)) -join "`n").Replace("$top\", '')
+}
+function App { return "$(if (Test-Path -LiteralPath "$script:AppDir\Cinder.exe") { [IO.File]::ReadAllText("$script:AppDir\Cinder.exe") } else { 'none' })$(if (Test-Path -LiteralPath "$script:AppDir.old") { ', app.old' })" }
+function Json([string]$Path) { return $(if (Test-Path -LiteralPath $Path) { (To-Hash (Read-Json $Path)).GetEnumerator() | Where-Object { $_.Name -ne 'installed' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$(ConvertTo-Json $_.Value -Compress -Depth 5)" } } else { 'none' }) -join '; ' }
+
+$at = @{ put = 1; build = 2; links = 3; finish = 4 }
+function Install([string]$Version, [string]$Build, [int]$FailAt, [string]$Mode = 'Replace') {
+    Put "$top\stage\Cinder.exe" $Version
+    $script:ReleaseBuild = $Version; $script:Build = $Build; $script:FailAt = $FailAt; $script:Now = 0; $script:Names = @(); $script:Counts = $true
+    $script:Order = @(); $script:Said = @(); $script:Started = @(); $script:AtBuild = $null; $script:Takeover = @()
+    $script:ModeNow = $Mode; $script:GateNow = 'Open'
+    $script:Record = To-Hash (Read-Json $script:RecordPath); $script:LCfg = To-Hash (Read-Json $script:LauncherCfg)
+    try { Complete-Install $at { $script:Counts = $false; Put-App 'x' "$top\new.dll" "$top\new.ps1"; $script:Counts = $true } $Mode 'Open' $false; return 'done' }
+    catch { return "$_" } finally { $script:Counts = $false }
+}
+# A PC with Discord, and the Cinder from before (fresh: none)
+function Start-Pc([string]$Before) {
+    Get-ChildItem -LiteralPath $top -Force | Remove-Item -Recurse -Force
+    if (Test-Path -LiteralPath $reg) { Remove-Item -LiteralPath $reg -Recurse -Force }
+    foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Path "$top\$d" | Out-Null }
+    New-Item -Path $script:RunKey -Force | Out-Null
+    Put "$top\new.dll" 'dll'; Put "$top\new.ps1" 'ps1'; Put "$script:DiscordDir\Discord.exe" 'discord'
+    New-Shortcut "$top\programs\Discord.lnk" "$script:DiscordDir\Discord.exe" '' $top 'Discord' $null
+    New-Shortcut "$top\desktop\Discord.lnk" "$script:DiscordDir\Discord.exe" 'mine' $top 'Discord' $null
+    foreach ($k in @($script:ProtoRoot, 'URL:discord'), @($script:ProtoKey, 'C:\x\Discord.exe %1'), @($script:ProtoIcon, 'C:\x\Discord.exe,0')) { New-Item -Path $k[0] -Force | Out-Null; Set-ItemProperty -LiteralPath $k[0] -Name '(default)' -Value $k[1] }
+    Set-ItemProperty -LiteralPath $script:ProtoRoot -Name 'URL Protocol' -Value ''
+    Set-ItemProperty -LiteralPath $script:RunKey -Name 'Discord' -Value 'theirs'
+    if ($Before -ne 'fresh') { if ((Install '1.0.0' 'works' 0 $Before) -ne 'done') { "FAIL: the Cinder from before could not be installed: $($script:Said)"; $script:fail++ } }
+}
+$fail = 0
+function Check([string]$Name, $Got, $Want) {
+    if ("$Got" -ceq "$Want") { "PASS: $Name" } else { "FAIL: $Name`n   got  $Got`n   want $Want"; $script:fail++ }
+}
+
+try {
+    # -Update brings a new version, -Repair the same one
+    foreach ($c in @('a fresh install', 'fresh', '2.0.0'), @('-Update', 'Replace', '2.0.0'), @('-Repair', 'Replace', '1.0.0'), @('-Update, alongside', 'Alongside', '2.0.0')) {
+        $what, $from, $to = $c
+        $mode = if ($from -eq 'fresh') { 'Replace' } else { $from }
+
+        Start-Pc $from
+        $before = Entries; $cfg = Json $script:LauncherCfg; $rec = Json $script:RecordPath
+        $said = Install $to 'fails' 0 $mode
+        Check "${what}: a first build that fails changes nothing that opens Cinder or Discord" (Entries) $before
+        Check "${what}: it ends there, with the reason" "$said | $($script:Order -join ' ')" 'setup for this version of Discord failed | 1 2'
+        if ($from -eq 'fresh') {
+            Check "${what}: and says what is there" "$($script:Said[0]) | $($script:Started.Count) started" 'Discord''s shortcuts and links are as they were, and nothing opens Cinder. Its files are in Cinder. | 0 started'
+        } else {
+            Check "${what}: the Cinder from before is back, with its settings and record" "$(App) | $(Json $script:LauncherCfg) | $(Json $script:RecordPath)" "1.0.0 | $cfg | $rec"
+            Check "${what}: and says so, and its watcher runs again" "$($script:Said -join ' ') | $($script:Started -join ' ')" 'The Cinder from before is back in its place, and opens as before. | 1.0.0 --watch'
+        }
+        Check "${what}: the next try works" (Install $to 'works' 0 $mode) 'done'
+        $good = Entries
+
+        Start-Pc $from
+        $null = Install $to 'gone' 0 $mode
+        Check "${what}: Cinder.exe is gone after the build" "$((Entries) -ceq $before) | $(App)" "True | $(if ($from -eq 'fresh') { 'none' } else { '1.0.0' })"
+
+        # success, as before this order: everything there, the old copy gone, the watcher last
+        Start-Pc $from
+        Check "${what}: it works" "$(Install $to 'works' 0 $mode) | $($script:Order -join ' ') | $(App) | $($script:Started -join ' ')" "done | 1 2 3 4 | $to | $to --watch"
+        Check "${what}: nothing was changed before Cinder was ready" $script:AtBuild $before
+        Check "${what}: the same as after a second try" (Entries) $good
+        $set = To-Hash (Read-Json $script:LauncherCfg); $r = To-Hash (Read-Json $script:RecordPath)
+        Check "${what}: what the first build saved is still there" "$($set['allowed'].'2.0.9') $($set['app_access']) $([bool]$set['url_handler'])" "install True $($mode -eq 'Replace')"
+        Check "${what}: the record" "$($r['version']) $($r['mode']) $(@($r['takeover'] | Where-Object { $_ }).Count)" "$to $mode $(if ($mode -eq 'Replace') { 3 } else { 0 })"
+        $n = @([regex]::Matches($good, '(?m)Discord\.lnk > Cinder\\app\\Cinder\.exe')).Count
+        Check "${what}: who opens Cinder" "$n $($good.Contains('Cinder.lnk > Cinder\app\Cinder.exe')) $($good.Contains("DisplayVersion=$to")) $($good.Contains('Cinder="Cinder\app\Cinder.exe" --watch'))" "$(if ($mode -eq 'Replace') { 2 } else { 0 }) True True True"
+        $steps = $script:Now
+
+        # each step after the new files fails once
+        $bad = @()
+        for ($i = 1; $i -le $steps; $i++) {
+            Start-Pc $from
+            # (an old shortcut that can't be given back first is no failure: it goes on opening Cinder)
+            $done = (Install $to 'works' $i $mode) -eq 'done'
+            if ($done -and $script:Names[$i - 1] -notlike '*takeover\shortcut-*') { $bad += "$i ($($script:Names[$i - 1])): said done" }
+            if ((Entries) -cne $(if ($done) { $good } else { $before })) { $bad += "$i ($($script:Names[$i - 1])): $(Entries)" }
+            $r = To-Hash (Read-Json $script:RecordPath)
+            if ("$($r['mode'])" -ne $(if ($from -eq 'fresh') { '' } else { $mode })) { $bad += "$i ($($script:Names[$i - 1])): the record says $($r['mode'])" }
+            if ((Install $to 'works' 0 $mode) -ne 'done' -or (Entries) -cne $good) { $bad += "$i ($($script:Names[$i - 1])): the next try" }
+        }
+        Check "${what}: each of its $steps later steps fails, and what opens Cinder or Discord is as before" ($bad -join "`n") ''
+
+        # Discord is open: not a failure
+        Start-Pc $from
+        Check "${what}: Discord is open" "$(Install $to 'open' 0 $mode) | $((Entries) -ceq $good) | $($script:InUse)" 'done | True | Close Discord completely. Cinder then finishes by itself in a few minutes.'
+    }
+} finally { Remove-Item -LiteralPath $reg -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue }
+if ($fail) { "$fail failed"; exit 1 }
+'all passed'

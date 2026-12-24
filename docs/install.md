@@ -466,7 +466,13 @@ stays, wherever it is in Cinder's folder and whatever `install.json` says; each 
 question names it when it goes too, which is only the one in Cinder's own `phoenix` folder, or says that it stays.
 (`installer/kept.h`; its test is `installer/tests/kept_test.cmd`.)
 
-Both installers get Discord ready at the end (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
+install.ps1 changes what opens Cinder last: Discord's shortcuts, `discord://`, the line in Windows' list of apps and the sign-in
+entry only after `Cinder.exe --build-only` worked (3, paused, and 8, Discord is open, are not failures). The app from before stays
+as `app.old` until then. When a step fails, the changes of that run go back (`Undo-Install`): the app and settings from
+before return, and the shortcuts and links open what they opened before. A first install leaves its files in Cinder's folder, but nothing that opens
+them; a second try or `-Uninstall` goes on from there.
+
+Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of
 progress, says that the setup goes on in the background, and can be closed then. The watcher starts when that setup has
 ended (or at the next sign-in, when the window was closed before). Repair / Update and Uninstall end a setup that still
@@ -643,6 +649,7 @@ pwsh -File install/tests/test_swap_recovery.ps1                                 
 pwsh -File install/tests/test_download_folder.ps1                                      # -Dir never takes one of Cinder's own folders
 powershell -File install/tests/test_uninstall_setup.ps1                                      # an uninstall after a setup that was cut off
 powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
+powershell -File install/tests/test_entry_points_last.ps1                               # a failed install leaves the shortcuts, links and entries as they were
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 powershell -File install/tests/test_first_build.ps1                                     # what the first build's result says, and whether a watcher runs
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does

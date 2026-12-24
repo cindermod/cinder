@@ -372,6 +372,14 @@ foreach ($name in 'win-replace', 'win-update') {
     if ($rec -ge 0 -and $t.Substring($rec, $set - $rec).Contains('"protocol"')) { Write-Right ("{0,-18} log records discord:// before setting it" -f $name) }
     else { "{0,-18} log LACKS install.json with discord:// before setting it" -f $name; $fail++ }
 }
+# Cinder gets ready before anything that opens it is changed (what a failure there does: test_entry_points_last.ps1).
+foreach ($name in 'win-replace', 'win-update') {
+    $f = Join-Path $Out "$name.$shellName.log"
+    $t = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw } else { '' }
+    $at = @('Cinder.exe" --build-only', 'would: shortcut ', 'would: set HKCU:', 'would: Apps & Features entry', 'would: sign-in watcher', 'would start the watcher' | ForEach-Object { $t.IndexOf($_) })
+    if ($at -notcontains -1 -and "$at" -eq "$($at | Sort-Object)") { Write-Right ("{0,-18} log has the first build before the shortcuts and entries" -f $name) }
+    else { "{0,-18} log has another order: {1}" -f $name, "$at"; $fail++ }
+}
 # The same for each Discord shortcut taken over: install.json names it before it is rewritten.
 foreach ($name in 'win-replace', 'win-gate') {
     $f = Join-Path $Out "$name.$shellName.log"

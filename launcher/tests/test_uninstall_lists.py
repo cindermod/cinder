@@ -253,7 +253,7 @@ def test_files_in_app_that_are_not_cinders_are_moved_and_never_deleted():
     assert "remove_tree(" not in aside and "remove_ours(" not in aside and "raw(to).c_str(), 0)" in aside
     assert "set_aside(home, d)" not in cpp and "said += kept_text();" in body(CPP, "std::wstring do_install(bool desktop) {")   # (what stays is said)
     assert PS.count("foreach ($k in Kept-Lines)") == 2 and "if ($result -ne 'ok') { foreach ($k in Kept-Lines)" in PS   # (also when the setup for Discord fails)
-    assert "$script:KeptStill += $f" in body(PS, "function Put-App(")
+    assert "$script:KeptStill += $Folder" in body(PS, "function Clear-OldCopy(") and "Clear-OldCopy $f" in body(PS, "function Put-App(")
     ps = body(PS, "function Put-App(")
     assert "Remove-Whole $old" not in ps and "Remove-Unused $f" not in ps
     assert not re.search("Remove-(Item|Ours|Whole|Tree|Unused)", body(PS, "function Set-Aside("))
@@ -313,7 +313,7 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
 def test_an_install_moves_nothing_into_a_folder_that_stayed():
     """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
     for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Set-Aside $old",
-                                                "Move-Whole $script:AppDir $old", "Move-Whole $new $script:AppDir", "Set-Aside $f"]),
+                                                "Move-Whole $script:AppDir $old", "Move-Whole $new $script:AppDir", "Clear-OldCopy $f"]),
                          ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Remove-Whole $part $target",
                                                        "[IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix')", "Move-Item -LiteralPath $un $part", "Move-Whole $part $dest", "Remove-OldBuilds $target "])):
         at = [body(PS, start).index(x) for x in order]
@@ -437,7 +437,7 @@ def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
         text = f.read_text(encoding="utf-8-sig")
         if re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
             took[f.name] = text
-    assert len(took) == 13
+    assert len(took) == 14
     for name, text in took.items():
         at = text.find("copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))")
         assert 0 < at < text.index("FunctionDefinitionAst]"), name
@@ -468,7 +468,10 @@ def test_the_uninstall_entry_goes_last():
     ps = PS[PS.index("function Remove-UninstallEntry {"):]
     ps = ps[:ps.index("\n}\n")]
     assert ps.index("{ Remove-Ours $json }") < ps.index("{ Remove-Item -LiteralPath $script:UninstallKey") < ps.index("{ Remove-Ours $ps }")
-    assert "Remove-Item -LiteralPath $script:UninstallKey" not in PS.replace(ps, "")
+    # (a failed install takes back the one it made, and only when there was none before)
+    undo = body(PS, "function Undo-Install(")
+    assert undo.count("Remove-Item -LiteralPath $script:UninstallKey") == 1 and "Remove-Item -LiteralPath $script:UninstallKey" not in PS.replace(ps, "").replace(undo, "")
+    assert undo.index("if ($null -eq $Was.entry) {") < undo.index("Remove-Item -LiteralPath $script:UninstallKey") < undo.index("} else {", undo.index("if ($null -eq $Was.entry) {"))
     steps = PS[PS.index("function Do-Uninstall {"):]
     assert steps.index("Run-Step $sRm") < steps.index("Run-Step $sPx") < steps.index("Run-Step $sLast { Remove-UninstallEntry }") < steps.index("End-Plan")
     last = CPP[CPP.index("std::wstring remove_entry("):]
