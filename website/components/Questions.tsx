@@ -1,7 +1,10 @@
+import OpenLinked from './OpenLinked';
+
 export default function Questions() {
   return (
     <section className="rail late" id="questions">
       <h2>Questions</h2>
+      <OpenLinked />
       <details>
         <summary>Can I get banned?</summary>
         <p>
