@@ -125,6 +125,19 @@ function Install([string]$Version, [string]$Build, [int]$FailAt, [string]$Mode =
     try { Complete-Install $at { $script:Counts = $false; Put-App 'x' "$top\new.dll" "$top\new.ps1"; $script:Counts = $true } $Mode 'Open' $false; return 'done' }
     catch { return "$_" } finally { $script:Counts = $false }
 }
+# A name in here that is also a script-wide one of install.ps1's (upper and lower case are the same) would change what is tested.
+$own = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.IsScript }, $true) |
+    ForEach-Object { $_.VariablePath.UserPath -replace '^script:', '' } | Sort-Object -Unique)
+$types = @{}
+function Check-OwnVariables {
+    $changed = foreach ($name in $own) {
+        $v = Get-Variable -Name $name -Scope Script -ErrorAction SilentlyContinue
+        if (-not $v -or $null -eq $v.Value) { continue }
+        $is = $v.Value.GetType().Name
+        if (-not $types[$name]) { $types[$name] = $is } elseif ($types[$name] -ne $is) { "$name was $($types[$name]) and is $is" }
+    }
+    Check "the types of install.ps1's own variables" ($changed -join ', ') ''
+}
 # A PC with Discord, and the Cinder from before (fresh: none)
 function Start-Pc([string]$Before) {
     Get-ChildItem -LiteralPath $top -Force | Remove-Item -Recurse -Force
@@ -146,13 +159,14 @@ function Check([string]$Name, $Got, $Want) {
 }
 
 try {
+    Check-OwnVariables
     # -Update brings a new version, -Repair the same one
     foreach ($c in @('a fresh install', 'fresh', '2.0.0'), @('-Update', 'Replace', '2.0.0'), @('-Repair', 'Replace', '1.0.0'), @('-Update, alongside', 'Alongside', '2.0.0')) {
         $what, $from, $to = $c
         $mode = if ($from -eq 'fresh') { 'Replace' } else { $from }
         $Update = $what -like '-Update*'
 
-        Start-Pc $from
+        Start-Pc $from; Check-OwnVariables
         $before = Entries; $cfg = Json $script:LauncherCfg; $rec = Json $script:RecordPath
         $ended = Install $to 'fails' 0 $mode
         Check "${what}: a first build that fails changes nothing that opens Cinder or Discord" (Entries) $before
@@ -168,11 +182,11 @@ try {
 
         Start-Pc $from
         $null = Install $to 'gone' 0 $mode
-        Check "${what}: Cinder.exe is gone after the build" "$((Entries) -ceq $before) | $(App)" "True | $(if ($from -eq 'fresh') { 'none' } else { '1.0.0' })"
+        Check "${what}: Cinder.exe is gone after the build" "$((Entries) -ceq $before) | $(App)" "True | $(if ($from -eq 'fresh') { 'none, unfinished' } else { '1.0.0' })"
 
         Start-Pc $from
         $null = Install $to 'all gone' 0 $mode
-        Check "${what}: Cinder.exe and the shortcuts to it are gone after the build" "$(Entries)`n$(App)" "$before`n$(if ($from -eq 'fresh') { 'none' } else { '1.0.0' })"
+        Check "${what}: Cinder.exe and the shortcuts to it are gone after the build" "$(Entries)`n$(App)" "$before`n$(if ($from -eq 'fresh') { 'none, unfinished' } else { '1.0.0' })"
 
         # success, as before this order: everything there, the old copy gone, the watcher last
         Start-Pc $from
@@ -184,11 +198,11 @@ try {
         Check "${what}: the record" "$($r['version']) $($r['mode']) $(@($r['takeover'] | Where-Object { $_ }).Count)" "$to $mode $(if ($mode -eq 'Replace') { 3 } else { 0 })"
         $n = @([regex]::Matches($good, '(?m)Discord\.lnk > Cinder\\app\\Cinder\.exe')).Count
         Check "${what}: who opens Cinder" "$n $($good.Contains('Cinder.lnk > Cinder\app\Cinder.exe')) $($good.Contains("DisplayVersion=$to")) $($good.Contains('--watch')) $($good.Contains('gate only'))" "$(if ($mode -eq 'Replace') { 2 } else { 0 }) True True False False"
-        $steps = $script:Now
+        $last = $script:Now
 
         # each step after the new files fails once
         $bad = @()
-        for ($i = 1; $i -le $steps; $i++) {
+        for ($i = 1; $i -le $last; $i++) {
             Start-Pc $from
             # (an old shortcut that can't be given back first is no failure: it goes on opening Cinder)
             $done = (Install $to 'works' $i $mode) -eq 'done'
@@ -198,7 +212,7 @@ try {
             if ("$($r['mode'])" -ne $(if ($from -eq 'fresh') { '' } else { $mode })) { $bad += "$i ($($script:Names[$i - 1])): the record says $($r['mode'])" }
             if ((Install $to 'works' 0 $mode) -ne 'done' -or (Entries) -cne $good -or (App) -cne $to) { $bad += "$i ($($script:Names[$i - 1])): the next try" }
         }
-        Check "${what}: each of its $steps later steps fails, and what opens Cinder or Discord is as before" ($bad -join "`n") ''
+        Check "${what}: each of its $last later steps fails, and what opens Cinder or Discord is as before" ($bad -join "`n") ''
 
         # Discord is open: not a failure
         Start-Pc $from
@@ -207,13 +221,13 @@ try {
     # a Cinder from before 1.0: its sign-in entry and its shortcut for Discord without plugins go with the first run that works
     foreach ($c in @('works', $false), @('fails', $true)) {
         Start-Pc 'Replace'
-        $run = "`"$script:AppDir\Cinder.exe`" --watch"; $gate = "$top\programs\Cinder (access gate only).lnk"
+        $run = "`"$script:AppDir\Cinder.exe`" --watch"; $gateLnk = "$top\programs\Cinder (access gate only).lnk"
         Set-ItemProperty -LiteralPath $script:RunKey -Name 'Cinder' -Value $run
-        New-Shortcut $gate "$script:AppDir\Cinder.exe" '--gate-only' $top 'Discord' $null
+        New-Shortcut $gateLnk "$script:AppDir\Cinder.exe" '--gate-only' $top 'Discord' $null
         $before = Entries
         $null = Install '2.0.0' $c[0] 0
         $left = Get-RegValue $script:RunKey 'Cinder'
-        Check "a Cinder from before 1.0, the update $($c[0])" "$($left -eq $run) $(Test-Path -LiteralPath $gate) $((Entries) -ceq $before) | theirs: $(Get-RegValue $script:RunKey 'Discord') | $($script:Started -join ' ')" "$($c[1]) $($c[1]) $($c[1]) | theirs: theirs | $(if ($c[1]) { '1.0.0' } else { '2.0.0' }) --watch"
+        Check "a Cinder from before 1.0, the update $($c[0])" "$($left -eq $run) $(Test-Path -LiteralPath $gateLnk) $((Entries) -ceq $before) | theirs: $(Get-RegValue $script:RunKey 'Discord') | $($script:Started -join ' ')" "$($c[1]) $($c[1]) $($c[1]) | theirs: theirs | $(if ($c[1]) { '1.0.0' } else { '2.0.0' }) --watch"
     }
     # somebody else's sign-in entry that is called Cinder: never changed
     foreach ($c in 'works', 'fails') {
@@ -288,6 +302,7 @@ try {
         Check "gone before, update ${Update}" "$(Test-Path -LiteralPath "$top\desktop\Discord.lnk") | $($r.Count) in the record | its original: $((Read-Shortcut $r[0].backup).args)" "$(-not $Update) | 1 in the record | its original: mine"
     }
     $Update = $false
+    Check-OwnVariables
 } finally { Remove-Item -LiteralPath $reg -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue }
 if ($fail) { "$fail failed"; exit 1 }
 'all passed'
