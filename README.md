@@ -109,10 +109,11 @@ translation provider. Only install plugins you trust.
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
 - `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
-  A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. To turn the
-  6-hour check off, run `cinder --updates off` on Linux, or set `"updates": "off"` in
-  `%LOCALAPPDATA%\Cinder\launcher.json` on Windows. The switch in the Updater plugin’s settings doesn’t turn it off: it
-  chooses between installing updates by itself and asking you first.
+  A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. On Linux,
+  `cinder --updates off` turns the 6-hour check off. On Windows, `"updates": "off"` in
+  `%LOCALAPPDATA%\Cinder\launcher.json` stops Cinder from looking for and installing new versions. It still reads the
+  release list every 6 hours, to see whether your version of Discord is known not to work with Cinder. The switch in
+  the Updater plugin’s settings only chooses between installing updates by itself and asking you first.
 - `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux. `CINDER_MAP_URL=off`
   turns it off.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix. On Windows, Cinder also asks every
@@ -123,6 +124,9 @@ Cinder has no usage tracking of its own. Before you turn on any plugin, it conta
 
 These are plain downloads. The server sees your IP address, the name of the program and which file it asks for, and
 nothing about your account or messages.
+
+Plugins you turn on can contact other services. SpotifyControls and SpotifyShareCommands, for example, ask Spotify
+about what you play, with the Spotify account you connected to Discord.
 
 Cinder switches off Discord’s own crash reports in the copy or session it starts. The built-in NoTrack plugin removes
 most of Discord’s analytics. [SECURITY.md](SECURITY.md#what-cinder-contacts) has the details.

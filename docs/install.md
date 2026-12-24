@@ -135,7 +135,8 @@ On Windows, a copy of Discord that runs from Cinder's folder doesn't update itse
 working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
 and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
 Once your Discord is too old, it tries every hour.
-Turning updates off is only about Cinder's own versions, not about this. If there is none when your Discord is
+Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
+every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
 about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
 that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should
 update itself.
@@ -263,8 +264,9 @@ An uninstall keeps what is yours in Cinder's folder (`%LOCALAPPDATA%\Cinder`, `~
 - **Plugin data:** what plugins saved, such as messages MessageLogger wrote to a file and the notification log.
 - **Logs** of Cinder and its launcher.
 
-The scripts don't ask about this again; the installer windows do. Any other file in the folder stays, and the uninstall
-names it. Discord's own login and data stay. On Windows, Cinder for PTB or Canary uses the settings, plugins and themes
+The scripts don't ask about this again; the installer windows do. Any other file in the folder stays. `install.ps1`, the
+Windows installer window and the Mac app name what they left. `install.sh` and `cinder --purge` may not show it, so look
+into the folder afterwards. Discord's own login and data stay. On Windows, Cinder for PTB or Canary uses the settings, plugins and themes
 of the Stable one: `-Purge` there deletes only its own files.
 
 ### Output, log and data folder

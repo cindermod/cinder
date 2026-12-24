@@ -243,7 +243,8 @@ happens next depends on why it failed:
   and the Discord build shown. **No** leaves Cinder paused. Run the installer to update later.
 - **Automatically update** (`auto`) downloads releases in the background and installs them
   when Discord with Cinder is closed.
-- **Off** (`off`) stops automatic checks and blocks installation through the Updater page.
+- **Off** (`off`) stops automatic checks for new versions and blocks installation through the Updater page. The watcher
+  still reads the release's list every 6 hours, to see whether this Discord build is known not to work (`stop_when_bad`).
   Manual checks and PowerShell’s `-Update` still work.
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
