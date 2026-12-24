@@ -24,11 +24,12 @@ overwrite either file. Use a fresh name for each new plugin.
 These are the steps behind those commands and how to try the result in Discord.
 
 1. **Make it.** `node runtime/tools/new-plugin.mjs ShowMeTheTime` (the name as users see it, in
-   PascalCase like Vencord's; `--author <Name>` for `Devs.<Name>`, else your git user name). It
+   PascalCase like Vencord's; `--author <Name>` for `Devs.<Name>`, else your git user name; `--author-id <id>` adds
+   [your Discord ID](#your-discord-id), if you want that). It
    creates `runtime/plugins/showMeTheTime/index.ts`, Vencord's layout with `definePlugin`,
    `definePluginSettings` and one example setting, and `runtime/test/showMeTheTime_test.mjs`.
    Both work as made: the example adds the setting's text to messages you send.
-2. **Write it.** Change `description`, the settings and the hooks in `index.ts`: see "definePlugin
+2. **Write it.** Change `description`, the [privacy and security notes](#privacy-and-security-notes), the settings and the hooks in `index.ts`: see "definePlugin
    fields" and "API" below for what Cinder offers, and "Not available" for what it can't.
    Porting a Vencord plugin: copy its folder in and change what needs changing; see [Port a Vencord plugin](#port-a-vencord-plugin).
 3. **Test it.** `npm ci --prefix runtime/tools` once (esbuild; the build scripts do it too), then
@@ -43,7 +44,7 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `cindercore.log`
-   before relying on context menus, slash commands or toasts.
+   before relying on message decorations or slash commands.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `cindercore.log`:
    `%LOCALAPPDATA%\Cinder\cindercore.log` on Windows, `~/.local/share/cinder/cindercore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
@@ -76,6 +77,8 @@ export default definePlugin({
     name: "CopyMessageThing",
     description: "Copy a message ID or link from its menu.",
     authors: [Devs.Example],
+    privacy: [],
+    security: [],
     settings,
     contextMenus: {
         message(children, { message, channel }) {
@@ -231,7 +234,13 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
   code is gone after a restart;
 - can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
   (`import("./" + name)`) is refused, because nobody was asked about that file;
-- can't use the name of a built-in plugin.
+- can't use the name of a built-in plugin, nor one that is empty or has a control character in it;
+- is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
+- shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
+  [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
+
+While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
+checks neither. That is what the line on the Plugins page means.
 
 With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
 you can change your plugin and just restart.
@@ -327,7 +336,7 @@ Imports use Vencord's paths. What exists:
 | Module | Exports |
 |---|---|
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
-| `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting), `savedValue(name, key)` (what is saved, unchecked) |
+| `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting), `savedValue(name, key)` (what is saved, unchecked). `withPrivateSettings<...>()` also takes the names, `withPrivateSettings(["profiles"])`: an import of Vencord settings only takes over private settings it knows by name |
 | `@api/ContextMenu` | `addContextMenuPatch` (in `start()`: a patch belongs to the plugin starting; one added elsewhere is not used, and logged), `removeContextMenuPatch`, `findGroupChildrenByChildId` |
 | `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `UploadAttachmentStore` (`getUpload`, `getUploads`) and `UploadManager` (`clearAll`, `remove`): the files of commands' `ATTACHMENT` options (see `commands` below), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`, `getGuildFlags`, `isOptInEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits`, `UserAffinitiesStore` (Vencord's getters, from `GET /users/@me/affinities/v2/users`; empty until a plugin calls Cinder's `fetch(force)`, which asks once through Phoenix's client when the last answer is over an hour old and resolves to whether it holds this account's answer). On an account switch (a READY for another user) the stores drop what they knew through the old account (users stay), and `accountGeneration()` from `cinder/stores` goes up: work started for one account (a request, a lookup) can compare it when it completes and drop what isn't for the account in. A reconnect of the same account changes nothing. Answers to Phoenix's own requests made before a switch can still arrive after it (the HTTP hook can't tell which request an answer is for), so data that must not mix accounts is better asked for and checked by the plugin, `Parser` (Vencord's whole surface: `parse(content, inline?, state?)` and the other `parse*` give an array of nodes (a new array each call): code blocks (mid-line too), quotes (not nested, as Discord's), headings, `-#` subtext and lists are drawn; a line is bold only when all of it is, other markers are dropped and the words kept; spoilers show as `[spoiler]` (over several lines, or around a code block, too); an unclosed ``` is typed text; mentions, channels, roles (`state.guildId` or `state.channelId`), emoji, timestamps and masked links read as Discord shows them, and `<https://...>` as typed. Parse time is linear in the text, and parses are cached until a known user, role or channel name changes. `*ToAST` give one text node; `defaultRules`, `createReactRules()`, `combineAndInjectMentionRule` and the other rule tables never match, and can be changed) |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
@@ -354,10 +363,10 @@ Imports use Vencord's paths. What exists:
 | `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
 | `@utils/modal` | `openModal(props => <ModalRoot {...props}>...</ModalRoot>, { modalKey, onCloseCallback })` returns a key, `closeModal(key)`, `closeAllModals()`, `openModalLazy`, `ModalRoot` (`size`: `ModalSize.SMALL/MEDIUM/LARGE`), `ModalHeader`, `ModalContent` (scrolls past 520 px), `ModalFooter`, `ModalCloseButton`. The modal opens in Phoenix's own modal layer and closes on `closeModal`, a click on the backdrop, or Escape while one of its text fields has focus. Not yet: animations, `openMediaModal`. Also exported from `@webpack/common`. |
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `insertTextIntoChatInputBox(text)` (adds the text at the end of the open message box; Vencord inserts at the cursor), `hasGuildFeature`, ... |
-| `@utils/constants` | `Devs` (any name works) |
+| `@utils/constants` | `Devs` (any name works; the ID is `0n`, so none, for nearly all of them) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), `redrawChannelNames` (the same for `channelListName` only), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -507,9 +516,30 @@ second, and `useStateFromStores` reads the stores at that moment.
 its `component` is drawn there (after the other settings) with Vencord's props (`setValue`,
 `setError`, `option`). It can open modals.
 
+### Your Discord ID
+You can put your Discord ID next to your name in `authors`. It is optional: leave it out, or write `0n`, and everything
+works the same.
+
+```ts
+authors: [{ name: "Alice", id: 100000000000000001n }],
+```
+
+- **Finding it.** In Discord: User Settings, Advanced, turn on Developer Mode. Then right-click your own name and choose Copy User ID.
+- **Everybody can see it.** It is in the plugin's source and in Cinder itself, and in the history of the repository even after you take it out
+  again. An ID leads to your profile: in the plugin's window in Cinder's settings, a click on your name opens it in the browser. Only add your own, never somebody else's without asking. A port keeps the IDs its authors
+  published themselves.
+- **Write it with an `n` at the end**, as in Vencord, or as text (`id: "100000000000000001"`). A plain number loses its last
+  digits: Cinder doesn't use it and says so in `cindercore.log`. Anything else that isn't a Discord ID is ignored. The plugin runs either way.
+- Cinder's website shows names only.
+- For a plugin that doesn't come with Cinder, its window says that Cinder hasn't checked the profile: anybody can write any name and ID into a file.
+  It shows its first 20 authors, 60 characters of each name.
+
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
   Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
+- `authors`: `Devs.Name`, `{ name: "Name" }` or, with [an ID](#your-discord-id), `{ name: "Name", id: 100000000000000001n }`.
+- `privacy`, `security`: what somebody should know before turning the plugin on, see
+  [below](#privacy-and-security-notes). Every plugin that comes with Cinder has both.
 - `settings` (`definePluginSettings`): `BOOLEAN`, `STRING`, `NUMBER`, `SELECT` and `SLIDER`
   get native editors on the settings page. Values are in `settings.store.<key>`, stored in
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
@@ -646,7 +676,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   double-click or have Backspace held (other clicks are not reported, except single ones with Ctrl held
   while RevealAllSpoilers is on: check `detail`). `event` has `detail`
   (click count), `shiftKey`, `ctrlKey`, `altKey`, `preventDefault()` and, Cinder only,
-  `cinderKeys.backspace`. Inside it, `MessageActions.startEditMessage(...)` and a
+  `cinderKeys.backspace`. `channel` is the channel as `ChannelStore` has it. Inside it, `MessageActions.startEditMessage(...)` and a
   `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
 - `__native.revealSpoilers(ids)` (Cinder only): the messages whose text spoilers are shown open, a
@@ -698,8 +728,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
   inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
-  for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
-  list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
+  for a quarter second); call `redrawChannelNames()` from `@utils/misc` when your answer changes so
+  the list is drawn again (it does nothing where Cinder can't change channel rows yet: Linux and
+  macOS). TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
 - `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
   before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
@@ -723,9 +754,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   while another run in the channel still holds a file under the same option name is refused.
   The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
   values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name
-  typed in full. Enter sends a Cinder command even while Phoenix's command picker is open, except
-  when the picker shows a match for the name (it matches loosely: `/artist` lists `/gif`): then
-  Enter picks that match, so type a space after the name.
+  typed in full, also while Phoenix's command picker highlights another one (it matches loosely:
+  `/preview a` lists `/mix`). The bot's command is still there with the arrow keys, Tab or a click.
+  On a build where Cinder's log says "a highlighted bot command goes first", Enter picks the
+  highlighted row instead, and a space after the name does not change that: press Escape first.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its
@@ -821,6 +853,42 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
+
+### Privacy and security notes
+```ts
+privacy: [
+    { text: "Sends the text you translate to Google.", contacts: ["translate.googleapis.com"] },
+],
+security: [],
+```
+Cinder shows each `text` under the plugin's description. People can hide the privacy notes with "Show privacy notes" on
+Cinder's settings page. The security notes always show. An empty list is a statement: there is nothing to say. A plugin that comes
+with Cinder needs both lists.
+
+A **privacy** note is about the privacy of the person who uses the plugin: what leaves their computer, what others learn
+about them, and what is kept. It is due when the plugin
+- contacts anything other than Discord, also when only a click does it, and also for pictures and lists;
+- sends something to others through Discord that they wouldn't get without it (an activity, a status);
+- keeps something about people or messages on the computer, beyond its own settings;
+- reads something outside Discord by itself: the clipboard, files, other programs.
+
+A **security** note is due when the plugin
+- removes or weakens a warning or a protection of Discord;
+- starts or opens something outside Discord by itself, or lets other programs in (a local server, a pipe);
+- runs code or follows rules that it downloads;
+- keeps a login or a key for another service;
+- can get the account into trouble with Discord's rules. Say so calmly, and only when it is really so.
+
+A plugin that only shows its user more (hidden channels, deleted messages, which device others use) needs no privacy note.
+Native code alone is no reason for a note either.
+
+`text` is one plain sentence, at most two, of 10 to 140 characters together, with a full stop. A list has at most 5 notes. Say what goes where, or what is kept. Write what the
+plugin does, not what it "may" do. `contacts` lists the hosts that a privacy note is about. The page doesn't show them.
+
+`node runtime/test/plugin_notes_test.mjs` checks the lists of Cinder's plugins. A host outside Discord that a plugin's code
+names has to be in its `contacts`, or in the test's `NOT_CONTACTED` with the reason (a link that only opens in the browser,
+an example). A plugin whose code asks something by itself (`fetch`) needs contacts, or a line in `DISCORD_ONLY`. A host in `contacts` that the code doesn't name fails as well. The test can't prove a plugin harmless: it doesn't
+see an address that is put together while the plugin runs, or what is kept and shown. A reviewer compares the notes with the code.
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),

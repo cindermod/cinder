@@ -1,5 +1,6 @@
 """phxpatch._check_settings_dispatch: the settings body dispatcher stays out of the map when it does not take
-the settings state as its second argument, which the runtime's hook reads the page from.
+the settings state as its second argument, which the runtime's hook reads the page from. The closure form of
+2.0.102180 has a name and a check of its own, settings_page_dispatch_closure.
 
 On code made up here. Run with `python -m pytest patcher/tests` or
 `python patcher/tests/test_settings_dispatch_args.py`.
@@ -32,8 +33,8 @@ class Image:
         return rva
 
 
-def in_the_map(*body):
-    put = {"SYMBOLS": [("settings_page_dispatch", lambda img: F, "discord.exe")], "file_key": lambda img: "discord.exe",
+def in_the_map(*body, name="settings_page_dispatch"):
+    put = {"SYMBOLS": [(name, lambda img: F, "discord.exe")], "file_key": lambda img: "discord.exe",
            "_section_page_offset": lambda img: PAGE, "_anchor": lambda img, name: (F, None)}
     saved = {k: getattr(P, k) for k in put}
     try:
@@ -43,8 +44,8 @@ def in_the_map(*body):
     finally:
         for k, v in saved.items():
             setattr(P, k, v)
-    assert "settings_page_dispatch" in out or [n for n, _ in errors] == ["settings_page_dispatch"]
-    return "settings_page_dispatch" in out
+    assert name in out or [n for n, _ in errors] == [name]
+    return name in out
 
 
 def test_the_state_is_the_second_argument():
@@ -88,6 +89,40 @@ def test_every_table_counts():
 
 def test_no_table():
     assert not in_the_map("mov rbx, rdx")
+
+
+LIST = ["mov rbx, qword ptr [rdi]", "mov r12, qword ptr [rdi + 8]", "mov r13, qword ptr [rdi + 0x10]",
+        "mov r14, qword ptr [rdi + 0x18]", "mov r15, qword ptr [rdi + 0x20]"]
+CLOSURE = ["mov rdi, r8", "mov esi, edx", "call 0x2000", *LIST, "mov rcx, qword ptr [r15]", "mov r8d, dword ptr [r15 + 8]",
+           "mov r9d, dword ptr [r15 + 0xc]", "call 0x3000", *TABLE, "mov rax, qword ptr [r13 + 0x18]", "mov rdx, r12", "call rax"]
+
+
+def closure(*changes):
+    code = list(CLOSURE)
+    for old, new in changes:
+        assert old in code
+        code = [new if line == old else line for line in code]
+    return in_the_map(*code, name="settings_page_dispatch_closure")
+
+
+def test_the_closure():
+    assert closure()
+    assert not in_the_map(*CLOSURE)                                        # never under the other form's name
+    assert not in_the_map("mov rbx, rdx", "call 0x2000", *TABLE, name="settings_page_dispatch_closure")
+
+
+def test_a_closure_of_another_kind():
+    for changes in (
+            [("mov rdi, r8", "mov rdi, r9")],                                                  # the list in another argument
+            [(LIST[3], "nop")], [(LIST[4], "mov r15, qword ptr [rdi + 0x28]")],                # four values, others
+            [(LIST[0], "mov r14, qword ptr [rdi]"), (LIST[3], "mov rbx, qword ptr [rdi + 0x18]")],   # the state isn't the first
+            [("mov esi, edx", "mov rdi, qword ptr [r8]")],                                     # the list is behind the third
+            [("mov rax, qword ptr [r13 + 0x18]", "mov rax, qword ptr [r12 + 0x18]")],          # vtable and data the other way round
+            [("mov rcx, qword ptr [r15]", "mov rcx, qword ptr [r14]")],                        # window and cx the other way round
+            [("mov r9d, dword ptr [r15 + 0xc]", "nop")],
+            [("call 0x3000", "mov r9, qword ptr [rbp + 0xb8]")]):                              # a fifth argument
+        assert not closure(*changes), changes
+    assert not in_the_map(*(x for x in CLOSURE if x not in TABLE), name="settings_page_dispatch_closure")
 
 
 if __name__ == "__main__":

@@ -59,6 +59,7 @@ FIELDS = {
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",
     "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
+    "tokio_context": "tokio's thread-local Context: its offset from the thread pointer (negative)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",
     "settings_prev_off": "settings HostState: offset of the previous page (on_page_changed compares against it)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
@@ -79,6 +80,9 @@ FIELDS = {
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
     "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
+    "picker_state": "ChatPaneView: offset of the message box's picker, u32 2: closed",
+    "picker_index": "ChatPaneView: offset of the picker's highlighted row",
+    "picker_kind": "ChatPaneView: offset of the character that opened the picker ('/': commands)",
     "ui_redraw_msg": "the window message that only draws (a value, not an offset)",
     "ui_redraw_token": "window RcBox: offset of the token the redraw handler compares first",
     "listeners_mouse_down": "gpui Window: offset of the mouse-down listener Vec",

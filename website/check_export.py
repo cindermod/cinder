@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
+import build
 import seo
 
 HERE = Path(__file__).resolve().parent
@@ -67,6 +68,22 @@ def check_names(page, text, names):
         raise ValueError(f'{page}: contains the plugin author name {found[1]}')
 
 
+def check_ids(page, text, ids):
+    # Authors may put their Discord id into a plugin, for the app. The site only names people.
+    if any(number in ids for number in re.findall(r'\d{17,20}', text)):
+        raise ValueError(f'{page}: contains the Discord id of a plugin author')
+
+
+def check_discord_ids():
+    ids = build.discord_ids()
+    if not ids:
+        raise ValueError('No author ids in the source: check build.discord_ids')
+    for folder in (OUTPUT, HERE / 'generated'):
+        for page in folder.rglob('*'):
+            if page.suffix in ('.html', '.txt', '.json', '.js', '.css', '.svg', '.xml', '.map'):
+                check_ids(page.name, page.read_text(encoding='utf-8'), ids)
+
+
 def check_authors():
     names = set(json.loads((HERE / 'generated/authors.json').read_text(encoding='utf-8')).values())
     # The team introduces itself on the About page, and the project's own name is everywhere.
@@ -80,6 +97,7 @@ def check_authors():
 
 def check_preview():
     check_authors()
+    check_discord_ids()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()

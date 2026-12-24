@@ -43,6 +43,20 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: capstone for Windows on ARM, built with Visual Studio's ARM64 tools
+        # capstone has no ready wheel for Windows ARM64, so pip builds it from its source with CMake and NMake, and they
+        # need the compiler's environment, which only vcvarsarm64.bat sets up. Python, capstone and every test stay
+        # ARM64; the next step finds them installed.
+        if: matrix.name == 'windows-arm64'
+        shell: cmd
+        run: |
+          set "VS="
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath`) do set "VS=%%i"
+          if not defined VS (echo no Visual Studio with the ARM64 C++ tools& exit /b 1)
+          call "%VS%\VC\Auxiliary\Build\vcvarsarm64.bat" >nul || exit /b 1
+          where cl nmake || exit /b 1
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt || exit /b 1
+          python -c "import capstone, platform; print('capstone', capstone.__version__, 'on', platform.machine())"
       - name: Install packages
         shell: bash          # it stops at the first command that fails, on Windows too
         run: |
@@ -68,6 +82,11 @@ jobs:
         run: bash runtime/platform/mac/build.sh
       - name: Every test for this system
         run: python tools/checks.py run --all --only ${{ matrix.only }} --within 85
+      - name: The ARM64 test programs, built for ARM64 and run
+        # The tests above run there as x64 programs. Only the programs' names, results and failed checks reach the log.
+        if: matrix.name == 'windows-arm64' && !cancelled()
+        timeout-minutes: 20
+        run: python runtime/test/arm64_programs.py
       - name: Dry runs of install.sh
         if: runner.os == 'Linux'
         run: |

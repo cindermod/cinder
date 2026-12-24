@@ -4,7 +4,7 @@
 //
 //   node tools/commit-title.mjs "fix(mac): keep the symbol map"     check one title
 //   node tools/commit-title.mjs --file .git/COMMIT_EDITMSG           check a message file (commit-msg hook)
-//   node tools/commit-title.mjs --range origin/main..HEAD            check every commit in a range
+//   node tools/commit-title.mjs --range origin/main..HEAD            check every commit in a range (not its merges)
 //
 // Exits 1 and prints what is wrong when a title does not match.
 import { execFileSync } from "node:child_process";
@@ -131,7 +131,6 @@ const HELP = `Commit titles: "type(scope): subject" (Conventional Commits).
   plugin work: plugin(PluginName): subject   e.g. plugin(ShowAllMessageButtons): show the delete button
   other scopes are lowercase and optional: fix(mac): ..., feat(installer): ..., docs: ...
   breaking change: feat(core)!: ...
-A big step for users can have a last line for the website: X-Milestone: Themes work on Linux.
 See CONTRIBUTING.md.
 `;
 
@@ -146,9 +145,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         ok = report("commit title", title.trimEnd(), known);
         ok = reportMilestone("milestone", text.split(/\r?\n/).filter(l => !l.startsWith("#")).join("\n")) && ok;
     } else if (args[0] === "--range") {
+        // A merge commit's title says nothing about a change, and an old one can't be reworded without rewriting
+        // the branch. (The commit-msg hook still checks a new one; tools/private-check.mjs reads them all.)
         // Errors of git and node name the range or the folder, so only a sentence of our own is printed.
         let out;
-        try { out = execFileSync("git", ["log", "--no-show-signature", "--format=%H %s", args[1], "--"], { encoding: "utf8", maxBuffer: 1 << 29, stdio: ["ignore", "pipe", "ignore"] }); } catch { stop("git can't read this range"); }
+        try { out = execFileSync("git", ["log", "--no-merges", "--no-show-signature", "--format=%H %s", args[1], "--"], { encoding: "utf8", maxBuffer: 1 << 29, stdio: ["ignore", "pipe", "ignore"] }); } catch { stop("git can't read this range"); }
         for (const line of out.split("\n").filter(Boolean)) {
             const sha = line.slice(0, 40), title = line.slice(41);
             ok = report(`commit ${sha.slice(0, 7)}`, title, known) && ok;

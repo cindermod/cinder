@@ -56,6 +56,11 @@ export default definePlugin({
     name: "ReverseImageSearch",
     description: "Adds ImageSearch to image context menus",
     authors: [Devs.Ven, Devs.Nuckyz],
+    privacy: [
+        { text: "Sends the address of the image you search for to the search engine you pick.",
+          contacts: ["lens.google.com", "yandex.com", "saucenao.com", "iqdb.org", "www.bing.com", "www.tineye.com", "imgops.com"] },
+    ],
+    security: [],
     tags: ["Media", "Utility"],
 
     contextMenus: {

@@ -91,14 +91,37 @@ choose Anonymous or Hidden. **Plugins** can give one plugin its own author list.
 `build.py` gives each author an id made from the name in the source, so saved
 choices survive a new build. The pages show no authors until the settings have
 loaded, and check_export.py makes sure that the exported pages contain no names.
+Discord ids that authors gave with their names never reach the site; check_export.py checks that too.
 The names are still in the public source, the app and the site's scripts.
 Going back to an admin service without these fields needs an older history.json.
+
+**Overview** also has the status pin of the home page. It is automatic at first:
+`components/pin.mjs` writes it from `components/release.json`, "In testing" before
+the release and "Out now" with the version after it. A text of your own replaces it
+until you press Back to automatic. If a release came out after you wrote the text,
+the editor asks whether it is still true, and the home page shows the automatic
+text until you press Keep it. An empty text means no pin. Without scripts and until
+the settings have loaded, visitors see the automatic pin.
 
 Publish changes together or restore a revision in History. An owner review
 cannot promote an unsigned or experimental file into the public list.
 Display settings cannot change map files, signing or executable releases.
 Only the single Discord ID configured on the origin can open the editor.
 Deploy the admin service before publishing an export that uses new settings.
+
+For the status pin, two files change on the origin: `admin/settings.mjs` and
+`admin/server.mjs`. They belong together.
+
+1. Copy `history.json` and both files to a backup.
+2. Replace both files and restart the service. Saved revisions keep working, and
+   so does an editor from before the change.
+3. Publish the export. If it is published first, the pin stays automatic and the
+   editor says that the service needs the update. Everything else can be saved.
+
+To go back, stop the service, restore both files and start it again. If something
+was published in the meantime, restore the copied `history.json` too: the older
+service doesn't start with fields it doesn't know. Publications made since the
+copy are lost then. The export can stay, its pin is automatic again.
 
 ## Publishing to https://cinder.inimi.dev/
 

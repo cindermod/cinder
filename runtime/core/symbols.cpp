@@ -86,12 +86,38 @@ uint8_t* cinder_exe_hi();   // platform/linux/win32.cpp: end of Phoenix's mapped
 bool cinder_exe_readable(const void* p, size_t n);   // platform/linux/win32.cpp: inside one PT_LOAD segment
 uint8_t* cinder_exe_end() { return g_exe ? cinder_exe_hi() : nullptr; }
 // Linux Phoenix allocates with glibc's malloc/aligned_alloc (no custom global allocator), so
-// __rust_dealloc(ptr, size, align) is free(ptr): Cinder provides it on every build, no finder.
+// __rust_alloc and __rust_dealloc(ptr, size, align) = free(ptr) are Cinder's own on every build, no
+// finder.
+static void* cinder_rust_alloc(size_t size, size_t align) {
+    return align <= 16 ? malloc(size) : aligned_alloc(align, (size + align - 1) & ~(align - 1));
+}
 static void cinder_rust_dealloc(void* p, size_t, size_t) { free(p); }
 static uint8_t* builtin_symbol(const char* name) {
+    if (strcmp(name, "rust_alloc") == 0) return (uint8_t*)&cinder_rust_alloc;
     if (strcmp(name, "rust_dealloc") == 0) return (uint8_t*)&cinder_rust_dealloc;
     return nullptr;
 }
+#elif defined(__APPLE__)
+#include <mach-o/loader.h>
+// The end of Phoenix's image: its highest segment's end, as gateway_mac.cpp's exe_range() reads it. nullptr if
+// the header isn't a 64-bit Mach-O.
+uint8_t* cinder_exe_end() {
+    const auto* h = (const mach_header_64*)g_exe;
+    if (!h || h->magic != MH_MAGIC_64) return nullptr;
+    const uint8_t* lc = (const uint8_t*)(h + 1);
+    uint64_t text_vm = 0, lo = UINT64_MAX, hi = 0;
+    for (uint32_t i = 0; i < h->ncmds; i++, lc += ((const load_command*)lc)->cmdsize) {
+        const auto* c = (const load_command*)lc;
+        if (c->cmd != LC_SEGMENT_64) continue;
+        const auto* s = (const segment_command_64*)c;
+        if (strcmp(s->segname, "__PAGEZERO") == 0) continue;
+        if (strcmp(s->segname, "__TEXT") == 0) text_vm = s->vmaddr;
+        if (s->vmaddr < lo) lo = s->vmaddr;
+        if (s->vmaddr + s->vmsize > hi) hi = s->vmaddr + s->vmsize;
+    }
+    return hi > lo ? g_exe + (hi - text_vm) : nullptr;
+}
+static uint8_t* builtin_symbol(const char*) { return nullptr; }
 #else
 static uint8_t* builtin_symbol(const char*) { return nullptr; }
 #endif

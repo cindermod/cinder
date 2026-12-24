@@ -1567,8 +1567,10 @@ constexpr const wchar_t* kOurFiles[] = {
 constexpr const wchar_t* kOurData[] = {
     L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
     L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
-    L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
-    L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
+    L"msglog.jsonl", L"msglog.jsonl.old", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
+    L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",
+    L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json",
+    L"cinder-settings-before-import-<seconds>.json.tmp", L"cinder-settings-before-import-<seconds>-<nn>.json.tmp", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
@@ -2369,8 +2371,8 @@ void start(bool install) {
     }
     if (install && S.phoenix.empty()) {
         S.status = S.channel == 0
-                       ? L"Discord's new desktop app was not found. Install it for this Windows account, open it once, then restart this installer."
-                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. Install it for this Windows account, open it once, then restart this installer.";
+                       ? L"Discord's new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder."
+                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder.";
         S.status_error = true;
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;

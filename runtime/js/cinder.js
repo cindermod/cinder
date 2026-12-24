@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -108,6 +108,7 @@
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
         ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["settings.backup", "settingsBackup settingsFlush", "A copy of the settings in a file, before an import changes them, and whether they were saved after it"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
@@ -918,7 +919,9 @@
                 return Object.fromEntries([...keys].map(k => [k, s.store[k]]));
             },
             use() { return s.store; },   // React hook in Vencord; here just the store
-            withPrivateSettings() { return s; },
+            // Cinder: takes the names too, so that an import knows them (cinder/vencordImport).
+            withPrivateSettings(keys) { s.privateKeys = keys ?? []; return s; },
+            privateKeys: [],
         };
         return s;
     }
@@ -944,12 +947,18 @@
     // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
     // definition is a user's. defining: the names since beginUser().
     const fromUser = new Set();
+    // Shown at each of them (core/plugin_notes.h has the same, and says so itself whatever comes from here).
+    const USER_SECURITY = "Not checked by Cinder. It can read your messages and act as you.";
+    const USER_PRIVACY = "Doesn't say what it does with your data.";
+    const NOTES = 5, NOTE_LENGTH = 140;
     let defining = null, usersOnly = false;
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
         if (/[\ud800-\udfff]/u.test(name)) throw mistake("definePlugin: the name has half an emoji in it");
+        // (the core refuses such a name: userplugins::good_name)
+        if (!name || /\p{Cc}/u.test(name)) throw mistake("definePlugin: the name is empty or has a control character in it");
         // From here on the name is this text: a getter could say something else later, or throw wherever Cinder asks for it.
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
@@ -1091,6 +1100,26 @@
     // (a plugin whose fields can't be read is on as its switch says: it doesn't start, but what it protects is held back)
     const says = f => { try { return !!f(); } catch { return false; } };
     // What a plugin from the user plugins folder says about itself doesn't count.
+    // Vencord's authors: [{ name, id: 123n }], as names and, in the same order, ids as text ("" for none). The id may also be
+    // text. Anything that isn't a Discord id counts as none (as core/plugin_authors.h, which reads them).
+    const plainIds = new Set();
+    const authorsOf = p => {
+        const authors = [p.authors ?? []].flat();
+        const idOf = a => {
+            const id = a && typeof a === "object" ? read(a, "id") : undefined;
+            if (typeof id === "number" && id !== 0 && !plainIds.has(p.name)) {
+                plainIds.add(p.name);
+                console.warn(`plugin ${p.name}: an author's id is a plain number. Those lose digits, so it isn't used. Write it with an n at the end (id: 1234n) or as text (id: "1234")`);
+            }
+            const digits = typeof id === "bigint" || typeof id === "string" ? String(id) : "";
+            return /^[1-9]\d{16,19}$/.test(digits) && BigInt(digits) < 1n << 64n ? digits : "";
+        };
+        const authorIds = authors.map(idOf);
+        return {
+            authors: authors.map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+            ...(authorIds.some(Boolean) ? { authorIds } : {}),
+        };
+    };
     const requiredOf = p => !fromUser.has(p.name) && says(() => p.required), onByDefault = p => !fromUser.has(p.name) && says(() => p.enabledByDefault);
     const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && !says(() => !hostUsable(p)));
 
@@ -1111,18 +1140,28 @@
     const noticeId = () => ++noticeSeq;
     // A protecting plugin that is on but not running: a notice that stays until it is switched off
     // (and the line on its page, hostNotes). Others only log it, as before. Without the bar (noticeShow
-    // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none.
+    // says false) it comes as a notification. cinderDownNotice: the id of its notice that is shown, 0 for none, and
+    // cinderDownText what it says.
     function downNotice(p, why, then = "Switch it off and on to try again.") {
         if (!protects(p.name)) return;
         p.cinderDown = why;
         try {
-            if (realFn("noticeShow")) {
-                if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
-                const id = noticeId();
-                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`, "", 4) ? id : 0;
-            }
+            if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
+            const id = noticeId();
+            p.cinderDownText = `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`;
+            p.cinderDownNotice = realFn("noticeShow") && N.noticeShow(id, p.cinderDownText, "", 4) ? id : 0;
+            if (!p.cinderDownNotice) downNotified(p);
         } catch { }
         noteGuarded();
+    }
+    const downNotified = p => { if (realFn("notify")) N.notify("Cinder", p.cinderDownText, ""); };
+    // Discord's bar turned out to be one Cinder can't use (core/notice.cpp give_up): a notice that was in it comes
+    // as a notification. This one is only downNotice's; the Notices API's own: C.noticeEvent (js/@api/Notices.js).
+    function noticeOff(id) {
+        const p = plugins.find(q => q.cinderDownNotice && String(q.cinderDownNotice) === String(id));
+        if (!p) return;
+        p.cinderDownNotice = 0;
+        downNotified(p);
     }
     function downCleared(p) {
         if (!p.cinderDown) return;
@@ -2560,12 +2599,12 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
-        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
+        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
@@ -2604,6 +2643,30 @@
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
+            // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
+            // user's own plugin, so its page says that first, and also when it says nothing about privacy.
+            // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
+            // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
+            const notesIn = (p, field, first) => {
+                const out = first ? [first] : [];
+                let had;
+                try {
+                    const list = p[field];
+                    if (!Array.isArray(list)) return null;
+                    had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
+                    for (let i = 0; i < had && out.length < NOTES; i++) {
+                        const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
+                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(said)) continue;
+                        out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
+                    }
+                } catch { return null; }
+                return out.length || !had ? out : null;
+            };
+            const saysOf = p => {
+                const own = fromUser.has(p.name);
+                return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
+                    security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
+            };
             const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
@@ -2614,7 +2677,8 @@
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: String(p.description ?? ""),
-                authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+                ...authorsOf(p),
+                ...saysOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
@@ -2649,6 +2713,7 @@
                     const flag = k => says(() => p[k]), guards = !!protects(name);
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
+                        privacy: [], security: fromUser.has(name) ? [USER_SECURITY] : [],
                         enabledByDefault: !fromUser.has(name) && (flag("enabledByDefault") || flag("required")), required: requiredOf(p), protects: guards, hidden: false, menus: [], flux: [], options: [],
                         // (it doesn't run, but what it protects still comes here and is held back while it is on: down(), guardsSend)
                         gateway: guards ? Object.keys(FIELD_KEYS).flatMap(f => keysOf(p, f)) : [],
@@ -2863,7 +2928,7 @@
         // plugin's onMessageClick(msg, channel, event), as Vencord's MessageEventsAPI does. Commands
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
-        // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // before the click goes on. Returns JSON { cmds, prevented, channel } or "" (nothing to do).
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
@@ -2972,7 +3037,9 @@
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
-            const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
+            // The channel as the stores know it: its permission overwrites decide whether you can reply.
+            const channel = globalThis.__cinder.channelById?.(msg.channel_id)
+                ?? { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
@@ -2993,7 +3060,7 @@
             } finally {
                 uiQueue = null;
             }
-            return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
+            return cmds.length || prevented ? JSON.stringify({ cmds, prevented, channel: msg.channel_id }) : "";
         },
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },
