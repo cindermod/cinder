@@ -37,6 +37,7 @@ def home(tmp_path):
     backup.parent.mkdir(parents=True)
     backup.write_text(CLI)
     (root / "install.sh").write_text("exit 99\n")
+    (root / "discord.json").write_text("{}")     # just written: no look for a new Discord beside this start
     for name, script in [("notify-send", "exit 0"), ("fake-app", 'printf "%s\\n" "$@" > "$HOME/args"')]:
         path = root / name
         path.write_text("#!/bin/sh\n" + script + "\n")

@@ -22,7 +22,7 @@ On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -152,6 +152,8 @@ def main(out=None):
             write(os.path.join(fix, surl[len("https://"):]), pkg)
             compat[osarch]["builds"][SUPPORTED] = {"status": "ok", "cinder": "0.8.0", "gate": False, "url": surl,
                 "sha256": make_manifest.sha256_file(os.path.join(fix, surl[len("https://"):])), "size": len(pkg)}
+        if osarch.startswith("linux"):   # made a day ago: Discord stops a build after 14
+            compat[osarch]["builds"][PINNED]["built"] = int(time.time()) - 86400
         if osarch == "linux-x86_64":   # the Phoenix of home-linux-paused (its release id)
             compat[osarch]["builds"][PAUSED_BUILD] = {"status": "ok", "cinder": "0.8.0", "gate": False}
         for ch in ("stable", "ptb", "canary"):

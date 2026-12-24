@@ -106,6 +106,10 @@ def classify(name):
     return os_, arch, role
 
 
+# What install.sh linux_phoenix_build calls a Discord that Cinder didn't download.
+RELEASE_ID_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]{8,}(?:\.[0-9]+)*|sha256-[0-9a-f]{12}")
+
+
 def check_compat(compat):
     """compat.json minus _doc, checked. Raises ValueError on anything the installers would choke on."""
     out = {}
@@ -118,9 +122,11 @@ def check_compat(compat):
         for v, b in builds.items():
             if not VERSION_RE.fullmatch(v):
                 raise ValueError(f"compat.json {key}: {v} is not a Discord build number (a.b.c)")
+            if "release" in b and not RELEASE_ID_RE.fullmatch(str(b["release"])):
+                raise ValueError(f"compat.json {key} {v}: release must be the id in Discord's binary (2.0.<date>.<n> or sha256-<12 digits>)")
             if b.get("status") == "bad":     # known not to work: wins over a signed patch map
-                if not key.startswith("windows-"):
-                    raise ValueError(f"compat.json {key} {v}: only the Windows installer knows the status bad")
+                if not key.startswith(("windows-", "linux-")):
+                    raise ValueError(f"compat.json {key} {v}: only the Windows and Linux installers know the status bad")
                 if v == entry.get("pin") or "url" in b or "cinder" in b:
                     raise ValueError(f"compat.json {key} {v}: a bad build has no url or cinder, and isn't the pin")
                 continue
@@ -132,6 +138,8 @@ def check_compat(compat):
                 raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/... or https://dl.discordapp.net/distro/phoenix/...")
             if "url" in b and (not re.fullmatch(r"[0-9a-f]{64}", str(b.get("sha256", ""))) or not isinstance(b.get("size"), int)):
                 raise ValueError(f"compat.json {key} {v}: a build with a url needs its sha256 and size")
+            if key.startswith("linux-") and "url" in b and not (type(b.get("built")) is int and 1_700_000_000 < b["built"] < 4_000_000_000):
+                raise ValueError(f"compat.json {key} {v}: a Linux build with a url needs built, when Discord made it (seconds since 1970)")
         pin = entry.get("pin")
         if pin is not None and "url" not in builds.get(pin, {}):
             raise ValueError(f"compat.json {key}: pin {pin} needs a build entry with url, sha256 and size")
@@ -322,9 +330,9 @@ def manifest_text(m):
     for key, entry in m["discord"].items():
         rows.append(("unlisted", key, entry.get("unlisted", "pause")))
         for v, b in entry.get("builds", {}).items():
-            rows.append(("compat", key, v, b["status"], b.get("cinder", "-"), 1 if b.get("gate") else 0))
+            rows.append(("compat", key, v, b["status"], b.get("cinder", "-"), 1 if b.get("gate") else 0, b.get("release", "-")))
             if "url" in b:
-                rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0))
+                rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0, b.get("built", 0)))
     for r in rows:
         for v in r:
             if "\t" in str(v) or "\n" in str(v):

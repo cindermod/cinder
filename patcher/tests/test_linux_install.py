@@ -237,7 +237,8 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         write(os.path.join(data, "launcher.log"), "2026-12-22 12:00:01,250 INFO SECRET\n")
         write(os.path.join(data, "vpcore.log"), "12:00:01.250 SECRET\n")
         write(os.path.join(data, "redirect.log"), "12:00 my own letter\n")
-        write(os.path.join(data, "update.json"), "{}")     # just written: no check for updates beside this start
+        for name in ("update.json", "discord.json"):       # just written: no check for updates beside this start
+            write(os.path.join(data, name), "{}")
         halves = ("printf 'from https://site.example/SEC'; sleep 0.2; printf 'RET?q=SECRET %s\\n' end; printf 'in /home/SEC' >&2; "  # private-check: ok, made up
                   "sleep 0.2; printf 'RET/x\\n' >&2\n")
         write(os.path.join(data, "install.sh"), halves)

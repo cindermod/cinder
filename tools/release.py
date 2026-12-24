@@ -36,7 +36,7 @@ Standard library only.
 """
 import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
 from pathlib import Path
-import stat, tempfile, urllib.error, urllib.parse, urllib.request, zipfile, zlib
+import stat, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 from xml.parsers.expat import ExpatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +46,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
 sys.path.append(os.path.join(REPO, "patcher"))
 import check_linux_abi  # noqa: E402
+import linux_discord  # noqa: E402
 import make_manifest  # noqa: E402
 import mapbehind  # noqa: E402
 import net  # noqa: E402
@@ -607,7 +608,8 @@ def build(args):
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD")),
+        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
+        + pin_problem(manifest),
         "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
     }
@@ -816,6 +818,23 @@ def override_problems(args):
         if os.environ.get(k, "").strip():
             problems.append(f"{k} is set; unset it, a draft takes its version from the commit titles")
     return problems
+
+
+PIN_DAYS = 5   # a release whose Discord ends sooner would need the next one at once
+
+
+def pin_problem(manifest, now=None):
+    """Why the Linux Discord this release names isn't fit to go out (empty: it is): a build stops connecting 14 days
+    after Discord made it."""
+    entry = manifest["discord"].get("linux-x86_64") or {}
+    pin = entry.get("pin")
+    if pin is None:
+        return []
+    left = entry["builds"][pin]["built"] + linux_discord.LIFE - (time.time() if now is None else now)
+    if left >= PIN_DAYS * 86400:
+        return []
+    how = f"stops connecting in {left / 86400:.1f} days" if left > 0 else f"stopped connecting {-left / 86400:.1f} days ago"
+    return [f"the Linux pin in install/compat.json, Discord {pin}, {how}: test a newer build and pin that (at least {PIN_DAYS} days left)"]
 
 
 def local_problems(plan, args):

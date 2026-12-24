@@ -531,6 +531,31 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   `app.prev`; `--uninstall` removes them. A rollback removes `runtime/stamp`, so the next start
   scans with the old release again.
 
+### A new Discord
+
+Discord stops every build of its new app 14 days after it was made, and nothing updates that app on Linux.
+`patcher/linux_discord.py` warns, and renews the copy `install.sh` downloaded (`install.conf` `phoenix_owned`, with its
+`.cinder-phoenix` marker, not a link, and the one Cinder starts). Any other Discord only gets the warning.
+
+- **When it ends**: the app compares the clock with a date its build left in the binary, in the string
+  `discord-desktop-phoenix@<release><packaged, ms><commit><built, s>`. Cinder reads the same number, else the date in
+  `-dev.<YYYYMMDDhhmmss>.g<commit>`. Without either it says nothing, and goes by the day of the download.
+- **The look** runs with `linux.py --update-check`: every 6 hours at a start and while Discord runs, and at every start
+  once the build has ended (`runtime/discord-end`). `discord.json` is the state, `discord.lock` its lock.
+- **Which build**: one a release was tested with (`compat.json` of the newest signed manifest, `cinder` not newer than the
+  installed one, more than 3 days left) as soon as there is one. Else Discord's newest of the same channel, but only when
+  the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused
+  by this Cinder's scan.
+- **The mode** is `cinder --updates`: `notify` asks in a window (zenity, kdialog) before the download, once a day; `auto`
+  doesn't ask; `off` asks Discord nothing and only warns. Without a window to ask in, a notification names `cinder --update`.
+- **Download**: `.<name>.cinder-next*` beside the app, on the same disk. A download that was cut short goes on where it stopped. The
+  SHA-256 from Discord's answer has to fit. Then it is unpacked, scanned (everything Cinder requires has to be found) and marked
+  ready. Until then the installed app isn't touched, and after a failure the download goes.
+- **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
+  app stays as `<name>.old`. A start after a power cut between them finishes the swap or puts the old one back.
+- **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
+  that one has ended. This Cinder then doesn't take that build again.
+
 Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), and a
 rollback after a release that installs and scans fine but crashes at start (the crash fallback
 starts Discord without Cinder instead).

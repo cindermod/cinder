@@ -5,11 +5,16 @@
     "pin: the build the installers offer first when they download Phoenix (its url, sha256 and size",
     "must be filled in; url must be https://*.dl2.discordapp.net/distro/phoenix/... or",
     "https://dl.discordapp.net/distro/phoenix/...).",
-    "builds.<version>.status: ok (tested, everything works), partial (tested, some features off), bad (Windows only: known not",
-    "to work, so Cinder stays off on it even when a signed patch map fits; no cinder, no url, and never the pin).",
+    "builds.<version>.status: ok (tested, everything works), partial (tested, some features off), bad (Windows and Linux: known",
+    "not to work, so Cinder stays off on it even when a signed patch map fits; no cinder, no url, and never the pin).",
     "builds.<version>.cinder: the oldest Cinder version that works with it.",
     "builds.<version>.gate: true when Cinder's app-access patch opens Discord's access gate on it (tested in a VM), false when it",
     "can't. Left out: not known, so both Windows installers ask \"if this version allows it\" and report afterwards.",
+    "builds.<version>.built (Linux, needed with a url): when Discord made this build, in seconds since 1970. It stops connecting 14",
+    "days later, so the installer doesn't offer it after that, and tools/release.py refuses a pin that is about to end.",
+    "`python3 patcher/linux_discord.py BINARY` prints both this and the next one.",
+    "builds.<version>.release (Linux): the id the build's own binary carries. It is all that tells the build of a Discord that Cinder",
+    "didn't download, so without it a bad or needs-newer-Cinder build isn't recognized there.",
     "A Discord build missing here counts as not supported yet (install.sh --check-update pauses Cinder). On Windows a",
     "signed patch map that fits it exactly is enough: it needs no entry here.",
     "unlisted: what --check-update does with a Discord build missing here: pause (default) or try (start it with Cinder; the launcher scans it and falls back to stock Discord when the scan fails)."
@@ -67,6 +72,8 @@
         "gate": false,
         "note": "live-tested on the stock stable build: the scan finds 87 of 89 symbols, 98 plugins load, icons draw in text. Off on this build: toasts (logged only), message header and top decorations, DM row and member row decorators, the plugin message menu, message clicks, slash commands, RestAPI, voice colours and several plugins' own hooks (vpcore.log lists each). The Linux launcher never touches the access gate.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.101989/full.distro",
+        "built": 1797552934,
+        "release": "2.0.20261217224052.105",
         "sha256": "8db3777b002af772e2d6240ce61cb8360a52ab2f3bd8ba2e8caeed51e3862a6e",
         "size": 336413424
       }

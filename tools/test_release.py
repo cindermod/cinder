@@ -1100,6 +1100,29 @@ def test_token_and_network_errors(tmp_path):
         assert TOKEN not in str(e)
 
 
+
+def test_a_linux_pin_that_is_about_to_end_stops_a_release(tmp_path):
+    made, day = 1797552934, 86400
+    def manifest(**kw):
+        return {"discord": {"linux-x86_64": {"pin": "2.0.7", "builds": {"2.0.7": {"built": made}}, **kw}}}
+    assert release.pin_problem(manifest(), made + 8 * day) == []
+    assert "stops connecting in 4.0 days" in release.pin_problem(manifest(), made + 10 * day)[0]
+    assert "stopped connecting 1.0 days ago" in release.pin_problem(manifest(), made + 15 * day)[0]
+    assert release.pin_problem(manifest(pin=None), made + 15 * day) == [] and release.pin_problem({"discord": {}}, made) == []
+    # what the plan warns of stops a draft
+    plan, args = _plan(str(tmp_path))
+    assert not any("pin" in x for x in plan["warnings"])
+    with open(args.compat) as f:
+        listed = json.load(f)
+    listed["linux-x86_64"] = {"pin": "2.0.7", "builds": {"2.0.7": {
+        "status": "ok", "cinder": "0.1.0", "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.7/full.distro",
+        "sha256": "0" * 64, "size": 5, "built": 1_700_000_001}}}
+    with open(args.compat, "w") as f:
+        json.dump(listed, f)
+    args.out = str(tmp_path / "out2")
+    assert any("Discord 2.0.7, stopped connecting" in x for x in release.local_problems(release.build(args), args))
+
+
 if __name__ == "__main__":   # without pytest
     import pathlib
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

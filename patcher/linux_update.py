@@ -119,6 +119,13 @@ def set_mode(root, mode):
 
 # ---------------------------------------------------------------- the release
 
+def compat_version(entry, build):
+    """The version a manifest's "discord" entry has for build, which is a release id for a Discord that Cinder
+    didn't download (install.sh linux_phoenix_build)."""
+    builds = (entry or {}).get("builds") or {}
+    return next((v for v, b in builds.items() if build and (b or {}).get("release") == build), build)
+
+
 def assets(m):
     """{"bundle": the Linux bundle, "script": install.sh} of the manifest. ValueError when missing."""
     out = {}
@@ -286,6 +293,9 @@ def _check(paths, root, lx, cfg, discord, opener, now):
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
     have = U.parse_version(cur)
+    listed = (m.get("discord") or {}).get("-".join(OS_ARCH))
+    if have and U.parse_version(latest) >= have and isinstance(listed, dict):
+        st["discord"] = listed   # which Discord builds work: for linux_discord.py
     if have is None:
         st.update(state="idle", error="the installed version is unknown (no app/VERSION)")
     elif U.parse_version(latest) <= have:
@@ -295,7 +305,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         why = (st.get("last") or {}).get("why")
         st.update(state="idle", error=f"Cinder {latest} could not be installed for Discord {discord or ''} here"
                                       f"{f' ({why})' if why else ''} and was rolled back; waiting for a newer release or Discord build")
-    elif not U.supports(m, discord, OS_ARCH):
+    elif not U.supports(m, compat_version(listed, discord), OS_ARCH):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord} yet")
     elif U.parse_version(m.get("min_updater")) and U.parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"Cinder {latest} needs the installer: {command(root, lx)} --update")
@@ -348,6 +358,10 @@ def stage(paths, m, fbase, opener=U.open_url):
     return version
 
 
+def _release_ids(d, versions):
+    return sorted(d["builds"][v]["release"] for v in versions if d["builds"][v].get("release"))
+
+
 def _stage_files(dest, m, files, fbase, opener):
     """Download, unpack and record the checked payload. Keep the receipt digest in update.json."""
     dl = os.path.join(dest, "files")
@@ -373,7 +387,8 @@ def _stage_files(dest, m, files, fbase, opener):
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
     record = os.path.join(dest, "staged.json")
     U.write_json(record, {"trust": U.RELEASE_KEY, "version": m["version"], "build": build, "payload": payload, "staged": U.now_iso(),
-                          "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
+                          "discord_builds": U.good_builds(d) + _release_ids(d, U.good_builds(d)),
+                          "discord_bad": U.bad_builds(d) + _release_ids(d, U.bad_builds(d)), "unlisted": d.get("unlisted")})
     return buildinfo.sha256_file(record)
 
 
@@ -573,7 +588,7 @@ def _unpause(root, s):
             build = f.readline().strip()
     except OSError:
         return
-    if build in (s.get("discord_builds") or []) or s.get("unlisted") == "try":
+    if build in (s.get("discord_builds") or []) or (s.get("unlisted") == "try" and build not in (s.get("discord_bad") or [])):
         os.remove(path)
         _log(f"Cinder {s.get('version')} supports Discord {build}: no longer paused")
 
