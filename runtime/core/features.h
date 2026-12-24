@@ -102,7 +102,7 @@ bool cinder_feature_try(std::initializer_list<const char*> ids, F&& install) {
     return on;
 }
 template <class F>
-bool cinder_feature_try(const char* id, F&& install) { return cinder_feature_try({id}, std::forward<F>(install)); }
+bool cinder_feature_try(const char* id, F&& install) { return cinder_feature_try(std::initializer_list<const char*>{id}, std::forward<F>(install)); }
 
 // Inside an installer that makes no hook at start: whether it can do its work here.
 inline void cinder_feature_says(bool on) {

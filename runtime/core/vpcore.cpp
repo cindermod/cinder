@@ -542,7 +542,6 @@ static const std::filesystem::path& linux_data_dir() {
 }
 #endif
 
-#if !defined(_M_ARM64)
 // The features whose installers put in several, once the hooks are written (core/features.h; the others say so where they
 // are installed). needs: the functions they stand on, for the reason when one is off.
 static void feature_is(std::initializer_list<const char*> ids, bool on, std::initializer_list<const char*> needs) {
@@ -576,7 +575,7 @@ static void record_features() {
 #else
     feature_is({"color.user"}, g_text_colours, {"wrapped_line_paint"});
 #endif
-    feature_is({"image.paint"}, inline_pictures_on(), {"paint_image"});
+    cinder_feature_try("image.paint", inline_pictures_on);
     feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_send"});
     feature_is({"slot.serverList"}, ui_inject_site_on("rail_item"), {"ui_site_rail_item"});
     feature_is({"slot.account"}, ui_inject_site_on("account_panel"), {"user_panels_child_call"});
@@ -593,7 +592,6 @@ static void record_features() {
     cinder_feature_try("links.hook", cinder_link_hook_on);
 #endif
 }
-#endif
 
 static DWORD WINAPI vp_main(LPVOID self) {
     g_started_ms = plat::now_ms();
@@ -803,7 +801,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool display_name_install(); display_name_install(); }
     // Message clicks: handlers and the row's message id found per build (patcher, fields); where
     // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
-    { extern bool click_actions_install(); cinder_feature_try("message.click", click_actions_install); }
+    { extern bool click_actions_install(); cinder_feature_try({"message.click", "slot.message"}, click_actions_install); }
     // Modals: the hooks are confirmed in Phoenix's hook table and the lookup, options vtable and
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by
     // shape before use and replaced by the handle Phoenix's own lookup resolves.

@@ -33,6 +33,7 @@ export const FEATURE_SYMBOLS = {
     "slot.serverList": ["ui_site_rail_item"],
     "slot.account": ["user_panels_child_call"],   // (ui_site_account_panel: older builds of Windows and macOS)
     "message.click": ["click_row_render", "chat_pane_type_id"],
+    "slot.message": ["click_row_render", "chat_pane_type_id"],
     "channel.click": ["channel_list_click"],
     "text.messageHeader": ["header_time_build"],
     "text.authorName": ["header_author_name"],
@@ -44,13 +45,16 @@ export const FEATURE_SYMBOLS = {
     "text.typing": ["smolstr_new"],
     "color.user": ["paint_line"],
     "color.voice": ["voice_user_row", "voice_name_leaf"],
-    "image.paint": ["paint_image"],
     "spoilers.reveal": ["spoiler_is_open"],
     "loading.quotes": ["loading_tip_text"],
     "assets": ["asset_embedded_get"],
 };
-// Features that platform/linux/os.cpp answers itself, and the function that does.
-export const LINUX_ANSWERS = { "keys": "cinder_keys_on", "links.hook": "cinder_link_hook_on" };
+// Features that a function of the Linux code answers, whatever the patcher finds: [the file, the function].
+export const LINUX_ANSWERS = {
+    "keys": ["platform/linux/os.cpp", "cinder_keys_on"],
+    "links.hook": ["platform/linux/os.cpp", "cinder_link_hook_on"],
+    "image.paint": ["core/inline_icons.cpp", "inline_pictures_on"],
+};
 
 // name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them.
 export function symbolPlatforms() {
@@ -74,13 +78,13 @@ export function nativePatches() {
 }
 
 export function linuxStates() {
-    const on = symbolPlatforms(), os = read("platform/linux/os.cpp");
+    const on = symbolPlatforms();
     const there = names => names.length > 0 && names.every(n => {
         if (!on.has(n)) throw new Error(`patcher/cinder_symbols.py declares no ${n}`);
         return on.get(n).includes("l");
     });
     const states = Object.fromEntries(Object.entries(FEATURE_SYMBOLS).map(([f, names]) => [f, there(names) ? "yes" : "no"]));
-    for (const [f, fn] of Object.entries(LINUX_ANSWERS)) states[f] = new RegExp(`${fn}\\(\\) \\{ cinder_feature_none\\(\\)`).test(os) ? "no" : "yes";
+    for (const [f, [file, fn]] of Object.entries(LINUX_ANSWERS)) states[f] = new RegExp(`${fn}\\(\\) \\{ cinder_feature_none\\(\\)`).test(read(file)) ? "no" : "yes";
     const skipped = read("build.sh").match(/^SKIP="(.*)"/m)[1];   // not part of the Linux build
     for (const p of nativePatches()) {
         if (skipped.includes(`plugins/${p.dir}/`)) continue;
