@@ -204,7 +204,7 @@ def test_scan_only_remembers_a_failed_scan_and_says_so():
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     assert linux.main() == linux.EXIT_SCAN_FAILED
-                assert "exited with 3); Discord starts without Cinder" in err.getvalue()
+                assert "exited with 3); Discord starts without Cinder" in err.getvalue().splitlines()[-1]   # the line install.sh shows
                 assert ("remembered" in err.getvalue()) == (n == 2), err.getvalue()
             assert linux.read_stock(h.root)[0] == KEY
         finally:

@@ -2884,7 +2884,7 @@ def main():
     try:
         so = prepare(phoenix, runtime, root, a.rescan)
     except ScanFailed as e:
-        print(e.code, file=sys.stderr)
+        # (one line: the installer says the last one)
         if scan_failed(root, stamp(phoenix, runtime), e.why) >= FAIL_LIMIT:
             log("the same as at the last start: remembered, Discord starts without Cinder until Discord or Cinder "
                 f"changes ({cinder_command(load_conf(root))} --retry scans again)")
