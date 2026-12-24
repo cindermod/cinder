@@ -1544,7 +1544,8 @@ def _settle(paths):
 # What Cinder itself puts into app\\ besides the files in the list that comes with every release (install/make_manifest.py).
 # install.ps1 ($CinderAppFiles) and installer.cpp (kAppFiles) have the same names. The list is the last to go.
 APP_LIST = "cinder-files.txt"
-APP_FILES = ("Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", APP_LIST)
+APP_FILES = ("Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe",
+             "install-unfinished", APP_LIST)   # (install.ps1 writes that one until its install is finished)
 KEPT = "kept-files"   # nothing of Cinder's ever deletes it, no uninstall either
 _PART = r'[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]'
 PLAIN_PATH = re.compile(f"{_PART}(?:/{_PART})*")

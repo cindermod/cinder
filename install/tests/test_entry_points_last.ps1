@@ -16,13 +16,18 @@ if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
-        'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In') {
+        'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
+        'App-Leftovers', 'Is-Unfinished', 'Restore-OldApp', 'Swap-OldApp', 'Join-Halves', 'Lock-Held', 'Do-Install', 'Older-Release', 'Version-Ge',
+        # what makes the name of an old copy free, as it really is
+        'Set-Aside', 'Has-Phoenix', 'Is-Phoenix', 'Is-Marked', 'Is-Recorded', 'Real-Path', 'Folder-Times', 'App-Names', 'Remove-App', 'Remove-Ours', 'Copies-In', 'Load-Remover', 'Start-Remover') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
 }
-$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$DiscordLnks' }, $true)
-. ([scriptblock]::Create($f.Extent.Text))
+foreach ($name in '$DiscordLnks', '$CinderAppFiles', '$CinderUnfinished') {
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $name }, $true)
+    . ([scriptblock]::Create($f.Extent.Text))
+}
 
 $top = Join-Path ([IO.Path]::GetTempPath()) ('cinder-order-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $top | Out-Null
@@ -36,7 +41,7 @@ $script:ProtoRoot = "$reg\discord"; $script:ProtoKey = "$($script:ProtoRoot)\she
 $script:UninstallKey = "$reg\Uninstall\Cinder"; $script:RunKey = "$reg\Run"
 $script:Phx = $script:DiscordDir; $script:PhxOwned = $null; $script:PhxVersion = '2.0.9'; $script:PhxChannel = 'stable'
 $CinderAppDll = 'cindercore.dll'; $DryRun = $false; $script:KeptStill = @(); $script:NotBack = @(); $script:Kept = $null
-if (-not ('CinderRemover2' -as [type])) { Add-Type 'public static class CinderRemover2 { public static bool Halted = false; }' }
+$script:KeptFiles = @(); $script:KeptPhoenix = @(); $script:StayedInApp = ''; $script:Away = $null; $script:Stuck = @(); $script:Steps = New-Object Collections.ArrayList
 
 # What an install changes goes through Act or Save-Json: each of these can fail here, the nth of a run.
 ${function:Save-Json-Real} = ${function:Save-Json}
@@ -57,7 +62,26 @@ function Assert-NoDiscord { }
 function Linked-Elsewhere([switch]$Install) { }
 function Remove-Whole([string]$Path) { if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force } }
 function Remove-Unused([string]$Path) { Remove-Whole $Path }
-function Set-Aside([string]$Folder) { Remove-Whole $Folder }
+# A folder with a program's file in it open: Windows gives it no other name.
+${function:Move-Whole-Real} = ${function:Move-Whole}
+function Move-Whole([string]$From, [string]$To) { if ($script:Stuck -contains (Split-Path -Leaf $From)) { throw "a program has a file in $(Split-Path -Leaf $From) open" }; Move-Whole-Real $From $To }
+function Close-Cinder { $script:Stuck = @($script:Stuck | Where-Object { $_ -ne 'app' }); 'nothing running' }
+# Do-Install up to where it would download
+function Banner { }
+function Load-Manifest { }
+function Find-Phoenix { }
+function Assert-NotInBuilds { }
+function Show-Facts { }
+function Section([string]$Title) { }
+function Asset { return @{ } }
+function Fail([string]$Text) { throw $Text }
+function Step { throw 'goes on' }
+function Try-Update {
+    $script:Man = [pscustomobject]@{ missing = @(); files = @([pscustomobject]@{ role = 'script'; name = 'install.ps1' }); discord = [pscustomobject]@{ } }
+    $script:Release = $script:InstalledVersion = $script:ReleaseBuild; $script:OsArch = 'windows-x86_64'
+    $script:Record = To-Hash (Read-Json $script:RecordPath); $script:LCfg = To-Hash (Read-Json $script:LauncherCfg)
+    try { $null = Do-Install; return 'up to date' } catch { return "$_" }
+}
 # Cinder.exe --build-only: writes down which Discord it may build for, and what of this run was there by then
 function First-Build {
     $script:AtBuild = Entries
@@ -67,7 +91,8 @@ function First-Build {
         foreach ($l in @(Get-ChildItem -LiteralPath $top -Recurse -Filter *.lnk)) { if ((Read-Shortcut $l.FullName).target -ieq "$script:AppDir\Cinder.exe") { Remove-Item -LiteralPath $l.FullName } }
         Remove-Item -LiteralPath "$script:AppDir\Cinder.exe"; return
     }
-    if ($script:Build -eq 'fails') { throw 'setup for this version of Discord failed' }
+    if ($script:Build -like 'stuck *') { $script:Stuck = $script:Build.Split(' ') }
+    if ($script:Build -eq 'fails' -or $script:Build -like 'stuck *') { throw 'setup for this version of Discord failed' }
     $script:Settings['allowed'] = @{ '2.0.9' = 'install' }
     Save-Json-Real $script:LauncherCfg $script:Settings
     if (-not (Reload-Settings)) { throw 'not read' }
@@ -87,7 +112,7 @@ function Entries {
     }
     return ((@($l) + @(Tree $script:ProtoRoot) + @(Tree $script:UninstallKey) + @(Tree $script:RunKey)) -join "`n").Replace("$top\", '')
 }
-function App { return "$(if (Test-Path -LiteralPath "$script:AppDir\Cinder.exe") { [IO.File]::ReadAllText("$script:AppDir\Cinder.exe") } else { 'none' })$(if (Test-Path -LiteralPath "$script:AppDir.old") { ', app.old' })" }
+function App { return "$(if (Test-Path -LiteralPath "$script:AppDir\Cinder.exe") { [IO.File]::ReadAllText("$script:AppDir\Cinder.exe") } else { 'none' })$(if (Test-Path -LiteralPath "$script:AppDir.old") { ', app.old' })$(if (Test-Path -LiteralPath "$script:AppDir\install-unfinished") { ', unfinished' })" }
 function Json([string]$Path) { return $(if (Test-Path -LiteralPath $Path) { (To-Hash (Read-Json $Path)).GetEnumerator() | Where-Object { $_.Name -ne 'installed' } | Sort-Object Name | ForEach-Object { "$($_.Name)=$(ConvertTo-Json $_.Value -Compress -Depth 5)" } } else { 'none' }) -join '; ' }
 
 $at = @{ put = 1; build = 2; links = 3; finish = 4 }
@@ -104,7 +129,8 @@ function Install([string]$Version, [string]$Build, [int]$FailAt, [string]$Mode =
 function Start-Pc([string]$Before) {
     Get-ChildItem -LiteralPath $top -Force | Remove-Item -Recurse -Force
     if (Test-Path -LiteralPath $reg) { Remove-Item -LiteralPath $reg -Recurse -Force }
-    foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Path "$top\$d" | Out-Null }
+    foreach ($d in 'programs', 'desktop', 'taskbar', 'Cinder') { New-Item -ItemType Directory -Path "$top\$d" | Out-Null }
+    $script:Stuck = @(); Start-Remover
     New-Item -Path $script:RunKey -Force | Out-Null
     Put "$top\new.dll" 'dll'; Put "$top\new.ps1" 'ps1'; Put "$script:DiscordDir\Discord.exe" 'discord'
     New-Shortcut "$top\programs\Discord.lnk" "$script:DiscordDir\Discord.exe" '' $top 'Discord' $null
@@ -124,12 +150,13 @@ try {
     foreach ($c in @('a fresh install', 'fresh', '2.0.0'), @('-Update', 'Replace', '2.0.0'), @('-Repair', 'Replace', '1.0.0'), @('-Update, alongside', 'Alongside', '2.0.0')) {
         $what, $from, $to = $c
         $mode = if ($from -eq 'fresh') { 'Replace' } else { $from }
+        $Update = $what -like '-Update*'
 
         Start-Pc $from
         $before = Entries; $cfg = Json $script:LauncherCfg; $rec = Json $script:RecordPath
-        $said = Install $to 'fails' 0 $mode
+        $ended = Install $to 'fails' 0 $mode
         Check "${what}: a first build that fails changes nothing that opens Cinder or Discord" (Entries) $before
-        Check "${what}: it ends there, with the reason" "$said | $($script:Order -join ' ')" 'setup for this version of Discord failed | 1 2'
+        Check "${what}: it ends there, with the reason" "$ended | $($script:Order -join ' ')" 'setup for this version of Discord failed | 1 2'
         if ($from -eq 'fresh') {
             Check "${what}: and says what is there" "$($script:Said[0]) | $($script:Started.Count) started" 'Discord''s shortcuts and links are as they were, and nothing opens Cinder. Its files are in Cinder. | 0 started'
         } else {
@@ -169,7 +196,7 @@ try {
             if ((Entries) -cne $(if ($done) { $good } else { $before })) { $bad += "$i ($($script:Names[$i - 1])): $(Entries)" }
             $r = To-Hash (Read-Json $script:RecordPath)
             if ("$($r['mode'])" -ne $(if ($from -eq 'fresh') { '' } else { $mode })) { $bad += "$i ($($script:Names[$i - 1])): the record says $($r['mode'])" }
-            if ((Install $to 'works' 0 $mode) -ne 'done' -or (Entries) -cne $good) { $bad += "$i ($($script:Names[$i - 1])): the next try" }
+            if ((Install $to 'works' 0 $mode) -ne 'done' -or (Entries) -cne $good -or (App) -cne $to) { $bad += "$i ($($script:Names[$i - 1])): the next try" }
         }
         Check "${what}: each of its $steps later steps fails, and what opens Cinder or Discord is as before" ($bad -join "`n") ''
 
@@ -185,9 +212,60 @@ try {
         New-Shortcut $gate "$script:AppDir\Cinder.exe" '--gate-only' $top 'Discord' $null
         $before = Entries
         $null = Install '2.0.0' $c[0] 0
-        $now = Get-RegValue $script:RunKey 'Cinder'
-        Check "a Cinder from before 1.0, the update $($c[0])" "$($now -eq $run) $(Test-Path -LiteralPath $gate) $((Entries) -ceq $before) | theirs: $(Get-RegValue $script:RunKey 'Discord') | $($script:Started -join ' ')" "$($c[1]) $($c[1]) $($c[1]) | theirs: theirs | $(if ($c[1]) { '1.0.0' } else { '2.0.0' }) --watch"
+        $left = Get-RegValue $script:RunKey 'Cinder'
+        Check "a Cinder from before 1.0, the update $($c[0])" "$($left -eq $run) $(Test-Path -LiteralPath $gate) $((Entries) -ceq $before) | theirs: $(Get-RegValue $script:RunKey 'Discord') | $($script:Started -join ' ')" "$($c[1]) $($c[1]) $($c[1]) | theirs: theirs | $(if ($c[1]) { '1.0.0' } else { '2.0.0' }) --watch"
     }
+    # What comes after a run that was stopped or could not put everything back: -Update from 1.0.0 to 2.0.0
+    $Update = $true; $mode = 'Replace'
+    Start-Pc 'Replace'; $before = Entries; $null = Install '2.0.0' 'works' 0; $good = Entries
+    $aside = "2.0.0, app.old, unfinished"
+
+    Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app' 0
+    Check 'somebody opened the new Cinder during its first build: it is closed, and the one from before is back' "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
+
+    Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app.old' 0
+    Check 'app.old can''t move: app stays there' "$(App) | $((Entries) -ceq $before)" "$aside | True"
+    Check 'and it says so' ($script:Said -join ' ').Replace("$top\", '') 'The Cinder from before is still in Cinder\app.old and could not go back (a program has a file in app.old open). Close programs that use a file in there or in Cinder\app, then run this again.'
+    Check '-Update is not up to date then' (Try-Update) 'goes on'
+    App-Leftovers
+    Check 'while it can''t move, nothing is lost' (App) $aside
+    $script:Stuck = @('app.old')
+    Check 'and no install replaces it' "$((Install '2.0.0' 'works' 0) -like 'The Cinder from before is still in *') | $(App)" "True | $aside"
+    $script:Stuck = @(); App-Leftovers
+    Check 'the next run brings it back first' "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
+
+    foreach ($first in $true, $false) {   # (with and without App-Leftovers: that one can't do it while Discord is open)
+        Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app.old' 0; $script:Stuck = @()
+        if ($first) { App-Leftovers }
+        $null = Install '2.0.0' 'fails' 0
+        Check "a second first build that fails, ${first}: still the one from before" "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
+    }
+
+    Start-Pc 'Replace'; Put "$top\stage\Cinder.exe" '2.0.0'; $script:ReleaseBuild = '2.0.0'; Put-App 'x' "$top\new.dll" "$top\new.ps1"
+    Check 'the window is closed during the first build' (App) $aside
+    Check '-Update after that goes on' (Try-Update) 'goes on'
+    foreach ($Uninstall in $true, $false) { App-Leftovers; Check "an uninstall ($Uninstall) needs nothing back" (App) $(if ($Uninstall) { $aside } else { '1.0.0' }) }
+
+    Start-Pc 'Replace'; $null = Install '2.0.0' 'stuck app.old app.failed' 0
+    Check 'neither of them can move: Discord opens without Cinder' "$(App) | $([regex]::IsMatch((Entries), 'Discord\.lnk > Cinder|command.*Cinder')) | $((Entries).Contains('desktop\Discord.lnk > Discord\Discord.exe mine'))" 'none, app.old | False | True'
+    $script:Stuck = @(); App-Leftovers
+    Check 'and the next run brings both back' "$(App) | $(Install '2.0.0' 'works' 0) | $(App) | $((Entries) -ceq $good)" '1.0.0 | done | 2.0.0 | True'
+
+    Start-Pc 'Replace'; $script:Stuck = @('app.new', 'app.old'); $null = Install '2.0.0' 'works' 0
+    Check 'the new files can''t go in, nor the old ones back: Discord opens without Cinder' "$(App) | $([regex]::IsMatch((Entries), 'Discord\.lnk > Cinder|command.*Cinder'))" 'none, app.old | False'
+
+    Start-Pc 'Replace'; Remove-Item -LiteralPath "$top\new.ps1"; $null = Install '2.0.0' 'works' 0
+    Check 'Put-App fails after the new files are in' "$(App) | $((Entries) -ceq $before)" '1.0.0 | True'
+
+    Start-Pc 'Replace'; $null = Install '2.0.0' 'works' 1
+    $null = Install '2.0.0' 'works' 0; $last = $script:Now
+    Start-Pc 'Replace'; $null = Install '2.0.0' 'works' $last
+    Check 'the last step fails: the new one stays, not finished' "$(App) | $((Entries) -ceq $before)" "$aside | True"
+    Check '-Update finishes that' "$(Try-Update) | $(Install '2.0.0' 'works' 0) | $(App) | $((Entries) -ceq $good) | $(Try-Update)" 'goes on | done | 2.0.0 | True | up to date'
+
+    Start-Pc 'Replace'; Put "$script:AppDir\notes.txt" 'mine'; $null = Install '2.0.0' 'works' 0
+    Check 'a file in app that isn''t Cinder''s is kept' "$(App) | $(@(Get-ChildItem -LiteralPath "$script:CinderHome\kept-files" -Recurse -File | ForEach-Object { $_.Name }) -join ' ')" '2.0.0 | notes.txt'
+
     # a shortcut that was gone before this run: an update leaves it so, and its original stays for the uninstall; a repair brings it back
     foreach ($Update in $true, $false) {
         Start-Pc 'Replace'

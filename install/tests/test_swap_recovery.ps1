@@ -13,7 +13,8 @@ $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Lock-Held', 'App-Leftovers', 'Move-Whole', 'Held-File', 'Files-In', 'Join-Halves', 'Only-In', 'Remove-Hollow', 'Raw-Path', 'Is-There', 'Is-Link') {
+$CinderUnfinished = 'install-unfinished'; $Uninstall = $CheckUpdate = $false
+foreach ($name in 'Is-Unfinished', 'Restore-OldApp', 'Lock-Held', 'App-Leftovers', 'Move-Whole', 'Held-File', 'Files-In', 'Join-Halves', 'Only-In', 'Remove-Hollow', 'Raw-Path', 'Is-There', 'Is-Link') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))

@@ -13,7 +13,8 @@ RUN = r"""
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
 . (Join-Path (Split-Path $env:T_SCRIPT) 'tests\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($n in 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'App-Leftovers', 'Join-Halves', 'Only-In', 'Lock-Held', 'Put-App') {
+foreach ($n in 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'App-Leftovers', 'Join-Halves', 'Only-In', 'Lock-Held', 'Put-App',
+        'Is-Unfinished', 'Restore-OldApp', 'Swap-OldApp') {
     . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text))
 }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
@@ -26,7 +27,9 @@ function Set-Aside([string]$Folder) { if ($env:T_HOLD -and $Folder.EndsWith('.ol
 function Assert-NoDiscord { }
 function Linked-Elsewhere([switch]$Install) { }
 function Stage-App([string]$Zip) { return "$env:T_TOP\stage" }
-$CinderAppDll = 'cindercore.dll'; $script:ReleaseBuild = '9.9.9'; $script:Held = $null
+$CinderAppDll = 'cindercore.dll'; $CinderUnfinished = 'install-unfinished'; $Uninstall = $CheckUpdate = $false
+function Clear-OldCopy([string]$Folder) { "goes: $(Split-Path -Leaf $Folder)" | Out-Host }
+$script:ReleaseBuild = '9.9.9'; $script:Held = $null
 $script:Away = $null; $script:CinderHome = "$env:T_TOP\Cinder"; $script:AppDir = "$env:T_TOP\Cinder\app"
 try { . ([scriptblock]::Create($env:T_DO)); 'done' } catch { "stopped: $_" }
 """
@@ -121,6 +124,62 @@ def test_an_install_that_cannot_swap_leaves_the_old_cinder(run, tmp_path, held):
     assert "stopped: " in said and f"a program has {home / held / '_internal' / 'a.dll'} open" in said and "goes: app.new" in said, said
     assert ("so Cinder was not changed" if held == "app" else "so nothing was changed") in said
     assert {n: t for n, t in tree(home).items() if not n.startswith("app.new/")} == before and not (home / "app.old").exists()
+
+
+PUT = "Put-App 'x' \"$env:T_TOP\\new.dll\" \"$env:T_TOP\\new.ps1\""
+MARK = "install-unfinished"
+
+
+def unfinished(home, *more):
+    put(home / "app", "Cinder.exe", "version.txt", MARK, *more)
+    put(home / "app.old", "Cinder.exe", "mine.txt")
+    return tree(home / "app"), tree(home / "app.old")
+
+
+@pytest.mark.parametrize("do", ["App-Leftovers", "Restore-OldApp"])
+def test_the_cinder_that_worked_comes_back_after_an_install_that_was_stopped(run, tmp_path, do):
+    home = tmp_path / "Cinder"
+    new, old = unfinished(home)
+    assert "goes: app.failed" in run(do)
+    assert tree(home / "app") == old and tree(home / "app.failed") == new and not (home / "app.old").exists()
+
+
+@pytest.mark.parametrize("why", ["it was finished", "the old one wasn't either", "no Cinder.exe in it", "an uninstall", "a check"])
+def test_otherwise_both_stay(run, tmp_path, why):
+    home = tmp_path / "Cinder"
+    unfinished(home)
+    if why == "it was finished":
+        (home / "app" / MARK).unlink()
+    if why == "the old one wasn't either":
+        put(home / "app.old", MARK)
+    if why == "no Cinder.exe in it":
+        (home / "app.old" / "Cinder.exe").unlink()
+    before = tree(home)
+    run({"an uninstall": "$Uninstall = $true; ", "a check": "$CheckUpdate = $true; "}.get(why, "") + "App-Leftovers")
+    assert tree(home) == before
+
+
+@pytest.mark.parametrize("held", ["app", "app.old"])
+def test_one_that_cannot_move_is_never_deleted(run, tmp_path, held):
+    home = tmp_path / "Cinder"
+    unfinished(home)
+    put(tmp_path / "stage", "Cinder.exe")
+    put(tmp_path, "new.dll", "new.ps1")
+    before = tree(home)
+    with open(home / held / "Cinder.exe"):
+        assert "done" in run("App-Leftovers") and tree(home) == before
+        said = run(PUT)
+        assert "stopped: The Cinder from before is still in" in said and f"a program has {home / held / 'Cinder.exe'} open" in said
+        assert {n: t for n, t in tree(home).items() if not n.startswith("app.new/")} == before
+
+
+def test_an_install_marks_the_new_cinder_and_keeps_the_one_that_worked(run, tmp_path):
+    home = tmp_path / "Cinder"
+    _, old = unfinished(home)
+    put(tmp_path / "stage", "Cinder.exe")
+    put(tmp_path, "new.dll", "new.ps1")
+    assert "done" in run("function Remove-Whole { }; " + PUT)
+    assert tree(home / "app.old") == old and (home / "app" / MARK).exists() and (home / "app" / "Cinder.exe").read_text() == "stage: Cinder.exe"
 
 
 def test_a_move_that_stopped_halfway_is_put_together(run, tmp_path):
