@@ -11,8 +11,8 @@
  * forces the dots' `focused` to false so Discord does not animate them; on Phoenix the dots' call
  * to the animation driver is told there is no animation).
  * The drawing happens in Phoenix's native UI, so the work is in this plugin's native.cpp (Cinder's
- * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled. Windows only
- * for now.
+ * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled. Windows and
+ * Linux.
  */
 
 import { Devs } from "@utils/constants";

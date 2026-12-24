@@ -14,7 +14,7 @@
  * channel's fields, not the getters this changes).
  * Phoenix draws forums natively, so the work is in this plugin's native.cpp: it answers Phoenix's
  * two default getters (web's getDefaultLayout / getDefaultSortOrder) with these settings while
- * the plugin is on. Windows only for now.
+ * the plugin is on. Windows and Linux.
  */
 
 import { definePluginSettings } from "@api/Settings";
