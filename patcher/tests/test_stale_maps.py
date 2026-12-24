@@ -243,7 +243,7 @@ def test_a_scanned_build_takes_its_first_map(built, tmp_path, monkeypatch, app_a
 REFUSED = {
     "a symbol less": (dict(symbols=("gateway_peek", "scan_only")), lambda: new_map(), "it lacks scan_only"),
     "a field less": ({}, lambda: new_map(fields={}), "it lacks row_message_id"),
-    "not signed": ({}, lambda: {**new_map(), "made": 3000}, "signature"),
+    "not signed": ({}, lambda: {**new_map(), "made": 3000}, "signed with the key"),
     "other files": (dict(sources={"Discord.exe": "ab" * 32}), lambda: new_map(), "for other files"),
     "other edits": (dict(edits=[]), lambda: new_map(), "the next build uses it"),
     "needs a newer Cinder": ({}, lambda: new_map(cinder_min="99.0.0"), "newer Cinder"),
@@ -368,7 +368,7 @@ def fitting(data=None, **over):
 FITS = {
     "it fits": (fitting, None),
     "no map": (None, None),
-    "changed after signing": (lambda: {**fitting(), "fields": {}}, "signature"),
+    "changed after signing": (lambda: {**fitting(), "fields": {}}, "signed with the key"),
     "another file": (lambda: fitting(program(b"\x90" * 4)), "not the file the map is for"),
     "a file that isn't there": (lambda: fitting(files={**fitting()["files"], "x.dll": {"stock_sha256": "ab" * 32}}), "x.dll"),
     "not for the program": (lambda: fitting(files={}), "it isn't for Discord.exe"),
