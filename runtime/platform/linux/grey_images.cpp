@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/hook_batch.h"
 #include "core/log.h"
 #include "core/seh.h"
 #include "core/symbols.h"
@@ -128,9 +129,10 @@ bool grey_images_install() {
     if (!g_div_paint) { vp_log("grey images: off, div_element_paint not found on this build"); return false; }
     uint8_t* p = cinder_symbol_opt("paint_image");
     MH_STATUS st = p ? MH_CreateHook(p, (void*)&image_hook, (void**)&g_image_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p, "paint_image");
     if (st != MH_OK) vp_log("grey images: paint_image: %s", MH_StatusToString(st));
     g_ready = st == MH_OK;
+    if (g_ready) cinder_hooks_when_out(p, [] { g_ready = false; });   // queued at start, and not in after all
     vp_log("grey images: %s", g_ready ? "on" : "off");
     return g_ready;
 }
