@@ -1610,8 +1610,8 @@ def restore_autostart():
                 text = f.read()
             kept = re.search(r"(?m)^X-Cinder-Exec=(.*)\n?", text)
             if kept:
-                text = text[:kept.start()] + text[kept.end():]
-                put_file(path, re.sub(r"(?m)^Exec=.*$", lambda _: "Exec=" + kept[1], text, count=1))
+                text, theirs = text[:kept.start()] + text[kept.end():], "Exec=" + kept[1]
+                put_file(path, re.sub(r"(?m)^Exec=.*$", lambda _: theirs, text, count=1))
         except (OSError, ValueError) as e:   # (ValueError: not UTF-8)
             log(f"could not change {path} back: {e}. It opens Cinder's launcher at login: turn that off in Discord's settings")
 
