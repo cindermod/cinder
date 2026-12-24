@@ -135,7 +135,17 @@ def test_build_map():
         assert m["removed"] == ["gateway_peek", "old_field", "old_symbol", "row_message_id"] and m["symbols"] == m["fields"] == {}
         assert m["missing"] == ["gateway_peek", "menu_user_kind_build", "old_symbol"]
         assert "removed" not in pm.build_map(d, "win", "x64", "stable", "0.36.0", earlier={"missing": ["gateway_peek"]})
+        # with a reason: a helper isn't missing; what was removed is, whatever could stand in for it
         info = json.load(open(os.path.join(d, "build.json")))
+        write(os.path.join(d, "build.json"), json.dumps({**info, "warnings": [*info["warnings"], {"patch": "symbol:ui_aux_1f", "error": "x"}]}).encode())
+        m = pm.build_map(d, "win", "x64", "stable", "0.36.0")
+        assert m["missing"] == ["menu_user_kind_build"] and m["not_in_this_build"] == {"ui_aux_1f": pm.map_notes.HELPER}
+        assert list(m)[list(m).index("missing") + 1] == "not_in_this_build"
+        text = pm.debug_jsonc(m, "x.json", info)
+        assert json.loads("\n".join(line.split("  // ")[0] for line in text.split("\n")[1:])) == m
+        last = {"removed": ["ui_aux_1f"], "missing": [], "not_in_this_build": {"ui_aux_1f": "x"}}
+        again = pm.build_map(d, "win", "x64", "stable", "0.36.0", earlier=last)
+        assert again["missing"] == ["menu_user_kind_build", "ui_aux_1f"] and "not_in_this_build" not in again
         write(os.path.join(d, "build.json"), json.dumps({**info, "status": "failed"}).encode())
         try:
             pm.build_map(d, "win", "x64", "stable", "0.36.0")
