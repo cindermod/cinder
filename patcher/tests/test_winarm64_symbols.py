@@ -857,6 +857,106 @@ def test_ui_x1_copies():
     called = SW_DESC[:7] + [("bl", "#0x7100")] + SW_DESC[7:]                 # a call ends x8 and x9
     assert W._x1_copies(called) == set()
 
+# Real instruction words (assembled with armasm64, read back with capstone) for the look-back helpers.
+WORDS = {
+    "mov w8, #0xff": 0x52801fe8, "strb w8, [x0, #0x10]": 0x39004008,
+    "stxr w8, w1, [x2]": 0x88087c41, "stlxr w8, w1, [x2]": 0x8808fc41, "stxp w8, x1, x2, [x3]": 0xc8280861,
+    "stlxp w8, x1, x2, [x3]": 0xc8288861, "ldp x9, x8, [sp]": 0xa94023e9, "ldr x9, [x8, #8]!": 0xf8408d09,
+    "ldr x9, [x8], #8": 0xf8408509, "swp w1, w8, [x2]": 0xb8218048, "ldadd w1, w8, [x2]": 0xb8210048,
+    "ldaddal w1, w8, [x2]": 0xb8e10048, "cas w8, w1, [x2]": 0x88a87c41, "bl": 0x94000000, "mov x8, x1": 0xaa0103e8,
+    "mov w8, #5": 0x528000a8, "mov x8, #0x18": 0xd2800308, "mov w8, #-1": 0x12800008,
+    "stxr w9, w8, [x2]": 0x88097c48, "str w8, [x1]": 0xb9000028, "cmp w8, #1": 0x7100051f, "stadd w1, [x2]": 0xb821005f,
+    "ldr q0, [x1]": 0x3dc00020, "ldr x8, [x1, #0x10]": 0xf9400828, "stur q0, [x0, #0x98]": 0x3c898000,
+    "str x8, [x0, #0xa8]": 0xf9005408, "movi d0, #0": 0x2f00e400, "ldp x9, x8, [x3], #0x10": 0xa8c12069,
+    "ld1 {v0.16b, v1.16b}, [x1]": 0x4c40a020, "mov v0.s[1], w8": 0x4e0c1d00,
+    "stp x29, x30, [sp, #-0x20]!": 0xa9be7bfd, "mov x29, sp": 0x910003fd, "str x1, [sp, #0x10]": 0xf9000be1,
+    "ldr x9, [x29, #0x10]": 0xf9400ba9, "strh w10, [sp, #0x10]": 0x790023ea, "add x8, sp, #0x10": 0x910043e8,
+    "add x8, sp, #0x18": 0x910063e8, "mov x19, x0": 0xaa0003f3, "stur q0, [x19, #0x98]": 0x3c898260,
+    "str x8, [x19, #0xa8]": 0xf9005668, "ldr q0, [x9]": 0x3dc00120, "ldr x8, [x9, #0x10]": 0xf9400928,
+    "ldr x9, [x1], #8": 0xf8408429, "ldr x8, [x1]": 0xf9400028, "str x8, [x0]": 0xf9000008,
+}
+
+
+def real(*names):
+    """The ops capstone reads from the real words of names."""
+    import capstone
+    code = b"".join(WORDS[n].to_bytes(4, "little") for n in names)
+    md = capstone.Cs(getattr(capstone, "CS_ARCH_ARM64", None) or capstone.CS_ARCH_AARCH64, capstone.CS_MODE_ARM)
+    out = [(x.mnemonic, x.op_str) for x in md.disasm(code, 0)]
+    assert len(out) == len(names), names
+    return out
+
+
+@pytest.mark.parametrize("between, want", [
+    ((), 0xff), (("stxr w9, w8, [x2]",), 0xff), (("str w8, [x1]",), 0xff), (("cmp w8, #1",), 0xff),
+    (("stadd w1, [x2]",), 0xff),
+    (("stxr w8, w1, [x2]",), None), (("stlxr w8, w1, [x2]",), None), (("stxp w8, x1, x2, [x3]",), None),
+    (("stlxp w8, x1, x2, [x3]",), None), (("ldp x9, x8, [sp]",), None), (("ldr x9, [x8, #8]!",), None),
+    (("ldr x9, [x8], #8",), None), (("swp w1, w8, [x2]",), None), (("ldadd w1, w8, [x2]",), None),
+    (("ldaddal w1, w8, [x2]",), None), (("cas w8, w1, [x2]",), None), (("bl",), None), (("mov x8, x1",), None),
+    (("mov w8, #5",), 5), (("mov x8, #0x18",), 0x18), (("mov w8, #-1",), 0xFFFFFFFF),
+])
+def test_const_w_real_words(between, want):
+    ops = real("mov w8, #0xff", *between, "strb w8, [x0, #0x10]")
+    assert W._const_w(ops, len(ops) - 1, "8") == want
+
+
+@pytest.mark.parametrize("between, want", [
+    ([], 0xff), ([("bfi", "x8, x9, #0, #8")], None), ([("movk", "w8, #1, lsl #16")], None),
+    ([("csel", "w8, w1, w2, eq")], None), ([("ldrb", "w8, [x0]")], None), ([("ldr", "x9, [x1, x8, lsl #3]")], 0xff),
+    ([("ldxr", "x8, [x1]")], None), ([("casp", "x8, x9, x2, x3, [x4]")], None), ([("blr", "x9")], None),
+    ([("b.eq", "#0x40")], 0xff), ([("tbnz", "w8, #0, #0x40")], 0xff), ([("ldr", "x8, [x29, #-8]")], None),
+])
+def test_const_w_made_up(between, want):
+    ops = [("mov", "w8, #0xff"), *between, ("strb", "w8, [x0, #0x10]")]
+    assert W._const_w(ops, len(ops) - 1, "8") == want
+    assert W._const_w([("strb", "wzr, [x0]")], 0, "zr") == 0
+
+
+FULL = {(0x98 + i, i) for i in range(0x18)}
+Q_PART = {(0x98 + i, i) for i in range(0x10)}
+X_PART = {(0xa8 + i, 0x10 + i) for i in range(8)}
+
+
+@pytest.mark.parametrize("between, want", [
+    ((), FULL), (("stxr w9, w8, [x2]",), FULL), (("movi d0, #0",), X_PART), (("mov w8, #5",), Q_PART),
+    (("ldp x9, x8, [x3], #0x10",), Q_PART), (("stxr w8, w1, [x2]",), Q_PART), (("ld1 {v0.16b, v1.16b}, [x1]",), X_PART),
+    (("mov v0.s[1], w8",), X_PART), (("bl",), set()),
+])
+def test_x1_copies_real_words(between, want):
+    ops = real("ldr q0, [x1]", "ldr x8, [x1, #0x10]", *between, "stur q0, [x0, #0x98]", "str x8, [x0, #0xa8]")
+    assert W._x1_copies(ops) == want
+
+
+@pytest.mark.parametrize("between, want", [
+    ((), FULL),
+    (("strh w10, [sp, #0x10]",), set()),                 # the slot is overwritten in part
+    (("bl",), FULL),                                     # no stack address in a register: the slot stays
+    (("add x8, sp, #0x10", "bl"), set()),                # the callee gets the slot's address
+    (("add x8, sp, #0x18", "bl"), FULL),                 # ... or only what is above it
+])
+def test_x1_copies_stack_slots_real_words(between, want):
+    # x1 is spilled through sp after a frame push and read back through x29: one slot
+    ops = real("mov x19, x0", "stp x29, x30, [sp, #-0x20]!", "mov x29, sp", "str x1, [sp, #0x10]", *between,
+               "ldr x9, [x29, #0x10]", "ldr q0, [x9]", "ldr x8, [x9, #0x10]", "stur q0, [x19, #0x98]",
+               "str x8, [x19, #0xa8]")
+    assert W._x1_copies(ops) == want
+
+
+def test_x1_copies_made_up():
+    assert W._x1_copies(real("ldr x9, [x1], #8", "ldr x8, [x1]", "str x8, [x0]")) == {(i, 8 + i) for i in range(8)}
+    spill = [("str", "q0, [sp, #0x20]"), ("ldr", "x8, [sp, #0x20]")]          # 8 of a 16-byte spill
+    assert W._x1_copies([("ldr", "q0, [x1]"), *spill, ("str", "x8, [x0]")]) == {(i, i) for i in range(8)}
+    narrow = [("str", "x8, [sp, #0x20]"), ("ldr", "q0, [sp, #0x20]")]         # more than was spilled
+    assert W._x1_copies([("ldr", "x8, [x1]"), *narrow, ("str", "q0, [x0]")]) == set()
+    moved = [("sub", "sp, sp, #0x40"), ("ldr", "x9, [sp, #0x48]")]              # sp moved: the slot is at +0x48
+    assert W._x1_copies([("str", "x1, [sp, #8]"), *moved, ("ldr", "x8, [x9]"), ("str", "x8, [x0]")]) == {(i, i) for i in range(8)}
+    lost = [("str", "x1, [sp, #8]"), ("sub", "sp, sp, x10"), ("ldr", "x9, [sp, #8]")]   # sp moved by an unknown amount
+    assert W._x1_copies([*lost, ("ldr", "x8, [x9]"), ("str", "x8, [x0]")]) == set()
+    stored = [("str", "x1, [sp, #8]"), ("str", "x9, [sp, x10]"), ("ldr", "x9, [sp, #8]")]  # a store we can't place
+    assert W._x1_copies([*stored, ("ldr", "x8, [x9]"), ("str", "x8, [x0]")]) == set()
+    assert W._x1_copies([("ldr", "x8, [x1]"), ("swp", "x2, x8, [x3]"), ("str", "x8, [x0]")]) == set()
+
 
 def sw_new(none_at=(0x2b8, 0x2d0)):
     return (0x130, [("mov", "w22, #0xff"), *[("strb", f"w22, [x19, #{a:#x}]") for a in none_at],

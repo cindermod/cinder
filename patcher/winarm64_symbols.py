@@ -936,94 +936,237 @@ def _switch_new(c):
     return found[f]
 
 
-def _const_w(ops, k, reg):
-    """The constant in w<reg> at ops[k] (the last `mov wR, #imm` before it, wzr = 0), else None.
-    Stores and compares only read their first register; anything else that names it first sets it."""
-    if reg == "zr":
-        return 0
-    for m, o in reversed(ops[:k]):
-        if m.startswith(("st", "cmp", "cmn", "tst", "cb", "tb")):
-            continue
-        if o.startswith(f"w{reg}, ") or o.startswith(f"x{reg}, "):
-            mm = _MOVW.match(o)
-            return int(mm.group(2), 0) & 0xFFFFFFFF if m == "mov" and mm and mm.group(1) == reg else None
+def _operands(o):
+    """The operands of an op string, split at the commas outside [] and {}."""
+    out, depth, cur = [], 0, ""
+    for ch in o:
+        if ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+_GPR = re.compile(r"^[wx](\d+)$")
+_FPR = re.compile(r"^(?:[bhsdq](\d+)|v(\d+)(?:\.\w+)?(?:\[\d+\])?)$")
+
+
+def _reg(r):
+    """One name for a register however it is written: "r8" for w8 and x8, "v8" for b8/h8/s8/d8/q8/v8
+    (also v8.16b and v8.s[1]), "sp" for sp and wsp, "zr" for wzr and xzr; None for anything else."""
+    r = r.strip()
+    if r in ("sp", "wsp"):
+        return "sp"
+    if r in ("wzr", "xzr"):
+        return "zr"
+    mm = _GPR.match(r)
+    if mm:
+        return "r" + mm.group(1)
+    mm = _FPR.match(r)
+    if mm:
+        return "v" + (mm.group(1) or mm.group(2))
     return None
 
 
-_REG = re.compile(r"^[xwqs](\d+)$")
+def _regs_in(operands):
+    """The registers named by operands, also inside a {list}."""
+    out = []
+    for p in operands:
+        for r in p.strip("{}").split(","):
+            n = _reg(r)
+            if n:
+                out.append(n)
+    return out
+
+
+_CALLED_OVER = frozenset([f"r{i}" for i in range(19)] + ["r30"] + [f"v{i}" for i in range(32)])
+_EXCLUSIVE_STORES = ("stxr", "stlxr", "stxp", "stlxp", "stxrb", "stxrh", "stlxrb", "stlxrh")
+_ATOMIC = re.compile(r"^(?:swp|ld(?:add|clr|eor|set|smax|smin|umax|umin))(?:a|al|l)?[bh]?$")
+_READS_ONLY = frozenset(("cmp", "cmn", "tst", "ccmp", "ccmn", "fcmp", "fcmpe", "fccmp", "fccmpe", "b", "br", "ret",
+                         "cbz", "cbnz", "tbz", "tbnz", "nop", "prfm", "prfum", "dmb", "dsb", "isb", "hint", "msr",
+                         "bti", "brk", "udf", "clrex", "yield", "csdb", "sev", "sevl", "wfe", "wfi", "svc"))
+
+
+def _written(m, o):
+    """The registers (as _reg names them) that the instruction m o can change. A call changes every
+    register a callee may: x0 to x18, x30 and the vector registers. Stores change only a base they
+    write back, the exclusive stores also their status register; swp and ld<op> change their second
+    register, cas their first one(s); loads every register before the address."""
+    if m in ("bl", "blr") or m.startswith(("blra", "blrab")):
+        return set(_CALLED_OVER)
+    if m in _READS_ONLY or m.startswith(("b.", "bc.", "br", "ret", "eret")):
+        return set()
+    if m.startswith(("pac", "aut", "xpac")) and not o:
+        return {"r30"}
+    ops = _operands(o)
+    mem = next((k for k, p in enumerate(ops) if p.startswith("[")), None)
+    out = set()
+    if mem is not None:
+        base = _reg(ops[mem].strip("[]!").split(",")[0])
+        if base and (ops[mem].endswith("!") or len(ops) > mem + 1):   # pre-index !, or post-index
+            out.add(base)
+        before = _regs_in(ops[:mem])
+        if m in _EXCLUSIVE_STORES:
+            out.add(before[0])
+        elif _ATOMIC.match(m):
+            out.update(before[1:2])
+        elif m.startswith("casp"):
+            out.update(before[:2])
+        elif m.startswith("cas"):
+            out.update(before[:1])
+        elif m.startswith("ld"):
+            out.update(before)
+        out.discard("zr")
+        return out
+    first = _regs_in(ops[:1])
+    out.update(first)
+    out.discard("zr")
+    return out
+
+
+def _const_w(ops, k, reg):
+    """The constant in w<reg> at ops[k]: from the last instruction before it that changes the
+    register, if that is `mov wR, #imm` (wzr = 0), else None. Reads the ops in a straight line."""
+    if reg == "zr":
+        return 0
+    want = "r" + reg
+    for m, o in reversed(ops[:k]):
+        if want not in _written(m, o):
+            continue
+        mm = _MOVWX.match(o)
+        return int(mm.group(2), 0) & 0xFFFFFFFF if m == "mov" and mm and mm.group(1) == reg else None
+    return None
+
+
+_MOVWX = re.compile(r"^[wx](\d+), #(-?0x[0-9a-f]+|-?\d+)$")
+_MEM_ADDR = re.compile(r"^\[(x\d+|sp)(?:, #(-?0x[0-9a-f]+|-?\d+))?\](!?)$")
+_SIZE_OF_REG = {"q": 16, "x": 8, "d": 8, "w": 4, "s": 4, "h": 2, "b": 1}
+
+
+def _mem_op(o):
+    """(registers, base, offset, writeback) of a load or store with an immediate offset, where
+    writeback is the amount the base changes by (0 for none), else None."""
+    ops = _operands(o)
+    mem = next((k for k, p in enumerate(ops) if p.startswith("[")), None)
+    if mem is None or mem == 0:
+        return None
+    mm = _MEM_ADDR.match(ops[mem])
+    if not mm:
+        return None
+    off = int(mm.group(2) or "0", 0)
+    if len(ops) == mem + 1:
+        return ops[:mem], mm.group(1), off, off if mm.group(3) else 0
+    if len(ops) == mem + 2 and not mm.group(2) and (pm := re.match(r"^#(-?0x[0-9a-f]+|-?\d+)$", ops[mem + 1])):
+        return ops[:mem], mm.group(1), 0, int(pm.group(1), 0)   # post-index: at the base, then moved
+    return None
 
 
 def _x1_copies(ops):
     """{(destination offset from x0, source offset from x1)} of the bytes ops copies from [x1] to
     [x0 + d] through registers, following x0/x1 into other registers, adds and writeback loads,
-    and spills to the stack (str/stur/stp, then ldr/ldur/ldp of the same slot). A call ends what
-    the caller-saved registers hold."""
-    val = {"x0": ("x0", 0), "x1": ("x1", 0)}   # register -> (argument, offset)
+    and spills to the stack (str/stur/stp, then ldr/ldur/ldp of the same slot). Stack addresses are
+    counted from sp at the start ("sp"), or from x29 as it came in ("fp"), so a slot is the same
+    through sp, x29 and registers made from them. An instruction that changes a register (see
+    _written: w and x, or q/d/s and v, are one register) ends what it held; a store ends the slots it
+    overlaps; a call ends the slots at or above any stack address a register holds then."""
+    val = {"r0": ("x0", 0), "r1": ("x1", 0), "sp": ("sp", 0), "r29": ("fp", 0)}   # register -> (what, offset)
     data = {}                                  # register -> (source offset, bytes)
-    slot = {}                                  # (base, offset) -> what a register held
+    slot = {}                                  # (sp or fp, offset) -> (what a register held, bytes)
     out = set()
-
-    def mem(o):
-        mm = re.match(r"^(.*?), \[(x\d+|sp)(?:, #(-?0x[0-9a-f]+|-?\d+))?\](!?)$", o)
-        if not mm:
-            return None
-        return mm.group(1).split(", "), mm.group(2), int(mm.group(3) or "0", 0), mm.group(4) == "!"
 
     def clear(r):
         val.pop(r, None)
         data.pop(r, None)
 
+    def stack(r, off):
+        v = val.get(r)
+        return (v[0], v[1] + off) if v and v[0] in ("sp", "fp") else None
+
+    def overwrite(kind, at, width):
+        for (k, a), (_, w) in list(slot.items()):
+            if k == kind and a < at + width and at < a + w:
+                del slot[(k, a)]
+
     for m, o in ops:
-        if m in ("bl", "blr"):
-            for r in list(val) + list(data):
-                n = _REG.match(r)
-                if n and int(n.group(1)) < 19 or r[0] in "qs":
-                    clear(r)
+        changed = _written(m, o)
+        if m in ("bl", "blr") or m.startswith("blra"):
+            escaped = {}
+            for r, v in val.items():
+                if r not in ("sp", "r29") and v[0] in ("sp", "fp"):
+                    escaped[v[0]] = min(escaped.get(v[0], v[1]), v[1])
+            for (k, a), (_, w) in list(slot.items()):
+                if k in escaped and a + w > escaped[k]:
+                    del slot[(k, a)]
+            for r in changed:
+                clear(r)
             continue
-        if m == "mov" and re.match(r"^x\d+, x\d+$", o):
-            d, s = o.split(", ")
+        if m == "mov" and (mm := re.match(r"^(x\d+|sp), (x\d+|sp)$", o)):
+            d, s = _reg(mm.group(1)), _reg(mm.group(2))
+            v, dv = val.get(s), data.get(s)
             clear(d)
-            if s in val:
-                val[d] = val[s]
+            if v:
+                val[d] = v
+            if dv:
+                data[d] = dv
             continue
-        if m == "add" and (mm := re.match(r"^(x\d+), (x\d+), #(0x[0-9a-f]+|\d+)$", o)):
-            d, s, k = mm.group(1), mm.group(2), int(mm.group(3), 0)
+        if m in ("add", "sub") and (mm := re.match(r"^(x\d+|sp), (x\d+|sp), #(0x[0-9a-f]+|\d+)$", o)):
+            d, s, k = _reg(mm.group(1)), _reg(mm.group(2)), int(mm.group(3), 0) * (1 if m == "add" else -1)
             v = val.get(s)
             clear(d)
             if v:
                 val[d] = (v[0], v[1] + k)
             continue
-        a = mem(o) if m in ("ldr", "ldur", "ldp", "ldrb", "str", "stur", "stp") else None
+        a = _mem_op(o) if m in ("ldr", "ldur", "ldp", "ldrb", "str", "stur", "stp") else None
         if a is None:
-            first = o.split(", ")[0] if o else ""
-            if _REG.match(first) and not m.startswith(("st", "cmp", "cmn", "tst", "b", "cb", "tb")):
-                clear(first)
+            if m.startswith("st"):   # a store this doesn't follow: its stack slots are gone
+                mem = next((p for p in _operands(o) if p.startswith("[")), "")
+                base = _reg(mem.strip("[]!").split(",")[0]) if mem else None
+                kind = val.get(base, ("",))[0] if base else ""
+                for key in [x for x in slot if x[0] == kind]:
+                    del slot[key]
+            for r in changed:
+                clear(r)
             continue
         regs, base, off, wb = a
-        bv = val.get(base)
+        b = _reg(base)
+        bv = val.get(b)
         if m.startswith("st"):
             for k, r in enumerate(regs):
-                width = 16 if r[0] == "q" else 8 if r[0] == "x" else 4
-                at = off + k * width
-                if base in ("sp", "x29"):
-                    slot[(base, at)] = ("val", val[r]) if r in val else ("data", data[r]) if r in data else None
-                elif bv and bv[0] == "x0" and r in data:
-                    src, n = data[r]
-                    out |= {(bv[1] + at + i, src + i) for i in range(n)}
-            continue
-        for k, r in enumerate(regs):                   # a load
-            width = 16 if r[0] == "q" else 8 if r[0] == "x" else 1 if m == "ldrb" else 4
-            at = off + k * width
-            held = slot.get((base, at)) if base in ("sp", "x29") else None
-            clear(r)
-            if held and held[0] == "val":
-                val[r] = held[1]
-            elif held and held[0] == "data":
-                data[r] = held[1]
-            elif bv and bv[0] == "x1" and m != "ldrb":
-                data[r] = (bv[1] + at, width)
-        if wb and bv:
-            val[base] = (bv[0], bv[1] + off)
+                width = _SIZE_OF_REG[r[0]]
+                at, rc = off + k * width, _reg(r)
+                where = stack(b, at)
+                if where:
+                    overwrite(*where, width)
+                    held = ("val", val[rc]) if rc in val else ("data", data[rc]) if rc in data else None
+                    if held:
+                        slot[where] = (held, width)
+                elif bv and bv[0] == "x0" and rc in data:
+                    src, n = data[rc]
+                    out |= {(bv[1] + at + i, src + i) for i in range(min(n, width))}
+        else:
+            for k, r in enumerate(regs):           # a load
+                width = 1 if m == "ldrb" else _SIZE_OF_REG[r[0]]
+                at, rc = off + k * width, _reg(r)
+                where = stack(b, at)
+                held, w = slot.get(where, (None, 0)) if where else (None, 0)
+                clear(rc)
+                if held and held[0] == "val" and width == 8 == w:
+                    val[rc] = held[1]
+                elif held and held[0] == "data" and w >= width:
+                    data[rc] = (held[1][0], min(held[1][1], width))
+                elif bv and bv[0] == "x1" and m != "ldrb":
+                    data[rc] = (bv[1] + at, width)
+        if wb and (m.startswith("st") or b not in {_reg(r) for r in regs}):
+            clear(b)
+            if bv:
+                val[b] = (bv[0], bv[1] + wb)
     return out
 
 
