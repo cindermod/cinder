@@ -21,6 +21,7 @@
 #include "core/context_menu.h"
 #include "core/menu_items.h"
 #include "core/gateway.h"
+#include "core/plugin_authors.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "plugins/messageLogger/logger.h"   // message cache (until core has a message store)
@@ -1528,8 +1529,12 @@ void register_plugins() {
         PluginDef d{};
         d.name = keep(p.value("name", "?"));
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
-        for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
-        plugin_notes::Notes notes = plugin_notes::read(p, p.value("user", true));
+        const bool user = p.value("user", true);
+        ShownAuthors authors = read_authors(p, user);
+        for (const std::string& name : authors.names) d.authors.push_back(keep(name));
+        d.author_ids = std::move(authors.ids);
+        d.more_authors = authors.more;
+        plugin_notes::Notes notes = plugin_notes::read(p, user);
         if (notes.unchecked) d.unchecked = plugin_notes::kUnchecked;
         for (const std::string& t : notes.privacy) d.privacy.push_back(keep(t));
         for (const std::string& t : notes.security) d.security.push_back(keep(t));
