@@ -2380,8 +2380,11 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
         vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", route.c_str());
         // (a refused message says why, from the JS thread, once this call is through)
-        if (g_mu.dead()) say_js_stopped();   // (cinder.js can't)
-        else if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
+        // After a fault cinder.js can't: said once at the fault (js_thread), then again only when what the user sent
+        // is refused, not for each request that Discord sends by itself.
+        const bool dead = g_mu.dead();
+        if (dead && fallback == "{}" && http_guard_user_sent(key)) say_js_stopped();
+        else if (!dead && fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
         return fallback;
     }
     return out;
