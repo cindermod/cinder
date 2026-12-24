@@ -127,6 +127,11 @@ void refresh_wanted() {
     { std::lock_guard<std::mutex> lk(g_mu); if (now < g_wanted.next) return; }
     std::string s;
     if (!cinder_js_user_color_texts(s)) return;   // JS is busy: ask at the next text
+    if (s == "?") {   // names keep their colour; asked again in a second, not at every text
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_wanted.next = now + 1000;
+        return;
+    }
     Wanted w;
     w.next = now + 1000;
     if (!s.empty()) {
