@@ -454,18 +454,22 @@ def test_settings_dispatch_width(monkeypatch):
 
 # --- ws_message_tag: gateway_poll's jump on gateway_ws_next's result
 
-WS, POLL, DEC, OTHER, TBL, LABEL = 0x3000, 0x1000, 0x4000, 0x5000, 0x9000, 0x1038
+WS, POLL, DEC, OTHER, TBL, LABEL = 0x3000, 0x1000, 0x4000, 0x5000, 0x9000, 0x1080
 
 
 def ws_select(msg=(3,), load=("ldrh", "w11, [x9, x8, lsl #1]"), width=2, cmp="x23, #0x17", tail_first=(),
-              outside=None):
+              outside=None, jump=None):
     """gateway_poll at 0x1000: the bl of ws_next, its Pending test, the select mapping (base 0x18, 8
-    branches), the u16 (or u8) table at 0x9000 and the 8 branches at 0x1038 + 8 * k, two
+    branches), the u16 (or u8) table at 0x9000 and the 8 branches at 0x1080 + 8 * k, two
     instructions each: a bl (gateway_decode_text for the cases in msg) and a b."""
     head = [("bl", f"#{WS:#x}"), ("ldr", "x23, [x19, #0x2a0]"), ("cmn", "x23, #2"), ("b.eq", "#0x1200"),
             ("sub", "x8, x23, #0x18"), ("cmp", cmp), ("mov", "w9, #8"), ("csel", "x8, x8, x9, gt"),
             ("adrp", f"x9, #{TBL:#x}"), ("add", "x9, x9, #0"), ("adr", f"x10, #{LABEL:#x}"), load,
             ("add", "x10, x10, x11, lsl #2"), ("br", "x10")]
+    if jump is not None:   # another shape of the jump: the 10 instructions after the csel
+        head = head[:8] + jump
+    assert len(head) <= (LABEL - POLL) // 4
+    head += [("nop", "")] * ((LABEL - POLL) // 4 - len(head))   # the branches start at LABEL
     cases = []
     for k in range(8):
         call = ("bl", f"#{DEC if k in msg else OTHER:#x}")
@@ -513,3 +517,24 @@ def test_ws_message_tag_field(monkeypatch):
     assert W.fields(img, {"gateway_ws_next": WS}, problems) == {"ws_message_tag": 27} and problems == []
     assert W.fields(img, {"gateway_ws_next": WS + 4}, problems) == {}
     assert problems and "is not the select poll" in problems[0]
+
+
+def test_ws_message_tag_registers(monkeypatch):
+    """The table and the label are the ones in the registers the load, the add and the br use."""
+    monkeypatch.setattr(W.U, "gateway_decode_text", lambda c: DEC)
+    ldr, add, br = ("ldrh", "w11, [x9, x8, lsl #1]"), ("add", "x10, x10, x11, lsl #2"), ("br", "x10")
+    tbl, lab = [("adrp", f"x9, #{TBL:#x}"), ("add", "x9, x9, #0")], [("adr", f"x10, #{LABEL:#x}")]
+    decoy_t = [("adrp", "x12, #0x7000"), ("add", "x12, x12, #0x10")]        # a table address in another register
+    decoy_l = [("adr", "x13, #0x1200")]                                     # a label in another register
+    assert W.ws_message_tag(ws_select(jump=decoy_t + tbl + decoy_l + lab + [ldr, add, br]), WS) == 27
+    assert W.ws_message_tag(ws_select(jump=tbl + decoy_t + lab + decoy_l + [ldr, add, br]), WS) == 27
+    bad = [
+        decoy_t + lab + [ldr, add, br],                                        # no table in x9
+        tbl + decoy_l + [ldr, add, br],                                        # no label in x10
+        tbl + lab + [ldr, ("add", "x10, x10, x12, lsl #2"), br],               # the add takes another entry
+        tbl + lab + [ldr, add, ("br", "x13")],                                 # the br jumps through another register
+        tbl + lab + [ldr, ldr, add, br],                                       # two table loads
+    ]
+    for jump in bad:
+        with pytest.raises(M.MachOError, match="not read as expected"):
+            W.ws_message_tag(ws_select(jump=jump), WS)

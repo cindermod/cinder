@@ -337,21 +337,7 @@ def _ws_dispatch(c, ws):
     j, idx, base_tag, n = _one(found, "ws_message_tag: the select mapping of gateway_ws_next's result")
     if not 6 <= n <= 16:
         raise M.MachOError(f"ws_message_tag: {n} branches")
-    tbl = label = width = None
-    for q in range(j + 1, len(window)):
-        y = window[q]
-        if y.mnemonic == "adrp" and tbl is None:
-            tbl = _adr_target(window, q)
-        elif y.mnemonic == "adr":
-            label = U._imm(y.op_str)
-        elif y.mnemonic == "ldrh" and y.op_str.endswith(f", {idx}, lsl #1]"):
-            width = 2
-        elif y.mnemonic == "ldrb" and re.match(rf"^w\d+, \[x\d+, {idx}\]$", y.op_str):
-            width = 1
-        elif y.mnemonic.startswith("ldr") and re.search(rf"\[x\d+, {idx}(, lsl #\d)?\]$", y.op_str):
-            raise M.MachOError(f"ws_message_tag: a table load this finder doesn't read ({y.mnemonic} {y.op_str})")
-    if None in (tbl, label, width):
-        raise M.MachOError("ws_message_tag: the jump table on gateway_ws_next's result is not read as expected")
+    tbl, label, width = _ws_table(window, j, idx)
     o = c.img.rva_to_off(tbl)
     raw = bytes(c.img.data[o:o + width * n])
     beg, end = c.img.func_of(poll)
@@ -359,6 +345,43 @@ def _ws_dispatch(c, ws):
     if len(cases) != n or any(not beg <= t < end for t in cases):
         raise M.MachOError("ws_message_tag: a branch of the select lies outside gateway_poll")
     return poll, base_tag, n, cases
+
+
+def _ws_table(window, j, idx):
+    """(table, label, width) of the jump after the csel at window[j] on the branch index idx, each
+    tied to the registers the jump really uses: the one load indexed by idx, `ldrh wE, [xT, idx,
+    lsl #1]` (u16) or `ldrb wE, [xT, idx]` (u8); `add xL, xL, xE, lsl #2`; `br xL`; the table is
+    what the last adrp/add pair into xT before the load makes, the label the last `adr xL` before
+    the add. Anything else (another load on idx, no such add or br, xT or xL not set there): MachOError."""
+    rest = window[j + 1:]
+    loads = []
+    for q, y in enumerate(rest):
+        mh = re.match(rf"^w(\d+), \[(x\d+), {idx}, lsl #1\]$", y.op_str) if y.mnemonic == "ldrh" else None
+        mb = re.match(rf"^w(\d+), \[(x\d+), {idx}\]$", y.op_str) if y.mnemonic == "ldrb" else None
+        if mh or mb:
+            m = mh or mb
+            loads.append((q, f"x{m.group(1)}", m.group(2), 2 if mh else 1))
+        elif y.mnemonic.startswith("ldr") and re.search(rf"\[x\d+, {idx}(, lsl #\d)?\]$", y.op_str):
+            raise M.MachOError(f"ws_message_tag: a table load this finder doesn't read ({y.mnemonic} {y.op_str})")
+    if len(loads) != 1:
+        raise M.MachOError(f"ws_message_tag: the jump table on gateway_ws_next's result is not read as expected "
+                           f"({len(loads)} table loads on {idx})")
+    q, entry, treg, width = loads[0]
+    add = next((k for k in range(q + 1, len(rest)) if rest[k].mnemonic == "add"
+                and re.match(rf"^(x\d+), \1, {entry}, lsl #2$", rest[k].op_str)), None)
+    if add is None:
+        raise M.MachOError("ws_message_tag: the jump table on gateway_ws_next's result is not read as expected (no add)")
+    lreg = rest[add].op_str.split(",")[0]
+    if rest[-1].mnemonic != "br" or rest[-1].op_str != lreg:
+        raise M.MachOError("ws_message_tag: the jump table on gateway_ws_next's result is not read as expected (br)")
+    tbl = next((_adr_target(rest, k) for k in range(q - 1, -1, -1)
+                if rest[k].mnemonic == "adrp" and rest[k].op_str.startswith(f"{treg}, ")), None)
+    label = next((U._imm(rest[k].op_str) for k in range(add - 1, -1, -1)
+                  if rest[k].mnemonic == "adr" and rest[k].op_str.startswith(f"{lreg}, ")), None)
+    if tbl is None or label is None:
+        raise M.MachOError("ws_message_tag: the jump table on gateway_ws_next's result is not read as expected "
+                           "(table or label not set in its register)")
+    return tbl, label, width
 
 
 def _case_calls(c, poll, at):
