@@ -255,7 +255,8 @@ def _builds(info):
 def names_of(root, lx, info, binary, folder):
     """What a compat entry may call this Discord: its version, which only a copy Cinder downloaded tells, and the id
     install.sh linux_phoenix_build reads from the binary."""
-    names = [marker(folder)[0]] if folder else []
+    found = marker(folder) if folder else None
+    names = [found[0]] if found else []
     names.append(lx.phoenix_release(binary))
     if any(str(e.get("release")).startswith("sha256-") for e in _builds(info).values()):
         names.append("sha256-" + lx.phoenix_sha256(binary, root)[:12])
@@ -411,19 +412,22 @@ sys.exit(0 if d.is_finished() else "the brotli stream ends early")"""
 NODE_UNBROTLI = "process.stdin.pipe(require('zlib').createBrotliDecompress()).pipe(process.stdout)"
 
 
+def _quiet(cmd, timeout=None):
+    return subprocess.call(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+
+
 def decoder(folder):
     """The command that undoes brotli, as install.sh picks it; last a Python venv with the brotli module (from the internet)."""
     if shutil.which("brotli"):
         return ["brotli", "-dc"]
     if shutil.which("node"):
         return ["node", "-e", NODE_UNBROTLI]
-    quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    if subprocess.call([sys.executable, "-c", "import brotli"], **quiet) == 0:
+    if _quiet([sys.executable, "-c", "import brotli"]) == 0:
         return [sys.executable, "-c", PY_UNBROTLI]
     venv = beside(folder, ".venv")
     py = os.path.join(venv, "bin", "python")
     for cmd in ([sys.executable, "-m", "venv", venv], [py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "brotli"]):
-        if subprocess.call(cmd, **quiet) != 0:
+        if _quiet(cmd) != 0:
             raise OSError("Discord's package can't be unpacked: install the program brotli")
     return [py, "-c", PY_UNBROTLI]
 
@@ -442,8 +446,10 @@ def unpack(package, folder, dest):
     limit = os.path.getsize(package) * 3 * UNPACKED
     with open(package, "rb") as f:
         p = subprocess.Popen(decoder(folder), stdin=f, stdout=subprocess.PIPE)
+    tar = p.stdout
+    assert tar
     try:
-        with tarfile.open(fileobj=p.stdout, mode="r|") as t:
+        with tarfile.open(fileobj=tar, mode="r|") as t:
             for m in t:
                 name = m.name[2:] if m.name.startswith("./") else m.name
                 if not name.startswith("files/") or not name[6:].strip("/"):
@@ -456,7 +462,9 @@ def unpack(package, folder, dest):
                     limit -= m.size
                     if limit < 0:
                         raise ValueError("Discord's package unpacks to far more than it should")
-                    with t.extractfile(m) as src, open(path, "xb") as out:
+                    src = t.extractfile(m)
+                    assert src
+                    with src, open(path, "xb") as out:
                         shutil.copyfileobj(src, out, 1 << 20)
                         out.flush()
                         os.fsync(out.fileno())
@@ -466,12 +474,12 @@ def unpack(package, folder, dest):
                     os.symlink(m.linkname, path)
                 else:
                     raise ValueError(f"Discord's package has something that is no file: {name[:200]}")
-        while p.stdout.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
+        while tar.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
             pass
     except tarfile.TarError as e:
         raise ValueError(f"Discord's package can't be read ({e})")
     finally:
-        p.stdout.close()
+        tar.close()
         rc = p.wait()
     if rc != 0:
         raise ValueError(f"Discord's package can't be read (the decoder ended with {rc})")
@@ -565,8 +573,7 @@ def ask(title, body, yes):
         if shutil.which(cmd[0]):
             with contextlib.suppress(OSError):
                 try:
-                    rc = subprocess.call(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                         timeout=ASK_SECS + 60)
+                    rc = _quiet(cmd, ASK_SECS + 60)
                 except subprocess.TimeoutExpired:
                     return False
                 if rc in (0, 1, 5):   # (yes, no, no answer in time; anything else: the window never opened)
@@ -607,6 +614,7 @@ def _refresh(root, lx, opener, now, say, question):
         end = end_of(binary, st)
         write_end(root, end)
         folder = own_folder(root, lx, binary)
+        there = marker(folder) if folder else None
         info, mode = release_info(root), U.mode_of(LU.config(U.Paths(root)))
         mind_pause(root, lx, info, binary, folder, say)
         if st.get("state") == TRIAL and folder and running_for(folder) >= lx.CRASH_SECS:
@@ -616,13 +624,13 @@ def _refresh(root, lx, opener, now, say, question):
         if st.get("state") == TRIAL and folder and left is not None and left > WARN:   # (the old one is still needed)
             save(root, st)
             return 0
-        if not folder or mode == "off":
+        if not folder or not there or mode == "off":
             _forget(st, folder or lx.install_conf(root).get("phoenix_owned"))   # (Cinder starts another Discord by now)
             if left is not None and left <= WARN:
                 _warn(root, lx, st, end, now, say, bool(folder))
             save(root, st)
             return 0
-        current, channel = marker(folder)
+        current, channel = there
         bad = status_of(info, (current,)).get("status") == "bad"
         if left is None:   # its end is unknown: go by when it was downloaded
             left = os.path.getmtime(os.path.join(folder, MARKER)) + LIFE - now
@@ -814,9 +822,10 @@ def _start(root, lx, now, say):
         st["state"] = READY if marker(new) else ""
         save(root, st)
     binary = lx.load_conf(root).get("phoenix")
-    if not own_folder(root, lx, binary) or in_use(folder, old):
+    there = marker(folder)
+    if not there or not own_folder(root, lx, binary) or in_use(folder, old):
         return 0
-    if not _still_ready(root, lx, st, folder, marker(folder)[0], now, lx.patcher_hash()):
+    if not _still_ready(root, lx, st, folder, there[0], now, lx.patcher_hash()):
         _forget(st, folder)
         save(root, st)
         return 0
@@ -850,13 +859,12 @@ def _swapped(root, lx, st, folder):
 
 def _point_at(root, lx, folder):
     """linux.json, install.conf and the launcher name the binary that is in folder now."""
-    binary, conf = lx.phoenix_binary(folder), lx.load_conf(root)
-    if not binary:
+    binary, conf, found = lx.phoenix_binary(folder), lx.load_conf(root), marker(folder)
+    if not binary or not found:
         raise OSError(f"no Discord in {folder}")
-    version, _ = marker(folder)
     with open(os.path.join(folder, MARKER)) as f:
         channel = (f.read(200).split("\n") + ["", ""])[1]
-    LU.set_install_conf(root, phoenix=binary, discord_build=version, channel=channel, skipped="")
+    LU.set_install_conf(root, phoenix=binary, discord_build=found[0], channel=channel, skipped="")
     if conf.get("phoenix") != binary:
         conf["phoenix"] = binary
         lx.save_conf(root, conf)

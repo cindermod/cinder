@@ -5,7 +5,7 @@ and the notifications are stand-ins, and everything is in a temp folder. Linux o
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_discord.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, errno, hashlib, http.server, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, threading, time, unittest
+import contextlib, errno, hashlib, http.server, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, threading, time, typing, unittest
 import urllib.error
 from unittest import mock
 
@@ -52,7 +52,9 @@ class Server(http.server.ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server_port}"
-        self.files, self.latest, self.asked, self.stop_after, self.answer = {}, {}, [], None, None
+        self.files, self.latest, self.asked = {}, {}, []
+        self.stop_after: typing.Optional[int] = None
+        self.answer: typing.Optional[bytes] = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def offer(self, version, data, channel="stable", latest=True, sha=None):
@@ -69,11 +71,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        s, path = self.server, self.path.partition("?")[0]
+        s, path = typing.cast(Server, self.server), self.path.partition("?")[0]
         start = int((re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "") or [0, 0])[1])
         s.asked.append((path, start))
         if path == "/latest":
-            channel = re.search(r"channel=(\w+)", self.path)[1]
+            channel = self.path.partition("channel=")[2].partition("&")[0]
             data = s.answer if s.answer is not None else json.dumps({"full": s.latest.get(channel)}).encode()
         elif path in s.files:
             data = s.files[path]
@@ -90,8 +92,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Home:
-    def __init__(self, t, mode="notify", left=2.0, own=True, compat=None, cinder="1.0.0"):
-        self.t, self.root = t, os.path.join(t, "data")
+    def __init__(self, t, server, mode="notify", left=2.0, own=True, compat=None, cinder="1.0.0"):
+        self.t, self.server, self.root = t, server, os.path.join(t, "data")
         self.folder = os.path.join(t, "opt", "cinder-phoenix")
         self.binary = os.path.join(self.folder, "bin", "discord-phoenix")
         self.built = int(NOW + left * DAY) - LD.LIFE
@@ -109,7 +111,8 @@ class Home:
                                     "launcher": os.path.join(t, "bin", "cinder")})
         self.mode(mode)
         self.compat(compat or {})
-        self.said, self.questions, self.answer, self.maps, self.scans = [], [], True, {}, []
+        self.said, self.questions, self.maps, self.scans = [], [], {}, []
+        self.answer: typing.Optional[bool] = True
         self.now = NOW
 
     def put(self, name, data, mode=0o644):
@@ -174,8 +177,7 @@ def home(**kw):
             mock.patch.object(linux, "runtime_load_problem", lambda so: None), \
             mock.patch.object(linux, "notify", lambda *a: None), \
             contextlib.redirect_stderr(io.StringIO()):
-        h = Home(t, **kw)
-        h.server = server
+        h = Home(t, server, **kw)
         try:
             with mock.patch.object(linux, "run_scanner", h.scan):
                 yield h
@@ -341,7 +343,7 @@ def test_nothing_is_said_or_asked_while_there_is_time():
 
 # ---------------------------------------------------------------- which build
 
-def listed(entry, built=NOW - DAY, **kw):
+def listed(entry, built: object = NOW - DAY, **kw):
     return {"status": "ok", "cinder": "0.9.0", "built": built, **entry, **kw}
 
 
@@ -553,10 +555,14 @@ def test_a_new_cinder_scans_the_waiting_discord_again():
         assert h.here() == OLD and h.beside() == [] and h.state["state"] == ""
 
 
+def program_of(name):
+    return shutil.which(name) or "/bin/" + name
+
+
 def runs(folder):
     """A program from this folder that runs until it is killed. (A copy of sh: sleep may be one that goes by its name.)"""
     path = os.path.join(folder, "bin", "helper")
-    shutil.copy(shutil.which("sh"), path)
+    shutil.copy(program_of("sh"), path)
     return subprocess.Popen([path, "-c", "read x"], stdin=subprocess.PIPE)
 
 
@@ -936,9 +942,9 @@ def test_the_look_leaves_nothing_behind():
 
 def test_swap_crash_and_way_back_with_the_real_programs():
     """The real launcher and linux.py: a new Discord goes in, ends with an error twice, and the old one starts again."""
-    with open(shutil.which("sh"), "rb") as f:                # (ends at once: nothing to read)
+    with open(program_of("sh"), "rb") as f:                # (ends at once: nothing to read)
         good = f.read()
-    with open(shutil.which("false"), "rb") as f:
+    with open(program_of("false"), "rb") as f:
         broken = f.read()
     now = int(time.time())
     with home(mode="auto") as h:

@@ -306,8 +306,8 @@ def _check(paths, root, lx, cfg, discord, opener, now):
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
     have = U.parse_version(cur)
-    listed = (m.get("discord") or {}).get("-".join(OS_ARCH))
-    if have and U.parse_version(latest) >= have and isinstance(listed, dict):
+    listed, offered = (m.get("discord") or {}).get("-".join(OS_ARCH)), U.parse_version(latest)
+    if have and offered and offered >= have and isinstance(listed, dict):
         st["discord"] = listed   # which Discord builds work: for linux_discord.py
     if have is None:
         st.update(state="idle", error="the installed version is unknown (no app/VERSION)")
