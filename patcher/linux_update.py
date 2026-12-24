@@ -501,7 +501,9 @@ def _tick(root, lx, paths, opener, now, tell, request):
     except (KeyError, TypeError, ValueError):
         last = None   # never checked
     # Restart acts on the exact download shown, even if a scheduled check is overdue.
+    # (without "discord" the last check was an older Cinder's: linux_discord.py needs to know which builds work)
     due = req != "restart" and (req is not None or last is None or now - last >= CHECK_EVERY
+                                or ("discord" not in st and st.get("state") != "failed")
                                 or now < last or (st.get("state") == "failed" and now - last >= RETRY_EVERY))
     if (mode == "off" and req != "check") or not due:
         st["mode"] = mode

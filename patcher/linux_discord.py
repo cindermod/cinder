@@ -48,6 +48,7 @@ LOCK = "discord.lock"
 END = "discord-end"          # <data>/runtime/: when the installed build ends (epoch), for the launcher script
 MARKER = ".cinder-phoenix"   # install.sh's: version, channel
 READY, SWAPPING, TRIAL = "ready", "swapping", "trial"
+NO_NEWER = "there is no newer Discord yet"
 
 _log = LU._log
 
@@ -141,6 +142,11 @@ def save(root, st):
 
 def lock(root, timeout=0):
     return U.file_lock(os.path.join(root, LOCK), timeout=timeout)
+
+
+def _lately(at, now, secs):
+    """Said or asked less than secs ago. A time that is still to come is from a clock that was wrong: it doesn't count."""
+    return 0 <= now - (at or 0) < secs
 
 
 def _again_in(root, secs):
@@ -552,18 +558,20 @@ def ask(title, body, yes):
     """True for a yes, False for a no or no answer, None when there is nothing to ask with."""
     if not _screen():
         return None
-    quiet = {"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": ASK_SECS + 60}
     text = f"{title}\n\n{body}"
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-        if shutil.which("zenity"):
-            return subprocess.call(["zenity", "--question", "--title=Cinder", "--width=420", "--no-markup", f"--ok-label={yes}",
-                                    "--cancel-label=Not now", f"--timeout={ASK_SECS}", f"--text={text}"],
-                                   stdout=subprocess.DEVNULL, **quiet) == 0
-        if shutil.which("kdialog"):
-            return subprocess.call(["kdialog", "--title", "Cinder", "--yes-label", yes, "--no-label", "Not now", "--yesno", text],
-                                   stdout=subprocess.DEVNULL, **quiet) == 0
-        return None
-    return False
+    for cmd in (["zenity", "--question", "--title=Cinder", "--width=420", "--no-markup", f"--ok-label={yes}",
+                 "--cancel-label=Not now", f"--timeout={ASK_SECS}", f"--text={text}"],
+                ["kdialog", "--title", "Cinder", "--yes-label", yes, "--no-label", "Not now", "--yesno", text]):
+        if shutil.which(cmd[0]):
+            with contextlib.suppress(OSError):
+                try:
+                    rc = subprocess.call(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                         timeout=ASK_SECS + 60)
+                except subprocess.TimeoutExpired:
+                    return False
+                if rc in (0, 1, 5):   # (yes, no, no answer in time; anything else: the window never opened)
+                    return rc == 0
+    return None
 
 
 def _warning(end, now):
@@ -609,7 +617,7 @@ def _refresh(root, lx, opener, now, say, question):
             save(root, st)
             return 0
         if not folder or mode == "off":
-            _forget(st, folder)
+            _forget(st, folder or lx.install_conf(root).get("phoenix_owned"))   # (Cinder starts another Discord by now)
             if left is not None and left <= WARN:
                 _warn(root, lx, st, end, now, say, bool(folder))
             save(root, st)
@@ -637,12 +645,12 @@ def _refresh(root, lx, opener, now, say, question):
             if due:
                 why = next(iter(r["why"] for r in (st.get("refused") or {}).values() if r.get("patcher") == patcher), None)
                 return _failed(root, lx, st, end, now, say, due, f"the new Discord doesn't work with this Cinder ({why})" if why else
-                               "there is no newer Discord yet", every=CHECK_EVERY)
+                               NO_NEWER + ("" if left > 0 else ", or this computer's clock is wrong"), every=CHECK_EVERY)
             save(root, st)
             return 0
         if mode == "notify" and st.get("wanted") != offer["version"]:
             asked = st.get("asked") or {}
-            if asked.get("version") == offer["version"] and (not due or now - asked.get("at", 0) < (SAY_EVERY if left > 0 else SAY_ENDED)):
+            if asked.get("version") == offer["version"] and (not due or _lately(asked.get("at"), now, SAY_EVERY if left > 0 else SAY_ENDED)):
                 save(root, st)
                 return 0
             st["asked"] = {"version": offer["version"], "at": now}
@@ -653,7 +661,7 @@ def _refresh(root, lx, opener, now, say, question):
         if not _wanted(root, lx, offer, end, now, bad, say, question):
             return 0
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
-    with lock(root):
+    with lock(root, timeout=60):   # (a yes isn't lost to another look, which takes a moment)
         st = load(root)
         if st.get("state") in (READY, SWAPPING) or marker(folder) != (current, channel):   # changed while the question was open
             return 0
@@ -700,7 +708,7 @@ def _failed(root, lx, st, end, now, say, due, why, every=RETRY_EVERY, room=False
     st["error"] = why
     if due and end and end - now <= WARN:
         _warn(root, lx, st, end, now, say, True, why)
-    elif room and now - st.get("warned_at", 0) >= SAY_EVERY:
+    elif room and not _lately(st.get("warned_at"), now, SAY_EVERY):
         st["warned_at"] = now
         say("No room for a new Discord", why[0].upper() + why[1:] + ".")
     save(root, st)
@@ -709,11 +717,12 @@ def _failed(root, lx, st, end, now, say, due, why, every=RETRY_EVERY, room=False
 
 
 def _warn(root, lx, st, end, now, say, own, why=None):
-    if 0 <= now - st.get("warned_at", 0) < (SAY_EVERY if end > now else SAY_ENDED):
+    if _lately(st.get("warned_at"), now, SAY_EVERY if end > now else SAY_ENDED):
         return
     st["warned_at"] = now
     title, body = _warning(end, now)
-    how = f"To get a new one{' now' if why else ''}, quit Discord and run {LU.command(root, lx)} --update in a terminal." if own else \
+    how = "" if why and why.startswith(NO_NEWER) else \
+        f"To get a new one{' now' if why else ''}, quit Discord and run {LU.command(root, lx)} --update in a terminal." if own else \
         "Cinder didn't install it and doesn't replace it: get a newer one where you got this one."
     say(title, " ".join(x for x in (body, f"Cinder tried: {why}. It tries again later." if why else "", how) if x), end <= now)
 
@@ -771,7 +780,8 @@ def mind_pause(root, lx, info, binary, folder, say):
                 f.write(f"{names[0]}\n{now_file}\n")
             os.replace(path + ".new", path)
             say("Cinder doesn't work with this Discord", "Discord starts without Cinder until a Cinder or Discord update fixes it.")
-    elif build in names and e and (U.parse_version(e.get("cinder")) or (0,)) <= (U.parse_version(LU.installed_build(root)) or (0,)):
+    elif build in names and ((U.parse_version(e.get("cinder")) or (0,)) <= (U.parse_version(LU.installed_build(root)) or (0,)) if e
+                             else info.get("unlisted") == "try"):   # (as install.sh supported)
         os.remove(path)
         _log(f"Discord {build} works with this Cinder: no longer paused")
 
@@ -815,11 +825,12 @@ def _start(root, lx, now, say):
         raise OSError(f"{old} is in the way")
     st["state"] = SWAPPING
     save(root, st)
-    os.rename(folder, old)
     try:
+        os.rename(folder, old)
         os.rename(new, folder)
     except OSError:
-        os.rename(old, folder)
+        if not os.path.lexists(folder):
+            os.rename(old, folder)
         st["state"] = READY
         save(root, st)
         raise
@@ -864,6 +875,8 @@ def settle(st, folder):
 def ran(root, lx, rc, secs, now=None, say=None):
     """--exited, while a new Discord is on trial. True when the old one is back: start again."""
     now = time.time() if now is None else now
+    if load(root).get("state") != TRIAL:   # (without the lock, which a download may hold for minutes)
+        return False
     try:
         with lock(root, timeout=15):
             st = load(root)

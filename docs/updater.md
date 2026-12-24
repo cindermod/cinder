@@ -562,7 +562,10 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   named `discord`, `discordptb` or `discordcanary`, and Discord updates it there. Cinder then shows no date and no warning.
   Cinder's download never goes into such a folder: it is renewed instead.
 - **The look** runs with `linux.py --update-check`: every 6 hours at a start and while Discord runs, and at every start
-  once the build has ended (`runtime/discord-end`). `discord.json` is the state, `discord.lock` its lock.
+  once the build has ended (`runtime/discord-end`). `discord.json` is the state, `discord.lock` its lock. After an update from a
+  Cinder without this look, the first one also reads the release's list of tested builds, however new the last check is.
+- **A wrong clock**: Discord compares with this computer's clock too, so the warning is right even when the clock isn't. Once it is
+  set right, times and files from the future don't count: Cinder looks, asks and warns as usual.
 - **Which build**: one a release was tested with (`compat.json` of the newest signed manifest, `cinder` not newer than the
   installed one, more than 3 days left) as soon as there is one. Else Discord's newest of the same channel, but only when
   the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused

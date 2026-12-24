@@ -263,6 +263,36 @@ def test_a_yes_holds_when_the_download_fails():
         assert len(h.questions) == 1 and h.state["state"] == LD.READY
 
 
+def test_a_yes_holds_while_another_look_is_at_it():
+    with home() as h:
+        h.server.offer(NEW, fresh(NEW))
+        other = LD.lock(h.root)
+
+        def ask(*a):
+            other.__enter__()
+            threading.Timer(1, other.__exit__, (None, None, None)).start()
+            return True
+        LD.refresh(h.root, linux, now=h.now, say=lambda *a: None, question=ask)
+        assert h.state["state"] == LD.READY
+
+
+def test_a_clock_that_was_wrong_silences_nothing():
+    for answer in (False, None):
+        with home() as h:
+            h.server.offer(NEW, fresh(NEW))
+            h.answer, h.now = answer, NOW + DAY          # (a day ahead, then right again)
+            h.look()
+            h.now = NOW
+            h.look()
+            assert len(h.questions) == 2
+    with home(mode="off") as h:
+        h.now = NOW + 400 * DAY
+        h.look()
+        h.now = NOW
+        h.look()
+        assert ["no longer" in s[0] for s in h.said] == [True, False]
+
+
 def test_without_a_window_to_ask_in_it_names_the_command():
     with home() as h:
         h.server.offer(NEW, fresh(NEW))
@@ -348,6 +378,10 @@ def test_never_an_older_or_the_same_build():
             h.server.offer(version, fresh(version))
             h.look()
             assert h.beside() == [] and "no newer Discord" in h.state["error"]
+            assert "no newer Discord" in h.said[0][1] and "--update" not in h.said[0][1]     # (that would find none either)
+            h.now += 3 * DAY
+            h.look()
+            assert "clock is wrong" in h.said[1][1]
 
 
 def test_only_the_channel_the_app_is_from():
@@ -590,6 +624,29 @@ def test_the_new_app_can_not_be_moved_in():
         assert h.here() == OLD and h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
 
 
+def test_an_app_that_can_not_be_moved_keeps_its_warnings():
+    with home(mode="auto") as h:                    # (its folder is a mount point, say)
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        with mock.patch.object(os, "rename", side_effect=OSError(errno.EBUSY, "busy")):
+            assert h.start() == 0
+        assert h.here() == OLD and h.state["state"] == LD.READY
+        h.now += 3 * DAY
+        h.look()
+        assert h.said[-1][0] == "A new Discord is ready" and h.said[-1][2] is True
+
+
+def test_a_download_for_a_discord_that_is_no_longer_used_goes():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert h.beside() == [".cinder-phoenix.cinder-next"]
+        path = h.put("mine/bin/discord-phoenix", program(OLD, h.built), 0o755)
+        linux.save_conf(h.root, {**linux.load_conf(h.root), "phoenix": path})
+        h.look()
+        assert h.beside() == [] and h.here() == OLD and h.state["state"] == ""
+
+
 def test_an_update_by_hand_in_between():
     with home(mode="auto") as h:
         h.server.offer(NEW, fresh(NEW))
@@ -634,6 +691,13 @@ def test_but_not_to_one_that_no_longer_connects():
         assert linux.exited(h.root, "k", 139, 2) == linux.EXIT_STOCK and h.here() == NEW
 
 
+def test_an_exit_does_not_wait_for_a_download():
+    with home() as h, LD.lock(h.root):
+        LD.save(h.root, {"state": ""})
+        t0 = time.monotonic()
+        assert linux.exited(h.root, "k", 139, 2) == 0 and time.monotonic() - t0 < 5
+
+
 def test_a_new_discord_that_runs_ends_the_trial():
     with home(mode="auto") as h:
         swapped(h)
@@ -676,9 +740,11 @@ def test_a_bad_build_pauses_cinder_also_in_a_discord_cinder_did_not_download():
             h.compat({OLD: {"status": "ok", "cinder": "2.0.0", "release": rid}})        # (fixed, but not in this Cinder)
             h.look()
             assert os.path.exists(paused)
-            h.compat({OLD: {"status": "ok", "cinder": "1.0.0", "release": rid}})
-            h.look()
-            assert not os.path.exists(paused)
+            for back, unlisted, lifted in (({OLD: {"status": "ok", "cinder": "1.0.0", "release": rid}}, "pause", True), ({}, "pause", False), ({}, "try", True)):
+                h.put("data/paused", f"{build}\n{binary}\n")
+                h.compat(back, unlisted)
+                h.look()
+                assert os.path.exists(paused) != lifted, (back, unlisted)
 
 
 def test_a_bad_build_is_replaced_at_any_time():
@@ -717,6 +783,11 @@ def test_tell_falls_back_to_a_window():
             assert LD.ask("Title", "Body", "Download") is True
         with mock.patch.dict(os.environ, {"PATH": t}), mock.patch.object(LD, "_screen", return_value=False):
             assert LD.ask("Title", "Body", "Download") is None
+        for rc, answer in ((1, False), (5, False), (255, None)):       # no, nobody answered, a window that never opened
+            with open(os.path.join(t, "zenity"), "w") as f:
+                f.write(f"#!/bin/sh\nexit {rc}\n")
+            with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}):
+                assert LD.ask("Title", "Body", "Download") is answer, rc
 
 
 def said_by(fn, *a):
@@ -790,7 +861,7 @@ def launch(h, state=None, end=None, age=0, discord="exit 0", wait=None, **consts
 def test_the_launcher_looks_every_6_hours_and_at_every_start_after_the_end():
     later = int(time.time()) + 9999
     for state, end, age, due in ((None, None, 0, True), ("", later, 60, False), ("", None, 60, False), ("", later, 7 * 3600, True),
-                                 ("", 1000, 60, True), ("", "rubbish", 60, False)):
+                                 ("", 1000, 60, True), ("", "rubbish", 60, False), ("", later, -7 * DAY, True)):   # (last: the clock was wrong)
         with home() as h:
             calls, rc, _ = launch(h, state, end, age)
             assert rc == 0 and (["--update-check"] in calls) == due and ["discord"] in calls and ["--discord-start"] not in calls, (state, end, age)
@@ -821,6 +892,46 @@ def test_the_launcher_looks_while_discord_runs():
     with home() as h:
         calls, _, _ = launch(h, "", later, discord='touch -d "7 hours ago" "$T/data/discord.json"; sleep 7', wait=7, LOOK_EVERY=0)
         assert [c[0] for c in calls] == ["discord", "--update-check"]
+
+
+def in_session(sid):
+    """The programs of this session that run, and the files they hold."""
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        with contextlib.suppress(OSError, ValueError):
+            with open(f"/proc/{pid}/stat") as f:
+                state, _, _, its = f.read().rpartition(")")[2].split()[:4]
+            if int(its) == sid and state != "Z":
+                found[pid] = [os.readlink(f"/proc/{pid}/fd/{fd}") for fd in os.listdir(f"/proc/{pid}/fd")]
+    return found
+
+
+def test_the_look_leaves_nothing_behind():
+    """No program, lock or terminal is held once Discord has ended, also when the launcher itself was killed before."""
+    for killed in (False, True):
+        with home() as h:
+            launch(h, "", int(time.time()) + 9999, discord=': >"$T/up"; sleep 3', LOOK_EVERY=0 if killed else 60)
+            os.remove(os.path.join(h.t, "up"))
+            os.remove(os.path.join(h.root, "runtime", "stamp"))          # (so that this start takes the lock)
+            with open(os.path.join(h.t, "terminal"), "w") as out:
+                p = subprocess.Popen(["sh", os.path.join(h.t, "bin", "cinder")], env={**os.environ, "T": h.t}, stdin=subprocess.DEVNULL,
+                                     stdout=out, stderr=out, start_new_session=True)
+            stop = time.monotonic() + 20
+            while not os.path.exists(os.path.join(h.t, "up")) and time.monotonic() < stop:
+                time.sleep(0.05)
+            time.sleep(0.3)
+            programs = in_session(p.pid)
+            looks = [f for pid, f in programs.items() if os.path.join(h.t, "terminal") not in f]
+            assert len(looks) == 2, programs                             # (the loop and its sleep)
+            assert os.path.exists(os.path.join(h.root, "runtime", "start.lock"))
+            assert not any(name.endswith("start.lock") for files in programs.values() for name in files), programs
+            if killed:
+                p.kill()
+            p.wait(timeout=30)
+            stop = time.monotonic() + (20 if killed else 2)
+            while in_session(p.pid) and time.monotonic() < stop:
+                time.sleep(0.1)
+            assert not in_session(p.pid), killed
 
 
 def test_swap_crash_and_way_back_with_the_real_programs():
