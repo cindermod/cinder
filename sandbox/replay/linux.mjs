@@ -35,8 +35,12 @@ options:
 The results are in ROOT/runs/NAME/out; ROOT is $CINDER_REPLAY_DIR or ~/.cache/cinder-replay. Two runs at a time, the others wait.`;
 
 const ROOT = process.env.CINDER_REPLAY_DIR || path.join(os.homedir(), ".cache/cinder-replay"), HERE = import.meta.dirname, PLACES = 2, KEPT = 30;
-const runDir = name => { if (!/^[\w.-]{1,40}$/.test(name ?? "")) stop(`not a run's name: ${name}`); return path.join(ROOT, "runs", name); };
+const runDir = name => { if (!/^\w[\w.-]{0,39}$/.test(name ?? "")) stop(`not a run's name: ${name}`); return path.join(ROOT, "runs", name); };
 const read = (file, or = "") => { try { return fs.readFileSync(file, "utf8"); } catch { return or; } };
+// Only a folder that this file made itself is ever emptied or cleared away: a real folder, no link, with this file in it.
+const MARK = "made-by-cinder-replay", isMine = dir => { try { return fs.lstatSync(dir).isDirectory() && fs.lstatSync(path.join(dir, MARK)).isFile(); } catch { return false; } };
+const there = dir => !!fs.lstatSync(dir, { throwIfNoEntry: false });
+const mine = dir => isMine(dir) ? dir : stop(`${dir} was not made by a replay run (there is no ${MARK} in it, or it is a link): it is left alone. Take another name, or another CINDER_REPLAY_DIR.`);
 const wait = ms => new Promise(done => setTimeout(done, ms));
 function stop(why) { console.error(why); process.exit(2); }
 
@@ -56,9 +60,13 @@ function prepare(script) {
     if (o.size && !/^\d+x\d+$/.test(o.size)) stop("--size 1400x900");
     const name = o.name ?? String((fs.existsSync(path.join(ROOT, "runs")) ? fs.readdirSync(path.join(ROOT, "runs")) : []).reduce((n, d) => Math.max(n, Number(d) || 0), 0) + 1);
     const dir = runDir(name), out = path.join(dir, "out");
-    if (alive(name)) stop(`run ${name} is still there (linux.mjs stop ${name})`);
-    fs.rmSync(dir, { recursive: true, force: true });
+    if (there(dir)) {
+        mine(dir);
+        if (alive(name)) stop(`run ${name} is still there (linux.mjs stop ${name})`);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
     fs.mkdirSync(path.join(out, "userplugins"), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(dir, MARK), "This folder is a run of sandbox/replay/linux.mjs, which deletes it when it is an old one.\n");
     const settings = o.settings && JSON.parse(o.settings.trim().startsWith("{") ? o.settings : fs.readFileSync(o.settings, "utf8"));
     const plugins = o.plugins === "all" ? fs.readdirSync(path.join(tree, "runtime/plugins")).map(d => ["index.tsx", "index.ts", "index.jsx", "index.js"].map(f => read(path.join(tree, "runtime/plugins", d, f))).find(Boolean)).map(s => /^\s*name:\s*"([^"]+)"/m.exec(s ?? "")?.[1]).filter(Boolean) : o.plugins?.split(",");
     fs.writeFileSync(path.join(out, "run.json"), JSON.stringify({ ...(plugins && { plugins }), ...(settings && { settings }), ...(o.size && { size: o.size.split("x").map(Number) }), ...(o.stock && { stock: true }), ...(o["no-start"] && { start: false }), ...(o["no-retry"] && { retry: false }), ...(o.gdb && { gdb: true }),
@@ -85,7 +93,7 @@ function launch(name) {
 }
 const say = (out, text) => fs.appendFileSync(path.join(out, "run.txt"), `${text}\n`);
 async function holdPlace(name) {
-    const dir = runDir(name), { phoenix, tree, keep } = JSON.parse(fs.readFileSync(path.join(dir, "host.json"), "utf8")), out = path.join(dir, "out");
+    const dir = mine(runDir(name)), { phoenix, tree, keep } = JSON.parse(fs.readFileSync(path.join(dir, "host.json"), "utf8")), out = path.join(dir, "out");
     fs.writeFileSync(path.join(dir, "state"), "runs");
     const args = ["--phoenix", phoenix, "--tree", tree, "--run", dir, "--cache", path.join(ROOT, "cache"), "--", "dbus-run-session", "--config-file=/opt/replay/guest/linux/bus.conf", "--", "node", "/opt/replay/guest/linux/run.mjs"];
     const box = spawn(path.join(dir, "rig/guest/linux/enter.sh"), args, { stdio: "inherit" });
@@ -98,7 +106,7 @@ async function holdPlace(name) {
     if (!keep) fs.rmSync(path.join(dir, "home"), { recursive: true, force: true });
     if (!fs.existsSync(path.join(out, "done.txt"))) { say(out, `the sandbox ended without a verdict:\n${read(path.join(dir, "host.txt")).trim().split("\n").slice(-15).join("\n")}`); fs.writeFileSync(path.join(out, "done.txt"), "6\n"); }
     fs.writeFileSync(path.join(dir, "state"), "done");
-    const old = fs.readdirSync(path.join(ROOT, "runs")).map(d => [d, fs.statSync(path.join(ROOT, "runs", d)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(KEPT);
+    const old = fs.readdirSync(path.join(ROOT, "runs")).filter(d => isMine(path.join(ROOT, "runs", d))).map(d => [d, fs.statSync(path.join(ROOT, "runs", d)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(KEPT);
     for (const [d] of old) if (!alive(d)) fs.rmSync(path.join(ROOT, "runs", d), { recursive: true, force: true });
 }
 const pidOf = name => Number(read(path.join(runDir(name), "pid"))) || 0;
@@ -149,7 +157,8 @@ switch (o.help ? undefined : command) {
         if (!fs.existsSync(path.join(runDir(rest[0]), "out/ctl.sock")) || !alive(rest[0])) { console.error(fs.existsSync(runDir(rest[0])) ? `run ${rest[0]} takes no orders: ${what(rest[0])}` : `no run ${rest[0]}`); process.exitCode = 6; break; }
         process.exitCode = talk(rest[0], [], rest.length > 1 ? rest.slice(1).join(" ") : undefined); break;
     case "stop":
-        if (!fs.existsSync(runDir(rest[0]))) stop(`no run ${rest[0]}`);
+        if (!there(runDir(rest[0]))) stop(`no run ${rest[0]}`);
+        mine(runDir(rest[0]));
         if (!alive(rest[0])) { console.log(`run ${rest[0]} has ended already: ${what(rest[0])}`); break; }
         if (!fs.existsSync(path.join(runDir(rest[0]), "out/ctl.sock")) || talk(rest[0], ["--stop"], "", 20000)) try { process.kill(pidOf(rest[0]), "SIGTERM"); } catch { /* it ended */ }
         for (const end = Date.now() + 30000; alive(rest[0]);) {
@@ -164,7 +173,7 @@ switch (o.help ? undefined : command) {
     case "follow": process.exitCode = await follow(rest[0]) ?? 0; break;
     case "list": {
         const dir = path.join(ROOT, "runs");
-        for (const d of (fs.existsSync(dir) ? fs.readdirSync(dir) : []).sort((a, b) => fs.statSync(path.join(dir, a)).ctimeMs - fs.statSync(path.join(dir, b)).ctimeMs))
+        for (const d of (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(d => isMine(path.join(dir, d))).sort((a, b) => fs.statSync(path.join(dir, a)).ctimeMs - fs.statSync(path.join(dir, b)).ctimeMs))
             console.log(`${d}\t${what(d)}\t${path.basename(JSON.parse(read(path.join(dir, d, "host.json"), "{}")).tree ?? "")}\t${JSON.parse(read(path.join(dir, d, "out/run.json"), "{}")).script ?? ""}`);
         break;
     }

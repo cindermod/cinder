@@ -264,14 +264,22 @@ export class Desk {
     }
     // Ends the client as a logout of the desktop does. True when it ended by itself.
     async stop() {
-        if (this.running) this.running.leaves = true;
-        for (const { pid } of await this.discords()) try { process.kill(pid, "SIGTERM"); } catch { /* gone */ }
+        await this.signal("SIGTERM");
         const ended = await this.until(async () => !this.running && !(await this.discords()).length, 10000);
         if (!ended) { await this.kill(); await wait(500); }
         await this.discord.waitUntil(() => this.discord.sessions.size === 0, 5000);
         return !!ended;
     }
-    async kill() { if (this.running) this.running.leaves = true; for (const { pid } of await this.discords()) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    kill() { return this.signal("SIGKILL"); }
+    // Cinder's launcher first: while it still scans it would start the client after everything else has ended. (It becomes the client, so it
+    // may be in the list too.)
+    async signal(name) {
+        const first = this.running?.pid;
+        if (this.running) this.running.leaves = true;
+        const send = pid => { try { process.kill(pid, name); } catch { /* gone */ } };
+        if (first) send(first);
+        for (const { pid } of await this.discords()) if (pid !== first) send(pid);
+    }
     // Makes the client crash, to see that a run tells. Discord's own handler takes the first signal and waits for the fault to come again.
     async crash(signal = "SIGSEGV") { const [{ pid }] = await this.discords(); for (let i = 0; i < 5 && !this.gone; i++) { try { process.kill(pid, signal); } catch { /* gone */ } await wait(1000); } }
     async restart(options) { await this.stop(); return this.start(options); }

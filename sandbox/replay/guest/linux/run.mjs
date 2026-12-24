@@ -14,7 +14,7 @@ import { Checks, cinderLog, wait } from "../../check.mjs";
 import { makeWorld } from "../../world.mjs";
 import { Desk } from "./desk.mjs";
 import { tools } from "./tools.mjs";
-import { allowAll } from "./userplugins.mjs";
+import { allowAll } from "../userplugins.mjs";
 
 assertSealed();
 assertFresh();
@@ -35,7 +35,7 @@ const end = async (code, why) => {
     if (ending) return;
     ending = true;
     if (checks) fs.writeFileSync(path.join(OUT, "result.json"), JSON.stringify({ why, ...checks.summary() }, null, 2));
-    await desk?.stop().catch(() => { });
+    await (code === 3 ? desk?.kill() : desk?.stop())?.catch(() => { });   // 3: a network or a login that isn't made up, so at once
     for (const from of [cinderLog(cinder).file, path.join(cinder, "launcher.log"), path.join(cinder, "runtime/vp-symbols.json"), ...glob(path.join(HOME, ".local/state/discord-phoenix/logs")), path.join(cinder, "settings.json")])
         if (fs.existsSync(from) && fs.statSync(from).isFile()) fs.copyFileSync(from, path.join(OUT, path.basename(from)));
     print(why);

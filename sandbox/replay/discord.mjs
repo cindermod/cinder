@@ -245,7 +245,7 @@ export class PretendDiscord {
         Object.defineProperty(entry, "packed", { value: packed });
         let answer;
         if (entry.path.startsWith("/auth/")) { entry.body = null; entry.text = ""; }   // a typed password is never kept
-        if (host === API && login && login !== this.token) {
+        if (login && login !== this.token) {   // whichever host it was for
             entry.body = null;
             entry.text = "";
             this.alarm("a request came with a login that isn't the made-up one");

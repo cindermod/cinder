@@ -8,6 +8,7 @@ import { assertFresh, assertSealed, watchSeal } from "../seal.mjs";
 import { PretendDiscord } from "../discord.mjs";
 import { Checks, cinderLog } from "../check.mjs";
 import { Desk } from "./desk.mjs";
+import { allowAll } from "./userplugins.mjs";
 import * as build5 from "../build5.mjs";
 
 assertSealed();
@@ -21,7 +22,8 @@ const print = text => { console.log(text); add("run.txt", text); };
 const { only } = JSON.parse(fs.readFileSync(path.join(kit, "run.json"), "utf8"));
 
 const end = (code, why) => {
-    try { execFileSync("taskkill.exe", ["/F", "/IM", "Discord.exe"], { stdio: "ignore" }); } catch { /* none runs */ }
+    // Cinder.exe first: while it still patches it would start Discord after the run, with nobody watching.
+    for (const exe of ["Cinder.exe", "Discord.exe"]) try { execFileSync("taskkill.exe", ["/F", "/IM", exe], { stdio: "ignore" }); } catch { /* none runs */ }
     print(why);
     add("done.txt", String(code));
     process.exit(code);
@@ -45,6 +47,7 @@ const installed = path.join(cinder, "app", "Cinder.exe"), launcher = fs.existsSy
 if (!launcher) fs.cpSync(path.join(kit, "app"), app, { recursive: true });
 fs.mkdirSync(path.join(cinder, "userplugins"), { recursive: true });
 fs.cpSync(path.join(kit, "userplugins"), path.join(cinder, "userplugins"), { recursive: true });
+fs.writeFileSync(path.join(cinder, "user-plugins.json"), allowAll(path.join(cinder, "userplugins")));
 
 const log = cinderLog(cinder);
 const desk = new Desk({ exe: path.join(app, "Discord.exe"), launcher, cinder, out, discord, log });

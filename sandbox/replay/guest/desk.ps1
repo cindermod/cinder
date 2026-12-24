@@ -102,7 +102,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             'files' { $l = New-Object Collections.Specialized.StringCollection; [void]$l.Add($o.file); [Windows.Forms.Clipboard]::SetFileDropList($l) }
             # Every running Discord, and whether Cinder is in it
             'discords' { $value = @(Discords | ForEach-Object { @{ pid = $_.Id; path = $_.Path; window = $_.MainWindowHandle -ne [IntPtr]::Zero
-                cinder = @($_.Modules | Where-Object ModuleName -eq 'vpcore.dll').Count -gt 0 } }) }
+                cinder = @($_.Modules | Where-Object ModuleName -in 'cindercore.dll', 'vpcore.dll').Count -gt 0 } }) }
             'kill' { Discords | Stop-Process -Force }
             'windows' { $value = @([Desk]::Windows((Cinders))) }
             'press' { if (-not [Desk]::Press((Cinders), $o.button)) { throw "no button '$($o.button)'" } }

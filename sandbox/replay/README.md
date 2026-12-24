@@ -66,7 +66,8 @@ run was stopped or the sandbox is gone. A crash before the login is told with a 
 (`--no-retry`: not). `do` has 0 when the order went well, 1 when it threw or a check in it failed, 6 when the run takes no orders.
 
 The results are in `~/.cache/cinder-replay/runs/<name>/out` ([what they are](#a-run)), with `client.txt` (Phoenix's own output),
-`install.txt` and `desktop.jsonl` (notifications, opened links, file dialogs). The newest 30 runs are kept.
+`install.txt` and `desktop.jsonl` (notifications, opened links, file dialogs). The newest 30 runs are kept. A folder is only
+emptied or deleted if a run made it itself (it then has the file `made-by-cinder-replay`); any other, or a link, is refused by name.
 
 What the real client needed on Linux:
 

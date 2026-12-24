@@ -152,6 +152,7 @@ export default async t => {
         await t.press("User Settings");
         await t.settled();
         await t.scroll(170, 700, 30);
+        await t.settled();   // else a click lands where the entry was while the list still moves
         for (const [page, holds] of [["Cinder", undefined], ["Plugins", /Plugin Management|Search for a plugin/], ["Themes", undefined]]) {
             await t.press(page, { role: "link" });
             t.ok(`the page ${page}`, holds ? await seen(holds) : await t.desk.until(async () => (await t.read({ x: 300, y: 45, w: 300, h: 40 })).some(w => w.text === page), 10000));

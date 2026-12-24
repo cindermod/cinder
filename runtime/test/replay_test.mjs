@@ -17,7 +17,7 @@ import { Checks, LogTail, cinderLog, wait } from "../../sandbox/replay/check.mjs
 import { picture, sizeOf } from "../../sandbox/replay/pictures.mjs";
 import { makeSettings, merge, split } from "../../sandbox/replay/proto.mjs";
 import { makeKit } from "../../sandbox/replay/make_kit.mjs";
-import { allowAll } from "../../sandbox/replay/guest/linux/userplugins.mjs";
+import { allowAll } from "../../sandbox/replay/guest/userplugins.mjs";
 import * as build5 from "../../sandbox/replay/build5.mjs";
 
 const HERE = path.join(R, "..", "sandbox", "replay");
@@ -182,6 +182,10 @@ check("it listens on loopback only", [...source("discord.mjs").matchAll(/\.liste
     // What is built, installed or released takes nothing from here.
     const repo = path.join(R, ".."), makers = ["runtime/build.sh", "runtime/build.cmd", "tools/release.py", ...["install", "installer", "launcher", "patcher"].flatMap(d => fs.readdirSync(path.join(repo, d)).map(f => `${d}/${f}`))].filter(f => fs.statSync(path.join(repo, f)).isFile());
     check("no build, installer or release takes files from sandbox/", makers.filter(f => /\bsandbox[\\/]/.test(fs.readFileSync(path.join(repo, f), "utf8"))), []);
+    ok("both runs allow their user plugins, after they are copied", [run, linux].every(s => /cpSync\([^\n]*userplugins[^]*"user-plugins\.json"\), allowAll\(/.test(s)));
+    ok("a run that ends stops Cinder's launcher before Discord, so that it starts none afterwards", /\["Cinder\.exe", "Discord\.exe"\]\) try \{ execFileSync\("taskkill/.test(run)
+        && /if \(first\) send\(first\);\s*for \(const \{ pid \} of await this\.discords\(\)\)/.test(source("guest/linux/desk.mjs")));
+    ok("desk.ps1 knows Cinder's DLL by its name and by the old one", /ModuleName -in 'cindercore\.dll', 'vpcore\.dll'/.test(source("guest/desk.ps1")));
     ok("the sandbox file has no network", /<Networking>Disable<\/Networking>/.test(source("replay.wsb")));
 }
 
@@ -335,6 +339,10 @@ alarms = [];
 const other = new Client(discord);
 other.token = "somebody.elses.login";
 check("REST with another login: refused, alarm", [(await other.rest("POST", `/api/v9/channels/${hall.id}/messages`, { content: "private" })).status, alarms.length], [401, 1]);
+const elsewhere = [];
+for (const url of ["https://cdn.discordapp.com/embed/avatars/0.png", "https://media.discordapp.net/x.png", "https://discord.com/anything", "https://gateway.discord.gg/"]) { const from = alarms.length; elsewhere.push([(await other.rest("GET", url)).status, alarms.length - from]); }
+check("... and to every other host it plays", elsewhere, Array(4).fill([401, 1]));
+alarms.length = 1;
 await other.connect(null);
 check("gateway with another login: closed, alarm", [other.closeCode, alarms.length, other.events.some(e => e.t)], [4004, 2, false]);
 ok("nothing of it is kept or logged", !JSON.stringify([discord.requests, discord.requests.map(q => q.text), discord.sent, logged, alarms, written]).match(/elses|private"/));
@@ -405,6 +413,21 @@ if (process.platform === "linux" && spawnSync("flock", ["--version"]).status ===
     ok("a third run waits and says so", /waits: other runs have the places/.test(said), said);
     ok("the list says it as well", /^waiting\twaits for a place/m.test(run("list").text), run("list").text);
     check("an order to it is refused", run("do", "waiting", "1").code, 6);
+    check("a name that means another folder: not started, and nothing is deleted", [...[".", "..", "../runs"].map(n => run("start", "--stock", "--name", n).code), fs.existsSync(path.join(root, "runs/waiting"))], [2, 2, 2, true]);
+    {   // Folders that no run made: somebody's own, and a link to one that looks like a run's
+        const own = path.join(root, "runs/photos"), far = path.join(root, "far");
+        for (const [d, f] of [[own, "holiday.txt"], [far, "letter.txt"], [far, "made-by-cinder-replay"]]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, f), "mine"); }
+        for (const [to, link] of [[far, "link"], [path.join(root, "nowhere"), "dangling"]]) spawnSync("ln", ["-s", to, path.join(root, "runs", link)]);   // (a test may not make links itself)
+        const said = [];
+        for (const n of ["photos", "link", "dangling"]) for (const c of [["start", "--stock", "--name", n], ["stop", n], ["hold-place", n]]) { const { code, text } = run(...c); said.push(code === 2 && text.includes(path.join(root, "runs", n)) && text.includes("left alone")); }
+        check("a folder that no run made, or a link: refused by its name", said, Array(9).fill(true));
+        check("... and nothing in it changes", [fs.readdirSync(own), fs.readdirSync(far).sort(), fs.readdirSync(path.join(root, "runs")).sort()], [["holiday.txt"], ["letter.txt", "made-by-cinder-replay"], ["dangling", "link", "photos", "waiting"]]);
+        // Another folder with other things in it as CINDER_REPLAY_DIR
+        const other = path.join(root, "other"); fs.mkdirSync(path.join(other, "runs/work"), { recursive: true }); fs.writeFileSync(path.join(other, "runs/work/paper.txt"), "mine");
+        const p = spawnSync(process.execPath, [...command, "start", "--stock", "--name", "work"], { ...options, env: { ...options.env, CINDER_REPLAY_DIR: other } });
+        check("... also with a CINDER_REPLAY_DIR that has other things in it", [p.status, fs.readdirSync(path.join(other, "runs/work"))], [2, ["paper.txt"]]);
+        fs.rmSync(own, { recursive: true }); spawnSync("rm", ["link", "dangling"], { cwd: path.join(root, "runs") });
+    }
     check("the same name twice: not started", run("start", "--stock", "--name", "waiting").code, 2);
     const pid = Number(fs.readFileSync(path.join(root, "runs/waiting/pid"), "utf8"));
     check("it can be stopped while it waits", run("stop", "waiting").code, 0);
@@ -415,6 +438,7 @@ if (process.platform === "linux" && spawnSync("flock", ["--version"]).status ===
     const holder = spawn("sh", ["-c", "sleep 30; :", "hold-place", "moment"], { stdio: "ignore", detached: true }), moment = path.join(root, "runs/moment");
     fs.mkdirSync(path.join(moment, "out"), { recursive: true });
     fs.writeFileSync(path.join(moment, "pid"), String(holder.pid));
+    fs.writeFileSync(path.join(moment, "made-by-cinder-replay"), "");
     fs.writeFileSync(path.join(moment, "state"), "");
     const listed = spawn(process.execPath, [...command, "list"], { ...options, stdio: ["ignore", "pipe", "ignore"] });
     let list = ""; listed.stdout.on("data", d => { list += d; });
