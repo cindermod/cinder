@@ -304,6 +304,23 @@ export class Rest {
         on("GET /users/@me/referrals/eligibility", () => json({ referrals_remaining: 0, sent_user_ids: [], refresh_at: null, has_eligible_friends: false }));
         on("GET /users/@me/guilds/premium/subscriptions", () => json([]));
         on("GET /users/@me/guilds/premium/subscription-slots", () => json([]));
+        on("GET /quests/get-decisions", () => json({ decisions: [] }));
+        on("GET /quests/decision", () => json({ quest: null }));
+        on("POST /dismissible-content/arbitrate", () => json({ winner: null, content: null }));
+        on("GET /collectibles-collection-sequenced-offers", () => json([]));
+        on("GET /games/detectable/exclusions", () => json([]));
+        on("GET /partner-sdk/storefront-config", () => json({ applications: [] }));
+        on("GET /users/@me/saved-messages", () => json(this.#saved(w)));
+        on("PUT /users/@me/saved-messages/:id/:mid", ({ id, mid }) => { w.saved.set(mid, id); });
+        on("DELETE /users/@me/saved-messages/:id/:mid", ({ mid }) => { w.saved.delete(mid); });
+        on("GET /users/@me/badges", () => json({ badges: [] }));
+        on("GET /users/@me/survey", () => json({ survey: null }));
+        on("GET /users/@me/program-rewards", () => json([]));
+        on("GET /users/@me/collectibles-marketing", () => json({ marketings: {} }));
+        on("POST /guilds/:id/migrate-command-scope", () => none);
+        on("GET /users/:id/application-identities", () => json([]));
+        on("GET /users/@me/application-command-index", () => json({ applications: [], application_commands: [], version: "1" }));
+        on("GET /widget-configs/**", () => json([]));
         on("GET /quests/@me", () => json({ quests: [], excluded_quests: [], quest_enrollment_blocked_until: null }));
         on("GET /promotions**", () => json([]));
         on("GET /changelogs/**", () => none);
@@ -342,6 +359,10 @@ export class Rest {
         w.guildSettings.set(id, s);
         this.gateway.dispatch("USER_GUILD_SETTINGS_UPDATE", s);
         return s;
+    }
+
+    #saved(w) {
+        return { saved_messages: [...w.saved].map(([mid, id]) => ({ message: this.find(id, mid), save_data: { channel_id: id, message_id: mid, guild_id: w.guildOf(id)?.id ?? "0", saved_at: new Date(w.now).toISOString(), author_summary: "", channel_summary: "", message_summary: "", notes: "", due_at: null, author_id: this.find(id, mid)?.author.id } })) };
     }
 
     #pins(id) {

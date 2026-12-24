@@ -249,23 +249,35 @@ class Rig:
 
     def sign_in(self):
         """Fills in the login form. The client keeps no session here (there is no keyring), so this is once per start."""
-        def x(*args):
-            return subprocess.run(["xdotool", *args], env=dict(self.env, DISPLAY=self.a.display), capture_output=True, text=True).stdout
         with open(os.path.join(self.folder, "client.log"), "rb") as f:
             if b"first screen (login)" not in f.read():
                 return
         time.sleep(1)
-        window = x("search", "--onlyvisible", "--name", "^(Discord|Weston.*)$").split()
-        if not window:
-            return
-        at = dict(line.split("=") for line in x("getwindowgeometry", "--shell", window[-1]).split() if "=" in line)
         # the name field, in both shapes the form has (with and without its "Go back")
-        x("mousemove", str(int(at["X"]) + int(at["WIDTH"]) // 2 - 152), str(int(at["Y"]) + int(at["HEIGHT"]) // 2 - 31), "click", "1")
+        field = self.window(lambda x, y, w, h: (x + w // 2 - 152, y + h // 2 - 31))
+        if not field:
+            return
+        self.xdotool("mousemove", *field, "click", "1")
         for text in ("rig.tester@example.invalid", "any password will do"):
-            x("key", "ctrl+a")
-            x("type", "--delay", "8", text)
-            x("key", "Tab" if "@" in text else "Return")
+            self.xdotool("key", "ctrl+a")
+            self.xdotool("type", "--delay", "8", text)
+            self.xdotool("key", "Tab" if "@" in text else "Return")
             time.sleep(0.2)
+
+    def close_notice(self):
+        """The client says in a bar that there is no keyring. It would move everything on every picture."""
+        with open(os.path.join(self.folder, "client.log"), "rb") as f:
+            if b"keeping them in memory" in f.read():
+                self.xdotool("mousemove", *self.window(lambda x, y, w, h: (x + w - 27, y + 51)), "click", "1", "mousemove", *self.window(lambda x, y, w, h: (x + w // 2, y + 12)))
+
+    def xdotool(self, *args):
+        return subprocess.run(["xdotool", *args], env=dict(self.env, DISPLAY=self.a.display), capture_output=True, text=True).stdout
+
+    def window(self, point):
+        """A point of the client's window, on the display; None without a window."""
+        ids = self.xdotool("search", "--onlyvisible", "--name", "^(Weston.*|Discord|.* [|-] Discord|Discord [|-] .*)$").split()
+        at = dict(line.split("=") for line in self.xdotool("getwindowgeometry", "--shell", ids[-1]).split() if "=" in line) if ids else {}
+        return [str(n) for n in point(*(int(at[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")))] if "HEIGHT" in at else None
 
     def main(self):
         a = self.a
@@ -280,7 +292,7 @@ class Rig:
             json.dump(self.rig, f)
         client = self.client(sock)
         self.say(f"display {a.display}, control http://127.0.0.1:{ports['control']}, folder {self.folder}")
-        begun, told, out, tried = time.time(), False, a.shot, 0
+        begun, told, out, tried, notice = time.time(), False, a.shot, 0, 0
         while client.poll() is None:
             time.sleep(0.25)
             if not told and not a.login and time.time() - tried > 4 and not any(p["path"].endswith("/auth/login") for p in ask(self.rig, "/requests?path=/auth/login")):
@@ -289,6 +301,10 @@ class Rig:
             if not told and ask(self.rig, "/state")["loggedIn"]:
                 told, begun = True, time.time()
                 self.say("the client is logged in")
+                notice = time.time() + 2.5
+            if told and notice and time.time() > notice:
+                self.close_notice()
+                notice = 0
             if told and out and time.time() - begun > a.wait:
                 shot(self.rig, out)
                 out = None

@@ -39,8 +39,7 @@ function overwrite(id, type, allow, deny) {
 export function settingsProto() {
     return message([
         [1, [[1, 14], [2, 0], [3, 30]]],
-        [4, [[1, Buffer.alloc(128, 255)]]],      // every hint and "new" bubble was seen
-        [6, [[2, [[1, true]]], [4, [[1, true]]], [6, [[1, true]]], [7, [[1, true]]], [8, [[1, true]]], [9, [[1, true]]]]],
+        [4, [[1, Buffer.alloc(256, 255)]]],      // every hint and "new" bubble was seen
         [11, [[1, [[1, "online"]]], [3, [[1, true]]]]],
         [12, [[1, [[1, "en-US"]]], [2, [[1, 0]]]]],
         [13, [[1, 1], [2, true]]],
@@ -54,6 +53,7 @@ export class World {
         this.messages = new Map();
         this.settings = { 1: settingsProto(), 2: Buffer.alloc(0), 3: Buffer.alloc(0) };
         this.notes = {};
+        this.saved = new Map();     // message id -> channel id
         this.reads = new Map();
         this.guildSettings = new Map();
         this.voice = [];

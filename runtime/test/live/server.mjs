@@ -62,7 +62,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
                 res.end(data ?? undefined);
             };
             const api = /^\/api(?:\/v\d+)?(\/.*)$/.exec(url.pathname);
-            if (api && /(^|\.)discord(app)?\.com$/.test(host)) {
+            if (api && /^(\w+\.)?discord(app)?\.com$/.test(host) && host !== "status.discord.com") {
                 let body = null, answer;
                 try {
                     body = readBody(raw, req.headers["content-type"] ?? "");
@@ -84,6 +84,12 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
                     return reply(200, p.data, p.type, { etag: `"${createHash("sha1").update(p.data).digest("hex")}"`, "cache-control": "max-age=3600" });
                 }
             }
+            // lists the client downloads once: nothing is a game, nothing is a bad site, nothing is new
+            if (host === "status.discord.com") return reply(200, Buffer.from('{"scheduled_maintenances":[]}'));
+            if (/^\/detectables\//.test(url.pathname)) return reply(200, Buffer.from("[]"));
+            if (/^\/changelogs\//.test(url.pathname)) return reply(200, Buffer.from("{}"));
+            if (/\.svg$/.test(url.pathname)) return reply(200, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="#5865f2"/></svg>'), "image/svg+xml");
+            if (host === "latency.discord.media") return reply(200, Buffer.from("[]"));
             if (host.endsWith("googleapis.com") && req.method === "PUT") return reply(200);
             note("missing", `${req.method} https://${host}${url.pathname}${url.search}`);
             reply(404, Buffer.from("not here"), "text/plain");

@@ -264,6 +264,10 @@ class Client {
             const channel = guild.channels.find(c => c.id === id) ?? guild.channels.find(c => c.id === guild.threads.find(t => t.id === id)?.parent_id);
             if (channel) this.list(guild, channel, ranges);
         }
+        for (const id of d.thread_member_lists ?? []) {
+            const t = guild.threads.find(x => x.id === id);
+            if (t) this.dispatch("THREAD_MEMBER_LIST_UPDATE", { guild_id: guild.id, thread_id: id, members: t.member_ids_preview.map(u => ({ id, user_id: u, flags: 0, join_timestamp: t.thread_metadata.create_timestamp, member: g.member(guild, guild.members.find(m => m.user_id === u)), presence: g.presence(u) })) });
+        }
         if (d.threads && !this.threads?.has(guild.id)) {
             (this.threads ??= new Set()).add(guild.id);
             this.dispatch("THREAD_LIST_SYNC", { guild_id: guild.id, threads: guild.threads, members: guild.threads.map(t => t.member), most_recent_messages: [] });
