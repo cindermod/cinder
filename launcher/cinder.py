@@ -228,17 +228,44 @@ def report_progress(pct, text):
         pass
 
 
+_refused = set()        # the state files that could not be read for a whole second: asked only once from then on
+
+
+def _read_state(path):
+    """(what launcher-state.json holds, whether it may be written over). A missing or malformed one is {} and may. Windows can
+    refuse the read while another start just puts a new file there, or while a scanner has it: tried again for a second.
+    After that it is {} too, because Discord has to start, but what the file holds must stay."""
+    for more in range(1 if path in _refused else 20)[::-1]:
+        try:
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+        except (FileNotFoundError, ValueError):
+            st = {}
+        except PermissionError as e:
+            if more:
+                time.sleep(0.05)
+                continue
+            if path not in _refused:
+                log.warning("could not read %s: %s", path, e)
+            _refused.add(path)
+            return {}, False
+        except OSError as e:
+            log.warning("could not read %s: %s", path, e)
+            return {}, False
+        _refused.discard(path)
+        return st if isinstance(st, dict) else {}, True
+    return {}, False
+
+
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
     "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
     (leave_link)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
-    try:
-        with open(path or STATE_PATH, encoding="utf-8") as f:
-            st = json.load(f)
-    except (OSError, ValueError):
-        st = {}
-    if not isinstance(st, dict):
-        st = {}
+    return _whole_state(_read_state(path or STATE_PATH)[0])
+
+
+def _whole_state(st):
+    """st with "failed", "crashes" and "told" in the shape the rest of this file counts on."""
     for k in ("failed", "crashes"):
         v = st.get(k)
         st[k] = {n: e for n, e in v.items() if isinstance(e, dict)} if isinstance(v, dict) else {}
@@ -290,16 +317,19 @@ def save_state(st, path=None):
 def update_state(fn, path=None):
     """Read, change with fn(state), write, under a small lock (launchers and the watcher share the
     file). Returns fn's result. Without the lock in 10 s it goes on anyway: losing a count is
-    better than not starting Discord."""
+    better than not starting Discord. A file that is there but can't be read stays as it is: only this change is lost."""
     path = path or STATE_PATH
     with contextlib.ExitStack() as held:
         try:
             held.enter_context(single_instance(path + ".lock", timeout=10))
         except (TimeoutError, OSError) as e:
             log.warning("%s.lock: %s; going on without it", path, e)
-        st = load_state(path)
-        r = fn(st)
-        save_state(st, path)
+        st, known = _read_state(path)
+        r = fn(_whole_state(st))
+        if known:
+            save_state(st, path)
+        else:
+            log.warning("%s could not be read, so it is not changed", path)
         return r
 
 
