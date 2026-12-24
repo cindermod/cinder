@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
@@ -143,6 +144,92 @@ static bool in_image(const Symbol& s) {
 #endif
 }
 
+#if defined(_WIN32)
+// The head check with the loader's base relocations undone. A data symbol's head can hold a pointer
+// (settings_category_table: its first entry's name, at +8): the file has it for the image's
+// preferred base, the loaded image for where Windows put it, so the plain comparison fails although
+// it is the right place. Only for the 64-bit pointers the image's own .reloc names (DIR64) inside
+// the head: each is compared as it was before the loader added (loaded base - preferred base); any
+// other byte as it is, and an unknown relocation type in the head counts as a mismatch. The
+// preferred base comes from the image's file: Windows writes the loaded base into the header in
+// memory. Only for Phoenix's own module (a fake image of a test isn't one); 0: no match this way.
+static int rebased_pointers(const char* name, const Symbol& s) {
+    static std::mutex mu;   // (two threads may fail a check at the same time)
+    static uint8_t* checked_for = nullptr;
+    static uint64_t file_base = 0;
+    HMODULE mod = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCWSTR)g_exe, &mod) || (uint8_t*)mod != g_exe)
+        return 0;
+    auto* nt = (const IMAGE_NT_HEADERS64*)(g_exe + ((const IMAGE_DOS_HEADER*)g_exe)->e_lfanew);
+    if (nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 0;
+    const uint64_t size = nt->OptionalHeader.SizeOfImage;
+    std::unique_lock<std::mutex> lk(mu);
+    if (checked_for != g_exe) {                   // the file's header, once: the same build as loaded?
+        checked_for = g_exe;
+        file_base = 0;
+        std::wstring path(32768, L'\0');
+        DWORD n = GetModuleFileNameW(mod, path.data(), (DWORD)path.size());
+        HANDLE f = n && n < path.size() ? CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                      nullptr, OPEN_EXISTING, 0, nullptr)
+                                        : INVALID_HANDLE_VALUE;
+        uint8_t hdr[4096];
+        DWORD got = 0;
+        if (f != INVALID_HANDLE_VALUE) {
+            if (!ReadFile(f, hdr, sizeof hdr, &got, nullptr)) got = 0;
+            CloseHandle(f);
+        }
+        LONG at = got >= sizeof(IMAGE_DOS_HEADER) ? ((const IMAGE_DOS_HEADER*)hdr)->e_lfanew : -1;
+        if (at > 0 && (DWORD)at + sizeof(IMAGE_NT_HEADERS64) <= got && ((const IMAGE_DOS_HEADER*)hdr)->e_magic == IMAGE_DOS_SIGNATURE) {
+            auto* fnt = (const IMAGE_NT_HEADERS64*)(hdr + at);
+            const auto &fo = fnt->OptionalHeader, &lo = nt->OptionalHeader;
+            if (fnt->Signature == IMAGE_NT_SIGNATURE && fo.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+                fnt->FileHeader.TimeDateStamp == nt->FileHeader.TimeDateStamp && fo.SizeOfImage == lo.SizeOfImage &&
+                fo.AddressOfEntryPoint == lo.AddressOfEntryPoint && fo.CheckSum == lo.CheckSum)
+                file_base = fo.ImageBase;
+        }
+        if (!file_base) vp_log("symbol map: the image's preferred base could not be read from its file");
+    }
+    const uint64_t base = file_base;
+    lk.unlock();
+    const uint64_t delta = (uint64_t)(uintptr_t)g_exe - base;
+    if (!base || !delta) return 0;
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+    if (!dir.VirtualAddress || (uint64_t)dir.VirtualAddress + dir.Size > size) return 0;
+    const uint64_t rva = s.rva, n = s.head.size() / 2;
+    std::string was((const char*)g_exe + rva, n);   // the head's bytes as the file has them, below
+    int pointers = 0;
+    const uint8_t* r = g_exe + dir.VirtualAddress;
+    for (uint64_t off = 0; off + 8 <= dir.Size;) {
+        DWORD page, bytes;
+        memcpy(&page, r + off, 4);
+        memcpy(&bytes, r + off + 4, 4);
+        if (bytes < 8 || bytes % 2 || bytes > dir.Size - off) return 0;   // not a .reloc this check knows
+        if (page < rva + n && (uint64_t)page + 0x1000 + 8 > rva)
+            for (DWORD k = 8; k + 2 <= bytes; k += 2) {
+                WORD e;
+                memcpy(&e, r + off + k, 2);
+                const uint64_t a = (uint64_t)page + (e & 0xFFF);
+                const int type = e >> 12;
+                if (type == IMAGE_REL_BASED_ABSOLUTE || a + 8 <= rva || a >= rva + n) continue;
+                if (type != IMAGE_REL_BASED_DIR64 || a + 8 > size) return 0;
+                uint64_t q;
+                memcpy(&q, g_exe + a, 8);
+                q -= delta;
+                for (uint64_t b = 0; b < 8; b++)
+                    if (a + b >= rva && a + b < rva + n) was[(size_t)(a + b - rva)] = (char)(q >> (8 * b));
+                pointers++;
+            }
+        off += bytes;
+    }
+    if (!pointers || !head_matches((const uint8_t*)was.data(), s.head)) return 0;
+    vp_log("symbol %s: matches with %d pointer(s) the loader moved", name, pointers);
+    return pointers;
+}
+#else
+static int rebased_pointers(const char*, const Symbol&) { return 0; }
+#endif
+
 std::string cinder_symbol_head(const char* name) {
     Symbol s;
     return find_symbol(name, s) ? s.head : std::string();
@@ -166,7 +253,7 @@ uint8_t* cinder_symbol(const char* name) {
         cinder_health("symbol", name, false, "its address is outside this build's image");
         return nullptr;
     }
-    if (!head_matches(g_exe + s.rva, s.head)) {
+    if (!head_matches(g_exe + s.rva, s.head) && !rebased_pointers(name, s)) {
         vp_log("symbol %s: bytes at +%#llx do not match this build", name, (unsigned long long)s.rva);
         cinder_health("symbol", name, false, "its first bytes do not match this build");
         return nullptr;

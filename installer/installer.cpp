@@ -2371,8 +2371,8 @@ void start(bool install) {
     }
     if (install && S.phoenix.empty()) {
         S.status = S.channel == 0
-                       ? L"Discord's new desktop app was not found. Install it for this Windows account, open it once, then restart this installer."
-                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. Install it for this Windows account, open it once, then restart this installer.";
+                       ? L"Discord's new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder."
+                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. If you have it, open it once and restart this installer. If not, cinder.inimi.dev/install shows how to get it together with Cinder.";
         S.status_error = true;
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
