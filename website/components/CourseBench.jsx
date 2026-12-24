@@ -125,8 +125,9 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
     setNoPlace(null);
     onCode(text, opening);
   }
-  // What the step opened with, if nothing of the reader's is in it.
-  const untouched = (text) => text === before && theirs(text) === theirs(step.aside ? step.code() : ours(level, i, words));
+  // What we put there last, also with a new name in it, or what the step opened with if nothing of the reader's is in it.
+  const placed = progress.placed[step.id];
+  const untouched = (text) => (placed !== undefined && text === theirs(placed)) || (text === before && theirs(text) === theirs(step.aside ? step.code() : ours(level, i, words)));
   // The reader writes: from now on it is their code.
   function write(text, at) {
     if (text !== current.current && current.current === progress.placed[step.id]) onSave(written(step.id, current.current));
@@ -352,7 +353,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
           <button type="button" onClick={() => (change(code), onOther())}>
             Keep the code here
           </button>
-          <button type="button" onClick={() => (change(other), onOther())}>
+          <button type="button" onClick={() => (replace(other, false), onOther())}>
             Take the other one
           </button>
         </div>

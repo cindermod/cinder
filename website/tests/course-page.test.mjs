@@ -73,6 +73,7 @@ beforeEach(async () => {
   opens = 0;
   await browser.close();
   browser = await openBrowser('--hide-scrollbars');
+  await open('first-start'); // so that there is a storage, as after any other test
 });
 after(async () => {
   await browser?.close();
@@ -415,18 +416,60 @@ const comesBack = async (text = MINE) => {
   await has(text);
 };
 
-test('theirs comes back: a new name after our solution, then our version', { skip, timeout: 60000 }, async () => {
-  await mineThenOurs();
+const rename = async (name) => {
   await browser.run("location.hash = '#first-name'");
   const field = `${inStep('first-name', '.course-fields input')}[0]`;
   await browser.until(`!!${field}`, 8000);
   await browser.run(`${field}.focus(), ${field}.select()`);
-  await browser.call('Input.insertText', { text: 'OtherName' });
+  await browser.call('Input.insertText', { text: name });
   await open(ID);
-  await has('OtherName');
+  await has(name);
+};
+
+test('theirs comes back: a new name after our solution, then our version', { skip, timeout: 60000 }, async () => {
+  await mineThenOurs();
+  await rename('OtherName');
   await pressIt('Start this step from our version');
   await has('// your line goes here');
   await comesBack();
+});
+
+test('our own text with a new name stays ours and never pushes theirs out', { skip, timeout: 120000 }, async () => {
+  await mineThenOurs();
+  const { send } = (await saved()).first.kept;
+  assert.equal(send.length, 1);
+  for (let n = 1; n <= 7; n++) {
+    await rename(`Name${n}`);
+    if (n % 2) {
+      await pressIt('Start this step from our version');
+      await has('// your line goes here');
+    } else {
+      await toSolution();
+      await pressIt('Show me a solution');
+      await answer(ID, true);
+    }
+    assert.deepEqual((await saved()).first.kept.send, send, `round ${n}`);
+  }
+  await comesBack();
+});
+
+test('theirs comes back: “Take the other one” when two tabs are open', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await fresh(ID);
+  await write(ID, '// your line goes here', MINE);
+  // A frame is a page of its own for the storage, so this one hears about it like from another tab.
+  await browser.run(`(() => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const all = JSON.parse(localStorage['cinder-course']);
+    all.first.project = all.first.project.replace(${JSON.stringify(MINE)}, '// the other tab');
+    frame.contentWindow.localStorage.setItem('cinder-course', JSON.stringify(all));
+  })()`);
+  await pressIt('Take the other one');
+  await has('// the other tab');
+  assert.ok(!(await now()).includes(MINE));
+  await comesBack();
+  // And the other tab's isn't lost by that.
+  await comesBack('// the other tab');
 });
 
 test('theirs comes back: progress from before, with one text and no word about ours', { skip, timeout: 60000 }, async () => {
