@@ -26,7 +26,7 @@ struct Symbol { uintptr_t rva = 0; std::string head; };
 struct Tables {
     std::map<std::string, Symbol, std::less<>> syms;
     std::map<std::string, int64_t, std::less<>> fields;
-    std::string build;
+    std::string build, name;
     std::set<std::string, std::less<>> blocked;   // cinder_symbol_block: kept when a map is loaded
 };
 static Tables& tables() { static Tables t; return t; }
@@ -45,10 +45,11 @@ static bool find_symbol(const char* name, Symbol& out) {
 }
 
 static void parse_map(const std::string& text) {
-    tables().syms.clear(); tables().fields.clear(); tables().build.clear();
+    tables().syms.clear(); tables().fields.clear(); tables().build.clear(); tables().name.clear();
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
     if (!j.is_object()) { vp_log("symbol map: not valid JSON, no symbols"); return; }
     if (auto v = j.find("version"); v != j.end() && v->is_string()) tables().build = v->get<std::string>();
+    if (auto v = j.find("name"); v != j.end() && v->is_string()) tables().name = v->get<std::string>();
     if (auto s = j.find("symbols"); s != j.end() && s->is_object())
         for (auto& [name, e] : s->items()) {
             if (!e.is_object()) continue;
@@ -167,6 +168,7 @@ uint8_t* cinder_symbol_unchecked(const char* name) {
 }
 
 const char* cinder_build() { return tables().build.c_str(); }
+const char* cinder_build_name() { return (tables().name.empty() ? tables().build : tables().name).c_str(); }
 
 bool cinder_is_baseline() { return strcmp(cinder_build(), kCinderBaseline) == 0; }
 

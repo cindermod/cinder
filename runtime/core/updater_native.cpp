@@ -216,7 +216,7 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
             {"platform", "macos"},
 #endif
             {"installed", installed()},
-            {"build", cinder_build()},
+            {"build", cinder_build_name()},
             {"pagesReady", native_page_widgets()},   // the pages need the widgets too
             {"mode", mode_of(cfg)},
             {"state", read_json(h.empty() ? h : h / "update.json")},

@@ -544,7 +544,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #endif
     if (!hooks_ready()) { vp_log("MH_Initialize failed"); return 0; }
-    vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
+    vp_log("vpcore: Phoenix %s (%s)%s", *cinder_build() ? cinder_build() : "(unknown version)", cinder_build_name(),
            cinder_is_baseline() ? "" : ": found its functions by their code. What it could not find is listed below");
 #if defined(_M_ARM64)
     // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first

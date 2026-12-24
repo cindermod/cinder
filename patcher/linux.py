@@ -1055,7 +1055,8 @@ def prepare(phoenix, runtime, root, rescan=False):
     os.replace(so + ".new", so)
     write_preload(rt, so, says)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
-        json.dump(m, f, indent=2)
+        name = build_name(phoenix)   # (what the Updater page calls this Discord)
+        json.dump({**({"name": name} if name else {}), **m}, f, indent=2)
     sync(os.path.join(rt, "vp-symbols.json.new"))
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     sync(rt)   # before the stamp, which says that both are good: a power cut must not leave only that
