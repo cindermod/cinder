@@ -497,7 +497,7 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
               "launcher-state.ab_d3fgh.tmp", "install.ps1.ab_d3fgh.tmp", "progress.txt.tmp",
               example("update-request.json.<seconds>.<guid>.taking")}
     assert len(names) > 20
-    assert [n for n in sorted(names) if not gone(n)] == ["launcher.log"]   # kept without "purge"
+    assert [n for n in sorted(names) if not gone(n)] == ["launcher.log", "phoenix"]   # kept without "purge"; phoenix is Discord's copy
 
 
 def test_a_log_that_was_not_put_in_its_place_is_removed():

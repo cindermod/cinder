@@ -37,6 +37,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 
 PREFIX = "cinder-tests-"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -283,7 +284,7 @@ def _writable_then_again(func, path, error):
 
 
 def _clean_up():
-    if not _made_here:
+    if not _made_here or ROOT is None:
         return          # shared: it belongs to the process that made it
     if os.environ.get("CINDER_KEEP_TEST_DIR"):
         sys.stderr.write(f"kept the tests' folder: {ROOT}\n")
@@ -291,10 +292,17 @@ def _clean_up():
     global _cleaning
     _cleaning = True        # only now may the folder itself go, not just what is in it
     os.chdir(REPO)
-    try:
-        shutil.rmtree(ROOT, onerror=_writable_then_again)
-    except OSError as e:
-        sys.stderr.write(f"could not delete the tests' folder {ROOT}: {e}\n")
+    for more in range(30)[::-1]:    # (Windows can hold a program's file for a moment after that has ended)
+        try:
+            shutil.rmtree(ROOT, onerror=_writable_then_again)
+            return
+        except OSError as e:
+            if not os.path.lexists(ROOT):
+                return
+            if not more:
+                sys.stderr.write(f"could not delete the tests' folder {ROOT}: {e}\n")
+        if more:
+            time.sleep(0.1)
 
 
 DECOY = f"""#!/bin/sh
