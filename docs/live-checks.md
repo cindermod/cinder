@@ -119,7 +119,7 @@ Windows, 2.0.101989. In a server or DM only the test accounts read, with a stick
 The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
 
 ## SecretRingToneEnabler
-Windows, 2.0.101989. Needs the other account, to call you. Outside Discord's Halloween and winter
+Windows and Linux, 2.0.101989 or later. Needs the other account, to call you. Outside Discord's Halloween and winter
 ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
 1. Plugin off: the other account calls, the normal ring plays.
 2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
@@ -144,10 +144,12 @@ Windows, 2.0.101989. In the test server, with a voice, a stage and a text channe
 The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
 
 ## NotificationVolume
-Windows, 2.0.101989. Needs the other account, for a call. Same system volume throughout.
+Windows and Linux, 2.0.101989 or later. Needs the other account, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the other account's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
 2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
+   On Linux the values Phoenix gets at 50 were read in the real client (app sounds and the ring at 0.71 of
+   theirs, once each); nobody listened to them.
    With a recording: the peak at 50 is half of the one at 100, at 25 a quarter. The ring's volume is
    not measured yet; if its peak is a quarter at 50, change `for_ring` in its native.cpp.
 3. At 0, each of them is silent, and the ring still shows and can be answered.
@@ -157,7 +159,7 @@ Windows, 2.0.101989. Needs the other account, for a call. Same system volume thr
 The log has `NotificationVolume: hook MH_OK` and `ring and call sound hooks MH_OK` at startup.
 
 ## DisableCallIdle
-Windows.
+Windows and Linux.
 1. Plugin off: start a DM call, let the other account leave, and stay alone in it without touching
    anything. Note when Discord ends the call (about 3 minutes).
 2. Plugin on: do the same and wait longer than in step 1. The call stays connected. If it also stayed
@@ -192,7 +194,7 @@ export default definePlugin({
    change within a second, with no hover.
 
 ## NoPendingCount
-Windows, 2.0.101989. Needs the other account, not a friend of yours. Each count is its own result:
+Windows and Linux, 2.0.101989 or later (Linux: the Friends row passed). Needs the other account, not a friend of yours. Each count is its own result:
 write down what each one did.
 1. Plugin off: from the other account, send a friend request and a DM that lands in Message Requests. Note the
    badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
@@ -306,7 +308,7 @@ only says the hook runs.
    (the same answer covers every reason: `test/nounblocktojump_check_test.cpp`).
 
 ## PictureInPicture
-Windows. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
+Windows and Linux. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
 on the Settings > Chat toggle in a shared test account (an account setting): if the player needs it,
 say so instead.
 1. Plugin off: play a video, then switch channels. It stops as before, and Settings > Chat has no
