@@ -146,7 +146,7 @@ def system():
     want = ".".join(map(str, GLIBC))
     if kind == "musl":
         rows.append(("MISS", f"glibc {want} or newer: this system uses musl, which Discord's app can't run on"))
-    elif not kind:
+    elif not version:
         rows.append(("--", f"glibc {want} or newer: not checked (neither getconf nor ldd says which one this is)"))
     else:
         have = ".".join(map(str, version))

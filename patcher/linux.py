@@ -1580,7 +1580,7 @@ def give_links_back(conf, names):
                 log(f"could not give discord:// links back: {e}. Choose the app for them in your desktop's settings.")
 
 
-def set_links(root, on):
+def set_links(root, on) -> int:
     """cinder --links on|off"""
     conf = load_conf(root)
     if not conf.get("cli"):

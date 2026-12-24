@@ -39,8 +39,8 @@ def install(h):
     # app.prev has its own list, with lines nobody may follow; app has none (as before there was one)
     t.write(os.path.join(h.root, "app.prev", "cinder-modules.txt"), "linux.py\nnet_probe.py\n../../settings.py\n/etc/x.py\n")
     t.write(os.path.join(h.root, "settings.json"), "{}")
-    conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"}
-    conf["icon"] = linux.linux_desktop.put_icon(linux.put_file)
+    conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s",
+            "icon": linux.linux_desktop.put_icon(linux.put_file)}
     linux.save_conf(h.root, conf)
     linux.write_desktop(h.root, linux.write_launcher(conf, h.root), conf)
     cmd = os.path.join(h.home, ".local", "bin", "discord")

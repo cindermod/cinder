@@ -48,14 +48,21 @@ def h(monkeypatch):
         t.write(os.path.join(home.home, "bin", "xdg-mime"), XDG_MIME, 0o755)
         monkeypatch.setenv("PATH", os.path.join(home.home, "bin") + ":/usr/bin:/bin")
         monkeypatch.setenv("XDG_DATA_DIRS", os.path.join(home.home, "usr", "share"))
-        subprocess.call = lambda cmd, *a, **k: REAL_CALL(cmd, *a, **k) if cmd[0] == "xdg-mime" else home.calls.append(cmd) or 0
+
+        def call(cmd, **k):
+            if cmd[0] == "xdg-mime":
+                return REAL_CALL(cmd, **k)
+            home.calls.append(cmd)
+            return 0
+        setattr(subprocess, "call", call)   # (temp_home puts it back)
         yield home
 
 
 def install(h, desktop_id, links=None, version="0.9.0+test"):
-    linux.REPO = os.path.join(h.home, "bundle")
-    t.write(os.path.join(linux.REPO, "VERSION"), version + "\n")
-    t.write(os.path.join(linux.REPO, linux.SCANNER), t.ELF, 0o755)
+    bundle = os.path.join(h.home, "bundle")
+    setattr(linux, "REPO", bundle)   # (temp_home puts it back)
+    t.write(os.path.join(bundle, "VERSION"), version + "\n")
+    t.write(os.path.join(bundle, linux.SCANNER), t.ELF, 0o755)
     t.write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
     a = types.SimpleNamespace(runtime=t.write(os.path.join(h.home, "libcinder.so"), t.ELF), dev=False, bindir=None,
                               phoenix=t.write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), t.ELF, 0o755),
@@ -85,7 +92,7 @@ def mimeapps(h, text=None):
     path = os.path.join(h.home, ".config", "mimeapps.list")
     if text is not None:
         t.write(path, text)
-    return open(path, newline="").read() if os.path.exists(path) else None
+    return open(path, newline="").read() if os.path.exists(path) else ""
 
 
 def launcher(h):
@@ -178,8 +185,9 @@ def test_an_update_puts_the_first_releases_entry_right(h):
 def test_the_runtime_writes_the_same_handler():
     """platform/linux/os.cpp restores the handler while Discord runs: byte for byte what linux.py wrote."""
     with open(os.path.join(REPO, "runtime", "platform", "linux", "os.cpp"), encoding="utf-8") as f:
-        cpp = re.search(r"std::string want =\n(.*?);   // same bytes", f.read(), re.S).group(1)
-    cpp = cpp.replace("(g_desktop_icon.empty() ? g_desktop_id : g_desktop_icon)", "icon")
+        found = re.search(r"std::string want =\n(.*?);   // same bytes", f.read(), re.S)
+    assert found
+    cpp = found.group(1).replace("(g_desktop_icon.empty() ? g_desktop_id : g_desktop_icon)", "icon")
     out, i = "", 0
     for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|\b(launcher|icon)\b', cpp):
         out += {"launcher": "/x/cinder", "icon": "an.icon"}[m.group(2)] if m.group(2) else m.group(1).replace("\\n", "\n").replace('\\"', '"')
@@ -192,7 +200,7 @@ def test_the_runtime_writes_the_same_handler():
 def test_next_to_another_discord_the_links_stay(h):
     t.write(os.path.join(h.home, "system-default"), OTHER)
     install(h, "none")
-    assert apps(h) == [] and mimeapps(h) is None
+    assert apps(h) == [] and mimeapps(h) == ""
     assert "CINDER_DESKTOP_ID='' " in launcher(h)
     assert linux.relink(h.root, secs=0) == 0 and apps(h) == []
     assert ld.default_handler() == OTHER
@@ -207,7 +215,7 @@ def test_links_for_an_install_next_to_another_discord(h):
     install(h, "none")   # (an update: the answer stays)
     assert apps(h) == [ld.HANDLER] and linux.load_conf(h.root)["links"] is True
     uninstall(h)
-    assert apps(h) == [] and "discord" not in (mimeapps(h) or "")
+    assert apps(h) == [] and "discord" not in mimeapps(h)
 
 
 LIST = """[Added Associations]\r
@@ -428,7 +436,8 @@ def test_the_answer_goes_to_linux_py(tmp_path, links):
 def test_the_menu_entry_next_to_another_discord():
     """Its icon is the one linux.py puts there, and the id of Discord's window is in it."""
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
-        text = re.search(r"Name=Cinder\nComment=.*?X-Cinder=true", f.read(), re.S).group(0)
+        found = re.search(r"Name=Cinder\nComment=.*?X-Cinder=true", f.read(), re.S)
+    text = found.group(0) if found else ""
     assert f"\nIcon={ld.NAME}\n" in text and f"\nStartupWMClass={ld.WINDOW}\n" in text
     assert "x-scheme-handler" not in text   # (that is the handler's, and only after a yes)
     assert ld.WINDOW == linux.DEFAULT_DESKTOP_ID

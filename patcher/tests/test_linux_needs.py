@@ -98,7 +98,7 @@ class System:
         rows, missing = ln.needs()
         rc, out, err = self.sh("is_linux_here; find_needs; printf '<%s><%s>' \"$dn_feats\" \"$dn_unknown\"")
         assert rc == 0, err
-        feats, unknown = re.search(r"<(.*)><(.*)>", out, re.S).groups()
+        feats, unknown = out.partition("<")[2].partition(">")[0], out.partition("><")[2].partition(">")[0]
         assert feats.split() == missing, (feats, missing)
         said = " ".join(t for s, t in rows if s == "--")
         assert all(n in said for n in unknown.split(", ") if n), (unknown, said)
@@ -508,7 +508,7 @@ def test_the_doctor_prints_it(system, monkeypatch, capsys):
 def test_the_checks_come_before_the_download():
     """In do_install: the system before the manifest is loaded, the rest before the plan; nothing is unpacked by then."""
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
-        body = re.search(r"^do_install\(\) \{\n(.*?)^\}", f.read(), re.M | re.S).group(1)
+        body = f.read().partition("\ndo_install() {\n")[2].partition("\n}\n")[0]
     at = [body.index(w) for w in ("discord_can_run", "\n   load_manifest", "\n   discord_folders", "discord_needs", "# ---- the plan")]
     assert at == sorted(at), at
 
