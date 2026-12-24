@@ -35,7 +35,8 @@ def test_one_plugin_leaves_the_others_out():
 
 
 def test_the_core_of_the_plugins_picks_every_js_test():
-    js = {t for t, k in checks.tests().items() if k == "js"}
+    alone = {"runtime/test/" + n + "_test.mjs" for n in "url plugin_diagnostics progress_counts".split()}      # they start no Cinder
+    js = {t for t, k in checks.tests().items() if k == "js"} - alone
     assert js <= set(picked("runtime/js/cinder.js")) and js <= set(picked("runtime/core/js.cpp"))
 
 
@@ -57,6 +58,27 @@ def test_only_text_picks_only_what_reads_it():
     readable = {t: f for t, f in picked("docs/the" + "mes.md").items() if t not in checks.UNREAD}
     assert readable == {}   # (in two parts: this file would name it otherwise)
     assert 0 < len(picked("docs/install.md")) < 40
+
+
+def test_a_sentence_is_no_import(monkeypatch):
+    """Words like "import" and "from" in a comment or a docstring connect nothing; what a file really uses does, however it names it."""
+    said = {"tools/a.py": '"""It imports from next to itself. tools/release.py checks it, docs/install.md says how."""\n# from tools/version.py\n',
+            "tools/b.py": 'def f():\n    import release\n    run([sys.executable, "tools/version.py"])\n    open(os.path.join(REPO, "docs", "install.md"))\n'
+                          'CL = "cl /nologo ..\\\\installer\\\\installer.cpp"\n',
+            "runtime/tools/a.mjs": '// import it from tools/progress-counts.mjs, see PROGRESS.md\nimport { x } from "./core_facts";\n'}
+    real = checks.text
+    monkeypatch.setattr(checks, "text", lambda path: said.get(path) or real(path))
+    found = {f: set(checks.reaches.__wrapped__(f, False)) for f in said}
+    assert found == {"tools/a.py": set(), "tools/b.py": {"tools/release.py", "tools/version.py", "docs/install.md", "installer/installer.cpp"},
+                     "runtime/tools/a.mjs": {"runtime/tools/core_facts.mjs"}}
+
+
+def test_a_page_counts_for_who_reads_it():
+    near = picked("docs/install.md")
+    assert "tools/test_release.py" in near          # it uses release.py, which reads the page
+    assert "tools/test_mapsign.py" not in near      # and this only something that names release.py
+    assert "tools/test_mapai.py" in picked("docs/ai-maps-guide.md") and "runtime/test/progress_counts_test.mjs" in picked("PROGRESS.md")
+    assert "patcher/tests/test_notices.py" in picked("THIRD_PARTY_NOTICES.md") and "tools/test_dl_page.py" in picked("docs/development.md")
 
 
 def test_a_deleted_text_picks_everything():
@@ -108,6 +130,38 @@ def test_the_jobs_are_those_of_the_workflow():
     assert green and green[1].split() == ["success"] * (len(jobs[1::2]) - 1)
 
 
+def test_only_a_new_description_checks_nothing_and_answers_nothing():
+    """Such a run stops no other one, skips every job, and its last job isn't called "checks": that answer stays the other run's."""
+    whole = checks.text(".github/workflows/checks.yml")
+    only = "github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
+    jobs = re.split(r"^  ([\w-]+):[^\n]*\n", whole.split("\njobs:\n")[1], flags=re.M)
+    for name, body in zip(jobs[1::2], jobs[2::2]):
+        first = "    if: ${{ !(" + only + ") }}\n" if name != "checks" else "    name: ${{ " + only + " && 'only the description changed' || 'checks' }}\n"
+        assert body.startswith(first), name
+    assert "        if: ${{ !(" + only + ") }}\n" in jobs[-1]
+    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.sha }}\n" in whole
+
+
+def test_the_dry_runs_of_the_installer(monkeypatch, tmp_path, capsys):
+    def due(*files, gone=()):
+        return checks.needs_dry_runs(picked(*files, gone=gone), [*files, *gone])
+    for f in ("install/install.ps1", "install/compat.json", "install/tests/run_windows.ps1", "install/tests/make_fixtures.py", ".github/workflows/checks.yml",
+              "patcher/cinder_symbols.py", "patcher/progress_text.py"):
+        assert due(f), f
+    assert due(gone=["docs/a-page-that-is-gone.md"])
+    assert not due("install/install.sh", "install/tests/run_sh.sh", "docs/install.md")
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    checks.main(["pick", "--files", "docs/install.md"])
+    checks.main(["pick", "--files", "install/install.ps1"])
+    assert re.findall(r"install=(\w+)", out.read_text()) == ["false", "true"]
+    # the steps run unless the answer is "false": an answer that is missing leaves nothing out
+    job = checks.text(".github/workflows/checks.yml").split("\n  windows-install:\n")[1].split("\n  website:\n")[0]
+    assert job.count("if: steps.pick.outputs.install != 'false'") == 2 and job.count("        if: ") == 2
+    assert "run_windows.ps1" in job and "'pwsh', 'powershell.exe'" in job
+    capsys.readouterr()
+
+
 @pytest.mark.parametrize("code, says, red", [(0, "3 passed in 0.1s", False), (0, "2 skipped in 0.1s", True), (5, "1 skipped in 0.1s", True),
                                              (5, "no tests ran in 0.1s", True), (0, "1 passed, 2 skipped in 0.1s", False), (1, "1 failed, 1 passed in 1s", True)])
 def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
@@ -148,6 +202,10 @@ def test_every_test_file_has_a_kind():
     assert [f for f in looks if checks.kind_of(f) is None] == []
     for f in ("installer/mac/tests/uninstall_keeps.sh", "installer/mac/tests/uninstall_names.sh"):
         assert f in picked("installer/mac/CinderInstaller.swift") and "by hand" in (checks.why_not(f, "sh") or "")
+
+
+def test_a_test_that_takes_its_helpers_from_another_one():
+    assert "patcher/linux_update.py" in checks.closure("patcher/tests/test_linux_sync.py")
 
 
 def test_away_from_github_nothing_that_deletes(monkeypatch):

@@ -33,7 +33,8 @@ interface Entry {
     timestamp?: string;            // when it was sent
     firstEditTimestamp?: string;   // when the oldest logged version was written (Vencord's MLMessage)
     deleted: boolean;
-    label: boolean;   // draw "deleted" (the red is not in the content: no paint hook, or macOS)
+    deletedAttachments?: number;   // what an edit took out and nothing shows: files, and pictures where they aren't drawn grey
+    label: boolean;   // draw "deleted" (nothing in the message is red: no text, no paint hook, or macOS)
 }
 
 const Native = VencordNative.pluginHelpers.MessageLogger as {
@@ -46,9 +47,19 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     guardOutgoing(method: string, path: string, body: string): any;
 };
 
-// Vencord's settings, names and defaults (deleteStyle "overlay", collapseDeleted and
-// logDeletedAttachments are not available on Phoenix yet), plus Cinder's own two at the end.
+// Vencord's settings, names and defaults (collapseDeleted is not available on Phoenix yet), plus
+// Cinder's own two at the end. The native side reads deleteStyle when it draws (logger.cpp's
+// msglog_overlay): macOS can't tint a message's row and keeps the "deleted" label.
 const settings = definePluginSettings({
+    deleteStyle: {
+        type: OptionType.SELECT,
+        description: "The style of deleted messages",
+        options: [
+            { label: "Red text", value: "text", default: true },
+            { label: "Red overlay", value: "overlay" },
+        ],
+        onChange: () => redraw(),
+    },
     logDeletes: {
         type: OptionType.BOOLEAN,
         description: "Whether to log deleted messages",
@@ -57,6 +68,11 @@ const settings = definePluginSettings({
     logEdits: {
         type: OptionType.BOOLEAN,
         description: "Whether to log edited messages",
+        default: true,
+    },
+    logDeletedAttachments: {
+        type: OptionType.BOOLEAN,
+        description: "Whether to log deleted attachments",
         default: true,
     },
     inlineEdits: {
@@ -95,7 +111,7 @@ const settings = definePluginSettings({
     },
     logToFile: {
         type: OptionType.BOOLEAN,
-        description: "Save deleted and edited messages, including DMs, to msglog.jsonl on this device",
+        description: "Save deleted and edited messages, including DMs, to msglog.jsonl on this device (the newest 10 to 20 MB)",
         default: false,
     },
     editsInContent: {
@@ -251,8 +267,13 @@ function HistoryModal({ modalProps, message, entry }: { modalProps: any; message
     );
 }
 
+// Vencord marks a deleted picture itself, and on Linux Cinder can too (ui/grey_images.h). Where nothing shows it, a line under it
+// says so.
 function renderDeleted({ message }: { message: any; }) {
-    return entryOf(message)?.label ? <div style={{ color: DANGER, fontSize: 12 }}>{"\u{1F5D1}\uFE0F deleted"}</div> : null;
+    const entry = entryOf(message);
+    const files = entry?.deletedAttachments ?? 0;
+    const text = entry?.label ? "deleted" : files && !entry!.deleted ? (files === 1 ? "1 attachment deleted" : `${files} attachments deleted`) : null;
+    return text && <div style={{ color: DANGER, fontSize: 12 }}>{"\u{1F5D1}\uFE0F " + text}</div>;
 }
 
 // Phoenix may send a message whose text Cinder once rewrote: the guard takes Cinder's text out.
@@ -281,7 +302,7 @@ const TOGGLE_DELETE_STYLE_ID = "ml-toggle-style";
 const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { message }) => {
     const { deleted, id } = message;
 
-    if (!deleted && !message.editHistory?.length) return;
+    if (!deleted && !message.editHistory?.length && !Native.historyIds(message.channel_id).includes(id)) return;
 
     if (deleted) {
         for (const id of buttonsToRemove) {
@@ -339,6 +360,11 @@ export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
     authors: [Devs.rushii, Devs.Ven, Devs.AutumnVN, Devs.Nickyux, Devs.Kyuuhachi, Devs.sadan, Devs.f3tch, Devs.Cinder],
+    privacy: [
+        { text: "Keeps and shows messages that others deleted or edited." },
+        { text: "Saves them, private messages included, to a file on this computer if you turn that on." },
+    ],
+    security: [],
     settings,
     hidesMenuItems: buttonsToRemove,
 

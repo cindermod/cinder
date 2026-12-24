@@ -22,6 +22,8 @@ import definePlugin from "@utils/types";
 export default definePlugin({
     name: "NoMaskedUrlPaste",
     authors: [Devs.CatNoir],
+    privacy: [],
+    security: [],
     description: "Pasting a link while having text selected will not paste as masked URL",
     tags: ["Chat", "Utility"],
 });

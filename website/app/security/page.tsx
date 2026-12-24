@@ -66,8 +66,8 @@ export default function Security() {
             <section id="plugins">
               <h2>Your account and plugins</h2>
               <p>
-                Cinder doesn’t read your login token. It hides it from plugins and passes it on to Discord
-                unread. Discord’s client signs in with that token, so it is in some of the messages Cinder
+                Cinder doesn’t read your login token. The most it does is hide it from plugins and pass it on to
+                Discord unread. Discord’s client signs in with that token, so it is in some of the messages Cinder
                 handles. On Windows, Linux and macOS, Cinder’s JavaScript and the plugins get these messages
                 without it. No code of Cinder’s writes the token to its log or to a file on purpose, or sends
                 it to anyone but Discord.{' '}

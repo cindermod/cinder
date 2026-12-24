@@ -51,10 +51,7 @@ def linux_elf(template=make_fixtures.ELF_X64, *, library=False, machine=62, inte
 
 def linux_extras():
     files = {"LICENSE": b"license", "THIRD_PARTY_NOTICES.md": b"notices", "cinder-scan": linux_elf()}
-    for n in os.listdir(os.path.join(REPO, "patcher")):
-        if n.endswith(".py") and n != "linux.py":
-            files["patcher/" + n] = b"# fixture\n"
-    return files
+    return files | {n: b"# fixture\n" for n in make_manifest.linux_patcher() if n != "patcher/linux.py"}
 
 
 def sha(data):
@@ -232,7 +229,7 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                "VERSION": BUILT.encode()}
     for bad, replacement in (("cinder-scan", None), ("cinder-scan", b"text"), ("libcinder.so", b""),
                              ("patcher/linux.py", None), ("cinder-scan", "link"), ("cinder-scan", "duplicate"),
-                             ("patcher/buildinfo.py", None), ("patcher/mapapply.py", None), ("VERSION", None),
+                             ("patcher/buildinfo.py", None), ("patcher/mapapply.py", None), ("patcher/updater.py", None), ("VERSION", None),
                              ("patcher/buildinfo.py", "hardlink"), ("LICENSE", "duplicate"),
                              ("LICENSE", None), ("THIRD_PARTY_NOTICES.md", None), ("libcinder.so", b"placeholder"),
                              ("cinder-scan", b"\x7fELF" + b"junk" * 30), ("cinder-scan", linux_elf(machine=183)),
@@ -263,6 +260,27 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                         "--out", str(out), "--dl-out", str(dl))
         assert r.returncode and bad in r.stderr and bundle.name in r.stderr, r.stderr
         assert "Traceback" not in r.stderr and not out.exists() and not dl.exists()
+
+
+def test_the_bundle_that_collect_makes_passes_the_check(tmp_path, monkeypatch):
+    """Both from this checkout's modules: a module that isn't in the bundle any more must not be asked for."""
+    repo, dist = tmp_path / "repo", tmp_path / "dist"
+    for folder in ("patcher", "launcher"):
+        shutil.copytree(os.path.join(REPO, folder), repo / folder, ignore=lambda at, names: [
+            n for n in names if os.path.isdir(os.path.join(at, n)) or not n.endswith(".py")])
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(os.path.join(REPO, name), repo)
+    for name, data in (("runtime/out/libcinder.so", linux_elf(library=True)), ("scanner/out/cinder-scan", linux_elf())):
+        (repo / name).parent.mkdir(parents=True)
+        (repo / name).write_bytes(data)
+    monkeypatch.setattr(make_manifest, "REPO", str(repo))
+    monkeypatch.setattr(make_manifest, "cinder_version", lambda: (VERSION, BUILT))
+    monkeypatch.setattr(release.check_linux_abi, "too_new", lambda path: [])      # it needs objdump
+    [name] = make_manifest.collect(str(dist))
+    with tarfile.open(dist / name) as archive:
+        packed = {n for n in archive.getnames() if n.startswith("patcher/")}
+    assert {"patcher/linux.py", "patcher/updater.py"} <= packed and "patcher/phxpatch.py" not in packed
+    release.check_linux_bundle(str(dist / name), name)
 
 
 def test_staged_linux_bundle_is_checked_again(tmp_path, monkeypatch):
@@ -689,7 +707,7 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
             page = int(m[1])
             return self._json(200, s["existing"][(page - 1) * 100:page * 100])
         if self.path == "/repos/o/r":
-            return self._json(200, {"full_name": "o/r", "default_branch": "main"})
+            return self._json(200, {"full_name": "o/r", "default_branch": "develop"})
         if self.path.startswith("/repos/o/r/git/ref/tags/"):
             return self._json(200 if self.path.endswith("/" + s.get("tag", "")) else 404, {"message": "Not Found"})
         m = re.fullmatch(r"/repos/o/r/releases/assets/(\d+)", self.path)
@@ -973,7 +991,7 @@ def test_draft_refuses_on_github(tmp_path):
         with fake_github(head=second, tag="v0.9.0") as (st, api):
             p = release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main")
         assert p == ["o/r already has a tag v0.9.0"], p
-        # pushed, but not on the default branch
+        # pushed, but not on main
         git("update-ref", "refs/remotes/origin/main", first)
         with fake_github(head=second) as (st, api):
             p = release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main")
@@ -985,7 +1003,7 @@ def test_draft_refuses_on_github(tmp_path):
         assert "release" not in st
 
 
-def test_default_branch_fetches(tmp_path):
+def test_the_release_branch_is_fetched(tmp_path):
     root = str(tmp_path)
     with scratch_repo(root) as (git, first, second):
         origin = os.path.join(root, "o", "r.git").replace(os.sep, "/")
@@ -995,21 +1013,20 @@ def test_default_branch_fetches(tmp_path):
         git("update-ref", "-d", "refs/remotes/origin/main")
         args = types.SimpleNamespace(repo="o/r")
         real_origin_is = release.origin_is
-        with fake_github() as (st, api):
-            try:
-                release.origin_is = lambda url, repo: url.strip() == origin and repo == "o/r"   # a local stand-in
-                assert release.default_branch(release.GitHub("o/r", TOKEN, api=api), args) == "main"
-            finally:
-                release.origin_is = real_origin_is
-            assert git("rev-parse", "refs/remotes/origin/main") == second
-            assert git("rev-parse", "v0.8.0") == first   # tags fetched: the notes start there
-            assert release.previous_tag() == "v0.8.0"
-            git("remote", "set-url", "origin", "https://github.com/someone/else.git")
-            try:
-                release.default_branch(release.GitHub("o/r", TOKEN, api=api), args)
-                raise AssertionError("no error")
-            except release.GitHubError as e:
-                assert "is not github.com/o/r" in str(e)
+        try:
+            release.origin_is = lambda url, repo: url.strip() == origin and repo == "o/r"   # a local stand-in
+            assert release.fetch_release_branch(args) == "main"
+        finally:
+            release.origin_is = real_origin_is
+        assert git("rev-parse", "refs/remotes/origin/main") == second
+        assert git("rev-parse", "v0.8.0") == first   # tags fetched: the notes start there
+        assert release.previous_tag() == "v0.8.0"
+        git("remote", "set-url", "origin", "https://github.com/someone/else.git")
+        try:
+            release.fetch_release_branch(args)
+            raise AssertionError("no error")
+        except release.GitHubError as e:
+            assert "is not github.com/o/r" in str(e)
 
 
 def test_collect_stamps_the_windows_zip(tmp_path):

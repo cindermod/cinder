@@ -27,9 +27,11 @@ output out of git. This includes `_ref/`, `analysis/`, `build/` and `sandbox-out
 Install Git and clone the repository with its submodules.
 
 ```sh
-git clone --recursive https://github.com/cindermod/cinder.git
+git clone --recursive --branch main https://github.com/cindermod/cinder.git
 cd cinder
 ```
+
+`main` is what gets released. To work on Cinder, leave `--branch main` out: you get `develop`, where new work goes first.
 
 If you already have a checkout, run `git submodule update --init --recursive` at its root.
 Start with a working Phoenix installation for your account. Check
@@ -153,7 +155,7 @@ if Phoenix changes it.
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
 | `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
-| `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
+| `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 
 ### Startup and recovery
@@ -171,15 +173,16 @@ update Phoenix first. The next launch checks the new build.
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
 
-Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
+Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, clipboard, dialog, URL and network support.
 
-Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests
-and incoming and outgoing event rewrites. Text takes plugin colours: deleted messages in red,
-role colours on mentions, role headers and typing names, code themes. Instant delivery, message decorations,
-context menus, slash commands and toasts are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
+clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
+takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
+code themes. Instant delivery, message decorations and slash commands are still missing. Check the
+[plugin table](../PROGRESS.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
 ## macOS

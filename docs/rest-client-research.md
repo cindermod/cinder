@@ -362,3 +362,48 @@ The body offset inside that struct still has to be found with a probe. Until the
    `cinder_rest(PATCH, "/users/@me/settings-proto/...")` or a harmless JSON POST should show the body and
    `application/json` coming through the raw-body branch.
 4. A request that returns 404, to probe the `rest_transport_poll` output (body offset).
+
+## 4. Linux (2.0.101686 and 2.0.101989)
+
+Three of the functions above have no body of their own in the Linux builds: `rest_request`,
+`Handle::enter` and `Handle::try_current` are inlined into every caller. What they do is small enough
+to do in Cinder, so nothing has to be called (`runtime/platform/linux/rest_request.h`, used by
+`core/rest.cpp`). `scanner/src/finders/rest.rs` checks each layout below on the build it scans, and
+leaves its field out of the map when one differs; RestAPI is then off, with the reason in
+`cindercore.log`.
+
+**The request future.** `rest_request` only moves its arguments into a boxed future. The poll's first
+state reads them back, at the offsets Windows has: Method (24 bytes) at `+0x00`, `&Client` at `+0x18`,
+path pointer and length at `+0x20`/`+0x28`, `&RequestOpts` at `+0x30`, `Option<&Value>` at `+0x38`.
+The state byte is the last field (`size - 8`; the size, `rest_future_size`, is in the future's vtable:
+`0x1ef8` on 101686, `0x1f10` on 101989), and 0 means unstarted. So Cinder allocates that many zeroed
+bytes and fills in five fields. Phoenix's heap is glibc's here, so the finished future goes to
+`rest_future_drop` and then `free`.
+
+**RequestOpts** has the same two layouts as on Windows: `0x2a0` bytes on 101686, `0x2b8` on 101989
+(one more field at `+0x210`). The map's `rest_opts_size` comes from `rest_encode_body`, which reads
+`+0x258` in the first and `+0x270` in the second. The defaults a Linux route writes inline
+(`0x18eecdbb` on 101989) are the ones `default_opts` writes.
+
+**The runtime handle.** tokio's `CONTEXT` is a thread-local in the main program, so it lies at one
+fixed offset from the thread pointer (`tokio_context`: `-0x13e0` on 101686, `-0x1450` on 101989).
+`try_set_current` (`tokio_enter` in the map) shows the offset and the state byte, `set_current` the rest:
+
+| offset | what |
+|---|---|
+| `+0x00` | RefCell borrow count, below 0 while it is being changed |
+| `+0x08` | the current `Handle`: tag (0 or 1 for the scheduler, 2 for none), then its Arc |
+| `+0x18` | enter depth |
+| `+0x48` | state: 0 in use, 1 not used yet on this thread, 2 destroyed |
+
+On Phoenix's REST thread Cinder reads the handle and takes one reference on the Arc, which is all
+`try_current` does.
+
+**Entering it.** `try_set_current(guard, &Handle)` is a function of its own, and `enter` is that plus a
+panic when the guard's first word is `-1`. Cinder calls it directly and turns RestAPI off in that case.
+
+**Two smaller differences.** The waker's `clone` returns two words in `rax:rdx`, which is how a C
+function returns a 16-byte struct here, so it needs no generated code. A Rust panic arrives in
+Cinder's thread as a C++ foreign exception instead of a structured one. Rust aborts the process if a
+caught one is released, so the thread never leaves the `catch`: it goes on from inside it and refuses
+every later request.

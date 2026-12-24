@@ -45,6 +45,8 @@ WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PA
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
+# What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
+INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
 ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
@@ -151,6 +153,11 @@ def reaches(path, mentions):
                 found = by_name.get(last + ".py", ())
                 near = [f for f in found if os.path.dirname(f) == here]
                 out.update(near or found)
+    lang = family(path)
+    if lang == "js":        # "./sync" means sync.ts beside it
+        for word in re.findall(r"""["'](\.{1,2}/[^"'\s]+)["']""", body):
+            full = os.path.normpath(os.path.join(here, word)).replace(os.sep, "/")
+            out.update(f for f in (full + end for end in ("", *FAMILIES["js"], "/index.ts", "/index.tsx", "/index.js")) if f in known)
     for word in set(MENTION.findall(body)):
         word = re.sub(r"[/\\]+", "/", word).strip("./") if not word.startswith("..") else re.sub(r"[/\\]+", "/", word)
         base = word.rsplit("/", 1)[-1]
@@ -168,8 +175,14 @@ def reaches(path, mentions):
                 break
         if not hits and len(by_name.get(base, ())) <= 3 and (mentions or not code or re.search(r"(include|import|from|require)\b[^\n]*" + re.escape(base), body)):
             hits = by_name.get(base, [])
-        # in code, a comment often names another source file: only an import or include counts there
-        if hits and code and not mentions and not re.search(r"(#\s*include|#import|import|from|require|mod)\b[^\n]*" + re.escape(base.split(".")[0]), body):
+        # In code, a comment or a message often names a page or another source file, also behind a word like "import" or "from".
+        # A page counts there only as a string of its own (a path that is opened). So does a source file in Python and JS, or as
+        # ../name in a command; Python's imports, which have no quotes, were found above.
+        if hits and not mentions and (code and lang in ("js", "py") or base.endswith(".md")) and not word.startswith("..") and not \
+                re.search(r"""["'`][^"'`\s]*""" + re.escape(base) + r"""["'`]""", body):
+            continue
+        # in C++ and Rust: a line with an include or the like that has its name (or its header's)
+        if hits and code and not mentions and lang not in ("js", "py") and not re.search(r"(#\s*include|#import|import|from|require|mod)\b[^\n]*" + re.escape(base.split(".")[0]), body):
             continue
         out.update(hits)
     for f in list(out):                       # a header stands for the source beside it, and a plugin for all of its folder
@@ -191,20 +204,24 @@ def family(path):
 @functools.lru_cache(None)
 def closure(test):
     """Every file a test stands on: what it names, and what those import or include, step by step. A file of another
-    language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers."""
+    language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers.
+    A page counts only for the test that names it and for one that uses the code that reads it directly. Code further away
+    can import the reader for something else: release.py reads docs/install.md, and half of the tools import release.py.
+    A Python test can take its helpers from another one, and stands on what that one uses too."""
     # test_checks.py names files only as examples; a test of the scanner's crate runs all of it
     seen, followed, todo = {test}, {test}, [(f, None) for f in reaches(test, test != "tools/test_checks.py")]
     if test in UNREAD:
         return frozenset(files())
+    near = {test, *reaches(test, test != "tools/test_checks.py")}
     if kind_of(test) == "cargo":
         seen.update(f for f in files() if f.startswith("scanner/"))
     while todo:
         f, by = todo.pop()
         seen.add(f)
         mine = family(f)
-        if f not in followed and mine and by in (None, mine) and not kind_of(f):
+        if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
-            todo += [(g, mine) for g in reaches(f, False)]
+            todo += [(g, mine) for g in reaches(f, False) if f in near or not g.endswith(".md")]
     return frozenset(seen)
 
 
@@ -315,6 +332,11 @@ def needs_build(picked, files):
     other = NOT_FOR.get(system())
     return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
         any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]qjs\b", text(t)) for t in picked)
+
+
+def needs_dry_runs(picked, files):
+    """Whether install.ps1's dry runs are due: something they are about has changed, or everything is picked."""
+    return len(picked) == len(tests()) or any(INSTALL.match(f) for f in files)
 
 
 def commands(kind, picked):
@@ -430,10 +452,11 @@ def main(argv=None):
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump({"notes": notes, "picked": picked, "left_out": left}, f, indent=1)
-    if os.environ.get("GITHUB_OUTPUT"):       # for the steps after this one: do the runtime and the website have to be built?
+    if os.environ.get("GITHUB_OUTPUT"):       # for the steps after this one: what has to be built, and are install.ps1's dry runs due?
         site = any(k == "website" for k in map(tests().get, picked))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write(f"build={'true' if needs_build(picked, now) else 'false'}\nwebsite={'true' if site else 'false'}\n")
+            for name, due in (("build", needs_build(picked, now)), ("website", site), ("install", needs_dry_runs(picked, now))):
+                f.write(f"{name}={'true' if due else 'false'}\n")
     lost = [] if a.all else nobody_runs(picked)
     for t in lost:
         print(f"FAILED: {t}: picked, and no job of .github/workflows/checks.yml runs it")

@@ -28,7 +28,8 @@ def elf(machine=0x3E, interp=None):
 def checkout(t, scanner, mode=0o755):
     """A temp checkout with a built libcinder.so and cinder-scan, as --collect reads them."""
     for rel, data in (("runtime/out/libcinder.so", elf()), ("scanner/out/cinder-scan", scanner),
-                      ("LICENSE", b"license"), ("THIRD_PARTY_NOTICES.md", b"notices"), ("patcher/linux.py", b"#")):
+                      ("LICENSE", b"license"), ("THIRD_PARTY_NOTICES.md", b"notices"), ("patcher/linux.py", b"#"),
+                      ("launcher/updater.py", b"#")):
         path = os.path.join(t, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:

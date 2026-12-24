@@ -18,7 +18,7 @@ const getCookie = (req, key) =>
     ?.split('=')[1];
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 
-export function server({ owner, file, request = fetch }) {
+export function server({ owner, file, stats, request = fetch }) {
   if (typeof owner !== 'string' || !/^[0-9]{17,20}$/.test(owner))
     throw Error('Missing Discord owner ID');
   const pending = new Map(),
@@ -139,6 +139,8 @@ export function server({ owner, file, request = fetch }) {
         history: history.slice(1).map(({ revision, at }) => ({ revision, at })),
       });
       if (get && pathname === '/api/admin') return send(200, panel());
+      if (get && pathname === '/api/admin/stats')
+        return stats && existsSync(stats) ? send(200, JSON.parse(readFileSync(stats, 'utf8'))) : send(404);
       if (
         req.method !== 'POST' ||
         req.headers.origin !== origin ||
@@ -190,8 +192,9 @@ export function server({ owner, file, request = fetch }) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   // systemd sets STATE_DIRECTORY for a service with StateDirectory=.
-  server({ owner: process.env.CINDER_OWNER_ID, file: join(process.env.STATE_DIRECTORY, 'history.json') }).listen(
-    37194,
-    '127.0.0.1',
-  );
+  server({
+    owner: process.env.CINDER_OWNER_ID,
+    file: join(process.env.STATE_DIRECTORY, 'history.json'),
+    stats: process.env.CINDER_STATS,
+  }).listen(37194, '127.0.0.1');
 }

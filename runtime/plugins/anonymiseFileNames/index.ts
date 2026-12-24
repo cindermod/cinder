@@ -183,6 +183,8 @@ function anonymise(fileName: string) {
 export default definePlugin({
     name: "AnonymiseFileNames",
     authors: [Devs.fawn],
+    privacy: [],
+    security: [],
     description: "Anonymise uploaded file names",
     tags: ["Privacy", "Utility"],
     settings,

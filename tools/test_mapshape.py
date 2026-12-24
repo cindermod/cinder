@@ -68,6 +68,41 @@ def test_good_maps_of_each_system():
     assert why(m) is None
 
 
+def refusal(m):
+    return why(m) or ""
+
+
+def explained(**over):
+    """A Windows map with what stands in for the message menu's old functions, and its words for them."""
+    m = a_map(WIN)
+    for n in ("message_menu_entry_item", "message_menu_collect"):
+        m["symbols"][n] = {"rva": "0x1f00", "head": "90" * 16}
+    m["missing"] = [n for n in m["missing"] if n not in m["symbols"]] + ["ui_aux_1f"]
+    return {**s.map_notes.explain(m), **over}
+
+
+def test_the_reasons_are_signed_only_when_they_are_true():
+    m = explained()
+    said = m["not_in_this_build"]
+    assert why(m) is None and {"message_menu_item", "message_menu_next", "ui_aux_1f"} <= set(said) and not set(said) & set(m["missing"])
+    for odd in (None, [], {}, "x", list(said), {"message_menu_item": 5}, {"message_menu_item": None}, {"message_menu_item": ""},
+                {"message_menu_item": ["x"]}, {"message_menu_item": "x" * 201}, {"message_menu_item": "a\nb"}, {"../x": "x"}, {"": "x"}):
+        assert "not_in_this_build" in refusal(explained(not_in_this_build=odd)), odd
+    for untrue in ({"message_menu_item": "not used"}, {"toast_show": said["message_menu_item"]}, {"display_name_paint": "Cinder uses display_name_paint_40 instead"}):
+        m = explained(not_in_this_build=untrue)
+        m["missing"] = [n for n in m["missing"] if n not in untrue]
+        m["symbols"].pop("toast_show", None)
+        assert "isn't what this Cinder does" in refusal(m), untrue
+    assert "doesn't know" in refusal(explained(not_in_this_build={"not_a_symbol": "x"}))
+    for place in ("missing", "symbols"):
+        m = explained()
+        m[place] = [*m[place], "message_menu_item"] if place == "missing" else {**m[place], "message_menu_item": {"rva": "0x1f00", "head": "90" * 16}}
+        assert "somewhere else, too" in refusal(m), place
+    m = explained()                            # what stands in for it is gone again
+    del m["symbols"]["message_menu_collect"]
+    assert "message_menu_" in refusal(m)
+
+
 def test_a_verified_map_only_where_that_is_allowed():
     m = a_map(status="verified")
     m["checks"]["live"] = {"result": "pass", "by": "somebody"}

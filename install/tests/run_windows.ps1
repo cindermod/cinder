@@ -1,9 +1,11 @@
 # Dry runs of install.ps1 in their own console windows (so the live step list draws as it does for
 # a person), each screen saved to a text file. Needs the fixtures from make_fixtures.py.
-#   pwsh -File install/tests/run_windows.ps1 -Fixtures <OUT of make_fixtures.py> [-Shell powershell.exe] [-Out DIR]
+#   pwsh -File install/tests/run_windows.ps1 -Fixtures <OUT of make_fixtures.py> [-Shell powershell.exe] [-Out DIR] [-Quiet]
 # The screens, logs and homes go into a new folder run-<random> in the fixtures or in -Out (a new or
 # empty folder). Nothing is deleted: any folder may be named here by mistake.
-param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]$Out)
+# -Only: just these runs, and no look at what they show.
+# -Quiet (GitHub, whose logs are public): one line per run, and of the checks only the wrong ones.
+param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]$Out, [switch]$Quiet, [string[]]$Only)
 foreach ($f in 'scan-detail.txt', 'release', 'fixtures', 'home-windows') {
     if (-not (Test-Path -LiteralPath (Join-Path $Fixtures $f))) { "$Fixtures is not a folder make_fixtures.py filled (it has no $f)"; exit 2 }
 }
@@ -14,7 +16,9 @@ elseif (Test-Path -LiteralPath $Out) {
 }
 $Out = Join-Path $Out ('run-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $Out -ErrorAction Stop | Out-Null   # (no -Force: it must not be there yet)
-"screens and logs in $Out"
+if (-not $Quiet) { "screens and logs in $Out" }
+$right = 0
+function Write-Right([string]$Text) { $script:right++; if (-not $Quiet) { $Text } }
 $script = Join-Path $PSScriptRoot '..\install.ps1' | Resolve-Path
 $env:CINDER_BASE_URL = Join-Path $Fixtures 'release'
 $env:CINDER_FIXTURES = Join-Path $Fixtures 'fixtures'
@@ -172,7 +176,6 @@ foreach ($j in 'install.json', 'launcher.json') {
 # and -ptb this release is installed already, so only Discord can be new.
 foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('gone', 'canary', ''), @('ptb', 'ptb', '\ptb'))) {
     $to = Join-Path $Out "home-windows-$($h[0])"
-    Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path (Join-Path $to 'AppData\Local\Cinder'), (Join-Path $to 'AppData\Roaming') | Out-Null
     $cinder = Join-Path $to "AppData\Local\Cinder$($h[2])"
     New-Item -ItemType Directory -Force -Path $cinder | Out-Null
@@ -185,7 +188,7 @@ foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('go
         [IO.File]::WriteAllText($f, $t.Replace('"channel": "stable"', "`"channel`": `"$($h[1])`""))
     }
 }
-Remove-Item -LiteralPath (Join-Path $Out 'home-windows-gone\AppData\Local\Cinder\phoenix') -Recurse -Force
+Move-Item -LiteralPath (Join-Path $Out 'home-windows-gone\AppData\Local\Cinder\phoenix') (Join-Path $Out 'gone-phoenix')
 # home-windows-gone again with Discord's own app (-gone-own), and as it is after the user changed to that app (-moved)
 $goneHome = Join-Path $Out 'home-windows-gone'
 foreach ($h in 'gone-own', 'moved') {
@@ -201,7 +204,6 @@ foreach ($h in 'gone-own', 'moved') {
 }
 # home-windows-old again, with an app newer than anything Discord offers
 $newHome = Join-Path $Out 'home-windows-newer'
-Remove-Item -LiteralPath $newHome -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath $oldHome $newHome -Recurse
 $np = Join-Path $newHome 'AppData\Local\Cinder\phoenix'
 Rename-Item -LiteralPath (Join-Path $np 'phoenix-2.0.101321') 'phoenix-2.0.101900'
@@ -212,14 +214,12 @@ foreach ($j in 'install.json', 'launcher.json') {
 }
 # Discord's answers, with stable's package for every channel
 $wrong = Join-Path $Out 'fixtures-wrong'
-Remove-Item -LiteralPath $wrong -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Fixtures 'fixtures') $wrong -Recurse
 foreach ($f in Get-ChildItem -LiteralPath (Join-Path $wrong 'api') -Filter '*.json') {
     [IO.File]::WriteAllText($f.FullName, ([IO.File]::ReadAllText($f.FullName) -replace '(https://)(ptb|canary)(\.dl2\.discordapp\.net/distro/phoenix/)(ptb|canary)/', '${1}stable${3}stable/'))
 }
 # the same release, but it supports the build Discord offers (2.0.101700)
 $latest = Join-Path $Out 'release-latest'
-Remove-Item -LiteralPath $latest -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Fixtures 'release') $latest -Recurse
 $man = [IO.File]::ReadAllText((Join-Path $latest 'manifest.json')) | ConvertFrom-Json
 foreach ($p in $man.discord.PSObject.Properties) {
@@ -255,7 +255,20 @@ foreach ($from in $froms) { $t = $t.Replace($from, $to) }
 [IO.File]::WriteAllText($cutRecord, $t)
 Rename-Item -LiteralPath (Join-Path $cutHome 'AppData\Local\Cinder\app') 'app.old'
 $fail = 0
-foreach ($name in $runs.Keys) {
+$unknown = @($Only | Where-Object { $_ -and -not $runs.Contains($_) })
+if ($unknown.Count) { "there is no run named $($unknown -join ', ')"; exit 2 }
+$workFolders = Join-Path ([IO.Path]::GetTempPath()) 'cinder-install-*'
+# A run that doesn't end: what it started, and the last lines of its log, cleaned as install.ps1 does it (Clean-Log)
+$clean = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null).Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Clean-Log' }, $true)
+. ([scriptblock]::Create($clean.Extent.Text))
+function Write-Hanging($P, [string[]]$Before) {
+    Get-CimInstance Win32_Process -Filter "ParentProcessId=$($P.Id)" | ForEach-Object { "  | it started $($_.Name)" }
+    foreach ($d in Get-Item -Path $workFolders | Where-Object { $_.FullName -notin $Before }) {
+        Get-Content -LiteralPath (Join-Path $d.FullName 'install.log') -Tail 14 -ErrorAction SilentlyContinue | ForEach-Object { "  | $(Clean-Log $_)" }
+    }
+}
+foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
+    $there = @(Get-Item -Path $workFolders | ForEach-Object FullName)
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
     $env:CINDER_TEST_SCREEN = $screen
     $env:CINDER_TEST_LOG = Join-Path $Out "$name.$shellName.log"
@@ -263,16 +276,21 @@ foreach ($name in $runs.Keys) {
     $before = @{}
     foreach ($k in $extra.Keys) { $before[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item "env:$k" $extra[$k] }
     $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-DryRun') + ($runs[$name] | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } })
-    $p = Start-Process $shellExe -ArgumentList $argv -PassThru -WindowStyle Minimized
+    # Windows' own PowerShell must not get PowerShell 7's module folders: it can't load those modules (no Get-FileHash). A person's doesn't
+    $modules = $env:PSModulePath
+    if ($shellName -like 'powershell*') { Remove-Item env:PSModulePath }
+    $p = Start-Process $shellExe -ArgumentList $argv -PassThru -WindowStyle Minimized -ErrorAction Stop
+    $env:PSModulePath = $modules
     # back to how it was (CINDER_TEST_SCAN is set for every run)
     foreach ($k in $extra.Keys) { if ($null -eq $before[$k]) { Remove-Item "env:$k" } else { Set-Item "env:$k" $before[$k] } }
     $null = $p.Handle
     # win-live replays the scan slowly on purpose (about 7 minutes on a busy Windows PowerShell 5.1)
     $limit = if ($name -eq 'win-live') { 600000 } else { 180000 }
-    if (-not $p.WaitForExit($limit)) { $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
-    "{0,-18} exit {1}  {2}" -f $name, $p.ExitCode, $screen
+    if (-not $p.WaitForExit($limit)) { Write-Hanging $p $there; $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
+    "{0,-18} exit {1}{2}" -f $name, $p.ExitCode, $(if (-not $Quiet) { "  $screen" })
     if ($p.ExitCode -ne [int]$wantExit[$name]) { $fail++ }
 }
+if ($Only) { exit $fail }
 # Has NAME TEXT... / Lacks NAME TEXT...: the screen a person saw (FILE: another file of the run).
 # Runs of spaces and line breaks count as one space: the checks hold however a paragraph wraps.
 function Screen-Text([string]$Name, [string]$File = 'screen') {
@@ -283,14 +301,14 @@ function Screen-Text([string]$Name, [string]$File = 'screen') {
 function Has([string]$Name, [string[]]$Want, [string]$File = 'screen') {
     $t = Screen-Text $Name $File
     foreach ($w in $Want) {
-        if ($t.Contains($w)) { "{0,-18} has '{1}'" -f $Name, $w } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
+        if ($t.Contains($w)) { Write-Right ("{0,-18} has '{1}'" -f $Name, $w) } else { "{0,-18} LACKS '{1}'" -f $Name, $w; $script:fail++ }
     }
 }
 function Lacks([string]$Name, [string[]]$Want, [string]$File = 'screen') {
     $t = Screen-Text $Name $File
     foreach ($w in $Want) {
         if (-not $t) { "{0,-18} has no screen" -f $Name; $script:fail++; return }
-        if ($t.Contains($w)) { "{0,-18} HAS '{1}'" -f $Name, $w; $script:fail++ } else { "{0,-18} lacks '{1}'" -f $Name, $w }
+        if ($t.Contains($w)) { "{0,-18} HAS '{1}'" -f $Name, $w; $script:fail++ } else { Write-Right ("{0,-18} lacks '{1}'" -f $Name, $w) }
     }
 }
 $total = [int]((Get-Content -LiteralPath (Join-Path $Fixtures 'scan-detail.txt') -TotalCount 1) -split "`t")[1]   # the fixtures' scan
@@ -300,10 +318,11 @@ $works = "Cinder works with this version of Discord (found $($total - 2) of $tot
 $noAccess = 'If yours isn''t one of them yet, Discord shows "No Access" after you log in.'
 $cant = "On this version of Discord, Cinder can't change that."
 Has 'win-uninstall' @('Settings, plugins and themes stay in %LOCALAPPDATA%\Cinder')
+# ('-Up': in a window of 100 columns the box is too wide, and the command goes on in the next line)
 Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
     'Cinder will', 'open whenever you open Discord or a Discord link',
     'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
-    'Open Discord from the Start Menu or the desktop, as always.', '-Update', 'To remove: Settings > Apps > Installed apps > Cinder',
+    'Open Discord from the Start Menu or the desktop, as always.', 'install.ps1" -Up', 'To remove: Settings > Apps > Installed apps > Cinder',
     '(Windows 10: Settings > Apps > Apps & features > Cinder)')
 Lacks 'win-replace' @('can get past', "can't change that")   # not known on this build: it tells you afterwards
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
@@ -387,7 +406,7 @@ Has 'win-live' @($works)
 # The web path ran (a GET for Discord's API and its package), and the download checked out. The log names only the server.
 $log = Join-Path $Out "win-web.$shellName.log"
 foreach ($want in 'GET https://discord.com', 'GET https://stable.dl2.discordapp.net', 'verified ') {
-    if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { "{0,-18} log has '{1}'" -f 'win-web', $want }
+    if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { Write-Right ("{0,-18} log has '{1}'" -f 'win-web', $want) }
     else { "{0,-18} log LACKS '{1}'" -f 'win-web', $want; $fail++ }
 }
 Lacks 'win-web' @('/api/updates/', '/distro/') 'log'
@@ -420,14 +439,14 @@ $logWant = [ordered]@{
 foreach ($name in 'win-update-old', 'win-no-phoenix') {
     $log = Join-Path $Out "$name.$shellName.log"
     if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains('Phoenix build: Phoenix 2.0.101680')) { "{0,-18} log HAS 2.0.101680" -f $name; $fail++ }
-    else { "{0,-18} log lacks 'Phoenix build: Phoenix 2.0.101680'" -f $name }
+    else { Write-Right ("{0,-18} log lacks 'Phoenix build: Phoenix 2.0.101680'" -f $name) }
 }
 
 if ($shellName -like 'powershell*') { $logWant['win-bad-pwsh'] = @('pwsh does not start, so it is not used: ', 'phoenix.distro with ') }   # (PowerShell 7 unpacks by itself)
 foreach ($name in $logWant.Keys) {
     $log = Join-Path $Out "$name.$shellName.log"
     foreach ($want in $logWant[$name]) {
-        if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { "{0,-18} log has '{1}'" -f $name, $want }
+        if ((Test-Path -LiteralPath $log) -and (Get-Content -LiteralPath $log -Raw).Contains($want)) { Write-Right ("{0,-18} log has '{1}'" -f $name, $want) }
         else { "{0,-18} log LACKS '{1}'" -f $name, $want; $fail++ }
     }
 }
@@ -437,7 +456,7 @@ foreach ($name in 'win-replace', 'win-update') {
     $t = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw } else { '' }
     $set = $t.IndexOf('would: set HKCU:\Software\Classes\discord\shell\open\command')
     $rec = if ($set -gt 0) { $t.LastIndexOf('install.json:', $set) } else { -1 }
-    if ($rec -ge 0 -and $t.Substring($rec, $set - $rec).Contains('"protocol"')) { "{0,-18} log records discord:// before setting it" -f $name }
+    if ($rec -ge 0 -and $t.Substring($rec, $set - $rec).Contains('"protocol"')) { Write-Right ("{0,-18} log records discord:// before setting it" -f $name) }
     else { "{0,-18} log LACKS install.json with discord:// before setting it" -f $name; $fail++ }
 }
 # The same for each Discord shortcut taken over: install.json names it before it is rewritten.
@@ -449,7 +468,7 @@ foreach ($name in 'win-replace', 'win-gate') {
         $n++
         $at = $m.Index; $lnk = $m.Groups[1].Value
         $rec = $t.LastIndexOf('install.json:', $at)
-        if ($rec -ge 0 -and $t.Substring($rec, $at - $rec).Contains($lnk.Replace('\', '\\'))) { "{0,-18} log records {1} before rewriting it" -f $name, (Split-Path -Leaf (Split-Path $lnk)) }
+        if ($rec -ge 0 -and $t.Substring($rec, $at - $rec).Contains($lnk.Replace('\', '\\'))) { Write-Right ("{0,-18} log records {1} before rewriting it" -f $name, (Split-Path -Leaf (Split-Path $lnk))) }
         else { "{0,-18} log LACKS install.json with {1} before rewriting it" -f $name, $lnk; $fail++ }
     }
     if ($n -eq 0) { "{0,-18} log has no Discord shortcut taken over" -f $name; $fail++ }
@@ -467,7 +486,8 @@ $want = [ordered]@{
 foreach ($n in $want.Keys) {
     $l = Join-Path $progs $n
     $got = if (Test-Path -LiteralPath $l) { $s = $wsh.CreateShortcut($l); @($s.TargetPath, $s.Arguments, $s.IconLocation) } else { @('(missing)', '', '') }
-    if (($got -join '|') -eq ($want[$n] -join '|')) { "{0,-18} {1}: ok" -f 'win-lnk', $n }
+    if (($got -join '|') -eq ($want[$n] -join '|')) { Write-Right ("{0,-18} {1}: ok" -f 'win-lnk', $n) }
     else { "{0,-18} {1}: got '{2}', want '{3}'" -f 'win-lnk', $n, ($got -join '|'), ($want[$n] -join '|'); $fail++ }
 }
+if ($Quiet) { "{0}: {1} runs, {2} checks right, {3} wrong" -f $shellName, $runs.Count, $right, $fail }
 exit $fail

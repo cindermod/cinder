@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -184,7 +185,7 @@ def test_real_key_refuses_test_maps(tmp_path):
     d = str(tmp_path)
     install(d)
     m, _ = make_map()
-    with pytest.raises(mapapply.MapError, match="signature"):
+    with pytest.raises(mapapply.MapError, match="it isn.t signed with the key this Cinder trusts"):
         mapapply.apply_map(m, d, expect=EXPECT)              # default: map_pubkey.PUBLIC_KEY
 
 
@@ -200,7 +201,7 @@ def test_find_map(tmp_path):
     assert found == m and where.endswith("stable-win-x64-2.0.101989.json") and why == []
     # $CINDER_MAP_URL first: a refused map there falls through to the folders, with the reason
     found, where, why = mapapply.find_map(EXPECT, [str(maps)], pubkey=PUB, env={"CINDER_MAP_URL": str(tmp_path / "bad.json")})
-    assert found == m and len(why) == 1 and "signature" in why[0]
+    assert found == m and len(why) == 1 and "signed with the key" in why[0]
     found, _, why = mapapply.find_map({**EXPECT, "build": "2.0.1"}, [str(maps)], pubkey=PUB, env={})
     assert found is None and why == []
     # unknown build and channel (Linux): every map in the folder, and accept() decides
@@ -906,6 +907,12 @@ def test_revocation(monkeypatch):
     monkeypatch.setattr(mapapply, "REVOKED_MAPS", {sha(mapapply.signing_bytes(m))})
     with pytest.raises(mapapply.MapError, match="revoked"):
         mapapply.check_map(m, EXPECT, PUB)
+
+
+def test_the_revoked_maps_are_named_whole():
+    """A checksum with a missing or a capital letter would never match, and nothing would say so."""
+    assert len(mapapply.REVOKED_MAPS) == 2
+    assert all(re.fullmatch("[0-9a-f]{64}", h) for h in mapapply.REVOKED_MAPS)
 
 
 def test_destination_escape_is_refused_before_any_writes(tmp_path):
