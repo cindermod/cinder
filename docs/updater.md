@@ -243,7 +243,8 @@ happens next depends on why it failed:
   and the Discord build shown. **No** leaves Cinder paused. Run the installer to update later.
 - **Automatically update** (`auto`) downloads releases in the background and installs them
   when Discord with Cinder is closed.
-- **Off** (`off`) stops automatic checks and blocks installation through the Updater page.
+- **Off** (`off`) stops automatic checks for new versions and blocks installation through the Updater page. The watcher
+  still reads the release's list every 6 hours, to see whether this Discord build is known not to work (`stop_when_bad`).
   Manual checks and PowerShell’s `-Update` still work.
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
@@ -438,7 +439,7 @@ Discord the user starts keeps the handler.
 - **Uninstall**: both uninstallers remove the same files (`$CinderFiles` / `$CinderDirs` in
   `install.ps1`, `kOurFiles` / `kOurDirs` in `installer.cpp`; `launcher/tests/test_uninstall_lists.py`
   compares them and checks that every file the launcher keeps is listed). Settings, plugins, themes,
-  `launcher.log` and `vpcore.log` stay, `launcher.json` (a pause, the choices about updates and "No Access") doesn't, and the
+  `launcher.log` and `cindercore.log` stay, `launcher.json` (a pause, the choices about updates and "No Access") doesn't, and the
   uninstall says so; "purge" removes them too, also by name (`$CinderData`,
   `kOurData`). There is no "everything else": what Cinder does not know stays, and the message names it
   (`map-signing`, a developer's signing key from `tools/mapkey.py`, lives there too). A link goes itself,

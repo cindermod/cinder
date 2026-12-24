@@ -20,6 +20,7 @@ foreach ($name in 'Download-Step', 'Free-Space', 'Need-Space', 'Clear-OldDownloa
 }
 function Log($Text) { }
 function Status-Line { }
+function Send-News { }
 function Tick { if ($script:Breaks) { throw 'the disk is full' } }
 function Bar { }
 function Run-Step($I, $Body) { & $Body | Out-Null }

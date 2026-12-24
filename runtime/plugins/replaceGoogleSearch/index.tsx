@@ -79,6 +79,11 @@ export default definePlugin({
     name: "ReplaceGoogleSearch",
     description: "Replaces the Google search with different Engines",
     authors: [Devs.Moxxie, Devs.Ethan],
+    privacy: [
+        { text: "Sends the text you search for to the search engine you pick.",
+          contacts: ["www.google.com", "duckduckgo.com", "search.brave.com", "www.bing.com", "search.yahoo.com", "yandex.com", "github.com", "www.reddit.com", "wikipedia.org", "www.startpage.com", "kagi.com"] },
+    ],
+    security: [],
     settings,
 
     contextMenus: {

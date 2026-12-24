@@ -80,6 +80,10 @@ export default definePlugin({
     name: "BetterSessions",
     description: "Enhances the sessions (devices) menu. Allows you to view exact timestamps, give each session a custom name, and receive notifications about new sessions.",
     authors: [Devs.amia],
+    privacy: [
+        { text: "Keeps a list of your signed-in devices on this computer." },
+    ],
+    security: [],
     requires: ["signin"],
     tags: ["Notifications", "Customisation", "Utility"],
     settings,
