@@ -1,5 +1,5 @@
 // Creates a new built-in plugin with Vencord's layout, and a test for it:
-//   node runtime/tools/new-plugin.mjs <Name> [--author <Name>]
+//   node runtime/tools/new-plugin.mjs <Name> [--author <Name>] [--author-id <Discord id>]
 // Name is the plugin's name as users see it, in Vencord's style (PascalCase: "ShowMeTheTime").
 // Creates runtime/plugins/<name>/index.ts (folder in camelCase, like Vencord's) and
 // runtime/test/<name>_test.mjs. The plugin works as made: an example setting and a message
@@ -13,16 +13,24 @@ const runtime = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const args = process.argv.slice(2);
 const authorAt = args.indexOf("--author");
 let author = authorAt !== -1 ? args.splice(authorAt, 2)[1] : null;
+const idAt = args.indexOf("--author-id");
+const authorId = idAt !== -1 ? args.splice(idAt, 2)[1] ?? "" : null;
 const name = args[0];
 
 const fail = msg => { process.stderr.write(msg + "\n"); process.exit(1); };
 if (!name || !/^[A-Z][A-Za-z0-9]*$/.test(name))
-    fail("usage: node runtime/tools/new-plugin.mjs <Name> [--author <Name>]\n  Name in PascalCase, letters and digits, e.g. ShowMeTheTime");
+    fail("usage: node runtime/tools/new-plugin.mjs <Name> [--author <Name>] [--author-id <Discord id>]\n  Name in PascalCase, letters and digits, e.g. ShowMeTheTime");
 
-// Devs.<Name> works for any name in Cinder (js/@utils/constants.js); default: your git user name.
+// As js/cinder.js reads it. It ends up in the plugin's source, where everybody can see it, so it is never asked for.
+if (authorId !== null && !(/^[1-9]\d{16,19}$/.test(authorId) && BigInt(authorId) < 1n << 64n))
+    fail("--author-id: a Discord id has 17 to 20 digits. In Discord: User Settings, Advanced, Developer Mode, then right-click yourself, Copy User ID.\n  It is optional, and everybody who has the plugin can see it.");
+
+// Devs.<Name> works for any name in Cinder (js/@utils/constants.js), but has no id; default: your git user name.
 if (!author) try { author = execFileSync("git", ["config", "user.name"], { encoding: "utf8" }).trim(); } catch { }
 author = (author ?? "").replace(/[^A-Za-z0-9_]/g, "");
 if (!/^[A-Za-z_]/.test(author)) author = "YourName";
+
+const credit = authorId ? `{ name: "${author}", id: ${authorId}n }` : `Devs.${author}`;
 
 const folder = name[0].toLowerCase() + name.slice(1);
 const pluginDir = path.join(runtime, "plugins", folder);
@@ -35,8 +43,8 @@ const plugin = `/*
  */
 
 import { definePluginSettings } from "@api/Settings";
-import { Devs } from "@utils/constants";
-import definePlugin, { OptionType } from "@utils/types";
+${authorId ? "" : `import { Devs } from "@utils/constants";
+`}import definePlugin, { OptionType } from "@utils/types";
 
 const settings = definePluginSettings({
     signature: {
@@ -49,7 +57,7 @@ const settings = definePluginSettings({
 export default definePlugin({
     name: "${name}",
     description: "TODO: what it does, in one sentence",
-    authors: [Devs.${author}],
+    authors: [${credit}],
     tags: [],
     settings,
 

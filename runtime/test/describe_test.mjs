@@ -23,12 +23,18 @@ definePlugin({ get name() { if (globalThis.late) throw new Error("no"); return "
     flux: { TEST() { globalThis.ran.push("LateName flux"); } } });
 definePlugin({ name: "LateAuthors", description: "x", get authors() { if (globalThis.late) throw new Error("no"); return []; },
     start() { globalThis.ran.push("LateAuthors"); }, stop() { globalThis.ran.push("LateAuthors stop"); } });
+definePlugin({ name: "Ids", description: "x", authors: [{ name: "Alice", id: 100000000000000001n }, { name: "Bob", id: "100000000000000002" }, { name: "Carol", id: 0n },
+    { name: "Dave" }, "Eve", { name: "Frank", id: 18446744073709551615n }] });
+definePlugin({ name: "NoIds", description: "x", authors: [{ name: "a", id: 0n }, { name: "b", id: "0" }, { name: "c", id: 0 }, { name: "d", id: null }, { name: "e", id: "" }] });
+definePlugin({ name: "NotIds", description: "x", authors: [{ name: "a", id: 18446744073709551616n }, { name: "b", id: -100000000000000001n }, { name: "c", id: 1234n }, { name: "d", id: "@alice" },
+    { name: "e", id: " 100000000000000001" }, { name: "f", id: { toString() { throw new Error("no"); } } }, { name: "g", id: Symbol("no") }, { name: "h", get id() { throw new Error("no"); } }, { name: "i", id: ["100000000000000001"] }] });
+definePlugin({ name: "PlainNumber", description: "x", authors: [{ name: "Alice", id: 100000000000000001 }, { name: "Bob", id: 100000000000000002 }, { name: "Carol", id: "100000000000000003" }] });
 definePlugin({ name: "Good", description: "good", authors: [{ name: "Me" }], start() { globalThis.ran.push("Good"); } });
 ` });
 
 globalThis.late = true;
 const text = C.describe(), list = JSON.parse(text), of = name => list.find(p => p.name === name);
-check("every plugin is in the list", list.map(p => p.name), ["Odd", "OneAuthor", "Big", "Loop", "Cut", "Getter", "LateName", "LateAuthors", "Good"]);
+check("every plugin is in the list", list.map(p => p.name), ["Odd", "OneAuthor", "Big", "Loop", "Cut", "Getter", "LateName", "LateAuthors", "Ids", "NoIds", "NotIds", "PlainNumber", "Good"]);
 check("description and authors are text", [of("Odd").description, of("Odd").authors, of("OneAuthor").authors], ["5", ["7", "Me", "?"], ["Me"]]);
 check("options: type a number, description text, one that is nothing left out", of("Odd").options.map(o => [o.key, o.type, typeof o.description]), [["a", -1, "string"], ["b", 0, "string"]]);
 check("a BigInt is text", [of("Big").options[0].default, of("Big").options[1].default, of("Big").options[1].options.map(o => o.value)], ["0", "0", ["0", 1]]);
@@ -36,6 +42,16 @@ check("a default that contains itself is nothing", of("Loop").options.map(o => [
 check("half an emoji becomes the sign for a broken character, a whole one and a backslash stay",
     [of("Cut").description, of("Cut").authors, of("Cut").options[0].default], ["cut \ufffd", ["\ufffd too"], "whole \u{1f600}, a path \\ud83d"]);
 check("no half pair is left in the text the core parses", /(?<!\\)(?:\\\\)*\\ud[89a-f]/i.test(text), false);
+
+// The authors' Discord ids (core/plugin_authors.h reads them), next to the names.
+check("ids as in Vencord or as text, whole, each at its author's place", [of("Ids").authors, of("Ids").authorIds],
+    [["Alice", "Bob", "Carol", "Dave", "Eve", "Frank"], ["100000000000000001", "100000000000000002", "", "", "", "18446744073709551615"]]);
+check("no id at all: nothing extra", ["authorIds" in of("NoIds"), "authorIds" in of("Good"), "authorIds" in of("Odd")], [false, false, false]);
+check("what isn't a Discord id is ignored, the plugin is described as usual", ["authorIds" in of("NotIds"), of("NotIds").description, of("NotIds").authors.length], [false, "x", 9]);
+check("a plain number has lost digits: not used, the others are", of("PlainNumber").authorIds, ["", "", "100000000000000003"]);
+C.describe();
+const told = logs.filter(l => l.includes("plain number"));
+check("... and said once, with the plugin and how to write it", [told.length, /plugin PlainNumber:.*id: 1234n.*id: "1234"/.test(told[0]), /Alice|Bob|\d{5}/.test(told[0])], [1, true, false]);
 
 // One that can't be described: its switch is there, but it isn't started, as its hooks aren't known.
 check("it is listed with its switch", [of("Getter").enabledByDefault, of("Getter").hidden, of("Getter").gateway, /can't read/.test(of("Getter").description)], [true, false, [], true]);
@@ -55,5 +71,5 @@ on.delete("LateAuthors"); C.syncOne("LateAuthors"); C.syncOne("LateAuthors");
 check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors stop"]);
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
-check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 9]);
+check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 13]);
 done();

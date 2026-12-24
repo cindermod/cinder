@@ -1094,6 +1094,26 @@
     // (a plugin whose fields can't be read is on as its switch says: it doesn't start, but what it protects is held back)
     const says = f => { try { return !!f(); } catch { return false; } };
     // What a plugin from the user plugins folder says about itself doesn't count.
+    // Vencord's authors: [{ name, id: 123n }], as names and, in the same order, ids as text ("" for none). The id may also be
+    // text. Anything that isn't a Discord id counts as none (as core/plugin_authors.h, which reads them).
+    const plainIds = new Set();
+    const authorsOf = p => {
+        const authors = [p.authors ?? []].flat();
+        const idOf = a => {
+            const id = a && typeof a === "object" ? read(a, "id") : undefined;
+            if (typeof id === "number" && id !== 0 && !plainIds.has(p.name)) {
+                plainIds.add(p.name);
+                console.warn(`plugin ${p.name}: an author's id is a plain number. Those lose digits, so it isn't used. Write it with an n at the end (id: 1234n) or as text (id: "1234")`);
+            }
+            const digits = typeof id === "bigint" || typeof id === "string" ? String(id) : "";
+            return /^[1-9]\d{16,19}$/.test(digits) && BigInt(digits) < 1n << 64n ? digits : "";
+        };
+        const authorIds = authors.map(idOf);
+        return {
+            authors: authors.map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+            ...(authorIds.some(Boolean) ? { authorIds } : {}),
+        };
+    };
     const requiredOf = p => !fromUser.has(p.name) && says(() => p.required), onByDefault = p => !fromUser.has(p.name) && says(() => p.enabledByDefault);
     const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && !says(() => !hostUsable(p)));
 
@@ -2627,7 +2647,7 @@
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: String(p.description ?? ""),
-                authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+                ...authorsOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
