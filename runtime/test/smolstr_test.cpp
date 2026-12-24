@@ -8,6 +8,7 @@
 #include "core/smolstr.h"
 #include "core/symbols.h"
 #include "core/log.h"
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 
 static bool g_main = false, g_alt = false;
 static int g_hooks = 0;
