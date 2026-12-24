@@ -56,9 +56,12 @@ static bool invisible(const std::string& c) {
 }
 static std::string shown(const std::string& content) {
     std::string out;
-    bool last = false;
+    bool last = false, escaped = false;
     for (const std::string& c : characters(content)) {
-        if (c == "*" || c == "`" || c == "~") continue;   // markdown
+        if (c == "\\" && !escaped) { escaped = true; continue; }
+        const bool text = escaped;   // the sign after a backslash
+        escaped = false;
+        if (!text && (c == "*" || c == "`" || c == "~")) continue;   // markdown
         const bool now = invisible(c);
         if (!now || !last) out += c;
         last = now;
@@ -172,13 +175,13 @@ int main() {
     }
     // A style that ends inside a word: painted as one word without its markdown, or each part by itself.
     for (const std::string& text : std::vector<std::string>{"**no**!", "**Note**:", "*well*,", "~~a~~b", "||that||.", "a**b**c", "(*x*)", "**`run`**!", "`run`:", "`run it`:",
-                                    "`a`b", "x`a`", "__so__,", "a\\*b", "2*3*4", "snake_case!", "a|b", kanji + "**" + book + "**!", "**one two**!"}) {
+                                    "`a`b", "x`a`", "__so__,", "a\\*b", "2*3*4", "snake_case!", "a|b", "\\*sighs\\*", "**5\\***", "a\\\\*", kanji + "**" + book + "**!", "**one two**!"}) {
         const std::string content = deleted(text);
         for (const std::string& w : words(shown(content))) check(red(painted(w)), "a style inside a word: '" + w + "' of " + text);
         for (const std::string& w : parts(content)) check(red(painted(w)) || w == "(", "each part by itself: '" + w + "' of " + text);
         check(sent_as(shown(content), shown(text)), "and copied: " + text);
     }
-    for (const std::string& text : std::vector<std::string>{"(*(x)*)", "\"~~(x)~~\"", "a\\**b", "snake_case_name", "[*(a)*]", "https://a.example/*b*c", "<@1>*!*"}) {
+    for (const std::string& text : std::vector<std::string>{"(*(x)*)", "\"~~(x)~~\"", "a\\**b", "snake_case_name", "[*(a)*]", "https://a.example/*b*c", "<@1>*!*", "\\*sighs\\*", "5\\*", "a\\~", "**5\\***"}) {
         std::string content = deleted(text);   // no mark where it could change what the markdown means
         for (const char* gone : {"(", "\"", "[", "\\", "snake", "case", "/", "b"})
             for (const char* md : {"*", "~", "_"}) check(content.find(gone + mark_of(content) + md) == std::string::npos || mark_of(content).empty(), "no mark between " + std::string(gone) + " and " + md + ": " + text);

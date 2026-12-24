@@ -363,8 +363,12 @@ std::string mark_line(const std::string& line, Mark mark) {
             size_t body = unit.find_last_not_of("*_~|");
             if (body == std::string::npos) out += unit;
             else {
-                mark_parts(out, unit.substr(0, body + 1), mark);
-                out += unit.substr(body + 1);
+                size_t end = body + 1;
+                size_t text = unit.find_last_not_of('\\', body);   // what comes before the backslashes at the end
+                size_t slashes = text == std::string::npos ? end : body - text;
+                if (slashes % 2 && end < unit.size()) end++;   // an escaped sign is text: \*sighs\*
+                mark_parts(out, unit.substr(0, end), mark);
+                out += unit.substr(end);
             }
         }
         unit.clear();
