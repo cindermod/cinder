@@ -225,7 +225,7 @@ def test_a_new_start_forgets_a_running_setup_only_once_it_was_stopped():
     assert "if (S.busy && !newest::O.fetching) {" in ended
     # it works in that install's folders, and the Cinder from before goes only when the new one is ready
     assert ended.index("std::exchange(S.channel, e.channel)") < ended.index("start_watcher(") < ended.index("install_done(e.before)") < ended.index("S.channel = shown;")
-    assert "if (is_ready(e.code)) start_watcher(" in ended and ended.count("way_back(e.before, ") == 2
+    assert "if (is_ready(e.code) && (e.code == 8 || e.before.watched)) start_watcher(" in ended and ended.count("way_back(e.before, ") == 2
     # one that ended by itself just before is forgotten too: where nothing was replaced, its watcher starts
     does = body(CPP, "std::wstring install_app(bool desktop) {")
     assert does.index("bool watched = stop_cinder_watcher() || S.setup[S.channel];") < does.index("auto watch_again = [&] { if (watched ")

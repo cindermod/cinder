@@ -4,6 +4,7 @@ replaced here (test_uninstall_last.py and test_swap_recovery.ps1 have the real o
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, shutil, subprocess, sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -282,6 +283,6 @@ def test_a_cinder_that_opened_discord_is_one_that_works(tmp_path, monkeypatch, c
     if "deleted" in runs:
         monkeypatch.setattr(cinder.os, "remove", in_use)
     with caplog.at_level(logging.INFO):
-        assert cinder.confirm_start((Discord(), "key", "src", "exe"), None) == (0 if runs == "1 s" else None)
+        assert cinder.confirm_start((Discord(), "key", "src", "exe"), SimpleNamespace(gate_only=False)) == (0 if runs == "1 s" else None)
     assert (tmp_path / "app" / MARK).exists() == (runs != "on") and (tmp_path / "app.old/Cinder.exe").exists()
     assert ("could not be removed" in caplog.text) == ("deleted" in runs)

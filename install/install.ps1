@@ -2141,7 +2141,7 @@ function Complete-Install([hashtable]$At, [scriptblock]$Put, [string]$Mode, [str
             $script:Ready = $true
         }
         Run-Step $At.links { $script:Linked = $true; Set-EntryPoints $Mode $Desk }
-        Run-Step $At.finish { Register-Cinder $Mode $Gate $Desk; Start-Watcher }
+        Run-Step $At.finish { Register-Cinder $Mode $Gate $Desk; if ($script:Watched -or $script:InUse) { Start-Watcher } }
     } catch {
         $why = $_
         if (-not $DryRun) {
@@ -2661,7 +2661,7 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
         New-ItemProperty -LiteralPath $k -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -LiteralPath $k -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
     }
-    # Replace: the watcher puts discord:// back when Discord re-registers it to Cinder's build
+    # Replace: each start of Cinder puts discord:// back, as Discord registers it to Cinder's build
     $cfg = $script:LCfg
     $p = @($script:Takeover | Where-Object { $_.kind -eq 'protocol' }) | Select-Object -First 1
     if ($p) { $cfg['url_handler'] = $p.value; $cfg['url_icon'] = $p.icon } else { $cfg.Remove('url_handler'); $cfg.Remove('url_icon') }
@@ -2673,7 +2673,8 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     Save-Json $script:RecordPath $rec
 }
 
-# The watcher, once everything is in place: it looks after the shortcuts and links that this run sets.
+# The watcher, once everything is in place. Cinder starts it with Discord, so this is only for one that this run closed, or for a
+# Discord that was opened meanwhile.
 function Start-Watcher {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     if ($DryRun) { Log "would start the watcher: `"$exe`" --watch"; return }

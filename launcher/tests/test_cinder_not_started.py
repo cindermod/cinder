@@ -27,7 +27,7 @@ std::wstring var(const wchar_t* name) { wchar_t v[1024]; DWORD n = GetEnvironmen
 const std::wstring top = var(L"T_TOP");
 void say(const std::wstring& what) { printf("%ls\n", what.c_str()); fflush(stdout); }
 struct { int channel = 0; bool access = true; } S;
-struct Previous { bool there = true; } previous;
+struct Previous { bool there = true, watched = true; } previous;
 struct Setup { int id = 0; HANDLE process = nullptr; DWORD code = 1; int channel = 0; std::wstring exe, app, kept; bool awake = true, asks = true; Previous before; } still_runs;
 void install_done(const Previous&) { say(L"done"); }
 std::wstring way_back(const Previous&, const std::wstring& why) { say(L"way back"); return why; }

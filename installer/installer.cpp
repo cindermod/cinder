@@ -1148,9 +1148,9 @@ bool made_by_script(const std::wstring& home) {
 }
 
 // An install.ps1 install that opens Discord's links in Cinder (launcher.json url_handler): Discord
-// points discord:// at its own exe each time it starts, which is Cinder's build. The watcher puts it
-// back every round (launcher/cinder.py reassert_url_handler), but it is stopped here and starts again
-// only after the patch. As there: only over a value that points into Cinder's folder.
+// points discord:// at its own exe each time it starts, which is Cinder's build. The launcher puts it
+// back once Discord runs (launcher/cinder.py take_links_back), but the build it points at can go in this
+// setup. As there: only over a value that points into Cinder's folder.
 void restore_url_handler() {
     std::string cfg = settings(S.channel);
     std::wstring home = cinder_home() + L"\\";
@@ -1423,8 +1423,10 @@ bool settings_back(const Previous& before) {
 
 // The new Cinder didn't get ready (why). The one from before gets its place and its settings back. Returns what to say.
 std::wstring way_back(const Previous& before, const std::wstring& why) {
-    if (!before.there) return why;
     const std::wstring app = app_dir();
+    // Another installer can have finished its own Cinder in there since then: that one stays, and app.old may be gone.
+    const bool finished = exists(app + L"\\Cinder.exe") && !exists(app + L"\\" + kUnfinished);
+    if (!before.there || finished || !exists(app + L".old\\Cinder.exe")) return why;
     stop_cinder_watcher();
     bool back = false;
     {
@@ -1656,7 +1658,8 @@ std::wstring install_app(bool desktop) {
     }
     CloseHandle(pi.hProcess);
     DWORD refused = 0;
-    bool watcher = is_ready(code) && start_watcher(exe, app, code == 8 ? 5000 : 0, &refused);
+    // (Cinder starts it with Discord, so only for what this setup closed, or for a Discord that was opened meanwhile)
+    bool watcher = is_ready(code) && (code == 8 || previous.watched) && start_watcher(exe, app, code == 8 ? 5000 : 0, &refused);
     if (refused || !exists(exe)) return way_back(previous, not_started(exe, refused));
     if (!is_ready(code)) return way_back(previous, setup_said(code, false, awake, asks));
     install_done(previous);
@@ -2295,7 +2298,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     // First give Discord its shortcuts and links back: the script by its record, then whatever still
     // opens Cinder (a record can be broken or missing, or the script gone). When that fails nothing is
     // deleted: the app, the record, the backups and the script are what a second try needs.
-    stop_cinder_watcher();   // (it would take them over again)
+    stop_cinder_watcher();   // (its files go)
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     DWORD script = 0;   // (0 also without one)
     std::wstring gone_links;
@@ -2868,7 +2871,7 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         kept_files.clear();
         kept_still.clear();
         DWORD refused = 0;
-        if (is_ready(e.code)) start_watcher(e.exe, e.app, 0, &refused);
+        if (is_ready(e.code) && (e.code == 8 || e.before.watched)) start_watcher(e.exe, e.app, 0, &refused);
         std::wstring said;
         if (refused || !exists(e.exe)) said = way_back(e.before, not_started(e.exe, refused));
         else if (!is_ready(e.code)) said = way_back(e.before, setup_said(e.code, false, e.awake, e.asks));

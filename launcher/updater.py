@@ -1,6 +1,6 @@
 """Cinder's own updates on Windows (docs/updater.md): check, stage, apply, roll back.
 
-The sign-in watcher (Cinder.exe --watch) calls tick() on every round:
+The watcher (Cinder.exe --watch, there while Discord is open) calls tick() on every round:
 
 1. check: every CHECK_EVERY seconds (or on request) read the release manifest from the base URL,
    compare its version with app\\version.txt; never a lower or equal one, never one that was
@@ -549,7 +549,7 @@ def _state_file(paths):
     return v if isinstance(v, dict) else {}
 
 
-def load_state(paths):
+def load_state(paths) -> dict:
     """update.json; "idle" only when there is none. A broken one is a failed check: a new check writes it again,
     and complete downloads stay until then. StateUnreadable: leave everything as it is, the next round reads it."""
     st = _state_file(paths)
@@ -1113,7 +1113,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     approval_of(): {"version", "build", "discord"}; a yes comes back as an "install" request that
     names the same three, and counts only while they still match."""
     now = time.time() if now is None else now
-    if handoff_rollback(paths, start, my_pid, handoff_wait, now):
+    if handoff_rollback(paths, start, my_pid, handoff_wait, now, procs):
         return "exit"
     st = load_state(paths)
     if st.get("state") in UNFINISHED:
@@ -1338,12 +1338,15 @@ def _replaced_during_rollback(paths, st, version):
     return True
 
 
-def handoff_rollback(paths, start, my_pid, wait=10, now=None):
+def handoff_rollback(paths, start, my_pid, wait=10, now=None, procs=None, restart=False):
     """An install cut short (the applier was killed or the power went) left update.json "applying"
     or "rollback-pending" with nobody holding update.lock. The watcher runs from app\\ and cannot
-    rename it, so the staged copy finishes the rollback (apply_update roll_back_only)."""
+    rename it, so the staged copy finishes the rollback (apply_update roll_back_only). Never while Discord with Cinder is
+    open, or another start prepares it: the release that is in works then, and that start says so (finish_cut_short).
+    restart: Discord is opened after it."""
     st = load_state(paths)
-    a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
+    a = st.get("applying")
+    a = a if isinstance(a, dict) else {}
     if st.get("state") not in ("applying", "rollback-pending") or lock_held(paths.lock):
         return False
     version = a.get("version")
@@ -1351,6 +1354,8 @@ def handoff_rollback(paths, start, my_pid, wait=10, now=None):
         return False
     if already_back(paths, a):   # rolled back (or never swapped) and cut short before it was recorded
         rolled_back(paths, st, version, a)
+        return False
+    if busy(paths, procs, ignore={my_pid}):
         return False
     try:
         exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
@@ -1379,7 +1384,8 @@ def handoff_rollback(paths, start, my_pid, wait=10, now=None):
     st.update(rollback_tries=n + 1, rollback_after=now + (60 if n < 2 else RETRY_EVERY))   # no tight loop
     save_state(paths, st)
     _log("an install of Cinder %s was cut short: its own copy puts the previous release back", version)
-    return handed_off(start(exe, ["--apply-update", version, "--wait-pid", str(my_pid), "--roll-back"]), wait)
+    return handed_off(start(exe, ["--apply-update", version, "--wait-pid", str(my_pid), "--roll-back"]
+                            + (["--restart"] if restart else [])), wait)
 
 def wait_pid(pid, timeout=60):
     """Wait for a process to end (the watcher that started the applier)."""
@@ -1443,7 +1449,7 @@ def clear_way_back(paths):
 @contextlib.contextmanager
 def way_back(paths):
     """Around the two renames that swap app\\: killed (or the power cut) between them, there is no
-    app\\, and the sign-in entry, the shortcuts and discord:// all point into it. So for that
+    app\\, and the shortcuts and discord:// all point into it. So for that
     moment only, the next sign-in also starts the downloaded copy, which lies outside app\\
     (put_back). Windows removes a RunOnce entry before it runs it: it runs once at most.
 
@@ -1865,6 +1871,9 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
         try:
             with file_lock(paths.lock, timeout=30):
                 if roll_back_only:
+                    if os.path.isdir(paths.app) and busy(paths, procs):
+                        _log("Discord with Cinder is open: nothing is put back now")
+                        return 1
                     return _finish_rollback(paths, version)
                 rc, discord_open = _apply(paths, version, run, procs, discord_build)
                 return rc
@@ -2031,6 +2040,42 @@ def _apply(paths, version, run, procs, discord_build):
     if final:
         _drop(paths, paths.stage(version))
     return (0 if rc == 0 else 1), opened
+
+
+def finish_cut_short(paths):
+    """An install that was cut short after the new release was in place, and that release has opened Discord since: it is
+    in, and recorded as _apply does it. Nothing rolls it back any more. Returns whether there was one."""
+    try:
+        if load_state(paths).get("state") not in UNFINISHED:
+            return False
+        with file_lock(paths.lock, timeout=0):
+            st = load_state(paths)
+            a = st.get("applying")
+            a = a if isinstance(a, dict) else {}
+            version, build = a.get("version"), installed_build(paths)
+            if st.get("state") not in UNFINISHED or not build or already_back(paths, a) or parse_version(build) != parse_version(version):
+                return False
+            s = _verified_stage(paths, st) if version == st.get("latest") else None
+            if s:
+                try:
+                    _save_installer(paths, version, s["payload"]["install.ps1"])
+                except OSError as e:
+                    _warn("could not save the new install.ps1: %s", e)
+            _remember(st)
+            st.update(state="idle", current=build, error=None, confirm=True,
+                      last={"version": version, "from": a.get("from"), "at": now_iso(), "discord": None, "result": "ok", **_told(st)})
+            for k in ("applying", "attempts", "retry_after", "retry_for", "in_use", "restart", "wanted", "wanted_for",
+                      "rollback_after", "rollback_tries"):
+                st.pop(k, None)
+            if not record_saved(paths, st):
+                return False
+            set_installed(paths, build)
+            _drop(paths, paths.stage(version))
+    except (TimeoutError, OSError, ValueError) as e:
+        _warn("an install that was cut short is not settled yet: %s", e)
+        return False
+    _log("Cinder %s is installed: it was cut short, and has opened Discord since", version)
+    return True
 
 
 def already_back(paths, a):

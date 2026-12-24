@@ -190,7 +190,7 @@ try {
 
         # success, as before this order: everything there, the old copy gone, the watcher last
         Start-Pc $from
-        Check "${what}: it works" "$(Install $to 'works' 0 $mode) | $($script:Order -join ' ') | $(App) | $($script:Started -join ' ')" "done | 1 2 3 4 | $to | $to --watch"
+        Check "${what}: it works" "$(Install $to 'works' 0 $mode) | $($script:Order -join ' ') | $(App) | $($script:Started -join ' ')" "done | 1 2 3 4 | $to | $(if ($from -ne 'fresh') { "$to --watch" })"
         Check "${what}: nothing was changed before Cinder was ready" $script:AtBuild $before
         Check "${what}: the same as after a second try" (Entries) $good
         $set = To-Hash (Read-Json $script:LauncherCfg); $r = To-Hash (Read-Json $script:RecordPath)
@@ -216,7 +216,7 @@ try {
 
         # Discord is open: not a failure
         Start-Pc $from
-        Check "${what}: Discord is open" "$(Install $to 'open' 0 $mode) | $((Entries) -ceq $good) | $($script:InUse)" 'done | True | Close Discord completely. Cinder then finishes by itself in a few minutes.'
+        Check "${what}: Discord is open" "$(Install $to 'open' 0 $mode) | $((Entries) -ceq $good) | $($script:Started -join ' ') | $($script:InUse)" "done | True | $to --watch | Close Discord completely. Cinder then finishes by itself in a few minutes."
     }
     # a Cinder from before 1.0: its sign-in entry and its shortcut for Discord without plugins go with the first run that works
     foreach ($c in @('works', $false), @('fails', $true)) {

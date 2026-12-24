@@ -329,7 +329,7 @@ foreach ($want in 'GET https://discord.com', 'GET https://stable.dl2.discordapp.
 Lacks 'win-web' @('/api/updates/', '/distro/') 'log'
 # discord:// goes back to the handler from before Cinder wherever it points into Cinder's folder:
 # also after Cinder's own build (a Discord.exe) registered itself there. Replace keeps it in
-# launcher.json for the watcher to put back.
+# launcher.json, for each start of Cinder to put back.
 $stock = '"C:\stock\Discord.exe" --url -- "%1"'
 $logWant = [ordered]@{
     'win-gate'        = @('gate: Open; gate patch for 2.0.101321: True')
@@ -376,7 +376,7 @@ foreach ($name in 'win-replace', 'win-update') {
 foreach ($name in 'win-replace', 'win-update') {
     $f = Join-Path $Out "$name.$shellName.log"
     $t = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw } else { '' }
-    $at = @('Cinder.exe" --build-only', 'would: shortcut ', 'would: set HKCU:', 'would: Apps & Features entry', 'would start the watcher' | ForEach-Object { $t.IndexOf($_) })
+    $at = @('Cinder.exe" --build-only', 'would: shortcut ', 'would: set HKCU:', 'would: Apps & Features entry' | ForEach-Object { $t.IndexOf($_) })
     if ($at -notcontains -1 -and "$at" -eq "$($at | Sort-Object)") { Write-Right ("{0,-18} log has the first build before the shortcuts and entries" -f $name) }
     else { "{0,-18} log has another order: {1}" -f $name, "$at"; $fail++ }
 }

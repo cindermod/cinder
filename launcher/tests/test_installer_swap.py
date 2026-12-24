@@ -125,6 +125,8 @@ std::wstring swap_app() {
     if (exists(top + L"\\launcher.json")) change_settings(0, [](const std::string&) { return std::string("{\"mine\": 2, \"app_access\": false, \"allowed\": {\"2.0.9\": \"install\"}, \"check_update\": \"new\"}"); });
     if (exists(top + L"\\install.json")) { const std::string s = "{\"mode\": \"Replace\", \"gate\": \"Open\", \"mine\": 2}"; write_file(top + L"\\install.json", (const uint8_t*)s.data(), s.size(), false); }
     if (var(L"T_LATE") == L"held") later = hold(L"app.old\\Cinder.exe");
+    if (var(L"T_LATE") == L"finished") { gone(L"app\\install-unfinished"); gone(L"app.old"); }   // (another installer)
+    if (var(L"T_LATE") == L"no Cinder") gone(L"app.old\\Cinder.exe");
     if (var(L"T_END") == L"failed") return way_back(previous, L"!the reason");
     if (var(L"T_END") == L"stopped") return L"stopped";
     install_done(previous);
@@ -412,6 +414,15 @@ def test_the_way_back_is_blocked_and_the_next_setup_does_it(pc):
     said = pc.install(T_FAIL="settings")   # (it goes back first, whatever happens then)
     assert pc.has()["app"] == was and "app.old" not in pc.has(), said
     assert "done" in pc.install() and pc.has() == DONE
+
+
+@pytest.mark.parametrize("late", ["finished", "no Cinder"])
+def test_there_is_only_a_way_back_to_a_cinder_that_is_still_there(pc, late):
+    """Another installer can have finished in between, and app.old is gone. Then only the reason is told."""
+    pc.put("app", "1.0", *NEW)
+    said = pc.install(T_END="failed", T_LATE=late)
+    assert said[-2] == "!the reason" and "stops" not in said and "app.failed" not in pc.has(), said
+    assert "Cinder.exe 2.0" in pc.has()["app"] and ("app.old" in pc.has()) == (late == "no Cinder")
 
 
 def test_a_setup_that_was_stopped_keeps_both(pc):

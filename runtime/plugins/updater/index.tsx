@@ -8,7 +8,7 @@
  * Cinder's Updater, after Vencord's Updater tab (src/components/settings/tabs/updater): the
  * version, "Check for Updates", the new release's changelog, "Update now" / "Restart" and the
  * automatic-update switch. Cinder updates itself from the launcher, not from inside Discord
- * (launcher/updater.py, docs/updater.md): the sign-in watcher checks, downloads (size and SHA-256
+ * (launcher/updater.py, docs/updater.md): its watcher, there while Discord is open, checks, downloads (size and SHA-256
  * against the release manifest), and installs once Discord is closed, rolling back a release that
  * cannot patch Discord. This plugin only shows that state and hands the launcher requests through
  * __native.update* (core/updater_native.cpp); it downloads nothing itself.
@@ -116,7 +116,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const ignored = waited > (info.watcher ? BUSY_WATCHER_MS : REQUEST_STALE_MS);
     const busyWatcher = !ignored && info.watcher === true && waited > REQUEST_STALE_MS;
     const notTaken = (action: Action) => ({ status: "The launcher did not take the request.",
-        detail: `${action ? `Select ${LABELS[action]} to try again. ` : ""}If this stays, sign out and in again or run the Cinder installer.`, action, busy: false });
+        detail: `${action ? `Select ${LABELS[action]} to try again. ` : ""}If this stays, close Discord and open it again, or run the Cinder installer.`, action, busy: false });
     const applyingAt = Date.parse(st.applying?.at ?? "");
     switch (st.state) {
         case "checking":
@@ -127,7 +127,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
                 : { ...base, status: `Downloading ${name}...`, action: null, busy: true };
         case "applying":
             if (applyingAt > 0 && now - applyingAt > APPLYING_STALE_MS)
-                return { ...base, status: `Installing ${name} did not finish.`, detail: "The launcher puts the previous release back when it starts again (sign out and in, or restart the PC); if this stays, run the Cinder installer.", action: null, busy: false };
+                return { ...base, status: `Installing ${name} did not finish.`, detail: "Close Discord and open it again. If this stays, run the Cinder installer.", action: null, busy: false };
             return { ...base, status: `Installing ${name}...`, action: null, busy: true };
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher will try to restore your previous version of Cinder.", action: null, busy: false };
