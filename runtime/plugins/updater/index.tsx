@@ -76,7 +76,7 @@ export interface View {
     build?: string;          // the exact build of latest (update.json latest_build)
     notes?: string;
     notesUrl?: string;
-    last?: { version: string; result: string; at?: string; why?: string; kept?: string; left?: string; };
+    last?: { version: string; result: string; at?: string; why?: string; kept?: string; left?: string; crashed?: boolean; };
 }
 
 // A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
@@ -95,7 +95,12 @@ const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
 export function describe(info: UpdateInfo | null, now = Date.now()): View {
     if (!info) return { status: "The updater is not available in this Cinder build.", action: null, busy: false };
-    if (!info.supported) return { status: "Cinder updates itself on Windows only for now.", detail: "Update by running the installer again.", action: null, busy: false };
+    if (!info.supported) {
+        // (Linux updates from its launcher: a release that was taken back has to be said here too)
+        const done = info.state?.last;
+        return { status: "Cinder updates itself on Windows only for now.", detail: "Update by running the installer again.", action: null, busy: false,
+            ...(done?.crashed === true && typeof done.version === "string" ? { last: done } : {}) };
+    }
     if (!info.installed) return { status: "This Cinder is not an installed copy (a development build).", detail: "Nothing to update here.", action: null, busy: false };
     const st = info.state ?? {};
     const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;
@@ -303,8 +308,9 @@ export function filesLine(last: NonNullable<View["last"]>) {
     return (last.kept ? ` The files in Cinder’s app folder that aren’t Cinder’s are now in ${last.kept}.` : "") +
         (last.left ? ` Some files of yours are still in ${last.left}. Cinder tries to move them again with the next update.` : "");
 }
-function lastLine(last: NonNullable<View["last"]>) {
+export function lastLine(last: NonNullable<View["last"]>) {
     if (last.result === "ok") return `Last update: Cinder ${last.version} installed.`;
+    if (last.crashed) return `Cinder ${last.version} was taken back: Discord crashed right after it was installed. Your previous version of Cinder was restored, and ${last.version} isn’t installed again.`;
     if (last.result === "rolled-back") return `Cinder ${last.version} couldn’t prepare Discord. Your previous version of Cinder was restored.`;
     if (last.result === "retry") return `Cinder ${last.version} couldn’t be installed. The launcher will try again later.`;
     if (last.result === "not-installed") return `Cinder ${last.version} could not be installed: ${last.why ?? "see launcher.log"}.`;

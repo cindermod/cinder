@@ -81,8 +81,8 @@ Milestones overlap; within each, items are in priority order.
    runs when started by hand, to save Actions minutes. See docs/building.md.
 6. **Safe mode**: two quick crashes in a row start Discord with plugins off, and say so; also
    `cinder --safe`.
-   *Status:* done on Linux: plugins off after two crashes, then plain Discord
-   (docs/startup-recovery.md). On Windows #93 (merged) falls
+   *Status:* done on Linux: plugins off after two crashes, then plain Discord, and an update that
+   crashes at its first starts is taken back (docs/startup-recovery.md). On Windows #93 (merged) falls
    back to plain Discord after a crash loop or a known-failed build; plugins-off is still to do there and on macOS.
 
 ### M2. Platform parity (the largest block)

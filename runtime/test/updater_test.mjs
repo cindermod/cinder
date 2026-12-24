@@ -64,6 +64,15 @@ const view0 = (i, now) => { const v = U.describe(i, now); return [v.status, v.ac
 
 check("no natives", view(null), ["The updater is not available in this Cinder build.", null, false]);
 check("not Windows", view(mk({}, { supported: false }))[1], null);
+{
+    // Linux has no page of its own yet, but a release that was taken back is said there.
+    const last = { version: "0.5.0", result: "rolled-back", crashed: true, why: "Discord closed 2 times right after starting with it" };
+    const v = U.describe(mk({ last }, { supported: false }));
+    check("a release that crashed and was taken back: said without the self-update too", [v.action, U.lastLine(v.last)],
+        [null, "Cinder 0.5.0 was taken back: Discord crashed right after it was installed. Your previous version of Cinder was restored, and 0.5.0 isn’t installed again."]);
+    check("other results say nothing there", U.describe(mk({ last: { version: "0.5.0", result: "rolled-back" } }, { supported: false })).last, undefined);
+    check("a release that couldn't prepare Discord: as before", U.lastLine({ version: "0.5.0", result: "rolled-back" }), "Cinder 0.5.0 couldn’t prepare Discord. Your previous version of Cinder was restored.");
+}
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
 check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
 check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);

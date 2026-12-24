@@ -476,6 +476,9 @@ remembered). What a start that ended leads to is one table, `decide` in `patcher
 - a crash in safe mode: `linux.py` writes `runtime/stock` (the stamp and why), which
   the script reads without Python: Discord starts without Cinder, with one notification a day
   (`runtime/told`), until the stamp changes or `cinder --retry` deletes both.
+- 2 crashes in a row while a Cinder release is on trial (`launcher-state.json` "trial"): it is undone
+  instead, once (`linux_update.take_back`, below). The trial ends with the first start, plugins and
+  all, that lasts 90 seconds. If it can't be undone, the first two points apply.
 
 There is no question
 as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
@@ -527,6 +530,12 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
   that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the
   next start the same way.
+- take back: a release that goes in over one that ran is on trial. If Discord then crashes twice in a
+  row, the release before it comes back the same way (`app.prev`, `linux.json`, launcher and menu
+  entries, the saved `install.sh`), and Discord starts with it at once. `update.json` `last` is
+  `"rolled-back"` with `"crashed": true`, and the release is given up until a newer one or another
+  Discord build comes. `cinder --status`, a notification and the Updater page say so. An update installed by a Cinder
+  that doesn't have this yet can't be taken back: it leaves no trial.
 - the launcher's `install.sh --check-update --gui` (a new Discord build) no longer installs a
   newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,
   the release left to the updater's mode; a build that needs the newer release pauses Cinder and
@@ -539,9 +548,8 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   `app.prev`; `--uninstall` removes them. A rollback removes `runtime/stamp`, so the next start
   scans with the old release again.
 
-Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), and a
-rollback after a release that installs and scans fine but crashes at start (the crash fallback
-above applies instead).
+Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), except for
+the line about a release that was taken back.
 
 ## macOS
 

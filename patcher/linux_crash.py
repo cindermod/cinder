@@ -1,7 +1,10 @@
 """What the way a start of Discord with Cinder ended means for the next one, on Linux (docs/updater.md "Crash loop").
 
 linux.py's exited() calls decide() after a start and does what it says; nothing here touches a file.
-The counts are per stamp (this Discord and this runtime) and live in launcher-state.json.
+The counts are per stamp (this Discord and this runtime) and live in launcher-state.json:
+  {"crashes": {stamp: {"count"}}, "trial": {"key": stamp, "version", "build", "from"}}
+"trial" is there after a release that Cinder installed by itself (linux_update.py _apply) until a start with
+it has lasted. The new release reads what the one before it wrote: keep the names.
 """
 CRASH_LIMIT = 2   # crashes in a row until something changes
 
@@ -10,12 +13,18 @@ FINE = "fine"     # it started: the crashes before it are over
 COUNT = "count"   # one crash: tried again as it is
 SAFE = "safe"     # start again now, with plugins and themes off
 STOCK = "stock"   # start again now without Cinder, and from now on for this stamp
+UNDO = "undo"     # the release that went in last is why: put what was there before back and start again
 
 
-def decide(kind, count, *, safe=False):
+def is_trial(t):
+    return isinstance(t, dict) and all(isinstance(t.get(k), str) for k in ("key", "version", "build", "from"))
+
+
+def decide(kind, count, *, safe=False, trial=False):
     """(what to do, the new count) after a start that ended as kind: "good" (it lasted), "exit" (ended by
     itself without crashing), "killed" (from outside: a logout, a kill, no memory left) or "crash".
-    count: the crashes in a row before it. safe: plugins and themes were off."""
+    count: the crashes in a row before it. safe: plugins and themes were off. trial: it is one of the
+    first starts of a release that Cinder installed by itself and can take back."""
     if kind == "killed":
         return KEEP, count
     if kind != "crash":
@@ -24,4 +33,6 @@ def decide(kind, count, *, safe=False):
     count += 1
     if count < CRASH_LIMIT:
         return COUNT, count
+    if trial:
+        return UNDO, count
     return (STOCK if safe else SAFE), count

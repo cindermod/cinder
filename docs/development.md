@@ -170,7 +170,7 @@ reports “This build has expired” in `~/.local/state/discord-phoenix/logs/dis
 update Phoenix first. The next launch checks the new build.
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
-before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
+before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).
 
 Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
