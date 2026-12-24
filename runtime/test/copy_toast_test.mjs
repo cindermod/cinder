@@ -1,6 +1,7 @@
 // Node test: a "copied" toast comes only after the copy worked, everywhere it is said. The host answers a
 // copy with true, false or null (Linux: __cinder.copyDone says it later); older hosts answer nothing.
 // Run: node runtime/test/copy_toast_test.mjs (needs npm install in runtime/tools).
+import { setImmediate } from "node:timers/promises";   // (cinder.js puts its own timers in place of Node's)
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 let answer = true, canToast = true;
@@ -14,7 +15,7 @@ const C = bootCinder({
 });
 const [U, D, W] = await bundle(["@utils/clipboard", "@utils/discord", "@webpack/common"]);
 const M = { copyWithToast: U.copyWithToast, copyOld: D.copyWithToast, insertTextIntoChatInputBox: D.insertTextIntoChatInputBox, Clipboard: W.Clipboard };
-const tick = () => new Promise(r => setTimeout(r, 0));
+const tick = () => setImmediate();
 const taken = list => list.splice(0);
 
 M.copyWithToast("a");
