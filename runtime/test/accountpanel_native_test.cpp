@@ -68,6 +68,7 @@ bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
 void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }
 void modal_redraw_front() {}
+void modal_redraw_front_from_event() {}
 void modal_redraw_note_pane(void*) {}
 bool message_top_install(uint8_t*) { return true; }
 bool native_page_ready() { return g_ready_stub; }
