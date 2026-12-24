@@ -1588,8 +1588,9 @@ def write_desktop(root, launcher, conf):
             keep.keep(path, own_backup(root, "applications"), name)
     for name in names:
         text = (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf))
-        if name == conf.get("menu_entry") and conf.get("menu_icon"):
-            text = re.sub(r"(?m)^Icon=.*$", lambda _: f"Icon={conf['menu_icon']}", text)
+        for key, of in (("Icon", "menu_icon"), ("StartupWMClass", "menu_class")) if name == conf.get("menu_entry") else ():
+            if conf.get(of):
+                text = re.sub(rf"(?m)^{key}=.*$", f"{key}={conf[of]}".replace("\\", r"\\"), text)
         put_file(os.path.join(apps, name), text)
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
@@ -1632,7 +1633,7 @@ def install(a, root):
         if "/" in a.desktop_id:
             sys.exit(f"cinder: --desktop-id is a name such as {DEFAULT_DESKTOP_ID}, not a path: {a.desktop_id}")
         conf["desktop_id"] = a.desktop_id
-    conf["menu_entry"], conf["menu_icon"] = linux_official.menu_entry(phoenix) or ("", "")
+    conf["menu_entry"], conf["menu_icon"], conf["menu_class"] = linux_official.menu_entry(phoenix) or ("", "", "")
     if a.bindir:
         conf["launcher"] = os.path.join(os.path.abspath(os.path.expanduser(a.bindir)), "cinder")
     if os.path.isfile(os.path.join(REPO, "install-linux.sh")):

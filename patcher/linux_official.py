@@ -181,14 +181,16 @@ def program(phoenix):
 
 
 def menu_entry(phoenix):
-    """(file name, icon) of the package's menu entry, or None. An entry of the same name in the user's folder takes its
-    place, and it is back when that one goes."""
+    """(file name, icon, window class) of the package's menu entry, or None. An entry of the same name in the user's
+    folder takes its place, and it is back when that one goes. The window class is another one than that of a Phoenix
+    installed by itself: a desktop finds the window's entry by it."""
     p = package(phoenix)
     for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if p else ():
         text = read(os.path.join(d, "applications", p + ".desktop"))
         if text:
-            icon = re.search(rb"^Icon=([^\r\n]+)", text, re.M)
-            return p + ".desktop", icon[1].decode(errors="replace").strip() if icon else p
+            found = [re.search(rb"^%s=([^\r\n]+)" % key, text, re.M) for key in (b"Icon", b"StartupWMClass")]
+            icon, window = (m[1].decode(errors="replace").strip() if m else p for m in found)
+            return p + ".desktop", icon, window
     return None
 
 

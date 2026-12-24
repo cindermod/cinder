@@ -423,7 +423,7 @@ def test_one_discord_in_the_menu():
     back once Cinder's goes."""
     with official() as (h, b):
         theirs = write(os.path.join(h.share, "applications", "discord.desktop"),
-                       "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord\nIcon=discord\n")
+                       "[Desktop Entry]\nName=Discord\nStartupWMClass=discord\nExec=/usr/bin/discord\nIcon=discord\n")
         text = open(theirs).read()
         linux.REPO = os.path.join(h.home, "bundle")
         write(os.path.join(linux.REPO, "VERSION"), "0.9.0+test\n")
@@ -443,7 +443,8 @@ def test_one_discord_in_the_menu():
         entries, said = install()
         assert entries == [url, "discord.desktop"] and h.cfg in said, (entries, said)
         ours = open(os.path.join(linux.apps_dir(), "discord.desktop")).read()
-        assert "Icon=discord\n" in ours and linux.launcher_path(linux.load_conf(h.root)) in ours and linux.MARK in ours
+        assert "\nIcon=discord\n" in ours and "\nStartupWMClass=discord\n" in ours   # (its windows' class)
+        assert linux.launcher_path(linux.load_conf(h.root)) in ours and linux.MARK in ours
         assert linux.uninstall(h.root, False, False) in (0, None)
         assert os.listdir(linux.apps_dir()) == [] and open(theirs).read() == text
         # the user's own entry of that name comes back, and --desktop-id none leaves the menu alone
