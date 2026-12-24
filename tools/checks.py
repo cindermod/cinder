@@ -54,6 +54,7 @@ DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
              "scanner/tests/check_golden.rs": DISCORDS + ": a step before a release (docs/install.md)",
+             "scanner/tests/rust_only.rs": DISCORDS + ": golden.sh compares the same symbols, in the same step",
              "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
              "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person",
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}

@@ -208,7 +208,8 @@ def test_a_js_test_without_a_check_is_not_passed():
 
 
 def test_what_cannot_run_is_said():
-    assert "Discord" in (checks.why_not("scanner/tests/check_golden.rs", "cargo") or "")
+    for name in ("check_golden", "rust_only"):
+        assert "Discord" in (checks.why_not(f"scanner/tests/{name}.rs", "cargo") or "")
     assert "Discord" in (checks.why_not("patcher/tests/test_build_scans.py", "py") or "")
 
 
