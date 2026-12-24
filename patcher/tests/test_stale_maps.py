@@ -460,7 +460,7 @@ def test_linux_refreshes_in_the_background(tmp_path, monkeypatch):
     import linux_maps
     monkeypatch.setattr(cinder_symbols, "DECLS", [("m1", "l", ""), ("m2", "l", "")])
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    monkeypatch.setattr(linux, "require_scanner", lambda: pytest.fail("a scan"))
+    monkeypatch.setattr(linux, "scanner_binary", lambda: None)   # with one it scans: test_linux_stale_map.py
     phoenix, runtime, root = tmp_path / "discord-phoenix", tmp_path / "libcinder.so", tmp_path / "data"
     phoenix.write_bytes(b"\x7fELF phoenix")
     runtime.write_bytes(b"\x7fELF" + b"\0" * 60)

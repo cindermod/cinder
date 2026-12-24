@@ -804,18 +804,20 @@ def read_scan(out, errs):
     return m, errors
 
 
+NO_MAP = "experimental: no signed patch map for it"
+STALE_USED = "It is older than this Cinder"   # (doctor warns about it)
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
 PATCH_SOURCE = []
-# <root>/runtime/map-refresh: there while the symbols come from a signed map; its age is the time since the
-# last look for a newer one (linux_maps.py, LAUNCHER).
+# <root>/runtime/map-refresh: there while symbols-cache.json has this Discord's symbols; its age is the time
+# since the last look at the server's maps (linux_maps.py, LAUNCHER).
 MAP_REFRESH = "map-refresh"
 
 
-def signed_map(phoenix, exe_sha, root, **kw):
+def signed_map(phoenix, exe_sha, root, to_use=True, **kw):
     """A signed patch map for this exact binary (its sha256 is the map's stock_sha256 for the binary,
     with no edits: on Linux the binary is never patched), or None. Looked for in $CINDER_MAP_URL, the
     release's maps/ folder, <root>/maps, then the hosted map tree (a few seconds at most; a map from
-    it is cached in <root>/maps; docs/patch-maps.md). kw: for mapapply.find_map."""
+    it is cached in <root>/maps; docs/patch-maps.md). to_use: False only to read it. kw: for mapapply.find_map."""
     sys.path.insert(0, HERE)
     import platform
     import linux_maps
@@ -840,9 +842,13 @@ def signed_map(phoenix, exe_sha, root, **kw):
     for w in why:
         log(f"patch map refused: {w}")
     if found is None:
-        PATCH_SOURCE[:] = ["Cinder scanned this Discord build itself (experimental: no signed patch map for it)"]
+        PATCH_SOURCE[:] = [f"Cinder scanned this Discord build itself ({NO_MAP})"]
         return None
-    log(f"using the signed patch map {where} ({found.get('status')}); no scan")
+    if not to_use:
+        return found
+    lacks = len(mapapply.not_looked_for(found))
+    log(f"the signed patch map {where} ({found.get('status')}) is older than this Cinder: it lacks {lacks} functions"
+        if lacks else f"using the signed patch map {where} ({found.get('status')}); no scan")
     PATCH_SOURCE[:] = [f"Cinder used the signed patch map for this Discord build ({found.get('status')})"]
     return found
 
@@ -861,14 +867,72 @@ def scanner_runnable():
     return bool(scanner) and os.access(scanner, os.X_OK)
 
 
+def map_entry(signed, exe_sha):
+    """The symbols-cache.json entry for a signed map's symbols. Keyed by the modules alone: they owe nothing
+    to the scanner (cache_fresh). For a stale map (not_looked_for) it is also what a scan falls back on, so
+    it keeps what the map says that scans get wrong here ("removed")."""
+    import cinder_symbols, linux_maps, mapapply
+    m, stale = mapapply.symbol_map(signed, f"linux-{exe_sha[:12]}"), mapapply.not_looked_for(signed)
+    return {"modules": modules_hash(), "map": m, "errors": [[n, mapapply.NOT_LOOKED_FOR] for n in stale],
+            "scanned": int(time.time()), "seconds": 0, "names": sorted(m["symbols"]) + stale,
+            "optional": stale, "patch_map": True, "id": linux_maps.map_id(signed), "made": mapapply.made(signed), "not_looked_for": stale,
+            "status": signed.get("status"), "removed": sorted(set(signed.get("removed") or ()) - set(cinder_symbols.required("l"))),
+            "chosen": mapapply.map_source()[0] in ("map", "path")}
+
+
+def scan_due(hit, runnable):
+    """Whether a signed map's entry is to give way to a scan of this Discord: the map is stale and the
+    scanner can run. Not when the user named the map (CINDER_MAP_URL), and not once this scanner has
+    failed on this Discord FAIL_LIMIT times in a row."""
+    if not runnable or not hit.get("not_looked_for") or hit.get("chosen"):
+        return False
+    failed = hit.get("scan_failed") or {}
+    try:
+        return failed.get("patcher") != patcher_hash() or failed.get("count", 0) < FAIL_LIMIT
+    except OSError:   # a scanner that cannot be read
+        return False
+
+
+def map_line(hit, runnable, how):
+    """PATCH_SOURCE for a signed map's entry. For a stale map also why no scan took its place."""
+    line, n = f"Cinder used the signed patch map for this Discord build ({how})", len(hit.get("not_looked_for") or ())
+    if not n:
+        return line
+    why = "CINDER_MAP_URL named the map to use" if hit.get("chosen") else \
+        runnable and (hit.get("scan_failed") or {}).get("why") or f"{SCANNER} is missing or cannot run"
+    return f"{line}. {STALE_USED} and lacks {n} functions, so some features are off. No scan was used instead: {why}"
+
+
+def save_entry(cache_path, cache, exe_sha, entry):
+    """entry as this binary's in symbols-cache.json (None: none), beside the last two others."""
+    cache = dict([(k, v) for k, v in cache.items() if k != exe_sha][-2:])
+    if entry:
+        cache[exe_sha] = entry
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    with open(cache_path + ".new", "w") as f:
+        json.dump(cache, f)
+    os.replace(cache_path + ".new", cache_path)
+
+
+def without_removed(m, errors, removed, report):
+    """Takes out of a scan's map what the signed map says that scans get wrong in this Discord build. Returns the errors, with those."""
+    why = "the signed patch map says that a scan gets it wrong in this Discord build"
+    for kind in ("symbols", "fields"):
+        for name in [n for n in removed if n in m[kind]]:
+            del m[kind][name]
+            report.found.pop(name, None)
+            errors = errors + [[name, why] if kind == "symbols" else ["fields", f"{name}: {why}"]]
+    return errors
+
+
 def cache_fresh(hit, runnable):
     """Whether a symbols-cache.json entry still holds: made by this patcher and scanner; or, from the
-    same patcher modules, a signed map's symbols (the scanner played no part), or any entry while no
-    scanner can run (better the last scan than no Cinder)."""
+    same patcher modules, a signed map's symbols (the scanner played no part) unless a scan is to take
+    their place (scan_due), or any entry while no scanner can run (better the last scan than no Cinder)."""
     if not hit:
         return False
-    if hit.get("patch_map"):   # never reads the scanner: a map holds without one, readable or not
-        return hit.get("modules") == modules_hash()
+    if hit.get("patch_map"):   # a complete map holds without the scanner, readable or not: it is never read
+        return hit.get("modules") == modules_hash() and not scan_due(hit, runnable)
     if not runnable and hit.get("modules") == modules_hash():
         return True
     try:
@@ -887,7 +951,10 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
         cache = {}
     hit = cache.get(exe_sha)
     sys.path.insert(0, HERE)
+    import linux_maps
     import progress_text   # plain data
+    if hit and hit.get("patch_map") and hit.get("id") in linux_maps.refused(os.path.dirname(os.path.abspath(cache_path))):
+        hit = None   # (signed_map doesn't take this map again either)
     # Each function looked for, found or not, for install.sh's live list (progress-detail.txt
     # next to the cache); a fresh scan also logs each one (stderr: the launcher's log).
     detail = os.path.join(os.path.dirname(os.path.abspath(cache_path)), progress_text.DETAIL_FILE)
@@ -897,7 +964,7 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
     # build from the same patcher is used rather than nothing: Cinder stays on, and says why.
     # A signed map's symbols do not depend on the scanner, so its entry holds while the modules do.
     runnable = scanner_runnable()
-    if cache_fresh(hit, runnable) and "names" in hit and not rescan:
+    if hit and cache_fresh(hit, runnable) and "names" in hit and not rescan:
         if not runnable and not hit.get("patch_map"):
             log(f"{SCANNER} is missing or cannot run: using this Discord build's last scan "
                 "(reinstall Cinder to fix it)")
@@ -913,37 +980,58 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
             if name not in syms:
                 report.miss(name, why.get(name, "not in this Discord build"), optional=name in optional)
         report.done()
-        PATCH_SOURCE[:] = ["Cinder used the signed patch map for this Discord build (saved earlier)" if hit.get("patch_map")
-                           else "Cinder scanned this Discord build itself (experimental: no signed patch map for it; saved earlier)"]
+        PATCH_SOURCE[:] = [map_line(hit, runnable, "saved earlier") if hit.get("patch_map") else
+                           f"Cinder scanned this Discord build itself ({hit.get('why_scan', NO_MAP)}; saved earlier)"]
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
 
-    signed = signed_map(phoenix, exe_sha, os.path.dirname(os.path.abspath(cache_path))) if maps else None
-    if signed is not None:
-        import mapapply
-        m, stale = mapapply.symbol_map(signed, f"linux-{exe_sha[:12]}"), mapapply.not_looked_for(signed)
-        errors = [[n, mapapply.NOT_LOOKED_FOR] for n in stale]
-        cache = {k: v for k, v in cache.items() if k != exe_sha}
-        cache = dict(list(cache.items())[-2:])
-        # keyed by the modules alone: a map's symbols owe nothing to the scanner (cache_fresh)
-        cache[exe_sha] = {"modules": modules_hash(), "map": m, "errors": errors,
-                          "scanned": int(time.time()), "seconds": 0, "names": sorted(m["symbols"]) + stale,
-                          "optional": stale, "patch_map": True, "made": mapapply.made(signed), "not_looked_for": stale}
-        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-        json.dump(cache, open(cache_path + ".new", "w"))
-        os.replace(cache_path + ".new", cache_path)
-        return m, errors
+    # A signed map that lacks nothing this Cinder looks for saves the scan. A stale one is only what is left when
+    # the scan fails, or misses a function Cinder can't do without that the map has. It is then used whole: nobody
+    # has checked a mix of two finders' answers.
+    # A stale map's entry that waits for its scan is that map already: no request for it, so this works offline.
+    # Without maps (Discord crashed with this one, or it was withdrawn) there is nothing to fall back on.
+    entry = hit if maps and not rescan and hit and hit.get("patch_map") and hit.get("modules") == modules_hash() else None
+    if maps and entry is None:
+        signed = signed_map(phoenix, exe_sha, os.path.dirname(os.path.abspath(cache_path)))
+        entry = map_entry(signed, exe_sha) if signed is not None else None
+        if entry and not rescan and hit and hit.get("scan_failed"):   # another map does not make this scanner work
+            entry["scan_failed"] = hit["scan_failed"]
+        if entry and not scan_due(entry, runnable):
+            save_entry(cache_path, cache, exe_sha, entry)
+            PATCH_SOURCE[:] = [map_line(entry, runnable, entry["status"])]
+            return entry["map"], entry["errors"]
 
     scanner = require_scanner(load_conf(os.path.dirname(os.path.abspath(cache_path))))
     import cinder_symbols   # plain data: which symbols the runtime can do without
     log(f"scanning {phoenix} (once per Discord update)...")
-    if not maps:
-        PATCH_SOURCE[:] = ["Cinder scanned this Discord build itself (its signed patch map is not used any more)"]
-    elif not quiet:
+    if maps and not quiet:
         notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
                "This usually takes a few seconds and runs once per update.")
     t0 = time.time()
-    m, errors, names = run_scanner(scanner, phoenix, exe_sha, report)
+    try:
+        m, errors, names = run_scanner(scanner, phoenix, exe_sha, report)
+        if entry:
+            errors = without_removed(m, errors, entry["removed"], report)
+            lost = [n for n in cinder_symbols.required("l") if n in entry["map"]["symbols"] and n not in m["symbols"]]
+            if lost:
+                raise ScanFailed(f"the scan did not find {', '.join(lost)}, which Cinder needs and the map has")
+    except (SystemExit, OSError) as e:
+        if not entry:
+            raise
+        # The map is there: Cinder starts with it. The failed try is remembered as main() remembers one without
+        # a map: FAIL_LIMIT in a row, then no scan until Cinder or Discord changes (scan_due, prepare).
+        why = " ".join((e.why if isinstance(e, ScanFailed) else str(e)).split())
+        why = why.removeprefix("cinder: ").removesuffix("; Discord starts without Cinder")
+        failed = entry.get("scan_failed") or {}
+        n = failed.get("count", 0) if failed.get("patcher") == patcher_hash() else 0
+        entry = {**entry, "scan_failed": {"patcher": patcher_hash(), "count": n + 1, "why": why}}
+        log(f"{why}: using the signed patch map instead")
+        save_entry(cache_path, cache, exe_sha, entry)
+        PATCH_SOURCE[:] = [map_line(entry, runnable, entry["status"])]
+        return entry["map"], entry["errors"]
+    why_scan = "its signed patch map is not used any more" if not maps else \
+        "its signed patch map is older than this Cinder" if entry else NO_MAP
+    PATCH_SOURCE[:] = [f"Cinder scanned this Discord build itself ({why_scan})"]
     optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
     syms = m["symbols"]
     for name in names:   # each found one has had its hit line; this only guards the list's totals
@@ -959,15 +1047,12 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
     if internal_errors(errors):
         log(f"{SCANNER} failed in itself on {', '.join(internal_errors(errors))}: this start uses what it "
             "found (the scan is not cached)")
+        if entry:   # this start does not use the stale map
+            save_entry(cache_path, cache, exe_sha, None)
         return m, errors
-    cache = {k: v for k, v in cache.items() if k != exe_sha}
-    cache = dict(list(cache.items())[-2:])
-    cache[exe_sha] = {"patcher": patcher_hash(), "modules": modules_hash(), "map": m, "errors": errors, "scanned": int(time.time()),
-                      "seconds": round(time.time() - t0), "names": list(names), "optional": sorted(optional)}
-    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-    tmp = cache_path + ".new"
-    json.dump(cache, open(tmp, "w"))
-    os.replace(tmp, cache_path)
+    save_entry(cache_path, cache, exe_sha, {
+        "patcher": patcher_hash(), "modules": modules_hash(), "map": m, "errors": errors, "scanned": int(time.time()),
+        "seconds": round(time.time() - t0), "names": list(names), "optional": sorted(optional), "why_scan": why_scan})
     return m, errors
 
 
@@ -1020,8 +1105,9 @@ def write_preload(rt, so):
         os.remove(path)
 
 
-def prepare(phoenix, runtime, root, rescan=False):
-    """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy."""
+def prepare(phoenix, runtime, root, rescan=False, quiet=False):
+    """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy.
+    quiet: no notification that Cinder is getting ready."""
     why = runtime_load_problem(runtime)
     if why:
         # No stamp is written, so the launcher checks again at the next start (a fixed runtime is
@@ -1030,7 +1116,7 @@ def prepare(phoenix, runtime, root, rescan=False):
                  f"Cinder. A Cinder release built for this system fixes it ({cinder_command(load_conf(root))} --update).")
     rt = os.path.join(root, "runtime")
     os.makedirs(rt, exist_ok=True)
-    m, errors = symbol_map(phoenix, os.path.join(root, "symbols-cache.json"), rescan)
+    m, errors = symbol_map(phoenix, os.path.join(root, "symbols-cache.json"), rescan, quiet=quiet)
     for name, err in errors:
         if name == "crash_reports_gate_branch":
             log(f"WARNING: Phoenix's crash reporting could not be turned off on this build ({err}); "
@@ -1059,13 +1145,18 @@ def prepare(phoenix, runtime, root, rescan=False):
     # scans once more at the next start (a fault that passes). The same again for this Phoenix and
     # runtime is stamped: a finder that panics on a build does so every time, and a scan at every
     # start would cost seconds, a release check and the "Cinder is adapting" notice each time. A new
-    # Cinder or Discord changes the stamp and scans again; the map is never cached.
+    # Cinder or Discord changes the stamp and scans again; the map is never cached. A failed scan that a
+    # stale signed map stood in for is tried again the same way (scan_due counts those).
     now, retry = stamp(phoenix, runtime), os.path.join(rt, "stamp.retry")
     try:
         retried = open(retry).read() == now
     except OSError:
         retried = False
-    if internal_errors(errors) and not retried:
+    due = False   # a failed scan left a stale map in use, and one more is to be tried
+    if any(err == mapapply.NOT_LOOKED_FOR for _, err in errors):
+        with contextlib.suppress(OSError, ValueError, KeyError), open(os.path.join(root, "symbols-cache.json")) as f:
+            due = scan_due(json.load(f)[phoenix_sha256(phoenix, root)], scanner_runnable())
+    if due or internal_errors(errors) and not retried:
         with open(retry, "w") as f:
             f.write(now)
         if os.path.exists(os.path.join(rt, "stamp")):
@@ -1486,7 +1577,7 @@ if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! 
    esac
 fi
 unlock
-# The symbols come from a signed map: look for a newer one now and then, in the background, for the next start
+# What the signed maps say about this Discord now: a look now and then, in the background, for the next start
 # (linux_maps.py). A time in the future means that the clock was set back.
 if [ -n "$(find "$rt/map-refresh" \\( -mmin +360 -o -mmin -0 \\) 2>/dev/null)" ]; then
    ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
@@ -2653,6 +2744,15 @@ def share_hint(conf):
     return f"Run {cinder_command(conf)} --doctor --share to preview a report without paths or plugin names. Nothing is sent."
 
 
+def last_source(root):
+    """Where the last start's symbols came from, and why (prepare), or ""."""
+    try:
+        with open(os.path.join(root, "runtime", "patch-source.txt"), errors="replace") as f:
+            return f.readline().strip()
+    except OSError:
+        return ""
+
+
 def status(root):
     if root != default_data_dir() or os.path.islink(root):   # (the default folder is made private by itself)
         problem = folder_problem(root)
@@ -2690,15 +2790,14 @@ def status(root):
             m = hit["map"]
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(hit.get("scanned", 0))) if hit.get("scanned") else "?"
             how = "from the signed patch map" if hit.get("patch_map") else "scanned"
+            again = " (older than this Cinder: a scan is to take its place)" if hit.get("patch_map") and hit.get("modules") == modules_hash() \
+                else " (patcher changed: rescans at next start)"
             print(f"  scan       {m['version']}: {len(m['symbols'])} symbols, {len(m.get('fields', {}))} fields, "
-                  f"{how} {when}{'' if cache_fresh(hit, scanner_runnable()) else ' (patcher changed: rescans at next start)'}")
+                  f"{how} {when}{'' if cache_fresh(hit, scanner_runnable()) else again}")
             for name, err in hit.get("errors", []):
                 print(f"             off: {name}: {str(err)[:100]}")
-            try:   # where the last start's symbols came from (prepare)
-                with open(os.path.join(root, "runtime", "patch-source.txt")) as f:
-                    print(f"  source     {f.readline().strip()}")
-            except OSError:
-                pass
+            if last_source(root):
+                print(f"  source     {last_source(root)}")
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
     try:   # the check before the last start that needed one (install.sh do_check_update)
@@ -2853,6 +2952,9 @@ def doctor(root):
     runs = bool(scanner) and os.access(scanner, os.X_OK)
     print(f"  {'ok  ' if runs else 'MISS'}  the scanner: {scanner or SCANNER}"
           + ("" if runs else " (cannot be run: on a noexec mount?)" if scanner else " (reinstall Cinder)"))
+    source = last_source(root)
+    if source:
+        print(f"  {'warn' if STALE_USED in source else 'ok  '}  Discord's functions: {source}")
     conf = load_conf(root)
     ph = conf.get("phoenix", "")
     if not os.path.isfile(ph):

@@ -1,11 +1,12 @@
 """A newer signed patch map for the Discord in use, without an update of Cinder or Discord (docs/patch-maps.md).
 
-Linux only. While the symbols come from a signed map, the launcher runs `linux.py --refresh-map` in the background
-at most every mapapply.REFRESH_EVERY seconds; look() then compares the map in use with the server's index.json:
+Linux only. The launcher runs `linux.py --refresh-map` in the background at most every mapapply.REFRESH_EVERY seconds.
+While the symbols come from a signed map, look() compares it with the server's index.json:
 - the same checksum: nothing to do, one small request;
 - another one: the map is downloaded and checked as at a start (signature, this binary, the Cinder it needs, not
   revoked), and taken only if it supersedes the one in use;
 - the one in use is no longer offered: it was withdrawn, and Cinder scans Discord itself.
+While they come from Cinder's own scan, a map only takes away what it marks as wrong in scans ("removed").
 What comes of it is there for Discord's next start; the running one is not touched. A map that Discord crashes
 with at that start is dropped again (drop, from linux.py exited) and not taken a second time.
 
@@ -13,7 +14,7 @@ The index is not signed, so it is only a hint: with it a server can hold a map b
 does without a server too, but not bring in a map that is not signed, or an older one.
 lx is linux.py, running as the main program.
 """
-import contextlib, hashlib, json, os, platform, time
+import contextlib, copy, hashlib, json, os, platform, time, types
 
 import mapapply
 
@@ -53,27 +54,23 @@ def _cache(root):
 
 
 def _change(root, exe_sha, was, **new):
-    """The cache entry of this binary with new in it (none of it: the entry goes). Not when a start wrote another one
-    meanwhile."""
+    """The cache entry of this binary with new in it. Not when a start wrote another one meanwhile."""
     path, cache = os.path.join(root, "symbols-cache.json"), _cache(root)
     if cache.get(exe_sha) != was:
         return False
-    if new:
-        cache[exe_sha] = {**was, **new}
-    else:
-        del cache[exe_sha]
+    cache[exe_sha] = {**was, **new}
     mapapply._write_atomic(path, json.dumps(cache).encode())
     return True
 
 
 def in_use(root, exe_sha):
-    """The cache entry when this binary's symbols come from a signed map, else None."""
+    """The cache entry with this binary's symbols, from a signed map ("patch_map") or a scan, or None."""
     hit = _cache(root).get(exe_sha)
-    return hit if isinstance(hit, dict) and hit.get("patch_map") else None
+    return hit if isinstance(hit, dict) and isinstance(hit.get("map"), dict) else None
 
 
 def watch(root, exe_sha, mark):
-    """<root>/runtime/map-refresh is there while a signed map is in use; its age is the time since the last look."""
+    """<root>/runtime/map-refresh is there while there is such an entry; its age is the time since the last look."""
     if in_use(root, exe_sha):
         with open(mark, "a"):
             os.utime(mark)
@@ -89,8 +86,7 @@ def _stored(root, exe_sha, hit):
             path = os.path.join(folder, name)
             with contextlib.suppress(OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError):
                 m = mapapply._load(path) if name.endswith(".json") else {}
-                if any(h.get("stock_sha256") == exe_sha for h in m.get("files", {}).values()) and mapapply.made(m) == hit.get("made", 0) \
-                        and mapapply.symbol_map(m, hit["map"]["version"]) == hit["map"]:
+                if any(h.get("stock_sha256") == exe_sha for h in m.get("files", {}).values()) and map_id(m) == hit.get("id"):
                     return path, mapapply._sha256(path)
     return None, None
 
@@ -140,13 +136,24 @@ def _start_lock(root, wait=20.0):
 
 
 def look(lx, phoenix, runtime, root):
-    """--refresh-map. Returns what happened: "", "same", "none newer", "new" or "withdrawn"."""
+    """--refresh-map. Returns what happened: "", "same", "none newer", "new", "withdrawn", "scanned" or "removed"."""
     exe_sha, mark = lx.phoenix_sha256(phoenix, root), os.path.join(root, "runtime", lx.MAP_REFRESH)
     watch(root, exe_sha, mark)      # the next look is hours away, whatever comes of this one
     hit = in_use(root, exe_sha)
-    if hit is None or _no_requests(root) or lx.load_state(root).get("trial"):   # (one new thing at a time)
+    if hit is None or lx.load_state(root).get("trial"):   # (one new thing at a time)
         return ""
-    path, have = _stored(root, exe_sha, hit)
+    if hit.get("patch_map") and not lx.cache_fresh(hit, lx.scanner_runnable()):
+        # The map is stale, and the scanner can run again: its scan is better than any stale map.
+        with contextlib.suppress(OSError):
+            os.nice(10)             # nobody waits for it
+        with _start_lock(root) as mine:
+            if not mine or in_use(root, exe_sha) != hit:
+                return ""
+            lx.prepare(phoenix, runtime, root, quiet=True)
+        return "scanned"
+    if _no_requests(root):
+        return ""
+    path, have = _stored(root, exe_sha, hit) if hit.get("patch_map") else (None, None)
     try:
         offers, any_linux = _offers(mapapply.map_source()[1], os.path.basename(phoenix), exe_sha)
     except Exception as e:          # noqa: BLE001  (no network, a slow server, a broken list)
@@ -160,20 +167,40 @@ def look(lx, phoenix, runtime, root):
         return _scan_instead(lx, phoenix, runtime, root, exe_sha, hit, path)
     if offers == hit.get("offered"):   # looked at already, and not taken
         return "none newer"
-    m = lx.signed_map(phoenix, exe_sha, root, deadline=mapapply.REFRESH_DEADLINE)
+    m = lx.signed_map(phoenix, exe_sha, root, to_use=False, deadline=mapapply.REFRESH_DEADLINE)
+    if not hit.get("patch_map"):
+        return _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, lx.map_entry(m, exe_sha)["removed"] if m else [])
     if m is None or not mapapply.supersedes(m, hit.get("made", 0), hit.get("not_looked_for") or ()):
         _change(root, exe_sha, hit, offered=offers)
         lx.log("no newer patch map yet")
         return "none newer"
     with _start_lock(root) as mine:
-        if not mine or not _change(root, exe_sha, hit):
+        # (modules: none, so prepare looks for a map again, and still knows that scans failed on this Discord)
+        if not mine or not _change(root, exe_sha, hit, modules=None):
             return ""
-        lx.prepare(phoenix, runtime, root)   # takes the new map: signed_map has kept it in <root>/maps
-        st = lx.load_state(root)
-        st["trial"] = {"key": lx.stamp(phoenix, runtime), "map": map_id(m), "since": int(time.time())}
-        lx.save_state(root, st)
+        lx.prepare(phoenix, runtime, root, quiet=True)   # takes the new map: signed_map has kept it in <root>/maps
+        if (in_use(root, exe_sha) or {}).get("patch_map"):   # (else that map is stale as well, and a scan took its place)
+            st = lx.load_state(root)
+            st["trial"] = {"key": lx.stamp(phoenix, runtime), "map": map_id(m), "since": int(time.time())}
+            lx.save_state(root, st)
     lx.log("a newer patch map is ready for Discord's next start")
     return "new"
+
+
+def _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, removed):
+    """What a signed map says that scans get wrong in this Discord goes from the saved scan. Nothing else of the map is
+    used: the scan is from this Cinder's own finders."""
+    new = copy.deepcopy(hit)
+    new["errors"] = lx.without_removed(new["map"], new["errors"], removed, types.SimpleNamespace(found={}))
+    if new["map"] == hit["map"]:
+        _change(root, exe_sha, hit, offered=offers)
+        return "none newer"
+    with _start_lock(root) as mine:
+        if not mine or not _change(root, exe_sha, hit, map=new["map"], errors=new["errors"], offered=offers):
+            return ""
+        lx.prepare(phoenix, runtime, root, quiet=True)
+    lx.log("the patch map says that a scan gets something wrong in this Discord: off from Discord's next start")
+    return "removed"
 
 
 def _scan(lx, phoenix, root):

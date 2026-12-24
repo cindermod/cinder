@@ -24,6 +24,7 @@ SEED = hashlib.sha256(b"made-up test key, not Cinder's").digest()
 PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
 MAP_SOURCE = "Cinder used the signed patch map for this Discord build"
 SCAN_SOURCE = "Cinder scanned this Discord build itself"
+LOOKED_FOR = cinder_symbols.declared("l")   # a map without these in "missing" is stale (test_linux_stale_map.py)
 
 
 def sign(m, seed=SEED):
@@ -33,14 +34,14 @@ def sign(m, seed=SEED):
 
 
 def linux_map(phoenix, **over):
-    """A signed Linux map for phoenix's binary, with over applied before signing."""
+    """A signed Linux map for phoenix's binary that lacks nothing, with over applied before signing."""
     m = {"format": 1, "status": "supported",
          "discord": {"build": "2.0.101989", "platform": "linux", "arch": "x64", "channel": "stable"},
          "cinder_min": "0.36.0",
          "files": {os.path.basename(phoenix): {"stock_sha256": linux.sha256_file(phoenix),
                                                "patched_sha256": linux.sha256_file(phoenix)}},
          "edits": [], "symbols": {"m1": {"rva": "0x2000", "head": "55"}, "m2": {"rva": "0x2010", "head": "41"}},
-         "fields": {"mf": 16}, "missing": [], "checks": {}, "signature": None}
+         "fields": {"mf": 16}, "missing": LOOKED_FOR, "checks": {}, "signature": None}
     m.update(over)
     return sign(m)
 
@@ -393,8 +394,8 @@ def test_a_withdrawn_map_makes_cinder_scan():
     with served([other], installed=WRONG) as w:
         assert w.look() == "withdrawn" and runs(w.t) == 1 and w.symbols() == {"a": 4096, "b": 4097}, w.err
         assert open(os.path.join(w.root, "runtime", "stamp")).read() == w.key and source(w.root).startswith(SCAN_SOURCE)
-        assert not os.path.exists(w.mark) and not os.listdir(os.path.join(w.root, "maps"))
-        assert w.look() == "" and w.hits == []
+        assert "not used any more" in source(w.root) and not os.listdir(os.path.join(w.root, "maps"))
+        assert w.look() == "" and w.hits == ["/maps/index.json"] and runs(w.t) == 1
     with served([other], installed=WRONG) as w:   # no scan possible: better this map than no Cinder, and tried once
         os.remove(os.environ["CINDER_SCAN"])
         assert w.look() == "" and w.symbols()["m2"] == 0x2990 and os.listdir(os.path.join(w.root, "maps"))
@@ -453,7 +454,7 @@ def test_the_launcher_looks_again_after_six_hours():
     with tempfile.TemporaryDirectory() as rt:
         mark = os.path.join(rt, linux.MAP_REFRESH)
         ask = lambda: subprocess.run(["sh", "-c", test], env={**os.environ, "rt": rt}, capture_output=True, text=True).stdout.strip()   # noqa: E731
-        assert ask() == ""   # no signed map in use
+        assert ask() == ""   # nothing in symbols-cache.json
         open(mark, "w").close()
         for age, want in ((1, ""), (5 * 3600, ""), (7 * 3600, "look"), (-86400, "look")):   # (last: the clock was set back)
             then = time.time() - age
