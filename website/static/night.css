@@ -805,8 +805,8 @@ nav .install-link:hover { background:#ffd094 }
 .learn .step, .learn:has(.step:target) .question { display:none }
 .learn .step:target { display:block }
 .learn .step:target, .learn .question { scroll-margin-top:100px }
-.learn h1 { font-size:clamp(2rem,4vw,3.1rem); text-wrap:balance; margin-bottom:16px }
-.learn h1:focus { outline:none }
+.learn :is(h1,.step-title) { margin:0 0 16px; font-size:clamp(2rem,4vw,3.1rem); letter-spacing:-.047em; text-wrap:balance }
+.learn .step-title:focus { outline:none }
 .learn h2 { font-size:1.22rem; letter-spacing:-.02em; margin:26px 0 8px }
 .learn p { line-height:1.68 }
 .learn p code, .learn dt code { font-size:.92em; background:#1d2244; padding:1px 6px; border-radius:6px }

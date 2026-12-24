@@ -31,7 +31,7 @@ export default function Course() {
       if (!step) return;
       const { id } = levels[step.level].steps[step.i];
       setSaved(saveProgress(step.level, { at: id }));
-      if (event) document.querySelector(`#${address(step.level, id)} h1`)?.focus({ preventScroll: true });
+      if (event) document.querySelector(`#${address(step.level, id)} .step-title`)?.focus({ preventScroll: true });
     }
     go();
     window.addEventListener('hashchange', go);
@@ -137,7 +137,10 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
         </ol>
         <a href="#level">Switch level</a>
       </div>
-      <h1 tabIndex={-1}>{step.title}</h1>
+      {/* Only one step is shown at a time, so its title is the page's. For search engines a page has one h1: the question. */}
+      <h2 className="step-title" aria-level={1} tabIndex={-1}>
+        {step.title}
+      </h2>
       <div className="step-body">
         <div className="step-text">
           <h2>What we do</h2>
