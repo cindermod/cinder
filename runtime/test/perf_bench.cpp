@@ -3,6 +3,7 @@
 // cache. No Discord: it calls what the hooks call, with made-up data.
 //
 //   perf_bench LIBRARY_BYTES EXPORTS      prints one line of JSON; exits 1 when a value is over its limit
+//   perf_bench part NAME                  one run of one part (kParts), its values as they are: for test/bench_compare.py
 //
 // It uses only functions that a runtime from before this file has too, so one source measures both (see
 // perf_bench.sh). Each part runs in processes of its own, so none finds the caches or the heap of another.
@@ -163,6 +164,7 @@ json bench_init() {
     cinder_js_start();
     settle();
     out["js_start_cpu_ms"] = process_ms() - c;
+    out["js_boot_cpu_ms"] = out["js_init_cpu_ms"].get<double>() + out["js_start_cpu_ms"].get<double>();   // (a plugin may be read at either)
     out["js_rss_mb"] = rss_mb();
     return out;
 }
@@ -172,9 +174,12 @@ json bench_init() {
 json bench_ready(int servers, const std::string& key) {
     if (!start_js()) return failed();
     std::string text = ready(servers);
-    double mb = (double)text.size() / 1e6, before = process_ms(), c = thread_ms(), wait = 0, rss = rss_mb();
+    double mb = (double)text.size() / 1e6, before = process_ms(), wall = wall_ms(), c = thread_ms(), wait = 0;
+    malloc_trim(0);   // what making it took isn't Cinder's
+    const double rss = rss_mb() - mb;
     cinder_gateway_frame((const uint8_t*)text.data(), text.size());
     double gateway = thread_ms() - c;
+    wall = wall_ms() - wall;
     text = {};
     for (int quiet = 0, i = 0; quiet < 10 && i < 1000; i++) {
         double had = process_ms(), w = wall_ms();
@@ -184,24 +189,28 @@ json bench_ready(int servers, const std::string& key) {
         quiet = process_ms() - had < 2 ? quiet + 1 : 0;
     }
     return {{key + "_mb", mb}, {key + "_gateway_cpu_ms", gateway}, {key + "_total_cpu_ms", process_ms() - before},
-            {key + "_wait_wall_ms", wait}, {key + "_rss_added_mb", rss_mb() - rss}};
+            {key + "_gateway_wall_ms", wall}, {key + "_wait_wall_ms", wait}, {key + "_rss_added_mb", rss_mb() - rss}, {key + "_rss_mb", rss_mb()}};
 }
 
-json bench_history() {
+// history50_total_cpu_ms: with what other threads do for it after Discord has its answer.
+json bench_history(int opens) {
     if (!start_js()) return failed();
-    std::vector<double> took;
+    std::vector<double> took, waited, all;
     size_t bytes = 0;
-    for (int k = 0; k < 40; k++) {
+    for (int k = 0; k < opens; k++) {
         json list = json::array();
         for (int i = 0; i < 50; i++) list.push_back(message(k * 50 + i));
         const std::string body = list.dump();
         bytes = body.size();
-        double c = thread_ms();
+        double before = process_ms(), w = wall_ms(), c = thread_ms();
         cinder_js_http("res:GET /channels/:id/messages", "/channels/100000000000001000/messages?limit=50", 200, body);
         took.push_back(thread_ms() - c);
+        waited.push_back(wall_ms() - w);
         settle();
+        all.push_back(process_ms() - before);
     }
-    return {{"history50_kb", (double)bytes / 1024}, {"history50_cpu_ms", median(took)}};
+    return {{"history50_kb", (double)bytes / 1024}, {"history50_cpu_ms", median(took)}, {"history50_wall_ms", median(waited)},
+            {"history50_total_cpu_ms", median(all)}};
 }
 
 json bench_menu() {
@@ -212,16 +221,17 @@ json bench_menu() {
         cinder_gateway_frame((const uint8_t*)f.data(), f.size());
     }
     settle();
-    std::vector<double> known, unknown;
+    std::vector<double> known, unknown, waited;
     for (int i = 0; i < 100; i++) {   // (another message each time: the last one's menu is kept)
-        double c = thread_ms();
+        double w = wall_ms(), c = thread_ms();
         context_menu_message_items(kMessage + (uint64_t)i);
         known.push_back((thread_ms() - c) * 1000);
+        waited.push_back((wall_ms() - w) * 1000);
         c = thread_ms();
         context_menu_message_items(kMessage + 5000000 + (uint64_t)i);
         unknown.push_back((thread_ms() - c) * 1000);
     }
-    return {{"menu_us", median(known)}, {"menu_p90_us", at(known, 0.9)}, {"menu_unknown_us", median(unknown)}};
+    return {{"menu_us", median(known)}, {"menu_p90_us", at(known, 0.9)}, {"menu_unknown_us", median(unknown)}, {"menu_wall_us", median(waited)}};
 }
 
 json bench_cache() {
@@ -245,6 +255,18 @@ json bench_cache() {
             {"cache_message_json_bytes", (double)bytes / n}, {"cache_us_per_message", took * 1000 / n}};
 }
 
+const std::pair<const char*, std::function<json()>> kParts[] = {
+    {"init", bench_init}, {"ready_3_6", [] { return bench_ready(60, "ready_3_6"); }}, {"ready_12", [] { return bench_ready(200, "ready_12"); }},
+    {"history", [] { return bench_history(10); }}, {"menu", bench_menu}, {"cache", bench_cache},
+};
+
+// The folder of this process, with the settings.json to measure with.
+void own_folder() {
+    g_dir /= std::to_string(getpid());
+    fs::create_directories(g_dir);
+    if (const char* s = getenv("CINDER_BENCH_SETTINGS"); s && *s) fs::copy_file(s, g_dir / "settings.json");
+}
+
 // Runs a part `times` times, a new process and a new folder each time: the median of each value.
 bool run(json& all, int times, const std::function<json()>& part) {
     std::vector<std::pair<std::string, std::vector<double>>> values;
@@ -256,9 +278,7 @@ bool run(json& all, int times, const std::function<json()>& part) {
         if (pid < 0) return false;
         if (pid == 0) {
             close(p[0]);
-            g_dir /= std::to_string(getpid());
-            fs::create_directories(g_dir);
-            if (const char* s = getenv("CINDER_BENCH_SETTINGS"); s && *s) fs::copy_file(s, g_dir / "settings.json");
+            own_folder();
             const std::string out = part().dump();
             const bool ok = write(p[1], out.data(), out.size()) == (ssize_t)out.size();
             _exit(ok ? 0 : 1);   // (the JS thread runs on: no destructors)
@@ -297,11 +317,21 @@ int main(int argc, char** argv) {
     char dir[] = "/tmp/cinder-perf-bench.XXXXXX";
     if (!mkdtemp(dir)) return 2;
     g_dir = dir;
+    if (argc > 2 && !strcmp(argv[1], "part")) {
+        json got = failed();
+        for (const auto& [name, part] : kParts)
+            if (!strcmp(argv[2], name)) { own_folder(); got = part(); }
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        printf("%s\n", got.dump().c_str());
+        fflush(stdout);
+        _exit(got.contains("failed") ? 1 : 0);
+    }
     json all;
     all["library_mb"] = rounded(argc > 1 ? atof(argv[1]) / 1e6 : 0);
     all["exports"] = argc > 2 ? atof(argv[2]) : 0;
     bool ok = run(all, 7, bench_init) && run(all, 3, [] { return bench_ready(60, "ready_3_6"); }) &&
-              run(all, 3, [] { return bench_ready(200, "ready_12"); }) && run(all, 1, bench_history) &&
+              run(all, 3, [] { return bench_ready(200, "ready_12"); }) && run(all, 1, [] { return bench_history(40); }) &&
               run(all, 1, bench_menu) && run(all, 1, bench_cache);
     std::error_code ec;
     fs::remove_all(g_dir, ec);
