@@ -78,13 +78,13 @@ choose Anonymous or Hidden. **Plugins** can give one plugin its own author list.
 `build.py` gives each author an id made from the name in the source, so saved
 choices survive a new build. The pages show no authors until the settings have
 loaded, and check_export.py makes sure that the exported pages contain no names.
+The names are still in the public source, the app and the site's scripts.
+Going back to an admin service without these fields needs an older history.json.
 
 The plugin directory shows the `privacy` and `security` notes that each plugin
 declares in its own source, word for word. “Show privacy notes” hides the
 privacy ones, and the browser remembers it. Security notes always show. Change
 a note in the plugin, never here.
-The names are still in the public source, the app and the site's scripts.
-Going back to an admin service without these fields needs an older history.json.
 
 Publish changes together or restore a revision in History. An owner review
 cannot promote an unsigned or experimental file into the public list.
