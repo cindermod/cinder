@@ -83,3 +83,15 @@ class SiteTests(unittest.TestCase):
                     plain = unescape(re.sub(r'<[^>]+>', '', code))
                     self.assertEqual(plain, (examples / name).read_text(encoding='utf-8').strip())
         self.assertFalse(remaining, f'Examples missing from the guide: {remaining}')
+
+    def test_for_agents(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build.for_agents(Path(folder))
+            guide = (Path(folder) / 'agents.md').read_text(encoding='utf-8')
+            index = (Path(folder) / 'llms.txt').read_text(encoding='utf-8')
+        # Every link works away from the repository, and the index names each document once.
+        self.assertFalse(re.findall(r'\]\((?!https://)', guide + index))
+        links = re.findall(r'\((https://raw[^)]+)\)', index)
+        self.assertIn(build.RAW + 'docs/writing-plugins.md', links)
+        self.assertEqual(len(links), len(set(links)))
+        self.assertIn('## Out of scope', guide)
