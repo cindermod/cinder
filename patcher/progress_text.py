@@ -294,6 +294,7 @@ DESCRIPTIONS = {
     "emoji_rows_drop": "the emoji autocomplete row cleanup",
     "reply_quote": "the reply preview",
     "composer_plus_clicked": "the upload (+) button",
+    "chat_pane_update": "the upload (+) button's menu",
     "composer_render": "the chat box",
     "dm_sort_key": "the DM list sort order",
     "dm_order_update": "the DM list order update",

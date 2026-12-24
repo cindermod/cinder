@@ -296,7 +296,8 @@ GROUPS = [
         ("emoji_search", "wl", ""),                    # noServerEmojis
         ("emoji_rows_drop", "wl", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
-        ("composer_plus_clicked", "w", ""),            # betterUploadButton
+        ("composer_plus_clicked", "wl", ""),           # betterUploadButton
+        ("chat_pane_update", "l", ""),                 # (its right click)
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
         ("dm_order_update", "w", ""),
@@ -389,6 +390,8 @@ LINUX_RUST_ONLY = (
     "masked_link_paste",
     "deep_link_open",
     "gif_picker_chat_pick",
+    "composer_plus_clicked",
+    "chat_pane_update",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -407,6 +410,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "char_counter_count",
     "char_counter_flair",
     "char_counter_upsell",
+    "composer_plus_bounds",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

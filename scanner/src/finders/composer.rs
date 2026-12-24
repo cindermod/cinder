@@ -16,6 +16,8 @@
 //!   - char_counter_*: the counter's props and render under the "char-count-host" element.
 //!   - emoji_query, emoji_search, emoji_rows_drop; masked_link_paste; deep_link_open.
 //!   - gif_picker_chat_pick: the chat box's handler for a GIF picked in the GIF picker.
+//!   - composer_plus_clicked, composer_plus_bounds, chat_pane_update: the "+" button's click, the cell
+//!     with its place, and what runs a click's closure on the chat pane.
 //!
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{esc, le32, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, DESKTOP_SRC, R};
@@ -25,6 +27,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 const STATE: &str = "mana_gpui::components::rich_text::state::RichTextState";
+const PANE: &str = "discord_desktop_chat::chat::pane::ChatPaneView";
 const CRATES: &str = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/";
 /// The String {cap, ptr, len} of RichTextState's text.
 const TEXT: i64 = 0x30;
@@ -51,6 +54,8 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "masked_link_paste" => masked_link(s)?,
         "deep_link_open" => deep_link(s)?,
         "gif_picker_chat_pick" => gif_pick(s)?,
+        "composer_plus_clicked" => plus(s)?.clicked,
+        "chat_pane_update" => plus(s)?.update,
         _ => return Err(Miss::Error(format!("composer has no {name}"))),
     })
 }
@@ -61,6 +66,8 @@ pub fn picker_fields(s: &Scan) -> R<Fields> {
     let p = picker(s)?;
     Ok(vec![("picker_state".into(), p.state), ("picker_index".into(), p.state + INDEX), ("picker_kind".into(), p.state + KIND)])
 }
+
+pub fn plus_fields(s: &Scan) -> R<Fields> { Ok(vec![("composer_plus_bounds".into(), plus(s)?.bounds)]) }
 
 pub fn counter_fields(s: &Scan) -> R<Fields> {
     let c = counter(s)?;
@@ -600,6 +607,113 @@ fn inserts_link(s: &Scan, ins: &[Ins]) -> bool {
     })
 }
 
+// ---------------------------------------------------------------- the "+" button
+
+struct Plus { clicked: u64, update: u64, bounds: i64 }
+
+/// plus_clicked(pane, clicks, window, cx), where the pane keeps the Rc cell with the button's bounds, and
+/// update(&weak pane, window, app, &closure, vtable), which runs a closure on the pane if it is still
+/// there. The message box's render makes the button keyed "ta-attach"; right after the key it clones the
+/// cell and gives the button a click listener, which hands update a closure whose call is a thunk to
+/// plus_clicked (phxpatch.sym_composer_plus_clicked). BetterUploadButton (runtime/plugins/betterUploadButton).
+fn plus(s: &Scan) -> R<Arc<Plus>> {
+    s.memo("_lx_composer_plus", || {
+        const KEY: &str = "ta-attach";
+        let render = one(s.string_funcs(KEY), "the message box's render (uses \"ta-attach\")")?;
+        let ins = s.lx_body(render, None)?;
+        let is_key = |x: &Ins| x.mnemonic == "lea" && rip_target(x).is_some_and(|v| *s.img.read(v, KEY.len() as u64) == *KEY.as_bytes());
+        let Some(k) = ins.iter().rposition(is_key) else { miss!("composer_plus_clicked: no \"ta-attach\" in {render:#x}") };
+        let Some(bounds) = cloned_cell(&ins[k..(k + 400).min(ins.len())], send(s)?.composer) else { miss!("composer_plus_bounds: the \"+\" button's cell is not taken from the pane") };
+        // on_click(button, listener) -> the listener's call -> .. -> update(.., the closure with the thunk)
+        let mut level: BTreeSet<u64> = s.lx_direct(&ins[k..(k + 60).min(ins.len())]).into_iter().collect();
+        let mut seen = level.clone();
+        let mut hits = BTreeSet::new();
+        for _ in 0..4 {
+            let mut next = BTreeSet::new();
+            for &f in &level {
+                if !is_start(s, f) || size(s, f) > 0x200 { continue; }
+                let body = s.lx_body(f, None)?;
+                for (i, x) in body.iter().enumerate().filter(|(_, x)| x.mnemonic == "lea") {
+                    let Some(v) = rip_target(x).filter(|v| v % 8 == 0) else { continue };
+                    let call = s.qword(v + 40);
+                    if is_start(s, call) && size(s, call) < 0x40 {
+                        if let Some(to) = click_thunk(&s.lx_body(call, None)?) {
+                            let c = i + body[i..].iter().position(|x| x.mnemonic == "call").unwrap_or(0);
+                            if let Some(update) = target(&body[c]).filter(|_| dest(x) == "r8") { hits.insert((to, update)); }
+                        }
+                    }
+                    if is_start(s, s.qword(v + 32)) { next.insert(s.qword(v + 32)); }
+                }
+                next.extend(s.lx_direct(&body).into_iter().chain(body.iter().filter_map(target)));
+            }
+            if !hits.is_empty() { break; }
+            level = next.into_iter().filter(|&c| seen.insert(c)).collect();
+        }
+        let (clicked, update) = one(hits, "composer_plus_clicked (the \"+\" button's click listener)")?;
+        if !is_start(s, clicked) || size(s, clicked) > 0x200 || !counts_clicks(&s.lx_body(clicked, None)?) {
+            miss!("composer_plus_clicked: {clicked:#x} is not (pane, clicks, window, cx)");
+        }
+        let entity = super::native::symbol(s, "ui_update_entity")?;
+        if !is_start(s, update) || size(s, update) > 0x200 || !s.string_funcs(PANE).contains(&update) || !updates(&s.lx_body(update, None)?, entity) {
+            miss!("chat_pane_update: {update:#x} is not (&weak pane, window, app, &closure, vtable)");
+        }
+        Ok(Plus { clicked, update, bounds })
+    })
+}
+
+/// Whether it upgrades the weak handle in its first argument, and only then updates the entity: with the
+/// App in its third argument and a closure that keeps the other three.
+fn updates(ins: &[Ins], entity: u64) -> bool {
+    let kept_in = |a: &str| keeper(ins, a);
+    let (Some(window), Some(app), Some(env), Some(vtable)) = (kept_in("rsi"), kept_in("rdx"), kept_in("rcx"), kept_in("r8")) else { return false };
+    let calls: Vec<usize> = (0..ins.len()).filter(|&k| ins[k].mnemonic == "call").collect();
+    let at = calls_to(ins, entity);
+    let (Some(&up), [at]) = (calls.first(), &at[..]) else { return false };
+    let at = *at;
+    let stored: Vec<&str> = ins[up..at.max(up)].iter().filter(|x| x.mnemonic == "mov" && dest(x).starts_with("qword ptr [rsp")).filter_map(|x| x.op_str.split_once(", ").map(|v| v.1)).collect();
+    passed(ins, up, "rsi") == Some(("mov", "rdi")) && passed_reg(ins, at, "rdi") == Some(app)
+        && stored.windows(3).any(|w| w == [env.as_str(), vtable.as_str(), window.as_str()])
+        && ins[up..at].windows(2).any(|w| w[0].op_str == "eax, eax" && w[1].mnemonic == "je") && stack_words(ins).is_empty()
+}
+
+/// `mov pane, slot; mov cell, [pane + H]; inc qword ptr [cell]` first after the button's key: H. The slot
+/// is the pane's when the code that follows reads the message box (`[pane + composer]`) from it too,
+/// before anything else is stored there.
+fn cloned_cell(after: &[Ins], composer: i64) -> Option<i64> {
+    let i = after.iter().position(|x| x.mnemonic == "inc")?;
+    let cell = rmatch(r"qword ptr \[(r\w+)\]$", &after[i].op_str)?[1].to_string();
+    let m = rmatch(&format!(r"{cell}, qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$"), &after[i.checked_sub(1)?].op_str)?;
+    let from = &after[i.checked_sub(2)?];
+    let slot = from.op_str.split_once(", ")?.1;
+    if from.mnemonic != "mov" || dest(from) != &m[1] || !slot.starts_with("qword ptr [rsp + ") { return None; }
+    let same = &after[i..];
+    let same = &same[..same.iter().position(|x| writes(x) && dest(x) == slot).unwrap_or(same.len())];
+    let boxed = same.windows(2).any(|w| w[0].mnemonic == "mov" && w[0].op_str.ends_with(&format!(", {slot}"))
+        && w[1].op_str.contains(&format!("[{} + {composer:#x}]", dest(&w[0]))));
+    boxed.then(|| parse_int(&m[2]))?
+}
+
+/// `click(&env, pane, window, cx)`, which gives its event's click count on: 1 for a click that is not the
+/// mouse's, else the mouse event's. Its jump's target.
+fn click_thunk(ins: &[Ins]) -> Option<u64> {
+    let ops: Vec<String> = ins.iter().map(|x| format!("{} {}", x.mnemonic, x.op_str)).collect();
+    let [a, b, c, d, e, f, g, h] = &ops[..] else { return None };
+    let shape = a == "mov rax, rsi" && rmatch(r"mov rdi, qword ptr \[rdi \+ (0x[0-9a-f]+|\d)\]$", b).is_some() && c == "mov esi, 1"
+        && rmatch(r"cmp byte ptr \[rdi \+ 0x[0-9a-f]+\], 2$", d).is_some() && e.starts_with("je ")
+        && rmatch(r"mov rsi, qword ptr \[rdi \+ (0x[0-9a-f]+|\d)\]$", f).is_some() && g == "mov rdi, rax" && h.starts_with("jmp 0x");
+    (shape && parse_int(&ins[4].op_str)? as u64 == ins[6].address).then(|| target(&ins[7]))?
+}
+
+/// Whether it looks at the pane's channel first, compares its second argument with 2 (a double click)
+/// and takes four arguments.
+fn counts_clicks(ins: &[Ins]) -> bool {
+    let held = kept(ins);
+    let Some(count) = keeper(ins, "rsi") else { return false };
+    ins.iter().find(|x| x.mnemonic == "cmp").is_some_and(|x| x.op_str == "dword ptr [rdi], 1")
+        && ins.iter().any(|x| x.mnemonic == "cmp" && x.op_str == format!("{count}, 2"))
+        && stack_words(ins).is_empty() && !held.iter().any(|(r, a)| !ARGS.contains(&r.as_str()) && matches!(*a, "r8" | "r9"))
+}
+
 // ---------------------------------------------------------------- the character counter
 
 struct Counter { props: u64, render: u64, number_call: u64, fields: [i64; 5] }
@@ -894,6 +1008,42 @@ mod tests {
         assert!(insert_path(&code(&PICK), 12, 0x1a90).is_none());                                       // the send is on the flag's way
         assert!(insert_path(&but(&PICK, "movzx ecx, r15b", "cmp r15b, 2"), 16, 0x1a90).is_none());      // the flag decides something else
         assert!(insert_path(&but(&PICK, "mov rbp, qword ptr [rsp + 0x110]", "mov rbp, qword ptr [rsp + 0x118]"), 16, 0x1a90).is_none());
+    }
+
+    const THUNK: [&str; 8] = ["mov rax, rsi", "mov rdi, qword ptr [rdi + 8]", "mov esi, 1", "cmp byte ptr [rdi + 0x2e], 2", "je 0x00000006",
+        "mov rsi, qword ptr [rdi + 8]", "mov rdi, rax", "jmp 0x1000"];
+
+    #[test]
+    fn the_plus_button_gets_its_click_count() {
+        assert_eq!(click_thunk(&code(&THUNK)), Some(0x1000));
+        assert_eq!(click_thunk(&but(&THUNK, "je 0x00000006", "je 0x00000007")), None);
+        assert_eq!(click_thunk(&but(&THUNK, "mov esi, 1", "mov esi, 2")), None);
+        const CLICKED: [&str; 8] = ["push rbx", "cmp dword ptr [rdi], 1", "jne 0x40", "mov rbx, rcx", "mov r15, rdx", "mov r12, rsi", "call 0x1000", "cmp r12, 2"];
+        assert!(counts_clicks(&code(&CLICKED)));
+        assert!(!counts_clicks(&but(&CLICKED, "cmp r12, 2", "cmp r15, 2")));               // not the count
+        assert!(!counts_clicks(&but(&CLICKED, "mov rbx, rcx", "mov rbx, r8")));             // a fifth argument
+    }
+
+    #[test]
+    fn a_closure_runs_on_a_pane_that_is_still_there() {
+        const F: [&str; 18] = ["sub rsp, 0x88", "mov r14, r8", "mov r12, rcx", "mov rbx, rdx", "mov r15, rsi", "mov rsi, rdi", "lea rdi, [rsp + 0x68]", "call 0x1000",
+            "mov eax, dword ptr [rsp + 0x28]", "test eax, eax", "je 0x40", "mov qword ptr [rsp], r12", "mov qword ptr [rsp + 8], r14",
+            "mov qword ptr [rsp + 0x10], r15", "mov byte ptr [rsp + 0x28], 0", "mov rdi, rbx", "call 0x2000", "ret "];
+        assert!(updates(&code(&F), 0x2000));
+        assert!(!updates(&code(&F), 0x3000));
+        assert!(!updates(&but(&F, "test eax, eax", "nop"), 0x2000));                       // no look at whether it is there
+        assert!(!updates(&but(&F, "mov rdi, rbx", "mov rdi, r15"), 0x2000));               // the window for the App
+        assert!(!updates(&but(&F, "mov qword ptr [rsp + 8], r14", "mov qword ptr [rsp + 8], r15"), 0x2000));
+    }
+
+    #[test]
+    fn the_plus_buttons_cell_is_the_panes() {
+        const F: [&str; 6] = ["mov rax, qword ptr [rsp + 0x28]", "mov rdx, qword ptr [rax + 0x478]", "inc qword ptr [rdx]", "call 0x1000",
+            "mov rax, qword ptr [rsp + 0x28]", "mov esi, dword ptr [rax + 0x1a90]"];
+        assert_eq!(cloned_cell(&code(&F), 0x1a90), Some(0x478));
+        assert_eq!(cloned_cell(&code(&F), 0x1aa8), None);                                              // another object's
+        assert_eq!(cloned_cell(&but(&F, "call 0x1000", "mov qword ptr [rsp + 0x28], rbx"), 0x1a90), None);
+        assert_eq!(cloned_cell(&but(&F, "mov rdx, qword ptr [rax + 0x478]", "mov rcx, qword ptr [rax + 0x478]"), 0x1a90), None);
     }
 
     const COUNTS: [&str; 27] = ["push rbx", "sub rsp, 0x28", "mov r14, rcx", "mov rbx, rdi", "mov rdi, rsi", "mov rsi, rdx", "call 0x1000",

@@ -173,6 +173,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("masked_link_paste", "composer", composer::symbol),
     ("deep_link_open", "composer", composer::symbol),
     ("gif_picker_chat_pick", "composer", composer::symbol),
+    ("composer_plus_clicked", "composer", composer::symbol),
+    ("chat_pane_update", "composer", composer::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -201,6 +203,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (composer::pane_fields, Some("composer")),    // pane_composer
     (composer::picker_fields, Some("composer")),  // picker_state .. picker_kind
     (composer::counter_fields, Some("composer")), // char_counter_remaining .. char_counter_upsell
+    (composer::plus_fields, Some("composer")),    // composer_plus_bounds
 ];
 
 pub struct Found {
