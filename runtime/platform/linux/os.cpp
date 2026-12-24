@@ -426,7 +426,12 @@ void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 // link would start Discord without Cinder. While Cinder runs, that file is put back to the Cinder
 // launcher (CINDER_LAUNCHER, set by the launcher script) whenever it changes. Nothing happens
 // when Discord was started without the launcher.
+// A second program that wants the file for itself (another Cinder, say) would answer each write with one of its own:
+// after kRewrites in kRewritesMs it gets to keep it, until Discord starts again.
 namespace {
+constexpr int kRewrites = 5;
+constexpr uint64_t kRewritesMs = 60 * 1000;
+
 std::string apps_dir() {
     const char* x = getenv("XDG_DATA_HOME");
     if (x && *x) return std::string(x) + "/applications";
@@ -437,7 +442,8 @@ std::string apps_dir() {
 // The desktop id the installer took over (CINDER_DESKTOP_ID from the launcher; Phoenix's own by default).
 std::string g_desktop_id = "com.discord.libdiscord";
 
-void restore_url_handler(const std::string& dir, const std::string& launcher) {
+// Whether it wrote the file.
+bool restore_url_handler(const std::string& dir, const std::string& launcher) {
     std::string path = dir + "/" + g_desktop_id + ".url-handler.desktop";
     std::string want =
         "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nNoDisplay=true\n"
@@ -450,16 +456,21 @@ void restore_url_handler(const std::string& dir, const std::string& launcher) {
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) have.append(buf, n);
         fclose(f);
     }
-    if (have == want) return;
+    if (have == want) return false;
     std::string tmp = path + ".cinder";
     FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return;
-    fwrite(want.data(), 1, want.size(), f);
-    fclose(f);
-    if (rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); return; }
+    if (!f) return false;
+    bool whole = fwrite(want.data(), 1, want.size(), f) == want.size();
+    whole = fclose(f) == 0 && whole;   // (a full disk may only say so here)
+    if (!whole || rename(tmp.c_str(), path.c_str()) != 0) {
+        vp_log("links: could not write the discord:// handler (%s)", strerror(errno));
+        unlink(tmp.c_str());
+        return false;
+    }
     vp_log("links: discord:// handler pointed back at %s", launcher.c_str());
     const char* a[] = {"update-desktop-database", dir.c_str(), nullptr};
     os_spawn(a);
+    return true;
 }
 }  // namespace
 
@@ -473,7 +484,9 @@ void links_install() {
     std::string launcher = l, dir = apps_dir();
     if (dir.empty()) return;
     std::thread([launcher, dir] {
-        restore_url_handler(dir, launcher);
+        uint64_t wrote[kRewrites] = {};
+        int writes = restore_url_handler(dir, launcher);
+        if (writes) wrote[0] = GetTickCount64();
         int fd = inotify_init1(IN_CLOEXEC);
         if (fd < 0 || inotify_add_watch(fd, dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO) < 0) return;
         alignas(inotify_event) char buf[4096];
@@ -484,7 +497,16 @@ void links_install() {
                 auto* ev = (inotify_event*)p;
                 if (ev->len && g_desktop_id + ".url-handler.desktop" == ev->name) {
                     usleep(200 * 1000);   // let a writer finish its rename/update-desktop-database
-                    restore_url_handler(dir, launcher);
+                    if (restore_url_handler(dir, launcher)) {
+                        const uint64_t now = GetTickCount64();
+                        uint64_t& oldest = wrote[writes++ % kRewrites];
+                        if (writes > kRewrites && now - oldest < kRewritesMs) {
+                            vp_log("links: another program keeps changing the discord:// handler, it is left as it is until the next start");
+                            close(fd);
+                            return;
+                        }
+                        oldest = now;
+                    }
                 }
                 p += sizeof(inotify_event) + ev->len;
             }
