@@ -27,13 +27,17 @@ def call(at, target):
 
 
 def new(view=0x480, start=0xff01, loads=True, keep=True, size=0x488, returns=True, arg=None, rewrite=False,
-        cx=True, none=True, keep_reg="rbx"):
+        cx=True, none=True, keep_reg="rbx", probe=None):
     """push rbp; push rbx; sub rsp, 0x100; lea rbp, [rsp + 0x80]; mov rbx, rcx; mov r12, r9;
     mov word ptr [rbx + view - 1], start; [mov rax, [rbp + arg]]; lea rdx, [rbp - 0x20];
     mov qword ptr [rdx], -1; mov r8, r12; call LOAD;
     [mov rbx, rax]; lea rdx, [rbp - 0x40]; mov r8d, size; mov rcx, rbx; call MEMCPY;
-    mov rax, rbx; pop rbx; pop rbp; ret. A 7th argument is at rbp + 0xc8."""
+    mov rax, rbx; pop rbx; pop rbp; ret. A 7th argument is at rbp + 0xc8.
+    probe: a frame of that size, made with `mov eax, probe; call MEMCPY; sub rsp, rax` instead."""
     code = bytearray(bytes.fromhex("55" "53" "4881ec00010000" "488dac2480000000"))
+    if probe is not None:
+        code = bytearray(bytes.fromhex("55" "53") + b"\xb8" + struct.pack("<i", probe))
+        code += call(NEW + len(code), MEMCPY) + bytes.fromhex("4829c4" "488dac2480000000")
     code += bytes.fromhex({"rbx": "4889cb", "rsi": "4889ce"}[keep_reg]) if keep else bytes.fromhex("4889c3")   # mov rbx, rcx / rax
     code += bytes.fromhex("4d89cc")   # mov r12, r9
     code += bytes.fromhex("66c783") + struct.pack("<iH", view - 1, start)
@@ -123,6 +127,14 @@ def good(**kw):
 def test_found():
     assert _find(good()) == {"new": NEW, "view_store": HANDLER + 2, "view": 0x480, "load": LOAD}
     assert _find({**good(view=0x4a0), NEW: new(view=0x4a0, size=0x4a8)})["view"] == 0x4a0
+
+
+def test_a_frame_over_a_page():
+    # 2.0.102180: 0x12f8 bytes; its 7th argument is at rbp + 0x38 + 0x12f8 + 0x10 - 0x80
+    assert _find({**good(), NEW: new(probe=0x12f8)})["new"] == NEW
+    assert _find({**good(), NEW: new(probe=0x12f8, arg=0x12b8, size=0x481)})["new"] == NEW
+    assert "7th argument" in _refused({**good(), NEW: new(probe=0x12f8, arg=0x12c0)})
+    assert "stack frame is not readable" in _refused({**good(), NEW: new(probe=0x100)})
 
 
 def test_refusals():
