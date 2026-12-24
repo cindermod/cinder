@@ -25,7 +25,7 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 
 # Harmless on any PC: they write at most into runtime\out.
 RUN = {T + n for n in """
-    broken_test connections_random_test connections_test crashlog_test experiment_override_test fetch_policy_test
+    broken_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test fetch_policy_test
     fetch_win_test gateway_events_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     page_parts_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
@@ -65,8 +65,8 @@ ELSEWHERE = {T + n for n in """
     js_budget_test js_lock_test json_get_test json_head_test key_settle_test linux_image_test linux_minhook_test
     linux_modes_test linux_notify_test linux_spawn_test linux_vcnarrator_test log_clean_test log_file_test modal_queue_test
     name_colors_test nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
-    overrideforumdefaults_native_test redraw_plan_test refresh_gate_test relaunch_test secretringtone_native_test seh_test
-    spoilers_native_test symbols_test user_modules_test utf8_text_test
+    overrideforumdefaults_native_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
+    secretringtone_native_test seh_test spoilers_native_test symbols_test user_modules_test utf8_text_test
 """.split()}
 # Not tests of their own: parts of others, and the website's example (website/check_examples.py runs it).
 NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", "website/examples/test/byteCount_test.cpp"}
