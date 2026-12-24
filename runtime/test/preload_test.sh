@@ -136,7 +136,9 @@ for how in "null 139" "null-handler 139" "null-once 139" "overflow 139" "threads
 done
 # When several threads crash at once, none may end the process while another still writes.
 seq "$runs" | xargs -P 8 -I {} "$dir/start" several.{} crash threads
-n=$(cat "$dir"/several.*/data/vpcore.log | grep -c 'crash:   called from')
+# (one report can have several "called from" lines)
+n=$(for log in "$dir"/several.*/data/vpcore.log; do
+  [ "$(grep -c 'crash: SIG' "$log")" = 1 ] && grep -q 'crash:   called from' "$log" && echo whole; done | wc -l)
 rc=0; [ "$n" = "$runs" ] || rc=1
 check $rc "four threads that crash at once leave one whole report ($n of $runs)"
 start ignored ignored
@@ -150,7 +152,7 @@ import definePlugin from "@utils/types";
 export default definePlugin({ name: "Chatty", description: "talks", authors: [{ name: "x", id: 1n }], enabledByDefault: true,
     start() { for (let i = 0; i < 1000; i++) console.log("x".repeat(16000)); } });
 EOF
-start chatty exit 2500
+start chatty full
 log="$dir/chatty/data/vpcore.log"
 size=$(wc -c <"$log")
 rc=0; [ "$size" -gt 5000000 ] && [ "$size" -lt 5500000 ] && tail -n 1 "$log" | grep -q 'logs: 5 MB since Discord started' || rc=1

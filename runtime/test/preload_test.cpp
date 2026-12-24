@@ -4,6 +4,7 @@
 //   preload_test loaded         until the log says that the plugins started, then exit()
 //   preload_test exit MS [keyboard]   exit() after MS milliseconds, whatever Cinder is doing
 //   preload_test saved N        exit() once the test's plugin has saved its Nth value; prints the last one it said
+//   preload_test full           exit() soon after the log says that nothing more goes into it
 //   preload_test keyboard       makes a wl_keyboard as Phoenix does, then as loaded
 //   preload_test crash HOW      as loaded, then a crash: null, null-handler, null-once, overflow, threads, abort, raise
 //   preload_test ignored        as loaded, with a SIGSEGV that was sent while it is ignored
@@ -157,6 +158,10 @@ int main(int argc, char** argv) {
     if (!wait_for("js: plugins started in ")) return 5;
     if (mode == "crash") { crash(argv[2]); return 6; }
     if (mode == "ignored") { signal(SIGSEGV, SIG_IGN); raise(SIGSEGV); }
+    if (mode == "full") {
+        if (!wait_for("logs: 5 MB since Discord started")) return 8;
+        usleep(300000);   // (what comes now stays out)
+    }
     if (mode == "saved") {
         if (!wait_for(("saved " + std::string(argv[2]) + "\n").c_str())) return 7;
         const std::string log = log_text();
