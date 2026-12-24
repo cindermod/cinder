@@ -9,8 +9,12 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-These commands work as soon as the [install page](https://cinder.inimi.dev/install) shows a release
-for your system. You can also [build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
+**The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works. You can also
+download [the installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe).
+It needs Discord's new app on the PC already. The PowerShell command can download it.
+
+**Linux and macOS come later.** Everything about them on this page is for then. Until then you can
+[build Cinder from source](development.md).
 
 `https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
@@ -34,6 +38,8 @@ On Linux, the installer chooses a mode based on the Discord app it finds and nam
 open at the end. See [Modes](#modes) to override that choice.
 
 ## Linux, step by step
+
+**Not yet.** There is no release for Linux, so these steps don't work for now. [Build from source](development.md#linux) instead.
 
 ### What you need
 
@@ -159,6 +165,8 @@ See [Cinder updates](updater.md) for automatic update settings and
 
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
+**Not yet.** The package comes with the first release for Linux.
+
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
 can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
 Center), and Install there asks for the password the usual way. If a double click doesn't open it, run
@@ -201,6 +209,8 @@ refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages wou
 exists yet.
 
 ## What each system gets today
+
+The first release has the Windows x64 files only. The rows for Linux and macOS show what a release for them will have.
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|

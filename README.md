@@ -18,38 +18,31 @@
 
 ## Get Cinder
 
-**Cinder is in testing.** The [install guide](https://cinder.inimi.dev/install) says which release is out.
-You can also build it from source if you have access to Phoenix, and
-[follow releases](https://github.com/cindermod/cinder/releases) on GitHub.
+**The first release is out for Windows.** Linux and Mac come later. Until then you can build Cinder there from source,
+if you have access to Phoenix.
 
-| Build from source | What works today |
-| --- | --- |
-| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. |
-| [Linux x86-64](docs/development.md#linux) | Plugins and themes work. Some menus and message decorations are missing. |
-| [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
+**[Download for Windows](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe)** · Windows 11, 64-bit (x64) ·
+[What’s in it and what doesn’t work yet](https://github.com/cindermod/cinder/releases/latest)
 
-Windows ARM64, iOS and Android have no installable builds on this branch.
+The installer needs Phoenix, Discord’s new desktop app. If you don’t have it, use the PowerShell command below:
+it also gets Phoenix from Discord. The [install guide](https://cinder.inimi.dev/install) shows every step.
 
-<details>
-<summary><strong>Installer commands</strong></summary>
+| System | Release | What works today |
+| --- | --- | --- |
+| Windows x64 | [Download](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) or [build from source](docs/development.md#windows) | The widest plugin support, including custom menus. |
+| Linux x86-64 | Not yet. [Build from source](docs/development.md#linux) | Plugins and themes work. Some menus and message decorations are missing. |
+| Mac · Apple silicon | Not yet. [Build from source](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
-They work as soon as the [install guide](https://cinder.inimi.dev/install) shows a release for your system.
-These commands download and run an installer. You can read the [PowerShell](install/install.ps1)
-and [shell](install/install.sh) scripts first.
+Windows ARM64, iOS and Android have no release and no installable builds yet.
 
-**Windows** · PowerShell 5.1 or 7
+### Install with PowerShell
+
+This command downloads and runs an installer. You can read [the script](install/install.ps1) first.
+It works in PowerShell 5.1 and 7.
 
 ```powershell
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
-
-**Linux and macOS** · Terminal
-
-```sh
-curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-```
-
-</details>
 
 Cinder is an independent client mod based on [Vencord](https://github.com/Vendicated/Vencord).
 Discord didn’t make or endorse it. Using a modified client is against

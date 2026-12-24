@@ -330,7 +330,7 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Updating Cinder on Linux | ✅ | `cinder --update`; tells you about a new release when you open Discord. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
 | Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. Windows only so far |
-| Public release | ➖ | None yet, so there is nothing to update to. Until then, build from source ([docs/development.md](docs/development.md)) |
+| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64. Linux and Mac come later; until then, build from source ([docs/development.md](docs/development.md)) |
 
 ## Known issues
 
