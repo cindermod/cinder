@@ -367,6 +367,18 @@ def test_each_last_step_fails(pc, from_app, step):
     pc.finish()
 
 
+def test_the_last_file_goes_although_something_holds_it_for_a_moment(pc):
+    """A virus scanner can have the uninstaller's own copy open just when the helper wants to delete it."""
+    starts = f'"{pc.app_exe}" --uninstall'
+    pc.install(starts)
+    assert pc.start(starts, T_PURGE="1").startswith("+")
+    last = os.path.join(pc.home, "CinderInstaller.removing.exe")
+    with in_use(last):       # (the helper is PowerShell: it isn't up yet)
+        time.sleep(4)
+        assert os.path.exists(last)
+    wait_until_gone(last)
+
+
 def test_ended_at_any_step_the_entry_finishes_it(pc):
     """Killed before each step that changes something: what Windows' settings start is there and finishes it. Once the
     entry is gone, at most the installer, its script and the copy it runs from are left, and any installer takes them."""
