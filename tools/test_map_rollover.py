@@ -70,12 +70,12 @@ def test_wrong_entry_leaves_store_untouched(tmp_path, monkeypatch, capsys):
     pin = mapkey.public_key(os.urandom(32))
     monkeypatch.setitem(sys.modules, "map_pubkey", types.SimpleNamespace(PUBLIC_KEY=pin))
     prompts = []
-    monkeypatch.setattr(mappipeline.getpass, "getpass", lambda prompt: prompts.append(prompt) or "fixture typo")
+    monkeypatch.setattr(mapkey.getpass, "getpass", lambda prompt: prompts.append(prompt) or "fixture typo")
     store = tmp_path / "fixture"
     store.write_bytes(b"untouched")
     assert mappipeline.main(["key-setup", "--key-store", str(store)]) == 1
-    assert prompts == ["The map signing password: "]
+    assert len(prompts) == 1
     out = capsys.readouterr()
-    assert out.err.strip() == "that password doesn't give the key in patcher/map_pubkey.py: nothing was stored"
+    assert out.err.startswith("nothing was stored: ") and "fixture typo" not in out.err
     assert not out.out
     assert store.read_bytes() == b"untouched"

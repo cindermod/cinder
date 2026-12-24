@@ -345,6 +345,11 @@ export default definePlugin({
     description: "Add a fully customisable Rich Presence (Game status) to your Discord profile",
     tags: ["Activity", "Customisation"],
     authors: [Devs.captain, Devs.AutumnVN, Devs.nin0dev, Devs.c0nnorgg],
+    privacy: [
+        { text: "Shows others the activity you write in its settings." },
+        { text: "Loads the pictures you link from their address to show a preview." },
+    ],
+    security: [],
     requires: ["gateway.send"],
     dependencies: ["UserSettingsAPI"],
     requiresRestart: false,

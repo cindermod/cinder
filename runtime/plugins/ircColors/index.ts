@@ -109,6 +109,8 @@ export default definePlugin({
     description: "Makes username colors in chat unique, like in IRC clients. On Cinder: the name above a message, on Windows with Discord 2.0.101989 or 2.0.102170.",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Grzesiek11, Devs.jamesbt365],
+    privacy: [],
+    security: [],
     requires: ["message.authorColor"],
     settings,
 

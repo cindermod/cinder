@@ -193,6 +193,8 @@ export default definePlugin({
     name: "BetterFormatting",
     description: "Text formats by wrappers when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&&, ==varied caps== and more",
     authors: [{ name: "Zerebos", id: 249746236008169473n }],
+    privacy: [],
+    security: [],
     settings,
     chatBarButton: { icon: FormatIcon, render: FormatButton },
     onBeforeMessageSend(_channelId: string, msg: { content: string; }) {

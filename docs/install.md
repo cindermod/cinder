@@ -9,8 +9,8 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-**There is no public release yet**, so these commands don't work for now. Until then you can
-[build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
+These commands work as soon as the [install page](https://cinder.inimi.dev/install) shows a release
+for your system. You can also [build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
 
 `https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
@@ -104,7 +104,8 @@ after you sign in again if the folder is new. Until then, use the full path, for
   release supports it. That copy doesn't update itself, and Cinder doesn't look for new Discord
   builds in the background. A copy you installed yourself is yours to update.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
-  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well.
+  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
+  plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
@@ -146,6 +147,16 @@ If the compatibility check offers **Pause Cinder**, **Skip update** or **Uninsta
 choose **Pause Cinder** to keep using regular Discord while you wait for support. **Skip update**
 can keep a copy managed by the installer on its current build. Discord can still update its
 own installation. **Uninstall Cinder** removes Cinder.
+
+On Windows, a copy of Discord that runs from Cinder's folder doesn't update itself, and Discord builds stop
+working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
+and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
+Once your Discord is too old, it tries every hour.
+Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
+every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
+about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
+that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should
+update itself.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded only changes with `cinder --update`, or when you run
@@ -247,7 +258,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | (none) | (none) | Review the proposed Discord build and confirm the install. Linux can also offer to install missing prerequisites. See [Modes](#modes) for the shortcut defaults. |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to a newer build. install.sh: a stable one when the release's tested build is newer than it, a PTB or Canary one whenever its own channel has a newer build the release supports; never to another channel without `--channel`. install.ps1: to the pinned build when that is newer than it, never to a build the release was not tested with |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
-| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
+| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed. [`--purge`](#what---purge-deletes) also deletes your settings, plugins, themes, plugin data and logs |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
@@ -264,7 +275,30 @@ Passing flags through a pipe: `curl -fsSL .../install.sh | sh -s -- --mode along
 scope, so `irm | iex` leaves no functions, variables, strict mode or error preference behind and never
 closes the PowerShell window (the result is in `$LASTEXITCODE`).
 
-Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines and take the defaults.
+### What `--purge` deletes
+
+An uninstall keeps what is yours in Cinder's folder (`%LOCALAPPDATA%\Cinder`, `~/.local/share/cinder`,
+`~/Library/Application Support/Cinder`). `--purge` / `-Purge` deletes it too, and can't be undone:
+
+- **Settings**, with their backup copies.
+- **Plugins** you added: the whole `userplugins` folder.
+- **Themes:** the whole `themes` folder.
+- **Plugin data:** what plugins saved, such as messages MessageLogger wrote to a file and the notification log.
+- **Logs** of Cinder and its launcher.
+
+The scripts don't ask about this again; the installer windows do. Any other file in the folder stays. `install.ps1`, the
+Windows installer window and the Mac app name what they left. `install.sh` and `cinder --purge` may not show it, so look
+into the folder afterwards. Discord's own login and data stay. On Windows, Cinder for PTB or Canary uses the settings, plugins and themes
+of the Stable one: `-Purge` there deletes only its own files.
+
+### Output, log and data folder
+
+- `NO_COLOR` (set to anything), `--no-color` and `-NoColor` only take the colours away. The list of steps still updates
+  in place, and questions are still asked.
+- When the output is redirected (a file, a pipe, CI), both print plain lines, without colours. That alone doesn't answer the
+  questions: add `--yes` / `-Yes` to take the defaults.
+- Without a keyboard to ask on (no `/dev/tty`; on Windows, redirected input), both take the defaults as well.
+
 Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
 `curl | sh`. Every run's log goes on the end of `install.log` in the Cinder folder, under a header
 line with the time, the flags and how it ended (`install.log.1` holds older runs once it passes
@@ -487,7 +521,7 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag: `true` once the change was tested in a VM,
-  `false` where it can't work, left out while nobody knows (2.0.101652 today). Before anything is
+  `false` where it can't work, left out while nobody knows (2.0.101652 and 2.0.102170 today). Before anything is
   installed, install.ps1 and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix
@@ -729,7 +763,7 @@ the draft and the `/dl` upload are published by hand.
 
    The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
-   `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
+   `git fetch --tags` on origin's `main`, so the notes start at the newest tag. It stops
    before anything is created when:
    - `--signed` isn't the folder with that code, isn't signed with Cinder's key, or isn't the release made here;
    - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
@@ -738,7 +772,7 @@ the draft and the `/dl` upload are published by hand.
      files excepted) or cannot run;
    - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
      github.com/cindermod/cinder;
-   - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
+   - the commit is not on GitHub or not on `main` (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings;
    - a published patch map is behind this commit's finders. Add `--new-maps DIR` with the maps made again from this
@@ -776,7 +810,7 @@ CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CI
   CINDER_TEST_HOME=OUT/home-linux-empty sh install/install.sh --dry-run --yes
 python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh --dry-run --yes   # asciicast + screen
 sh install/tests/run_sh.sh OUT                                                          # every sh scenario
-pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
+pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe] [-Quiet] # console runs, screens saved
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back

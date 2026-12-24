@@ -22,6 +22,8 @@ export default definePlugin({
     name: "DraftPrefix",
     description: "Add a short label to a message when you send it.",
     authors: [{ name: "Your name" }],
+    privacy: [],
+    security: [],
     requires: ["message.send"],
     settings,
 

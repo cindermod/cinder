@@ -364,6 +364,8 @@ export default definePlugin({
     name: "MessageLinkEmbeds",
     description: "Adds a preview to messages that link another message",
     authors: [Devs.TheSun, Devs.Ven, Devs.RyanCaoDev],
+    privacy: [],
+    security: [],
     settings,
 
     flux: {

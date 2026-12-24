@@ -45,6 +45,8 @@ WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PA
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
+# What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
+INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
 ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_install linux_steps url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
@@ -332,6 +334,11 @@ def needs_build(picked, files):
         any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]qjs\b", text(t)) for t in picked)
 
 
+def needs_dry_runs(picked, files):
+    """Whether install.ps1's dry runs are due: something they are about has changed, or everything is picked."""
+    return len(picked) == len(tests()) or any(INSTALL.match(f) for f in files)
+
+
 def commands(kind, picked):
     """[(what, command, folder)]. Python tests go file by file: one that hangs or crashes takes no other with it."""
     py = sys.executable
@@ -445,10 +452,11 @@ def main(argv=None):
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump({"notes": notes, "picked": picked, "left_out": left}, f, indent=1)
-    if os.environ.get("GITHUB_OUTPUT"):       # for the steps after this one: do the runtime and the website have to be built?
+    if os.environ.get("GITHUB_OUTPUT"):       # for the steps after this one: what has to be built, and are install.ps1's dry runs due?
         site = any(k == "website" for k in map(tests().get, picked))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write(f"build={'true' if needs_build(picked, now) else 'false'}\nwebsite={'true' if site else 'false'}\n")
+            for name, due in (("build", needs_build(picked, now)), ("website", site), ("install", needs_dry_runs(picked, now))):
+                f.write(f"{name}={'true' if due else 'false'}\n")
     lost = [] if a.all else nobody_runs(picked)
     for t in lost:
         print(f"FAILED: {t}: picked, and no job of .github/workflows/checks.yml runs it")

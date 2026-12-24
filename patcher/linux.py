@@ -1010,7 +1010,7 @@ def exited(root, key, rc, secs, tell=None):
     n = old + 1
     st["crashes"] = {key: {"count": n, "at": int(time.time())}}
     save_state(root, st)
-    log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see vpcore.log")
+    log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see cindercore.log")
     if n < CRASH_LIMIT:
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
@@ -1850,7 +1850,7 @@ DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MIL
               "msglog.jsonl", "msglog.jsonl.old", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
               "errors.json", "user-plugins.json", "user-plugins.json.tmp", "import-vencord.json", "import-vencord.imported.json",
               "import-vencord.read.json", *(f"cinder-settings-before-import-{SECONDS}{n}.json{tmp}" for n in ("", "-[1-9]", "-[1-9][0-9]") for tmp in ("", ".tmp", f".tmp.{SIX}")),
-              "vpcore.log", "vpcore.log.1", "launcher.log.1",
+              "cindercore.log", "cindercore.log.1", "vpcore.log", "vpcore.log.1", "launcher.log.1",
               "install.log", "install.log.1",
               *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
@@ -2287,12 +2287,12 @@ def status(root):
                 print(f"             the install of Cinder {last.get('version')} was rolled back: {last.get('why', '')}")
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
-    print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
+    print(f"  logs       {os.path.join(root, 'cindercore.log')}, {os.path.join(root, 'launcher.log')}")
     print(share_hint(conf))
     return 0
 
 
-# vpcore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
+# cindercore.log lines that say a part of Cinder is off on this build (their wording is kept stable).
 _OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|do not match this build")
 
 
@@ -2317,20 +2317,22 @@ def print_health(root):
     else:
         print("  health     no report yet (written when Discord starts with Cinder)")
     lines = []
+    # vpcore.log: what Cinder called it before 1.0.0. An update leaves it there; it is read while there is no new one.
+    core_log = "vpcore.log" if not os.path.lexists(os.path.join(root, "cindercore.log")) and os.path.lexists(os.path.join(root, "vpcore.log")) else "cindercore.log"
     try:
-        for line in buildinfo.read_log(root, "vpcore.log").splitlines():
+        for line in buildinfo.read_log(root, core_log).splitlines():
             if "vpcore loaded:" in line:
                 lines = []
             elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
                   and not line[13:].startswith(("symbol ", "field ", "hook "))):
                 lines.append(line[13:].rstrip())
     except buildinfo.NotALog as e:
-        print(f"  log        vpcore.log isn't written: {e}")
+        print(f"  log        {core_log} isn't written: {e}")
         return
     except OSError:
         return
     if lines:
-        print(f"  off        {len(lines)} parts off at the last start (vpcore.log):")
+        print(f"  off        {len(lines)} parts off at the last start ({core_log}):")
         for line in dict.fromkeys(lines):
             print(f"             {line[:140]}")
 

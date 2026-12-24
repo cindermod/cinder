@@ -20,5 +20,7 @@ export default definePlugin({
     name: "AlwaysExpandRoles",
     description: "Always expands the role list in profile popouts",
     authors: [Devs.surgedevs],
+    privacy: [],
+    security: [],
     tags: ["Appearance", "Roles"],
 });

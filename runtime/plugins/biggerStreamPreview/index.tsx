@@ -55,6 +55,8 @@ export default definePlugin({
     description: "This plugin allows you to enlarge stream previews",
     tags: ["Media", "Appearance"],
     authors: [Devs.phil],
+    privacy: [],
+    security: [],
     contextMenus: {
         "user-context": userContextPatch
     }
