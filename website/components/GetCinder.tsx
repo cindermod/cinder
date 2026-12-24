@@ -1,0 +1,202 @@
+import Copy from './Copy';
+import Demo from './Demo';
+import DiscordIcon from './DiscordIcon';
+import GetPicker from './GetPicker';
+import Platforms from './Platforms';
+import links from './links.json';
+import release from './release.json';
+
+const out = (system: string) => release.released && release.systems.includes(system);
+
+function Waiting({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <p className="soon">Coming with {release.version}</p>
+      <div className="get-text">{children}</div>
+      <a className="big-button" href={links.discord}>
+        <DiscordIcon />
+        Hear about it on our Discord
+      </a>
+    </>
+  );
+}
+
+function Pointer() {
+  return (
+    <svg className="pointer" viewBox="0 0 16 16" aria-hidden="true" shapeRendering="crispEdges">
+      <path d="M2 1h2v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v2H8v1h1v2h1v1H7v-1H6v-2H5v1H4v1H2z" />
+      <path fill="#fff" d="M3 2h1v1h1v1h1v1h1v1h1v1h1v1h1v1h1v1H7v3h1v1H7v-2H6v-2H5v1H4v1H3z" />
+    </svg>
+  );
+}
+
+function InstallerWindow() {
+  return (
+    <div className="installer" aria-hidden="true">
+      <p className="titlebar">
+        Cinder<span>×</span>
+      </p>
+      <div className="installer-body">
+        <div className="installer-name">
+          <img src="/static/spark.svg" alt="" width="24" height="24" />
+          <p>
+            <b>Cinder</b>Plugins for Discord’s new desktop app
+          </p>
+        </div>
+        <p className="channels">
+          Discord<span>Stable</span>
+        </p>
+        <dl>
+          <dt>Discord’s new app</dt>
+          <dd>found</dd>
+          <dt>Cinder on this PC</dt>
+          <dd>
+            <span>not installed</span>
+            <span>{release.version}</span>
+          </dd>
+        </dl>
+        <div className="installer-buttons">
+          <span>Install</span>
+          <span>Uninstall</span>
+          <span>Start Cinder</span>
+        </div>
+        <p className="track">
+          <i></i>
+        </p>
+        <div className="installer-status">
+          <p>Client mods are against Discord’s Terms of Service and can put your account at risk.</p>
+          <p>Getting Cinder ready for your Discord…</p>
+          <p>Cinder is ready. Open “Cinder” from the Start Menu.</p>
+        </div>
+      </div>
+      <Pointer />
+    </div>
+  );
+}
+
+function State({ works, missing }: { works: string[]; missing: string[] }) {
+  return (
+    <div className="state">
+      <h4>Works today</h4>
+      <ul>
+        {works.map((text) => (
+          <li key={text}>{text}</li>
+        ))}
+      </ul>
+      <h4>Still missing</h4>
+      <ul className="missing">
+        {missing.map((text) => (
+          <li key={text}>{text}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export default function GetCinder() {
+  return (
+    <section className="rail get" id="get" data-released={release.released}>
+      <GetPicker>
+        <div className="get-heading">
+          <h2>Get Cinder</h2>
+          <p id="get-hint" role="status"></p>
+        </div>
+        <Platforms prefix="get-" />
+
+        <Demo seconds={10} className="get-panel" id="get-windows">
+          <div className="get-now">
+            <h3>Cinder for Windows</h3>
+            {out('windows') ? (
+              <>
+                <p className="get-text">For Windows on a 64-bit PC (x64). No administrator rights needed.</p>
+                <a className="big-button" href={release.installer}>
+                  Download the installer
+                </a>
+                <p className="or">Or paste this into PowerShell:</p>
+                <Copy text={release.powershell} label="Copy the PowerShell command" />
+                <p className="fine">
+                  This way also gets Discord’s new app if you don’t have it, and your usual Discord
+                  shortcut opens Cinder afterwards.
+                </p>
+              </>
+            ) : (
+              <Waiting>
+                The first public version is for Windows on a 64-bit PC (x64). It isn’t out yet, so there is
+                nothing to download today.
+              </Waiting>
+            )}
+          </div>
+          <InstallerWindow />
+          <ol className="steps">
+            <li>
+              <h4>Choose your Discord</h4>
+              <p>The installer finds what you have. Stable is the regular one.</p>
+            </li>
+            <li>
+              <h4>Wait a moment</h4>
+              <p>Cinder prepares its own copy. Discord’s own files stay as they are.</p>
+            </li>
+            <li>
+              <h4>Open Cinder</h4>
+              <p>It’s in your Start menu. Pick your plugins in Discord’s settings.</p>
+            </li>
+          </ol>
+        </Demo>
+
+        <div className="get-panel" id="get-mac">
+          <div className="get-now">
+            <h3>Cinder for Mac</h3>
+            <p className="soon">After Windows</p>
+            <p className="get-text">
+              Cinder already starts on Macs with Apple silicon, but it isn’t ready for everybody yet.
+              Intel Macs aren’t supported.
+            </p>
+            <a className="big-button" href={links.discord}>
+              <DiscordIcon />
+              Follow along on our Discord
+            </a>
+          </div>
+          <State
+            works={['Cinder’s settings', 'Message menus', 'Buttons in the message box']}
+            missing={['Themes', 'Plugins that open a window', 'Plugins that change your draft']}
+          />
+        </div>
+
+        <div className="get-panel" id="get-linux">
+          <div className="get-now">
+            <h3>Cinder for Linux</h3>
+            {out('linux') ? (
+              <>
+                <p className="get-text">For 64-bit x86. Paste this into a terminal:</p>
+                <Copy text={release.shell} label="Copy the terminal command" />
+              </>
+            ) : (
+              <>
+                <p className="soon">After Windows</p>
+                <p className="get-text">
+                  Cinder already starts on 64-bit Linux (x86-64), but it isn’t ready for everybody yet.
+                </p>
+                <a className="big-button" href={links.discord}>
+                  <DiscordIcon />
+                  Follow along on our Discord
+                </a>
+              </>
+            )}
+          </div>
+          <State
+            works={['Cinder’s settings', 'Many plugins', 'Themes']}
+            missing={['Plugin entries in menus', 'Slash commands', 'Extras next to messages']}
+          />
+        </div>
+        <p className="get-more">
+          <a className="textlink" href="/install">
+            The whole install guide
+          </a>
+          <a className="textlink" href="/builds">
+            Which Discord versions fit
+          </a>
+        </p>
+      </GetPicker>
+    </section>
+  );
+}

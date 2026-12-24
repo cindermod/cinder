@@ -2,9 +2,22 @@ import { SiteText } from '../components/Site';
 import content from '../generated/content.json';
 import { readFileSync } from 'node:fs';
 import { Scene, Playground } from '../components/Lookout';
+import Features from '../components/Features';
+import GetCinder from '../components/GetCinder';
 import DiscordIcon from '../components/DiscordIcon';
 import links from '../components/links.json';
+import release from '../components/release.json';
 export const metadata = { title: 'Cinder for Discord Phoenix' };
+
+// A part of the page that isn't made yet. check_export.py refuses these, except with --preview.
+function Later({ id, title, children }: { id: string; title: string; children: string }) {
+  return (
+    <section className="rail later" id={id}>
+      <h2>{title}</h2>
+      <p data-placeholder="">{children}</p>
+    </section>
+  );
+}
 
 export default function Home() {
   return (
@@ -27,11 +40,15 @@ export default function Home() {
           </p>
           <p className="preview-status">
             Phoenix is Discord’s native desktop app.
-            <span><strong>In testing</strong> No public download yet.</span>
+            {!release.released && (
+              <span>
+                <strong>In testing</strong> No public download yet.
+              </span>
+            )}
           </p>
           <div className="actions">
-            <a className="primary" href="/install">
-              <SiteText field="homeButton">Preview installation</SiteText>
+            <a className="primary" href="#get">
+              <SiteText field="homeButton">{release.released ? 'Get Cinder' : 'Preview installation'}</SiteText>
             </a>
             <a href="#try">
               Try plugins{' '}
@@ -46,12 +63,20 @@ export default function Home() {
           </div>
         </div>
       </Scene>
+      <GetCinder />
+      <Features />
+      <Later id="screenshots" title="How it looks in Discord">
+        Real screenshots: Cinder’s settings, the plugin list and one plugin’s settings.
+      </Later>
+      <Later id="plugins" title={content.count + ' plugins to pick from'}>
+        Two slow rows with the plugins from the library.
+      </Later>
       <section className="rail playground" id="try">
         <div className="split">
           <div>
             <h2>Try a plugin</h2>
             <p>
-              Play with a few examples here while Cinder is in testing. Nothing gets sent to Discord.
+              Type something. This all happens on this page, nothing gets sent to Discord.
             </p>
           </div>
           <a className="textlink" href="/library">
@@ -60,7 +85,13 @@ export default function Home() {
         </div>
         <Playground />
       </section>
-      <section className="rail availability">
+      <Later id="updates" title="When Discord updates">
+        Four small steps: Discord updates, Cinder checks, it fits, it starts. And what happens if it doesn’t fit.
+      </Later>
+      <Later id="safe" title="Safe and private">
+        What Cinder contacts, what it doesn’t read, and where to look it up.
+      </Later>
+      <section className="rail availability" id="systems">
         <h2>Where Cinder runs</h2>
         <p>
           Feature support varies by system. Check your device and Discord version before you start.
@@ -70,6 +101,15 @@ export default function Home() {
           Compare Discord builds and device support
         </a>
       </section>
+      <Later id="make" title="Make your own">
+        One small piece of code and the way to the developer guide.
+      </Later>
+      <Later id="questions" title="Questions">
+        Bans, Vencord, updates, removing it, and what it costs.
+      </Later>
+      <Later id="last" title="Ready when you are">
+        Get Cinder and our Discord once more.
+      </Later>
     </>
   );
 }

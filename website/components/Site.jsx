@@ -81,8 +81,10 @@ export function PageContent({ children }) {
   );
 }
 
+// The children are the default. A text that the owner changed goes before them.
 export function SiteText({ field, children }) {
   const settings = useSite();
   const page = current(usePathname());
-  return (field ? settings[field] : settings.titles[page]) || children;
+  if (field) return (settings[field] !== defaults[field] && settings[field]) || children;
+  return settings.titles[page] || children;
 }
