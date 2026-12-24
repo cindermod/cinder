@@ -340,9 +340,11 @@ def commands(kind, picked):
 
 def start(command, folder, seconds):
     """(exit code, what it said). Its output goes to a file: with a pipe, a program that it left running would keep us waiting."""
+    # Windows' own PowerShell finds no Get-FileHash when it takes over the module folders of PowerShell 7, the runner's shell
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"} if command[0] == "powershell" else None
     with tempfile.TemporaryFile() as out:
         try:
-            code = subprocess.run(command, cwd=folder, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=seconds).returncode
+            code = subprocess.run(command, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=seconds).returncode
         except subprocess.TimeoutExpired:
             code = f"stopped after {seconds / 60:.1f} minutes"
         except OSError as e:
