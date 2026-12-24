@@ -125,6 +125,7 @@ DESCRIPTIONS = {
     "workspace_lookup": "the main window lookup",
     "smol_str_new": "the short-text helper",
     "window_request_frame": "the window redraw request",
+    "ui_task_post": "the task queue of Discord's window",
     "app_refresh_windows": "the refresh of all windows",
     # Themes and toasts
     "theme_current": "the current theme",

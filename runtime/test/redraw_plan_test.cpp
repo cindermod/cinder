@@ -90,6 +90,17 @@ int main() {
     plan.want_pane();
     CHECK(frames(plan, 5) == "cs W s W -");
 
+    // Whether something still waits (an idle Phoenix is woken for it): until the request's last frame.
+    CHECK(!plan.waiting());
+    void (RedrawPlan::*const wants[])() = {&RedrawPlan::want_window, &RedrawPlan::want_page, &RedrawPlan::want_front,
+                                           &RedrawPlan::want_pane, &RedrawPlan::want_workspace};
+    for (auto want : wants) {
+        (plan.*want)();
+        int n = 0;
+        while (plan.waiting() && n < 10) { CHECK(plan.next().any()); n++; }
+        CHECK(n == (want == wants[0] || want == wants[4] ? 2 : 1) && !plan.next().any());
+    }
+
     // From another thread: whatever was changed before a request is seen by a frame that redraws for it.
     std::atomic<int> value{0};
     std::atomic<bool> done{false};

@@ -139,6 +139,7 @@ GROUPS = [
         ("workspace_lookup", "wl", ""),
         ("smol_str_new", "wl", ""),
         ("window_request_frame", "lm", ""),
+        ("ui_task_post", "l", ""),                     # platform/linux/ui_task.cpp
         ("app_refresh_windows", "wl", ""),
     ]),
     ("Themes and toasts: theme colours, Cinder's toasts (ui/themes.cpp, core/toast.cpp)", [
@@ -370,6 +371,7 @@ LINUX_RUST_ONLY = (
     "menu_chain_push",
     "menu_chain_alloc",
     "toast_show",
+    "ui_task_post",
     "click_row_render",
     "click_msg_edit_handler",
     "click_msg_reply_handler",
@@ -386,6 +388,9 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "ui_task_run",
+    "ui_task_location",
+    "ui_task_time",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
