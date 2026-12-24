@@ -1,4 +1,5 @@
 import { SiteText } from '../../components/Site';
+import StatsSwitch from '../../components/StatsSwitch';
 import Enhancements from '../../components/Enhancements';
 export const metadata = { title: 'Privacy' };
 
@@ -22,6 +23,7 @@ export default function Privacy() {
           <aside aria-label="Privacy topics">
             <a href="#who">Who runs this</a>
             <a href="#server">What the server sees</a>
+            <a href="#statistics">Statistics</a>
             <a href="#website">This website</a>
             <a href="#cinder">Cinder on your computer</a>
             <a href="#plugins">Plugins</a>
@@ -65,10 +67,34 @@ export default function Privacy() {
                 sell the data or give it to advertisers.
               </p>
             </section>
+            <section id="statistics">
+              <h2>Statistics</h2>
+              <p>
+                We count visits to this website and downloads of the install scripts and installers, to see how
+                many there are and which systems matter most. The server adds a line like this one:{' '}
+                <code>2026-12-24 visit windows</code>. It has the day, what was opened or downloaded and the
+                operating system. It has no IP address, no time and nothing that tells one visitor from another.
+              </p>
+              <p>
+                Bots aren’t counted, and neither are Cinder’s own requests for updates and patch maps.
+              </p>
+              <h3>Opting out</h3>
+              <StatsSwitch />
+              <ul>
+                <li>
+                  If your browser sends “Do Not Track” or “Global Privacy Control”, you are never counted.
+                </li>
+                <li>
+                  In a terminal, add <code>?stats=off</code> to the address of the script, for example{' '}
+                  <code>https://cinder.inimi.dev/dl/install.sh?stats=off</code>.
+                </li>
+              </ul>
+            </section>
             <section id="website">
               <h2>This website</h2>
               <p>
-                Our pages set no cookies for visitors. Only the team’s sign-in for editing the site uses them.
+                Our pages set no cookies for visitors, except one that remembers if you opt out of the
+                statistics. The team’s sign-in for editing the site uses cookies too.
                 Cloudflare may set a cookie of its own when it checks that a visitor isn’t a bot.
               </p>
               <p>Links to GitHub, Discord and other sites lead to services with their own privacy rules.</p>
