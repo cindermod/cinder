@@ -734,9 +734,6 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_feature("slot.serverList", ui_inject_site_on("rail_item"));
         cinder_feature("slot.account", ui_inject_site_on("account_panel"));
         cinder_feature("composer.text", ui_inject_can_write_draft());
-#if defined(__linux__)
-        cinder_feature("hook.BetterUploadButton", false);   // its native.cpp isn't built here (build.sh SKIP)
-#endif
     }
 #if defined(_WIN32) || defined(__linux__)
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol

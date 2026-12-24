@@ -3507,7 +3507,7 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
             click(out.b, id);
             uint8_t* inter = *(uint8_t**)(out.b + 8);
             uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;   // kStyleBox
-            if (S) S[0x27d] = 5;   // kCursor: pointer
+            if (S && n.value("cursor", 1)) S[0x27d] = 5;   // kCursor: pointer
         }
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none

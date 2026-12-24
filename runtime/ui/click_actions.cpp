@@ -769,6 +769,42 @@ bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, con
     }
 }
 
+// A right-press listener on a Div (plugins/betterUploadButton), with the press's position in window
+// pixels. Unlike a plugin element's it lets the press go on to what is under it.
+namespace {
+void (*g_right_press)(uint64_t data, float x, float y, void* window, void* app) = nullptr;
+struct RightPress { bool ok; float at[2]; };
+RightPress read_right_press(const uint8_t* ev) {
+    RightPress p{};
+    SEH_TRY {
+        if (ev[kEvButton] != kButtonRight) return p;
+        memcpy(p.at, ev + kEvPosition, sizeof p.at);
+        p.ok = true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return {}; }
+    return p;
+}
+void __fastcall right_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (!g_right_press || phase != kPhaseBubble || !ev || !hitbox) return;
+    const RightPress p = read_right_press(ev);
+    if (p.ok && hovered_guarded(hitbox, window) > 0) g_right_press((uint64_t)(uintptr_t)data, p.at[0], p.at[1], window, app);
+}
+const void* const kRightPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&right_press, (void*)&right_press, (void*)&right_press};
+}  // namespace
+
+bool click_actions_can_listen() { return g_push && g_fn[S_HOVERED]; }
+bool click_actions_add_right_press(uint8_t* div, uint64_t data, void (*handler)(uint64_t data, float x, float y, void* window, void* app)) {
+    if (!click_actions_can_listen() || !div) return false;
+    g_right_press = handler;
+    SEH_TRY {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        if (!inter) return false;
+        g_push(inter + g_mouse_down_list, (void*)(uintptr_t)data, kRightPressVtable);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // The window position of the last press on a plugin element (false before the first).
 bool click_actions_last_press(float* x, float* y) {
     uint64_t v = g_last_press.load();
