@@ -73,7 +73,7 @@ On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
 in **Cinder Settings → Themes**. On Windows, themes don’t work yet on Phoenix 2.0.101989.
 
 The [progress table](PROGRESS.md) covers 197 plugins and features. It counts 82 as done,
-9 built into Cinder and 47 with partial support. These ratings refer to Windows unless a row says otherwise.
+9 built into Cinder and 50 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
@@ -81,8 +81,8 @@ Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 Cinder leaves the original Discord app files in place. On Windows and macOS it runs a
 separate copy. On Linux it loads Cinder when you start Discord through the launcher.
 
-Discord opens Phoenix to some accounts only. On Windows, `install.ps1` changes that check in Cinder’s copy, on the
-versions the patch was made for. `-Gate Leave` leaves it as it is. [SECURITY.md](SECURITY.md) has the details.
+Discord opens Phoenix to some accounts only. On Windows, both installers change that check in Cinder’s copy, on the
+versions the patch was made for. You can turn that off: a checkbox in the installer window, a question or `-Gate Leave` in `install.ps1`. [SECURITY.md](SECURITY.md) has the details.
 
 For a source build, the Windows launcher gives you a separate way to open Cinder.
 On Linux, use `./install-linux.sh --desktop-id none` to leave your current menu entry

@@ -638,6 +638,93 @@ int main() {
         CHECK(queued(q) == 0);
     }
 
+    // A fault inside JS (core/seh.h jumps out, no destructor runs): the thread still holds the lock, here
+    // three deep as in a gateway rewrite. abandon() lets it go for everybody, and marks JS as dead first.
+    {
+        JsLock lock;
+        CHECK(!lock.abandon() && !lock.dead());   // a fault with no JS below it changes nothing
+        lock.lock();
+        std::thread([&] { CHECK(!lock.abandon()); }).join();   // nor does another thread's
+        CHECK(!lock.dead());
+        lock.lock();
+        lock.lock();
+        std::atomic<int> in{0}, saw_dead{0};
+        std::vector<std::thread> waiters;
+        for (int i = 0; i < 3; i++)
+            waiters.emplace_back([&, i] {
+                bool ok = lock.lock_for(i ? JsLock::kNoLimit : 60000);   // a click, a menu, a rewrite
+                in += ok;
+                saw_dead += lock.dead();
+                if (ok) lock.unlock();
+            });
+        while (lock.waiting() < 3) std::this_thread::yield();
+        CHECK(in == 0);
+        CHECK(lock.abandon());
+        for (auto& t : waiters) t.join();
+        printf("fault: %d of 3 waiting threads got the lock, %d found JS dead\n", in.load(), saw_dead.load());
+        CHECK(in == 3 && saw_dead == 3);
+        CHECK(!lock.abandon());   // let go completely: this thread no longer holds it
+        CHECK(lock.try_lock());
+        lock.unlock();
+    }
+    // The same while the JS thread is between two slices of a big event: it gets the lock back and
+    // finds JS dead before its next slice.
+    {
+        JsLock lock;
+        std::atomic<bool> in_job{false}, dead_after{false};
+        std::thread job([&] {
+            std::lock_guard<JsLock> lk(lock);
+            in_job = true;
+            while (lock.waiting() == 0) std::this_thread::yield();
+            lock.yield_held(60000);
+            dead_after = lock.dead();
+        });
+        while (!in_job) std::this_thread::yield();
+        lock.lock();
+        CHECK(lock.abandon());
+        job.join();
+        CHECK(dead_after);
+        CHECK(lock.try_lock());
+        lock.unlock();
+    }
+
+    // And while it gives the lock away before a job of its own (a plugin loaded again): it asked before,
+    // JS was fine, and the thread it lets in faults. The job must not run, nor any queued one.
+    {
+        JsLock lock;
+        JsQueue q;
+        int entered = 0, jobs = 0;
+        auto scope = [&] { return std::unique_lock<JsLock>(lock); };
+        auto in_scope = [&](const auto& job) { auto held = scope(); job(); };
+        CHECK(js_enter(lock, scope, [&] { entered++; }));
+        post(q, [&] { jobs++; });
+        CHECK(js_run_queued(lock, q, in_scope) == 1);
+        CHECK(entered == 1 && jobs == 1);
+        for (bool queued_job : {false, true}) {
+            JsLock l;
+            auto its_scope = [&] { return std::unique_lock<JsLock>(l); };
+            post(q, [&] { jobs++; });
+            std::atomic<bool> dead_before{true}, asked{false};
+            l.lock();   // a rewrite of Phoenix's holds it
+            std::thread js([&] {
+                dead_before = l.dead();
+                asked = true;
+                if (queued_job) js_run_queued(l, q, [&](const auto& job) { auto held = its_scope(); job(); });
+                else js_enter(l, its_scope, [&] { entered++; });
+            });
+            while (!asked || l.waiting() == 0) std::this_thread::yield();
+            CHECK(l.abandon());
+            js.join();
+            CHECK(!dead_before);
+        }
+        printf("fault before a job: %d of 2 entered JS after it\n", entered - 1 + jobs - 1);
+        CHECK(entered == 1);
+        CHECK(jobs == 1);
+        CHECK(queued(q) == 2);   // (left for js_queue_close)
+        CHECK(lock.try_lock());
+        lock.unlock();
+    }
+
     // The lock stays recursive: a thread that holds it gets it again at once.
     {
         JsLock lock;

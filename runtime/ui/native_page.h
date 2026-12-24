@@ -32,6 +32,7 @@ size_t native_div_bytes();
 bool native_div_wrap_column(void* div);
 // Appends an AnyElement to one of Phoenix's Divs in place.
 bool native_div_append(void* div, void* any);
+bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 // Wraps an element in the flow (as native_page_wrap) and adds a marker over its top left corner:
 // absolute, `size` x `size`, taking no place. `decorate` gets the marker (see native_page.cpp).
@@ -48,6 +49,9 @@ bool native_page_layers();
 void native_tree_set_context(void* app, void* window);
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
+// An empty box, for a caller that has to leave an element whatever happens: also works after a fault
+// turned the native pages off. The caller guards against faults.
+bool native_empty_element(void* any_out);
 // horizontal: [node any] side by side (items centred) instead of stacked.
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
                       bool horizontal = false);

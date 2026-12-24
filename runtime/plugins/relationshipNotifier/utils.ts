@@ -53,6 +53,10 @@ async function runMigrations() {
 export async function syncAndRunChecks() {
     await runMigrations();
     if (UserStore.getCurrentUser() == null) return;
+    // Cinder: another account can sign in while a name is looked up. The rest of the lists isn't about that one, which has a
+    // check of its own.
+    const me = UserStore.getCurrentUser().id;
+    const switched = () => UserStore.getCurrentUser()?.id !== me;
 
     const [oldGuilds, oldGroups, oldFriends] = await DataStore.getMany([
         guildsKey(),
@@ -82,6 +86,7 @@ export async function syncAndRunChecks() {
                 if (friends.friends.includes(id)) continue;
 
                 const user = await UserUtils.getUser(id).catch(() => void 0);
+                if (switched()) return;
                 if (user)
                     notify(
                         `You are no longer friends with ${getUniqueUsername(user)}.`,
@@ -99,6 +104,7 @@ export async function syncAndRunChecks() {
                 ) continue;
 
                 const user = await UserUtils.getUser(id).catch(() => void 0);
+                if (switched()) return;
                 if (user)
                     notify(
                         `Friend request from ${getUniqueUsername(user)} has been revoked.`,
