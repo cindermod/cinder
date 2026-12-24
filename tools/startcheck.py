@@ -67,6 +67,8 @@ LINES = {
         "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "requests": REQUESTS,
+        "emojimenu": (("menus: emoji menu: ready",), ("no plugin items in the emoji menu",)),
+        "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
@@ -96,6 +98,9 @@ IN_GROUPS = {"win": {
     "menu": ("message_menu_item", "message_menu_entry_item"),
     "requests": ("rest_future_poll", "rest_future_drop", "rest_encode_body"),
     "emojimenu": ("menu_emoji_open", "menu_emoji_click"),
+    "voicerows": ("channel_list_label",),
+}, "linux": {
+    "emojimenu": ("menu_emoji_records_build", "menu_emoji_records_click", "menu_emoji_records_click_2"),
     "voicerows": ("channel_list_label",),
 }}
 STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook "}
