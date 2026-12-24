@@ -12,6 +12,9 @@ uint32_t fake_child[64], fake_pid[64];   /* what the pointer is on inside each w
 uint32_t fake_active;                    /* the root's _NET_ACTIVE_WINDOW */
 int fake_far;                            /* the pointer is on another screen */
 uint8_t fake_keys[32];
+uint32_t fake_symbols[248][4];           /* a key's symbols: two of the first layout, two of the second */
+int fake_layout;                         /* the one in use */
+int fake_no_symbols;
 
 static char conn;
 static uint32_t roots[2] = {50, 1};      /* screen 0 and 1 */
@@ -52,6 +55,17 @@ void *xcb_query_pointer_reply(void *c, cookie k, void **e) {
     ((uint8_t *)r)[1] = !fake_far;
     r[2] = 1;
     r[3] = fake_child[asked_window];
+    ((uint16_t *)r)[12] = fake_layout << 13;
+    return r;
+}
+cookie xcb_get_keyboard_mapping(void *c, uint8_t first, uint8_t count) { (void)c; cookie k = {first == 8 && count == 248 ? 5 : 0}; return k; }
+void *xcb_get_keyboard_mapping_reply(void *c, cookie k, void **e) {
+    (void)c; (void)e;
+    if (fake_no_symbols || k.sequence != 5) return 0;
+    uint32_t *r = calloc(1, 32 + sizeof fake_symbols);
+    ((uint8_t *)r)[1] = 4;
+    r[1] = 248 * 4;
+    memcpy(r + 8, fake_symbols, sizeof fake_symbols);
     return r;
 }
 cookie xcb_get_property(void *c, uint8_t remove, uint32_t window, uint32_t name, uint32_t type, uint32_t offset, uint32_t length) {

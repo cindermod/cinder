@@ -11,11 +11,13 @@
 //   - X11: the server is asked at the click (xcb_query_keymap, on a connection of Cinder's own).
 //     Keycodes are the evdev code + 8, as on every server that uses evdev or libinput. A window is
 //     Discord's when its _NET_WM_PID says so.
+// Which key Backspace is comes from the user's layout on both (platform/linux/layout_keys.h).
 //
 // Only the held state is kept, in memory: keys are not logged, stored or passed to plugins.
 #include <windows.h>
 #include "MinHook.h"
 #include "platform/linux/held_keys.h"
+#include "platform/linux/layout_keys.h"
 #include "platform/linux/os.h"
 #include "platform/linux/seat_focus.h"
 #include <atomic>
@@ -24,6 +26,7 @@
 #include <dlfcn.h>
 #include <mutex>
 #include <type_traits>
+#include <vector>
 #include <unistd.h>
 
 #include "core/log.h"
@@ -41,6 +44,7 @@ std::atomic<Dispatcher> g_phoenix{nullptr};   // the dispatcher Phoenix gives it
 std::atomic<bool> g_wayland{false};           // a keyboard is listened to
 HeldKeys g_held;
 SeatFocus g_keyboards, g_pointers;
+LayoutKeys g_layout;
 
 // Both wl_keyboard and wl_pointer: 0 or 1 is enter(serial, surface, ...), the next one leave.
 void note_focus(SeatFocus& f, const void* proxy, uint32_t opcode, uint32_t enter, const WlArgument* args) {
@@ -55,6 +59,8 @@ int on_keyboard(const void* impl, void* proxy, uint32_t opcode, const void* mess
     if (args) {
         g_held.event(opcode, args);
         note_focus(g_keyboards, proxy, opcode, 1, args);
+        if (opcode == 0) g_layout.keymap(args[0].u, args[1].h, args[2].u);
+        else if (opcode == 4) g_layout.layout(args[4].u);
     }
     return g_phoenix.load(std::memory_order_acquire)(impl, proxy, opcode, message, args);
 }
@@ -95,6 +101,7 @@ void destroy(void* proxy) {
 // ---- X11 (libxcb's public ABI)
 struct XCookie { unsigned sequence; };
 struct XKeymapReply { uint8_t response_type, pad; uint16_t sequence; uint32_t length; uint8_t keys[32]; };
+struct XMappingReply { uint8_t response_type, per_key; uint16_t sequence; uint32_t length; uint8_t pad[24]; uint32_t symbols[1]; };
 struct XPointerReply { uint8_t response_type, same_screen; uint16_t sequence; uint32_t length, root, child; int16_t root_x, root_y, win_x, win_y; uint16_t mask; };
 struct XAtomReply { uint8_t response_type, pad; uint16_t sequence; uint32_t length, atom; };
 struct XPropertyReply { uint8_t response_type, format; uint16_t sequence; uint32_t length, type, bytes_after, value_len; uint8_t pad[12]; uint32_t value[1]; };
@@ -103,12 +110,16 @@ struct XScreens { const uint32_t* screen; int rem, index; };   // (a screen star
 class X11 {
 public:
     static X11& get() { static X11 x; return x; }   // opened at the first question
-    bool held(EvdevKeys k) {
+    bool held(std::vector<uint32_t> keys, bool backspace) {   // (backspace: keys if the layout can't be read)
         std::lock_guard<std::mutex> lk(mu);
         XKeymapReply* r = conn ? keymap_reply(conn, keymap(conn), nullptr) : nullptr;
         if (!r) return false;
-        auto down = [r](uint32_t key) { uint32_t c = key + 8; return key && c < 256 && (r->keys[c / 8] >> (c % 8) & 1); };
-        bool on = down(k.a) || down(k.b);
+        if (backspace) backspace_keys(keys);
+        bool on = false;
+        for (uint32_t key : keys) {
+            uint32_t c = key + 8;
+            if (key && c < 256 && (r->keys[c / 8] >> (c % 8) & 1)) on = true;
+        }
         free(r);
         return on;
     }
@@ -141,6 +152,8 @@ private:
     uint32_t root = 0, pid_atom = 0, active_atom = 0;
     XCookie (*keymap)(void*) = nullptr;
     XKeymapReply* (*keymap_reply)(void*, XCookie, void**) = nullptr;
+    XCookie (*mapping)(void*, uint8_t first, uint8_t count) = nullptr;
+    XMappingReply* (*mapping_reply)(void*, XCookie, void**) = nullptr;
     XCookie (*pointer)(void*, uint32_t window) = nullptr;
     XPointerReply* (*pointer_reply)(void*, XCookie, void**) = nullptr;
     XCookie (*property)(void*, uint8_t remove, uint32_t window, uint32_t name, uint32_t type, uint32_t offset, uint32_t length) = nullptr;
@@ -173,6 +186,7 @@ private:
         XScreens s = screens(setup(conn));
         while (number-- > 0 && s.rem > 1) next_screen(&s);
         if (s.rem > 0) root = *s.screen;
+        if (!find(mapping, "xcb_get_keyboard_mapping") || !find(mapping_reply, "xcb_get_keyboard_mapping_reply")) mapping = nullptr;
         auto named = [&](const char* name) {
             XAtomReply* r = atom_reply(conn, atom(conn, 0, (uint16_t)strlen(name), name), nullptr);
             uint32_t a = r ? r->atom : 0;
@@ -181,6 +195,24 @@ private:
         };
         active_atom = named("_NET_ACTIVE_WINDOW");
         pid_atom = named("_NET_WM_PID");
+    }
+    // The keys whose plain symbol is Backspace in the layout in use. keys stays when that can't be told.
+    void backspace_keys(std::vector<uint32_t>& keys) {
+        XPointerReply* p = root && mapping ? pointer_reply(conn, pointer(conn, root), nullptr) : nullptr;
+        if (!p) return;
+        const uint32_t group = p->mask >> 13 & 3;   // (the XKB extension puts the layout's number there)
+        free(p);
+        // The core protocol's table has the first two layouts, two symbols each.
+        XMappingReply* r = group < 2 ? mapping_reply(conn, mapping(conn, 8, 248), nullptr) : nullptr;
+        if (r && r->per_key && r->length >= 248u * r->per_key) {
+            keys.clear();
+            for (uint32_t i = 0; i < 248; i++) {
+                const uint32_t* s = r->symbols + i * r->per_key;
+                uint32_t plain = group && r->per_key > 3 && (s[2] || s[3]) ? s[2] : s[0];
+                if (plain == 0xff08) keys.push_back(i);   // XK_BackSpace
+            }
+        }
+        free(r);
     }
     uint32_t number(uint32_t window, uint32_t name, uint32_t type) {   // a property of one number, 0: there is none
         XPropertyReply* r = property_reply(conn, property(conn, 0, window, name, type, 0, 1), nullptr);
@@ -215,7 +247,12 @@ void linux_keys_install() {
 short cinder_key_state(int vk) {
     EvdevKeys k = evdev_of_vk(vk);
     if (!k.a) return 0;
-    bool on = g_wayland.load(std::memory_order_relaxed) ? g_held.held(k.a) || (k.b && g_held.held(k.b)) : X11::get().held(k);
+    std::vector<uint32_t> keys = {k.a, k.b};
+    bool on = false;
+    if (g_wayland.load(std::memory_order_relaxed)) {
+        if (vk == VK_BACK) g_layout.backspace(keys);
+        for (uint32_t key : keys) on = on || (key && g_held.held(key));
+    } else on = X11::get().held(keys, vk == VK_BACK);
     return on ? (short)0x8000 : 0;
 }
 

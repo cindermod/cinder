@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <dlfcn.h>
 #include <initializer_list>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -109,6 +111,38 @@ int main() {
     CHECK(send(mouse, 0, {6, id(window), 0, 0}) && os_pointer_inside() == 1);
     destroy(mouse);
     CHECK(os_pointer_inside() == -1);
+    // The layout says which key is Backspace: here Caps Lock (evdev 58), in the second layout only.
+    static const char kKeymap[] = "xkb_keymap { xkb_keycodes \"k\" { minimum = 8; maximum = 255; <BKSP> = 22; <CAPS> = 66; };\n"
+        "xkb_types \"t\" { type \"ONE_LEVEL\" { modifiers = none; level_name[Level1] = \"Any\"; }; }; xkb_compatibility \"c\" { };\n"
+        "xkb_symbols \"s\" { key <BKSP> { type = \"ONE_LEVEL\", symbols[Group1] = [ BackSpace ], symbols[Group2] = [ Escape ] };\n"
+        "key <CAPS> { type = \"ONE_LEVEL\", symbols[Group1] = [ Caps_Lock ], symbols[Group2] = [ BackSpace ] }; }; };";
+    auto send_keymap = [&] {
+        int file = memfd_create("keymap", MFD_CLOEXEC);
+        if (write(file, kKeymap, sizeof kKeymap) != (ssize_t)sizeof kKeymap) return false;
+        uint32_t event[4] = {id(kb), 16u << 16, 1, (uint32_t)sizeof kKeymap};
+        iovec part = {event, sizeof event};
+        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+        msghdr m = {};
+        m.msg_iov = &part;
+        m.msg_iovlen = 1;
+        m.msg_control = control;
+        m.msg_controllen = sizeof control;
+        cmsghdr* c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(c), &file, sizeof file);
+        bool sent = sendmsg(fd[1], &m, 0) == (ssize_t)sizeof event;
+        close(file);
+        return sent && dispatch(display) == 1;
+    };
+    if (dlopen("libxkbcommon.so.0", RTLD_NOW)) {
+        CHECK(send_keymap());
+        CHECK(send_key(kb, 58, 1) && !held());
+        CHECK(send(kb, 4, {5, 0, 0, 0, 1}) && held());   // modifiers: the second layout is in use
+        CHECK(send_key(kb, 58, 0) && send_key(kb, BACKSPACE, 1) && !held());
+        CHECK(send(kb, 4, {6, 0, 0, 0, 0}) && held());
+    } else printf("SKIP the layout's part: no libxkbcommon.so.0 here\n");
     destroy(kb);
     destroy(window);
 
