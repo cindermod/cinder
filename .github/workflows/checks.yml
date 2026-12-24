@@ -77,11 +77,17 @@ jobs:
           npm ci --no-audit --no-fund --prefix runtime/tools
           python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
           sudo sysctl -w vm.mmap_rnd_bits=28   # ASan's shadow memory doesn't fit the runner's 32 bits
-      - name: JS, Python, Linux and scanner tests
-        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo
-      - name: The runtime builds
+          # clang++: sehlint_test. libcurl and libwebp: fetch_test and linux_image_test load them as Cinder does.
+          sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
+      - name: The runtime builds   # first: some C++ tests link what it made
         if: steps.pick.outputs.build == 'true'
         run: sh runtime/build.sh
+      - name: JS, Python, Linux and scanner tests
+        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo
+      - name: Dry runs of install.sh
+        run: |
+          python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
+          sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
 
   windows:
     runs-on: windows-2025-vs2026

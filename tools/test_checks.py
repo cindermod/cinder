@@ -40,10 +40,14 @@ def test_the_core_of_the_plugins_picks_every_js_test():
     assert js <= set(picked("runtime/js/cinder.js")) and js <= set(picked("runtime/core/js.cpp"))
 
 
-@pytest.mark.parametrize("file", [".github/workflows/checks.yml", "conftest.py", "tools/checks.py", "tools/lint_known.json", "runtime/test/harness.mjs",
+@pytest.mark.parametrize("file", [".github/workflows/checks.yml", "conftest.py", "tools/checks.py", "runtime/test/harness.mjs",
                                   "patcher/requirements-test.txt", "a-folder-nobody-knows/x.py"])
 def test_in_doubt_everything(file):
     assert set(picked(file)) == set(checks.tests())
+
+
+def test_a_tool_that_builds_the_plugins_picks_every_js_test():
+    assert {t for t, k in checks.tests().items() if k == "js"} <= set(picked("runtime/tools/embed_js.py"))
 
 
 def test_a_deleted_file_picks_everything():

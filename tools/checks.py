@@ -28,7 +28,7 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KINDS = ("js", "py", "sh", "native", "ps1", "cargo", "website")
-ALL = re.compile(r"""\.github/workflows/|conftest\.py$|pytest\.ini$|\.gitmodules$|runtime/third_party/|tools/(checks|testguard|lint_known)\.
+ALL = re.compile(r"""\.github/workflows/|conftest\.py$|pytest\.ini$|\.gitmodules$|runtime/third_party/|tools/(checks|testguard)\.
     |runtime/test/(harness|quickjs_env|test_folder|run_all|keep_in_folder)\.|runtime/tools/(package(-lock)?\.json|core_facts|plugin_syntax)
     |[^/]*/requirements[^/]*\.txt$|(^|/)keep_in_folder\.py$|(^|/)only_vm\.""", re.X)
 # part of the repository: the kinds of tests that stand in for a file there which no test reaches
@@ -94,7 +94,7 @@ def kind_of(path):
         return "website"
     if re.fullmatch(r"test_\w+\.py", base):
         return "py"
-    if path.startswith(("runtime/test/", "runtime/plugins/", "install/tests/")) and re.search(r"(_test|/run_sh|/test_\w+)\.sh$", path):
+    if path.startswith(("runtime/test/", "runtime/plugins/", "install/tests/")) and re.search(r"(_test|/run_sh|/qjs_smoke|/test_\w+)\.sh$", path):
         return "sh"
     if re.fullmatch(r"(runtime|installer)/.*(_test|/qjs_smoke|messageLogger/test/build)\.cmd", path):
         return "native"
@@ -216,6 +216,11 @@ def pick(now, gone):
         for t, k in every.items():
             if k in part:
                 out.setdefault(t, f)
+    # what puts the plugins together counts for every JS test, whether or not a test names it
+    if any(f.startswith("runtime/tools/") and not PROSE.search(f) and not kind_of(f) for f in now):
+        for t, k in every.items():
+            if k == "js":
+                out.setdefault(t, "runtime/tools")
     if any(not PROSE.search(f) for f in now):
         for t, k in every.items():
             if k in ("js", "py") and WALKS.search(text(t)) and re.search(r"__file__|import\.meta\.url|REPO|ROOT|root|harness", text(t)):
@@ -269,7 +274,7 @@ def commands(kind, picked):
         return [(t, ["sh", t], REPO) for t in picked]
     if kind == "native":
         vm = ["--vm"] if hosted() else []
-        return [("native tests", [py, "runtime/test/run_all.py", *vm, *("logger_test" if t.endswith("/build.cmd") else os.path.basename(t)[:-4] for t in picked)], REPO)]
+        return [(t, [py, "runtime/test/run_all.py", *vm, "logger_test" if t.endswith("/build.cmd") else os.path.basename(t)[:-4]], REPO) for t in picked]
     if kind == "ps1":
         return [(t, ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", t], REPO) for t in picked]
     if kind == "cargo":
@@ -333,6 +338,9 @@ def main(argv=None):
         ap.error("--only takes " + ", ".join(KINDS))
     mine = {t: w for t, w in picked.items() if tests()[t] in only and
             not (a.windows_py and tests()[t] == "py" and not WINDOWS_WORDS.search(text(t)))}
+    unread = sorted(t for t in tests() if t in UNREAD)
+    if unread:
+        notes.append("picked whatever changes, because these couldn't be read: " + ", ".join(unread))
     for n in notes:
         print("note:", n)
     left = [t for t in tests() if t not in picked]

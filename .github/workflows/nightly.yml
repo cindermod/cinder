@@ -57,12 +57,39 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28
+          # clang++: sehlint_test. libcurl and libwebp: fetch_test and linux_image_test load them as Cinder does.
+          sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
           sh runtime/build.sh
       - name: Build on the Mac
         if: runner.os == 'macOS'
         run: bash runtime/platform/mac/build.sh
       - name: Every test for this system
         run: python tools/checks.py run --all --only ${{ matrix.only }}
+      - name: Dry runs of install.sh
+        if: runner.os == 'Linux'
+        run: |
+          python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
+          sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
+
+  website:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Test and build the website, and run its examples
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          cd website
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+          python3 check_export.py
+          python3 check_examples.py
 
   sanitizers:
     runs-on: ubuntu-24.04
@@ -82,6 +109,7 @@ jobs:
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28
           npm ci --no-audit --no-fund --prefix runtime/tools
+          sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
           sh runtime/build.sh
           ldd runtime/out/libcinder.so | grep -q 'libasan\.so'
           python3 tools/checks.py run --all --only sh

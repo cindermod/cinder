@@ -18,7 +18,7 @@ set "VC=C:\Program Files\Microsoft Visual Studio\18\Community\VC"
 if exist "%VC%\Auxiliary\Build\vcvarsall.bat" goto studio_known
 rem another edition, or only the Build Tools
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "VC=%%i\VC"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VC=%%i\VC"
 :studio_known
 set TARGET=x64
 set DEVARG=
