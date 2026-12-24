@@ -45,6 +45,7 @@ It fills in the login form and opens #general; Ctrl+C ends it. The options that 
 | `--installed` | the Cinder that `linux.py --install` put into the folder's home, started by its launcher |
 | `--keyring` | with a keyring, so the login is kept from start to start. Needs gnome-keyring |
 | `--quiet` | nobody types or writes on their own |
+| `--keep-notices` | the bars at the top stay. Without it those of the first 20 seconds get a click on their close button, Cinder's too |
 | `--wayland` | the client in weston, which fills the display |
 | `--repo DIR`, `--runtime FILE` | another checkout or build |
 | `--env NAME=VALUE`, `-- ARGS` | for the client. `--env BROWSER=/bin/true` when a browser opens over it at the start |

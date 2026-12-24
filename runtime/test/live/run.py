@@ -384,7 +384,7 @@ class Rig:
             if not told and ask(self.rig, "/state")["loggedIn"]:
                 told, begun = True, time.time()
                 self.say("the client is logged in")
-                notice = time.time() + 1
+                notice = 0 if a.keep_notices else time.time() + 1
             if told and notice and time.time() > notice:
                 closed += self.close_notice()
                 notice = 0 if closed > 3 or time.time() - begun > 20 else time.time() + 1       # (a click can miss, and one can lie over another)
@@ -448,6 +448,7 @@ def main():
     ap.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="for the client")
     ap.add_argument("--login", action="store_true", help="stay at the login form (any name and password work) instead of filling it in")
     ap.add_argument("--quiet", action="store_true", help="nobody types or writes on their own")
+    ap.add_argument("--keep-notices", action="store_true", help="don't close the bars at the top after the login (Cinder's look like Discord's)")
     ap.add_argument("--shot", metavar="FILE", help="a picture of the display")
     ap.add_argument("--wait", type=float, default=8, help="seconds between the login and --shot")
     ap.add_argument("--once", action="store_true", help="end after --shot")
