@@ -82,7 +82,7 @@ bool start() {
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
-// Linux: nothing finds the dots there yet (typing_dots_* are Windows only symbols), so it stays off.
+// Linux: found and checked by the scanner (scanner/src/finders/lists.rs); the code is the same.
 // Portable: the driver's spec layout and its exit are checked by the patcher on each build; the
 // hook only swaps a pointer argument for the one call site from the map. Compared on 2.0.101321,
 // 2.0.101652 and 2.0.101989.

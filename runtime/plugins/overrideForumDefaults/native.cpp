@@ -67,6 +67,7 @@ u64 __fastcall sort_hook(u64 store, u64 channel, u64 a3, u64 a4) {
     return g_sort.load(std::memory_order_relaxed);
 }
 
+#ifndef __linux__   // there the scanner checks what the getters read and answer (scanner/src/finders/lists.rs)
 // The builds the getters were compared on (phxpatch._forum_defaults, test_build_scans.py). The
 // hooks only take their arguments and return values, but a build not compared here could pass
 // the finder's shape checks with something else: they stay off there.
@@ -77,10 +78,13 @@ bool checked_build(const char* build) {
         if (strcmp(build, b) == 0) return true;
     return false;
 }
+#endif
 
 bool start() {
+#ifndef __linux__
     const char* build = cinder_build();
     if (!checked_build(build)) { vp_log("OverrideForumDefaults: off, the forum getters were not compared on %s", *build ? build : "this build"); return false; }
+#endif
     uint8_t* layout = cinder_symbol_opt("forum_default_layout");
     uint8_t* sort = cinder_symbol_opt("forum_default_sort");
     if (!layout || !sort || layout == sort) { vp_log("OverrideForumDefaults: forum default getters not found on this build"); return false; }
@@ -102,6 +106,6 @@ bool start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build (2.0.101321, where Cinder's fixed
-// offsets were checked), but start() itself only hooks on the builds in kCheckedBuilds: it reads
-// no struct offsets, and those are the builds its two getters were compared on.
+// offsets were checked), but start() itself only hooks on the builds in kCheckedBuilds (Windows): it
+// reads no struct offsets, and those are the builds its two getters were compared on.
 static NativePatch reg{"OverrideForumDefaults", start, true};

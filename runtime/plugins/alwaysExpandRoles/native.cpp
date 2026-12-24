@@ -12,6 +12,9 @@
 //     Roles", 1 "Collapse Roles", 2 no button). A click flips the byte.
 // The plugin inverts the byte's meaning in both places: 0 shows every role with "Collapse Roles".
 // The helper arms a thread-local flag so only the section call that follows it is changed.
+//
+// Linux passes the f32 of both in xmm0, not in a word's place: the byte is the helper's 5th word
+// there, and still the section's 10th. The scanner checks both (scanner/src/finders/lists.rs).
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -25,15 +28,39 @@
 namespace {
 
 using u64 = uint64_t;
+#ifdef __linux__
+using count_t = u64 (*)(u64 out, u64 roles, u64 total, u64 visible, u64 expanded, float f);
+using section_t = u64 (*)(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 toggle, u64 a11, u64 a12, u64 a13, float f);
+count_t g_count_orig = nullptr;
+section_t g_section_orig = nullptr;
+#else
 #define ARGS12 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12
 #define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
 using fn_t = u64(__fastcall*)(ARGS12);
 fn_t g_count_orig = nullptr, g_section_orig = nullptr;
+#endif
 thread_local bool t_armed = false;
 
 
 bool enabled() { return cinder_plugin_enabled("AlwaysExpandRoles", false); }
 
+#ifdef __linux__
+u64 count_hook(u64 out, u64 roles, u64 total, u64 visible, u64 expanded, float f) {
+    if (enabled() && (expanded & 0xff) <= 1) {
+        expanded = (expanded & 0xff) ^ 1;
+        t_armed = true;
+    }
+    return g_count_orig(out, roles, total, visible, expanded, f);
+}
+
+u64 section_hook(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 toggle, u64 a11, u64 a12, u64 a13, float f) {
+    if (t_armed) {
+        t_armed = false;
+        if ((toggle & 0xff) <= 1) toggle ^= 1;
+    }
+    return g_section_orig(a1, a2, a3, a4, a5, a6, a7, a8, a9, toggle, a11, a12, a13, f);
+}
+#else
 // Note: a5 is an f32 passed on the stack; as a u64 slot it is forwarded unchanged.
 u64 __fastcall count_hook(ARGS12) {
     if (enabled() && (a6 & 0xff) <= 1) {
@@ -50,6 +77,7 @@ u64 __fastcall section_hook(ARGS12) {
     }
     return g_section_orig(PASS12);
 }
+#endif
 
 bool start() {
     uint8_t* exe = cinder_exe_base();
