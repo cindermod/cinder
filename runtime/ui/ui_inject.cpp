@@ -405,8 +405,8 @@ void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes re
 bool modal_redraw_pane();
 void modal_redraw_front();
 void modal_redraw_front_from_event();
-void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel);   // ui/click_actions.cpp
 #endif
+void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel, const void* pane);   // ui/click_actions.cpp
 namespace {
 
 // The pane's channel: Option<ChannelId> at the start of ChatPaneView, the tag byte at +0 (1 = Some)
@@ -460,6 +460,14 @@ uint64_t read_channel(const uint8_t* pane) {
     return id;
 }
 
+}  // namespace
+uint64_t ui_inject_pane_channel(const void* pane) {
+    if (!pane || g_pane_layout_bad) return 0;
+    PaneChannel pc = pane_channel((const uint8_t*)pane);
+    return pc.ok && pc.tag == 1 && plausible_snowflake(pc.id) ? pc.id : 0;
+}
+namespace {
+
 template <int K>
 void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     if (K == 0) {
@@ -467,13 +475,11 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         write_pending(a1, s0);
         write_pending_replace(a1, s0);
         read_draft(a1, s0);
-        [[maybe_unused]] uint64_t channel = read_channel((const uint8_t*)a1);
+        uint64_t channel = read_channel((const uint8_t*)a1);
 #ifdef __linux__
-        if (s0) {   // a3 is the Window, s0 the pane's Context
-            modal_redraw_note_pane((void*)s0);
-            click_actions_note_chat_bar((const uint8_t*)s0, channel);
-        }
+        if (s0) modal_redraw_note_pane((void*)s0);
 #endif
+        if (s0) click_actions_note_chat_bar((const uint8_t*)s0, channel, a1);   // s0: the pane's Context
         if (s0 && a3) modal_capture(a3, *(void**)s0);   // a3: the Window
     }
 

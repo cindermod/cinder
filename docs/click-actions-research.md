@@ -329,6 +329,10 @@ on Windows, in the System V calling convention:
   the pane's `Context<ChatPaneView>`, which is `{&mut App, WeakEntity<ChatPaneView>}`. Cinder keeps each pane's handle
   with the channel it shows (`runtime/ui/pane_list.h`), so an edit or reply starts in the pane of the clicked
   message's channel, also with a thread open beside it. No stack is scanned (source B).
+  Windows keeps the same list, since the chat bar's builder gets the same Context there, and falls back to the
+  scanned frame (source B) for a click or a keybind. A command marked `exact` (a search result's Reply and Edit) never
+  falls back: just before it runs, a pane from the list is asked again which channel it shows, and without one that
+  shows the message's channel nothing starts and a toast says so.
 - **Backspace** (`runtime/platform/linux/keys.cpp`): Linux has no `GetKeyState`, so Cinder keeps the held keys
   itself. On Wayland only a client's own `wl_keyboard` tells it about keys. Phoenix's Wayland library gives every
   object one dispatcher through `wl_proxy_add_dispatcher`; Cinder hooks that function before Phoenix's `main()` and

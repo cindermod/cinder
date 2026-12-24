@@ -15,6 +15,8 @@ void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
 void ui_inject_message(void* sret, uint64_t message_id);
 // From a DM row's render (ui/dm_row.cpp): the slot "dm-top:<channel id>" above the row.
 void ui_inject_dm(void* sret, uint64_t channel_id);
+// The channel a chat pane shows at this moment, 0 when that can't be told. UI thread only.
+uint64_t ui_inject_pane_channel(const void* pane);
 // The height (px) the slot "dm-top:<channel id>" takes: 0 when it is empty, -1 when its height is not
 // fixed (the DM list declares row heights, so ui/dm_row.cpp draws only fixed-height slots there).
 float ui_inject_dm_height(uint64_t channel_id);

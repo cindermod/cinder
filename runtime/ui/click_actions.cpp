@@ -12,9 +12,9 @@
 //     there through Phoenix's own Edit/Reply handlers, which need the chat pane's handle.
 //   - The pane handle (WeakEntity<ChatPaneView>, 0x20 bytes) comes from the message menu (it gets
 //     one on every build) or from a bounded scan of the row render's frame; both are checked
-//     against ChatPaneView's type id before use. On Linux it comes from the message menu and from
-//     each chat bar as it is built (the pane's own Context), with the channel the pane shows, so a
-//     click goes to the pane of its message's channel (a thread open beside its channel has one too).
+//     against ChatPaneView's type id before use. Each chat bar gives one too as it is built (the
+//     pane's own Context), with the channel the pane shows, so a click goes to the pane of its
+//     message's channel (a thread open beside its channel has one too). On Linux no frame is scanned.
 // Every read of Phoenix memory is guarded; a fault turns message clicks off for the session.
 #include <windows.h>
 #include "core/seh.h"
@@ -40,6 +40,7 @@
 #include "ui/ui_inject.h"
 
 #include "core/log.h"
+#include "core/toast.h"
 #include "core/log_clean.h"
 #include "core/hook_batch.h"
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
@@ -124,7 +125,7 @@ std::atomic<int> g_logs{0};
 std::mutex g_pane_mu;
 uint8_t g_pane[0x20];
 bool g_have_pane = false;
-PaneList g_panes;   // the panes whose channel is known (Linux), under g_pane_mu
+PaneList g_panes;   // the panes whose channel is known, under g_pane_mu
 
 // ---- guarded memory access (no C++ objects in SEH_TRY functions)
 uint64_t read_u64(const uint8_t* p) {
@@ -177,6 +178,16 @@ int swap_shift(uint8_t* shift, uint8_t to) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
+// "exact" commands (a search result's Reply and Edit) come from elsewhere than the message, so the user has to be told
+// when one doesn't start.
+void tell_not_started(const json& r) {
+    if (!json_bool(r, "exact")) return;
+    const auto cmds = r.find("cmds");
+    if (cmds == r.end() || !cmds->is_array() || cmds->empty() || !(*cmds)[0].is_object()) return;
+    toast_show(json_str((*cmds)[0], "cmd") == "edit" ? "Couldn't start editing the message. Try it in the chat."
+                                                     : "Couldn't start the reply. Try it in the chat.", 2);
+}
+
 // `any_row`: the commands came from a plugin keybind (click_actions_run_later), not a click on row
 // `id`, so they may name any message of the open channel.
 void run_commands(const std::string& res, uint64_t id, void* window, void* app, bool any_row = false) {
@@ -188,7 +199,10 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
         std::lock_guard<std::mutex> lk(g_pane_mu);
         have = g_have_pane;
         memcpy(pane, g_pane, 0x20);
-        if (g_panes.find(strtoull(json_str(r, "channel").c_str(), nullptr, 10), pane)) have = true;
+        // The pane of the message's channel, else the one that drew last. "exact": never that one, it can be a
+        // thread's beside the channel.
+        const bool own = g_panes.find(strtoull(json_str(r, "channel").c_str(), nullptr, 10), pane, &ui_inject_pane_channel);
+        have = own || (have && !json_bool(r, "exact"));
     }
     const auto cmds = r.find("cmds");
     if (cmds == r.end() || !cmds->is_array()) return;
@@ -199,7 +213,12 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
         uint64_t mid = strtoull(cid.c_str(), nullptr, 10);
         if (!mid) { vp_log("clicks: %s without a message id ignored", cmd.c_str()); continue; }
         if (!any_row && mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
-        if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
+        if (!have || !valid_handle(pane)) {
+            if (json_bool(r, "exact")) vp_log("clicks: %s skipped, no chat pane is known to show the message's channel", cmd.c_str());
+            else vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str());
+            tell_not_started(r);
+            continue;
+        }
         uintptr_t rc;
         if (cmd == "edit") {
             rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window);
@@ -217,6 +236,7 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
         }
         vp_log("clicks: %s message %llu -> %s", cmd.c_str(), (unsigned long long)mid,
                rc == 0 ? "ok" : rc == (uintptr_t)-2 ? "FAULT, message clicks off" : "pane gone");
+        if (rc != 0) tell_not_started(r);
     }
 }
 
@@ -339,7 +359,11 @@ void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
         ULONGLONG now = GetTickCount64();
         if (now < g_key_cmds_at) return;
         res.swap(g_key_cmds);
-        if (now - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
+        if (now - g_key_cmds_at > 2000) {
+            vp_log("clicks: keybind commands dropped (stale)");
+            tell_not_started(json::parse(res, nullptr, false));
+            return;
+        }
     }
     run_commands(res, 0, window, app, true);
 }
@@ -419,9 +443,9 @@ bool wanted() {
     ULONGLONG now = GetTickCount64();
     if (now - last > 1000) {
         last = now;
-        // QuickReply's Reply / Edit run from a message row's listener too (key_move).
+        // QuickReply's Reply / Edit run from a message row's listener too (key_move), and so do FullSearchContext's.
 #ifndef __linux__   // no plugin keybinds there yet (click_actions_run_later)
-        g_key_rows = cinder_plugin_enabled("QuickReply", false);
+        g_key_rows = cinder_plugin_enabled("QuickReply", false) || cinder_plugin_enabled("FullSearchContext", false);
 #endif
         g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
         on = g_key_rows || g_ctrl_clicks || cinder_plugin_enabled("MessageClickActions", false);
@@ -504,17 +528,21 @@ void click_actions_note_menu(uint8_t* ctx) {
     if (p && read_bytes(p, h, 0x20) && valid_handle(h)) note_pane(h, "message menu");
 }
 
-#ifdef __linux__
-// Called as a chat bar is built, with its Context<ChatPaneView> {&mut App, WeakEntity<ChatPaneView>}
-// and the channel the pane shows (0: not known).
-void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel) {
+// Called as a chat bar is built, with its Context<ChatPaneView> {&mut App, WeakEntity<ChatPaneView>},
+// the channel the pane shows (0: not known) and the pane.
+void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel, const void* pane) {
     uint8_t h[0x20];
     if (!g_on || !read_bytes(cx + 8, h, sizeof h) || !valid_handle(h)) return;
-    note_pane(h, "chat bar");
+#ifdef __linux__
+    note_pane(h, "chat bar");   // (Windows: from the row's frame)
+#endif
     std::lock_guard<std::mutex> lk(g_pane_mu);
-    g_panes.note(channel, h);
+    g_panes.note(channel, h, pane);
+    static bool logged = false;   // UI thread only
+    if (channel && !logged) { logged = true; vp_log("clicks: a chat pane is known with its channel"); }
 }
 
+#ifdef __linux__
 // Clicks on plugin elements (ui_inject) on Linux, apart from message clicks: Phoenix's
 // Hitbox::is_hovered and the listener offsets from the symbol map (phxpatch _lx_listener_fields),
 // and Cinder's own push (Phoenix's Linux build allocates with malloc/free).

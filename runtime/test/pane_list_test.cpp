@@ -11,28 +11,38 @@ static void check(const char* name, bool ok) {
 }
 struct Handle { uint8_t b[PaneList::kHandle]; };
 static Handle handle(uint8_t n) { Handle h; memset(h.b, n, sizeof h.b); return h; }
+// A pane, as far as it is asked: the channel it shows now.
+static uint64_t views[256];
+static void note(PaneList& l, uint64_t channel, uint8_t n) {
+    views[n] = channel;
+    l.note(channel, handle(n).b, &views[n]);
+}
 // The pane found for a channel by its number, 0 when none.
 static int found(const PaneList& l, uint64_t channel) {
     Handle h = handle(0);
-    return l.find(channel, h.b) ? h.b[0] : 0;
+    return l.find(channel, h.b, [](const void* view) { return *(const uint64_t*)view; }) ? h.b[0] : 0;
 }
 
 int main() {
     PaneList l;
     check("nothing known", !found(l, 1) && !found(l, 0));
-    l.note(10, handle(1).b);
-    l.note(20, handle(2).b);
+    note(l, 10, 1);
+    note(l, 20, 2);
     check("a channel and its thread, side by side", found(l, 10) == 1 && found(l, 20) == 2 && !found(l, 30));
-    l.note(30, handle(1).b);
+    note(l, 30, 1);
     check("a pane that switched channels is not the old one's", found(l, 30) == 1 && !found(l, 10) && found(l, 20) == 2);
-    l.note(30, handle(3).b);
+    note(l, 30, 3);
     check("a channel opened in another pane", found(l, 30) == 3);
-    l.note(0, handle(4).b);
+    note(l, 0, 4);
     check("a pane without a channel is not kept", !found(l, 0) && found(l, 30) == 3);
-    for (int i = 0; i < 20; i++) l.note(100 + i, handle((uint8_t)(100 + i)).b);
+    for (int i = 0; i < 20; i++) note(l, 100 + i, (uint8_t)(100 + i));
     check("the newest 8 are kept", found(l, 119) == 119 && found(l, 112) == 112 && !found(l, 111) && !found(l, 30));
     Handle h = handle(7);
-    check("not found leaves the handle alone", !l.find(5, h.b) && h.b[0] == 7);
+    check("not found leaves the handle alone", !l.find(5, h.b, [](const void*) { return (uint64_t)5; }) && h.b[0] == 7);
+    views[119] = 7;
+    check("a pane that went on without being noted again is not taken", !found(l, 119) && !found(l, 7) && found(l, 118) == 118);
+    views[118] = 0;
+    check("nor one that can't say what it shows", !found(l, 118));
 
     check("message ids", plausible_snowflake(200000000000000001ull) && plausible_snowflake(175928847299117063ull));
     check("no ids: small numbers, pointers, all ones", !plausible_snowflake(0) && !plausible_snowflake(48) &&

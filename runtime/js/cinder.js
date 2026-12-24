@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host jump keys markdown offNotice rest stores timers ui url userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -149,7 +149,7 @@
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
-        ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
+        ["message.click", "messageClicksOn messageCommands", "A click on a message with its keys and count, and the reply and edit it can start"],
         ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
         ["text.messageHeader", "", "Text and icons after the time of a message"],
         ["text.authorName", "", "The author’s name on a message"],
@@ -1298,6 +1298,14 @@
         pendingKeyCmds = null;
         if (N.dropKeyCommands?.()) N.log("info", `keybind: queued reply/edit dropped (${why})`);
     };
+    // Reply or Edit on a message of `channelId`, from code that is no click or keybind (cinder/jump): runs once the
+    // view had `settle` ms, and only in a pane that shows that channel (exact). Dropped like a keybind's. False where
+    // those can't run.
+    function messageCommands(cmds, settle, channelId) {
+        if (N.messageCommands?.(JSON.stringify({ cmds, settle, channel: String(channelId), exact: true })) !== true) return false;
+        pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners: new Set(owner ? [owner] : []) };
+        return true;
+    }
     pluginHooks.add({
         start(p) {
             if (!p.keybinds) return;
@@ -3062,6 +3070,7 @@
             }
             return cmds.length || prevented ? JSON.stringify({ cmds, prevented, channel: msg.channel_id }) : "";
         },
+        messageCommands,
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },
         queueUiCommand(c) {

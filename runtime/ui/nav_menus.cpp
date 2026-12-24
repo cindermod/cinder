@@ -460,7 +460,8 @@ R20 __fastcall user_collect_hook(ARGS20) {
     return g_orig[USER_COLLECT](PASS20);
 }
 
-// ---- search results (FullSearchContext): the message menu's plugin items in a result's menu
+// ---- search results (FullSearchContext): its own items ("search-result", for what Phoenix's reduced menu lacks), then
+// the message menu's plugin items
 u64 read_u64_guarded(u64 p) {
     SEH_TRY { return *(const u64*)p; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
