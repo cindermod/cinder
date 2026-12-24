@@ -149,7 +149,7 @@ def test_only_a_new_description_checks_nothing_and_answers_nothing():
         first = "    if: ${{ !(" + only + ") }}\n" if name != "checks" else "    name: ${{ " + only + " && 'only the description changed' || 'checks' }}\n"
         assert body.startswith(first), name
     assert "        if: ${{ !(" + only + ") }}\n" in jobs[-1]
-    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref }}\n" in whole
+    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}\n" in whole
 
 
 def test_the_dry_runs_of_the_installer(monkeypatch, tmp_path, capsys):
