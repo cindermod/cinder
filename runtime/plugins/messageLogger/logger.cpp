@@ -900,8 +900,7 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
     std::string out = without_history(method, path, body);
     // A part of a marked message, copied into the box: its words still carry the invisible marks.
     std::string text = out.empty() ? body : out;
-    bool deleted = word_mark::strip(text, word_mark::Deleted), edited = word_mark::strip(text, word_mark::Edited);
-    if (!deleted && !edited) return out;
+    if (!word_mark::strip(text)) return out;
     vp_log("MessageLogger: took Cinder's invisible marks out of an outgoing message");
     return text;
 }
