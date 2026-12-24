@@ -90,6 +90,7 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // co
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+bool click_actions_can_press();                                                   // ui/click_actions.cpp
 bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
@@ -2107,10 +2108,11 @@ void credits_line(DivBuf& parent, uint32_t text) {
     for (size_t i = 0; i < kCreditCount; i++) {
         if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
 #ifdef __linux__
-        // No press listener for plain text checked on Linux: Phoenix's ghost button instead.
-        add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
-                   action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
-        continue;
+        if (!click_actions_can_press()) {   // Phoenix's ghost button instead
+            add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
+                       action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
+            continue;
+        }
 #endif
         DivBuf link;
         column(link, 0);
