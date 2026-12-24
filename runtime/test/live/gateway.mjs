@@ -234,6 +234,8 @@ class Client {
         if (joined) g.dispatch("VOICE_SERVER_UPDATE", { token: "fake", guild_id: d.guild_id, ...d.guild_id ? {} : { channel_id: d.channel_id }, endpoint: "rig.discord.media:443" });
     }
 
+    op5() { /* asks how the voice server is */ }
+
     op6(d) {
         const s = this.gateway.sessions.get(d?.session_id);
         if (!s || s.seq - d.seq > s.past.length) return this.send({ op: 9, s: null, t: null, d: false });

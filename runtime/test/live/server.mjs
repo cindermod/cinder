@@ -9,7 +9,7 @@ import http from "node:http";
 import https from "node:https";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { World, publicUser } from "./data.mjs";
+import { World } from "./data.mjs";
 import { Gateway } from "./gateway.mjs";
 import { gif, png } from "./images.mjs";
 import { Rest } from "./rest.mjs";

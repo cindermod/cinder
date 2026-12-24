@@ -86,7 +86,7 @@ them without a client. Ids of servers, channels, roles and people are the same o
 
 ## Known gaps
 
-- The login isn't kept: there is no keyring in the rig, and the client says so in a red bar at the top.
+- The login isn't kept: there is no keyring in the rig. The red bar in which the client says so is closed by `run.py`.
 - Voice: other people's voice states and calls show, but there is no voice server: a joined channel stays "connecting".
 - Videos, the shop, quests, Nitro pages and the QR login are empty or missing. `GET /missing` says what a page lacked.
 - Drawing is done by the CPU (llvmpipe): frame times say nothing about a real graphics card.

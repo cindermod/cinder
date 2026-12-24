@@ -321,6 +321,7 @@ export class Rest {
         on("GET /users/:id/application-identities", () => json([]));
         on("GET /users/@me/application-command-index", () => json({ applications: [], application_commands: [], version: "1" }));
         on("GET /widget-configs/**", () => json([]));
+        on("GET /family-center/@me", () => json({ linked_users: [], teen_audit_log: null, users: [] }));
         on("GET /quests/@me", () => json({ quests: [], excluded_quests: [], quest_enrollment_blocked_until: null }));
         on("GET /promotions**", () => json([]));
         on("GET /changelogs/**", () => none);
