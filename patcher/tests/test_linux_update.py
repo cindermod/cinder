@@ -935,7 +935,9 @@ def helper_line(start):
         native = f.read()
     line = ""
     for at in (native.index("kRunLogged ="), native.index(start, native.index("kRunLogged +"))):
-        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)[0])).replace('\\"', '"')
+        text = re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)
+        assert text, start
+        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', text[0])).replace('\\"', '"')
     return line
 
 
