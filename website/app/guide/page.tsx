@@ -46,7 +46,7 @@ export default function Guide() {
           Open User Settings and look for Cinder. In Backup &amp; Restore, import a settings file from
           Cinder or Vencord. Save a local backup before changing machines. Cloud sync isn’t available.
         </p>
-        <p>
+        <p id="themes">
           On Windows and Linux, Phoenix theme files can change colours. Only colour variables carry over
           from CSS themes. Layout rules and selectors have no effect.
         </p>

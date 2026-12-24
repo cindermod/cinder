@@ -823,7 +823,7 @@ nav .install-link:hover { background:#ffd094 }
 .big-button:hover { background:#ffca86; color:#301522 }
 .or { margin:26px 0 8px }
 .command { display:flex; align-items:stretch; border:1px solid #494d70; border-radius:11px; background:#090b1e; overflow:hidden }
-.command code { flex:1; min-width:0; padding:13px 16px; word-break:break-all; font-size:.92rem }
+.command code { flex:1; min-width:0; padding:13px 16px; word-break:break-all; font-size:.84rem }
 .command button { min-width:88px; border:0; border-left:1px solid #494d70; background:#24294b; color:var(--text); font:inherit; font-weight:650; cursor:pointer }
 .command button:hover { background:#343a63 }
 .command button:focus-visible { outline-offset:-4px }
@@ -947,16 +947,82 @@ nav .install-link:hover { background:#ffd094 }
 .switch-demo:not(:has(#switch-names:checked)) .username,.switch-demo:not(:has(#switch-count:checked)) .counter,
 .switch-demo:not(:has(#switch-stamp:checked)) .stamp-button { opacity:0 }
 
-.later { padding-top:clamp(72px,9vw,120px) }
-[data-placeholder] { margin-top:18px; padding:42px 26px; border:2px dashed #6a6f9c; border-radius:16px; text-align:center }
+/* From here on the browser draws a part only when it comes near. The side padding keeps shadows and focus rings whole. */
+.late { box-sizing:content-box; padding:clamp(72px,9vw,120px) 12px 12px; content-visibility:auto; contain-intrinsic-size:auto 680px }
+.late h2 { font-size:clamp(2.1rem,4.2vw,3.3rem) }
+.late h3 { font-size:1.22rem; letter-spacing:-.02em }
+.late .two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:40px clamp(28px,6vw,84px); margin-top:34px }
+[data-placeholder] { display:grid; place-items:center; aspect-ratio:10/7; border:2px dashed #6a6f9c; border-radius:14px }
+
+.shots .lead { margin-top:14px }
+.shots > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:34px 28px; margin-top:32px }
+.shots figure { margin:0 }
+.shots figure:first-child { grid-column:1/-1 }
+.shots a { display:block }
+.shots img { display:block; width:100%; height:auto; border-radius:14px; box-shadow:0 0 0 1px #ffffff1f,0 22px 60px -18px #ff93503d }
+.shots figcaption { margin-top:12px; color:var(--sub) }
+
+.shelf { position:relative; margin-top:26px }
+.row { overflow-x:auto; scrollbar-width:none; padding:6px 4px; }
+.row > div { display:flex; width:max-content }
+.row ul { display:flex }
+.row li { width:286px; padding-right:14px }
+.row a { display:block; height:100%; padding:13px 17px 15px; border-radius:12px; background:var(--panel); color:var(--sub); text-decoration:none; font-size:.94rem; line-height:1.42 }
+.row b { display:block; margin-bottom:3px; color:var(--text); font-size:1.03rem }
+.row a:hover,.row a:focus-visible { background:#272b52; color:white }
+.row a:focus-visible { outline-offset:-3px }
+.row + .row { margin-top:4px }
+.shelf .replay { display:block; margin:4px 0 0 auto }
+
+.path { margin-top:38px }
+.path ol { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0 28px }
+.path li { position:relative }
+.path li:not(:last-child)::before { content:""; position:absolute; left:64px; right:-20px; top:25px; height:3px; border-radius:3px; background:#91e4bf; transform-origin:left }
+.path svg { display:block; width:52px; height:52px; margin-bottom:18px; padding:14px; border-radius:50%; background:#91e4bf; color:#10302a }
+.path li p { margin-top:6px }
+.path .replay { display:block; margin-left:auto }
+.aside { margin-top:12px; padding:24px 28px 16px; border-radius:16px; background:var(--panel) }
+.aside p { margin-top:8px; max-width:68ch }
+
+.promises dt { position:relative; margin:0; padding-left:32px; color:var(--text); font-size:1.22rem; font-weight:700; letter-spacing:-.02em }
+.promises dt::before { content:""; position:absolute; left:2px; top:.5em; width:15px; height:8px; border:solid #91e4bf; border-width:0 0 3px 3px; transform:rotate(-45deg) }
+.promises dd { margin:5px 0 24px; padding-left:32px; color:var(--sub) }
+.contacts { align-self:start; padding:26px 30px; border-radius:18px; background:var(--panel) }
+.contacts li { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); color:var(--sub) }
+.contacts b,.contacts strong { color:var(--text) }
+.contacts p { margin-top:16px }
+
+#systems p { max-width:68ch }
+#systems .lead { margin-top:14px }
+#systems .systems { margin-bottom:12px }
+#make .two { align-items:center; margin-top:0 }
+#make p { margin-top:16px }
+#make pre { margin:0; padding:22px 24px; border-radius:16px; background:#090b1e; overflow:auto; line-height:1.55 }
+#make pre code { color:var(--text); font-size:.86rem }
+
+#questions h2 { margin-bottom:22px }
+#questions details { border-top:1px solid var(--line) }
+#questions details:last-child { border-bottom:1px solid var(--line) }
+#questions summary { width:auto; padding:17px 4px; color:var(--text); font-size:1.14rem; font-weight:650 }
+#questions summary:hover { color:var(--peach) }
+#questions details > :not(summary) { margin:0 4px 14px 22px; max-width:68ch }
+
+#last { text-align:center }
+#last img { image-rendering:pixelated }
+#last p { margin-top:10px; font-size:1.07rem }
+#last .actions { margin-top:24px }
 #try { padding-top:clamp(80px,9vw,120px) }
-#systems { margin-top:clamp(72px,9vw,120px) }
-#last { padding-bottom:90px }
+#last { padding-bottom:100px }
 
 @media(max-width:820px) {
   .get-panel,.features article,.features article:nth-of-type(even) { grid-template-columns:minmax(0,1fr) }
   .features article:nth-of-type(even) > :first-child { order:0 }
   .steps { grid-template-columns:1fr; gap:18px }
+  .late .two,.shots > div { grid-template-columns:minmax(0,1fr) }
+  .path ol { grid-template-columns:1fr }
+  .path li { padding:0 0 26px 72px }
+  .path svg { position:absolute; left:0; top:0 }
+  .path li:not(:last-child)::before { left:24px; right:auto; top:60px; bottom:8px; width:3px; height:auto; transform-origin:top }
   .get-panel > .replay { position:static; order:2; justify-self:end; margin:-22px 0 }
   .get-panel > .steps { order:3 }
 }
@@ -984,6 +1050,28 @@ nav .install-link:hover { background:#ffd094 }
   [data-play] :is(.pointer,.track i,.installer-status p,.installer dd span,.installer-buttons span,.channels span,.steps li,.message,.gone > div,.before,.edited,.menu,.menu li,.translated) {
     animation-duration:var(--time); animation-fill-mode:both; animation-timing-function:ease-in-out;
   }
+  [data-play].path svg,[data-play].path li::before { animation-duration:var(--time); animation-fill-mode:both; animation-timing-function:ease-in-out }
+  [data-play=wait].path li::before { animation-play-state:paused }
+  .path li { --a:hp-on-1; --b:hp-line-1 }
+  .path li:nth-child(2) { --a:hp-on-2; --b:hp-line-2 }
+  .path li:nth-child(3) { --a:hp-on-3; --b:hp-line-3 }
+  .path li:nth-child(4) { --a:hp-on-4 }
+  [data-play].path svg { animation-name:var(--a) }
+  [data-play].path li:not(:last-child)::before { animation-name:var(--b) }
+  @keyframes hp-on-1 { 0%,4% { background:#2a2f58; color:#c3c6e2 } 9%,100% { background:#91e4bf; color:#10302a } }
+  @keyframes hp-line-1 { 0%,13% { transform:scale(0) } 27%,100% { transform:none } }
+  @keyframes hp-on-2 { 0%,26% { background:#2a2f58; color:#c3c6e2 } 31%,46% { background:#ffb467; color:#301522 } 53%,100% { background:#91e4bf; color:#10302a } }
+  @keyframes hp-line-2 { 0%,49% { transform:scale(0) } 62%,100% { transform:none } }
+  @keyframes hp-on-3 { 0%,61% { background:#2a2f58; color:#c3c6e2 } 66%,100% { background:#91e4bf; color:#10302a } }
+  @keyframes hp-line-3 { 0%,71% { transform:scale(0) } 86%,100% { transform:none } }
+  @keyframes hp-on-4 { 0%,85% { background:#2a2f58; color:#c3c6e2 } 91%,100% { background:#91e4bf; color:#10302a } }
+
+  .shelf[data-moving] .row { overflow:hidden; -webkit-mask:linear-gradient(90deg,#0000,#000 5% 95%,#0000); mask:linear-gradient(90deg,#0000,#000 5% 95%,#0000) }
+  .shelf[data-moving] .row > div { animation:hp-shelf var(--time) linear infinite }
+  .shelf[data-moving] .row + .row > div { animation-direction:reverse }
+  .shelf[data-moving]:has(.row:hover) .row > div { animation-play-state:paused }
+  @keyframes hp-shelf { to { transform:translateX(-50%) } }
+
   [data-play=wait] * { animation-play-state:paused !important }
   [data-play] .pointer { animation-name:hp-pointer }
   [data-play] .channels span { animation-name:hp-press-1 }

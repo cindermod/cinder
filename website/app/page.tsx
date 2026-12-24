@@ -7,17 +7,19 @@ import GetCinder from '../components/GetCinder';
 import DiscordIcon from '../components/DiscordIcon';
 import links from '../components/links.json';
 import release from '../components/release.json';
+import plugins from '../generated/plugins.json';
+import Screenshots from '../components/Screenshots';
+import Shelf from '../components/Shelf';
+import Updates from '../components/Updates';
+import Safe from '../components/Safe';
+import Questions from '../components/Questions';
 export const metadata = { title: 'Cinder for Discord Phoenix' };
 
-// A part of the page that isn't made yet. check_export.py refuses these, except with --preview.
-function Later({ id, title, children }: { id: string; title: string; children: string }) {
-  return (
-    <section className="rail later" id={id}>
-      <h2>{title}</h2>
-      <p data-placeholder="">{children}</p>
-    </section>
-  );
-}
+// Some of the plugins that work on Windows, with a description that fits on one line.
+const shelf = (plugins as (string | string[])[][])
+  .filter(([, text, ratings]) => ratings[0] === 'Ported' && text.length <= 66 && !/Vencord|!/.test(String(text)))
+  .map(([name, text]) => [String(name), String(text).replace(/\.$/, '')])
+  .slice(0, 36);
 
 export default function Home() {
   return (
@@ -65,12 +67,16 @@ export default function Home() {
       </Scene>
       <GetCinder />
       <Features />
-      <Later id="screenshots" title="How it looks in Discord">
-        Real screenshots: Cinder’s settings, the plugin list and one plugin’s settings.
-      </Later>
-      <Later id="plugins" title={content.count + ' plugins to pick from'}>
-        Two slow rows with the plugins from the library.
-      </Later>
+      <Screenshots />
+      <section className="rail late" id="plugins">
+        <div className="split">
+          <h2>{content.count} plugins to pick from</h2>
+          <a className="textlink" href="/library">
+            Find one in the list
+          </a>
+        </div>
+        <Shelf plugins={shelf} />
+      </section>
       <section className="rail playground" id="try">
         <div className="split">
           <div>
@@ -85,31 +91,62 @@ export default function Home() {
         </div>
         <Playground />
       </section>
-      <Later id="updates" title="When Discord updates">
-        Four small steps: Discord updates, Cinder checks, it fits, it starts. And what happens if it doesn’t fit.
-      </Later>
-      <Later id="safe" title="Safe and private">
-        What Cinder contacts, what it doesn’t read, and where to look it up.
-      </Later>
-      <section className="rail availability" id="systems">
+      <Updates />
+      <Safe />
+      <section className="rail late" id="systems">
         <h2>Where Cinder runs</h2>
-        <p>
-          Feature support varies by system. Check your device and Discord version before you start.
+        <p className="lead">
+          Windows comes first and has the most plugins. On Mac and Linux, some things are still missing.
         </p>
-        <ul className="systems" dangerouslySetInnerHTML={{ __html: content.platforms }} />
+        <ul className="systems" dangerouslySetInnerHTML={{ __html: content.platforms.replace(/<p>.*?<\/p>/g, '') }} />
+        <p>
+          Not yet: Windows on ARM, Intel Macs, Linux on ARM and phones. The browser version of Discord can’t run
+          Cinder.
+        </p>
         <a className="textlink" href="/builds">
-          Compare Discord builds and device support
+          Compare Discord versions and systems
         </a>
       </section>
-      <Later id="make" title="Make your own">
-        One small piece of code and the way to the developer guide.
-      </Later>
-      <Later id="questions" title="Questions">
-        Bans, Vencord, updates, removing it, and what it costs.
-      </Later>
-      <Later id="last" title="Ready when you are">
-        Get Cinder and our Discord once more.
-      </Later>
+      <section className="rail late" id="make">
+        <div className="two">
+          <div>
+            <h2>Make your own</h2>
+            <p>
+              This is a whole plugin. Type <code>o/</code> and your message says 👋 instead. Where it says “You”, you
+              put your name.
+            </p>
+            <p>
+              The developer guide goes through it line by line, and you can test it without opening Discord. An
+              interactive course is on its way there.
+            </p>
+            <a className="big-button" href="/developers">
+              Start with the guide
+            </a>
+          </div>
+          <pre tabIndex={0} aria-label="The code of a small plugin">
+            <code dangerouslySetInnerHTML={{ __html: content.wave }} />
+          </pre>
+        </div>
+      </section>
+      <Questions />
+      <section className="rail late" id="last">
+        <img src="/static/spark.svg" alt="" width="64" height="64" loading="lazy" />
+        <h2>Ready when you are</h2>
+        <p>
+          {release.released
+            ? 'Get Cinder, or come and say hello first.'
+            : 'Cinder isn’t out yet. We say so on our Discord when it is.'}
+        </p>
+        <div className="actions">
+          <a className="primary" href="#get">
+            Get Cinder
+          </a>
+          <a href={links.discord}>
+            <DiscordIcon />
+            Join the Discord
+          </a>
+        </div>
+      </section>
     </>
   );
 }

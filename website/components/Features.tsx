@@ -122,7 +122,7 @@ export default function Features() {
           <h3>Deleted messages stay</h3>
           <p>
             Somebody deletes a message? It stays in the chat, in red. Edited ones show what they said before.
-            Cinder forgets all of it when you close Discord.
+            Cinder forgets all of it when you close Discord, unless you choose to save it.
           </p>
           <a className="textlink" href="/library#MessageLogger">
             MessageLogger
@@ -132,10 +132,13 @@ export default function Features() {
       </article>
       <article>
         <div>
-          <h3>Your colours, everywhere</h3>
+          <h3>Your colours</h3>
           <p>
-            Pick one colour and all of Discord follows, or load a theme file. Try it: click a colour.
+            Load a theme file and Discord’s colours follow, or pick one colour. Try it: click a colour.
           </p>
+          <a className="textlink" href="/guide#themes">
+            Theme files
+          </a>
           <a className="textlink" href="/library#ClientTheme">
             ClientTheme
           </a>
