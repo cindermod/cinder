@@ -1,7 +1,8 @@
 import { SiteText } from '../../components/Site';
 import StatsSwitch from '../../components/StatsSwitch';
 import Enhancements from '../../components/Enhancements';
-export const metadata = { title: 'Privacy' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/privacy');
 
 export default function Privacy() {
   return (

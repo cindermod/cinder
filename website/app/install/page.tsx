@@ -4,7 +4,9 @@ import Platforms from '../../components/Platforms';
 import Copy from '../../components/Copy';
 import links from '../../components/links.json';
 import release from '../../components/release.json';
-export const metadata = { title: 'Install Cinder' };
+import { pageMetadata } from '../../components/metadata';
+
+export const metadata = pageMetadata('/install');
 
 const windows = release.released && release.systems.includes('windows');
 

@@ -1,7 +1,9 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
 import release from '../../components/release.json';
-export const metadata = { title: 'Security and privacy' };
+import { pageMetadata } from '../../components/metadata';
+
+export const metadata = pageMetadata('/security');
 
 export default function Security() {
   return (
