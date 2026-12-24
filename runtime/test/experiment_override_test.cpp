@@ -114,6 +114,30 @@ int main() {
     for (auto& t : ts) t.join();
     check("8 threads, 160000 puts and gets: no wrong answer", wrong.load(), 0);
 
+    // The same on a made-up ELF image, as Linux maps it: definitions are in .data.rel.ro, in a writable
+    // segment that is made read-only after relocation.
+    {
+        std::vector<uint8_t> img(0x5000, 0);
+        auto put = [&](size_t at, uint64_t v, size_t n) { std::memcpy(&img[at], &v, n); };
+        std::memcpy(&img[0], "\x7f" "ELF\x02\x01\x01", 7);
+        put(32, 64, 8); put(54, 56, 2); put(56, 5, 2);
+        struct P { uint32_t type, flags; uint64_t va, size; } segs[] = {
+            {1, 4, 0, 0x1000}, {1, 5, 0x1000, 0x1000}, {1, 6, 0x2000, 0x2000},   // read, read and run, read and write
+            {0x6474e552, 4, 0x2000, 0x1000},                                    // PT_GNU_RELRO
+            {2, 6, 0x2f00, 0x100},                                              // PT_DYNAMIC
+        };
+        size_t at = 64;
+        for (const P& x : segs) { put(at, x.type, 4); put(at + 4, x.flags, 4); put(at + 16, x.va, 8); put(at + 40, x.size, 8); at += 56; }
+        const uint8_t* b = img.data();
+        ReadOnly ro = ReadOnly::of(b);
+        check("ELF: the two read-only segments and the relocated part", ro.size(), size_t(3));
+        check("ELF: a definition in .data.rel.ro: cacheable", ro.contains(b + 0x2100, 0x40), true);
+        check("ELF: one running past it: not", ro.contains(b + 0x2fe0, 0x40), false);
+        check("ELF: one in .data: not", ro.contains(b + 0x3100, 0x40), false);
+        img[4] = 1;
+        check("a 32-bit ELF: nothing cacheable", ReadOnly::of(b).size(), size_t(0));
+    }
+
     // ReadOnly: the classification the hook uses, on a made-up PE image (headers as Windows maps
     // them: e_lfanew at 0x3c, "PE\0\0", NumberOfSections, SizeOfOptionalHeader, 40-byte sections).
     {

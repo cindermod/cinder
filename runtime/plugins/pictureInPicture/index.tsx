@@ -14,7 +14,7 @@
  * offscreen; the card can be dragged, moved to a corner, jumped back to its message or closed, and
  * Settings > Chat gets a toggle for it. While this plugin is on, Cinder answers that experiment as
  * on (core/experiments.cpp; this plugin's native.cpp). Nothing is saved to your account by the
- * plugin itself. No button and no "loop": the player is Phoenix's. Windows only for now.
+ * plugin itself. No button and no "loop": the player is Phoenix's. Windows and Linux for now.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -44,7 +44,7 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "PictureInPicture",
-    description: "Keeps videos and voice messages playing in Discord's own floating player when you switch channels or scroll away (Vencord's adds a pop-out button instead). Windows only.",
+    description: "Keeps videos and voice messages playing in Discord's own floating player when you switch channels or scroll away (Vencord's adds a pop-out button instead). Windows and Linux.",
     tags: ["Media", "Utility"],
     authors: [Devs.Lumap],
     settings,
