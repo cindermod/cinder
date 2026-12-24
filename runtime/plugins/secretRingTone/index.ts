@@ -33,6 +33,8 @@ export default definePlugin({
     description: "Always play the secret version of the discord ringtone (except during special ringtone events)",
     tags: ["Notifications", "Fun"],
     authors: [Devs.AndrewDLO, Devs.FieryFlames, Devs.RamziAH],
+    privacy: [],
+    security: [],
     settings,
 
     start() {

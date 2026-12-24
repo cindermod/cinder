@@ -43,6 +43,14 @@ for (const typed of ["c", "ci", "cinder"]) { s.blockedWords = typed; now += 400;
 check("while typing: the words from before", ["c", "ci", "cinder", "spoiler"].map(t => arrives(message(t))), ["", "", "", "DROP"]);
 now += 600; C.tick();
 check("a second after the last key: the new ones", ["c", "cinder", "spoiler"].map(t => arrives(message(t))), ["", "DROP", ""]);
+// The settings page saves a key first and tells the plugin a moment later. A message in between:
+stored.set("BlockKeywords.blockedWords", JSON.stringify("c"));
+check("saved, but the plugin wasn't told yet: the words from before", ["c", "cinder"].map(t => arrives(message(t))), ["", "DROP"]);
+now += 900; C.tick();
+check("... the wait has started all the same", arrives(message("c")), "");
+now += 100; C.tick();
+check("... and ends after a second", ["c", "cinder"].map(t => arrives(message(t))), ["DROP", ""]);
+words("cinder");
 C.settingsExpanded("BlockKeywords", "1"); renderAll();
 s.blockedWords = "spoiler, two words";
 C.settingsExpanded("BlockKeywords", "");

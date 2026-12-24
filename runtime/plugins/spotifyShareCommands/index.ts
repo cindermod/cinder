@@ -67,6 +67,11 @@ export default definePlugin({
     description: "Share your current Spotify track, album or artist via slash command (/track, /album, /artist)",
     tags: ["Media", "Commands"],
     authors: [Devs.katlyn],
+    privacy: [
+        { text: "Asks Spotify for the album or artist when you use /album or /artist.",
+          contacts: ["api.spotify.com"] },
+    ],
+    security: [],
     requires: ["signin"],
     commands: [
         makeCommand("track", track => `https://open.spotify.com/track/${track.id}`, false),
