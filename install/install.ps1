@@ -25,7 +25,8 @@
 #                  folder in %LOCALAPPDATA%\Cinder)
 #   -Gate Open|Leave   let you in where Discord shows "No Access", on the versions of Discord Cinder
 #                  can do that on, or leave that page alone. Without it: asked, else the last choice, else Open
-#   -Desktop       also a desktop shortcut
+#   -Desktop       also a desktop shortcut (Cinder's own icon, so only with -Mode Alongside)
+#   -OnlyShortcuts for CinderInstaller.exe: what opens Cinder, as -Mode says, for a Cinder that is installed
 #   -Yes           no questions (defaults); -Verbose every command; -DryRun change nothing
 #   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
 #                  scan's missing functions (the live step list stays; -Verbose includes this)
@@ -47,7 +48,7 @@ param(
     [string]$Dir,
     [string]$Gate,
     [switch]$Desktop, [switch]$Yes, [switch]$Verbose, [switch]$DryRun, [switch]$Purge, [switch]$KeepPhoenix,
-    [switch]$Gui, [switch]$NoColor, [switch]$Detailed,
+    [switch]$Gui, [switch]$NoColor, [switch]$Detailed, [switch]$OnlyShortcuts,
     [string]$TestHome
 )
 
@@ -58,7 +59,7 @@ $CinderInstallArgs = [hashtable]::new([Collections.IDictionary]$PSBoundParameter
 $CinderInstallArgs['ScriptRoot'] = $PSScriptRoot   # %LOCALAPPDATA%\Cinder\ptb: a PTB install's own copy
 $CinderInstallRc = New-Module -Name CinderInstall -ReturnResult -ArgumentList $CinderInstallArgs -ScriptBlock {
 param($Bound)
-foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor', 'Detailed') {
+foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor', 'Detailed', 'OnlyShortcuts') {
     Set-Variable -Name $n -Value ([switch][bool]$Bound[$n])
 }
 foreach ($n in 'Mode', 'Phoenix', 'Channel', 'Dir', 'Gate', 'TestHome') { Set-Variable -Name $n -Value ([string]$Bound[$n]) }
@@ -1902,13 +1903,16 @@ function Do-Install {
     # $true, $false, or $null when only the patcher can tell (Patch-Source says it afterwards)
     $v = if ($script:WantPhoenix) { $script:PickPhx.Version } else { $script:PhxVersion }
     $gateWorks = (Compat $v).gate
-    $desk = [bool]$Desktop -or [bool]$script:Record['desktop']
+    # (the desktop icon is Cinder's own; with Replace, Discord's icons open Cinder)
+    $desk = $mode -eq 'Alongside' -and ([bool]$Desktop -or [bool]$script:Record['desktop'])
+    if ($Desktop -and $mode -eq 'Replace') { Say-Para '-Desktop has no effect with -Mode Replace: your usual Discord icon opens Discord with Cinder.' }
     $fresh = -not $Update -and -not $Repair
     # Replace takes over the Discord shortcuts there are (Set-EntryPoints): those that start Discord
     # now, or the ones the last install took over that are still there (they are put back first,
-    # then taken over again). With none, opening Discord does not open Cinder.
+    # then taken over again). With none, it makes one in the Start Menu.
     $takes = $mode -eq 'Replace' -and (@(Discord-Shortcuts).Count -gt 0 -or
         @($script:Record['takeover'] | Where-Object { $_ -and $_.kind -eq 'shortcut' -and $_.path -and (Test-Path -LiteralPath $_.path) }).Count -gt 0)
+    $makes = $mode -eq 'Replace' -and -not $takes -and [bool](New-DiscordPlace)
     # The regular Discord: its shortcuts, or its install in %LOCALAPPDATA%\Discord
     $regular = @(Discord-Shortcuts).Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $script:DiscordDir 'Update.exe')) -or
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
@@ -1938,7 +1942,7 @@ function Do-Install {
     $sSelf = Step "Download Cinder's updater"
     $sPut = Step 'Install Cinder'
     $sBuild = Step 'Get Cinder ready for your Discord (about 2 minutes)'
-    $sLnk = Step $(if ($takes) { 'Make Discord open with Cinder' } else { 'Add Cinder to the Start Menu' })
+    $sLnk = Step $(if ($takes) { 'Make Discord open with Cinder' } elseif ($makes) { 'Add Discord with Cinder to the Start Menu' } else { 'Add Cinder to the Start Menu' })
     $sReg = Step 'Finish setting up'
     if ($script:Detailed -and -not $Yes -and $fresh) {
         Section 'Plan'
@@ -1946,7 +1950,7 @@ function Do-Install {
         Say "  $($G.dot) Mode: $mode"
     }
     if ($fresh) {
-        Plain-Plan $mode $takes
+        Plain-Plan $mode $takes $makes
         if (-not $Yes -and -not (Confirm 'Install Cinder?')) { Fail 'cancelled' }
     } elseif ($script:WantPhoenix) {
         # -Repair or -Update with no Phoenix there (or a newer pinned one): say so before the download
@@ -1977,6 +1981,7 @@ function Do-Install {
     Section 'Done'
     foreach ($k in Kept-Lines) { Say "  $k" }
     foreach ($l in Gone-Lines) { Say "  $l" }
+    if ($mode -eq 'Alongside') { foreach ($l in $script:NotBack) { Say "  Could not put back $l" } }   # (it goes on opening Cinder)
     # What this run took over (not what it planned): the box says how Cinder opens now.
     $missing = @($script:LeaveGone) + @($script:Gone | ForEach-Object { $_.path })   # (in the record, but not there)
     $took = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $missing -notcontains $_.path })
@@ -1984,7 +1989,7 @@ function Do-Install {
     # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
     $where = @(Shortcut-Places @($took | ForEach-Object { $_.path }))
     if ($script:Detailed) {
-        $start = if ($tookLnk) { "Discord ($($where -join ', '), discord:// links) or `"Cinder`"" }
+        $start = if ($tookLnk) { "Discord ($($where -join ', '), discord:// links)" }
             elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
             else { "`"$($script:LnkName)`" in the Start Menu" }
         Box @(
@@ -2007,7 +2012,7 @@ function Do-Install {
     elseif ($script:InUse) { $lines += $script:InUse }
     elseif ($script:LCfg['paused']) { $lines += "Discord $($script:LCfg['paused']) does not work with Cinder yet. Until it does, Discord opens without Cinder." }
 
-    $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or '), as always." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
+    $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or ')$(if (@($took | Where-Object { -not (Prop $_ 'created') }).Count) { ', as always' })." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
     if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app to finish setup." }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
@@ -2069,14 +2074,14 @@ function Dry-Downloads([object[]]$Files, [bool]$Phoenix = [bool]$script:WantPhoe
 }
 
 # What will happen, in a few plain lines, before the one question.
-function Plain-Plan([string]$Mode, [bool]$Takes) {
+function Plain-Plan([string]$Mode, [bool]$Takes, [bool]$Makes) {
     Section 'Cinder will'
     if ($script:WantPhoenix) {
         $size = if ($script:PickPhx.Size) { " ($(Human $script:PickPhx.Size))" } else { '' }
         Say "  $($G.dot) download Discord's new desktop app from Discord$size"
     }
     if ($Takes) { Say "  $($G.dot) open whenever you open Discord or a Discord link" }
-    elseif ($Mode -eq 'Replace') { Say "  $($G.dot) be in your Start Menu as `"Cinder`", and open Discord links" }
+    elseif ($Mode -eq 'Replace') { Say "  $($G.dot) be in your Start Menu as `"$(if ($Makes) { 'Discord' } else { 'Cinder' })`", and open Discord links" }
     else { Say "  $($G.dot) be its own app in your Start Menu and leave Discord unchanged" }
     Say "  $($G.dot) look after Discord updates while Discord is open"
     if ($script:WantPhoenix) { Say "  $($G.dot) ask you to log in to Discord once, in the new app" }
@@ -2158,6 +2163,42 @@ function Complete-Install([hashtable]$At, [scriptblock]$Put, [string]$Mode, [str
     if ($script:OldApp -and -not (Is-Unfinished $script:AppDir)) { Clear-OldCopy $script:OldApp }
 }
 
+# -OnlyShortcuts: CinderInstaller.exe installs Cinder itself, and leaves what opens it to this. When something fails, all of
+# it is as before.
+function Do-Shortcuts {
+    Banner 'shortcuts - windows'
+    if ($script:Side -ne 'stable') { Fail "Cinder PTB and Canary always have their own icon. Nothing was changed" }
+    if (-not [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe')) -or (Is-Unfinished $script:AppDir)) { Fail 'Cinder is not installed yet. Nothing was changed' }
+    $mode = $Mode
+    if (-not $mode) { $mode = if ($script:Record['mode']) { [string]$script:Record['mode'] } else { 'Replace' } }
+    $desk = $mode -eq 'Alongside' -and [bool]$Desktop
+    $script:ModeNow = $mode; $script:PhxOwned = $script:Record['phoenix_owned']
+    $script:Phx = if ($script:LCfg['source']) { $script:LCfg['source'] } else { $script:DiscordDir }
+    $was = Entries-Before
+    $script:Steps.Clear()
+    $sLnk = Step $(if ($mode -eq 'Replace') { 'Make Discord open with Cinder' } else { 'Add Cinder to the Start Menu' })
+    Draw-Plan 'Shortcuts'
+    try {
+        Run-Step $sLnk {
+            Set-EntryPoints $mode $desk
+            if ($mode -eq 'Alongside' -and $script:NotBack.Count) { throw "could not put back $($script:NotBack -join '; ')" }
+            if (-not (Reload-Settings)) { throw "Cinder's settings can't be read: $($script:LauncherCfg)" }   # (a Cinder that runs saves there too)
+            Save-LinkHandler
+            $rec = $script:Record.Clone(); $rec['desktop'] = $desk
+            Save-Json $script:RecordPath $rec
+        }
+    } catch {
+        $why = $_
+        if (-not $DryRun) {
+            $script:OldApp = $null; $script:NewApp = $script:Ready = $script:Linked = $true   # (Cinder itself stays)
+            foreach ($line in @(Undo-Install $was) + @(Gone-Lines)) { Log $line; Say "  $line" }
+        }
+        throw $why
+    }
+    End-Plan
+    foreach ($l in Gone-Lines) { Say "  $l" }
+}
+
 # The sign-in entry of a Cinder before 1.0, when it is the one for this Cinder.exe (as launcher/cinder.py drop_sign_in_entry):
 # any program can have one with that name.
 function Get-SignInEntry {
@@ -2179,7 +2220,7 @@ function Remove-OldEntries {
 # What Undo-Install needs to know: what opened Cinder before this run.
 function Entries-Before {
     # (-Update leaves a shortcut that is gone as it is; -Repair and -Uninstall put it back)
-    $script:LeaveGone = @(if ($Update -and -not $DryRun) { $script:Record['takeover'] | ForEach-Object { [string](Prop $_ 'path') } | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) } })
+    $script:LeaveGone = @(if ($Update) { $script:Record['takeover'] | ForEach-Object { [string](Prop $_ 'path') } | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) } })
     if ($DryRun) { return @{} }
     $entry = $null
     if (Test-Path -LiteralPath $script:UninstallKey) {
@@ -2230,7 +2271,7 @@ function Undo-Install([hashtable]$Was) {
     if ($script:Linked) {
         $script:ModeNow = $Was.mode; $script:GateNow = $Was.gate   # (what Set-EntryPoints sets and records)
         $again = $false
-        if ($Was.opens -and [IO.File]::Exists($exe)) { try { [void](Set-EntryPoints $Was.mode $Was.desk); $again = $true } catch { Log "the shortcuts and links to Cinder: $_" } }
+        if ($Was.opens -and [IO.File]::Exists($exe)) { try { [void](Set-EntryPoints $Was.mode $Was.desk $Was); $again = $true } catch { Log "the shortcuts and links to Cinder: $_" } }
         if (-not $again) {
             try {
                 [void](Restore-EntryPoints)
@@ -2353,21 +2394,52 @@ function Discord-Shortcuts {
     return $out
 }
 
-function Set-EntryPoints([string]$Mode, [bool]$Desk) {
+# Cinder's own icons: in the Start Menu, and on the desktop. One that is not wanted goes, if it opens this Cinder.
+function Set-OwnIcons([bool]$InMenu, [bool]$OnDesk) {
+    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    foreach ($i in @($script:ProgramsDir, $InMenu), @($script:DesktopDir, $OnDesk)) {
+        $l = Join-Path $i[0] "$($script:LnkName).lnk"
+        if ($i[1]) { New-Shortcut $l $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null }
+        elseif ((Test-Path -LiteralPath $l) -and ($s = Read-Shortcut $l) -and $s.target -ieq $exe) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } $l }
+    }
+}
+
+# Where Replace makes a Discord shortcut when there is none to take over, or $null: something else is there, or it was
+# there, somebody deleted it, and this is an -Update.
+function New-DiscordPlace {
+    $l = Join-Path $script:ProgramsDir 'Discord.lnk'
+    if (Test-Path -LiteralPath $l) { return $null }
+    if ($Update -and @($script:LeaveGone | ForEach-Object { $_.Replace('/', '\') }; $script:Record['takeover'] | ForEach-Object { ([string](Prop $_ 'path')).Replace('/', '\') }) -contains $l) { return $null }
+    return $l
+}
+
+# Discord's icon for that shortcut. A copy, as the folders of Discord's builds come and go.
+function Discord-Icon {
+    $keep = Join-Path $script:CinderHome 'cinder.ico'
+    $at = @(Join-Path $script:DiscordDir 'app.ico') + @(foreach ($d in $script:Phx, $script:DiscordDir) { if ($d -and ($v = Current-Build $d)) { Join-Path $d "phoenix-$v\app.ico" } })
+    foreach ($ico in $at) {
+        if (-not (Test-Path -LiteralPath $ico -PathType Leaf)) { continue }
+        [void](Act "copy $ico to $keep" { Copy-Item -LiteralPath $ico $keep -Force })
+        return "$keep,0"
+    }
+    return $null
+}
+
+# Mode Replace: Discord's shortcuts and discord:// open Cinder, and Cinder has no icon of its own. Alongside: it has its
+# own icon, and Discord's stay as they are. Was (Undo-Install): Cinder's icons as they were before.
+function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     # Switching or repairing: what the last install took over goes back first.
     Restore-EntryPoints
     Save-ProtoBefore
     $script:Takeover = @($script:Record['takeover'])   # what could not be put back
     Save-Takeover
-    New-Shortcut (Join-Path $script:ProgramsDir "$($script:LnkName).lnk") $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null
-    $dl = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
-    if ($Desk) { New-Shortcut $dl $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null }
-    elseif (Test-Path -LiteralPath $dl) { Act "remove $dl" { Remove-Item -LiteralPath $dl -Force } }
-    if ($Mode -ne 'Replace') { 'alongside: Discord''s own shortcuts and links stay as they are'; return }
+    if ($Mode -ne 'Replace') { Set-OwnIcons (-not $Was -or $Was.links) $Desk; 'alongside: Discord''s own shortcuts and links stay as they are'; return }
     $bk = Join-Path $script:CinderHome 'takeover'
     $n = 0
-    foreach ($s in @(Discord-Shortcuts)) {
+    $found = @(Discord-Shortcuts)
+    if ($DryRun) { $found += @(Taken-Shortcuts | ForEach-Object { @{ path = $_; info = (Read-Shortcut $_) } }) }   # (none of them went back)
+    foreach ($s in $found) {
         $n++
         $backup = Join-Path $bk "shortcut-$n.lnk"   # (or the next free one)
         $taken = @($script:Takeover | Where-Object { (Prop $_ 'kind') -eq 'shortcut' } | ForEach-Object { [string](Prop $_ 'backup') } | Where-Object { $_ })
@@ -2378,6 +2450,19 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
         Save-Takeover
         New-Shortcut $s.path $exe '' $script:AppDir 'Discord with Cinder' $icon
     }
+    # Something always opens Cinder: with no Discord shortcut at all it makes one, and where it can't, Cinder has its own icon.
+    $own = [bool]($Was -and $Was.links)
+    if (-not $n -and -not @(Taken-Shortcuts).Count) {
+        $l = New-DiscordPlace
+        if ($Was -and $Was.taken -notcontains $l) { $l = $null }
+        if ($l) {
+            $icon = Discord-Icon
+            $script:Takeover += @{ kind = 'shortcut'; path = $l; backup = ''; created = $true }
+            Save-Takeover
+            New-Shortcut $l $exe '' $script:AppDir 'Discord with Cinder' $icon
+        } elseif (-not $Was) { $own = $true }
+    }
+    if ($own) { Set-OwnIcons $true $Desk }
     $before = Proto-Now
     $cmd = "`"$exe`" -- --url -- `"%1`""   # after the first --, Cinder.exe passes everything to Discord
     $icon = "`"$exe`",0"
@@ -2394,6 +2479,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
         New-Item -Path $script:ProtoIcon -Force | Out-Null
         Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $icon
     }
+    if (-not $own) { Set-OwnIcons $false $Desk }   # (last: until here they were what surely opens Cinder)
     "took over $n shortcut(s) and discord://"
 }
 
@@ -2437,6 +2523,7 @@ function Discord-Own {
 # One that is gone from its place comes back from its backup, if the Discord it opens is still there, and never over something
 # that is in that place by then. When that doesn't work, nothing opens Cinder there, so an uninstall goes on: it is in
 # $script:Gone, for Gone-Lines. Gone and without a backup: the user deleted it, as the message above says.
+# One that Cinder made (created) is deleted instead: there was none before it.
 $script:NotBack = @()
 $script:Gone = @()        # @{ path; backup; why; left }; left: it is in a place Cinder doesn't know
 $script:LeaveGone = @()   # paths that stay gone in this run (Entries-Before)
@@ -2485,8 +2572,8 @@ function Restore-EntryPoints {
     Restore-Protocol
     $script:NotBack = @(); $script:Gone = @()
     $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
-        ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup') } })
-    foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = '' } } }
+        ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created') } })
+    foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false } } }
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     $kept = @()
     foreach ($t in $list) {
@@ -2505,6 +2592,12 @@ function Restore-EntryPoints {
                 $now = Read-Shortcut $t.path
                 if ((Test-Path -LiteralPath $t.path) -and -not ($now -and $now.target) -and -not $DryRun) {
                     throw 'it cannot be read, so it is not known where it points: delete it if you do not need it'
+                }
+                if ($t.created) {
+                    if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
+                    elseif ($now -and $now.target -ieq $exe) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
+                    else { "left $($t.path): it no longer points at Cinder" }
+                    continue
                 }
                 $saved = $ours -and (Test-Path -LiteralPath $t.backup)
                 if ($saved -and -not $DryRun -and -not (Test-Path -LiteralPath $t.path)) {
@@ -2645,6 +2738,14 @@ function Save-Settings([string]$Gate) {
     if ($script:PhxOwned -and $script:PhxOwned -ne $script:Record['phoenix_owned']) { $script:Record['phoenix_owned'] = $script:PhxOwned; Save-Json $script:RecordPath $script:Record }
 }
 
+# Replace: each start of Cinder puts discord:// back, as Discord registers it to Cinder's build
+function Save-LinkHandler {
+    $cfg = $script:LCfg
+    $p = @($script:Takeover | Where-Object { $_.kind -eq 'protocol' }) | Select-Object -First 1
+    if ($p) { $cfg['url_handler'] = $p.value; $cfg['url_icon'] = $p.icon } else { $cfg.Remove('url_handler'); $cfg.Remove('url_icon') }
+    Save-Json $script:LauncherCfg $cfg
+}
+
 function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     $ps = Join-Path $script:CinderHome 'install.ps1'
@@ -2661,11 +2762,7 @@ function Register-Cinder([string]$Mode, [string]$Gate, [bool]$Desk) {
         New-ItemProperty -LiteralPath $k -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -LiteralPath $k -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
     }
-    # Replace: each start of Cinder puts discord:// back, as Discord registers it to Cinder's build
-    $cfg = $script:LCfg
-    $p = @($script:Takeover | Where-Object { $_.kind -eq 'protocol' }) | Select-Object -First 1
-    if ($p) { $cfg['url_handler'] = $p.value; $cfg['url_icon'] = $p.icon } else { $cfg.Remove('url_handler'); $cfg.Remove('url_icon') }
-    Save-Json $script:LauncherCfg $cfg
+    Save-LinkHandler
     $rec = @{ version = $script:ReleaseBuild; mode = $Mode; gate = $Gate; desktop = $Desk; base_url = (Saved-Base)
         phoenix = $script:Phx; phoenix_owned = $script:PhxOwned; channel = $script:PhxChannel
         discord_build = $script:PhxVersion; takeover = @($script:Takeover); protocol_before = $script:Record['protocol_before']
@@ -2723,7 +2820,8 @@ function First-Build {
     if (-not (Reload-Settings)) { throw "Cinder's settings can't be read: $($script:LauncherCfg)" }
     if ($p.ExitCode -eq 3) { $script:MapGone = $true }   # (launcher/cinder.py EXIT_PAUSED) it paused itself: Do-Install says so at the end
     if ($p.ExitCode -eq 8) {   # (launcher/updater.py EXIT_IN_USE) Discord runs from the build before this one: nothing is wrong, Do-Install says what to do
-        $script:InUse = "Close Discord completely, then open `"$($script:LnkName)`" from the Start Menu."
+        $open = if ($script:ModeNow -eq 'Replace') { 'it as usual' } else { "`"$($script:LnkName)`" from the Start Menu" }
+        $script:InUse = "Close Discord completely, then open $open."
         Log 'not built: Discord was opened during setup'
     }
 }
@@ -3946,7 +4044,7 @@ function Main {
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
     $script:LogPath = Join-Path $script:Work 'install.log'
     $script:TickWatch = [Diagnostics.Stopwatch]::StartNew(); $script:TickIndex = 0
-    App-Leftovers
+    if (-not $OnlyShortcuts) { App-Leftovers }
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
     $result = 'failed'
@@ -3955,6 +4053,7 @@ function Main {
         if (-not $Uninstall) { Limit-Tls }   # (an uninstall downloads nothing)
         if ($Uninstall) { Do-Uninstall }
         elseif ($CheckUpdate) { Do-CheckUpdate }
+        elseif ($OnlyShortcuts) { Do-Shortcuts }
         else { Do-Install }
         $result = 'ok'
     } finally {
@@ -3992,4 +4091,4 @@ if ($PSCommandPath) { exit $CinderInstallRc }
 $global:LASTEXITCODE = $CinderInstallRc
 # under `irm | iex` the parameters above are the caller's variables now; take them away again
 Remove-Variable CinderInstallRc, Update, Uninstall, Repair, CheckUpdate, Mode, Phoenix, Channel, Dir, Gate, Desktop, Yes,
-    Verbose, DryRun, Purge, KeepPhoenix, Gui, NoColor, Detailed, TestHome -ErrorAction SilentlyContinue
+    Verbose, DryRun, Purge, KeepPhoenix, Gui, NoColor, Detailed, OnlyShortcuts, TestHome -ErrorAction SilentlyContinue

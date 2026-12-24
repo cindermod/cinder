@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -26,7 +26,7 @@ $places = $DiscordLnks; $DiscordLnks = { @(& $places) + $lnk }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Short([string]$Path) { return $Path }
 function Get-RegValue([string]$Key, [string]$Name) { try { return (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { return $null } }
-$DryRun = $false; $script:Gone = @(); $script:LeaveGone = @()
+$DryRun = $false; $Update = $false; $script:Gone = @(); $script:LeaveGone = @()
 $fail = 0
 function Check([string]$Name, $Got, $Want) {
     if ("$Got" -eq "$Want") { "PASS: $Name" } else { "FAIL: $Name`n   got  $Got`n   want $Want"; $script:fail++ }

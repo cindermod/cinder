@@ -13,7 +13,7 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
+foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
@@ -197,7 +197,7 @@ try {
         Check "${what}: what the first build saved is still there" "$($set['allowed'].'2.0.9') $($set['app_access']) $([bool]$set['url_handler'])" "install True $($mode -eq 'Replace')"
         Check "${what}: the record" "$($r['version']) $($r['mode']) $(@($r['takeover'] | Where-Object { $_ }).Count)" "$to $mode $(if ($mode -eq 'Replace') { 3 } else { 0 })"
         $n = @([regex]::Matches($good, '(?m)Discord\.lnk > Cinder\\app\\Cinder\.exe')).Count
-        Check "${what}: who opens Cinder" "$n $($good.Contains('Cinder.lnk > Cinder\app\Cinder.exe')) $($good.Contains("DisplayVersion=$to")) $($good.Contains('--watch')) $($good.Contains('gate only'))" "$(if ($mode -eq 'Replace') { 2 } else { 0 }) True True False False"
+        Check "${what}: who opens Cinder" "$n $($good.Contains('Cinder.lnk > Cinder\app\Cinder.exe')) $($good.Contains("DisplayVersion=$to")) $($good.Contains('--watch')) $($good.Contains('gate only'))" "$(if ($mode -eq 'Replace') { '2 False' } else { '0 True' }) True False False"
         $last = $script:Now
 
         # each step after the new files fails once
@@ -302,6 +302,99 @@ try {
         Check "gone before, update ${Update}" "$(Test-Path -LiteralPath "$top\desktop\Discord.lnk") | $($r.Count) in the record | its original: $((Read-Shortcut $r[0].backup).args)" "$(-not $Update) | 1 in the record | its original: mine"
     }
     $Update = $false
+
+    # Replace makes Discord's own icons open Cinder, so Cinder has none of its own; there is always something that opens it.
+    # Each: what the PC has, what an install does, and what it leaves
+    $exe = "$script:AppDir\Cinder.exe"; $menu = "$top\programs\Discord.lnk"
+    function Remove-DiscordIcons { foreach ($d in 'programs', 'desktop') { Remove-Item -LiteralPath "$top\$d\Discord.lnk" } }
+    function Add-OwnIcons { foreach ($d in 'programs', 'desktop') { New-Shortcut "$top\$d\Cinder.lnk" $exe '' $script:AppDir 'Discord with Cinder' $null } }
+    # (CinderInstaller.exe installed it: no install.json, its own icon, its line in Windows' list of apps)
+    function Start-Window {
+        Start-Pc 'fresh'; Put $exe '2.0.0'; Put $script:LauncherCfg '{"app_access": true}'
+        New-Shortcut "$top\programs\Cinder.lnk" $exe '' $script:AppDir 'Discord with Cinder' $null
+        New-Item -Path $script:UninstallKey -Force | Out-Null; Set-ItemProperty -LiteralPath $script:UninstallKey -Name 'UninstallString' -Value '"C:\x\CinderInstaller.exe" --uninstall'
+    }
+    function Draw-Plan { }
+    function End-Plan { }
+    function Step { return 3 }
+    function Shortcuts([string]$Mode, [int]$FailAt, [bool]$Desktop) {
+        $script:FailAt = $FailAt; $script:Now = 0; $script:Names = @(); $script:Said = @(); $script:Takeover = @(); $script:GateNow = $null
+        $script:Record = To-Hash (Read-Json $script:RecordPath); $script:LCfg = To-Hash (Read-Json $script:LauncherCfg)
+        $script:Counts = $true
+        try { $null = Do-Shortcuts; return 'done' } catch { return "$_" } finally { $script:Counts = $false }
+    }
+    # Every step of $Run fails once: what opens Cinder or Discord, and the mode in the record, are as before, and the next try works.
+    function Test-EachStep([string]$What, [scriptblock]$Start, [scriptblock]$Run, [switch]$StillOne) {
+        & $Start; $was = Entries; $modeWas = (To-Hash (Read-Json $script:RecordPath))['mode']
+        $ended = & $Run 0; $want = Entries; $count = $script:Now; $bad = @()
+        for ($n = 1; $n -le $count; $n++) {
+            & $Start; $done = (& $Run $n) -eq 'done'; $name = "$n ($($script:Names[$n - 1]))"
+            # (one that can't be given back first is no failure: it goes on opening Cinder)
+            if ($done -and $script:Names[$n - 1] -notmatch 'takeover\\shortcut-|\(Cinder made it\)') { $bad += "${name}: said done" }
+            # (StillOne: Discord's shortcut that couldn't go back opens Cinder until the next try)
+            if (-not ($StillOne -and $done -and $script:NotBack.Count) -and (Entries) -cne $(if ($done) { $want } else { $was })) { $bad += "${name}: $(Entries)" }
+            if (-not $done -and "$((To-Hash (Read-Json $script:RecordPath))['mode'])" -ne "$modeWas") { $bad += "${name}: the record has another mode" }
+            if ((& $Run 0) -ne 'done' -or (Entries) -cne $want) { $bad += "${name}: the next try" }
+        }
+        Check "${What}: it works, and each of its $count steps that fails leaves all as before" "$ended $($count -gt 3) $($bad -join "`n")" 'done True '
+        & $Start; $null = & $Run 0
+    }
+    function Opens { return @(Get-ChildItem -LiteralPath $top -Recurse -Filter *.lnk | Where-Object { $_.FullName -notlike '*\takeover\*' -and (Read-Shortcut $_.FullName).target -ieq $exe } | ForEach-Object { $_.FullName.Replace("$top\", '') } | Sort-Object) -join ' ' }
+    function Give-Back { $script:Record = To-Hash (Read-Json $script:RecordPath); $script:LeaveGone = @(); $null = Restore-EntryPoints }
+
+    Test-EachStep 'a Cinder from before with icons of its own' { Start-Pc 'Replace'; Add-OwnIcons } { param($at) Install '2.0.0' 'works' $at }
+    Check 'they are gone, Discord''s icons open Cinder' (Opens) 'desktop\Discord.lnk programs\Discord.lnk'
+    Start-Pc 'Replace'; New-Shortcut "$top\programs\Cinder.lnk" 'C:\Windows\notepad.exe' '' $top 'mine' $null; $null = Install '2.0.0' 'works' 0
+    Check 'somebody else''s shortcut called Cinder stays' (Read-Shortcut "$top\programs\Cinder.lnk").target 'C:\Windows\notepad.exe'
+
+    Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($at) Install '2.0.0' 'works' $at }
+    Check 'one is made in the Start menu' (Opens) 'programs\Discord.lnk'
+    Test-EachStep 'no Discord shortcut, again' { Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0 } { param($at) Install '2.0.0' 'works' $at }
+    Check 'it is still the one' "$(Opens) $(@((To-Hash (Read-Json $script:RecordPath))['takeover']).Count)" 'programs\Discord.lnk 2'
+    Test-EachStep 'no Discord shortcut, a Cinder from before with its own icon' { Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0
+        Remove-Item -LiteralPath $menu; Add-OwnIcons; $r = To-Hash (Read-Json $script:RecordPath)
+        $r['takeover'] = @($r['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'protocol' }); Save-Json-Real $script:RecordPath $r } { param($at) Install '2.0.0' 'works' $at }
+    Check 'the made one instead of it' (Opens) 'programs\Discord.lnk'
+    Give-Back
+    Check 'given back: there was none, so it goes' "$(Test-Path -LiteralPath $menu) $($script:NotBack.Count) $($script:Gone.Count)" 'False 0 0'
+
+    foreach ($later in 'C:\Windows\notepad.exe', "$script:DiscordDir\Discord.exe") {
+        Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '2.0.0' 'works' 0; New-Shortcut $menu $later '' $top 'x' $null; Give-Back
+        Check "something else is in its place by then: it stays ($(Split-Path -Leaf $later))" (Read-Shortcut $menu).target $later
+    }
+    Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0; Remove-Item -LiteralPath $menu
+    $Update = $true; $null = Install '2.0.0' 'works' 0; $null = Install '3.0.0' 'works' 0; $Update = $false
+    Check 'somebody deleted it: an update does not make it again, and Cinder has its own icon' (Opens) 'programs\Cinder.lnk'
+    $null = Install '3.0.0' 'works' 0
+    Check 'and a repair makes it again' (Opens) 'programs\Discord.lnk'
+    Start-Pc 'fresh'; Remove-DiscordIcons; New-Shortcut $menu 'C:\Windows\notepad.exe' '' $top 'mine' $null; $null = Install '2.0.0' 'works' 0
+    Check 'something else is called Discord there: it stays, and Cinder has its own icon' "$((Read-Shortcut $menu).target) $(Opens)" 'C:\Windows\notepad.exe programs\Cinder.lnk'
+    Start-Pc 'fresh'; Remove-DiscordIcons; Put "$script:DiscordDir\app.ico" 'ico'; $null = Install '2.0.0' 'works' 0
+    Check 'it has Discord''s icon, from a place that stays' "$((Read-Shortcut $menu).icon.Replace("$top\", '')) $([IO.File]::ReadAllText("$script:CinderHome\cinder.ico"))" 'Cinder\cinder.ico,0 ico'
+
+    Test-EachStep 'from Replace to Alongside' { Start-Pc 'Replace' } { param($at) Install '2.0.0' 'works' $at 'Alongside' } -StillOne
+    Check 'only Cinder''s icon opens it' "$(Opens) $((Read-Shortcut "$top\desktop\Discord.lnk").args)" 'programs\Cinder.lnk mine'
+    Test-EachStep 'from Alongside to Replace' { Start-Pc 'Alongside' } { param($at) Install '2.0.0' 'works' $at }
+
+    # CinderInstaller.exe installed Cinder, and this makes what opens it
+    Test-EachStep 'after the window, Replace' { Start-Window } { param($at) Shortcuts 'Replace' $at }
+    $r = To-Hash (Read-Json $script:RecordPath); $set = To-Hash (Read-Json $script:LauncherCfg)
+    Check 'the shortcuts, the record and the links' "$(Opens) | $($r['mode']) $($r['desktop']) $(@($r['takeover']).Count) | $([bool]$set['url_handler']) $($set['app_access'])" 'desktop\Discord.lnk programs\Discord.lnk | Replace False 3 | True True'
+    Check 'its line in Windows'' list of apps is as it was' (Get-RegValue $script:UninstallKey 'UninstallString') '"C:\x\CinderInstaller.exe" --uninstall'
+    Test-EachStep 'after the window, over an older Replace' { Start-Pc 'Replace'; Add-OwnIcons } { param($at) Shortcuts 'Replace' $at }
+    Test-EachStep 'after the window, no Discord shortcut' { Start-Window; Remove-DiscordIcons } { param($at) Shortcuts 'Replace' $at }
+    Check 'one is made' (Opens) 'programs\Discord.lnk'
+    Test-EachStep 'after the window, Alongside' { Start-Window } { param($at) Shortcuts 'Alongside' $at $true }
+    $r = To-Hash (Read-Json $script:RecordPath); $set = To-Hash (Read-Json $script:LauncherCfg)
+    Check 'Cinder''s own icons only' "$(Opens) | $($r['mode']) $($r['desktop']) | $([bool]$set['url_handler'])" 'desktop\Cinder.lnk programs\Cinder.lnk | Alongside True | False'
+    Test-EachStep 'after the window, from Replace to Alongside' { Start-Window; $null = Shortcuts 'Replace' 0 } { param($at) Shortcuts 'Alongside' $at }
+    Check 'and Discord''s icons are its own again' "$(Opens) $((Read-Shortcut "$top\desktop\Discord.lnk").args)" 'programs\Cinder.lnk mine'
+    Start-Window; $null = Shortcuts 'Alongside' 0
+    Check 'without a mode: the one from before' "$(Shortcuts '' 0) $((To-Hash (Read-Json $script:RecordPath))['mode'])" 'done Alongside'
+    foreach ($c in 'none', 'not finished') {
+        Start-Window; if ($c -eq 'none') { Remove-Item -LiteralPath $exe } else { Put "$script:AppDir\$CinderUnfinished" 'x' }; $before = Entries
+        Check "Cinder is ${c}: nothing changes" "$(Shortcuts 'Replace' 0) $((Entries) -ceq $before) $(Test-Path -LiteralPath $script:RecordPath)" 'Cinder is not installed yet. Nothing was changed True False'
+    }
     Check-OwnVariables
 } finally { Remove-Item -LiteralPath $reg -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue }
 if ($fail) { "$fail failed"; exit 1 }
