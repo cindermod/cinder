@@ -933,6 +933,15 @@ bool ui_inject_box_text(const void* handle, void* app, std::string* out) {
     return copy_guarded(out->data(), p, n);
 }
 
+// The same for the message box of a ChatPaneView (cx = its Context). False also when it isn't that view.
+bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!g_entity_read || !pane || !cx || !read_draft_raw((void*)pane, cx, &p, &n)) return false;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);
     return g_draft;
