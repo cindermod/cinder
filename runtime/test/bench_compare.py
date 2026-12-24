@@ -39,6 +39,8 @@ STAND_IN = r"""
 #include <ctime>
 #include <string>
 int stand_in_main(int argc, char** argv);
+// Discord's binary has its release id near the front, and Cinder looks for it there: without one it would read all of it.
+__attribute__((used)) static const char kRelease[] = "discord-desktop-phoenix@2.0.20260101000000.1";
 static void say(const char* what) {
     const char* dir = getenv("BENCH_OUT");
     if (!dir) return;
