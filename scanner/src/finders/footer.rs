@@ -245,3 +245,34 @@ fn search(s: &Scan) -> R<Footer> {
 fn py_int0(s: &str) -> Option<i64> {
     if s.starts_with("0x") { parse_int(s) } else { s.parse().ok() }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dis::tests::code;
+
+    /// The footer of canary 2.0.102033: the String moved into the slot that goes along in rcx.
+    fn moved(before: &str, after: &str) -> Option<String> {
+        let ins = code(&format!("10 nop\n{before}20 mov r13b, 1\n30 lea rsi, [rip + 0x1000]\n34 lea rdi, [rsp + 0x2e0]\n{after}3c mov edx, 0x17\n40 call 0x900"));
+        let at = |f: &dyn Fn(&Ins) -> bool| ins.iter().position(f).unwrap();
+        moved_string(&ins, at(&|x| x.op_str.starts_with("rsi, [rip")), at(&|x| x.mnemonic == "call"))
+    }
+    const LEA: &str = "18 lea rcx, [rsp + 0xa60]\n";
+    const LOAD_HI: &str = "18 mov rax, qword ptr [rsp + 0x248]\n";
+    const STORE_HI: &str = "18 mov qword ptr [rcx + 0x10], rax\n";
+    const LOAD_LO: &str = "18 movups xmm0, xmmword ptr [rsp + 0x238]\n";
+    const STORE_LO: &str = "18 movaps xmmword ptr [rcx], xmm0\n";
+
+    #[test]
+    fn the_copied_text_may_be_moved_into_its_slot() {
+        let slot = Some("0x238".to_string());
+        assert_eq!(moved(&[LOAD_HI, LEA, STORE_HI, LOAD_LO, STORE_LO].concat(), ""), slot);
+        assert_eq!(moved(&[LEA, LOAD_LO, STORE_LO, LOAD_HI, STORE_HI].concat(), ""), slot);   // its halves the other way round
+        // the last qword from another String
+        assert_eq!(moved(&[&LOAD_HI.replace("0x248", "0x250"), LEA, STORE_HI, LOAD_LO, STORE_LO].concat(), ""), None);
+        assert_eq!(moved(&[LEA, LOAD_LO, STORE_LO].concat(), ""), None);                      // only its first 16 bytes
+        assert_eq!(moved(&[LOAD_HI, LEA, STORE_HI, LOAD_LO, STORE_LO].concat(), "38 mov rcx, rbx\n"), None);   // rcx set again
+        assert_eq!(moved(&[LOAD_HI, "18 lea rcx, [rbx]\n", STORE_HI, LOAD_LO, STORE_LO].concat(), ""), None);   // not a stack slot
+        assert_eq!(moved(&[LOAD_HI, LOAD_LO].concat(), ""), None);                            // 2.0.101989 passes it later
+    }
+}

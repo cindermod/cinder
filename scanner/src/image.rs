@@ -1,4 +1,4 @@
-//! A Linux Phoenix ELF, as patcher/phxpatch.py's ElfImage sees it: addressed by RVA (load base 0),
+//! A Linux Phoenix ELF, as the finders see it: addressed by RVA (load base 0),
 //! with R_X86_64_RELATIVE relocations applied, functions from .eh_frame_hdr, and the indexes the
 //! finders query (rip-relative references, GOT calls). An Intel Mac Phoenix, an x86-64 Mach-O, is
 //! read into the same `Elf` (macho.rs).

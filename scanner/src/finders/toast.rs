@@ -1,5 +1,5 @@
-//! toast_show (core/toast.cpp): Phoenix's own toasts, for Vencord's Toasts.show / showToast. Only
-//! cinder-scan looks for it on Linux (LINUX_RUST_ONLY).
+//! toast_show (core/toast.cpp): Phoenix's own toasts, for Vencord's Toasts.show / showToast.
+//! Written here first, not ported.
 //!
 //! `toast_show(&Target {u64 tag, a, b}, App*, SmolStr* text, u8 kind)`, the same arguments as on
 //! Windows and macOS, in rdi, rsi, rdx, ecx. It moves the text to its stack, makes the toast there

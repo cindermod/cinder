@@ -49,7 +49,7 @@ def finders(platform, repo=REPO):
     export without scanner/, say). Line endings don't count: a checkout on Windows may have others."""
     files = [("patcher", n) for n in os.listdir(os.path.join(repo, "patcher")) if n.endswith(".py") and n not in NOT_FINDERS]
     files.append(("tools", "mapplatforms.py"))
-    if platform == "linux":                  # cinder-scan has its own copy of the Linux finders
+    if platform == "linux":                  # the Linux finders are cinder-scan's
         top = os.path.join(repo, "scanner", "src")
         if not os.path.isdir(top):
             return None

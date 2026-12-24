@@ -305,7 +305,10 @@ fn search(s: &Scan) -> R<Settings> {
 /// lea rcx, [rip + icons]; movzx r, word ptr [rcx + rax*2]`.
 fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> {
     let (b, e) = s.func_of(sidebar)?;
-    let ins = s.disasm(b, e)?;
+    Ok(inline_icons_in(&s.disasm(b, e)?, title))
+}
+
+fn inline_icons_in(ins: &[Ins], title: u64) -> BTreeSet<Option<u64>> {
     let want = format!("{title:#x}");
     let mut found = BTreeSet::new();
     for k in 0..ins.len().saturating_sub(3) {
@@ -324,5 +327,35 @@ fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> 
             found.insert(rip_target(l));
         }
     }
-    Ok(found)
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dis::tests::code;
+
+    /// The sidebar of canary 2.0.102033, from the page it reads to the icon it looks up (made-up addresses).
+    const SIDEBAR: &str = "2000 movzx esi, byte ptr [rsp + 7]\n2005 lea rdi, [rsp + 0x620]\n200d call 0x8000\n\
+                           2012 movzx eax, byte ptr [rsp + 7]\n2017 lea rcx, [rip + 0x4000]\n201e movzx ebp, word ptr [rcx + rax*2]\n2022 ret";
+
+    #[test]
+    fn the_sidebar_reads_the_icon_table_itself() {
+        let icons = |from: &str, to: &str| {
+            assert!(SIDEBAR.contains(from), "{from}");
+            inline_icons_in(&code(&SIDEBAR.replace(from, to)), 0x8000)
+        };
+        let at = rip_target(&code(SIDEBAR)[4]);
+        assert!(at.is_some());
+        assert_eq!(icons("ret", "ret"), BTreeSet::from([at]));
+        assert_eq!(icons("movzx ebp,", "movzx r13d,"), BTreeSet::from([at]));   // into another register
+        for (from, to) in [
+            ("eax, byte ptr [rsp + 7]", "eax, byte ptr [rsp + 8]"),   // another byte than the page title got
+            ("esi, byte ptr [rsp + 7]", "esi, byte ptr [rsp + 8]"),   // and the other way round
+            ("movzx esi, byte ptr [rsp + 7]", "mov sil, dil"),        // the page isn't read from the stack
+            ("movzx ebp, word", "movzx ebp, byte"),                   // bytes, not u16 icons
+            ("rcx, [rip + 0x4000]", "rcx, [0x4000]"),
+            ("call 0x8000", "call 0x8100"),
+        ] { assert_eq!(icons(from, to), BTreeSet::new(), "{to}"); }
+    }
 }

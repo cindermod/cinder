@@ -1,21 +1,12 @@
 """The alternates phxpatch's finders take on 2.0.102033 (canary), on code made up here in the
 shape of that build's (the real builds are checked in test_build_scans.py, CINDER_TEST_PHOENIX).
-Windows (the trusted-link check is in test_always_trust.py):
+These are the Windows ones (the trusted-link check is in test_always_trust.py); the Linux ones are
+cinder-scan's, tested in scanner/src/finders:
 - _settings: the sidebar reads a category's (pages, count) with the table in any register,
   `mov rax, [rsi + r14 + 0x30]; mov rcx, [rsi + r14 + 0x38]` (2.0.101989: `[rsi + rcx + ..]`);
 - _win_switch: two Switch::new(&str, bool) copies with different code (one gets its default style
   from a helper) are taken, the most called, when they write the same layout and call the same
   inner part builder.
-Linux:
-- _lx_moved_string: the settings footer moves the copied text's String into the slot it passes in
-  rcx (`lea rcx, [rsp + A]; mov [rcx + 0x10], rax; movaps [rcx], xmm0`), where 2.0.101989 passes
-  the slot it was built in;
-- _lx_inline_icons: the settings sidebar reads the page icon table itself right after the page
-  title call, where 2.0.101989 calls icon(page);
-- _lxn: when the optional text field finders fail (2.0.102086: ui_app_notify), the names they
-  would have set raise PatchError with their error, not KeyError, so the other lookups go on;
-- _lx_stores_id_pair: App::notify (ui_app_notify) stores its entity id's high half from edx
-  itself (2.0.102086), where 2.0.102033 copies it to ecx first.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_canary_drift.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
@@ -27,111 +18,10 @@ from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 import phxpatch as P  # noqa: E402
 
 CS = Cs(CS_ARCH_X86, CS_MODE_64)
-BASE, TITLE, SIDEBAR = 0x1000, 0x8000, 0x2000
-
-
-def dis(hexes, at=BASE):
-    return list(CS.disasm(bytes.fromhex("".join(hexes)), at))
-
-
-# 2.0.102033's footer, from the load of the String's last qword to the version element's builder call
-LOAD_HI = "488b842448020000"       # mov rax, qword ptr [rsp + 0x248]
-LEA_RCX = "488d8c24600a0000"       # lea rcx, [rsp + 0xa60]
-STORE_HI = "48894110"              # mov qword ptr [rcx + 0x10], rax
-LOAD_LO = "0f10842438020000"       # movups xmm0, xmmword ptr [rsp + 0x238]
-STORE_LO = "0f2901"                # movaps xmmword ptr [rcx], xmm0
-MISC = "41b501"                    # mov r13b, 1
-KV = "488d3500100000"              # lea rsi, [rip + 0x1000] ("settings-footer-version")
-ARGS = ["488dbc24e0020000", "ba17000000"]   # lea rdi, [rsp + 0x2e0]; mov edx, 0x17
-CALL = "e800000000"
-
-
-def footer(before=(LOAD_HI, LEA_RCX, STORE_HI, LOAD_LO, STORE_LO, MISC), args=ARGS):
-    ins = dis(["90", *before, KV, *args, CALL])
-    kv = next(k for k, x in enumerate(ins) if x.op_str.startswith("rsi, [rip"))
-    kb = next(k for k, x in enumerate(ins) if x.mnemonic == "call")
-    return ins, kv, kb
-
-
-def test_footer_code_decodes_as_meant():
-    ins, kv, kb = footer()
-    assert [(x.mnemonic, x.op_str) for x in ins[1:kv]] == [
-        ("mov", "rax, qword ptr [rsp + 0x248]"), ("lea", "rcx, [rsp + 0xa60]"), ("mov", "qword ptr [rcx + 0x10], rax"),
-        ("movups", "xmm0, xmmword ptr [rsp + 0x238]"), ("movaps", "xmmword ptr [rcx], xmm0"), ("mov", "r13b, 1")]
-    assert kb == kv + 3
-
-
-def test_moved_string():
-    assert P._lx_moved_string(*footer()) == "0x238"
-    # the halves moved in the other order
-    assert P._lx_moved_string(*footer((LEA_RCX, LOAD_LO, STORE_LO, LOAD_HI, STORE_HI, MISC))) == "0x238"
-
-
-def test_moved_string_refusals():
-    # the last qword from another String
-    assert P._lx_moved_string(*footer(("488b842450020000", LEA_RCX, STORE_HI, LOAD_LO, STORE_LO, MISC))) is None
-    # only the first 16 bytes moved
-    assert P._lx_moved_string(*footer((LEA_RCX, LOAD_LO, STORE_LO, MISC))) is None
-    # rcx set again before the call
-    assert P._lx_moved_string(*footer(args=ARGS + ["4889d9"])) is None
-    # rcx not a stack slot
-    assert P._lx_moved_string(*footer((LOAD_HI, "488d0b", STORE_HI, LOAD_LO, STORE_LO, MISC))) is None
-    # no lea rcx at all (2.0.101989 passes it after kv; the caller looks there first)
-    assert P._lx_moved_string(*footer((LOAD_HI, LOAD_LO, MISC))) is None
 
 
 def call(at, pos, target):
     return (b"\xe8" + struct.pack("<i", target - (at + pos + 5))).hex()
-
-
-PAGE = "0fb6742407"                # movzx esi, byte ptr [rsp + 7]
-OUT = "488dbc2420060000"           # lea rdi, [rsp + 0x620]
-REREAD = "0fb6442407"              # movzx eax, byte ptr [rsp + 7]
-LEA_ICONS = "488d0d00400000"       # lea rcx, [rip + 0x4000]
-LOOKUP = "0fb72c41"                # movzx ebp, word ptr [rcx + rax*2]
-
-
-def sidebar(page=PAGE, reread=REREAD, lea=LEA_ICONS, lookup=LOOKUP, target=TITLE):
-    head = page + OUT
-    body = head + call(SIDEBAR, len(head) // 2, target) + reread + lea + lookup + "c3"
-    return bytes.fromhex(body)
-
-
-class FakeImage:
-    def __init__(self, code):
-        self.code = code
-
-    def func_of(self, rva):
-        return SIDEBAR, SIDEBAR + len(self.code)
-
-    def disasm(self, beg, end):
-        return list(CS.disasm(self.code[:end - beg], beg))
-
-
-def icons_at(code):
-    ins = list(CS.disasm(code, SIDEBAR))
-    lea = next(x for x in ins if x.mnemonic == "lea" and x.op_str.startswith("rcx, [rip"))
-    return P.rip_target(lea)
-
-
-def test_inline_icons():
-    code = sidebar()
-    ops = [(x.mnemonic, x.op_str) for x in CS.disasm(code, SIDEBAR)]
-    assert ops[2] == ("call", f"{TITLE:#x}") and ops[5] == ("movzx", "ebp, word ptr [rcx + rax*2]")
-    assert P._lx_inline_icons(FakeImage(code), SIDEBAR, TITLE) == {icons_at(code)}
-    # the lookup into another register
-    code = sidebar(lookup="440fb72c41")          # movzx r13d, word ptr [rcx + rax*2]
-    assert P._lx_inline_icons(FakeImage(code), SIDEBAR, TITLE) == {icons_at(code)}
-
-
-def test_inline_icons_refusals():
-    find = lambda code: P._lx_inline_icons(FakeImage(code), SIDEBAR, TITLE)
-    assert find(sidebar(reread="0fb6442408")) == set()         # another byte than the page title got
-    assert find(sidebar(page="0fb6742408")) == set()           # (and the other way round)
-    assert find(sidebar(page="4088fe")) == set()               # page not read from the stack (mov sil, dil)
-    assert find(sidebar(lookup="0fb60c41")) == set()           # a byte table, not u16 icons
-    assert find(sidebar(lea="488d0c2500400000")) == set()   # lea rcx, [0x4000]: not rip
-    assert find(sidebar(target=TITLE + 0x100)) == set()        # after another call
 
 
 # --- Windows: the settings sidebar ---------------------------------------------------------------
@@ -277,44 +167,6 @@ def test_switch_copies_refusals():
     except P.PatchError as e:
         assert "found 2" in str(e)
 
-
-
-class LxImage:
-    """The bare object _linux_native caches its finds on."""
-
-
-def test_lxn_missing_text_name():
-    img = LxImage()
-    img._linux_native = {"ui_flex": 0x1234, "_text_error": "ui_app_notify: expected 1, found 0", "fields": {}}
-    assert P._lxn("ui_flex")(img) == 0x1234
-    try:
-        P._lxn("ui_app_notify")(img)
-        assert False, "a name the text finders did not set"
-    except P.PatchError as e:
-        assert "ui_app_notify: expected 1" in str(e)
-    del img._linux_native["_text_error"]
-    try:
-        P._lxn("ui_app_notify")(img)
-        assert False, "a name nothing set"
-    except P.PatchError as e:
-        assert "not found" in str(e)
-
-
-# App::notify's head on 2.0.102086 (0x16b700d0): six pushes, sub rsp, 0xc8; mov ebp, edx;
-# mov r15d, esi; mov r13, rdi; mov [rsp], esi; mov [rsp + 4], edx
-NOTIFY_102086 = "554157415641554154534881ecc800000089d54189f74989fd89342489542404"
-NOTIFY_102033 = "89d1" "893424" "894c2404"    # mov ecx, edx; mov [rsp], esi; mov [rsp + 4], ecx
-NOT_NOTIFY = ["5541565348837f4800757589d589f34989fe48c74748ffffffff",   # ids kept in ebx, ebp
-              "4156534883ec284c89cb4d89c14989c889d189f24889fe4c8d7424104c89"]   # mov ecx, edx, no stores
-
-
-def test_notify_id_pair():
-    assert P._lx_stores_id_pair(dis([NOTIFY_102086])[:16])
-    assert P._lx_stores_id_pair(dis([NOTIFY_102033])[:16])
-    for code in NOT_NOTIFY:
-        assert not P._lx_stores_id_pair(dis([code])[:16])
-    # the high half from a register that is not edx
-    assert not P._lx_stores_id_pair(dis(["893424", "895c2404"]))   # mov [rsp], esi; mov [rsp + 4], ebx
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

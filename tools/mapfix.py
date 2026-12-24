@@ -285,12 +285,13 @@ def _give(plat, stock, work, given, scan_cache):
         with open(os.path.join(work, "symbols-cache.json"), "w", encoding="utf-8") as f:
             json.dump(scan_cache, f)
     elif isinstance(plat, mapplatforms.Linux):
-        for name in ("scan_native", "scan_python"):
-            def wrap(*a, _real=getattr(plat, name)):
-                names, syms, fields, errors = _real(*a)
-                syms, errors = add(syms, errors)
-                return names, syms, fields, errors
-            setattr(plat, name, wrap)
+        scan = plat.scan_native
+
+        def scan_native(*a):
+            names, syms, fields, errors = scan(*a)
+            syms, errors = add(syms, errors)
+            return names, syms, fields, errors
+        setattr(plat, "scan_native", scan_native)
     elif isinstance(plat, mapplatforms.Arm64Symbols):
         real = plat.find
 
@@ -320,17 +321,12 @@ def _try(spec):
         phxpatch.SYMBOLS = [s for s in phxpatch.SYMBOLS if s[0] in names]
         got, wrong = phxpatch.symbols(phxpatch.Image(path))
         found, errors = {n: int(s["rva"]) for n, s in got.items()}, dict(wrong)
-    elif isinstance(plat, mapplatforms.Linux) and plat.scanner()[0] == "cinder-scan":
+    elif isinstance(plat, mapplatforms.Linux):
         real = plat.scan_cmd
         plat.scan_cmd = lambda helper: _OnlyThese(real(helper), names)
         os.makedirs(spec["work"], exist_ok=True)
-        _, got, _, wrong = plat.scan_native(plat.scanner()[1], path, "0" * 64, spec["work"])
+        _, got, _, wrong = plat.scan_native(plat.scanner(), path, "0" * 64, spec["work"])
         found, errors = {n: int(s["rva"]) for n, s in got.items() if n in names}, {n: e for n, e in wrong if n in names}
-    elif isinstance(plat, mapplatforms.Linux):
-        import phxpatch
-        phxpatch.LINUX_SYMBOLS = [s for s in phxpatch.LINUX_SYMBOLS if s[0] in names]
-        got, wrong = phxpatch.symbols(phxpatch.open_image(path))
-        found, errors = {n: int(s["rva"]) for n, s in got.items()}, dict(wrong)
     elif isinstance(plat, mapplatforms.Arm64Symbols):
         got, _, problems, _ = plat.find(plat.image(path))
         found = {n: int(r) for n, r in got.items() if n in names}

@@ -1,5 +1,5 @@
-//! The message context menu on Linux (runtime/core/context_menu.cpp): no Python finder, cinder-scan
-//! only (patcher/cinder_symbols.py LINUX_RUST_ONLY).
+//! The message context menu on Linux (runtime/core/context_menu.cpp): written here first, not
+//! ported.
 //!
 //! Both Linux builds (2.0.101686 and 2.0.101989) build the menu as Windows 2.0.101989 does: a list of
 //! 16-byte entries (kind at +0, flag at +1), a builder that takes one by reference,

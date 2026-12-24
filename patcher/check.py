@@ -2,10 +2,9 @@
 report. The same report, text and JSON, as `cinder-scan check` (scanner/src/check.rs), for the
 builds the Rust scanner does not read: Windows (PE, Discord.exe) and macOS (Mach-O, Discord.app),
 from the Python finders the installers use (phxpatch, fields.py, mac_symbols and mac_ui_symbols
-through launcher/cinder_mac.py). An ELF (Linux) is checked with the Python Linux finders, the Rust
-scan's oracle; `cinder-scan check` is the fast way there.
+through launcher/cinder_mac.py).
 
-    python3 patcher/check.py <Discord.exe | Discord.app | discord-phoenix> [--json] [--baseline map.json] [--out map.json]
+    python3 patcher/check.py <Discord.exe | Discord.app> [--json] [--baseline map.json] [--out map.json]
 
 Symbols are grouped and marked required or optional as patcher/cinder_symbols.py declares them
 (the lists update.py, cinder_mac.py and linux.py use). On Windows the patches update.py applies to
@@ -262,7 +261,7 @@ def sha256_file(path):
 
 
 def kind_of(path):
-    """("elf" | "pe" | "macho", the binary's path, the .app for a Mach-O)."""
+    """("pe" | "macho", the binary's path, the .app for a Mach-O)."""
     if os.path.isdir(path):
         binary = os.path.join(path, "Contents", "MacOS", "Discord")
         if not os.path.isfile(binary):
@@ -274,7 +273,7 @@ def kind_of(path):
     except OSError as e:
         raise CheckError(f"{path}: {e.strerror}") from None
     if magic == b"\x7fELF":
-        return "elf", path, None
+        raise CheckError(f"{path}: a Linux build: check it with `cinder-scan check` (scanner/)")
     if magic[:2] == b"MZ":
         return "pe", path, None
     if magic in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
@@ -282,25 +281,7 @@ def kind_of(path):
         if len(parts) >= 4 and parts[-3:-1] == ["Contents", "MacOS"] and parts[-4].endswith(".app"):
             return "macho", path, os.sep.join(parts[:-3])
         raise CheckError(f"{path}: a Mach-O outside a Discord.app: give the .app (the mac finders read its Info.plist too)")
-    raise CheckError(f"{path}: not an ELF, PE or Mach-O")
-
-
-def gather_elf(path, sha):
-    import phxpatch
-    img = phxpatch.open_image(path)
-    looked = [n for n, _ in phxpatch.LINUX_SYMBOLS]
-    syms, errors, absent = {}, [], []
-    for name, fn in phxpatch.LINUX_SYMBOLS:   # phxpatch.symbols(img), keeping why a symbol is absent
-        try:
-            rva = fn(img)
-            syms[name] = (rva, bytes(img.data[rva:rva + 16]).hex())
-        except phxpatch.Absent as e:
-            absent.append((name, str(e)))
-        except phxpatch.PatchError as e:
-            errors.append((name, str(e)))
-    fields, ferrors = phxpatch.linux_fields(img)
-    return dict(fmt="elf", platform="linux", version=f"linux-{sha[:12]}", looked=looked, symbols=syms,
-                errors=errors + list(ferrors), absent=absent, fields=list(fields.items()))
+    raise CheckError(f"{path}: not a PE or Mach-O")
 
 
 def gather_pe(path, sha):
@@ -360,7 +341,7 @@ def gather(path):
     """(report, the build's map) for the binary at path."""
     fmt, binary, app = kind_of(path)
     sha = sha256_file(binary)
-    g = gather_elf(binary, sha) if fmt == "elf" else gather_pe(binary, sha) if fmt == "pe" else gather_macho(app, sha)
+    g = gather_pe(binary, sha) if fmt == "pe" else gather_macho(app, sha)
     if not g["looked"]:
         raise CheckError(f"{path}: no symbols to look for in a {fmt} binary")
     rep = build_report(path, g["fmt"], g["platform"], g["version"], sha, g["looked"], g["symbols"],

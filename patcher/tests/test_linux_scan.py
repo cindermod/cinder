@@ -1,7 +1,7 @@
 """linux.py's scan through cinder-scan, with a stand-in scanner (a small Python script that speaks
 the same protocol): the progress lines reach the live list, the map and errors reach the cache, a
 second start reuses the cache, a new scanner binary rescans, and a failed scan stops with an error.
-Whether the real cinder-scan finds the same as the Python finders is scanner/tests/golden.sh's job.
+Whether the real cinder-scan finds the right addresses is scanner/tests/golden.sh's job.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_scan.py`.
 """

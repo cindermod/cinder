@@ -35,7 +35,7 @@ Each run:
 - `3`: another run holds the lock, or a `mappipeline.py fetch` by hand is using `work/`.
 - `4`: the run itself stopped with an error (for example the disk filled up), or `last-run.json` couldn't be written.
 
-**Needs:** Python 3.11+, `brotli` 1.2 or newer (`pip install "brotli>=1.2"`), and `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux). The job never asks for anything.
+**Needs:** Python 3.11+, `brotli` 1.2 or newer (`pip install "brotli>=1.2"`), `patcher/requirements-scan.txt` for the win scan, and `cinder-scan` for the linux one. The job never asks for anything.
 
 ## Disk space
 

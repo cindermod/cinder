@@ -88,10 +88,10 @@ def test_patchmap_symbol_checks_use_the_channel_exe():
 def test_phxpatch_patches_the_channel_exes_as_the_app():
     from types import SimpleNamespace
     import phxpatch
-    stable = phxpatch.symbol_names(SimpleNamespace(path=os.path.join("C:\\", "x", "Discord.exe"), is_elf=False))
+    stable = phxpatch.symbol_names(SimpleNamespace(path=os.path.join("C:\\", "x", "Discord.exe")))
     assert len(stable) > 100
     for exe in ("DiscordPTB.exe", "DiscordCanary.exe"):
-        img = SimpleNamespace(path=os.path.join("C:\\", "x", exe), is_elf=False)
+        img = SimpleNamespace(path=os.path.join("C:\\", "x", exe))
         assert phxpatch.file_key(img) == "discord.exe"
         assert phxpatch.symbol_names(img) == stable
     assert phxpatch.file_key(SimpleNamespace(path="discord_media_core.dll")) == "discord_media_core.dll"

@@ -1,5 +1,5 @@
 //! Where Phoenix draws pictures, for showing some without their colours (platform/linux/grey_images.cpp).
-//! cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY). Checked on 2.0.101989; 2.0.101686 has
+//! Written here first, not ported. Checked on 2.0.101989; 2.0.101686 has
 //! paint_image only: its element panics don't name the element's type.
 //!
 //!   - paint_image: gpui's `Window::paint_image(&mut self, bounds, image bounds, corner radii, Arc<RenderImage>, frame,

@@ -1,5 +1,5 @@
-//! Cinder's own REST requests on Linux (runtime/core/rest.cpp): no Python finder, cinder-scan only
-//! (patcher/cinder_symbols.py LINUX_RUST_ONLY).
+//! Cinder's own REST requests on Linux (runtime/core/rest.cpp).
+//! Written here first, not ported.
 //!
 //! Linux inlines rest_request, tokio's Handle::enter and Handle::try_current into their callers, so
 //! the runtime builds the request future and reads tokio's context itself. What it needs for that:

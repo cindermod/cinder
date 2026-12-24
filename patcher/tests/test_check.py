@@ -151,7 +151,7 @@ def test_kind_of_reads_the_magic():
             with open(p, "wb") as f:
                 f.write(data)
             return p
-        assert check.kind_of(put("elf", b"\x7fELF\x02"))[0] == "elf"
+        elf = put("elf", b"\x7fELF\x02")
         assert check.kind_of(put("Discord.exe", b"MZ\x90\x00"))[0] == "pe"
         app = os.path.join(d, "Discord.app")
         binary = put("Discord.app/Contents/MacOS/Discord", b"\xcf\xfa\xed\xfe")
@@ -163,6 +163,11 @@ def test_kind_of_reads_the_magic():
             except check.CheckError:
                 continue
             raise AssertionError(f"accepted {bad}")
+        try:
+            check.kind_of(elf)
+            raise AssertionError("accepted a Linux build")
+        except check.CheckError as e:
+            assert "cinder-scan check" in str(e)
 
 
 def _run(argv, gather=None):

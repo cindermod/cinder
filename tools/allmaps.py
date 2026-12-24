@@ -674,18 +674,18 @@ class AiLook:
     def _show(self, t, old_name):
         a, m = self.answer, self.answer.get("found")
         plat = mapplatforms.adapter(*key(t), need_scan=False)
-        rust = "rust" if hasattr(plat, "scanner") and plat.scanner()[0] == "cinder-scan" else "python"
+        language = "rust" if mapsetup.scanner(t) == "cinder-scan" else "python"
         reasons = {n.removeprefix("symbol:"): why for n, why in [*(a.get("missing") or {}).items(), *(a.get("reasons") or ())]}
         change = t.get("change") or {}
         self.reviewer.show({
             "map": m, "stock": a["stock"], "exe": os.path.join(a["stock"], *plat.exe(a["stock"]).split("/")), "platform": t["platform"],
-            "arch": t["arch"], "base": self.edits, "finders_in": rust, "reasons": reasons,
+            "arch": t["arch"], "base": self.edits, "finders_in": language, "reasons": reasons,
             "excerpts": _read_json(os.path.join(self.root.excerpts, old_name)) if old_name else {},
             "result": {"target": self._title(t), "what_came_of_it": RESULTS[t["result"]][0], "why": t["why"], "notes": t["notes"],
                        "can_be_approved": t["result"] == "made", "checksum": mapverify.content_sha256(m) if m else None,
                        "found": {"symbols": t.get("symbols"), "fields": t.get("fields")}, "compared_with": change.get("map"),
                        "lost": change.get("lost", []) + change.get("fields_lost", []), "gained": change.get("gained", []),
-                       "field_values": (m or {}).get("fields") or {}, "not_found": reasons, "finders_are_in": rust, "fixed_so_far": self.fix or None}})
+                       "field_values": (m or {}).get("fields") or {}, "not_found": reasons, "finders_are_in": language, "fixed_so_far": self.fix or None}})
 
     def _talk(self, t, old, old_name):
         self._show(t, old_name)

@@ -469,19 +469,6 @@
    "reportOptionalMemberAccess": 1,
    "reportOptionalOperand": 1
   },
-  "scanner/tests/bench_scan.py": {
-   "reportArgumentType": 1,
-   "reportCallIssue": 1,
-   "reportOperatorIssue": 2
-  },
-  "scanner/tests/dump_index.py": {
-   "reportAttributeAccessIssue": 1,
-   "reportGeneralTypeIssues": 2,
-   "reportOptionalCall": 2
-  },
-  "scanner/tests/oracle.py": {
-   "reportOptionalSubscript": 2
-  },
   "tools/allmaps.py": {
    "reportArgumentType": 2,
    "reportAssignmentType": 1,

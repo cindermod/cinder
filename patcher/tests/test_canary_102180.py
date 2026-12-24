@@ -390,14 +390,6 @@ def test_a_broken_finder_is_a_missing_name(monkeypatch):
     assert "KeyError" in why["by_via"] and "ValueError" in why["bad_check"]
 
 
-def test_a_broken_finder_on_linux(monkeypatch):
-    monkeypatch.setattr(P, "LINUX_SYMBOLS", [("broken", broken), ("good", lambda img: 0)])
-    img = Img({}, b"\0" * 0x100)
-    img.is_elf = True
-    out, errors = P.symbols(img)
-    assert list(out) == ["good"] and [n for n, _ in errors] == ["broken"] and "ValueError" in errors[0][1]
-
-
 def test_out_of_memory_still_ends_the_scan(monkeypatch):
     def full(img):
         raise MemoryError

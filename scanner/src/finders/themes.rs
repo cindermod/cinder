@@ -198,7 +198,6 @@ mod tests {
         }).collect()
     }
 
-    // The same cases as in patcher/tests/test_lx_canary_102113.py.
     #[test]
     fn the_size_of_a_theme_and_its_id() {
         assert_eq!(def_size(&code("movzx eax, bl\nimul rcx, rax, 0xc28\nadd rax, rcx")), Some(0xc28));

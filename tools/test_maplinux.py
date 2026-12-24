@@ -1,5 +1,5 @@
 """Tests for the linux adapter of the patch map pipeline (tools/mapplatforms.py Linux) on small
-made-up files, with a stand-in cinder-scan (a Python script) and a stand-in for the Python finders:
+made-up files, with a stand-in cinder-scan (a Python script):
 python -m pytest tools/test_maplinux.py"""
 import base64
 import contextlib
@@ -95,14 +95,14 @@ open(opt["--errors"], "w").write(json.dumps(spec["errors"]))
 
 
 @contextlib.contextmanager
-def scanners(d, symbols=None, fields=None, errors=(), names=NAMES, native=True, py=True, fail=None):
-    """The linux adapter with a stand-in cinder-scan ($CINDER_SCAN, run through this Python) when
-    native, and a stand-in for the Python finders when py; both report the same scan."""
+def scanners(d, symbols=None, fields=None, errors=(), names=NAMES, native=True, fail=None):
+    """The linux adapter with a stand-in cinder-scan ($CINDER_SCAN, run through this Python), or
+    without one when not native."""
     syms, flds = found()
     symbols, fields = symbols or syms, fields or flds
     lin = mpl.PLATFORMS["linux"]
     saved_env = dict(os.environ)
-    saved = (mpl.Linux.scan_cmd, mpl.Linux.scan_python, mpl.Linux.python_ok, mpl.REPO)
+    saved = (mpl.Linux.scan_cmd, mpl.REPO)
     try:
         os.environ.pop("CINDER_SCAN", None)
         os.environ["PATH"] = os.path.join(d, "empty-path")
@@ -115,12 +115,9 @@ def scanners(d, symbols=None, fields=None, errors=(), names=NAMES, native=True, 
                                     "errors": [list(e) for e in errors], "fail": fail}).encode())
             os.environ["CINDER_SCAN"], os.environ["FAKE_SCAN_SPEC"] = script, spec
             mpl.Linux.scan_cmd = lambda self, helper: [sys.executable, helper]
-        mpl.Linux.python_ok = lambda self: (py, "the Python finders need numpy")
-        mpl.Linux.scan_python = lambda self, binary: (list(names), {n: dict(s) for n, s in symbols.items()},
-                                                      dict(fields), [tuple(e) for e in errors])
         yield lin
     finally:
-        mpl.Linux.scan_cmd, mpl.Linux.scan_python, mpl.Linux.python_ok, mpl.REPO = saved
+        mpl.Linux.scan_cmd, mpl.REPO = saved
         os.environ.clear()
         os.environ.update(saved_env)
 
@@ -189,38 +186,37 @@ def test_a_linked_binary_is_not_followed():
 def test_scanner_order():
     lin = mpl.PLATFORMS["linux"]
     exe = "cinder-scan.exe" if os.name == "nt" else "cinder-scan"
-    with tempfile.TemporaryDirectory() as d, scanners(d, native=False, py=False):
+    with tempfile.TemporaryDirectory() as d, scanners(d, native=False):
         ok, why = lin.available()                                   # nothing at all
-        assert not ok and "cinder-scan" in why and "cargo" in why and "numpy" in why
+        assert not ok and "cinder-scan" in why and "cargo" in why
         with pytest.raises(mpl.NotScannable):
             mpl.adapter("linux", "x64")
         built = os.path.join(mpl.REPO, "scanner", "target", "release", exe)    # 3. this checkout's build
         write(built, b"")
-        assert lin.scanner() == ("cinder-scan", built)
+        assert lin.scanner() == built
         on_path = os.path.join(d, "empty-path", exe)                           # 2. PATH
         write(on_path, b"")
         os.chmod(on_path, 0o755)
-        assert os.path.samefile(lin.scanner()[1], on_path)
+        assert os.path.samefile(lin.scanner(), on_path)
         given = os.path.join(d, "given-scan")                                  # 1. $CINDER_SCAN
         write(given, b"")
         os.environ["CINDER_SCAN"] = given
-        assert lin.scanner() == ("cinder-scan", given)
+        assert lin.scanner() == given
         os.environ["CINDER_SCAN"] = os.path.join(d, "missing")                 # passed over, as linux.py does
-        assert os.path.samefile(lin.scanner()[1], on_path)
+        assert os.path.samefile(lin.scanner(), on_path)
         os.remove(on_path)
         os.remove(built)
         ok, why = lin.available()
         assert not ok and "CINDER_SCAN=" in why and "is not a file" in why
-    with tempfile.TemporaryDirectory() as d, scanners(d, native=False, py=True):
-        assert lin.scanner() == ("python", None) and lin.available() == (True, "")
-        assert mpl.adapter("linux", "x64") is lin
+    with tempfile.TemporaryDirectory() as d, scanners(d):
+        assert lin.available() == (True, "") and mpl.adapter("linux", "x64") is lin
 
 
 def test_a_cinder_scan_from_other_source_is_passed_over():
     """It has other finders than the ones the map would be noted for (finders.txt). The checksum is read out of
     the file: nothing runs a program to ask it."""
     lin = mpl.PLATFORMS["linux"]
-    with tempfile.TemporaryDirectory() as d, scanners(d, native=False, py=True):
+    with tempfile.TemporaryDirectory() as d, scanners(d, native=False):
         top = os.path.join(mpl.REPO, "scanner")
         write(os.path.join(top, "Cargo.lock"), b"lock\n")
         write(os.path.join(top, "src", "main.rs"), b"fn main() {}\n")
@@ -233,18 +229,13 @@ def test_a_cinder_scan_from_other_source_is_passed_over():
         os.environ["CINDER_SCAN"] = given
         for content in (b"from before", mpl.SOURCE_MARK + b"0" * 64):
             write(given, content)
-            assert lin.scanner() == ("python", None) and f"given-scan {mpl.OTHER_SOURCE}" in lin.native()[1]
+            assert lin.native()[0] is None and f"given-scan {mpl.OTHER_SOURCE}" in lin.native()[1]
         write(built, b"\0" + mpl.SOURCE_MARK + source.encode() + b"text after it")
-        assert lin.scanner() == ("cinder-scan", built)                          # the next place has the right one
+        assert lin.scanner() == built                          # the next place has the right one
         write(given, mpl.SOURCE_MARK + source.encode())
-        assert lin.scanner() == ("cinder-scan", given)
+        assert lin.scanner() == given
         write(os.path.join(top, "src", "finders", "a.rs"), b"// b\n")           # a finder changed: both are old now
-        assert lin.scanner() == ("python", None)
-        lin.python_ok = lambda: (False, "no numpy")
-        try:
-            ok, why = lin.available()
-        finally:
-            del lin.python_ok
+        ok, why = lin.available()
         assert not ok and mpl.OTHER_SOURCE in why and "cargo" in why
 
 
@@ -254,18 +245,6 @@ def test_the_program_says_which_source_it_is_from():
     assert f'concat!("{mpl.SOURCE_MARK.decode()}", env!("CINDER_SCAN_SOURCE"))' in read("src", "main.rs")
     assert "cargo:rustc-env=CINDER_SCAN_SOURCE=" in read("build.rs")
     assert len(mpl.scanner_source(os.path.join(HERE, ".."))) == 64
-
-
-def test_python_ok_names_what_is_lacking():
-    import importlib.util
-    lin = mpl.PLATFORMS["linux"]
-    real = importlib.util.find_spec
-    importlib.util.find_spec = lambda m: None if m == "capstone" else real(m)
-    try:
-        ok, why = lin.python_ok()
-    finally:
-        importlib.util.find_spec = real
-    assert not ok and "capstone" in why
 
 
 def test_arm64_is_refused():
@@ -298,17 +277,6 @@ def test_map_shape_with_cinder_scan():
         assert m["checks"]["scanner"] == f"cinder-scan sha256:{helper}"
         assert json.load(open(path)) == m
         assert os.path.isfile(os.path.join(d, "out", "stable-linux-x64-2.0.101989.debug.jsonc"))
-
-
-def test_both_scanners_give_the_same_map():
-    maps = []
-    for native in (True, False):
-        with tempfile.TemporaryDirectory() as d, scanners(d, native=native):
-            _, m = mp.make_map(stock_folder(d), "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
-            maps.append(m)
-    assert maps[1]["checks"]["scanner"].startswith("python phxpatch patcher:")
-    a, b = ({k: v for k, v in m.items() if k not in ("checks", "made")} for m in maps)
-    assert a == b
 
 
 def test_gate_catches_a_wrong_head_and_a_wrong_sha():
@@ -371,6 +339,13 @@ def test_stock_folder_must_name_the_build():
         write(os.path.join(stock, "bin", "discord-phoenix"), make_elf())
         with pytest.raises(ValueError, match="phoenix-<build>"):
             mp.make_map(stock, "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
+
+
+def test_build_says_that_it_needs_cinder_scan(capsys):
+    with tempfile.TemporaryDirectory() as d, scanners(d, native=False):
+        out = os.path.join(d, "out")
+        assert mp.main(["build", stock_folder(d), "--channel", "stable", "--platform", "linux", "--cinder-min", "0.36.0", "--out", out]) == 1
+        assert "needs cinder-scan" in capsys.readouterr().err and not os.path.exists(os.path.join(out, NAME))
 
 
 # --- the map in linux.py

@@ -407,7 +407,7 @@ bool find_jump_table(const uint8_t* f) {
 #endif
 #ifndef _WIN32
 // Linux: the patcher reads the layout with a disassembler and passes it as fields (see
-// _linux_settings in patcher/phxpatch.py). The jump table is only patched if every one of its 31
+// search in scanner/src/finders/settings.rs). The jump table is only patched if every one of its 31
 // entries lands inside the dispatcher.
 bool layout_from_fields(const uint8_t* lo) {
     int64_t page = cinder_field("settings_page_off", -1), prev = cinder_field("settings_prev_off", -1);

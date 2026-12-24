@@ -104,7 +104,7 @@ def inline(rich=True):
 class FakeImage:
     """Each function in a slot of its own, TEXT + n * SLOT; isEmbedInline at INLINE."""
     def __init__(self, *funcs, rich=True):
-        self.text_rva, self.is_elf = TEXT, False
+        self.text_rva = TEXT
         blob, self.funcs = bytearray(b"\xcc" * (INLINE - TEXT)), []
         for n, f in enumerate(funcs):
             at = TEXT + n * SLOT

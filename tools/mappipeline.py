@@ -37,10 +37,10 @@ sign: done by hand. Asks for the key (32 bytes in base64) without echo; it stays
 written unless it is the one in patcher/map_pubkey.py. key-check asks the same way and only says whether
 it is that one.
 
-Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
-or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the
-arm64 builds of osx, ios, android and win (symbols only): tools/mapplatforms.py has an adapter per
-platform (and per arch where they differ), and the others say why they can't be scanned yet.
+Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan,
+fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the arm64 builds of osx, ios,
+android and win (symbols only): tools/mapplatforms.py has an adapter per platform (and per arch where
+they differ), and the others say why they can't be scanned yet.
 """
 import argparse
 import contextlib
@@ -66,7 +66,7 @@ import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapshape  # noqa: E402
 import mapverify  # noqa: E402
-from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
+from mapplatforms import NotScannable, ScanToolMissing, unpack_distro  # noqa: E402,F401
 import ownfolder  # noqa: E402
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
@@ -304,7 +304,8 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
            platforms=dm.PLATFORMS, arches=dm.ARCHES, timer=None):
     """The latest build of every channel, platform and arch the feed has: for each one an adapter
     can scan, download, unpack and make its map unless out has one. A target that can't be scanned
-    is skipped with the reason, and one that fails doesn't stop the others. Returns
+    is skipped with the reason, and one that fails doesn't stop the others. A target that could be
+    scanned if this host had the tools for it (ScanToolMissing) and has no map yet has failed. Returns
     [(name, status or what happened)]. timer: a Timer for the phases (feed, download, unpack, scan,
     map + static gate, total).
 
@@ -320,6 +321,10 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
         name = map_name(expect)
         try:
             plat = mapplatforms.adapter(b["platform"], b["arch"], need_scan=scan is None)
+        except ScanToolMissing as e:
+            have = os.path.isfile(os.path.join(out, name))
+            done.append((name, "has a map already" if have else f"failed: {e}"))
+            continue
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
             continue
@@ -338,6 +343,8 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
                 plat.unpack(distro, stock, unpacked)
             _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], os.path.join(run, target, "scan"), scan, timer)
             done.append((name, m["status"]))
+        except ScanToolMissing as e:
+            done.append((name, f"failed: {e}"))
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
         except Exception as e:                          # one target never fails the whole run
@@ -628,7 +635,11 @@ def main(argv=None):
         print(f"{path}: verified (unsigned: sign it next)")
         return 0
     if a.cmd == "build":
-        path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work, before=a.before, restore=a.restore)
+        try:
+            path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work, before=a.before, restore=a.restore)
+        except NotScannable as e:                    # a system without finders, or no cinder-scan here
+            print(e, file=sys.stderr)
+            return 1
         print(f"{path}: {m['status']} ({m['checks']['static']})")
         ram = peak_ram_mb()
         if ram:

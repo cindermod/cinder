@@ -29,7 +29,7 @@ PACKAGES = {"brotli": "nothing can be unpacked (1.2 or newer is needed)", "numpy
 if sys.platform == "win32":
     PACKAGES["truststore"] = "downloads can fail on a new PC"
 OLDEST = {"brotli": "1.2", "truststore": "0.10.5"}                # as in patcher/requirements-scan.txt
-NEEDS = {("win", "x64"): 2100, ("linux", "x64"): 2300, ("osx", "arm64"): 2500}    # MB for the Python scans
+NEEDS = {("win", "x64"): 2100, ("osx", "arm64"): 2500}    # MB for the Python scans
 NATIVE_NEEDS = 800                       # MB for cinder-scan
 OTHER = 2500                             # a target nobody has measured
 SPARE = 700                              # MB that stay free for everything else on the machine
@@ -81,8 +81,8 @@ def native():
 
 
 def scanner(target):
-    """What scans this target here: "cinder-scan" or "python"."""
-    return "cinder-scan" if hasattr(mapplatforms.PLATFORMS.get(target["platform"]), "native") and native() else "python"
+    """What scans this target: "cinder-scan" or "python"."""
+    return "cinder-scan" if hasattr(mapplatforms.PLATFORMS.get(target["platform"]), "native") else "python"
 
 
 def needs(target, state=None):
@@ -171,7 +171,8 @@ def look(root_path, targets=(), state=None, feed=None):
     if helper:
         say(True, "cinder-scan", helper)
     else:
-        say(None, "cinder-scan", (other or "not here") + ": Linux maps take minutes and over 2 GB instead of seconds and 0.7 GB. "
+        say(False if any(scanner(t) == "cinder-scan" for t in targets) else None, "cinder-scan",
+            (other or "not here") + ": Linux builds can't be scanned. "
             + ("It can be built here" if cargo else "Building it needs Rust (https://rustup.rs) and a C compiler"))
     say(True if cargo else None, "Rust", cargo or "not here: only needed to build cinder-scan and for --ai to change Linux finders")
     total, free = hostinfo.memory()
@@ -227,7 +228,7 @@ def install(ask, log=print, run=subprocess.run):
             else:
                 log(f"That didn't work:\n{(r.stderr or r.stdout or '').strip()[-1500:]}")
     if not native() and mapfix.cargo():
-        if ask("Build cinder-scan here? It makes Linux maps fast, and takes from a few minutes to a quarter of an hour."):
+        if ask("Build cinder-scan here? Linux maps need it, and it takes from a few minutes to a quarter of an hour."):
             scanner_folder = os.path.join(REPO, "scanner")                    # and its own target/, where native() looks
             r = run([mapfix.cargo(), "build", "--release", "--locked", "--jobs", str(hostinfo.build_jobs())], cwd=scanner_folder,
                     env=os.environ | {"CARGO_TARGET_DIR": os.path.join(scanner_folder, "target")},

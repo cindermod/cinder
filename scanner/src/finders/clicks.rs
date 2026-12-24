@@ -1,5 +1,5 @@
-//! Message clicks on Linux (runtime/ui/click_actions.cpp, MessageClickActions): no Python finder,
-//! cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY).
+//! Message clicks on Linux (runtime/ui/click_actions.cpp, MessageClickActions).
+//! Written here first, not ported.
 //!
 //!   - click_msg_edit_handler, click_msg_reply_handler: what the message menu's Edit and Reply entries
 //!     run, `handler(&WeakEntity<ChatPaneView>, &mut &mut App, &message id, &mut Window) -> usize`.

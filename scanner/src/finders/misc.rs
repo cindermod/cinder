@@ -160,11 +160,13 @@ pub fn viewport(s: &Scan) -> R<Fields> {
     Ok(vec![("ui_window_viewport".into(), score[0].1 as i64)])
 }
 
+/// `mov byte ptr [r + 0x6a], 0`; r12, which canary 2.0.102113 uses, takes one byte more (0x24).
+const CLEAR_6A: &str = r"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00";
+
 /// `_lx_scroll_handle`: Interactivity's tracked_scroll_handle, from gpui's div prepaint.
 pub fn scroll_handle(s: &Scan) -> R<Fields> {
     let mut offs = BTreeSet::new();
-    // `[r + 0x6a]`; r12, which canary 2.0.102113 uses, takes one byte more (0x24)
-    for &f in s.lx_scan(r"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", None, Some(0x100)).keys() {
+    for &f in s.lx_scan(CLEAR_6A, None, Some(0x100)).keys() {
         let mut loads: HashMap<String, i64> = HashMap::new();
         let (mut bounds, mut clear): (Option<String>, Option<String>) = (None, None);
         for x in s.lx_body(f, Some(0x100))? {
@@ -208,7 +210,7 @@ pub fn rail_items(s: &Scan) -> R<Fields> {
 }
 
 /// `_lx_listener_fields`: Interactivity's mouse-down listeners Vec and App's propagate_event byte.
-/// And, cinder-scan only, `listeners_mouse_move`, as phxpatch's _listener_fields finds it on Windows:
+/// And `listeners_mouse_move`, as phxpatch's _listener_fields finds it on Windows:
 /// the listeners that call Hitbox::is_hovered and read the event's position but no button are pushed
 /// to two Vecs 0x18 apart (move and the one after it); gpui keeps the first at mouse-down + 0x48
 /// (down, up, pressure, move). Left out, with a note, where that does not hold.
@@ -326,6 +328,7 @@ pub fn request_frame_force(s: &Scan) -> R<Fields> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::util::bre;
     use super::*;
 
     fn ins(text: &str) -> Vec<Ins> {
@@ -354,6 +357,14 @@ mod tests {
                            ("cmp rdx, 9", "cmp rdx, 5")] {                    // another SmallVec
             assert!(IS_HOVERED.contains(from));
             assert!(!is_hovered_shape(&ins(&IS_HOVERED.replace(from, to))), "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn the_scroll_handles_register_may_be_r12() {
+        for (code, fits) in [(&b"\x41\xc6\x44\x24\x6a\x00"[..], true), (b"\x41\xc6\x46\x6a\x00", true), (b"\xc6\x43\x6a\x00", true),
+                             (b"\x41\xc6\x44\x24\x6b\x00", false), (b"\xc6\x44\x6a\x00\x00", false)] {
+            assert_eq!(bre(CLEAR_6A).is_match(code), fits, "{code:x?}");
         }
     }
 

@@ -19,8 +19,9 @@ pub struct Native {
     alone: Vec<(&'static str, String)>,
 }
 
-pub fn symbol(s: &Scan, name: &str) -> R<u64> {
-    let n = find(s)?;
+pub fn symbol(s: &Scan, name: &str) -> R<u64> { lookup(&*find(s)?, name) }
+
+fn lookup(n: &Native, name: &str) -> R<u64> {
     if let Some(&(_, v)) = n.syms.iter().find(|p| p.0 == name) { return Ok(v); }
     if let Some((_, e)) = n.alone.iter().find(|p| p.0 == name) { return Err(Miss::Error(e.clone())); }
     // Python raises KeyError here (the text part failed); report its error instead.
@@ -1157,15 +1158,7 @@ fn stores_id_pair(head: &[Ins]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Instructions from "address mnemonic operands" lines.
-    fn code(lines: &str) -> Vec<Ins> {
-        lines.trim().lines().map(|l| {
-            let mut p = l.trim().splitn(3, ' ');
-            let address = u64::from_str_radix(p.next().unwrap(), 16).unwrap();
-            Ins { address, size: 4, mnemonic: p.next().unwrap().into(), op_str: p.next().unwrap_or("").into() }
-        }).collect()
-    }
+    use crate::dis::tests::code;
 
     // SelectOption::new(out, value: &str, label: &str) and its twin with a SharedString label, as on
     // stable 2.0.101686 and 2.0.101989 (shortened).
@@ -1192,6 +1185,7 @@ mod tests {
         assert_ne!(a, other);
         assert_eq!(one_function(vec![(0x10, a.clone(), 18), (0x110, copy.clone(), 43)], "x"), Ok(0x110));
         assert_eq!(one_function(vec![(0x10, a.clone(), 1)], "x"), Ok(0x10));
+        assert_eq!(one_function(vec![(0x10, a.clone(), 7), (0x110, copy.clone(), 7)], "x"), Ok(0x10));   // the first on a tie
         assert_eq!(one_function(vec![(0x10, a, 1), (0x110, copy, 2), (0x210, other, 500)], "x"),
                    Err(Miss::Error("x: 2 different functions fit".into())));
         assert_eq!(one_function(vec![], "x"), Err(Miss::Error("x: not found".into())));
@@ -1330,7 +1324,6 @@ mod tests {
             .map(|x| Ins { address: x.address(), size: x.len() as u8, mnemonic: x.mnemonic().unwrap().into(), op_str: x.op_str().unwrap().into() }).collect()
     }
 
-    /// The heads patcher/tests/test_canary_drift.py checks the Python with.
     #[test]
     fn app_notify_stores_its_id_pair() {
         // 2.0.102086: six pushes, sub rsp, 0xc8; mov ebp, edx; ..; mov [rsp], esi; mov [rsp + 4], edx
@@ -1341,6 +1334,18 @@ mod tests {
                   "4156534883ec284c89cb4d89c14989c889d189f24889fe4c8d7424104c89",   // mov ecx, edx, no stores
                   "893424895c2404"];   // the high half from a register that is not edx
         for hex in no { assert!(!stores_id_pair(&head(hex)), "{hex}"); }
+    }
+
+    #[test]
+    fn a_missing_optional_part_is_only_its_own_miss() {
+        let mut n = Native { syms: vec![("ui_select_new", 0x10)], fields: Vec::new(), text_error: None, alone: Vec::new() };
+        assert_eq!(lookup(&n, "ui_select_new"), Ok(0x10));
+        assert_eq!(lookup(&n, OPTION_NEW), Err(Miss::Error(format!("_linux_native has no {OPTION_NEW}"))));
+        n.text_error = Some("no text".into());
+        n.alone.push((OPTION_NEW, "no option".into()));
+        assert_eq!(lookup(&n, "ui_select_new"), Ok(0x10));
+        assert_eq!(lookup(&n, "ui_app_notify"), Err(Miss::Error("no text".into())));
+        assert_eq!(lookup(&n, OPTION_NEW), Err(Miss::Error("no option".into())));
     }
 
     #[test]
