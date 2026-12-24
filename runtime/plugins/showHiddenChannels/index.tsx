@@ -519,9 +519,7 @@ export default definePlugin({
     name: "ShowHiddenChannels",
     description: "Shows hidden channels. Discord heavily limited this functionality.",
     authors: [Devs.BigDuck, Devs.AverageReactEnjoyer, Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.Rini],
-    privacy: [
-        { text: "Shows channels you can't open, and who is in the voice channels among them." },
-    ],
+    privacy: [],
     security: [],
     tags: ["Servers", "Utility"],
     settings,
