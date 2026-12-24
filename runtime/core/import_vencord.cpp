@@ -11,20 +11,6 @@
 #include "core/log.h"
 using json = nlohmann::json;
 
-namespace {
-bool fits(const PluginOption& o, const json& v) {
-    switch (o.type) {
-    case OptionType::Boolean: return v.is_boolean();
-    case OptionType::Number: return v.is_number();
-    case OptionType::String: return v.is_string();
-    case OptionType::Select:
-        for (const SelectChoice& c : o.choices) if (c.value == v) return true;
-        return false;
-    }
-    return false;
-}
-}  // namespace
-
 // Returns the number of plugins imported, -1 if the file is not a Vencord backup.
 int cinder_import_vencord(const std::string& text) {
     json d = json::parse(text, nullptr, false);
@@ -40,7 +26,7 @@ int cinder_import_vencord(const std::string& text) {
         if (vp.contains("enabled") && vp["enabled"].is_boolean()) cinder_setting_set(p.name, "enabled", vp["enabled"]);
         for (const PluginOption& o : p.options) {
             auto v = vp.find(o.key);
-            if (v != vp.end() && fits(o, *v)) { cinder_setting_set(p.name, o.key, *v); values++; }
+            if (v != vp.end() && option_fits(o, *v)) { cinder_setting_set(p.name, o.key, *v); values++; }
         }
         // Keys with no typed option here (Vencord's CUSTOM and BIGINT settings, private settings,
         // lists such as CustomRPC's profiles) are the plugin's own data: copied as they are, since

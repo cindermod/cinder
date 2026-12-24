@@ -3,8 +3,17 @@ import hashlib
 import os
 import re
 import struct
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+from buildinfo import RUNTIME_DLL  # noqa: E402
 
 QJS_MARK = re.compile(rb"CINDER-QUICKJS-COMMIT:([0-9a-f]{40}(?:-dirty)?|unknown)")
+
+
+def has_probes(data):
+    """Whether a runtime was built with the research probes (runtime\\build.cmd probes): only then it names their file."""
+    return b"probes.txt" in data or "probes.txt".encode("utf-16-le") in data
 
 
 def packed_dll(raw):
@@ -26,9 +35,9 @@ def packed_dll(raw):
         pos += 8
         if size > len(raw) - pos:
             raise ValueError("truncated installer file")
-        if name.lower() == b"vpcore.dll":
+        if name.lower() == RUNTIME_DLL.encode():
             if dll is not None:
-                raise ValueError("duplicate vpcore.dll")
+                raise ValueError(f"duplicate {RUNTIME_DLL}")
             dll = raw[pos:pos + size]
         pos += size
     if not dll or pos != len(raw):

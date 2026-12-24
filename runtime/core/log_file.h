@@ -7,7 +7,7 @@
 // Anything else stays exactly as it is, also a file that doesn't begin as a log of Cinder's (cinder_log_start), and that log isn't written. There is no other file instead: nobody would look for
 // it, and it would need the same care everywhere. The other logs say so once. The same in patcher/buildinfo.py (open_log).
 #pragma once
-#include "core/log_clean.h"
+#include "log_clean.h"
 #include <cerrno>
 #include <filesystem>
 #include <optional>

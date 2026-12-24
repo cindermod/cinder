@@ -5,6 +5,8 @@ rem   minhook_detours_test.cmd          x64 (on this machine)
 rem   minhook_detours_test.cmd arm64    ARM64 (the gate's ARM64 encoding): runs on an ARM64 machine;
 rem                                     an x64 one only builds out\mhd-arm64\minhook_detours_test.exe
 setlocal
+rem (not for arm64: a real ARM64 machine is no virtual machine for tests)
+if /i not "%~1"=="arm64" (call "%~dp0..\..\installer\tests\only_vm.cmd" || exit /b 2)
 set VCB=C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build
 set O=out\mhd& set VCV=vcvars64.bat& set RUN=1
 if /i "%~1"=="arm64" (

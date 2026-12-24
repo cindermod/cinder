@@ -6,7 +6,7 @@
 import contextlib, hashlib, json, logging, logging.handlers, os, re, stat, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
-# under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
+# under <bundle>/patcher (for patcher_hash) and the runtime sits next to Cinder.exe.
 FROZEN = bool(getattr(sys, "frozen", False))
 HERE = os.path.join(sys._MEIPASS, "patcher") if FROZEN else os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -15,8 +15,44 @@ DEFAULT_SOURCE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Discord")
 # phoenix-<ver> folder (discord-packaging.json's runtime_executable names it too).
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 CHANNEL_EXES = {"stable": "Discord.exe", "ptb": "DiscordPTB.exe", "canary": "DiscordCanary.exe"}
-DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") if FROZEN
-                   else os.path.join(REPO, "runtime", "out", "vpcore.dll"))
+# The runtime's file name: in Cinder's folder, in every patched build, and in the loader that the patched Discord.exe
+# gets (phxpatch.add_entry_loader, winarm64_patch.py). A patch map records that loader, so another name needs new maps,
+# and a cinder_min in them that keeps older Cinders away.
+RUNTIME_DLL = "cindercore.dll"
+OLD_RUNTIME_DLL = "vpcore.dll"   # its name before Cinder 0.96.0
+
+
+def runtime_in(folder):
+    """The runtime's path in Cinder's folder. An updater or install.ps1 from before 0.96.0 puts the new release's
+    runtime there under its old name; the next build copies it under the new one."""
+    new, old = os.path.join(folder, RUNTIME_DLL), os.path.join(folder, OLD_RUNTIME_DLL)
+    return old if os.path.isfile(old) and not os.path.isfile(new) else new
+
+
+def rename_old_runtime(runtime, app):
+    """The path to use for `runtime`. In Cinder's installed folder `app` a runtime with the old name gets the new one.
+    Never in a downloaded update (its receipt lists every file) or in app.prev (the older Cinder looks for the old name).
+    Deletes and replaces nothing: when something has the new name already, or a link is in the way, all stays as it is."""
+    norm = lambda p: os.path.normcase(os.path.abspath(p))                                        # noqa: E731
+    if norm(runtime) != norm(os.path.join(app, OLD_RUNTIME_DLL)):
+        return runtime
+    new, home = os.path.join(app, RUNTIME_DLL), os.path.dirname(app)
+    above = [os.path.dirname(home)] if os.path.basename(home) in ("ptb", "canary") else []      # Cinder\ptb\app: Cinder too
+    try:
+        if not os.path.lexists(new) and not any(map(_is_link, (*above, home, app, runtime))):
+            os.rename(runtime, new)      # one step: the file always has one of the two names. Windows refuses a name that is taken
+    except OSError:      # another Cinder.exe did it just now, or the file is in use: the next run tries again
+        pass
+    return runtime_in(app)
+
+
+def _is_link(path):
+    st = os.lstat(path)
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT: junctions too
+
+
+DEFAULT_RUNTIME = (runtime_in(os.path.dirname(sys.executable)) if FROZEN
+                   else os.path.join(REPO, "runtime", "out", RUNTIME_DLL))
 # Every patcher source a Windows build depends on: a change to any of them makes builds stale.
 # installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
 PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
@@ -292,11 +328,12 @@ def restart_old_logs(home):
 
 def log_to(log, home, name):
     """Sends this logger's lines into the log of that name in home, and starts old logs there again first. When something
-    else is in its place there is no log file, and that is said once."""
-    refused = restart_old_logs(home)
+    else is in its place there is no log file, and that is said once. Gives whether there is one."""
+    refused, written = restart_old_logs(home), True
     try:
         log.addHandler(LogFile(home, name))
     except OSError as e:
+        written = False
         log.addHandler(logging.NullHandler())
         if sys.stderr is not None:
             print(f"cinder: {name} isn't written: {e.args[-1] if len(e.args) == 1 else e.strerror}. "
@@ -304,6 +341,7 @@ def log_to(log, home, name):
     for what in refused:
         if what != name:
             log.warning("%s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", what)
+    return written
 
 
 def read_log(home, name):
@@ -370,6 +408,11 @@ def channel_of(source):
     return "ptb" if base.endswith("ptb") else "canary" if base.endswith("canary") else "stable"
 
 
+def win_discord(source, name):
+    """The Discord a patch map for source\\<name> must be made for (mapapply.check_map)."""
+    return {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
+
+
 def channel_source(channel):
     """Discord's own install folder for a channel (%LOCALAPPDATA%\\DiscordPTB, ...)."""
     return os.path.join(os.path.dirname(DEFAULT_SOURCE), CHANNEL_DIRS[channel])
@@ -392,6 +435,18 @@ def app_exe(folder):
     if os.path.isfile(os.path.join(folder, guess)):
         return guess
     return next((n for n in CHANNEL_EXES.values() if os.path.isfile(os.path.join(folder, n))), guess)
+
+
+def is_arm64(folder):
+    """Whether the Discord in a phoenix-<ver> folder is the one for Windows on ARM, which has the same version numbers. Its
+    program decides, not the PC: the x64 one works there too. False when it can't be told (installer/pe.h, install.ps1 Pe-Arch)."""
+    try:
+        with open(os.path.join(folder, app_exe(folder)), "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return False
+    at = int.from_bytes(head[0x3c:0x40], "little")
+    return len(head) >= 0x40 and head[:2] == b"MZ" and head[at:at + 6] == b"PE\0\0\x64\xaa"
 
 
 def folder_name(version):
@@ -445,6 +500,42 @@ def pick_version(source):
     return vs[-1][1]
 
 
+IN_USE = 8   # update.build's result when a program runs from the old build: nothing is wrong, it can be built once that is closed
+
+
+def running_from(folder, unsure=False):
+    """The name of a program that runs from folder (Windows), or None. Windows lets such a folder be moved,
+    and most of it be deleted, when nothing in it is open and the program was started in another directory.
+    Asked of the exes and not of the process list: that goes on naming a moved program's old place. Windows
+    refuses to open a running exe for writing (32, a sharing violation), wherever it is now.
+    An exe that can't be opened for another reason (5: read-only, no right to) may be running or not, and
+    so may one in a folder that can't be read: unsure=True counts both, for a caller that is about to delete."""
+    if os.name != "nt":
+        return None     # (elsewhere a running program keeps its files when they are moved or deleted)
+    import _winapi, time
+    unread = []
+    for root, _, files in os.walk(folder, onerror=unread.append):
+        for f in files:
+            if not f.lower().endswith(".exe"):
+                continue
+            for _ in range(10):     # a virus scanner that looks at it lets go of it soon
+                try:
+                    _winapi.CloseHandle(_winapi.CreateFile(os.path.join(root, f), _winapi.GENERIC_WRITE, 3, 0,
+                                                           _winapi.OPEN_EXISTING, 0, 0))     # 3: shared
+                    held = False
+                except OSError as e:
+                    held = e.winerror in (32, 33) or unsure and e.winerror not in (2, 3)    # (2, 3: gone)
+                if not held:
+                    break
+                time.sleep(0.1)
+            else:
+                return f
+    unread = [e for e in unread if getattr(e, "winerror", None) not in (2, 3)]     # (2, 3: gone)
+    if unsure and unread:
+        return f"a program in {os.path.basename(unread[0].filename or folder)} (can't be read)"
+    return None
+
+
 def sha256_file(path):
     """The one copy (linux.py and install/make_manifest.py import it)."""
     h = hashlib.sha256()
@@ -482,6 +573,45 @@ def map_finders(m):
     said = checks.get("scanner") if isinstance(checks, dict) else None
     found = re.search(r" finders:([0-9a-f]{64})\Z", said) if isinstance(said, str) else None
     return found[1] if found else None
+
+
+DISCORD_BUILD_RE = re.compile(r"phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?")   # as is_build_name in installer.cpp
+
+
+def is_link(path):
+    """A symbolic link, a junction, or anything else that leads somewhere else. True when that can't be told."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def discord_in(folder):
+    """The first folder in FOLDER (or that one) that has a copy of Discord's app, or can't be read; None without one. The same
+    signs as the installers' is_phoenix: the marker, Discord's own state, .cinder-keep, or a build. No link is followed."""
+    if is_link(folder) or not os.path.isdir(folder):
+        return None
+    try:
+        with os.scandir(folder) as it:
+            names = {e.name.lower(): e.path for e in it}
+    except OSError:
+        return folder
+    if names.keys() & {".cinder-phoenix", ".cinder-keep"} or os.path.isfile(os.path.join(folder, "install-state", "phoenix.toml")) or any(
+            DISCORD_BUILD_RE.fullmatch(n) and os.path.isdir(p) for n, p in names.items()):
+        return folder
+    return next(filter(None, map(discord_in, names.values())), None)
+
+
+def overlap(a, b):
+    """Whether two folders are the same one, or one is in the other, however their paths are written."""
+    a, b = (os.path.normcase(os.path.realpath(p)) for p in (a, b))
+    try:
+        return os.path.commonpath((a, b)) in (a, b)
+    except ValueError:   # (on two drives)
+        return False
 
 
 if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FOLDER <what a helper said

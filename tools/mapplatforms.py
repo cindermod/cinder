@@ -328,9 +328,9 @@ class Win(Platform):
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):
             raise ValueError(f"{stock}: the stock folder must be Discord's phoenix-<build> folder")
-        runtime = os.path.join(work, "vpcore-placeholder.dll")
+        runtime = os.path.join(work, "cindercore-placeholder.dll")
         with open(runtime, "wb") as f:
-            f.write(b"placeholder: the map only records the entry loader that loads vpcore.dll\n")
+            f.write(b"placeholder: the map only records the entry loader that loads cindercore.dll\n")
         rc = update.build(source=os.path.dirname(os.path.normpath(stock)), out=work, version=name,
                           force=True, runtime=runtime, use_maps=False)
         folder = os.path.join(work, name)
@@ -904,7 +904,7 @@ class WinArm64(Arm64Symbols):
     IMAGE_FILE_MACHINE_ARM64). The mac arm64 finders run on Discord.exe through
     patcher/pe_arm64.py; patcher/winarm64_patch.py makes its edits, as update.build does on x64:
     crash-reports-off (the crash gate's DSN checks, which then leave the symbols) and the entry
-    loader (.vpload, loads vpcore.dll). Every symbol is optional until the ARM64 runtime has run on
+    loader (.vpload, loads cindercore.dll). Every symbol is optional until the ARM64 runtime has run on
     a device. The stock folder is Discord's phoenix-<build> folder, as on x64."""
     name = "win"
     EXES = ("Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe")

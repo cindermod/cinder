@@ -49,6 +49,16 @@ static nlohmann::json random_value(std::mt19937& rng, int depth) {
     }
 }
 
+// menu_emoji_from_url on the three words of an Option<String>; the id, 0 for none.
+static uint64_t emoji_of(uint64_t capacity, const std::string& url, bool* animated = nullptr) {
+    uint64_t words[3] = {capacity, (uint64_t)url.data(), url.size()}, id = 0;
+    bool moves = false;
+    auto read = [](const void* from, void* to, size_t n) { memcpy(to, from, n); return true; };
+    if (!menu_emoji_from_url((uint64_t)words, read, id, moves)) return 0;
+    if (animated) *animated = moves;
+    return id;
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     // The review's case and its relatives: a type that isn't a string, or isn't known.
@@ -101,6 +111,18 @@ int main() {
         MenuJsonItem m = menu_json_item(nlohmann::json(5));
         return m.id.empty() && m.plugin.empty() && !m.disabled;
     });
+
+    // The emoji picker's emoji, by its image URL.
+    const std::string still = "https://cdn.discordapp.com/emojis/123.webp";
+    check("a custom emoji's id", [&] { bool a = true; return emoji_of(still.size(), still, &a) == 123 && !a; });
+    check("an animated emoji", [&] {
+        const std::string gif = "https://cdn.discordapp.com/emojis/123.gif?size=32", webp = still + "?size=32&animated=true";
+        bool a = false, b = false;
+        return emoji_of(gif.size(), gif, &a) == 123 && a && emoji_of(webp.size() + 9, webp, &b) == 123 && b;
+    });
+    check("no URL, with another emoji's left behind it: none", [&] { return emoji_of(UINT64_MAX, still) == 0; });
+    check("a capacity no string has, or one below the length: none", [&] { return emoji_of(1ull << 63, still) == 0 && emoji_of(5, still) == 0; });
+    check("a URL without an emoji: none", [&] { const std::string x = "https://cdn.discordapp.com/icons/123.webp"; return emoji_of(x.size(), x) == 0; });
 
     // Random items: nothing throws. 3000 menus of up to 5 items each, a fixed seed.
     std::mt19937 rng(20261223);
