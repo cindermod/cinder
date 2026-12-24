@@ -407,6 +407,5 @@ panel's own hitbox.
 On Linux 2.0.101989 and 2.0.102170 the picker shows another menu than that builder's: a list of the server menu's
 records (section 1, type B), made by `menu_emoji_records_build(out, &emoji, has image link)`. Cinder adds its records
 to that list as in the server menu, with Phoenix's icon index at +0x496; clicks come back by id to
-`menu_emoji_records_click` or `_click_2`, one for each kind of picker that opens it. Checked live there with the message
-box's picker, not with the one for reactions.
-Windows 2.0.101989 has both builders as well and Cinder adds nothing there yet.
+`menu_emoji_records_click` or `_click_2`, one for each kind of picker that opens it. Checked live there with the
+pickers for messages and for reactions. Windows 2.0.101989 has both builders as well and Cinder adds nothing there yet.
