@@ -363,7 +363,7 @@ GROUPS = [
               "masked_link_", "gif_picker_", "gif_tab_", "picker_")),
     ("text drawing", ("text_", "wrapped_line_", "shaped_line_", "rich_text_glyph", "paint_", "icon_names",
                       "display_name_")),
-    ("widgets", ("ui_", "user_panels_", "scroll_handle_", "slider_", "smol_str_")),
+    ("widgets", ("ui_", "div_element_", "user_panels_", "scroll_handle_", "slider_", "smol_str_")),
     ("live events", ("gateway_", "ws_", "bytes_static_")),
     ("server requests", ("rest_", "tokio_")),
     ("navigation", ("deep_link_",)),
