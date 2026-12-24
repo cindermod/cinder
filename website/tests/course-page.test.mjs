@@ -162,7 +162,7 @@ test('a plugin of their own, with help in stages and values that stay', { skip, 
       await pressOn(button(id, 'Put it in'), touch);
       await browser.until(`${inStep(id, LINES)}.map((line) => line.textContent.replace(/\\n$/, '')).join('\\n').length !== ${before}`, 4000);
     }
-    assert.ok((await code()).includes('message.content = message.content.replaceAll("grüß \\"dich\\"", "moin $& 👋🏽");'), await code());
+    assert.ok((await code()).includes('message.content = message.content.replaceAll("grüß \\"dich\\"", "moin $$& 👋🏽");'), await code());
     await browser.until(`${button(id, 'Check')}.disabled === false`, 20000);
     await pressOn(button(id, 'Check'), touch);
     await browser.until(`!!${inStep(id, '.answer.good')}[0]`, 45000);

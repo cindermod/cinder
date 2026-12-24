@@ -7,6 +7,9 @@ const EMPTY = `    onBeforeMessageSend(channelId, message) {
         ${GAP}
     },`;
 
+// The reader's two texts as the end of our line. In the second one, a $ before some signs has a meaning of its own.
+const swap = ({ from, to }) => `.replaceAll(${JSON.stringify(from)}, ${JSON.stringify(to.replace(/\$(?=[$&`'])/g, '$$$$'))});`;
+
 const helper = (rest) => `import definePlugin from "@utils/types";
 
 export default definePlugin({
@@ -66,15 +69,14 @@ export default {
       },
       task: 'Write the one line that is missing, so that the change above happens. It goes where “your line goes here” stands. There is more than one right way: we try your plugin out and look at what arrives.',
       hint: 'Say it in words first: the text of the message should be the text of the message, with one thing replaced by another. In code, the place where it ends up comes first, then a =, then what goes in there.',
-      blocks: ({ from, to }) => [
+      blocks: (words) => [
         ['message.content', 'The text of the message, as you typed it. You need it twice: once to read it, once to change it.'],
         [' = ', 'Puts what is on the right into what is on the left.'],
-        [`.replaceAll(${JSON.stringify(from)}, ${JSON.stringify(to)});`, 'Belongs right behind a text. It looks for the first thing in the brackets and puts the second one there, everywhere.'],
+        [swap(words), 'Belongs right behind a text. It looks for the first thing in the brackets and puts the second one there, everywhere.'],
       ],
       begin: ['message.content = ', 'This says: the new text of the message is … What is missing is the old text, with your change in it.'],
       show: {
-        code: (code, { from, to }) =>
-          code.includes(GAP) ? code.replace(GAP, () => `message.content = message.content.replaceAll(${JSON.stringify(from)}, ${JSON.stringify(to)});`) : code,
+        code: (code, words) => code.replace(GAP, () => `message.content = message.content${swap(words)}`),
         text: 'This is one way to do it. Press the new line to read what each part is for, or “Bring my code back” to go on with yours.',
       },
       async check({ send, words: { from, to }, code }) {

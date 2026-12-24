@@ -213,6 +213,11 @@ test('the building blocks make a right line', async () => {
     let now = { code: start, at: null };
     for (const block of [text, is, text, change]) now = putBlock(now.code, step.gap, now.at, block);
     assert.ok((await checkStep(step, runner, now.code, { start })).ok, now.code);
+    for (const to of ['a $& b', '$$', "$'$`", '5 $', 'ü "x" \\']) {
+      const words = { from: 'o/', to };
+      const { ok, say } = await checkStep(step, runner, shownCode(level, i, start, words), { start, words });
+      assert.ok(ok, `${to}: ${say}`);
+    }
     assert.equal(putBlock('nothing', step.gap, null, 'x'), null);
     assert.ok(now.code.includes(step.begin[0]));
   }
