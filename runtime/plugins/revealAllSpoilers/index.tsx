@@ -20,7 +20,7 @@
  * Cinder port of Vencord's RevealAllSpoilers (Devs.whqwert).
  *
  * There is no spoiler element to click for us, so Cinder tells Phoenix that a message's spoilers are
- * open (ui/spoilers.cpp, Windows only for now) until you open another channel, as leaving the
+ * open (ui/spoilers.cpp, Windows and Linux) until you open another channel, as leaving the
  * channel closes them on web Discord. Ctrl+click works anywhere on a message with a spoiler, and
  * the message menu has it too. Spoilers in the text only: not images and files marked as one.
  */

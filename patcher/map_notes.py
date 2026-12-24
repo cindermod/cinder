@@ -38,6 +38,7 @@ FIELDS = {
     "rail_items": "RailView (server list): offset of its item slice (pointer; length follows)",
     "pane_composer": "chat pane: offset of the composer's Entity<RichTextState>",
     "content_props_message_id": "MessageContentProps: offset of the message id",
+    "header_name_color": "message author's name colour (an option): offset of its four floats",
     "reply_ref_id": "reply preview props: offset of the replied-to message id",
     "reply_author_name_len": "reply preview props: offset of the author name's Arc<str> length "
                              "(the pointer is the word before)",

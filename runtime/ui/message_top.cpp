@@ -6,7 +6,8 @@
 // Phoenix builds a message's content with its node API (Rc node handles; docs/ui-inject-research.md),
 // not by returning GPUI elements, so the message:<id> way (wrapping a returned element) cannot reach
 // inside it. msg_text_build(parent, &env) -> parent adds the message text, and what follows it, to
-// the content column under the header (0x6baa7f2 on 2.0.101321, 0x6fdcfb6 on 2.0.101652). The
+// the content column under the header (0x6baa7f2 on 2.0.101321, 0x6fdcfb6 on 2.0.101652; Linux: 0x11210383
+// on 2.0.102170, with the same arguments and env). The
 // detour adds one child to that column first: a keyed element (Phoenix's own reaction bar is one)
 // whose closure builds the slot's tree with native_tree_build when Phoenix lays it out. So the
 // slot's elements sit between the header and the text, at the text's inset.
@@ -190,7 +191,7 @@ u64 __fastcall text_hook(u64 parent, u64 env, u64 a3, u64 a4) {
 
 bool message_top_install(uint8_t* exe) {
     if (!exe) return false;
-    // Every function comes from the symbol map (all four are Windows-only for now).
+    // Every function comes from the symbol map (phxpatch.py; Linux: scanner/src/finders/content.rs).
     struct Fn { const char* sym; void** out; };
     Fn fns[] = {
         {"msg_text_build", nullptr},

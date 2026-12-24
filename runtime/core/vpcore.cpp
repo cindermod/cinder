@@ -659,7 +659,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); cinder_feature("text.channelRow", channel_list_install()); }
-    // Opened spoilers: only on the builds it lists itself.
+    // Opened spoilers: on Windows builds it lists itself, on Linux where the scan found the check.
     { extern bool spoilers_install(); cinder_feature("spoilers.reveal", spoilers_install()); }
     // Clicks on channel rows: only on the builds it lists itself.
     { extern bool channel_click_install(); cinder_feature("channel.click", channel_click_install()); }

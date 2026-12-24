@@ -147,7 +147,7 @@ bool start() { vp_log("AlwaysTrust: off on this platform"); return false; }
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
-// Linux: nothing finds the checks there yet (the symbols are Windows only), so it stays off.
+// Linux: scanner/src/finders/links.rs finds the same checks (seen on 2.0.101989 and 2.0.102170).
 // Portable: the checks' arguments, the bool result and the Option's None (-1 in its first qword).
 // Compared on 2.0.101321, 2.0.101652 and 2.0.101989: the same code and callers.
 static NativePatch reg{"AlwaysTrust", start, true};

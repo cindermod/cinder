@@ -25,7 +25,7 @@
  * `isBlockedForMessage` test. The test is native code in Phoenix (the jump rejection check every
  * jump asks: pins, search results, the inbox, the official messages page and a reply or message link
  * in chat), so the work is in this plugin's native.cpp: while the plugin is on, the check answers
- * "allowed". Nothing is unblocked or unignored. Windows only for now.
+ * "allowed". Nothing is unblocked or unignored. Windows and Linux.
  */
 
 import { Devs } from "@utils/constants";
@@ -33,7 +33,7 @@ import definePlugin from "@utils/types";
 
 export default definePlugin({
     name: "NoUnblockToJump",
-    description: "Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them. Also skips the \"Are you sure?\" moderators get for likely spammers. Windows only.",
+    description: "Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them. Also skips the \"Are you sure?\" moderators get for likely spammers. Not on macOS.",
     tags: ["Utility"],
     authors: [Devs.Rini],
 });

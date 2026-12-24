@@ -34,6 +34,7 @@ const KNOWN = {
         "label.c_str()",
         // why a presence went out unchecked: a fixed text of the caller's
         "why"],
+    "core/inline_icons.cpp": ["r.error.c_str()"],   // core/fetch.cpp's and libcurl's own fixed sentences
     "core/links.cpp": ["name"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],

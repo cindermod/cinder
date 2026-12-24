@@ -11,7 +11,7 @@
  * link shown above the image (Discord hides it; Vencord makes Discord's
  * `SimpleEmbedTypes.has(embed.type) && isEmbedInline(embed)` false). Phoenix's own copy of that
  * check is native code, so the work is in this plugin's native.cpp (Cinder's counterpart of a
- * Vencord plugin's patches); it runs while the plugin is enabled. Windows only for now.
+ * Vencord plugin's patches); it runs while the plugin is enabled. Windows and Linux.
  */
 
 import { Devs } from "@utils/constants";

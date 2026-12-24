@@ -277,8 +277,8 @@ UserVoiceShow. The member list is the natural third target (same 2 plugins plus 
 ## 11. Above the message text: `message-top:<id>` (runtime/ui/message_top.cpp)
 
 Elements between the author header and the message text, at the text's inset (MessageLogger's edit history,
-where Vencord draws it). Added later than the sections above; static work on 2.0.101321 and 2.0.101652, **not
-run live yet**.
+where Vencord draws it). Added later than the sections above; static work on 2.0.101321 and 2.0.101652, not run
+live on Windows yet. **Linux: live on 2.0.102170 and 2.0.101989** (grouped messages and replies too), see the end of this section.
 
 **Why not a returned-element slot.** The message *content* (header, text, embeds, reactions) is not built from
 returned gpui elements. The MessageContent component (render `0x6d6e650`, props built by `0x6a41fc0` /
@@ -334,7 +334,7 @@ that are not snowflakes with no good one) turns it off and back to under-the-mes
 | `ui_node_add_cached` | 0x8197bb1 | 0x8ce1da0 | the call after the wrapper |
 | `content_props_message_id` (field) | 0x1f8 | 0x1f8 | fields.py window in `msg_text_build` |
 
-**Verify live** (not done: needs a logged-in Phoenix):
+**Verify live** (Linux: all but compact mode done; Windows: not done, needs a logged-in Phoenix):
 1. The log line `message top: drawn above message <id>`, then an edited message: old versions dimmed above the
    text, under the name, at the text's left edge; Phoenix's own "(edited)" still at the end of the current text.
 2. An edit arriving while the channel is open: the history appears without scrolling or hovering (does the
@@ -343,3 +343,12 @@ that are not snowflakes with no good one) turns it off and back to under-the-mes
 4. No gap or shift on messages without history; MessageLogger off leaves no trace (the `message-top` slot gone).
 5. Turning `inlineEdits` off with an edited message on screen: the element stays (empty) until the next redraw
    of that message; check that an empty column adds no visible gap.
+
+**Linux** (2.0.101989 and 2.0.102170; `scanner/src/finders/content.rs`). The builder was split there, as on
+Windows from 2.0.101989 on, but `msg_text_build` is still one function with the same two arguments (`0x11210383`
+on 2.0.102170): it begins with `if !*env[0] { return parent }`, `env + 8` is MessageContentProps, the id is at
++0x1f8, and it still sets the sizes 16 and 22 as one immediate. Only the way to it changed: the content column
+(`0x11266791`) calls it, not the "age-verification-retry" function. The finder looks for that shape instead of the
+caller, which should find it on a Windows build too. The reaction bar has the same calls as before (`new_node`,
+the wrapper, `add_cached`), its key now a format template. `0xe6c0b78`, called by `0xe7152b9`, looks alike but
+builds the text of system messages ("system-icon-", "system-time-").

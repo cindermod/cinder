@@ -75,6 +75,6 @@ bool start() { vp_log("NoUnblockToJump: off on this platform"); return false; }
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
-// Linux: nothing finds the check there yet (a Windows only symbol), so it stays off.
+// Linux: scanner/src/finders/links.rs finds the same check (seen on 2.0.101989 and 2.0.102170).
 // Portable: only the mapped check, its arguments and the allowed tag the finder checks it writes.
 static NativePatch reg{"NoUnblockToJump", start, true};

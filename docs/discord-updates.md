@@ -270,7 +270,7 @@ own check before they ship.
 - The message body builder was split: the function using "age-verification-retry" is only the
   second half of 2.0.101652's and is called through a closure (0x6572ae0, no direct callers); the
   half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
-  message-top element row stay off.
+  message-top element row stay off (on Windows; docs/ui-inject-research.md says where it is on Linux).
 - Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
   offsets check only the debug probes wait. The five plugin symbols whose patterns stopped
   fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike

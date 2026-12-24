@@ -61,6 +61,11 @@ int main() {
     CHECK(!spoilers_install() && g_removed == 1 && !spoilers_reveal({5}));
     g_enable = MH_OK;
     CHECK(spoilers_install());
+    // Linux: the scan checked the function's code, so what it begins with doesn't matter.
+    memset(g_fn, 0, sizeof g_fn);
+    CHECK(!spoilers_install());
+    g_build = "linux-26c80f1dadd5";
+    CHECK(spoilers_install());
 
     CHECK(!open(5) && !open(7, 0) && open(7, 1) && !open(0));
     CHECK(spoilers_reveal({5, 0, 5}));

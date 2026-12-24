@@ -51,6 +51,10 @@ uint8_t __fastcall is_open_hook(const void* set, const Key* key) {
     return open ? open : revealed(key->message);
 }
 
+// Linux (0x13eb2512 on 2.0.102170): the scan only gives a function that looks up a {u64, u16} and is
+// asked by a message's text (scanner/src/finders/message.rs), so there is nothing left to compare.
+bool scan_checked(const char* build) { return strncmp(build, "linux-", 6) == 0; }
+
 // The builds the lookup was compared on (phxpatch._spoiler_is_open, test_build_scans.py).
 constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
 
@@ -94,10 +98,11 @@ bool spoilers_reveal(const std::vector<uint64_t>& ids) {
 
 bool spoilers_install() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("spoilers: off, not compared on %s", *build ? build : "this build"); return false; }
+    const bool scanned = scan_checked(build);
+    if (!scanned && !checked_build(build)) { vp_log("spoilers: off, not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* fn = cinder_symbol_opt("spoiler_is_open");
     if (!fn) { vp_log("spoilers: lookup not found on this build"); return false; }
-    if (!looks_up_spoilers(fn)) { vp_log("spoilers: off, the lookup is not the known one"); return false; }
+    if (!scanned && !looks_up_spoilers(fn)) { vp_log("spoilers: off, the lookup is not the known one"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&is_open_hook, (void**)&g_orig);
     bool made = st == MH_OK;
     if (st == MH_OK) st = MH_EnableHook(fn);

@@ -37,6 +37,8 @@ uint8_t* cinder_symbol_opt(const char* n) {
     std::string s = n;
     return s == "header_time_build" ? g_time_fn : s == "header_author_name" ? g_name_fn : s == "rust_dealloc" ? g_dealloc_fn : nullptr;
 }
+static int64_t g_color_at = INT64_MIN;   // the field header_name_color
+int64_t cinder_field_opt(const char* n, int64_t def) { return std::string(n) == "header_name_color" && g_color_at != INT64_MIN ? g_color_at : def; }
 void* native_alloc(size_t, size_t) { return g_arc; }
 bool cinder_smolstr_make(void*, const char*, size_t) { return false; }
 void cinder_smolstr_drop(void*) {}
@@ -100,6 +102,15 @@ int main() {
     g_js_rgb = 0xff6666;
     CHECK(message_header_install());
     CHECK(draw(none) && g_js_calls == 0);
+    // Linux: where the scan read the colour's place from the producer, and it is the known one.
+    g_build = "linux-26c80f1dadd5";
+    CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    g_color_at = 8;
+    CHECK(message_header_install() && draw(none) && g_js_calls == 0);
+    g_color_at = 4;
+    CHECK(message_header_install() && !draw(none) && g_js_calls == 1);
+    g_color_at = INT64_MIN;
+    g_js_calls = 0;
     g_build = "phoenix-2.0.101989";
     // Only where the producer still reads its argument 4 as a colour.
     const uint8_t keep[] = {0x4d, 0x89, 0xce}, use[] = {0x49, 0x8d, 0x46, 0x04, 0x41, 0x80, 0x3e, 0x00, 0x4c, 0x0f, 0x45, 0xe8, 0x41, 0x0f, 0x10, 0x45, 0x00};

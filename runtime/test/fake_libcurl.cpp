@@ -14,7 +14,7 @@
 #include <string>
 
 namespace {
-enum { SSLVERSION = 32, FOLLOWLOCATION = 52, MAXREDIRS = 68, PROTOCOLS = 181, REDIR_PROTOCOLS = 182, WRITEDATA = 10001,
+enum { SSLVERSION = 32, FOLLOWLOCATION = 52, MAXREDIRS = 68, PROTOCOLS = 181, REDIR_PROTOCOLS = 182, WRITEDATA = 10001, CAINFO = 10065,
        PROTOCOLS_STR = 10318, REDIR_PROTOCOLS_STR = 10319, WRITEFUNCTION = 20011, RESPONSE_CODE = 0x200002 };
 struct Handle { std::map<int, long> numbers; std::map<int, void*> pointers; };
 
@@ -67,6 +67,7 @@ int curl_easy_perform(void* v) {
     std::string s = h->numbers[SSLVERSION] == 6 ? "tls>=1.2" : "any tls";
     s += " allowed:" + limit(h, PROTOCOLS_STR, PROTOCOLS);
     s += " redirects:" + (h->numbers[FOLLOWLOCATION] ? limit(h, REDIR_PROTOCOLS_STR, REDIR_PROTOCOLS) + "/" + std::to_string(h->numbers[MAXREDIRS]) : "none");
+    if (auto ca = h->pointers.find(CAINFO); ca != h->pointers.end()) s += std::string(" ca:") + (const char*)ca->second;
     ((size_t (*)(char*, size_t, size_t, void*))h->pointers[WRITEFUNCTION])(s.data(), 1, s.size(), h->pointers[WRITEDATA]);
     return 0;
 }

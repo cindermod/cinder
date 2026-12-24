@@ -70,7 +70,7 @@ bool start() { vp_log("ImageLink: off on this platform"); return false; }
 }  // namespace
 
 // The plugin itself (definition) is index.ts; this is its native side.
-// Linux: nothing finds the checks there yet (the symbols are Windows only), so it stays off.
+// Linux: scanner/src/finders/links.rs finds the same checks (seen on 2.0.101989 and 2.0.102170).
 // Portable: the checks' arguments and bool results. Compared on 2.0.101321, 2.0.101652 and
 // 2.0.101989: the same code, but for the link kinds' bit mask and its bound (0xb00000 and 0x17 on
 // 2.0.101321 and 2.0.101652, 0x1600000 and 0x18 on 2.0.101989), which the hooks do not read.

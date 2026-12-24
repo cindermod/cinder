@@ -5,9 +5,14 @@
 pub mod clicks;
 pub mod composer;
 pub mod deferred;
+pub mod content;
 pub mod footer;
 pub mod gateway;
+pub mod gifs;
+pub mod images;
+pub mod links;
 pub mod menus;
+pub mod message;
 pub mod misc;
 pub mod modal;
 pub mod native;
@@ -176,6 +181,11 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("masked_link_paste", "composer", composer::symbol),
     ("deep_link_open", "composer", composer::symbol),
     ("gif_picker_chat_pick", "composer", composer::symbol),
+    ("paint_image", "images", images::symbol),
+    ("msg_text_build", "message", content::symbol),
+    ("ui_node_new_node", "message", content::symbol),
+    ("ui_node_add_cached", "message", content::symbol),
+    ("ui_node_keyed_element", "message", content::symbol),
     ("composer_plus_clicked", "composer", composer::symbol),
     ("chat_pane_update", "composer", composer::symbol),
     ("gateway_ws_next", "gateway", gateway::symbol),
@@ -199,6 +209,24 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("message_requests_count", "services", services::symbol),
     ("idle_timer_poll", "services", services::symbol),
     ("ui_deferred_into_any", "deferred", deferred::symbol),
+    ("header_time_build", "message", message::symbol),
+    ("header_author_name", "message", message::symbol),
+    ("reply_quote", "message", message::symbol),
+    ("relative_time_bucket", "message", message::symbol),
+    ("hover_bar_render", "message", message::symbol),
+    ("spoiler_is_open", "message", message::symbol),
+    ("msg_image_link_hide", "links", links::symbol),
+    ("msg_image_link_reply", "links", links::symbol),
+    ("masked_link_domain_trusted", "links", links::symbol),
+    ("masked_link_domain_trusted_ret", "links", links::symbol),
+    ("masked_link_domain_trusted_ret2", "links", links::symbol),
+    ("masked_link_download_warning", "links", links::symbol),
+    ("masked_link_download_ret", "links", links::symbol),
+    ("masked_link_download_attachment_ret", "links", links::symbol),
+    ("jump_rejection_for_message", "links", links::symbol),
+    ("gif_tab_new", "gifs", gifs::symbol),
+    ("gif_tab_view_store", "gifs", gifs::symbol),
+    ("gif_tab_load_favorites", "gifs", gifs::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -231,6 +259,11 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (gateway::ws_fields, Some("gateway")),    // ws_message_tag
     (services::spotify_fields, Some("services")),   // spotify_poll_state
     (services::idle_fields, Some("services")),      // idle_timer_ms
+    (message::color_fields, Some("message")), // header_name_color
+    (images::image_fields, Some("images")), // render_image_shift
+    (message::reply_fields, Some("message")), // reply_ref_id, reply_author_name_len
+    (message::hover_fields, Some("message")), // hover_bar_extra_kinds, hover_bar_delete_only
+    (content::fields, Some("message")),       // content_props_message_id
 ];
 
 pub struct Found {

@@ -28,6 +28,9 @@
 #include "core/inline_icons.h"
 #include "core/symbols.h"
 #include "core/fetch.h"
+#ifndef _WIN32
+#include "core/platform.h"
+#endif
 #include "ui/native_page.h"
 #include <windows.h>
 #include "core/seh.h"
@@ -140,8 +143,8 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
 struct Draw { float b[4]; int slot; float hsla[4]; bool img; int tip; uint32_t generation; };
 constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size against the marker's room
 
-// Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
-// Window::paint_image as an Arc<RenderImage> that Cinder owns (its strong count never reaches 0).
+// Images (Vencord's <img>): fetched from their URL, decoded (WIC; stb_image and libwebp on Linux) and
+// handed to gpui's Window::paint_image as an Arc<RenderImage> that Cinder owns (its strong count never reaches 0).
 //
 // Phoenix 2.0.101321:
 //   paint_image (0x9bbbfd0): anyhow::Error* (Window*, const Bounds<f32>*, const Bounds<f32>* (the
@@ -191,15 +194,11 @@ bool g_wake_set = false;   // a thread waits until the minute allows more
 // Nothing of Phoenix's holds the slot's image (image_policy::slot_for checks the rest).
 bool reusable(const ImgSlot& m) {
     if (!m.arc) return true;
-#ifdef _WIN32
     // A paint borrows a strong reference under the same lock. Skip images
     // with any outstanding references, including weak references.
     auto* counts = reinterpret_cast<volatile LONG64*>(m.arc);
     return InterlockedCompareExchange64(counts, 0, 0) == (1LL << 40) &&
            InterlockedCompareExchange64(counts + 1, 0, 0) == 1;
-#else
-    return false;
-#endif
 }
 
 struct Dimensions { float w, h; };
@@ -427,6 +426,11 @@ bool inline_icons_init(uint8_t* exe) {
 #ifdef _WIN32
     if (pi && g_ri_shift == -1 && !cinder_is_baseline() && strcmp(cinder_build(), "phoenix-2.0.101652") != 0) {
         vp_log("inline icons: RenderImage's layout is unknown on this build, images are left blank");
+        pi = nullptr;
+    }
+#else
+    if (pi && g_ri_shift == -1) {   // no build was compared by hand here: only what the scanner read
+        vp_log("inline icons: RenderImage's layout was not found on this build, images are left blank");
         pi = nullptr;
     }
 #endif
@@ -822,12 +826,79 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
 
 namespace {
 
-// Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
-// and builds the RenderImage. Worker thread.
+// The RenderImage for `px` (tw x th BGRA, on the process heap), as RenderImage::new leaves one. Takes px.
+uint8_t* render_image(uint8_t* px, uint32_t tw, uint32_t th, uint64_t id) {
+    const size_t len = (size_t)tw * th * 4, sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
+    uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
+    if (!a) { HeapFree(GetProcessHeap(), 0, px); return nullptr; }
+    *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
+    *(uint64_t*)(a + 0x08) = 1;            // weak
+    uint8_t* d = a + 0x10;
+    if (sh) {   // the first field: an Arc of nothing, never freed either
+        static uint64_t* unit = [] {
+            uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
+            if (u) { u[0] = 1ull << 40; u[1] = 1; }
+            return u;
+        }();
+        if (!unit) { HeapFree(GetProcessHeap(), 0, a); HeapFree(GetProcessHeap(), 0, px); return nullptr; }
+        *(uint64_t**)d = unit;
+    }
+    if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
+        *(uint8_t*)(d + 0x50 + sh) = 2;
+        *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
+        *(float*)(d + 0x138 + sh) = 1.0f;
+    }
+    *(uint64_t*)(d + 0xf0 + sh) = id;
+    *(uint64_t*)(d + 0xf8 + sh) = 1;
+    uint8_t* fm = d + 0x100 + sh;
+    *(uint64_t*)(fm + 0x00) = len;
+    *(uint8_t**)(fm + 0x08) = px;
+    *(uint64_t*)(fm + 0x10) = len;
+    *(uint32_t*)(fm + 0x18) = tw;
+    *(uint32_t*)(fm + 0x1c) = th;
+    *(uint64_t*)(fm + 0x20) = 0x10d01;
+    *(uint64_t*)(fm + 0x28) = 1ull << 32;
+    return a;
+}
+
+#ifndef _WIN32
+// RGBA (straight alpha) at w x h to BGRA at tw x th, no larger than it: each pixel is the mean of the
+// source pixels it covers, weighted by their alpha.
+void shrink(const uint8_t* src, uint32_t w, uint32_t h, uint8_t* out, uint32_t tw, uint32_t th) {
+    for (uint32_t y = 0; y < th; y++) {
+        const uint32_t y0 = (uint32_t)((uint64_t)y * h / th), y1 = (std::max)(y0 + 1, (uint32_t)((uint64_t)(y + 1) * h / th));
+        for (uint32_t x = 0; x < tw; x++, out += 4) {
+            const uint32_t x0 = (uint32_t)((uint64_t)x * w / tw), x1 = (std::max)(x0 + 1, (uint32_t)((uint64_t)(x + 1) * w / tw));
+            uint64_t r = 0, g = 0, b = 0, a = 0;
+            for (uint32_t v = y0; v < y1; v++) {
+                const uint8_t* p = src + ((size_t)v * w + x0) * 4;
+                for (uint32_t u = x0; u < x1; u++, p += 4) { r += p[0] * p[3]; g += p[1] * p[3]; b += p[2] * p[3]; a += p[3]; }
+            }
+            const uint64_t n = (uint64_t)(y1 - y0) * (x1 - x0);
+            out[0] = a ? (uint8_t)((b + a / 2) / a) : 0;
+            out[1] = a ? (uint8_t)((g + a / 2) / a) : 0;
+            out[2] = a ? (uint8_t)((r + a / 2) / a) : 0;
+            out[3] = (uint8_t)((a + n / 2) / n);
+        }
+    }
+}
+#endif
+
+// Decodes PNG/JPEG/GIF (first frame)/BMP (WIC; elsewhere plat::decode_image) into BGRA at most `max_w` x
+// `max_h` (aspect kept), and builds the RenderImage. Worker thread.
 uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels) {
 #ifndef _WIN32
-    (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
-    return nullptr;   // no image decoder on Linux yet (Windows uses WIC)
+    uint32_t w = 0, h = 0;
+    std::string rgba;
+    if (!plat::decode_image(bytes, w, h, rgba) || !w || !h) return nullptr;
+    const double k = (std::min)(1.0, (std::min)((double)max_w / w, (double)max_h / h));
+    const uint32_t tw = (std::max)(1u, (uint32_t)(w * k + 0.5)), th = (std::max)(1u, (uint32_t)(h * k + 0.5));
+    uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, (size_t)tw * th * 4);
+    if (!px) return nullptr;
+    shrink((const uint8_t*)rgba.data(), w, h, px, tw, th);
+    uint8_t* arc = render_image(px, tw, th, id);
+    if (arc) pixels = px;
+    return arc;
 #else
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     uint8_t* arc = nullptr;
@@ -860,38 +931,8 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
         if (!px) break;
         if (FAILED(cv->CopyPixels(nullptr, tw * 4, (UINT)len, px))) { HeapFree(GetProcessHeap(), 0, px); break; }
-        size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
-        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
-        if (!a) { HeapFree(GetProcessHeap(), 0, px); break; }
-        *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
-        *(uint64_t*)(a + 0x08) = 1;            // weak
-        uint8_t* d = a + 0x10;
-        if (sh) {   // the first field: an Arc of nothing, never freed either
-            static uint64_t* unit = [] {
-                uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
-                if (u) { u[0] = 1ull << 40; u[1] = 1; }
-                return u;
-            }();
-            if (!unit) { HeapFree(GetProcessHeap(), 0, a); HeapFree(GetProcessHeap(), 0, px); break; }
-            *(uint64_t**)d = unit;
-        }
-        if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
-            *(uint8_t*)(d + 0x50 + sh) = 2;
-            *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
-            *(float*)(d + 0x138 + sh) = 1.0f;
-        }
-        *(uint64_t*)(d + 0xf0 + sh) = id;
-        *(uint64_t*)(d + 0xf8 + sh) = 1;
-        uint8_t* fm = d + 0x100 + sh;
-        *(uint64_t*)(fm + 0x00) = len;
-        *(uint8_t**)(fm + 0x08) = px;
-        *(uint64_t*)(fm + 0x10) = len;
-        *(uint32_t*)(fm + 0x18) = tw;
-        *(uint32_t*)(fm + 0x1c) = th;
-        *(uint64_t*)(fm + 0x20) = 0x10d01;
-        *(uint64_t*)(fm + 0x28) = 1ull << 32;
-        pixels = px;
-        arc = a;
+        arc = render_image(px, tw, th, id);
+        if (arc) pixels = px;
     } while (false);
     if (cv) cv->Release();
     if (sc) sc->Release();
@@ -954,7 +995,7 @@ void start_downloads() {
                 m.fetch.finish(arc != nullptr, r.status);
                 g_downloads.done();
             }
-            if (!arc) vp_log("inline icons: image failed (HTTP %d)", r.status);
+            if (!arc) vp_log("inline icons: image failed (HTTP %d%s%s)", r.status, r.error.empty() ? "" : ", ", r.error.c_str());
 #ifdef _WIN32
             // An open modal needs more than a frame, and gets it at most twice a second.
             else if (modal_refresh_soon()) {}
@@ -1002,12 +1043,10 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
         if (!found) {
             if (g_generation >= image_policy::limit - 1) return "";
             auto& m = g_imgs[slot];
-#ifdef _WIN32
             if (m.arc) {
                 HeapFree(GetProcessHeap(), 0, m.pixels);
                 HeapFree(GetProcessHeap(), 0, m.arc);
             }
-#endif
             m = {};
             m.key = std::move(key);
             m.w = w;

@@ -2,13 +2,19 @@
 // and whether its place among the 240 and among the six downloads at once comes back, once. The runtime's
 // own file is linked in; the network, the clock, the window and Phoenix's paint are made up here.
 //   test\inline_images_test.cmd   (from runtime/)
+//   sh test/inline_images_test.sh  (Linux)
 #include <windows.h>
+#ifdef _WIN32
 #include <process.h>
+#else
+#include <unistd.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -57,7 +63,7 @@ void cinder_fetch_no_redirect(std::string, std::string url, std::vector<std::pai
 }
 static size_t running() { std::lock_guard<std::mutex> l(g_net_mu); return g_loads.size(); }
 
-// A 1 x 1 PNG.
+// A 3 x 2 PNG: half-transparent red, and blue at (1, 0).
 static const unsigned char kPng[] = {
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02,
     0x08, 0x06, 0x00, 0x00, 0x00, 0x9d, 0x74, 0x66, 0x1a, 0x00, 0x00, 0x00, 0x19, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0xd0,
@@ -92,8 +98,21 @@ void vp_log(const char*, ...) {}
 static uint8_t g_exe[64];
 static void* paint_svg(void*, const float*, void*, const uint8_t*, size_t, const float*, const float*, void*) { return nullptr; }
 static int g_painted = 0;
+// As gpui reads the image (render_image_shift 8): ArcInner, then RenderImage's fields.
+static bool as_gpui_reads(const uint8_t* arc) {
+    const uint8_t* d = arc + 0x10;
+    auto at = [&](size_t o) { uint64_t v; memcpy(&v, d + o, 8); return v; };
+    const uint8_t* px = (const uint8_t*)at(0x110);
+    float scale;
+    memcpy(&scale, d + 0x140, 4);
+    return at(0) && (uint32_t)at(0xec) == 0xffffffffu && d[0x58] == 2 && at(0xf8) >> 40 && at(0x100) == 1 && scale == 1.0f &&
+           at(0x118) == 24 && at(0x120) == (3 | 2ull << 32) &&
+           !memcmp(px, "\0\0\xff\x80" "\xff\0\0\xff" "\0\0\xff\x80", 12);   // BGRA, straight alpha
+}
+static int g_misread = 0;
 static void* paint_image(void*, const float*, const float*, const float*, void* arc, size_t, uint8_t) {
     g_painted++;
+    g_misread += !as_gpui_reads((const uint8_t*)arc);
     InterlockedDecrement64((volatile LONG64*)arc);   // Phoenix consumes the reference
     return nullptr;
 }
@@ -107,6 +126,24 @@ void cinder_tooltip_region(const float[4], const std::string&, const void*, void
 static bool g_open = false;
 bool modal_refresh_soon() { return g_open; }
 void native_page_request_redraw() {}
+
+#ifndef _WIN32
+// Linux: what these tests don't come to (paint_line is not found, so nothing is hooked).
+#include "MinHook.h"
+#include "core/platform.h"
+#include "platform/linux/os.h"
+MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_ERROR_UNSUPPORTED_FUNCTION; }
+MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_ERROR_UNSUPPORTED_FUNCTION; }
+const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
+const uint8_t* render_line_runs(const uint8_t*, size_t, const uint8_t*, size_t, const float*, float) { return nullptr; }
+bool plat::decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::string& rgba) {
+    int iw = 0, ih = 0;
+    if (!os_decode_image(bytes, iw, ih, rgba)) return false;
+    w = (uint32_t)iw;
+    h = (uint32_t)ih;
+    return true;
+}
+#endif
 
 // ---- what a window does
 static std::string address(const std::string& set, int i) { return "https://cdn.discordapp.com/embed/avatars/" + set + ".png?n=" + std::to_string(i); }
@@ -227,7 +264,7 @@ int main() {
         float first[5];
         inline_icons_paint_glyphs((const uint8_t*)line.data(), line.size(), &glyph, 1, 16, g_exe, g_exe, first);
     }
-    CHECK(g_painted == 240);
+    CHECK(g_painted == 240 && g_misread == 0);
     all_free("240 painted pictures");
     // The old lines now name places with other pictures in them: nothing is painted for them.
     for (const std::string& line : lines) {
