@@ -5,6 +5,7 @@
 // the middle of Phoenix's own code.
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "json.hpp"
@@ -84,4 +85,31 @@ inline std::vector<MenuJsonItem> menu_json_nav_items(const std::string& text) {
         if (!item.plugin.empty() && !item.id.empty()) out.push_back(std::move(item));
     }
     return out;
+}
+
+// The custom emoji whose image URL ("https://cdn.discordapp.com/emojis/<id>.webp?size=32", or .gif) is the Rust
+// Option<String> at `at`: {capacity, bytes, length}. false for a standard emoji, which has no URL. Then only the
+// first word is set (u64::MAX, more than any capacity) and the other two can be left over from another emoji.
+// read(from, to, size) copies memory that may not be readable, and says whether it could.
+template <class Read> bool menu_emoji_from_url(uint64_t at, Read read, uint64_t& id, bool& animated) {
+    uint64_t str[3] = {};
+    if (!at || !read((const void*)at, str, sizeof str) || str[0] > INT64_MAX || str[2] == 0 || str[2] > 512 || str[2] > str[0]) return false;
+    char url[513] = {};
+    if (!read((const void*)str[1], url, (size_t)str[2])) return false;
+    const char* p = strstr(url, "/emojis/");
+    if (!p) return false;
+    p += 8;
+    id = 0;
+    while (*p >= '0' && *p <= '9') id = id * 10 + (uint64_t)(*p++ - '0');
+    animated = strncmp(p, ".gif", 4) == 0 || strstr(p, "animated=true") != nullptr;
+    return id != 0;
+}
+
+// Whether a menu builder's argument can be a Discord id: a time since 2015 in the upper bits, so not a
+// pointer, a count or a tag.
+inline bool menu_is_id(uint64_t v) { return v > (1ull << 50) && v < (1ull << 62); }
+// The arguments (user, Option<server>) of the user and the profile menu: the server's id counts when
+// the tag's low byte says there is one.
+inline bool menu_ids_ok(uint64_t user, uint64_t has_guild, uint64_t guild) {
+    return menu_is_id(user) && (!(has_guild & 0xff) || menu_is_id(guild));
 }

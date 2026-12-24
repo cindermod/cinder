@@ -16,9 +16,11 @@
 #include <cstdint>
 #include <cstring>
 #include "MinHook.h"
+#include "core/compared_builds.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_channel_click(uint64_t channel_id, int clicks);   // core/js.cpp
 
 namespace {
@@ -57,25 +59,16 @@ void __fastcall click_hook(void* window, void* app, const uint8_t* row, const ui
     g_orig(window, app, row, event);
 }
 
-// The builds the click was compared on (phxpatch._channel_list_click, test_build_scans.py).
-constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
-
-bool checked_build(const char* build) {
-    for (const char* b : kCheckedBuilds)
-        if (strcmp(build, b) == 0) return true;
-    return false;
-}
-
 }  // namespace
 
 bool channel_click_install() {
     const char* build = cinder_build();
-    if (!checked_build(build)) { vp_log("channel click: off, not compared on %s", *build ? build : "this build"); return false; }
+    if (!cinder_build_compared()) { vp_log("channel click: off, not compared on %s", *build ? build : "this build"); return false; }
     uint8_t* fn = cinder_symbol_opt("channel_list_click");
     if (!fn) { vp_log("channel click: not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&click_hook, (void**)&g_orig);
     bool made = st == MH_OK;
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     if (st != MH_OK && made) MH_RemoveHook(fn);
     vp_log("channel click: hook %s", MH_StatusToString(st));
     return st == MH_OK;
