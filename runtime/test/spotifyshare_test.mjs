@@ -182,6 +182,20 @@ C.runCommand("/album", "12");
 await settle();
 check("... nor kept: the next lookup asks again", asked(), [3, 1, 0]);
 
+// ---- another account signs in: its READY isn't there yet, Discord may already answer for it
+reset();
+play("t8");
+C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "t" } }));
+clock += 60_001;
+C.runCommand("/album", "12");
+await settle();
+check("while somebody signs in: no token is asked for", asked(), [0, 0, 0]);
+ready("1", "alice");
+play("t8");
+C.runCommand("/album", "12");
+await settle();
+check("signed in: asked", asked(), [1, 0, 0]);
+
 // ---- nothing plays; and no log line has the token
 reset();
 play(null);
