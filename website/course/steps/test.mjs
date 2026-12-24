@@ -21,7 +21,7 @@ export default {
       broken: true,
       title: 'Test it without Discord',
       what: 'You repair a plugin until it passes a list of cases, and see how the same is done on your own computer.',
-      why: 'Starting Discord for every change is slow, and you only see the case you thought of. Cinder’s tests run a plugin against a made-up Discord in a second, as this page does.',
+      why: 'Starting Discord for every change is slow, and you only see the case you thought of. Cinder’s tests run a plugin against a practice Discord in a second, as this page does.',
       about: 'Two things surprise people. Cinder runs plugins in QuickJS and not in a browser, so parts of `Intl` are missing, and a call at the top level stops the whole file from loading. And JavaScript counts an emoji as two characters, so `slice` can cut one in half.',
       code: () => SHORT,
       isNew: () => true,

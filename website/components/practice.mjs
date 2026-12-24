@@ -2,18 +2,20 @@
 
 export const LONGEST = 2000; // as in Discord
 
-// The course keeps the last three things that the plugin has shown or copied. Which ones are new?
-export function newNotes(before, now) {
-  if (before === now) return [];
-  for (let kept = Math.min(before.length, now.length - 1); kept > 0; kept--)
-    if (before.slice(-kept).every((note, i) => note === now[i])) return now.slice(kept);
-  return now;
-}
-
-// A copied text comes with "Copied: " before it. It is no toast: Discord shows none for it.
-export function noteOf(note) {
-  const text = String(note);
-  return text.startsWith('Copied: ') ? { kind: 'copy', text: text.slice(8) } : { kind: 'toast', text };
+// The menu of a message: groups of Discord's own entries, by the ids that Cinder gives them. A plugin can take one out, and
+// each entry of its own stands behind the one that it was put after. Without a place it stands behind "Copy Text".
+const GROUPS = [['edit', 'reply'], ['copy-text'], ['delete']];
+const FIRST = /^(add-reaction|reactions|forward|thread|pin|publish|bookmark|reminder|apps|resend|mark-unread)$/; // entries that aren't here,
+const LAST = /^(end-poll-early|view-interaction-info|remove-.*|report)$/; // but in the groups before and after that one
+export function menuGroups(own, items, hide) {
+  const groups = GROUPS.map((ids) => ids.filter((id) => !hide.includes(id) && (own || (id !== 'edit' && id !== 'delete'))).map((id) => ({ id })));
+  for (const item of items) {
+    const at = GROUPS.findIndex((ids) => ids.includes(item.after));
+    const group = groups[at >= 0 ? at : FIRST.test(item.after) ? 0 : LAST.test(item.after) ? 2 : 1];
+    const behind = group.findLastIndex(({ id, item: mine }) => (id ?? mine.after) === item.after);
+    group.splice(behind < 0 ? group.length : behind + 1, 0, { item });
+  }
+  return groups.filter((group) => group.length);
 }
 
 // "showTimestamps" is "Show Timestamps", as on Cinder's own page.

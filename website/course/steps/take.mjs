@@ -39,7 +39,7 @@ export default {
     some: {
       title: 'Take it with you',
       what: 'You save the plugin, run it in the real Cinder and decide who gets it.',
-      why: 'A made-up Discord shows that your logic is right. Whether it feels right, you only find out in the real one.',
+      why: 'A practice Discord shows that your logic is right. Whether it feels right, you only find out in the real one.',
       about: 'A plugin of your own is one plain JavaScript file. Cinder loads it as it is, without a [[compiler]].',
       code: (last) => last,
       task: 'Check that the name in `authors` is yours, press “Download”, and follow the numbered steps below.',

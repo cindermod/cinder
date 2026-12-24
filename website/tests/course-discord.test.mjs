@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { delimiter } from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { answers, isBig, newNotes, noteOf, readMessage, titleOf, together } from '../components/practice.mjs';
+import { answers, isBig, menuGroups, readMessage, titleOf, together } from '../components/practice.mjs';
 import { browserPath, openBrowser, serve } from './browser.mjs';
 
 const skip = !browserPath && !process.env.CI && 'no Chrome or Edge here';
@@ -34,13 +34,11 @@ test('only emoji are big', () => {
   assert.ok(isBig('🔥 :tada:'));
   assert.ok(!isBig('🔥 hot') && !isBig(':nothing:') && !isBig('12') && !isBig(''));
 });
-test('new notes are found in a list that keeps three', () => {
-  assert.deepEqual(newNotes([], ['a']), ['a']);
-  assert.deepEqual(newNotes(['a', 'b'], ['a', 'b', 'c']), ['c']);
-  assert.deepEqual(newNotes(['a', 'b', 'c'], ['b', 'c', 'd']), ['d']);
-  assert.deepEqual(newNotes(['a', 'a', 'a'], ['a', 'a', 'a']), ['a']);
-  assert.deepEqual(newNotes(['a'], []), []);
-  assert.deepEqual([noteOf('Copied: x'), noteOf('x')], [{ kind: 'copy', text: 'x' }, { kind: 'toast', text: 'x' }]);
+test('an entry of the plugin stands where it was put, and one of Discord’s can be hidden', () => {
+  const looks = (own, items, hide = []) => menuGroups(own, items, hide).map((group) => group.map(({ id, item }) => id ?? item.id));
+  assert.deepEqual(looks(false, [{ id: 1 }, { id: 2, after: 'copy-id' }]), [['reply'], ['copy-text', 1, 2]]);
+  assert.deepEqual(looks(true, [{ id: 1, after: 'edit' }, { id: 2, after: 'edit' }, { id: 3, after: 'forward' }]), [['edit', 1, 2, 'reply', 3], ['copy-text'], ['delete']]);
+  assert.deepEqual(looks(false, [{ id: 1, after: 'report' }], ['reply']), [['copy-text'], [1]]);
 });
 test('small rules', () => {
   assert.equal(titleOf('showTimestamps'), 'Show Timestamps');
@@ -73,7 +71,7 @@ function Bench() {
   const [draft, setDraft] = useState('');
   const [on, setOn] = useState(true);
   const [ready, setReady] = useState(true);
-  globalThis.bench = { setReady, note: (text) => setNotes((old) => [...old, text].slice(-3)) };
+  globalThis.bench = { setReady, note: (text, look) => setNotes((old) => [...old, { kind: 'toast', text, look }].slice(-20)) };
   const log = (way) => (...args) => void asked.push([way, ...args]);
   const act = {
     draft: setDraft,
@@ -89,7 +87,7 @@ function Bench() {
     },
     async menu(...args) {
       asked.push(['menu', ...args]);
-      return [{ id: 7, label: 'Wave <i>back</i>' }, { id: 8, label: 'Not now', disabled: true }];
+      return { items: [{ id: 7, label: 'Wave <i>back</i>', icon: 'Eye' }, { id: 8, label: 'Not now', disabled: true }], hide: [] };
     },
     click(id) {
       asked.push(['click', id]);
@@ -97,7 +95,10 @@ function Bench() {
     },
     power: (next) => (asked.push(['power', next]), setOn(next)),
     set: (key, value) => (asked.push(['set', key, value]), setValues((old) => ({ ...old, [key]: value }))),
-    edit: log('edit'),
+    async edit(id, text, inServer) {
+      asked.push(['edit', id, text, inServer]);
+      return { text: text.replaceAll('o/', '👋'), stopped: text.includes('TODO'), notes: [] };
+    },
     remove: log('remove'),
   };
   return <CourseDiscord {...{ plugin, on, values, chat, notes, draft, ready, act }} />;
@@ -226,6 +227,16 @@ test('arrow up edits the last message, Enter keeps it and Escape does not', { sk
   await gone('.pd-edit');
   assert.equal(await textOf('[data-own] .pd-text'), 'first! (edited)');
   assert.deepEqual((await asked('edit')).map(([, ...rest]) => rest), [['first!', true]]);
+  // The plugin sees an edit too: it can change it or hold it back.
+  for (const [more, left] of [[' o/', 'first! 👋 (edited)'], [' TODO', 'first! 👋 (edited)']]) {
+    await key('ArrowUp');
+    await see('.pd-edit textarea');
+    await type(more);
+    await key('Enter');
+    await gone('.pd-edit');
+    await browser.until(`${$('.pd-tools ol')}.innerText.includes(${JSON.stringify(more.trim())})`, 4000);
+    assert.equal(await textOf('[data-own] .pd-text'), left);
+  }
 });
 test('a right-click opens the menu with the plugin’s entries after "Copy Text"', { skip }, async () => {
   await open();
@@ -233,7 +244,7 @@ test('a right-click opens the menu with the plugin’s entries after "Copy Text"
   await menuOpen();
   const labels = await browser.run(`[...document.querySelectorAll('.pd-menu > button')].map((one) => one.innerText)`);
   assert.deepEqual(labels, ['Reply', 'Copy Text', 'Wave <i>back</i>', 'Not now']);
-  assert.deepEqual(await asked('menu'), [['Hey @You! Did you make something?', true, 'Robin']]);
+  assert.deepEqual(await asked('menu'), [['Hey @You! Did you make something?', true, 'Robin', '900000000000000004']]);
   assert.equal(await browser.run(`${$('.pd-menu [data-mine]')}.classList.contains('pd-marked')`), true);
   await mouse('.pd-menu [data-mine]');
   await see('.pd-toasts [data-mine]');

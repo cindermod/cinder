@@ -32,7 +32,7 @@ export default {
     first: {
       title: 'Start and stop',
       what: 'You say what happens when somebody switches your plugin on or off.',
-      why: 'Every plugin has a switch, and off has to mean off. Cinder takes away the hooks, buttons and events that you listed. What you keep yourself stays, though. Let Robin wave, then switch the plugin off and on in the made-up Discord: the old number is still there.',
+      why: 'Every plugin has a switch, and off has to mean off. Cinder takes away the hooks, buttons and events that you listed. What you keep yourself stays, though. Let Robin wave, then switch the plugin off and on in the practice Discord: the old number is still there.',
       about: '`start` and `stop` are two more names that Cinder looks for. It calls the first one when the plugin is switched on, and the second one when it is switched off. In stop there is nothing yet.',
       code: (last) => (/^\s*stop\(\)/m.test(last) ? last : addAtEnd(last, ends)),
       isNew: (line) => /^(start\(\)|stop\(\))/.test(line),

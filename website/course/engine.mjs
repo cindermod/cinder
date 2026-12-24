@@ -1,4 +1,4 @@
-// The made-up Discord. This runs in a worker without our origin (frame.mjs): first this file, then Cinder's own
+// The practice Discord's inside. This runs in a worker without our origin (frame.mjs): first this file, then Cinder's own
 // JavaScript, then the code of the reader. The page asks with { id, type, ... } and gets one answer { id, ... } for each.
 import { places } from './source.mjs';
 
@@ -8,9 +8,10 @@ const settings = new Map(); // the plugin's own, by their key
 const waiting = new Map(); // answers that Cinder gives later, for async hooks
 let logs = [];
 let toasts = [];
+let looks = []; // for each toast: 0 plain, 1 good, 2 bad
 let copies = [];
 let on = true;
-let ids = 900000000000000000n;
+let ids = BigInt(Date.now() - 1420070400000) << 22n; // as Discord counts, and never the same after new code
 let failure = null; // what the reader's code threw last
 let modules = {};
 let plugin = null;
@@ -27,7 +28,7 @@ const discord = {
   pluginEnabled: () => on,
   settingGet: (name, key) => (name === plugin?.name ? settings.get(key) : undefined),
   settingSet: (name, key, value) => name === plugin?.name && !!settings.set(key, value),
-  toast: (text) => toasts.length < 20 && !!toasts.push(String(text).slice(0, 300)),
+  toast: (text, look) => toasts.length < 20 && !!looks.push(look) && !!toasts.push(String(text).slice(0, 300)),
   copy: (text) => copies.length < 20 && !!copies.push(String(text).slice(0, 4000)),
   httpDone: (n, body) => {
     waiting.get(n)?.(body);
@@ -122,9 +123,9 @@ function load({ code, values = {} }) {
 let booted = 0;
 function options() {
   const [about] = JSON.parse(globalThis.__cinder.describe());
-  return about.options.slice(0, 20).map(({ key, type, description, options }) => {
+  return about.options.slice(0, 20).map(({ key, type, description, options, markers }) => {
     const value = plugin.settings.store[key];
-    return { key, type, description, value: typeof value === 'object' ? null : value, options: options ?? [] };
+    return { key, type, description, value: typeof value === 'object' ? null : value, options: options ?? [], markers: markers ?? [] };
   });
 }
 
@@ -135,19 +136,26 @@ function set({ key, value }) {
 
 const you = { id: '100000000000000001', username: 'you', global_name: 'You' };
 const robin = { id: '100000000000000002', username: 'robin', global_name: 'Robin' };
+const ada = { id: '100000000000000003', username: 'ada.l', global_name: 'Ada' };
+const sam = { id: '100000000000000004', username: 'sam.makes.tea', global_name: 'Sam' };
+const people = { You: you, Robin: robin, Ada: ada, Sam: sam };
 const happens = (type, d) => globalThis.__cinder.flux(type, JSON.stringify({ op: 0, t: type, d }));
 // Channel 1 is a direct message, channel 2 is in server 3. Like messages from the history, none says its server.
 const server = { id: '3', name: 'Server', channels: [{ id: '2', type: 0, name: 'general' }], members: [], roles: [] };
-const messageOf = (author, content, channel = '1') => ({ id: String(++ids), channel_id: channel, author, content, timestamp: new Date().toISOString() });
+const placeOf = (inServer) => (inServer ? '2' : '1');
+const messageOf = (author, content, inServer, id) => ({ id: id ?? String(++ids), channel_id: placeOf(inServer), author, content, timestamp: new Date().toISOString() });
 
-function receive({ text }) {
-  happens('MESSAGE_CREATE', messageOf(robin, text));
+function receive({ text, inServer }) {
+  const message = messageOf(robin, text, inServer);
+  happens('MESSAGE_CREATE', message);
+  return { id: message.id };
 }
 
-function menu({ text, inServer }) {
-  const made = plugin && globalThis.__cinder.messageMenu(plugin.name, JSON.stringify(messageOf(robin, text, inServer ? '2' : '1')));
-  const items = (made ? JSON.parse(made).add : []).slice(0, 20);
-  return { items: items.map(({ id, label, danger, disabled }) => ({ id, label, danger, disabled })) };
+function menu({ text, inServer, who, message: id }) {
+  const message = messageOf(people[who] ?? robin, text, inServer, id);
+  const made = plugin && globalThis.__cinder.messageMenu(plugin.name, JSON.stringify(message));
+  const { add, hide } = made ? JSON.parse(made) : { add: [], hide: [] };
+  return { items: add.slice(0, 20).map(({ id, label, icon, danger, disabled, after }) => ({ id, label, icon, danger, disabled, after })), hide };
 }
 
 const click = ({ item }) => globalThis.__cinder.menuAction(plugin.name, item);
@@ -157,20 +165,36 @@ function power(request) {
   globalThis.__cinder.sync();
 }
 
-async function send({ text }) {
-  const body = JSON.stringify({ content: text });
-  let result = globalThis.__cinder.http('req:POST /channels/:id/messages', '/channels/1/messages', 0, body);
+// What leaves the app: a new message, or the new text of one. The plugin sees it first.
+async function leaves(route, path, text) {
+  let result = globalThis.__cinder.http(`req:${route}`, path, 0, JSON.stringify({ content: text }));
   const pending = result.startsWith('{"pending"') && JSON.parse(result).pending;
   if (pending) result = await new Promise((resolve) => waiting.set(pending, resolve));
   const stopped = result === 'CANCEL';
-  const sent = stopped || !result ? text : String(JSON.parse(result).content).slice(0, 4000);
+  return { text: stopped || !result ? text : String(JSON.parse(result).content).slice(0, 4000), stopped };
+}
+
+async function send({ text, inServer }) {
+  const sent = await leaves('POST /channels/:id/messages', `/channels/${placeOf(inServer)}/messages`, text);
+  if (sent.stopped) return sent;
   // Discord tells everybody about a new message, also the one who wrote it.
-  if (!stopped) happens('MESSAGE_CREATE', messageOf(you, sent));
-  return { text: sent, stopped };
+  const message = messageOf(you, sent.text, inServer);
+  happens('MESSAGE_CREATE', message);
+  return { ...sent, id: message.id };
+}
+
+async function edit({ message: id, text, inServer }) {
+  const sent = await leaves('PATCH /channels/:id/messages/:id', `/channels/${placeOf(inServer)}/messages/${id}`, text);
+  if (!sent.stopped) happens('MESSAGE_UPDATE', { ...messageOf(you, sent.text, inServer, id), edited_timestamp: new Date().toISOString() });
+  return sent;
+}
+
+function remove({ message: id, inServer }) {
+  happens('MESSAGE_DELETE', { id, channel_id: placeOf(inServer) });
 }
 
 const wait = ({ ms }) => new Promise((resolve) => later(resolve, Math.min(ms, 1000)));
-const ways = { load, send, set, receive, menu, click, power, wait, ping: () => ({}) };
+const ways = { load, send, edit, remove, set, receive, menu, click, power, wait, ping: () => ({}) };
 async function asked({ data }) {
   let result;
   try {
@@ -182,7 +206,8 @@ async function asked({ data }) {
     result = { error: described(error) };
   }
   failure = null;
-  answer({ id: data.id, ...result, logs: logs.splice(0), toasts: toasts.splice(0), copies: copies.splice(0) });
+  const { id: message, ...rest } = result;
+  answer({ id: data.id, message, ...rest, logs: logs.splice(0), toasts: toasts.splice(0), looks: looks.splice(0), copies: copies.splice(0) });
 }
 
 globalThis.__course = {
@@ -190,7 +215,7 @@ globalThis.__course = {
     modules = loaded;
     // The frame's rules already keep all of this in. Here it only gets a clear answer instead of a strange one.
     const none = () => {
-      throw Error('There is no internet in this made-up Discord.');
+      throw Error('There is no internet in this practice Discord.');
     };
     globalThis.fetch = async () => none();
     for (const name of ['XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'importScripts', 'Worker'])
@@ -199,10 +224,11 @@ globalThis.__course = {
     globalThis.Intl = { Collator: Intl.Collator };
     for (const name of ['navigator', 'location', 'indexedDB', 'caches']) Object.defineProperty(globalThis, name, { value: undefined });
     noted = listen();
-    happens('READY', { user: you, users: [robin], guilds: [server], private_channels: [], session_id: '1' });
+    happens('READY', { user: you, users: [robin, ada, sam], guilds: [server], private_channels: [], session_id: '1' });
     booted = globalThis.__cinder.fluxListeners.get('MESSAGE_CREATE')?.size ?? 0;
     logs = [];
     toasts = [];
+    looks = [];
     globalThis.onmessage = asked;
     (function tick() {
       globalThis.__cinder.tick();

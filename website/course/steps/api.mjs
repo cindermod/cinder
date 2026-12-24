@@ -83,11 +83,11 @@ export default {
         const { items } = await menu('good morning');
         if (!items.length) return { say: 'The hook is right. The menu of a message has no entry from your plugin yet.', line: 'contextMenus:' };
         const { copies } = await click(items[0].id);
-        if (!/^https:\/\/discord\.com\/channels\/@me\/1\/\d{18}$/.test(copies[0] ?? ''))
+        if (!/^https:\/\/discord\.com\/channels\/@me\/1\/\d{17,20}$/.test(copies[0] ?? ''))
           return { say: `I clicked “${items[0].label}” on a direct message and got ${JSON.stringify(copies[0] ?? 'nothing')}. It should be https://discord.com/channels/@me/1/ and the ID of the message.`, line: 'contextMenus:' };
         const server = await menu('good evening', true);
         const link = server.items.length ? (await click(server.items[0].id)).copies[0] : undefined;
-        if (!/^https:\/\/discord\.com\/channels\/3\/2\/\d{18}$/.test(link ?? ''))
+        if (!/^https:\/\/discord\.com\/channels\/3\/2\/\d{17,20}$/.test(link ?? ''))
           return { say: `Direct messages work. Then I took a message from a server that came without guild_id, as those from the history do, and got ${JSON.stringify(link ?? 'nothing')}. The channel knows the server: ChannelStore.getChannel.`, line: 'contextMenus:' };
         return { ok: true, say: 'Whole words, special characters, an empty list, the toast and the link: all as they should be.' };
       },

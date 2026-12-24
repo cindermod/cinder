@@ -34,9 +34,10 @@ export default definePlugin({
       hint: 'The chat is the box with “Message” in it. The o is the letter o, and the / is a slash. Together they look like somebody who waves.',
       show: { sends: 'hi o/', text: 'We sent it for you. You typed o/, the plugin saw it on its way out, and a hand arrived.' },
       async check({ chat }) {
-        if (chat.some(({ typed, text }) => typed !== text)) return { ok: true, say: 'You sent one thing and another one arrived. That was the plugin.' };
-        if (!chat.length) return { say: 'Nothing was sent yet. Write hi o/ in the chat, then press Send.' };
-        return { say: `You sent “${chat.at(-1).typed}”. There is no o/ in it, so the plugin left it alone. Try hi o/.` };
+        const sent = chat.filter(({ from }) => !from); // Robin writes there too
+        if (sent.some(({ typed, text }) => typed !== text)) return { ok: true, say: 'You sent one thing and another one arrived. That was the plugin.' };
+        if (!sent.length) return { say: 'Nothing was sent yet. Write hi o/ in the chat, then press Send.' };
+        return { say: `You sent “${sent.at(-1).typed}”. There is no o/ in it, so the plugin left it alone. Try hi o/.` };
       },
       learned: 'A plugin is a text file. Cinder reads it and does what it says at the right moment.',
     },

@@ -41,7 +41,7 @@ export default {
         ['import definePlugin, {', 'The line you know, with one more piece: OptionType, the list of kinds that a setting can have.'],
         ['description: "What o/', 'The sentence beside the field. It says what the setting changes.'],
       ],
-      task: 'The setting is there, and there is a field for it in the made-up Discord. But nothing uses it yet. In the line with `"o/"`, take out `"👋"` and write `settings.store.greeting` there, without quotation marks. Then change the field and send `hi o/`.',
+      task: 'The setting is there, and there is a field for it in the practice Discord. But nothing uses it yet. In the line with `"o/"`, take out `"👋"` and write `settings.store.greeting` there, without quotation marks. Then change the field and send `hi o/`.',
       hint: 'settings.store is where the chosen values are, and greeting is the name of ours. It gets no quotation marks, because it isn’t a [[text]] itself: it is the place where the text is kept. The comma before it and the ) after it stay.',
       show: {
         code: (code) => code.replace(/(replaceAll\("o\/", )"[^"]*"\)/, '$1settings.store.greeting)'),

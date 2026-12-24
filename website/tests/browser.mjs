@@ -41,8 +41,10 @@ export async function openBrowser(...more) {
   };
   socket.onclose = () => waiting.forEach((resolve) => resolve(Promise.reject(Error('The browser is gone'))));
   const call = (method, params = {}) =>
-    new Promise((resolve) => {
-      waiting.set(++count, resolve);
+    new Promise((resolve, reject) => {
+      // A browser that has got stuck gives no answer at all. The test has to say so and go on.
+      const late = setTimeout(() => reject(Error(`The browser gave no answer to ${method} for a minute`)), 60000);
+      waiting.set(++count, (answer) => (clearTimeout(late), resolve(answer)));
       socket.send(JSON.stringify({ id: count, method, params }));
     });
   async function run(expression) {

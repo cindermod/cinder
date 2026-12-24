@@ -1,7 +1,7 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
-import { answers, emoji, isBig, LONGEST, newNotes, noteOf, robinSays, together } from './practice.mjs';
-import { Face, Icon, MessageText } from './PracticeParts';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { answers, emoji, isBig, LONGEST, menuGroups, robinSays, together } from './practice.mjs';
+import { Face, Icon, iconOf, MessageText } from './PracticeParts';
 import PracticeSettings from './PracticeSettings';
 import './practice.css';
 
@@ -62,11 +62,11 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
 
   // ---- the messages
   function about(entry) {
-    if (!known.has(entry)) known.set(entry, { id: `m${++count.current}`, at: Date.now(), ...going.current[nameOf(entry)] });
+    if (!known.has(entry)) known.set(entry, { id: entry.id || `m${++count.current}`, at: Date.now(), ...going.current[nameOf(entry)] });
     return known.get(entry);
   }
   const messages = [
-    ...BEFORE.map(([where, who, ago, text], i) => ({ id: `b${i}`, place: where, who, at: began - ago * MINUTE, text })),
+    ...BEFORE.map(([where, who, ago, text], i) => ({ id: `90000000000000000${i}`, place: where, who, at: began - ago * MINUTE, text })),
     ...chat.filter(({ stopped }) => !stopped).map((entry) => ({ ...about(entry), who: nameOf(entry), text: entry.text })),
   ]
     .map((message) => ({ ...message, ...changes[message.id] }))
@@ -75,9 +75,9 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
   const dm = place === 'robin';
 
   // ---- what the plugin did: short messages here, everything below the window
-  const toast = (text, mine) => {
+  const toast = (text, mine, look) => {
     const id = ++count.current;
-    setToasts((old) => [...old, { id, text, mine }].slice(-3));
+    setToasts((old) => [...old, { id, text, mine, look }].slice(-3));
     setTimeout(() => setToasts((old) => old.filter((one) => one.id !== id)), TOAST);
   };
   const mark = (what) => {
@@ -85,7 +85,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
     setTimeout(() => setMarked((old) => old.toSpliced(old.indexOf(what), 1)), MARK);
   };
   const tell = (...lines) => setDid((old) => [...old, ...lines.map((line) => ({ ...line, id: ++count.current }))].slice(-30));
-  const seen = useRef({ notes, chat: new WeakSet(chat) });
+  const seen = useRef({ notes: new WeakSet(notes), chat: new WeakSet(chat) });
   const sent = useRef(0);
   useEffect(() => {
     const fresh = chat.filter((entry) => !seen.current.chat.has(entry));
@@ -101,10 +101,10 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
     }
   }, [chat]);
   useEffect(() => {
-    const news = newNotes(seen.current.notes, notes).map(noteOf);
-    seen.current.notes = notes;
-    for (const { kind, text } of news) {
-      if (kind === 'toast') toast(text, true);
+    for (const note of notes.filter((one) => !seen.current.notes.has(one))) {
+      const { kind, text, look } = note;
+      seen.current.notes.add(note);
+      if (kind === 'toast') toast(text, true, look);
       tell({ what: kind === 'toast' ? 'Showed' : 'Copied', text });
     }
   }, [notes]);
@@ -138,18 +138,23 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
     setReply(null);
     act.send(draft, !dm);
   }
-  function edited(message, text) {
+  async function edited(message, text) {
     setEditing(null);
     box.current?.focus({ preventScroll: true });
     if (!text.trim()) return setDeleting(message);
     if (text === message.text) return;
-    change(message.id, { text, edited: true });
-    act.edit?.(message.id, text, !dm);
+    const answer = await act.edit(message.id, text, !dm);
+    if (answer.notes.length) tell(...answer.notes.map((note) => ({ what: 'Noted', text: note })));
+    if (answer.stopped) return tell({ what: 'Held back', text });
+    change(message.id, { text: answer.text, edited: true });
+    if (answer.text === text) return;
+    mark(message.id);
+    tell({ what: 'Changed', text, to: answer.text });
   }
   function remove(message) {
     setDeleting(null);
     change(message.id, { gone: true });
-    act.remove?.(message.id, !dm);
+    act.remove(message.id, !dm);
     box.current?.focus({ preventScroll: true });
   }
   function react(message, sign) {
@@ -168,17 +173,17 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
       toast('Your browser did not let us copy');
     }
   }
-  // Discord's menu waits a moment for the plugin's own entries, which Cinder puts at the end of the group with "Copy Text".
+  // Discord's menu waits a moment for the plugin's own entries.
   const asked = useRef(0);
   async function openMenu(message, x, y, from) {
     const mine = ++asked.current;
     const { left, top } = root.current.getBoundingClientRect();
     const row = from.closest('li').getBoundingClientRect();
     const spot = { message, x: x - left, y: y - top, above: row.top - top, from };
-    const slow = setTimeout(() => mine === asked.current && setMenu({ ...spot, items: [] }), 300);
-    const items = plugin?.menu && on && ready ? await act.menu(message.text, !dm, message.who) : [];
+    const slow = setTimeout(() => mine === asked.current && setMenu(spot), 300);
+    const added = plugin && on && ready ? await act.menu(message.text, !dm, message.who, message.id) : {};
     clearTimeout(slow);
-    if (mine === asked.current) setMenu({ ...spot, items: items ?? [] });
+    if (mine === asked.current) setMenu({ ...spot, ...added });
   }
   function closeMenu() {
     asked.current++;
@@ -363,8 +368,9 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
         )}
         {deleting && <Deleting message={deleting} onNo={() => setDeleting(null)} onYes={() => remove(deleting)} />}
         <div className="pd-toasts" role="status">
-          {toasts.map(({ id, text, mine }) => (
-            <p key={id} data-mine={mine}>
+          {toasts.map(({ id, text, mine, look }) => (
+            <p key={id} data-mine={mine} data-look={look}>
+              {(look === 'good' || look === 'bad') && <Icon name={look === 'good' ? 'tick' : 'alert'} />}
               {text}
             </p>
           ))}
@@ -662,7 +668,8 @@ function Composer({ box, draft, hint, act, send, replying, held, ready, counter,
 }
 
 // ---- the menu of a message
-function Menu({ message, x, y, above, items, root, ready, does, onClose }) {
+const NOTHING = [];
+function Menu({ message, x, y, above, items = NOTHING, hide = NOTHING, root, ready, does, onClose }) {
   const list = useRef(null);
   const [at, setAt] = useState(null);
   useEffect(() => {
@@ -713,6 +720,12 @@ function Menu({ message, x, y, above, items, root, ready, does, onClose }) {
       {icon && <Icon name={icon} size={18} />}
     </button>
   );
+  const stock = {
+    edit: entry('edit', 'Edit Message', does.edit, { icon: 'pen' }),
+    reply: entry('reply', 'Reply', does.reply, { icon: 'reply' }),
+    'copy-text': entry('copy', 'Copy Text', does.copy, { icon: 'copy' }),
+    delete: entry('delete', 'Delete Message', does.remove, { icon: 'bin', danger: true }),
+  };
   return (
     <div className="pd-menu" role="menu" aria-label="Message menu" ref={list} style={at ?? { left: 0, top: 0, visibility: 'hidden' }} onKeyDown={walk} onContextMenu={(event) => event.preventDefault()}>
       <div className="pd-menu-signs">
@@ -723,13 +736,16 @@ function Menu({ message, x, y, above, items, root, ready, does, onClose }) {
         ))}
       </div>
       <hr />
-      {own && entry('edit', 'Edit Message', does.edit, { icon: 'pen' })}
-      {entry('reply', 'Reply', does.reply, { icon: 'reply' })}
-      <hr />
-      {entry('copy', 'Copy Text', does.copy, { icon: 'copy' })}
-      {items.map((item) => entry(`mine-${item.id}`, item.label, () => does.plugin(item), { danger: item.danger, disabled: item.disabled || !ready, mine: true }))}
-      {own && <hr />}
-      {own && entry('delete', 'Delete Message', does.remove, { icon: 'bin', danger: true })}
+      {menuGroups(own, items, hide).map((group, i) => (
+        <Fragment key={i}>
+          {i > 0 && <hr />}
+          {group.map(({ id, item }) =>
+            item
+              ? entry(`mine-${item.id}`, item.label, () => does.plugin(item), { icon: iconOf(item.icon), danger: item.danger, disabled: item.disabled || !ready, mine: true })
+              : stock[id],
+          )}
+        </Fragment>
+      ))}
     </div>
   );
 }

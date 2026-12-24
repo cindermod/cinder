@@ -11,7 +11,7 @@ export default function Developers() {
         <SiteText field="">Make your own plugin</SiteText>
       </h1>
       <p className="lead">
-        Learn it step by step in your browser and try everything in a made-up Discord. You don’t need to
+        Learn it step by step in your browser and try everything in a practice Discord. You don’t need to
         know how to program.
       </p>
       <CourseStart />

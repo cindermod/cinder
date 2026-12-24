@@ -20,7 +20,15 @@ const DRAWINGS = {
   piece: 'M4.5 8.5H9a2.3 2.3 0 1 1 4.5 0H18V13a2.3 2.3 0 1 1 0 4.5V20.5H4.5v-12Z',
   search: 'M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12ZM15 15l5 5',
   down: 'M6.5 9.5 12 15l5.5-5.5',
+  tick: 'M4.5 12.5 9.5 17.5 19.5 6.5',
+  alert: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7.5v5.5M12 16.3v.2',
+  eye: 'M2.5 12C5 7.5 8.3 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-5.8 6.5-9.5 6.5S5 16.5 2.5 12ZM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6Z',
+  clock: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM12 7.5V12l3 2',
+  link: 'M10 14l4-4M11 7.5l2-2a4 4 0 0 1 5.6 5.6l-2 2M13 16.5l-2 2a4 4 0 0 1-5.6-5.6l2-2',
 };
+// The names of Discord's icons that we have a drawing for. Any other one shows as a piece of a puzzle: it is there in Discord.
+const LIKE = { Copy: 'copy', Trash: 'bin', Eye: 'eye', Clock: 'clock', Link: 'link', Pencil: 'pen', MagnifyingGlass: 'search', Settings: 'cog', Group: 'people', CircleInformation: 'info' };
+export const iconOf = (name) => name && (LIKE[name] ?? 'piece');
 export function Icon({ name, size = 20 }) {
   return (
     <svg className="pd-icon" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">

@@ -11,6 +11,7 @@ export function plain(data) {
   const out = {
     logs: list(data.logs).map((entry) => list(entry).map((part) => text(part, 300))),
     toasts: list(data.toasts).map((one) => text(one, 300)),
+    looks: list(data.looks).map((one) => ['plain', 'good', 'bad'][one] ?? 'plain'),
     copies: list(data.copies).map((one) => text(one, 4000)),
   };
   if (error)
@@ -30,6 +31,7 @@ export function plain(data) {
         description: text(one?.description, 300),
         value: value(one?.value),
         options: list(one?.options).map((option) => ({ label: text(option?.label, 100), value: value(option?.value) })),
+        markers: list(one?.markers).filter(Number.isFinite),
       })),
       menu: plugin.menu === true,
       listens: plugin.listens === true,
@@ -38,9 +40,13 @@ export function plain(data) {
     out.items = list(items).map((item) => ({
       id: text(item?.id, 100),
       label: text(item?.label, 200),
+      icon: text(item?.icon, 40),
+      after: text(item?.after, 40),
       danger: item?.danger === true,
       disabled: item?.disabled === true,
     }));
+  if (items) out.hide = list(data.hide).map((id) => text(id, 40));
+  if (typeof data.message === 'string') out.id = text(data.message, 40);
   if (typeof data.text === 'string') Object.assign(out, { text: text(data.text, 4000), stopped: data.stopped === true });
   return out;
 }
@@ -48,10 +54,12 @@ export function plain(data) {
 // What a page or a check can ask. The runner of the tests has the same.
 export const asks = (ask) => ({
   load: (code, values = {}) => ask('load', { code, values }),
-  send: (text) => ask('send', { text }),
+  send: (text, inServer = false) => ask('send', { text, inServer }),
+  edit: (message, text, inServer = false) => ask('edit', { message, text, inServer }),
+  remove: (message, inServer = false) => ask('remove', { message, inServer }),
   set: (key, value) => ask('set', { key, value }),
-  receive: (text) => ask('receive', { text }),
-  menu: (text, inServer = false) => ask('menu', { text, inServer }),
+  receive: (text, inServer = false) => ask('receive', { text, inServer }),
+  menu: (text, inServer = false, who = 'Robin', message) => ask('menu', { text, inServer, who, message }),
   click: (item) => ask('click', { item }),
   power: (on) => ask('power', { on }),
   wait: (ms) => ask('wait', { ms }),
@@ -72,7 +80,7 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
     frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.hidden = true;
-    frame.title = 'The made-up Discord';
+    frame.title = 'The practice Discord';
     frame.srcdoc = page();
     const channel = new MessageChannel();
     port = channel.port1;

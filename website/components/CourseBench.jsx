@@ -34,7 +34,7 @@ export default function CourseBench({ level, i, step, start, saved, keeps, words
   const [values, setValues] = useState({}); // what is chosen in the plugin's settings
   const chosen = useRef(values); // the same for a load that was planned before the last change
   const [on, setOn] = useState(true);
-  const [notes, setNotes] = useState([]); // what the plugin has shown or copied, the last three
+  const [notes, setNotes] = useState([]); // what the plugin has shown or copied: { kind, text, look }
   const [file, setFile] = useState(null); // the code that was downloaded
   const [draft, setDraft] = useState('');
   const [result, setResult] = useState(null);
@@ -74,13 +74,13 @@ export default function CourseBench({ level, i, step, start, saved, keeps, words
   }, []);
 
   // What every answer can bring: a mistake, short messages and copied text.
-  function hear({ error, toasts = [], copies = [] }) {
+  function hear({ error, toasts = [], looks = [], copies = [] }) {
     if (error && error.kind !== 'replaced') {
       loaded.current = null;
       setTrouble({ say: troubleText(error), number: error.line });
     }
-    const news = [...toasts, ...copies.map((text) => `Copied: ${text}`)];
-    if (news.length) setNotes((old) => [...old, ...news].slice(-3));
+    const news = [...toasts.map((text, n) => ({ kind: 'toast', text, look: looks[n] })), ...copies.map((text) => ({ kind: 'copy', text }))];
+    if (news.length) setNotes((old) => [...old, ...news].slice(-20));
   }
 
   async function load(text) {
@@ -134,26 +134,33 @@ export default function CourseBench({ level, i, step, start, saved, keeps, words
     return answer;
   }
 
-  async function send(text) {
+  // A plugin that is broken changes nothing, and Discord goes on without it.
+  const leaves = async (typed, asked) => {
+    const { text = typed, stopped = false, id, logs = [] } = await asked;
+    return { id, typed, text, stopped, notes: logs.filter(([kind]) => kind === 'log').map(([, note]) => note) };
+  };
+  async function send(text, inServer = false) {
     if (!text.trim() || busy || state !== 'ready') return chat;
     setBusy(true);
-    let next = chat;
-    const answer = await ask('send', text);
-    if (answer.text !== undefined) {
-      const notes = answer.logs.filter(([kind]) => kind === 'log').map(([, note]) => note);
-      next = [...chat, { typed: text, text: answer.text, stopped: answer.stopped, notes }].slice(-20);
-      setChat(next);
-      setDraft(answer.stopped ? text : '');
-    }
-    if (active.current) setBusy(false);
+    const sent = await leaves(text, ask('send', text, inServer));
+    const next = [...chat, sent].slice(-20);
+    if (!active.current) return next;
+    setChat(next);
+    setDraft(sent.stopped ? text : '');
+    setBusy(false);
     return next;
   }
+  const edit = (id, text, inServer) => leaves(text, ask('edit', id, text, inServer));
+  const remove = (id, inServer) => ask('remove', id, inServer);
 
-  async function receive(text) {
-    setChat((old) => [...old, { from: 'Robin', text }].slice(-20));
-    await ask('receive', text);
+  async function receive(text, inServer = false) {
+    const { id } = await ask('receive', text, inServer);
+    if (active.current) setChat((old) => [...old, { id, from: 'Robin', text }].slice(-20));
   }
-  const menu = async (text) => (await ask('menu', text)).items;
+  const menu = async (...message) => {
+    const { items = [], hide = [] } = await ask('menu', ...message);
+    return { items, hide };
+  };
   const click = (id) => ask('click', id);
   async function power(next) {
     await ask('power', next);
@@ -189,7 +196,7 @@ export default function CourseBench({ level, i, step, start, saved, keeps, words
 
   async function show() {
     setHelp({ ...help, shown: true });
-    if (step.show.sends) return check(await send(step.show.sends));
+    if (step.show.sends) return check(await send(step.show.sends, true));
     keepMine(mine ?? code);
     const answer = shownCode(level, i, start, step.words && words);
     change(answer);
@@ -283,7 +290,7 @@ export default function CourseBench({ level, i, step, start, saved, keeps, words
         <div role="status">
           {state === 'failed' && (
             <p className="answer">
-              The made-up Discord could not be fetched. Check your connection.{' '}
+              The practice Discord could not be fetched. Check your connection.{' '}
               <button type="button" className="quiet" onClick={begin}>
                 Try again
               </button>
@@ -335,7 +342,7 @@ export default function CourseBench({ level, i, step, start, saved, keeps, words
           </p>
         )}
       </section>
-      <CourseDiscord {...{ plugin, on, values, chat, notes, draft, ready }} act={{ send, draft: setDraft, set, receive, menu, click, power }} />
+      <CourseDiscord {...{ plugin, on, values, chat, notes, draft, ready }} act={{ send, draft: setDraft, set, receive, menu, click, power, edit, remove }} />
       <span hidden data-level={level} data-state={busy ? 'busy' : state} />
     </div>
   );
