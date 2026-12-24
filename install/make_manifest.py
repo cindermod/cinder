@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.join(REPO, "patcher"))
 from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
-sys.path.append(os.path.join(REPO, "runtime", "tools"))   # check_linux_abi, for --collect
+sys.path += [os.path.join(REPO, "runtime", "tools"), os.path.join(REPO, "tools")]   # check_linux_abi, mapplatforms: for --collect
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
 ASSET_RE = re.compile(r"(?P<kind>cinder|cindercore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
@@ -207,6 +207,7 @@ def collect(dist):
         # A lib built on a newer distro than Phoenix's floor does not load on older systems, and
         # then Discord does not start: build it with runtime/tools/build_linux_release.sh.
         import check_linux_abi
+        import mapplatforms
         try:
             with open(so, "rb") as f:
                 library = f.read()
@@ -221,7 +222,15 @@ def collect(dist):
             raise SystemExit(f"{scan} is missing: build it with scanner/build_release.sh")
         if elf_interp(scan):
             raise SystemExit(f"{scan} is dynamically linked ({elf_interp(scan)}); build it with scanner/build_release.sh")
+        # VERSION is written now: files of an older build would go out under this commit's number.
         _, full = cinder_version()
+        built = check_linux_abi.built_as(library)
+        if built.replace("-dirty", "") != full.replace("-dirty", "") or (built != full and built.endswith("-dirty")):
+            raise SystemExit(f"{so} was built as Cinder {built or '(it does not say)'}, and this checkout is {full}: "
+                             "build it again with runtime/tools/build_linux_release.sh")
+        source = mapplatforms.scanner_source(REPO)
+        if source and mapplatforms.built_from(scan) != source:
+            raise SystemExit(f"{scan} was built from other source than scanner/ has now: build it again with scanner/build_release.sh")
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
             # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer

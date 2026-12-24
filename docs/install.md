@@ -622,8 +622,10 @@ the draft and the `/dl` upload are published by hand.
      `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
      `.dmg` is not a release asset).
    - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
-     floor and without debug data; `--collect` refuses any other `libcinder.so`) and `sh scanner/build_release.sh`
+     floor and without debug data; `--collect` refuses any other `libcinder.so`, and one that needs a library
+     which Discord doesn't need itself) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
+     Build both from the commit you are on: `--collect` compares what they say they were built from.
      Gives `cinder-linux-x86_64.tar.gz` and `libcinder.so.debug`, which is needed to read the addresses in
      crash reports of this release ([how](building.md#the-release-build-and-reading-an-address-in-a-crash-report)). Nobody
      installs it, but copy it along: `release.py` puts it on the GitHub release, and a draft stops without it.
@@ -667,8 +669,9 @@ the draft and the `/dl` upload are published by hand.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
-     in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
-     installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
+     in the Linux bundle, the text inside the bundle's `libcinder.so`, `version.txt` (RCDATA 2) in
+     `CinderInstaller-windows-x86_64.exe`, and the installer app's `CFBundleShortVersionString` on macOS. The bundle's
+     `cinder-scan` must be built from this commit's `scanner/`. A build from another commit or with
      uncommitted changes has to be built again;
    - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
      ([before a release](patch-maps.md#before-a-release)). Stop when one is behind: it has to be signed and published

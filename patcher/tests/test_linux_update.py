@@ -875,9 +875,9 @@ def test_the_bundle_carries_the_shared_updater():
     sys.path.insert(0, os.path.join(REPO, "install"))
     sys.path.insert(0, os.path.join(REPO, "install", "tests"))
     import make_manifest
-    from make_fixtures import linux_elf
+    from make_fixtures import ELF_X64, linux_elf, version_js
     with tempfile.TemporaryDirectory() as t:
-        for rel, data in (("runtime/out/libcinder.so", linux_elf(library=True)),
+        for rel, data in (("runtime/out/libcinder.so", linux_elf(ELF_X64 + version_js("0.9.0+test"), library=True)),
                           ("runtime/out/libcinder.so.debug", linux_elf(library=True, debug=True)), ("scanner/out/cinder-scan",
                           b"\x7fELF\x02\x01" + b"\0" * 10 + b"\x02\x00\x3e\x00" + b"\0" * 44), ("LICENSE", b"l"),
                           ("THIRD_PARTY_NOTICES.md", b"n"), ("patcher/linux.py", b"#"), ("patcher/linux_update.py", b"#"),

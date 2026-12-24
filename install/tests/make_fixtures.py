@@ -96,13 +96,15 @@ def elf_sections(data, contents):
     data += heads
 
 
-def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, needed=False, build=b"one build", debug=False,
+def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, needed=None, stack=6, build=b"one build", debug=False,
               versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13", exports=("execvp", "posix_spawnp", "sigaction", "signal", "vp_init")):
     """An ELF64 that nothing can run, with what the release checks read: runtime/tools/check_linux_abi.py. What the
-    template has after ELF_X64 (a build marker) stays at the end. build makes the build id; debug: its debug data inside."""
+    template has after ELF_X64 (a build marker) stays at the end. build makes the build id; debug: its debug data inside.
+    needed: the libraries it asks for. stack: the flags of its stack (1 = code can run on it)."""
     data = bytearray(template[:64])
-    dynamic = library or needed
-    count = 1 + dynamic + interp
+    dynamic = library or bool(needed)
+    needed = ("libstdc++.so.6", "libc.so.6") if needed is None else needed
+    count = 1 + dynamic + interp + library
     struct.pack_into("<HHI", data, 16, 3 if dynamic else 2, machine, 1)
     struct.pack_into("<Q", data, 32, 64)
     struct.pack_into("<HHH", data, 52, 64, 56, count)
@@ -110,11 +112,14 @@ def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, need
     base = 0x400000
     if dynamic:
         offset = 64 + count * 56
-        strings = b"\0" + versions + b"\0"
-        table = struct.pack("<QQQQQQ", 5, base + offset + 48, 10, len(strings), int(needed), 0)
+        strings = b"\0" + versions + b"\0" + b"".join(n.encode() + b"\0" for n in needed)
+        table = b"".join(struct.pack("<QQ", 1, strings.index(b"\0" + n.encode() + b"\0") + 1) for n in needed)
+        table += struct.pack("<QQQQQQ", 5, base + offset + len(table) + 48, 10, len(strings), 0, 0)
         data += struct.pack("<IIQQQQQQ", 2, 4, offset, base + offset, 0, len(table), len(table), 8)
     if interp:
         data += struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 1, 1, 1)
+    if library:
+        data += struct.pack("<IIQQQQQQ", 0x6474E551, stack, 0, 0, 0, 0, 0, 16)
     if dynamic:
         data += table + strings
     if library:
@@ -128,6 +133,12 @@ def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, need
     data += template[len(ELF_X64):]
     struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, base, 0, len(data), len(data), 4096)
     return bytes(data)
+
+
+def version_js(built):
+    """What libcinder.so has inside to say which build it is (runtime/tools/embed_js.py): built is "1.2.3+1a2b3c4"."""
+    version, _, commit = built.partition("+")
+    return f'\0export const version = "{version}";\nexport const gitHash = "{commit}";\n\0'.encode()
 
 
 PLIST = """<?xml version="1.0" encoding="UTF-8"?>

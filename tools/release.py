@@ -49,6 +49,7 @@ sys.path.append(os.path.join(REPO, "patcher"))
 import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
 import mapbehind  # noqa: E402
+import mapplatforms  # noqa: E402
 import net  # noqa: E402
 import sign_release  # noqa: E402
 from installer_runtime import QJS_MARK, has_probes, runtime_evidence  # noqa: E402
@@ -192,28 +193,46 @@ def embedded_version(path, name):
     return None
 
 
+def version_problem(name, v, version, head):
+    """What is wrong with the version v that name says it is, None when it is version+<a prefix of head>, built from a
+    clean tree."""
+    if not v:
+        return (f"{name} does not say which Cinder build it is (build it again; make_manifest.py --collect "
+                "of this checkout records it)")
+    number, _, commit = v.partition("+")
+    if number != version:
+        return f"{name} says it is Cinder {v}, the release is {version}"
+    if commit.endswith("-dirty"):
+        return f"{name} was built from uncommitted changes ({v})"
+    if not commit:
+        return f"{name} says {v} without the commit it was built from"
+    if not head or not head.startswith(commit):
+        return f"{name} was built from commit {commit}, the release is commit {(head or '?')[:12]}"
+    return None
+
+
 def version_warnings(found, version, head):
-    """What is wrong with the versions the assets say they are: each must be version+<a prefix of
-    head>, built from a clean tree."""
-    out = []
-    for name, path in sorted(found.items()):
-        v = embedded_version(path, name)
-        if v is None:
-            continue
-        if not v:
-            out.append(f"{name} does not say which Cinder build it is (build it again; make_manifest.py --collect "
-                       "of this checkout records it)")
-            continue
-        number, _, commit = v.partition("+")
-        if number != version:
-            out.append(f"{name} says it is Cinder {v}, the release is {version}")
-        elif commit.endswith("-dirty"):
-            out.append(f"{name} was built from uncommitted changes ({v})")
-        elif not commit:
-            out.append(f"{name} says {v} without the commit it was built from")
-        elif not head or not head.startswith(commit):
-            out.append(f"{name} was built from commit {commit}, the release is commit {(head or '?')[:12]}")
-    return out
+    """What is wrong with the versions the assets say they are."""
+    said = [(name, embedded_version(path, name)) for name, path in sorted(found.items())]
+    return [w for w in (version_problem(name, v, version, head) for name, v in said if v is not None) if w]
+
+
+def linux_program_warnings(found, version, head):
+    """What is wrong with the two programs in the Linux bundle: its VERSION is written when the bundle is put together,
+    so a libcinder.so or cinder-scan of an older build would go out under this release's number."""
+    name = "cinder-linux-x86_64.tar.gz"
+    if name not in found:
+        return []
+    try:
+        with tarfile.open(found[name], "r:gz") as t:
+            library, scanner = (t.extractfile(n).read() for n in ("libcinder.so", "cinder-scan"))
+    except (OSError, EOFError, KeyError, AttributeError, tarfile.TarError, zlib.error) as e:
+        return [f"{name}: could not read its programs ({e.__class__.__name__}: {e})"]
+    out = [version_problem(f"{name} libcinder.so", check_linux_abi.built_as(library), version, head)]
+    source = mapplatforms.scanner_source(REPO)
+    if not source or mapplatforms.source_in(scanner) != source:
+        out.append(f"{name} cinder-scan was built from other source than scanner/ of this commit (build it again: scanner/build_release.sh)")
+    return [w for w in out if w]
 
 
 # ---- the QuickJS each runtime was built with ---------------------------------------------------
@@ -578,7 +597,8 @@ def build(args):
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
+        "warnings": version_warnings(found, version, head) + linux_program_warnings(found, version, head)
+                    + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
                     + debug_warnings(found, debug),
         "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
