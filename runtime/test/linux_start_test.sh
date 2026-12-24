@@ -20,7 +20,7 @@ case $(readelf -d "$lib" 2>/dev/null || true) in *libasan*) san="$(${CXX:-g++} -
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -rdynamic -pthread test/linux_start_test.cpp -o "$dir/phoenix" -ldl
 echo "int cinder_start_test_other;" | ${CC:-cc} -xc -shared -fPIC - -o "$dir/other.so"
 failed=0
-fail() { echo "FAIL $1"; failed=1; }
+fail() { echo "FAIL $1"; failed=1; [ -z "${at:-}" ] || : > "$at/failed"; }
 
 # prepare NAME: the folder of one start, with the library where the launcher puts it. Nothing of this computer is in it.
 prepare() {
@@ -77,9 +77,11 @@ echo "{\"format\": 1, \"plugins\": {$(allowed own.js), $(allowed broken.js)}}" >
 start off "js: plugins started in "
 expect "js: $((plugins + 1)) plugin(s) loaded, 1 failed"
 expect "cinder: crash reports off (gate patched)"
+missing=""
 for name in $(names) UserPluginOfTheTest; do
-  grep -qF "plugin $name started" "$log" || fail "log without: plugin $name started"
+  grep -qF "plugin $name started" "$log" || missing="$missing $name"
 done
+[ -z "$missing" ] && echo "PASS log: every plugin started" || fail "log without the start of:$missing"
 
 # Settings that can't be read
 prepare broken-settings
@@ -89,5 +91,11 @@ echo '{"plugins": {"MessageLogger": {"enabled": tr' > "$at/data/settings.json"
 start off "js: plugins started in "
 expect "js: $plugins plugin(s) loaded, 0 failed"
 
-[ "$failed" = 0 ] && echo "ok" || { echo "the start test failed; the last log:"; cat "$log"; }
-exit $failed
+[ "$failed" = 0 ] && { echo "ok"; exit 0; }
+for f in "$dir"/*/failed; do
+  [ -f "$f" ] || continue
+  at=${f%/failed}
+  echo "== the log of ${at##*/}"
+  cat "$at/data/cindercore.log" 2>/dev/null || echo "(none)"
+done
+exit 1
