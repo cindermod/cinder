@@ -60,6 +60,8 @@ struct PluginDef {
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
     bool file_name = false;   // a user plugin that has not run yet: its name is its file's, which the log must not have
+    // One sentence each, from the plugin's `privacy` and `security`: the page shows them under the description.
+    std::vector<const char*> privacy, security;
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);

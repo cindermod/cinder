@@ -276,6 +276,11 @@ const about = JSON.parse(s.C.endUser());
 ok("a built-in plugin's name can't be taken", caught.includes("duplicate"), caught);
 check("endUser: only what the file defined", about.map(p => [p.name, p.flux]), [["Pushy", ["READY"]]]);
 check("not required, not on by default, not hidden", [about[0].required, about[0].enabledByDefault, about[0].hidden], [false, false, false]);
+const UNCHECKED = "Not checked by Cinder. It can read your messages and act as you.", SILENT = "Doesn't say what it does with your data.";
+check("its page says that nobody checked it, and that it says nothing about data", [about[0].security, about[0].privacy], [[UNCHECKED], [SILENT]]);
+s.C.beginUser();
+s.C.definePlugin({ name: "Honest", authors: [], privacy: [], security: [{ text: "Opens a port." }] });
+check("what it says itself comes after that", JSON.parse(s.C.endUser()).map(p => [p.security, p.privacy]), [[[UNCHECKED, "Opens a port."], []]]);
 check("a built-in one keeps all of that", JSON.parse(s.C.describe()).filter(p => p.name === "BuiltIn").map(p => [p.required, p.enabledByDefault]), [[true, true]]);
 s.C.sync();
 check("off until the user switches it on", started, []);
@@ -291,10 +296,11 @@ check("one defined later, from a timer, is a user's as well", started, ["Pushy"]
 s = await session([], { errors: /Broken/ });
 s.C.beginUser();
 s.C.definePlugin({ name: "Broken", required: true, enabledByDefault: true, get description() { throw new Error("no"); } });
-check("one that can't be described isn't on by itself either", JSON.parse(s.C.endUser()).map(p => [p.name, p.required, p.enabledByDefault]), [["Broken", false, false]]);
+check("one that can't be described isn't on by itself either", JSON.parse(s.C.endUser()).map(p => [p.name, p.required, p.enabledByDefault, p.security]), [["Broken", false, false, [UNCHECKED]]]);
 
 // ---- core/js.cpp: a user plugin's code comes from what the user allowed, and the engine never gets its path
 const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n");
+ok("the core says the same of one that hasn't run yet", core.includes(`"security"] = json::array({"${UNCHECKED}"})`) && core.includes(`"privacy"] = json::array({"${SILENT}"})`));
 const body = start => { const from = core.indexOf(start); return from < 0 ? "" : core.slice(from, core.indexOf("\n}\n", from)); };
 const loader = body("JSModuleDef* module_loader("), run = body("userplugins::Host user_plugin_host()");
 check("an import is looked up in the allowed files, never on the disk", [loader.includes("g_user_files.find("), /read_file|upath/.test(loader)], [true, false]);

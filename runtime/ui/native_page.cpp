@@ -242,7 +242,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -328,6 +328,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     uint64_t a = self->action;
     if (kind_of(a) == K_KEEP_STAFF) {   // applies at the next start (settings_entry decide())
         cinder_setting_set_bool("Cinder", "keepStaffPage", checked != 0);
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_PRIVACY_NOTES) {
+        cinder_setting_set_bool("Cinder", "privacyNotes", checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -1993,6 +1998,9 @@ void build_core_settings(DivBuf& root) {
         rows.push_back({"cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
                         "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
                         action(K_KEEP_STAFF)});
+    rows.push_back({"cinder-privacy-notes", cinder_setting_bool("Cinder", "privacyNotes", true), "Show privacy notes",
+                    "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
+                    action(K_PRIVACY_NOTES)});
     DivBuf sec;
     section(sec, "Settings");
     add_label(sec, "Plugins and their settings are on the Plugins tab.", 14, 0, g_look.muted);
@@ -2377,6 +2385,13 @@ void add_component(DivBuf& root, const PluginDef& p, const char* key) {
     add_slot(root, std::string("setting:") + p.name + ":" + key);
 }
 
+// What a plugin's definition says about security and privacy, a line each under its description.
+void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
+    for (const char* t : p.security) add_label(d, t, size, 0, g_look.warn_line);
+    if (cinder_setting_bool("Cinder", "privacyNotes", true))
+        for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_line);
+}
+
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
 void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
@@ -2397,6 +2412,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     add_div(c, head);
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
+    add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
 
@@ -2408,6 +2424,7 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
     st_grow(name);
     add_label(name, p.name, 20, 700, g_look.text);
     if (p.description && *p.description) add_label(name, p.description, 14, 0, g_look.text);
+    add_plugin_notes(name, p, 13);
     add_div(head, name);
     icon_action(head, pooled(std::string("cinder-cl-") + p.name), "XLarge", "Close", action(K_EXPAND, i));
     add_div(c, head);

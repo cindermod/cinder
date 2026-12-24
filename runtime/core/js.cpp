@@ -1487,6 +1487,9 @@ void register_plugins() {
             continue;
         }
         for (const char* k : {"authors", "options", "menus", "flux", "gateway"}) if (!p[k].is_array()) p[k] = json::array();
+        // Not run yet, or remembered by a Cinder that had no such notes: as js/cinder.js says it (USER_SECURITY, USER_PRIVACY).
+        if (!p["security"].is_array()) p["security"] = json::array({"Not checked by Cinder. It can read your messages and act as you."});
+        if (!p["privacy"].is_array()) p["privacy"] = json::array({"Doesn't say what it does with your data."});
         p["loaded"] = false;
         list.push_back(std::move(p));
     }
@@ -1500,6 +1503,8 @@ void register_plugins() {
         d.name = keep(p.value("name", "?"));
         d.description = keep(p.value("description", ""));
         for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
+        for (const json& t : p["privacy"]) d.privacy.push_back(keep(t.get<std::string>()));
+        for (const json& t : p["security"]) d.security.push_back(keep(t.get<std::string>()));
         d.enabledByDefault = p.value("enabledByDefault", false);
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off

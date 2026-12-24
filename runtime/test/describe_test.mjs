@@ -37,6 +37,19 @@ check("half an emoji becomes the sign for a broken character, a whole one and a 
     [of("Cut").description, of("Cut").authors, of("Cut").options[0].default], ["cut \ufffd", ["\ufffd too"], "whole \u{1f600}, a path \\ud83d"]);
 check("no half pair is left in the text the core parses", /(?<!\\)(?:\\\\)*\\ud[89a-f]/i.test(text), false);
 
+// Privacy and security notes: sentences, whatever is there.
+await bundle({ ts: `
+import definePlugin from "@utils/types";
+definePlugin({ name: "Notes", description: "x", authors: [], privacy: [{ text: "Sends  it\\nthere.", contacts: ["example.com"] }, "Plain.", 5, null, {}], security: "no" });
+definePlugin({ name: "BadNotes", description: "x", authors: [], get privacy() { throw new Error("no"); }, security: [{ text: "Kept." }] });
+` });
+{
+    const said = name => (p => [p.privacy, p.security])(JSON.parse(C.describe()).find(p => p.name === name));
+    check("notes are text, one line each, and what is none is left out", said("Notes"), [["Sends it there.", "Plain."], []]);
+    check("notes that can't be read don't take the plugin down", said("BadNotes"), [[], ["Kept."]]);
+    check("a plugin that comes with Cinder gets none of its own", said("Good"), [[], []]);
+}
+
 // One that can't be described: its switch is there, but it isn't started, as its hooks aren't known.
 check("it is listed with its switch", [of("Getter").enabledByDefault, of("Getter").hidden, of("Getter").gateway, /can't read/.test(of("Getter").description)], [true, false, [], true]);
 check("and named in the log", logs.some(l => l.includes("Getter: can't be described")), true);
@@ -55,5 +68,5 @@ on.delete("LateAuthors"); C.syncOne("LateAuthors"); C.syncOne("LateAuthors");
 check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors stop"]);
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
-check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 9]);
+check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 11]);
 done();

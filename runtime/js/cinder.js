@@ -947,6 +947,9 @@
     // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
     // definition is a user's. defining: the names since beginUser().
     const fromUser = new Set();
+    // Shown at each of them (core/js.cpp has the same two for one that hasn't run yet).
+    const USER_SECURITY = "Not checked by Cinder. It can read your messages and act as you.";
+    const USER_PRIVACY = "Doesn't say what it does with your data.";
     let defining = null, usersOnly = false;
     function definePlugin(p) {
         const name = p?.name;
@@ -2617,6 +2620,14 @@
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
+            // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
+            // user's own plugin, so its page says that first, and also when it says nothing about privacy.
+            const noteTexts = v => v.map(n => String(typeof n === "string" ? n : n?.text ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
+            const notesIn = (p, field) => { try { return Array.isArray(p[field]) ? noteTexts(p[field]) : null; } catch { return null; } };
+            const saysOf = p => {
+                const own = fromUser.has(p.name), privacy = notesIn(p, "privacy"), security = notesIn(p, "security") ?? [];
+                return { privacy: privacy ?? (own ? [USER_PRIVACY] : []), security: own ? [USER_SECURITY, ...security] : security };
+            };
             const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
@@ -2628,6 +2639,7 @@
                 name: p.name,
                 description: String(p.description ?? ""),
                 authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+                ...saysOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
@@ -2662,6 +2674,7 @@
                     const flag = k => says(() => p[k]), guards = !!protects(name);
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
+                        privacy: [], security: fromUser.has(name) ? [USER_SECURITY] : [],
                         enabledByDefault: !fromUser.has(name) && (flag("enabledByDefault") || flag("required")), required: requiredOf(p), protects: guards, hidden: false, menus: [], flux: [], options: [],
                         // (it doesn't run, but what it protects still comes here and is held back while it is on: down(), guardsSend)
                         gateway: guards ? Object.keys(FIELD_KEYS).flatMap(f => keysOf(p, f)) : [],

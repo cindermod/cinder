@@ -104,7 +104,7 @@ int main() {
     // ---- entries of the record with something of another type: left out, so asked again, and nothing throws
     for (const char* wrong : {"7", "null", "[]", "{\"sha256\": 1}", "{\"allowed\": \"yes\"}", "{\"fresh\": 1}", "{\"turnOn\": []}", "{\"big\": \"\"}",
              "{\"about\": {}}", "{\"about\": [3]}", "{\"about\": [{}]}", "{\"about\": [{\"name\": \"\"}]}", "{\"about\": [{\"name\": 1}]}",
-             "{\"about\": [{\"name\": \"A\", \"description\": 1}]}", "{\"about\": [{\"name\": \"A\", \"authors\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"flux\": \"x\"}]}",
+             "{\"about\": [{\"name\": \"A\", \"description\": 1}]}", "{\"about\": [{\"name\": \"A\", \"authors\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"security\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"privacy\": \"x\"}]}", "{\"about\": [{\"name\": \"A\", \"flux\": \"x\"}]}",
              "{\"about\": [{\"name\": \"A\", \"protects\": \"x\"}]}", "{\"about\": [{\"name\": \"A\", \"required\": 1}]}", "{\"about\": [{\"name\": \"A\", \"options\": [1]}]}",
              "{\"about\": [{\"name\": \"A\", \"options\": [{\"type\": \"3\"}]}]}", "{\"about\": [{\"name\": \"A\", \"options\": [{\"key\": 1}]}]}",
              "{\"about\": [{\"name\": \"A\", \"options\": [{\"type\": 4, \"options\": [{\"label\": 1}]}]}]}"}) {
@@ -112,7 +112,7 @@ int main() {
         if (r.plugins.contains("one.js") || !r.plugins.contains("x.js") || decide(r, one, on) != Load::Ask) { check(wrong, false); break; }
     }
     check("damaged entries are left out, the others stay", r.plugins.size() == 1);
-    json whole = {{"name", "A"}, {"description", "d"}, {"authors", {"me"}}, {"protects", true}, {"menus", json::array()}, {"flux", {"X"}}, {"gateway", {"Y"}},
+    json whole = {{"name", "A"}, {"description", "d"}, {"authors", {"me"}}, {"privacy", json::array()}, {"security", {"s"}}, {"protects", true}, {"menus", json::array()}, {"flux", {"X"}}, {"gateway", {"Y"}},
                   {"options", {{{"key", "k"}, {"type", 4}, {"description", ""}, {"default", nullptr}, {"options", {{{"label", "l"}, {"value", 1}}}}}}}};
     r = {};
     ran(r, one, json::array({whole}));
