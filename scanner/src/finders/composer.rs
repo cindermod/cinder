@@ -64,7 +64,8 @@ pub fn picker_fields(s: &Scan) -> R<Fields> {
 
 pub fn counter_fields(s: &Scan) -> R<Fields> {
     let c = counter(s)?;
-    Ok(["remaining", "max", "count", "flair", "upsell"].iter().zip(c.fields).map(|(n, v)| (format!("char_counter_{n}"), v)).collect())
+    let names = ["char_counter_remaining", "char_counter_max", "char_counter_count", "char_counter_flair", "char_counter_upsell"];
+    Ok(names.iter().map(|n| n.to_string()).zip(c.fields).collect())
 }
 
 // ---------------------------------------------------------------- reading a function

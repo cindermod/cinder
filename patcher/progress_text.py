@@ -275,6 +275,7 @@ DESCRIPTIONS = {
     "char_counter_state": "the character counter",
     "char_counter_render": "the character counter display",
     "char_counter_props": "the character limit check",
+    "char_counter_number_call": "the character counter's number",
     "hover_bar_render": "the message hover buttons",
     "gif_picker_new": "the GIF picker",
     "gif_picker_view_store": "the GIF picker's Favorites view",
