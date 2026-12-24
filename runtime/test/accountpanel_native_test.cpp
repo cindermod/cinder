@@ -79,6 +79,7 @@ bool native_page_hover(uint64_t, bool) { return false; }
 void native_page_request_redraw() {}
 void native_page_request_page_redraw() {}
 bool native_div_background(uint8_t*, uint32_t) { return false; }
+void toast_show(const std::string&, int) {}
 bool grey_images_install() { return false; }   // no picture is drawn here
 bool grey_images_ready() { return false; }
 bool grey_images_wrap(void*, uint64_t, GreyImages, std::vector<GreyAttachment>) { return false; }
