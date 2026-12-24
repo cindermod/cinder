@@ -28,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -150,6 +151,7 @@ def namespace_command():
 
 def ask(rig, path, body=None):
     data = None if body is None else json.dumps(body).encode()
+    path = urllib.parse.quote(path, safe="/?&=%+:,")   # channel=Pixel Pancake
     req = urllib.request.Request(f"http://127.0.0.1:{rig['control']}{path}", data=data)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:

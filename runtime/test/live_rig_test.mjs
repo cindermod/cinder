@@ -328,6 +328,10 @@ if sys.argv[2:] == ["inside"]:
     u.sendto(struct.pack(">HHI", 1, 70, 9) + bytes(66), ("127.0.0.1", run.VOICE_PORT)); a = u.recv(100)
     print("voice", a[:8] == struct.pack(">HHI", 2, 70, 9), a[8:17] == b"127.0.0.1", struct.unpack(">H", a[72:])[0] == u.getsockname()[1])
     caps = [l.split()[1] for l in open("/proc/self/status") if l.startswith("CapEff")]
+    asked = []; run.urllib.request.build_opener = lambda *a: type("o", (), {"open": lambda s, r, timeout: asked.append(r.selector) or open(os.devnull)})()
+    try: run.ask({"control": 1}, "/messages?channel=Pixel Pancake&limit=3")
+    except ValueError: pass
+    print("asked", asked)
     print("powers", os.getuid() != 0 and int(caps[0], 16) != 0)
 else:
     try: words = run.namespace_command()
@@ -336,5 +340,5 @@ else:
 const alone = process.platform === "linux" ? spawnSync("python3", ["-B", "-c", inside, run], { env: { ...process.env, RIG_CODE: inside }, encoding: "utf8" }) : { error: true };
 if (alone.error) process.stdout.write("live_rig_test: no python3 on linux here, run.py's half is skipped\n");
 else if (alone.stdout.startsWith("none here")) process.stdout.write(`live_rig_test: run.py's half is skipped, ${alone.stdout}`);
-else same(alone.stdout.trim().split("\n"), ["cards []", "unreachable True", "unreachable True", "services []", "voice True True True", "powers False"], alone.stderr);
+else same(alone.stdout.trim().split("\n"), ["cards []", "unreachable True", "unreachable True", "services []", "voice True True True", "asked ['/messages?channel=Pixel%20Pancake&limit=3']", "powers False"], alone.stderr);
 process.stdout.write(`live_rig_test: ${checks} checks passed\n`);
