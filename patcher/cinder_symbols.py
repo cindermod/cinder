@@ -84,6 +84,7 @@ GROUPS = [
         ("settings_page_visible", "wlm", "l"),
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
+        ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -204,7 +205,8 @@ GROUPS = [
         ("paint_svg", "wlm", ""),
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
-        ("paint_image", "wm", ""),
+        ("paint_image", "wlm", ""),
+        ("div_element_paint", "l", ""),               # Linux: grey pictures (platform/linux/grey_images.cpp)
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
         ("display_name_paint_40", "w", ""),          # the same where its glyphs are 0x40 bytes (2.0.101989)
         ("display_name_glyphs", "w", ""),
@@ -224,7 +226,7 @@ GROUPS = [
         ("shown_notice_dismiss_click", "w", ""),
         ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
         ("message_notice_new", "wm", ""),
-        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one; no runtime lookup yet
+        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [
@@ -373,6 +375,8 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "paint_image",
+    "div_element_paint",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

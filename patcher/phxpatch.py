@@ -1832,6 +1832,7 @@ SYMBOLS = [
     ("settings_page_visible", sym_settings_page_visible, "discord.exe"),
     ("settings_category_header", sym_settings_category_header, "discord.exe"),
     ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
+    ("settings_page_dispatch_closure", sym_settings_page_dispatch, "discord.exe"),   # the check knows which of the two it is
     ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
     ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
     ("rust_dealloc", sym_rust_dealloc, "discord.exe"),
@@ -9966,6 +9967,167 @@ def _lx_one_function(cands, what):
     return max(sorted(cands), key=lambda c: c[2])[0]
 
 
+def _lx_to_return(ins):
+    """A function's instructions up to its first return: what it does when nothing panics. The cleanup
+    code after it calls each crate's own copies of the drops, so copies of one function differ there.
+    All of it when a jump leads past that return: then code after it runs as well."""
+    end = next((i for i, x in enumerate(ins) if x.mnemonic == "ret"), None)
+    if end is None or not _lx_jumps_stay(ins[:end], ins[0].address, ins[end].address):
+        return ins
+    return ins[:end + 1]
+
+
+def _lx_jumps_stay(ins, lo, hi):
+    """Whether every jump in ins leads to an address from lo to hi. A jump through a register or a table
+    can lead anywhere."""
+    return all(x.op_str.startswith("0x") and lo <= int(x.op_str, 16) <= hi for x in ins if x.mnemonic.startswith("j"))
+
+
+def _lx_steps(ins, at):
+    """_lx_code up to the first return, for generic code: a direct call other than ins[at] loses its
+    target, since a crate can call its own copies of the other generic functions. An indirect call keeps
+    its operand, one through the GOT the address of its slot."""
+    ins = _lx_to_return(ins)
+    out = _lx_code(ins)
+    for i, x in enumerate(ins):
+        if x.mnemonic == "call" and i != at:
+            if x.op_str.startswith("0x"):
+                out[i] = "call"
+            elif "[rip" in x.op_str:
+                out[i] = f"call [{rip_target(x):#x}]"
+    return out
+
+
+# A register's names, the whole one first.
+_LX_REGS = {names.split()[0]: tuple(names.split()) for names in (
+    "rax eax ax al ah", "rbx ebx bx bl bh", "rcx ecx cx cl ch", "rdx edx dx dl dh", "rsi esi si sil", "rdi edi di dil",
+    "rbp ebp bp bpl", "rsp esp sp spl", *(f"r{n} r{n}d r{n}w r{n}b" for n in range(8, 16)))}
+_LX_LOST = ("rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11")     # what a call may change
+_LX_WIDTH = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "xmmword": 16, "ymmword": 32, "zmmword": 64}
+
+
+def _lx_sets(x, reg):
+    """Whether an instruction writes a register (named whole: "rdx"), a part of it, or may do so."""
+    m, ops = x.mnemonic.split(" ")[-1], [o.strip() for o in x.op_str.split(",")]
+    names = _LX_REGS[reg]
+    if m == "call":
+        return reg in _LX_LOST
+    if m.startswith("j") or m in ("cmp", "test", "push", "bt", "ret", "nop"):
+        return False
+    if ops[0] in names:
+        return True
+    if m in ("xchg", "xadd", "cmpxchg") and (ops[-1] in names or reg == "rax"):
+        return True
+    if "es:[" in x.op_str:                                       # movs, stos and the like
+        return reg in ("rcx", "rsi", "rdi")
+    if m in ("mul", "div", "idiv", "cqo", "cdq", "cwd", "rdtsc", "rdtscp", "xgetbv") or m == "imul" and len(ops) == 1:
+        return reg in ("rax", "rdx") or m == "rdtscp" and reg == "rcx"
+    return m == "cpuid" and reg in ("rax", "rbx", "rcx", "rdx") or m in ("cdqe", "cwde", "cbw") and reg == "rax"
+
+
+def _lx_reads(x, reg):
+    """Whether an instruction uses what is in a register, as a value or in an address."""
+    import re
+    first, comma, rest = x.op_str.partition(",")
+    if comma and "[" not in first and (x.mnemonic in ("mov", "movabs", "lea", "movzx", "movsx", "movsxd") or
+                                       x.mnemonic == "xor" and first.strip() == rest.strip()):
+        text = "" if x.mnemonic == "xor" else rest
+    else:
+        text = x.op_str
+    return any(name in _LX_REGS[reg] for name in re.findall(r"[a-z][a-z0-9]*", text))
+
+
+def _lx_memory(op):
+    """The memory operands of an instruction: [(registers, offset, bytes)], bytes 1 when not given."""
+    out = []
+    for part in op.split("[")[1:]:
+        regs, offset, sign = [], 0, 1
+        for word in part.split("]")[0].split(" "):
+            if word in ("+", "-"):
+                sign = 1 if word == "+" else -1
+            elif word[:1].isdigit():
+                offset += sign * int(word, 0)
+            else:
+                regs.append(word.split("*")[0])
+        out.append((regs, offset))
+    size = op.split(" ptr")[0].split(" ")[-1] if " ptr" in op else ""
+    return [(regs, offset, _LX_WIDTH.get(size, 1)) for regs, offset in out]
+
+
+def _lx_leaves_state(ins, at, end, slot, size):
+    """Whether nothing between the call ins[at] and ins[end] reads or writes the `size` bytes at
+    [rsp + slot] or takes their address: straight, or through a register known to hold an address on
+    the stack. ins[at] returns the address of what it made there in rax."""
+    known = {"rsp": 0}
+    for i, x in enumerate(ins[:end]):
+        if i > at:
+            for regs, offset, wide in _lx_memory(x.op_str):
+                held = [r for r in regs if r in known]
+                if held and (len(regs) > 1 or known[held[0]] + offset < slot + size and known[held[0]] + offset + wide > slot):
+                    return False
+            if "es:[" in x.op_str or any(slot <= v < slot + size and _lx_reads(x, r) for r, v in known.items()):
+                return False
+        if len(known) > 1 and (x.mnemonic in ("push", "pop") or _lx_sets(x, "rsp")):
+            return False
+        to, _, source = x.op_str.partition(", ")
+        value, memory = None, _lx_memory(source)
+        if x.mnemonic == "lea" and memory and len(memory[0][0]) == 1 and memory[0][0][0] in known:
+            value = known[memory[0][0][0]] + memory[0][1]
+        elif x.mnemonic == "mov" and source in known:
+            value = known[source]
+        elif x.mnemonic in ("add", "sub") and to in known and source[:1].isdigit():
+            value = known[to] + (1 if x.mnemonic == "add" else -1) * int(source, 0)
+        for r in [r for r in known if r != "rsp" and _lx_sets(x, r)]:
+            del known[r]
+        if value is not None and to in _LX_REGS and to != "rsp":
+            known[to] = value
+        if i == at:
+            known["rax"] = slot
+    return True
+
+
+def _lx_only_makes_field(ins, at):
+    """Whether an App::new::<FieldState> only makes the field; ins[at] is its call of FieldState::new.
+    Cinder passes (out, app, window), FieldNew in native_page.cpp: the third argument has to go on to
+    FieldState::new as it came, and the new state has to go into the entity as it came. Its twins take
+    a pointer to captured values there, or give the state a placeholder or a first text on the way.
+    Code that can't be followed line by line (other jumps than short ones inside a part) is refused."""
+    import re
+    before = ins[:at]
+    if any(x.mnemonic.startswith("j") for x in before):
+        return False
+    def last(reg):
+        return next((x for x in reversed(before) if _lx_sets(x, reg)), None)
+    window, state = last("rsi"), last("rdi")
+    if window is None or state is None or window.mnemonic != "mov" or state.mnemonic != "lea":
+        return False
+    kept = window.op_str.partition(", ")[2]
+    if not window.op_str.startswith("rsi, ") or kept not in _LX_REGS or kept in _LX_LOST:
+        return False
+    saved = [i for i, x in enumerate(before) if _lx_sets(x, kept)]
+    if len(saved) != 1 or (before[saved[0]].mnemonic, before[saved[0]].op_str) != ("mov", f"{kept}, rdx") \
+            or any(_lx_sets(x, "rdx") for x in before[:saved[0]]):
+        return False
+    m = re.match(r"^rdi, \[rsp \+ (0x[0-9a-f]+)\]$", state.op_str)
+    if not m:
+        return False
+    moved = f"rsi, [rsp + {m[1]}]"
+    end = next((i for i in range(at + 1, len(ins)) if ins[i].mnemonic == "lea" and ins[i].op_str == moved), None)
+    if end is None or any(x.mnemonic == "ret" for x in ins[at:end]) \
+            or not _lx_jumps_stay(ins[at:end], ins[at + 1].address, ins[end].address):
+        return False
+    size = next((int(x.op_str[len("edx, "):], 16) for x in ins[end:end + 4]
+                 if x.mnemonic == "mov" and re.match(r"^edx, 0x[0-9a-f]+$", x.op_str)), 0)
+    return size > 0 and _lx_leaves_state(ins, at, end, int(m[1], 16), size)
+
+
+def _lx_location_arg(ins, at):
+    """The address that the call ins[at] gets as its second argument when it is one in the program's data
+    (`lea rsi, [rip + ..]`, a &'static Location), else None."""
+    x = next((x for x in reversed(ins[:at]) if _lx_sets(x, "rsi")), None)
+    return rip_target(x) if x is not None and x.mnemonic == "lea" and x.op_str.startswith("rsi, [rip") else None
+
+
 def _lx_rc_slot(img, size, what):
     """Offset of the Rc<dyn Fn> slot Phoenix's setters fill most often on a value of `size`
     bytes: `mov [rbx + X], r; lea rax, [rip + vtable]; mov [rbx + X + 8], rax; mov edx, size`."""
@@ -10023,6 +10185,7 @@ def _linux_native(img):
 def _linux_native_find(img, cache):
     import re, collections
     S, F = {}, {}
+    alone = cache["_alone"] = {}    # symbols nothing else depends on that were not found, and why
 
     # Div::flex / flex_col: `mov rax, [div + 8]; mov rax, [rax + box]; mov byte [rax + 0x277|0x278], 1`.
     def style_setter(field, what):
@@ -10149,17 +10312,23 @@ def _linux_native_find(img, cache):
         lambda f: b"\x48\xc7\x43\x30\xff\xff\xff\xff" in d[f - img.text_rva:f - img.text_rva + 0x80],
         "ui_switch_inner_description")
 
-    # The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in.
-    rows = []
+    # The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in. Other pages
+    # have rows of their own like that (overlay.rs: a caption below the Switch), so the file decides that
+    # the div's own Location names. Code from forms.rs built into another function isn't enough.
+    rows, forms = [], _lx_locations(img, "discord-desktop-kit/src/forms.rs")
     for s in _lx_callers(img, div):
         fe = _lx_fn(img, s)
         if not fe or fe[1] - fe[0] > 0x200:
             continue
         ins = img.disasm(*fe)
         calls = _lx_direct(img, ins)
-        if calls and calls[0] == div and S["ui_spacing"] in calls[:6] and _lx_moves(ins, sw_size):
-            rows.append(fe[0])
-    S["ui_switch_row"] = _lx_most_called(img, rows, "ui_switch_row")
+        if calls and calls[0] == div and S["ui_spacing"] in calls[:6] and _lx_moves(ins, sw_size) \
+                and _lx_location_arg(ins, next(i for i, x in enumerate(ins) if div in _lx_direct(img, [x]))) in forms:
+            rows.append((fe[0], _lx_code(_lx_to_return(ins)), _lx_ncallers(img, fe[0])))
+    try:                                    # missed alone: the functions after it don't depend on it
+        S["ui_switch_row"] = _lx_one_function(rows, "ui_switch_row")
+    except PatchError as e:
+        alone["ui_switch_row"] = str(e)
 
     # Button: into_any names the type (and gives its size); Div::child::<Button> calls it.
     btn_any, btn_size = _lx_type_into_any(img, "mana_gpui::components::button::Button", "ui_button")
@@ -10241,7 +10410,7 @@ def _linux_native_find(img, cache):
     try:                                    # missed alone: the functions after it don't depend on it
         S["ui_select_option_new_str"] = _lx_one_function(so, "ui_select_option_new_str")
     except PatchError as e:
-        cache["_option_error"] = str(e)
+        alone["ui_select_option_new_str"] = str(e)
     F.update({"ui_select_size": sel_size, "ui_select_option_size": opt_size,
               "ui_select_slot": _lx_rc_slot(img, sel_size, "ui_select on_change")})
 
@@ -10357,7 +10526,9 @@ def _linux_native_text(img, S, F):
     # cx.new(|window, cx| FieldState::new(window, cx)) -> Entity<FieldState>: (out, app, window).
     # Every App::new::<FieldState> calls the most-called small helper that names the type; the
     # single-line FieldState::new thunk is `push rbx; mov rcx, rdx; mov rdx, rsi; mov rbx, rdi;
-    # xor esi, esi; call` (multiline: `mov esi, 1`).
+    # xor esi, esi; call` (multiline: `mov esi, 1`). Most of those callers add something to the field;
+    # the plain one is compiled into many crates, and one of them calls its own copies of the entity
+    # map's reserve and insert.
     named = [(b, e) for b, e in funcs_referencing(img, "mana_gpui::field_state::FieldState") if 0x40 <= e - b <= 0xc0]
     if not named:
         raise PatchError("ui_field_state_new: no FieldState helper")
@@ -10366,9 +10537,13 @@ def _linux_native_text(img, S, F):
     fsn = []
     for c in _lx_callers(img, helper):
         fe = _lx_fn(img, c)
-        if fe and 0x120 <= fe[1] - fe[0] <= 0x400 and thunks & set(_lx_direct(img, img.disasm(*fe))):
-            fsn.append(fe[0])
-    S["ui_field_state_new"] = fsn = _lx_most_called(img, fsn, "ui_field_state_new")
+        if not fe or not 0x120 <= fe[1] - fe[0] <= 0x400:
+            continue
+        ins = _lx_to_return(img.disasm(*fe))
+        at = next((i for i, x in enumerate(ins) if thunks & set(_lx_direct(img, [x]))), None)
+        if at is not None and _lx_only_makes_field(ins, at):
+            fsn.append((fe[0], _lx_steps(ins, at), _lx_ncallers(img, fe[0])))
+    S["ui_field_state_new"] = fsn = _lx_one_function(fsn, "ui_field_state_new")
 
     # FieldState::text(out, field, app): EntityMap::get(app + 0x28, field+0xb0 ids) for the
     # RichTextState, then a copy of its text (ptr +0x38, len +0x40).
@@ -10477,7 +10652,7 @@ def _lxn(name):
         if name not in cache:
             # Some are missing alone, each with its own reason: an error here is only this symbol's (a
             # KeyError would stop every other symbol's lookup).
-            why = cache.get("_option_error") if name == "ui_select_option_new_str" else cache.get("_text_error")
+            why = cache.get("_alone", {}).get(name) or cache.get("_text_error")
             raise PatchError(why or f"{name}: not found")
         return cache[name]
     return find
@@ -10586,17 +10761,17 @@ def _lx_def_id(setters, is_builtin, size):
     return _one(at, "theme_def_id: the setters")
 
 
+def _lx_locations(img, path):
+    """The panic Locations in <desktop>/<path> (any line), Linux paths."""
+    return {sec_rva + int(i) * 8
+            for s in img.strings("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/" + path)
+            for sec_rva, qq in _qwords(img) for i in np.nonzero(qq == np.uint64(s))[0]}
+
+
 def _lx_location_funcs(img, path):
     """Functions with a panic Location in <desktop>/<path> (any line), Linux paths."""
-    out = set()
-    for s in img.strings("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/" + path):
-        for sec_rva, qq in _qwords(img):
-            for i in np.nonzero(qq == np.uint64(s))[0]:
-                for site in img.refs(sec_rva + int(i) * 8):
-                    fe = _lx_fn(img, site)
-                    if fe:
-                        out.add(fe[0])
-    return out
+    found = (_lx_fn(img, site) for at in _lx_locations(img, path) for site in img.refs(at))
+    return {fe[0] for fe in found if fe}
 
 
 def _linux_modal(img):
@@ -11640,18 +11815,58 @@ def _holds_argument(ins, at, reg, first):
     return reg in held
 
 
-def _check_settings_dispatch(img, rva):
-    """The runtime's hook reads the page from the settings state in rdx: (out, state, data, vtable, window,
-    cx). Canary 2.0.102155 calls it with (out, a u32, &{state, data, vtable, window, cx}): reading the page
-    from that number crashes Discord as soon as its settings open."""
+def _settings_page_reads(img, rva):
+    """The dispatcher's instructions, and for each of its jump tables on the page byte (where, register of the state)."""
     import re
     ins = list(img.disasm(*img.func_of(rva)))
     page = f"+ {_section_page_offset(img):#x}]"
     at = [k for k, x in enumerate(ins[:-2]) if x.mnemonic == "movzx" and x.op_str.endswith(page)
           and ins[k + 1].mnemonic == "lea" and ins[k + 2].mnemonic == "movsxd"]
     base = [re.search(r"\[(r\w+) \+", ins[k].op_str) for k in at]
-    if not at or not all(m and _holds_argument(ins, k, m.group(1), "rdx") for k, m in zip(at, base)):
+    return ins, [(k, m and m.group(1)) for k, m in zip(at, base)]
+
+
+def _check_settings_dispatch(img, rva):
+    """The runtime's hook reads the page from the settings state in rdx: (out, state, data, vtable, window,
+    cx). Canary 2.0.102155 calls it with (out, a u32, &{state, data, vtable, window, cx}): reading the page
+    from that number crashes Discord as soon as its settings open."""
+    ins, reads = _settings_page_reads(img, rva)
+    if not reads or not all(state and _holds_argument(ins, k, state, "rdx") for k, state in reads):
         raise PatchError(f"settings_page_dispatch: {rva:#x} does not take the settings state as its second argument")
+
+
+def _check_settings_dispatch_closure(img, rva):
+    """The other form: (out, a u32, &{state, data, vtable, window, cx}). The runtime's hook takes the state, the
+    window and the cx from that list. Proven here: the five are read from the third argument; the page comes from
+    the first; the third is used as a vtable (its fourth entry is called); the last is a context, the App at +0
+    and the entity's id at +8 and +0xc. The window is the one that is left."""
+    import re
+    ins, reads = _settings_page_reads(img, rva)
+    loaded = {}      # {offset in the list: (where, register)}, the first read of each
+    for k, x in enumerate(ins):
+        if x.mnemonic == "mov" and (m := re.fullmatch(r"(r\w+), qword ptr \[(r\w+)(?: \+ (0x[0-9a-f]+|\d+))?\]", x.op_str)) \
+                and _holds_argument(ins, k, m[2], "r8"):
+            loaded.setdefault(int(m[3] or "0", 0), (k, m[1]))
+
+    def used(slot, form):
+        """Whether an instruction reads through this value of the list, as `form` says ({} is its register)."""
+        start, reg = loaded[slot]
+        return any(re.search(form.format(reg), x.op_str) and _holds_argument(ins[start + 1:], k, reg, reg)
+                   for k, x in enumerate(ins[start + 1:]))
+    if set(loaded) != {0, 8, 0x10, 0x18, 0x20}:
+        why = "does not take a list of five values as its third argument"
+    elif not reads or not all(state and k > loaded[0][0] and _holds_argument(ins[loaded[0][0] + 1:], k - loaded[0][0] - 1, state, loaded[0][1])
+                              for k, state in reads):
+        why = "does not read the page from the list's first value"
+    elif not used(0x10, r"^rax, qword ptr \[{} \+ 0x18\]"):
+        why = "does not use the list's third value as a vtable"
+    elif not all(used(0x20, form) for form in (r", qword ptr \[{}\]", r", dword ptr \[{} \+ (?:0x)?8\]", r", dword ptr \[{} \+ 0xc\]")):
+        why = "does not use the list's last value as a context"
+    elif _stack_args(img, rva) != 4:
+        why = "takes more than the registers' arguments"
+    else:
+        return
+    raise PatchError(f"settings_page_dispatch_closure: {rva:#x} {why}")
 
 
 def _takes_at_most(name, n):
@@ -11676,6 +11891,7 @@ LAYOUT_CHECKS = {"paint_image": _check_paint_image,
                  "ui_update_entity": _check_update_entity,
                  "message_menu_entry_item": _check_message_menu_ctx,
                  "settings_page_dispatch": _check_settings_dispatch,
+                 "settings_page_dispatch_closure": _check_settings_dispatch_closure,
                  **{name: _takes_at_most(name, n) for name, n in HOOK_ARGS.items()},
                  **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"},
                  **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}

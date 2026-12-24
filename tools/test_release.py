@@ -51,10 +51,7 @@ def linux_elf(template=make_fixtures.ELF_X64, *, library=False, machine=62, inte
 
 def linux_extras():
     files = {"LICENSE": b"license", "THIRD_PARTY_NOTICES.md": b"notices", "cinder-scan": linux_elf()}
-    for n in os.listdir(os.path.join(REPO, "patcher")):
-        if n.endswith(".py") and n != "linux.py":
-            files["patcher/" + n] = b"# fixture\n"
-    return files
+    return files | {n: b"# fixture\n" for n in make_manifest.linux_patcher() if n != "patcher/linux.py"}
 
 
 def sha(data):
@@ -232,7 +229,7 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                "VERSION": BUILT.encode()}
     for bad, replacement in (("cinder-scan", None), ("cinder-scan", b"text"), ("libcinder.so", b""),
                              ("patcher/linux.py", None), ("cinder-scan", "link"), ("cinder-scan", "duplicate"),
-                             ("patcher/buildinfo.py", None), ("patcher/mapapply.py", None), ("VERSION", None),
+                             ("patcher/buildinfo.py", None), ("patcher/mapapply.py", None), ("patcher/updater.py", None), ("VERSION", None),
                              ("patcher/buildinfo.py", "hardlink"), ("LICENSE", "duplicate"),
                              ("LICENSE", None), ("THIRD_PARTY_NOTICES.md", None), ("libcinder.so", b"placeholder"),
                              ("cinder-scan", b"\x7fELF" + b"junk" * 30), ("cinder-scan", linux_elf(machine=183)),
@@ -263,6 +260,27 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                         "--out", str(out), "--dl-out", str(dl))
         assert r.returncode and bad in r.stderr and bundle.name in r.stderr, r.stderr
         assert "Traceback" not in r.stderr and not out.exists() and not dl.exists()
+
+
+def test_the_bundle_that_collect_makes_passes_the_check(tmp_path, monkeypatch):
+    """Both from this checkout's modules: a module that isn't in the bundle any more must not be asked for."""
+    repo, dist = tmp_path / "repo", tmp_path / "dist"
+    for folder in ("patcher", "launcher"):
+        shutil.copytree(os.path.join(REPO, folder), repo / folder, ignore=lambda at, names: [
+            n for n in names if os.path.isdir(os.path.join(at, n)) or not n.endswith(".py")])
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(os.path.join(REPO, name), repo)
+    for name, data in (("runtime/out/libcinder.so", linux_elf(library=True)), ("scanner/out/cinder-scan", linux_elf())):
+        (repo / name).parent.mkdir(parents=True)
+        (repo / name).write_bytes(data)
+    monkeypatch.setattr(make_manifest, "REPO", str(repo))
+    monkeypatch.setattr(make_manifest, "cinder_version", lambda: (VERSION, BUILT))
+    monkeypatch.setattr(release.check_linux_abi, "too_new", lambda path: [])      # it needs objdump
+    [name] = make_manifest.collect(str(dist))
+    with tarfile.open(dist / name) as archive:
+        packed = {n for n in archive.getnames() if n.startswith("patcher/")}
+    assert {"patcher/linux.py", "patcher/updater.py"} <= packed and "patcher/phxpatch.py" not in packed
+    release.check_linux_bundle(str(dist / name), name)
 
 
 def test_staged_linux_bundle_is_checked_again(tmp_path, monkeypatch):

@@ -36,7 +36,7 @@ function connected() {
     // Don't stack dialogs on reconnect, including while a notice is still queued.
     FluxDispatcher.unsubscribe("CONNECTION_OPEN", connected);
     if (N.settingGet("Cinder", "welcomeSeen") === "true") return;
-    openModalWhenReady(welcome, { modalKey: "cinder-welcome", onCloseCallback: seen => { if (seen) remember(); }, onUnavailable: withoutWindow });
+    openModalWhenReady(welcome, { modalKey: "cinder-welcome", onSeen: remember, onUnavailable: withoutWindow });
 }
 
 function withoutWindow() {
@@ -48,6 +48,7 @@ function withoutWindow() {
         callback: ({ dismiss }) => { remember(); dismiss(); guide(); },
         onNotificationClick() { remember(); guide(); },
         onClosed: remember,
+        onToast: remember,
     });
 }
 

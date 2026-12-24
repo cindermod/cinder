@@ -14,6 +14,8 @@
 //   sound_send (0x9b7cc9d)(cmd*), found by _sound_send, sends every command to that thread. The call
 //   ring, incoming and outgoing, makes its own: tag 0x8000000000000000, volume f32 at +0x18. A
 //   pre-hook (core/prehook.h) changes that one float, for that tag only.
+// On 2.0.102180 (sound_play 0xa46503e, sound_send 0xa465c26) the tags are small numbers, the ring's is 2. The map's
+// field sound_ring_tag says so; without it the ring's is the one above. The volumes are at the same places.
 // The audio thread plays both through functions of its own (voice_sound_play 0x9b7d674 and
 // voice_sound_loop 0x9b7bafc). Those are not hooked: a sound would be scaled a second time there,
 // and other commands (soundboard sounds, previews in Discord's settings, the waiting music of a
@@ -88,6 +90,7 @@ u64 __fastcall play_hook(u64 a1, u64 a2, u64 a3, float volume, u64 a5, u64 a6, u
 }
 
 constexpr u64 kRingTag = 0x8000000000000000ull;
+u64 g_ring_tag = kRingTag;   // set before the hook goes in
 constexpr size_t kRingVolume = 0x18;
 void* g_send_tramp = nullptr;
 
@@ -98,7 +101,7 @@ void __cdecl on_send(uintptr_t, uintptr_t cmd, uintptr_t, uintptr_t, uintptr_t, 
     u64 tag = 0;
     if (!cmd) return;
     memcpy(&tag, (const void*)cmd, 8);
-    if (tag != kRingTag) return;
+    if (tag != g_ring_tag) return;
     float f = factor();
     if (f == 1.0f) return;
     float v;
@@ -112,6 +115,7 @@ void __cdecl on_send(uintptr_t, uintptr_t cmd, uintptr_t, uintptr_t, uintptr_t, 
 void start_ring() {
     uint8_t* send = cinder_symbol_opt("sound_send");
     if (!send) { vp_log("NotificationVolume: sound_send not found on this build, the ring keeps its volume"); return; }
+    g_ring_tag = (u64)cinder_field_opt("sound_ring_tag", (int64_t)kRingTag);
     void* stub = make_prehook_stub((void*)&on_send, 0, &g_send_tramp);
     if (!stub) { vp_log("NotificationVolume: no pre-hook stub, the ring keeps its volume"); return; }
     MH_STATUS st = MH_CreateHook(send, stub, &g_send_tramp);

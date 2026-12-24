@@ -67,6 +67,7 @@ extern char** environ;
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
+#include "core/import_vencord.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
 #include "core/utf8_text.h"
@@ -78,7 +79,6 @@ void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
 extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
-extern int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 #ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -361,8 +361,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
 // ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
-// A Vencord backup goes through the importer (same-name plugins get its
-// enabled state and matching option values). The file dialogs run on their own thread.
+// Of a Vencord backup the page first shows what it would change (slot "import:vencord",
+// js/cinder/vencordImport.js). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
 std::string g_backup_status;
@@ -379,6 +379,7 @@ std::string read_file(const std::wstring& path, bool* ok) {
     *ok = (bool)f;
     std::stringstream ss;
     if (f) ss << f.rdbuf();
+    if (f.bad()) *ok = false;
     return ss.str();
 }
 
@@ -446,17 +447,15 @@ DWORD WINAPI backup_thread(LPVOID param) {
             bool ok;
             std::string text = read_file(file, &ok);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
-            if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
+            if (!ok) set_backup_status("That file could not be read. Nothing was changed.");
+            else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
             else if (d.contains("cinder")) {
                 if (cinder_settings_import(d)) set_backup_status("Settings imported.");
                 else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
             } else {
-                int n = cinder_import_vencord(text);
-                if (n < 0) set_backup_status("That file is not a Cinder or Vencord settings backup.");
-                else if (!cinder_settings_flush()) set_backup_status("Could not save imported settings. Check the Cinder folder.");
-                else set_backup_status("Vencord settings imported into " + std::to_string(n) + " plugin(s).");
+                set_backup_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
             }
         }
     }
@@ -1928,6 +1927,8 @@ std::string backup_status() {
 #endif
 }
 
+void add_slot(DivBuf& root, const std::string& slot);   // below
+
 // Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
 // (it borrows Phoenix's three staff pages, two on macOS).
 void build_backup(DivBuf& root, const std::string& warning) {
@@ -1938,7 +1939,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
     else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
-    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
+    add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too. You see what it would change first.",
               14, 0, g_look.muted);
     space(sec, 4);
     add_label(sec, "Settings Export contains:", 14, 600, g_look.text);
@@ -1958,6 +1959,12 @@ void build_backup(DivBuf& root, const std::string& warning) {
     add_div(sec, b);
     std::string st = backup_status();
     if (!st.empty()) add_label(sec, pooled(st), 14, 0, g_look.muted);
+#ifdef __APPLE__
+    // Nothing is imported unseen.
+    if (!native_tree_style_ok() && ui_inject_slot("import:vencord"))
+        add_label(sec, "This build can't show what the file would change, so nothing was imported.", 14, 0, g_look.muted);
+#endif
+    add_slot(sec, "import:vencord");
     add_div(root, sec);
 }
 
@@ -2349,20 +2356,25 @@ void build_cinder(DivBuf& root) {
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
 
-// A COMPONENT setting: the plugin's component, rendered by cinder/ui.js into its slot while the
-// plugin's settings are open.
-void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+// What cinder/ui.js rendered into a slot of these pages; nothing while it is empty.
+void add_slot(DivBuf& root, const std::string& slot) {
 #ifdef __APPLE__
     // Element trees write StyleRefinement fields not all checked on macOS yet (docs/mac-ui-abi.md).
     if (!native_tree_style_ok()) return;
 #endif
-    auto tree = ui_inject_slot(std::string("setting:") + p.name + ":" + key);
+    auto tree = ui_inject_slot(slot);
     if (!tree || !tree->is_object()) return;
     native_tree_set_context(g_app, g_window);
     DivBuf d;
     build_tree(d, *tree, 0, &ui_inject_add_press);
     native_tree_set_context(nullptr, nullptr);
     add_div(root, d);
+}
+
+// A COMPONENT setting: the plugin's component, rendered into its slot while the plugin's settings
+// are open.
+void add_component(DivBuf& root, const PluginDef& p, const char* key) {
+    add_slot(root, std::string("setting:") + p.name + ":" + key);
 }
 
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
@@ -3051,6 +3063,15 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     if (decorate) decorate(d.b, ctx);
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any, t.b);
+    return true;
+}
+
+bool native_div_background(uint8_t* div, uint32_t rgba) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    if (!S) return false;
+    memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
+    put_hsla(S + kBackground + 8, rgba);
     return true;
 }
 

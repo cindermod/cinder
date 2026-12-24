@@ -27,11 +27,15 @@ const KNOWN = {
     // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
+    // problem: one of two words, "big" or "unreadable"
+    "core/import_vencord.cpp": ['*problem ? problem : "Cinder\'s plugins are off"'],
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
         "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
         // what core/log_clean.h made of a request's route
         "route.c_str()"],
     "core/links.cpp": ["name"],
+    // why: give_up() is only called with fixed string literals
+    "core/notice.cpp": ["why"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],

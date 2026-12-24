@@ -18,11 +18,21 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     return k == "mention:Ada" || k == "typing:Ada" || k == "roleHeader:Admins" ? 0x00ff00 : -1;
 }
 bool shiki_active() { return g_shiki; }
+static bool g_overlay = false;
+bool msglog_overlay() { return g_overlay; }
 bool shiki_code_color(const float* c, float* out) {
     if (c[0] != 0.25f) return false;
     memcpy(out, c, 16);
     out[0] = 0.75f;
     return true;
+}
+static void* g_deleted_row = nullptr;   // the App while a deleted message's row is drawn
+void* grey_images_painting_all() { return g_deleted_row; }
+static bool g_no_theme = false;
+uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
+    if (g_no_theme || app != g_deleted_row) return fallback;
+    const std::string n = name;
+    return n == "text-default" ? 0xd3d4daff : n == "text-muted" ? 0x7f828eff : n == "text-link" ? 0x2ba2f0ff : fallback;
 }
 std::string themes_header_color(uint32_t) { return {}; }
 void native_page_request_redraw() {}
@@ -79,6 +89,10 @@ int main() {
         g_logger_on = false;
         check(!draw(t, plain), "not with MessageLogger off");
         g_logger_on = true;
+        g_overlay = true;
+        check(!draw(t, plain), "nor with the red overlay: its row is red instead");
+        check(draw(marked("hello", Edited), plain) != nullptr, "an old version is dimmed all the same");
+        g_overlay = false;
     }
     {   // an old version in the text: dimmed once, however often it is painted
         std::string t = marked("hello", Edited);
@@ -169,6 +183,29 @@ int main() {
         printf("render_lines_test: an ordinary line takes %.0f ns\n", ns);
         check(!hits, "an ordinary line is left alone");
     }
+    {   // the rest of a deleted message's row: what has no mark, told by the theme's colours
+        auto rgb = [](uint32_t c, float* o) { rgb_to_hsl((int32_t)c, &o[0], &o[1], &o[2]); };
+        float text[3], muted[3], link[3], name[3];
+        rgb(0xd3d4da, text); rgb(0x7f828e, muted); rgb(0x2ba2f0, link); rgb(0xf0a020, name);
+        const Runs row = Runs().add(3, text[0], text[1], text[2]).add(3, link[0], link[1], link[2], 0.5f)
+                               .add(3, muted[0], muted[1], muted[2]).add(3, name[0], name[1], name[2]);
+        check(!draw("one two sixth", row), "a line of a message that is there keeps its colours");
+        int app = 0;
+        g_deleted_row = &app;
+        const uint8_t* r = draw("one two sixth", row);
+        check(r && red(color(r, 0)) && red(color(r, 2)), "a deleted row: text and time are red without a mark");
+        check(r && color(r, 1)[0] == 0 && color(r, 1)[2] < 0.5f && color(r, 1)[3] == 0.5f, "... its links dark red, as faint as they were");
+        check(r && !memcmp(color(r, 1), color(r, 1, 0x04), 16), "... with their underline");
+        check(r && !memcmp(color(r, 3), name, sizeof name), "... the author's name as it was");
+        g_overlay = true;
+        check(!draw("one two sixth", row), "not with the red overlay: the text keeps its colours");
+        g_overlay = false;
+        g_no_theme = true;
+        check(!draw("one two sixth", row), "nor where the theme can't be read");
+        g_no_theme = false;
+        g_deleted_row = nullptr;
+    }
+
     printf("render_lines_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }

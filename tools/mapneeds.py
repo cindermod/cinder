@@ -71,14 +71,14 @@ NEEDS = {
         "base": "gateway_peek gateway_parse_a gateway_parse_b gateway_decode gateway_on_message gateway_decode_text gateway_poll "
                 "gateway_ws_next ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone rest_request rest_encode_body rest_future_poll "
                 "rest_future_drop text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs icon_names",
-        "settings": f"{ENTRY} settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
+        "settings": f"{ENTRY}|settings_page_dispatch_closure settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
         "pages": f"{WIN} {WIN_WIDGETS}",
         "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS} #ui_text_input_size",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
         "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
         "toasts": "toast_show theme_current smolstr_new",
-        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new smolstr_new",      # the last two: its button
+        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new|global_banner_new smolstr_new",   # the last two: its button
         "modals": MODALS,
         "requests": REQUESTS,
         "events": EVENTS,
@@ -132,6 +132,10 @@ TAKES = {
 SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            # an older Cinder takes every TextInput for 0x310 bytes
                            ("ui_text_input_size", 0x328): "0.96.0"}}
+# The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
+SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": None,
+                                  # the only design of the notice bar there: older Cinders' notices are red and without a button
+                                  "global_banner_new": None}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
                          ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}
@@ -192,11 +196,26 @@ def _hex(value):
     return hex(value) if type(value) is int else repr(value)[:40]
 
 
+def _has(m, name):
+    part = m.get("symbols")
+    return isinstance(part, dict) and part.get(name) is not None
+
+
+def _too_new(m, name, since, value=None):
+    """What is wrong when Cinders that m is for don't know this value of a field, or this symbol; else None."""
+    least, kind, it = m.get("cinder_min"), "a field: " if value else "", value or "it"
+    if since is None:
+        return f"{name} ({kind}no released Cinder takes {it} yet)"
+    if _version(least) is None or _version(least) < _version(since):
+        return f"{name} ({kind}only Cinder {since} and later take {it}, and the map's cinder_min is {str(least)[:20]})"
+    return None
+
+
 def _wrong(m, name):
     """None when m has the name, and a value the runtime takes; else how to say what is wrong with it."""
     if not name.startswith("#"):
-        part = m.get("symbols")
-        return None if isinstance(part, dict) and part.get(name) is not None else name
+        since = SINCE_SYMBOL.get(_where(m)[0], {})
+        return name if not _has(m, name) else _too_new(m, name, since[name]) if name in since else None
     name = name[1:]
     value, system = _value(m, name), _where(m)[0]
     if value is None:
@@ -208,11 +227,9 @@ def _wrong(m, name):
         return f"{name} (a field: the runtime doesn't take {_hex(value)}" + ("" if isinstance(takes, range) else
                                                                            f", it knows {' and '.join(map(hex, takes))}") + ")"
     if type(value) is int and (name, value) in SINCE.get(system, {}):
-        since, least = SINCE[system][name, value], m.get("cinder_min")
-        if since is None:
-            return f"{name} (a field: no released Cinder takes {_hex(value)} yet)"
-        if _version(least) is None or _version(least) < _version(since):
-            return f"{name} (a field: only Cinder {since} and later take {_hex(value)}, and the map's cinder_min is {str(least)[:20]})"
+        said = _too_new(m, name, SINCE[system][name, value], _hex(value))
+        if said:
+            return said
     for part, more, whole in FITS.get(system, ()):
         size = _value(m, whole)
         if part == name and type(size) is int and value + more > size:
@@ -221,14 +238,16 @@ def _wrong(m, name):
 
 
 def lacks(m, needs):
-    """The needs that m doesn't meet, as names. Of alternatives, the one the least is missing of (the first of equals)."""
+    """The needs that m doesn't meet, as names. Of alternatives, the one the least is missing of; of equals one that m
+    has and can't use, then the first."""
     out = []
     for need in needs.split():
         only_with, _, need = need.rpartition("?")
         if only_with and _wrong(m, only_with):
             continue
-        ways = [[w for w in (_wrong(m, n) for n in way.split("+")) if w] for way in need.split("|")]
-        out += [w for w in min(ways, key=len) if w not in out]
+        ways = [([w for w in (_wrong(m, n) for n in way.split("+")) if w], all(_has(m, n) for n in way.split("+")))
+                for way in need.split("|")]
+        out += [w for w in min(ways, key=lambda way: (len(way[0]), not way[1]))[0] if w not in out]
     return out
 
 
