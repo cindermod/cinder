@@ -1,5 +1,5 @@
 // The page's side of the frame: ask, and get one answer. Only plain data comes back, and it is only ever shown as text.
-import { page } from './frame.mjs';
+import { LIMIT, page } from './frame.mjs';
 
 // The reader's code could send something of its own instead of the answer. So only what we know is taken, in the form we expect.
 const text = (value, most) => (typeof value === 'string' ? value.slice(0, most) : '');
@@ -50,7 +50,7 @@ export const asks = (ask) => ({
   send: (text) => ask('send', { text }),
   set: (key, value) => ask('set', { key, value }),
   receive: (text) => ask('receive', { text }),
-  menu: (text) => ask('menu', { text }),
+  menu: (text, inServer = false) => ask('menu', { text, inServer }),
   click: (item) => ask('click', { item }),
   power: (on) => ask('power', { on }),
   wait: (ms) => ask('wait', { ms }),
@@ -92,10 +92,14 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
     const id = ++count;
     await up;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        close();
-        resolve({ error: { kind: 'stopped' } });
-      }, 20000);
+      // The frame ends a worker that takes too long. This is for one that keeps the frame too busy for that.
+      const timer = setTimeout(
+        () => {
+          resolve({ error: { kind: 'stopped' } });
+          close();
+        },
+        type === 'load' ? 20000 : LIMIT + 500,
+      );
       waiting.set(id, (data) => {
         clearTimeout(timer);
         waiting.delete(id);

@@ -20,7 +20,7 @@ export default {
       title: 'When something happens',
       what: 'Your plugin starts to listen: it notices when somebody else waves, and it counts.',
       why: 'So far only you could set it off. Discord also tells every app what happens elsewhere: somebody writes, somebody joins. If a plugin listens, it can react to that. Such a happening is called an [[event]].',
-      about: '`flux` is the place for events, and `MESSAGE_CREATE` is Discord’s name for “there is a new message”. Above the plugin there is a new line with `let`: a place to keep a number. It stands outside of the plugin’s brackets, so that the number is still there when the next message comes.',
+      about: '`flux` is the place for events, and `MESSAGE_CREATE` is Discord’s name for “there is a new message”. The { } around `message` takes the fact called message out of what Cinder hands over. Above the plugin there is a new line with `let`: a place to keep a number. It stands outside of the plugin’s brackets, so that the number is still there when the next message comes.',
       code: (last) =>
         last.includes('MESSAGE_CREATE')
           ? last

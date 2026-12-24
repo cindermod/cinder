@@ -10,9 +10,9 @@ async function check({ plugin, saved }) {
   return { ok: true, say: `You have ${plugin.name} on your computer. It is yours: keep it, change it, share it.` };
 }
 const PLACES =
-  'Cinder has a folder for plugins of your own, called `userplugins`. Windows: press the Windows key and R together, type `%LOCALAPPDATA%\\Cinder` and press Enter. macOS: in the Finder choose Go, then Go to Folder, and type `~/Library/Application Support/Cinder`. Linux: `~/.local/share/cinder`. If there is no folder called `userplugins` in it, make one. Put your file in there.';
+  'Cinder has a folder for plugins of your own, called `userplugins`. Windows: press the Windows key and R together, type `%LOCALAPPDATA%\\Cinder` and press Enter. macOS: in the Finder choose Go, then Go to Folder, and type `~/Library/Application Support/Cinder`. Linux: `~/.local/share/cinder`. If you use Discord PTB or Canary, open the folder `ptb` or `canary` in there first. If there is no folder called `userplugins` in it, make one. Put your file in there.';
 const ASKS =
-  'Close Discord completely and open it again. Cinder has found a new file, and it asks if it may run it: “Run MyPlugin?”, with your plugin’s name. It asks because a plugin can read your messages and write in your name, and anybody could have put a file there. This one is yours, so choose Allow. After one more restart it runs. You find it on Cinder’s Plugins page in Discord’s settings, with its switch and its settings. If you change the file later, Cinder asks again.';
+  'Close Discord completely and open it again. Cinder has found a new file, and it asks if it may run it: “Run MyPlugin.js?”, with the name of your file. It asks because a plugin can read your messages and write in your name, and anybody could have put a file there. This one is yours, so choose Allow. The other button, “Keep it off”, leaves it off. On a Mac the question can come as a bar at the top or as a notification: press Decide there, and then Allow. After one more restart it runs. You find it on Cinder’s Plugins page in Discord’s settings, with its switch and its settings. If you change the file later, Cinder asks again.';
 const DISCORD =
   'On [our Discord server](discord) there is a channel called #share-plugins. Post your file there with a sentence about what it does. You get answers from people who tried it, and you can ask when something doesn’t work.';
 const HONEST =
@@ -54,7 +54,7 @@ export default {
       more: [
         ['1. Put it into Cinder', `You need [Cinder](/install). ${PLACES}`],
         ['2. Switch it on', ASKS],
-        ['3. When it doesn’t work', 'Look into Cinder’s log: `vpcore.log` in the same Cinder folder, on a Mac `cinder.log`. Your plugin stands there as “user plugin” with a number, the kind of error and the line. Read the file before you share it with anybody.'],
+        ['3. When it doesn’t work', 'Look into Cinder’s log: `cindercore.log` in the same Cinder folder, on a Mac `cinder.log`. Your plugin stands there as “user plugin” with a number, the kind of error and the line. Read the file before you share it with anybody.'],
         ['4. Share it on Discord', DISCORD],
         ['5. Propose it for Cinder', 'Cinder’s own plugins are TypeScript files in its [[repository]], each with a test. `node runtime/tools/new-plugin.mjs MyPlugin` makes both, and you move your code in. Then open a [[pull request]] against the branch `develop`. A reviewer looks at whether it does what it says, stops cleanly, has a test and credits everybody. [Contributing](https://github.com/cindermod/cinder/blob/main/CONTRIBUTING.md) has the details. When it is accepted, you get the role Contributor on our server.'],
         ['Does it do something people should know?', HONEST],

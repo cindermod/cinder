@@ -7,7 +7,7 @@ export const LIMIT = 2000; // how long one answer may take
 const START = 15000; // how long a slow phone may take to read Cinder's own code
 
 function script(LIMIT, START) {
-  let port, engine, worker, clock, beat, now;
+  let port, engine, worker, clock, beat, now, pinged;
   const blob = (text) => URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
   function reply(result) {
     clearTimeout(clock);
@@ -61,12 +61,15 @@ function script(LIMIT, START) {
         beat = setInterval(() => {
           if (now) return;
           now = { type: 'ping', id: -1 };
+          pinged = true;
           limit(LIMIT);
           mine.postMessage(now);
         }, 1500);
         return;
       }
       if (data.id === -1) {
+        if (!pinged) return;
+        pinged = false;
         if (now?.type === 'ping') {
           clearTimeout(clock);
           now = null;

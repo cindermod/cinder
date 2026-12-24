@@ -97,7 +97,7 @@ const SYNTAX = [
   [/unterminated|invalid or unexpected token|string literal contains/i, 'A quotation mark may be missing: each text needs one before it and one after it.'],
   [/missing \) after argument|unexpected end|missing \}|end of (input|script)/i, 'A closing bracket may be missing: each { needs a } and each ( needs a ).'],
   [/unexpected string/i, 'Something is missing before the text in quotation marks: a colon, or a comma at the end of the line above.'],
-  [/./, 'Often a comma is missing at the end of the line above, or there is a bracket too many or too few.'],
+  [/(?:)/, 'Often a comma is missing at the end of the line above, or there is a bracket too many or too few.'],
 ];
 // What went wrong, in words. `line` is the line to look at, if it is known.
 export function troubleText({ kind, text = '', line }) {
@@ -109,7 +109,7 @@ export function troubleText({ kind, text = '', line }) {
   if (/name required/.test(text)) return 'The plugin has no name. Cinder needs a line that starts with name:.';
   const unknown = text.match(/^(\S+) is not defined$/)?.[1] ?? text.match(/Can't find variable: (\S+)/)?.[1];
   if (unknown) return `${where}Nothing here is called ${unknown}. Is it spelled right? If it is meant as text, it needs quotation marks.`;
-  return `${where}The computer says: ${text}`;
+  return `${where}The computer says: ${text || 'something went wrong'}`;
 }
 
 // Runs the check of a step. `runner` runs code, `more` is what the reader did so far: the chat, and if the file was saved.

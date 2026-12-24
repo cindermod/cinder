@@ -77,8 +77,20 @@ def check_authors():
             check_names(page.name, page.read_text(encoding='utf-8'), names)
 
 
+def check_ids():
+    # The names and Discord IDs of Cinder's authors are for the plugins. No page needs one.
+    known = (REPO / 'runtime/js/@utils/constants.js').read_text(encoding='utf-8')
+    ids = re.findall(r'\bid: (\d{15,})n', known)
+    if not ids:
+        raise ValueError('No IDs found in @utils/constants.js')
+    for file in OUTPUT.rglob('*'):
+        if file.suffix in ('.html', '.js', '.txt') and any(one in file.read_text(encoding='utf-8') for one in ids):
+            raise ValueError(f'{file.name}: contains the Discord ID of an author')
+
+
 def check_preview():
     check_authors()
+    check_ids()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()

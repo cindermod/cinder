@@ -22,7 +22,7 @@ function getRunner() {
   return loading;
 }
 
-export default function CourseBench({ level, i, step, start, saved, onCode, onDone }) {
+export default function CourseBench({ level, i, step, start, saved, other, onOther, onCode, onDone }) {
   const [code, setCode] = useState(saved ?? start);
   const [mine, keepMine] = useState(null); // the reader's code while "Show me" is in the editor
   const [state, setState] = useState('waiting');
@@ -193,6 +193,17 @@ export default function CourseBench({ level, i, step, start, saved, onCode, onDo
               </label>
             );
           })}
+        </div>
+      )}
+      {other !== null && other !== code && (
+        <div className="tabs" role="status">
+          <p>This step is open in another tab too, and the code there is different. Only one of the two can be saved.</p>
+          <button type="button" onClick={() => (change(code), onOther())}>
+            Keep the code here
+          </button>
+          <button type="button" onClick={() => (change(other), onOther())}>
+            Take the other one
+          </button>
         </div>
       )}
       <CourseEditor step={step} code={code} wrong={trouble?.number ?? result?.number} trouble={trouble?.say} onChange={change} />

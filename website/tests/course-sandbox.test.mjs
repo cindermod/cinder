@@ -143,6 +143,16 @@ test('an endless loop ends, and the page stays alive', { skip, timeout: 60000 },
   assert.equal((await load(plugin(''))).plugin.name, 'Out', 'and it runs again');
 });
 
+test('a worker that floods the page is ended, with the reason', { skip, timeout: 60000 }, async () => {
+  for (const body of ['for (;;) postMessage({ id: -1, toasts: ["x"] });', 'const a = []; for (;;) a.push(new Array(1000).fill(1));']) {
+    await load(plugin(body));
+    const start = Date.now();
+    assert.equal((await send('hi')).error.kind, 'stopped');
+    assert.ok(Date.now() - start < 8000);
+  }
+  assert.equal((await load(plugin(''))).plugin.name, 'Out');
+});
+
 test('answers of the wrong kind are not taken', () => {
   assert.deepEqual(plain({ plugin: { name: {}, authors: [null, { name: 3, id: 5 }] }, text: 4, logs: 'x', html: '<b>' }), {
     logs: [],

@@ -136,14 +136,16 @@ function set({ key, value }) {
 const you = { id: '100000000000000001', username: 'you', global_name: 'You' };
 const robin = { id: '100000000000000002', username: 'robin', global_name: 'Robin' };
 const happens = (type, d) => globalThis.__cinder.flux(type, JSON.stringify({ op: 0, t: type, d }));
-const messageOf = (author, content) => ({ id: String(++ids), channel_id: '1', author, content, timestamp: new Date().toISOString() });
+// Channel 1 is a direct message, channel 2 is in server 3. Like messages from the history, none says its server.
+const server = { id: '3', name: 'Server', channels: [{ id: '2', type: 0, name: 'general' }], members: [], roles: [] };
+const messageOf = (author, content, channel = '1') => ({ id: String(++ids), channel_id: channel, author, content, timestamp: new Date().toISOString() });
 
 function receive({ text }) {
   happens('MESSAGE_CREATE', messageOf(robin, text));
 }
 
-function menu({ text }) {
-  const made = plugin && globalThis.__cinder.messageMenu(plugin.name, JSON.stringify(messageOf(robin, text)));
+function menu({ text, inServer }) {
+  const made = plugin && globalThis.__cinder.messageMenu(plugin.name, JSON.stringify(messageOf(robin, text, inServer ? '2' : '1')));
   const items = (made ? JSON.parse(made).add : []).slice(0, 20);
   return { items: items.map(({ id, label, danger, disabled }) => ({ id, label, danger, disabled })) };
 }
@@ -197,7 +199,7 @@ globalThis.__course = {
     globalThis.Intl = { Collator: Intl.Collator };
     for (const name of ['navigator', 'location', 'indexedDB', 'caches']) Object.defineProperty(globalThis, name, { value: undefined });
     noted = listen();
-    happens('READY', { user: you, users: [robin], guilds: [], private_channels: [], session_id: '1' });
+    happens('READY', { user: you, users: [robin], guilds: [server], private_channels: [], session_id: '1' });
     booted = globalThis.__cinder.fluxListeners.get('MESSAGE_CREATE')?.size ?? 0;
     logs = [];
     toasts = [];

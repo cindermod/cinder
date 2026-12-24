@@ -111,7 +111,7 @@ export const known = {
     ['message.content =', 'Changes the text in place.'],
     ['contextMenus: {', 'Keys are Discord’s menus: message, user-context, channel-context and more.'],
     ['message(children', 'Gets Discord’s own entries as children and may add to them or take some away.'],
-    ['const guild =', 'Direct messages have no server. Links use @me there.'],
+    ['const guild =', 'The server. Messages from the history don’t say it, so the channel is asked too. Direct messages have none: links use @me there.'],
     ['const link =', 'The address that Discord uses for a message.'],
     ['children.push(', 'Adds an entry. Menu.MenuItem is called as a function, because a plugin file of your own has no JSX.'],
     ['id:', 'Unique in the menu, at most 23 characters.'],

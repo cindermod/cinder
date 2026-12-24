@@ -1,7 +1,7 @@
 // Bundles Cinder's own JavaScript (runtime/js) with the made-up Discord of engine.mjs into one script for the course's worker.
 //   node course/build.mjs OUTFILE      prints a short hash of the script. Needs "npm ci --prefix runtime/tools".
 import { createHash } from 'node:crypto';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,12 @@ export async function buildEngine() {
           build.onResolve({ filter: /^(@|cinder\/)/ }, ({ path }) =>
             path === 'cinder/version' ? { path, namespace: 'made-up' } : { path: join(js, `${path}.js`) },
           );
+          // The course names no real people: the list of authors stays out. Devs.<Name> still works for any name.
+          build.onLoad({ filter: /@utils[\\/]constants\.js$/ }, ({ path }) => {
+            const parts = readFileSync(path, 'utf8').split(/(?<=const known = \{)[^}]*(?:\{[^}]*\}[^}]*)*(?=\};)/);
+            if (parts.length !== 2) throw Error('The list of authors in @utils/constants.js looks different now.');
+            return { contents: parts.join('') };
+          });
           build.onLoad({ filter: /.*/, namespace: 'made-up' }, () => ({
             contents: 'export const version = "0.0.0-course"; export const gitHash = "course";',
           }));

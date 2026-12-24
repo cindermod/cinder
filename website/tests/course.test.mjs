@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test, { after } from 'node:test';
+import { fromOtherTab } from '../components/courseProgress.mjs';
 import { buildEngine } from '../course/build.mjs';
 import { checkStep, explain, isCloser, levels, newLines, shownCode, startCode, stepAt, troubleText, words } from '../course/course.mjs';
 import { addAfter, addAtEnd, getText, setText } from '../course/edit.mjs';
 import { createRunner } from '../course/node-runner.mjs';
 import { places } from '../course/source.mjs';
 
-const runner = createRunner(await buildEngine());
+const engine = await buildEngine();
+const runner = createRunner(engine);
 after(() => runner.close());
 
 for (const [level, { steps }] of Object.entries(levels)) {
@@ -66,6 +69,8 @@ test('mistakes are said in words, with their line', async () => {
   assert.deepEqual((await runner.load(plugin('    start() { greet(); },'))).error.line, 5);
   assert.match(troubleText((await runner.load(plugin('    start() { greet(); },'))).error), /line 5.*called greet/);
   assert.equal((await runner.load(plugin('    description "x",'))).error.kind, 'syntax');
+  assert.match(troubleText({ kind: 'syntax' }), /comma/);
+  assert.match(troubleText({ kind: 'threw' }), /went wrong/);
   assert.match(troubleText((await runner.load('')).error), /no plugin/);
   assert.match((await runner.load(plugin('', 'import x from "@utils/typos";'))).error.text, /no module called/);
   await runner.load(hook('message.text.trim();'));
@@ -74,6 +79,28 @@ test('mistakes are said in words, with their line', async () => {
   assert.equal((await runner.send('hi')).error.kind, 'stopped');
   assert.equal((await runner.send('hi')).error.kind, 'stopped', 'and it stays ended');
   assert.equal((await runner.load(plugin('    start() { for (;;); },'))).error.kind, 'stopped');
+});
+
+test('no real person is in the script', async () => {
+  const people = readFileSync(new URL('../../runtime/js/@utils/constants.js', import.meta.url), 'utf8');
+  const known = [...people.matchAll(/name: "([^"]+)", id: (\d{15,})n/g)];
+  assert.ok(known.length);
+  for (const [, name, id] of known) assert.ok(!engine.includes(id) && !engine.includes(name), 'somebody is named');
+  // Every long number in it is one that we made up.
+  for (const [id] of engine.matchAll(/(?<!\d)\d{17,20}(?!\d)/g)) assert.match(id, /^[19]0{12,}\d$/);
+  const { plugin } = await runner.load('import { Devs } from "@utils/constants";\nimport definePlugin from "@utils/types";\nexport default definePlugin({ name: "A", authors: [Devs.Ada] });');
+  assert.deepEqual(plugin.authors, [{ name: 'Ada', id: '0', idKind: 'bigint' }]);
+});
+
+test('what another tab writes is noticed', () => {
+  const saved = (send) => JSON.stringify({ level: 'first', first: { at: 'send', code: { send } } });
+  const event = { key: 'cinder-course', oldValue: saved('a'), newValue: saved('b') };
+  assert.equal(fromOtherTab(event, 'first', 'send'), 'b');
+  assert.equal(fromOtherTab(event, 'first', 'name'), null);
+  assert.equal(fromOtherTab(event, 'some', 'send'), null);
+  assert.equal(fromOtherTab({ ...event, newValue: saved('a') }, 'first', 'send'), null);
+  assert.equal(fromOtherTab({ ...event, newValue: null }, 'first', 'send'), null);
+  assert.equal(fromOtherTab({ ...event, key: 'theme' }, 'first', 'send'), null);
 });
 
 test('stopping and waiting', async () => {

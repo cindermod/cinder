@@ -3,12 +3,14 @@ import { useEffect, useState } from 'react';
 import { address, explain, isCloser, levels, newLines, startCode, stepAt } from '../course/course.mjs';
 import CourseBench from './CourseBench';
 import { Listing, Text, Words } from './CourseText';
-import { progressOf, readProgress, saveProgress } from './courseProgress.mjs';
+import { fromOtherTab, progressOf, readProgress, saveProgress } from './courseProgress.mjs';
 
 // Every step is in the page, so it can be read without JavaScript. night.css shows the one that the address names.
 export default function Course() {
   const [now, setNow] = useState(null); // { level, i }, or null for the question
   const [saved, setSaved] = useState(null);
+  const [round, setRound] = useState(0); // a new one after starting over, so that the old code goes
+  const [other, setOther] = useState(null); // what another tab wrote into this step
 
   useEffect(() => {
     setSaved(readProgress());
@@ -20,6 +22,7 @@ export default function Course() {
         if (stepAt(`#${address(level, at)}`)) return location.replace(`#${address(level, at)}`);
       }
       setNow(step);
+      setOther(null);
       if (!step) return;
       const { id } = levels[step.level].steps[step.i];
       setSaved(saveProgress(step.level, { at: id }));
@@ -29,12 +32,25 @@ export default function Course() {
     window.addEventListener('hashchange', go);
     return () => window.removeEventListener('hashchange', go);
   }, []);
+  useEffect(() => {
+    function changed(event) {
+      setSaved(readProgress());
+      const text = now && fromOtherTab(event, now.level, levels[now.level].steps[now.i].id);
+      if (typeof text === 'string') setOther(text);
+    }
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [now]);
 
   function startOver(level) {
     if (!window.confirm('Start this course over? Your code and your ticks for it will be gone.')) return;
-    setSaved(saveProgress(level, { at: null, done: [], code: {} }));
-    setNow(null);
-    location.hash = address(level, levels[level].steps[0].id);
+    const { id } = levels[level].steps[0];
+    setSaved(saveProgress(level, { at: id, done: [], code: {} }));
+    // On the first step the address stays the same, and nobody would tell us.
+    setNow({ level, i: 0 });
+    setRound(round + 1);
+    setOther(null);
+    location.hash = address(level, id);
   }
 
   return (
@@ -47,6 +63,7 @@ export default function Course() {
             {...{ level, i, step }}
             live={saved && now?.level === level && now.i === i}
             progress={progressOf(saved ?? {}, level)}
+            {...{ round, other, setOther }}
             save={(change) => setSaved(saveProgress(level, change))}
             startOver={() => startOver(level)}
           />
@@ -89,11 +106,10 @@ function Question({ saved }) {
   );
 }
 
-function Step({ level, i, step, live, progress, save, startOver }) {
+function Step({ level, i, step, live, round, other, setOther, progress, save, startOver }) {
   const { steps } = levels[level];
   const start = startCode(level, i, progress.code);
   const next = steps[i + 1];
-  const done = progress.done.includes(step.id);
   const isNew = newLines(step, start);
   const news = start.split('\n').filter((line, n) => isNew[n] && (!isCloser(line) || line === '});'));
   return (
@@ -157,13 +173,16 @@ function Step({ level, i, step, live, progress, save, startOver }) {
         <div className="step-bench">
           {live ? (
             <CourseBench
+              key={round}
               level={level}
               i={i}
               step={step}
               start={start}
               saved={progress.code[step.id]}
-              onCode={(text) => save({ code: { ...progress.code, [step.id]: text } })}
-              onDone={() => !done && save({ done: [...progress.done, step.id] })}
+              other={other}
+              onOther={() => setOther(null)}
+              onCode={(text) => save(({ code }) => ({ code: { ...code, [step.id]: text } }))}
+              onDone={() => save(({ done }) => ({ done: [...new Set([...done, step.id])] }))}
             />
           ) : (
             <>

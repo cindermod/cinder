@@ -23,7 +23,7 @@ export default {
       title: 'A button in a menu',
       what: 'You add your own entry to the menu of a message. One click copies an answer that you can paste.',
       why: 'Until now your plugin waited for you to send something. With a button, people decide themselves when it does its work. The menu that opens with a right-click is a good place, because it already belongs to one message.',
-      about: 'There are three layers. `contextMenus` says that the plugin wants to add to menus, `message` says which one, and `Menu.MenuItem` is the entry itself, an [[object]] with facts about it. The `=>` in the last fact is a short way to write a [[function]]: what stands after it happens on a click, and not before.',
+      about: 'There are three layers. `contextMenus` says that the plugin wants to add to menus, `message` says which one, and `Menu.MenuItem` is the entry itself, an [[object]] with facts about it. The { } around `message` takes the fact called message out of what Cinder hands over. The `=>` in the last fact is a short way to write a [[function]]: what stands after it happens on a click, and not before.',
       code: (last) => add(last, item('copy-greeting', 'Copy with a greeting', 'copyWithToast(message.content)')),
       isNew: fresh,
       lines: [
