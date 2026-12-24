@@ -122,10 +122,9 @@ def test_dialogs_of_the_desktop_portal(home, tmp_path, monkeypatch, capsys):
 def test_checkout_ignores_stale_installer_record(home, monkeypatch, capsys):
     (home / "linux.json").write_text('{"source":"/private/src","version":"0.60.3+1291f79 (dev)"}')
     (home / "install.conf").write_text("discord_build=2.0.101989\n")
-    monkeypatch.delenv("WAYLAND_DISPLAY")
     code, text, err = invoke(monkeypatch, capsys, "--doctor", "--share")
     assert code == 0 and not err
-    assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Dialogs: fail"} <= set(text.splitlines())
+    assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Dialogs: pass"} <= set(text.splitlines())
 
 
 @pytest.mark.parametrize("args", [("--share",), ("--share=private",), ("--update", "--share"),
