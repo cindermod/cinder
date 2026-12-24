@@ -438,6 +438,26 @@ def tell_expired(root, tell=None):
     return 0
 
 
+# The number people know a build by (Discord's update feed and Cinder's docs), for the release id in its binary:
+# the binary doesn't have it. Only for showing. install/compat.json has the same (test_make_manifest.py compares them).
+RELEASES = {
+    "2.0.20261217224052.105": "2.0.101989",
+    "2.0.20261217224052.109": "2.0.102170",
+}
+
+
+def build_name(phoenix):
+    """What to call this Phoenix: its build number (from the folder's .cinder-phoenix when the installer
+    downloaded it, else RELEASES), else its release id, or "" for one without."""
+    with contextlib.suppress(OSError):
+        with open(os.path.join(phoenix_root(phoenix) or "", ".cinder-phoenix"), errors="replace") as f:
+            line = f.readline().strip()
+            if re.fullmatch(r"\d+(\.\d+){2,3}", line):
+                return line
+    release = phoenix_release(phoenix)
+    return RELEASES.get(release, release)
+
+
 def phoenix_release(phoenix):
     """Discord's release id of a Phoenix binary (discord-desktop-phoenix@2.0.<date>.<n>, e.g.
     2.0.20261217224052.105 for stable 989), as install.sh linux_phoenix_build reads it, or "".
@@ -764,7 +784,7 @@ def signed_map(phoenix, exe_sha, root, **kw):
     for w in why:
         log(f"patch map refused: {w}")
     if found is None:
-        PATCH_SOURCE[:] = ["Cinder scanned this Discord build itself (experimental: no signed patch map for it)"]
+        PATCH_SOURCE[:] = ["Cinder found Discord's functions in this build itself (there is no signed patch map for it, and none is needed)"]
         return None
     log(f"using the signed patch map {where} ({found.get('status')}); no scan")
     PATCH_SOURCE[:] = [f"Cinder used the signed patch map for this Discord build ({found.get('status')})"]
@@ -869,7 +889,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
                 report.miss(name, why.get(name, "not in this Discord build"), optional=name in optional)
         report.done()
         PATCH_SOURCE[:] = ["Cinder used the signed patch map for this Discord build (saved earlier)" if hit.get("patch_map")
-                           else "Cinder scanned this Discord build itself (experimental: no signed patch map for it; saved earlier)"]
+                           else "Cinder found Discord's functions in this build itself (there is no signed patch map for it, and none is needed; saved earlier)"]
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
 
@@ -2620,7 +2640,7 @@ def status(root):
     if ok:
         ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
-        print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
+        print(f"             Discord build {build_name(ph) or 'sha256-' + ph_hash[:12]}")
         if phoenix_expired(ph):
             print(f"             EXPIRED: Discord says this build has expired and no longer connects. {expiry_advice(root)}")
         try:

@@ -153,6 +153,8 @@ def check_compat(compat):
                 raise ValueError(f"compat.json {key} {v}: status must be ok or partial")
             if not VERSION_RE.fullmatch(str(b.get("cinder", ""))):
                 raise ValueError(f"compat.json {key} {v}: cinder must be the oldest Cinder version (X.Y.Z)")
+            if not re.fullmatch(r"\d+\.\d+\.\d{8,}\.\d+", str(b.get("release", "2.0.00000000.0"))):
+                raise ValueError(f"compat.json {key} {v}: release must be the id in the binary (discord-desktop-phoenix@...)")
             if "url" in b and not DISCORD_URL_RE.fullmatch(b["url"]):
                 raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/... or https://dl.discordapp.net/distro/phoenix/...")
             if "url" in b and (not re.fullmatch(r"[0-9a-f]{64}", str(b.get("sha256", ""))) or not isinstance(b.get("size"), int)):
@@ -374,7 +376,7 @@ def manifest_text(m):
     for key, entry in m["discord"].items():
         rows.append(("unlisted", key, entry.get("unlisted", "pause")))
         for v, b in entry.get("builds", {}).items():
-            rows.append(("compat", key, v, b["status"], b["cinder"], 1 if b.get("gate") else 0))
+            rows.append(("compat", key, v, b["status"], b["cinder"], 1 if b.get("gate") else 0) + ((b["release"],) if b.get("release") else ()))
             if "url" in b:
                 rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0))
     for r in rows:

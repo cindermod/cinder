@@ -313,7 +313,7 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
 - **If no map applies**, the local scan runs as before. A hosted tree that is down, slow, or has no map for the build only adds a `patch map refused: hosted maps: …` line to the log; it never fails the install.
 - **What the installers report:** after their steps, both say which way was taken:
   - "Cinder used the signed patch map for this Discord build";
-  - or "Cinder scanned this Discord build itself (experimental: no signed patch map for it)".
+  - or "Cinder found Discord's functions in this build itself (there is no signed patch map for it, and none is needed)" (Windows: "Cinder scanned this Discord build itself (experimental: no signed patch map for it)").
 
   On Linux that line comes from `<data dir>/runtime/patch-source.txt`.
 

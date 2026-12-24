@@ -56,6 +56,17 @@ def test_notes_go_into_manifest_json_only():
     assert "crash at start" not in txt      # install.sh's records stay as they are
 
 
+def test_the_release_ids_of_linux_builds():
+    """cinder --status and install.sh name a build by the id in its binary: both have the same list."""
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "patcher"))
+    import linux
+    builds = json.load(open(COMPAT, encoding="utf-8"))["linux-x86_64"]["builds"]
+    assert {b["release"]: v for v, b in builds.items()} == linux.RELEASES
+    text = open(os.path.join(_release()[1], "manifest.txt"), encoding="utf-8").read()
+    for release, build in linux.RELEASES.items():
+        assert f"compat\tlinux-x86_64\t{build}\t" in text and f"\t0\t{release}\n" in text
+
+
 def test_notes_checked():
     for bad in (dict(notes="x" * (make_manifest.NOTES_MAX + 1)), dict(notes_url="http://example.com/x")):
         try:

@@ -21,7 +21,7 @@ from test_linux_scan import fake_phoenix, runs, runs_scanner  # noqa: E402
 SEED = hashlib.sha256(b"made-up test key, not Cinder's").digest()
 PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
 MAP_SOURCE = "Cinder used the signed patch map for this Discord build"
-SCAN_SOURCE = "Cinder scanned this Discord build itself"
+SCAN_SOURCE = "Cinder found Discord's functions in this build itself"
 
 
 def sign(m, seed=SEED):

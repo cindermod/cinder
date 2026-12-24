@@ -81,7 +81,7 @@ def discord_build(root, lx):
     if b:
         return b
     ph = lx.load_conf(root).get("phoenix")
-    return lx.phoenix_release(ph) if ph and os.path.isfile(ph) else None
+    return lx.build_name(ph) if ph and os.path.isfile(ph) else None
 
 
 def set_install_conf(root, **kv):
