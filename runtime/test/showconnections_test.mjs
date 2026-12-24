@@ -115,6 +115,8 @@ signIn();
 phoenixAsks();
 phoenixGets("two");
 check("a profile that comes while another account signs in isn't kept", shown(), LOAD);
+phoenixGets("two");
+check("nor one whose request wasn't seen", shown(), LOAD);
 const before = rest.length;
 load();
 await settle();
