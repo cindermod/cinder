@@ -210,8 +210,6 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ringtone_secret_roll", "services", services::symbol),
     ("sound_play", "services", services::symbol),
     ("sound_send", "services", services::symbol),
-    ("voice_sound_play", "services", services::symbol),
-    ("voice_sound_loop", "services", services::symbol),
     ("pending_friends_row", "services", services::symbol),
     ("pending_home_total", "services", services::symbol),
     ("message_requests_count", "services", services::symbol),

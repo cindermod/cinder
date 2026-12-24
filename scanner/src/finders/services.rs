@@ -6,7 +6,7 @@
 use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -18,8 +18,6 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "ringtone_secret_roll" => secret_roll(s)?,
         "sound_play" => player(s)?.play,
         "sound_send" => player(s)?.send,
-        "voice_sound_play" => voice_sounds(s)?.0,
-        "voice_sound_loop" => voice_sounds(s)?.1,
         "pending_friends_row" => pending(s)?.row,
         "pending_home_total" => pending(s)?.total,
         "message_requests_count" => pending(s)?.requests,
@@ -261,20 +259,6 @@ fn posts(ins: &[Ins], k: usize, tag: &str) -> bool {
 const RING_TAG: &str = "0x8000000000000000";
 const PLAY_TAG: &str = "0x8000000000000001";
 
-/// How many arguments a function has on the stack: up to the last slot above its frame it loads.
-fn stack_args(ins: &[Ins]) -> usize {
-    let mut frame = 8i64;
-    let mut at = 0;
-    for (k, x) in ins.iter().enumerate().take(12) {
-        if x.mnemonic == "push" { frame += 8; }
-        else if x.mnemonic == "sub" && x.op_str.starts_with("rsp, ") { frame += parse_int(&x.op_str[5..]).unwrap_or(0); at = k; break; }
-    }
-    // (before the function's own first push or sub after its frame, which would move rsp)
-    ins[at + 1..].iter().take_while(|x| x.mnemonic != "push" && !(x.mnemonic == "sub" && x.op_str.starts_with("rsp")))
-        .filter_map(|x| rmatch(r"\w+, \w+ ptr \[rsp \+ ((?:0x)?[0-9a-f]+)\]$", &x.op_str).and_then(|m| parse_int(&m[1])))
-        .filter(|&d| d >= frame && d < frame + 0x80).max().map_or(0, |d| ((d - frame) / 8 + 1) as usize)
-}
-
 fn player(s: &Scan) -> R<Arc<Player>> {
     s.memo("services player", || {
         // the player, called by the notification player and the voice sounds, posts a Play command
@@ -307,32 +291,6 @@ fn player(s: &Scan) -> R<Arc<Player>> {
             if (0..ins.len()).any(|k| call_target(s, &ins[k]) == Some(send) && posts(&ins, k, RING_TAG)) { miss!("sound_send: {c:#x} sends the ring's command too"); }
         }
         Ok(Player { play, send })
-    })
-}
-
-/// (once, looped)
-fn voice_sounds(s: &Scan) -> R<Arc<(u64, u64)>> {
-    s.memo("services voice sounds", || {
-        // the voice engine's bundled sounds: only the call sounds actor plays them, both through the
-        // same engine call: once (12 arguments, 5 of them on the stack) or looped (6, none there).
-        // The fetched sounds (soundboard, entrance sounds) have a function of 11, left alone.
-        let (actor_at, actor) = string_fn(s, "call sounds: the engine ended the ring")?;
-        let mut kinds: BTreeMap<usize, Vec<(u64, BTreeSet<u64>)>> = BTreeMap::new();
-        for t in s.lx_direct(&actor).into_iter().collect::<BTreeSet<_>>() {
-            if s.lx_fn(t).is_none_or(|(b, e)| b != t || e - b > 0x400) { continue; }
-            let ins = s.lx_body(t, None)?;
-            if !takes_float(&ins) || callers(s, t) != Some(BTreeSet::from([actor_at])) { continue; }
-            if !(0..actor.len()).filter(|&k| call_target(s, &actor[k]) == Some(t)).all(|k| gives_float(&actor, k)) { continue; }
-            let floats = (0..ins.len()).filter(|&k| ins[k].mnemonic == "call" && gives_float(&ins, k)).filter_map(|k| call_target(s, &ins[k])).collect();
-            kinds.entry(stack_args(&ins)).or_default().push((t, floats));
-        }
-        let mut pairs = BTreeSet::new();
-        for (p, pe) in kinds.get(&5).into_iter().flatten() {
-            for (l, le) in kinds.get(&0).into_iter().flatten() {
-                if pe.len() == 1 && pe == le { pairs.insert((*p, *l)); }
-            }
-        }
-        one(pairs, "voice_sound_play and voice_sound_loop")
     })
 }
 
@@ -496,12 +454,10 @@ mod tests {
 
     #[test]
     fn a_sound_has_one_volume() {
-        // voice_sound_play's start, 5 of its 12 arguments on the stack
+        // the start of a function that takes one
         let play = "push rbp; push r15; push r14; push r13; push r12; push rbx; sub rsp, 0x68; movss dword ptr [rsp + 4], xmm0; \
             mov rdi, qword ptr [rsp + 0xa8]; mov eax, dword ptr [rsp + 0xc0]; mov rcx, qword ptr [rsp + 0xb0]; push r10; mov rax, qword ptr [rsp + 0xe0]";
         assert!(takes_float(&asm(play)));
-        assert_eq!(stack_args(&asm(play)), 5);
-        assert_eq!(stack_args(&asm("push rbx; sub rsp, 0x80; mov rax, qword ptr [rsp + 0x70]")), 0);
         assert!(!takes_float(&asm("push rbx; movups xmm0, xmmword ptr [rsi]; ret ")));
         assert!(!takes_float(&asm("movss dword ptr [rsp + 4], xmm0; movss dword ptr [rsp + 8], xmm1")), "two floats");
         assert!(gives_float(&asm("call 0x1; movss xmm0, dword ptr [rsp + 0x30]; lea rdi, [rsp]; call 0x2"), 3));

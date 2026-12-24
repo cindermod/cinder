@@ -238,8 +238,6 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("ringtone_secret_roll", 20, false),
     ("sound_play", 20, false),
     ("sound_send", 20, false),
-    ("voice_sound_play", 20, false),
-    ("voice_sound_loop", 20, false),
     ("masked_link_paste", 20, false),
     ("masked_link_domain_trusted", 20, false),
     ("masked_link_domain_trusted_ret", 20, false),

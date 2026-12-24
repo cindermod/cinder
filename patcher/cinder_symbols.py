@@ -327,8 +327,8 @@ GROUPS = [
         ("ringtone_secret_roll", "wl", ""),             # secretRingTone: an instruction, not a function
         ("sound_play", "wl", ""),                       # notificationVolume
         ("sound_send", "wl", ""),
-        ("voice_sound_play", "wl", ""),
-        ("voice_sound_loop", "wl", ""),
+        ("voice_sound_play", "w", ""),
+        ("voice_sound_loop", "w", ""),
         ("masked_link_paste", "wl", ""),               # noMaskedUrlPaste
         ("masked_link_domain_trusted", "wl", ""),      # alwaysTrust
         ("masked_link_domain_trusted_ret", "wl", ""),  # a return address, not a function
@@ -437,8 +437,6 @@ LINUX_RUST_ONLY = (
     "ringtone_secret_roll",
     "sound_play",
     "sound_send",
-    "voice_sound_play",
-    "voice_sound_loop",
     "pending_friends_row",
     "pending_home_total",
     "message_requests_count",
