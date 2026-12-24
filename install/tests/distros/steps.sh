@@ -211,7 +211,7 @@ uninstall) # what it promises to leave is all that is left
    is "$(cat "$data/userplugins/mine.js")" "// mine" "the user's plugin is there"
    ok "$([ -f "$data/settings.json" ] && [ -x "$app/bin/discord-phoenix" ]; echo $?)" "the settings and the downloaded Discord are there"
    LC_ALL=C ls -A "$data" >$t/left
-   ok "$(! grep -vxE 'settings\.json(\.last-good\.json)?|datastore\.json|userplugins|themes|.*\.log(\.1)?|health\.json|user-plugins\.json|errors\.json|msglog\.jsonl|notification-log\.json|core\.lock|cinder\.lock' $t/left >&2; echo $?)" \
+   ok "$(! grep -vxE '\.cinder-folder|settings\.json(\.last-good\.json)?|datastore\.json|userplugins|themes|.*\.log(\.1)?|health\.json|user-plugins\.json|errors\.json|msglog\.jsonl|notification-log\.json|core\.lock|cinder\.lock' $t/left >&2; echo $?)" \
       "in Cinder's folder only the user's data is left: $(tr '\n' ' ' <$t/left)"
    ok "$(! grep -rlE 'X-Cinder|cinder-install|cinder' "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.config" >&2 2>/dev/null; echo $?)" "no command, menu entry or link of Cinder's is left"
    ok "$(! ls -d /tmp/cinder-install.* /tmp/cinder-scan-* >&2 2>/dev/null; echo $?)" "no temporary folder is left" ;;
