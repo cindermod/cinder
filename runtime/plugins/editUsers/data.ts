@@ -29,7 +29,7 @@ export const emptyOverride: UserOverride = Object.freeze({
 export const settings = definePluginSettings({})
     .withPrivateSettings<{
         users?: Record<string, Partial<UserOverride>>;
-    }>();
+    }>(["users"]);
 
 export function getUserOverride(userId?: string): Partial<UserOverride> {
     return userId ? settings.store.users?.[userId] ?? emptyOverride : emptyOverride;

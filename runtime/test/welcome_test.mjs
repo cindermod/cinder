@@ -3,20 +3,21 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs
 
 const settings = new Map();
 let clock = 1000;
-async function session({ modal = true, bar = true } = {}) {
+async function session({ modal = true, draws = true, bar = true, toasts = [] } = {}) {
     const slots = new Map(), tries = [], dialogs = [], closed = [], notices = [], notifications = [], links = [];
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
-        modalOpen: key => { tries.push(key); const ok = typeof modal === "function" ? modal() : modal; if (ok) dialogs.push(key); return ok; },
+        modalOpen: key => { tries.push(key); const ok = typeof modal === "function" ? modal() : modal; if (ok) { dialogs.push(key); if (draws) queueMicrotask(() => C.modalDrawn?.(key)); } return ok; },
         modalClose: key => { closed.push(key); C.modalClosed(key); },
         uiSet: (slot, json) => slots.set(slot, json),
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
         notify: (title, body, id) => notifications.push({ title, body, id }),
+        toast: text => { toasts.push(text); return true; },
         openUrl: url => links.push(url),
     });
-    const api = await bundle("@api/Notices", { imports: BOOT_IMPORTS });
+    const api = await bundle({ ts: `export * from "@api/Notices"; export { Settings } from "@api/Settings";` }, { imports: BOOT_IMPORTS });
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
     const tree = () => JSON.parse(slots.get("modal:" + dialogs[0]) || "null");
     // Time passes in steps of 50 ms.
@@ -63,17 +64,31 @@ check("guide closes the modal and opens only the project guide", [s.closed, s.li
 settings.clear();
 s = await session();
 s.ready();
-await s.pass(3100);
+await s.pass(100);
 s.C.modalClosed(s.dialogs[0]);
-check("backdrop dismissal counts too", settings.get(key), "true");
+await s.pass(2000);
+check("Discord closed it, maybe because it quits: not seen yet", settings.get(key), undefined);
+await s.pass(1500);
+check("it is still there: a click beside the window, which counts too", settings.get(key), "true");
 settings.clear();
-s = await session();
+s = await session({ draws: false });
 s.ready();
 await s.pass(2200);
 s.C.modalClosed(s.dialogs[0]);
+await s.pass(300);
+check("Phoenix took it but dropped it after its 2 s: not seen, and opened once more", [settings.get(key), s.dialogs.length, s.notices.length], [undefined, 2, 0]);
+s.C.modalDrawn?.(s.dialogs[1]);
+s.C.modalClosed(s.dialogs[1]);
 await s.pass(15000);
 s.ready();
-check("Phoenix took it but dropped it after its 2 s: not seen, and not again in this session", [settings.get(key), s.dialogs.length, s.notices.length], [undefined, 1, 0]);
+check("... that one was on the screen: closed is seen", [settings.get(key), s.dialogs.length, s.notices.length], ["true", 2, 0]);
+settings.clear();
+s = await session({ draws: false });
+s.ready();
+for (let i = 0; i < 2; i++) { await s.pass(2200); s.C.modalClosed("cinder-welcome"); }
+await s.pass(15000);
+s.ready();
+check("dropped twice: the bar in the same session, once", [settings.get(key), s.dialogs.length, s.notices.length], [undefined, 2, 1]);
 
 settings.clear();
 s = await session({ modal: false });
@@ -110,6 +125,16 @@ check("system notification when both surfaces are missing", [s.notifications.len
 ok("notification includes welcome", s.notifications[0]?.body.includes("Welcome to Cinder"));
 s.C.notificationClick(s.notifications[0]?.id);
 check("a click on it: the guide, and seen", [s.links, settings.get(key)], [[guide], "true"]);
+
+// Notifications set to "never": a toast, which can't be clicked. It was on the screen, so it doesn't come at every start
+settings.clear();
+const toasts = [];
+s = await session({ modal: false, bar: false, toasts });
+s.api.Settings.notifications.useNative = "never";
+s.ready();
+await s.pass(12000);
+check("notifications off: a toast, and that is seen", [toasts.length, s.notifications.length, settings.get(key)], [1, 0, "true"]);
+s.api.Settings.notifications.useNative = "not-focused";
 
 // ---- Discord takes no window yet when it is connected
 settings.clear();

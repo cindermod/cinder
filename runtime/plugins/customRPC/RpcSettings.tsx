@@ -303,8 +303,10 @@ export function RPCSettings() {
                     <Heading>Profile name</Heading>
                     <TextInput value={profile.label} onChange={label => editProfile({ label })} />
 
-                    <ActivityPreview profile={profile} />
                     <ActivityEditor profile={profile} />
+                    {/* Vencord has it above the fields. It comes with the first letter and grows with the
+                        activity, so there it moves the fields away under the mouse. */}
+                    <ActivityPreview profile={profile} />
 
                     <Button variant="dangerSecondary" onClick={() => deleteProfile(profile)}>
                         Delete profile
