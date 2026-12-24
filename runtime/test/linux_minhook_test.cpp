@@ -18,7 +18,42 @@ static int da(int x) { return g_oa(x) + 1000; }
 static int db(int x) { return g_ob(x) + 2000; }
 static int (*volatile call_a)(int) = fa, (*volatile call_b)(int) = fb;   // (calls through memory: not folded)
 
+// One call among others sent elsewhere (cinder_redirect_call). `twice` calls through memory, as Phoenix's
+// code calls through its GOT: ff 15 rel32.
+bool cinder_redirect_call(uint8_t* at, void* callee, void* to);
+extern "C" int (*g_slot)(int);
+int (*g_slot)(int) = fb;
+extern "C" int twice(int x);
+asm(R"(.text
+.globl twice
+twice:
+    push %rbx
+    mov %edi, %ebx
+.globl twice_first
+twice_first:
+    call *g_slot(%rip)
+    add %eax, %ebx
+    mov $1, %edi
+    call *g_slot(%rip)
+    add %ebx, %eax
+    pop %rbx
+    ret
+)");
+extern "C" uint8_t twice_first[];
+static int elsewhere(int x) { return fb(x) + 500; }
+
+static void redirects_one_call() {
+    CHECK(twice(3) == 3 + 33 + 11);
+    CHECK(!cinder_redirect_call(twice_first, (void*)&fa, (void*)&elsewhere));       // calls something else
+    CHECK(!cinder_redirect_call(twice_first + 6, (void*)&fb, (void*)&elsewhere));   // no call
+    CHECK(twice(3) == 3 + 33 + 11);
+    CHECK(cinder_redirect_call(twice_first, (void*)&fb, (void*)&elsewhere));
+    CHECK(twice(3) == 3 + 533 + 11);                                               // that one only
+    CHECK(!cinder_redirect_call(twice_first, (void*)&fb, (void*)&elsewhere));       // it calls the slot now
+}
+
 int main() {
+    redirects_one_call();
     CHECK(MH_Initialize() == MH_OK);
     CHECK(MH_CreateHook((void*)&fa, (void*)&da, (void**)&g_oa) == MH_OK);
     CHECK(MH_CreateHook((void*)&fb, (void*)&db, (void**)&g_ob) == MH_OK);

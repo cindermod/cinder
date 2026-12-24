@@ -55,7 +55,7 @@ CXX=${CXX:-g++}
 CC=${CC:-gcc}
 JOBS=${JOBS:-$(nproc)}
 # Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts), and init_last.cpp (below).
-SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp platform/linux/init_last.cpp"
+SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp platform/linux/init_last.cpp"
 # -fno-optimize-sibling-calls: hooks forward more stack arguments than some functions take (ARGS20),
 # and those extra slots are the caller's own locals. A tail call writes the saved copies back there,
 # which undoes a change the hook made to a local it was given (a menu's Vec, regrown: Phoenix then

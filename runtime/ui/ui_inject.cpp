@@ -227,8 +227,37 @@ using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
 thread_local bool t_chat_placed = false;   // this pass already has the slot
 
+#ifdef __linux__
+// BetterUploadButton: told of each chat bar build, before the first button; when it answers true, an
+// empty box with its listener goes over the chat bar, from the first button drawn (kinds as above) to
+// the left and past its edges: it takes no room and no clicks (gpui's plain hitboxes don't block), and
+// it is not under the mouse where a window or a menu is on top.
+bool (*g_bar_note)(uint64_t cx) = nullptr;
+void (*g_bar_box)(uint8_t* div) = nullptr;
+thread_local bool t_bar_box = false;
+
+const nlohmann::json kBarBox = {{"t", "div"}, {"click", 1}, {"cursor", 0},
+                                {"st", {{"pos", 1}, {"inset", {-400, 0, -400, -8000}}}}};
+void bar_box_click(uint8_t* div, uint64_t) { g_bar_box(div); }
+
+bool bar_box_guarded(void* sret) {
+    SEH_TRY {
+        return native_tree_wrap(sret, kBarBox, false, &bar_box_click, true);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+#endif
+
 void chat_decorate(void* sret) {
     if (g_failed || !native_page_ready()) return;
+#ifdef __linux__
+    if (t_bar_box && !bar_box_guarded(sret)) {
+        g_failed = true;
+        vp_log("ui: building the chat bar's listener faulted, plugin elements off");
+        return;
+    }
+#endif
     auto node = slot("chatbar-buttons");
     if (!node || !node->is_object()) return;
     if (!wrap_guarded(sret, node.get(), false, true)) {
@@ -414,8 +443,8 @@ namespace {
 // 2.0.101321 and 2.0.101652 and Linux 2.0.101686. On Windows and macOS the pane is read only when
 // its composer handle carries the composer's RichTextState TypeId, as read_draft_raw checks, so a
 // build whose ChatPaneView layout moved is caught before a stray value is taken for the channel.
-// Linux has no entity_read_rich_text yet, so there, while the TypeId is unknown, the tag byte must
-// be 0 or 1: any other value means the layout moved, and the read stays off for the session.
+// On Linux the read goes on without the TypeId (a build whose entity_read_rich_text is not found):
+// there the tag byte must be 0 or 1: any other value means the layout moved, and the read stays off for the session.
 // Either way a value that is not a plausible snowflake is ignored.
 // The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
@@ -473,6 +502,7 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
             modal_redraw_note_pane((void*)s0);
             click_actions_note_chat_bar((const uint8_t*)s0, channel);
         }
+        t_bar_box = s0 && g_bar_note && g_bar_note(s0);
 #endif
         if (s0 && a3) modal_capture(a3, *(void**)s0);   // a3: the Window
     }
@@ -492,6 +522,10 @@ template <int... I> constexpr void* chat_hooks_of(int i, Seq<I...>) {
 void* chat_hook_for(int i) { return chat_hooks_of(i, typename MakeSeq<kChatKindCount>::type{}); }
 
 }  // namespace
+
+#ifdef __linux__
+void ui_inject_watch_chat_bar(bool (*note)(uint64_t cx), void (*box)(uint8_t* div)) { g_bar_box = box; g_bar_note = note; }
+#endif
 
 #ifdef __linux__
 // The settings footer on Linux: the "settings-footer" slot goes inside Discord's build line element
@@ -1015,7 +1049,11 @@ bool ui_inject_install(uint8_t* exe) {
     }
     if (chat) on++;
     {
+#ifdef __linux__   // push r14; push rbx; sub rsp, 0x18; lea rax, [rsi + 0x28]; mov esi, [rdi]; mov edx, [rdi + 4]
+        static const uint8_t head[16] = {0x41,0x56,0x53,0x48,0x83,0xec,0x18,0x48,0x8d,0x46,0x28,0x8b,0x37,0x8b,0x57,0x04};
+#else
         static const uint8_t head[16] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
+#endif
         uint8_t* p = cinder_symbol_opt("entity_read_rich_text");
         // Entity::read(&handle, &App) starts the same on 2.0.101321 and 2.0.101652 (id from the
         // handle in rcx, entity map at App+0x28). A copy that starts otherwise takes other

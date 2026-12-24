@@ -21,6 +21,7 @@
 // counter_render reads them, the upsell byte where counter_props writes it; the same on both builds).
 // 2.0.101989: counter_props 0x11f5ea03 is unchanged; counter_render 0x11f3ca32 is one of six copies
 // (the composer's) and takes (props, ..., cx), still with the number as its first SmolStr::new.
+// Linux: the same two functions and offsets (scanner/src/finders/composer.rs).
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -35,6 +36,10 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+
+#ifdef __linux__
+bool cinder_redirect_call(uint8_t* at, void* callee, void* to);   // platform/linux/minhook.cpp
+#endif
 
 namespace {
 
@@ -110,6 +115,7 @@ u64 __fastcall render_hook(ARGS8) {
     return r;
 }
 
+#ifndef __linux__
 // SmolStr::new filter (core/smolstr.h): the counter's number while counter_render runs.
 bool smol_filter(const char*, size_t, std::string& out) {
     if (!t_armed) return false;
@@ -117,6 +123,27 @@ bool smol_filter(const char*, size_t, std::string& out) {
     out = t_text;
     return true;
 }
+#endif
+
+#ifdef __linux__
+// On Linux SmolStr::new makes every text Phoenix shows, so it is not hooked. The scanner gives the one
+// call that makes the counter's number (char_counter_number_call), and that call goes to number() here.
+using smol_t = void*(*)(void* out, const char* text, size_t len);
+smol_t g_smol = nullptr;
+void* number(void* out, const char* text, size_t len) {
+    if (!t_armed) return g_smol(out, text, len);
+    t_armed = false;
+    return g_smol(out, t_text, strlen(t_text));
+}
+
+bool take_number() {
+    g_smol = (smol_t)cinder_symbol_opt("smol_str_new");
+    uint8_t* at = cinder_symbol_opt("char_counter_number_call");
+    return g_smol && at && cinder_redirect_call(at, (void*)g_smol, (void*)&number);
+}
+#else
+bool take_number() { return cinder_smolstr_filter(smol_filter); }
+#endif
 
 bool hook(uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
@@ -142,7 +169,7 @@ bool start() {
     bool ok = state ? hook(state, (void*)&state_hook, (void**)&g_state_orig)
                     : hook(props, (void*)&props_hook, (void**)&g_props_orig);
     // The text swap needs both hooks; without them the counter still shows Phoenix's own number.
-    if (ok && cinder_smolstr_filter(smol_filter)) hook(render, (void*)&render_hook, (void**)&g_render_orig);
+    if (ok && take_number()) hook(render, (void*)&render_hook, (void**)&g_render_orig);
     vp_log("CharacterCounter: hooks %s%s", ok ? "on" : "failed", g_render_orig ? "" : " (no count/max text)");
     return ok;
 }

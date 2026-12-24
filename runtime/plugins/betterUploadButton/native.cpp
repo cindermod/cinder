@@ -12,6 +12,11 @@
 // both builds; +0x10: origin x, y, size w, h in window pixels), which the menu is anchored to. A
 // right press inside them is answered with a left click at the same spot, passed on as a plain
 // click, so it opens the menu as before.
+//
+// Linux: the same function and cell (composer_plus_clicked, composer_plus_bounds; cinder-scan). There
+// is no mouse hook: an empty box over the chat bar (ui/ui_inject.cpp) hears the right presses there,
+// and Phoenix's own "run this on the chat pane, if it is still there" (chat_pane_update) then looks at
+// the button's place and calls plus_clicked with a plain click, as the button's own listener does.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -23,19 +28,18 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#ifdef __linux__
+bool click_actions_can_listen();                                                                  // ui/click_actions.cpp
+bool click_actions_add_right_press(uint8_t* div, uint64_t data, void (*handler)(uint64_t data, float x, float y, void* window, void* app));
+void ui_inject_watch_chat_bar(bool (*note)(uint64_t cx), void (*box)(uint8_t* div));                // ui/ui_inject.cpp
+#endif
 
 namespace {
 
 using u64 = uint64_t;
 using plus_t = u64(__fastcall*)(void* view, u64 count, void* window, void* cx);
-using render_t = void*(__fastcall*)(void*, void*, void*, void*, u64, u64, u64, u64, u64, u64, u64, u64);
 plus_t g_plus_orig = nullptr;
-render_t g_render_orig = nullptr;
-std::atomic<uint8_t*> g_view{nullptr};
-std::atomic<ULONGLONG> g_right_at{0};
 int64_t g_bounds_cell = 0;   // composer_plus_bounds
-HHOOK g_mouse = nullptr;
-int g_logs = 0;
 
 bool enabled() {
     static ULONGLONG last = 0;
@@ -45,8 +49,8 @@ bool enabled() {
     return on;
 }
 
-bool plus_bounds(float b[4]) {
-    uint8_t* view = g_view.load();
+// The button's place in window pixels (x, y, w, h), as it was last drawn.
+bool plus_bounds(const uint8_t* view, float b[4]) {
     if (!view) return false;
     SEH_TRY {
         const uint8_t* cell = *(const uint8_t* const*)(view + g_bounds_cell);
@@ -57,6 +61,80 @@ bool plus_bounds(float b[4]) {
         return false;
     }
 }
+bool inside(const float b[4], float x, float y) { return x >= b[0] && y >= b[1] && x < b[0] + b[2] && y < b[1] + b[3]; }
+
+#ifdef __linux__
+using update_t = void (*)(const void* weak_pane, void* window, void* app, const void* env, const void* const* vtable);
+update_t g_update = nullptr;
+const uint8_t* g_pane_type = nullptr;   // ChatPaneView's TypeId, the end of its handles
+uint8_t g_pane[0x20];                   // the last chat bar's pane (UI thread only): {id, weak pointer, TypeId}
+
+struct RightPress { float x, y; };
+// The closure: call(&env, pane, window, cx).
+void open_menu(const RightPress* at, void* view, void* window, void* cx) {
+    float b[4];
+    if (!plus_bounds((const uint8_t*)view, b)) {
+        static bool told = false;
+        if (!told) { told = true; vp_log("BetterUploadButton: the + button's place can't be read, a right click does nothing"); }
+        return;
+    }
+    if (!inside(b, at->x, at->y)) return;
+    static bool logged = false;
+    if (!logged) { logged = true; vp_log("BetterUploadButton: right press at %.0f,%.0f, + at %.0f,%.0f %.0fx%.0f", at->x, at->y, b[0], b[1], b[2], b[3]); }
+    g_plus_orig(view, 1, window, cx);
+}
+const void* const kOpenMenu[6] = {nullptr, (void*)sizeof(RightPress), (void*)alignof(RightPress), (void*)&open_menu, (void*)&open_menu, (void*)&open_menu};
+
+// `id`: the pane whose chat bar heard it.
+void right_press(u64 id, float x, float y, void* window, void* app) {
+    if (!enabled() || !window || !app || memcmp(g_pane, &id, sizeof id) != 0) return;
+    const RightPress at{x, y};
+    g_update(g_pane, window, app, &at, kOpenMenu);
+}
+
+bool copy_handle(u64 cx, uint8_t out[0x20]) {
+    SEH_TRY { memcpy(out, (const uint8_t*)cx + 8, 0x20); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Each chat bar build, cx being the pane's Context {App, weak handle}: whether to listen.
+bool on_chat_bar(u64 cx) {
+    uint8_t h[0x20];
+    if (!enabled() || !copy_handle(cx, h) || memcmp(h + 0x10, g_pane_type, 16) != 0) return false;
+    memcpy(g_pane, h, sizeof h);
+    return true;
+}
+void on_box(uint8_t* div) {
+    u64 id;
+    memcpy(&id, g_pane, sizeof id);
+    click_actions_add_right_press(div, id, &right_press);
+}
+
+u64 plus_hook(void* view, u64 count, void* window, void* cx) {
+    return g_plus_orig(view, enabled() && count == 1 ? 2 : count, window, cx);
+}
+
+bool start() {
+    uint8_t* plus = cinder_symbol_opt("composer_plus_clicked");
+    g_update = (update_t)cinder_symbol_opt("chat_pane_update");
+    g_pane_type = cinder_symbol_opt("chat_pane_type_id");
+    g_bounds_cell = cinder_field_opt("composer_plus_bounds", kNoField);
+    // All of it or nothing: without the right click the menu could not be opened any more.
+    if (!plus || !g_update || !g_pane_type || g_bounds_cell <= 0 || !click_actions_can_listen()) {
+        vp_log("BetterUploadButton: the composer's + button not found on this build");
+        return false;
+    }
+    MH_STATUS st = MH_CreateHook(plus, (void*)&plus_hook, (void**)&g_plus_orig);
+    if (st == MH_OK) st = MH_EnableHook(plus);
+    if (st == MH_OK) ui_inject_watch_chat_bar(&on_chat_bar, &on_box);
+    vp_log("BetterUploadButton: hook %s", MH_StatusToString(st));
+    return st == MH_OK;
+}
+#else
+using render_t = void*(__fastcall*)(void*, void*, void*, void*, u64, u64, u64, u64, u64, u64, u64, u64);
+render_t g_render_orig = nullptr;
+std::atomic<uint8_t*> g_view{nullptr};
+std::atomic<ULONGLONG> g_right_at{0};
+HHOOK g_mouse = nullptr;
+int g_logs = 0;
 
 LRESULT CALLBACK mouse_proc(int code, WPARAM msg, LPARAM lp) {
     if (code == HC_ACTION && msg == WM_RBUTTONDOWN && enabled()) {
@@ -64,11 +142,11 @@ LRESULT CALLBACK mouse_proc(int code, WPARAM msg, LPARAM lp) {
         POINT pt = m->pt;
         HWND w = m->hwnd;
         float b[4];
-        if (w && ScreenToClient(w, &pt) && plus_bounds(b)) {
+        if (w && ScreenToClient(w, &pt) && plus_bounds(g_view.load(), b)) {
             float scale = GetDpiForWindow(w) / 96.0f;
             float x = pt.x / scale, y = pt.y / scale;
             if (g_logs < 6) { g_logs++; vp_log("BetterUploadButton: right press at %.0f,%.0f, + at %.0f,%.0f %.0fx%.0f", x, y, b[0], b[1], b[2], b[3]); }
-            if (x >= b[0] && y >= b[1] && x < b[0] + b[2] && y < b[1] + b[3]) {
+            if (inside(b, x, y)) {
                 g_right_at = GetTickCount64();
                 LPARAM at = MAKELPARAM(pt.x, pt.y);
                 PostMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at);
@@ -110,6 +188,8 @@ bool start() {
     vp_log("BetterUploadButton: hooks %s", MH_StatusToString(st));
     return st == MH_OK;
 }
+
+#endif
 
 }  // namespace
 

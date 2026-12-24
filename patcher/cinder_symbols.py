@@ -166,14 +166,14 @@ GROUPS = [
         ("footer_version_child", "l", ""),
         ("footer_text_new", "l", ""),
         ("footer_text_into_any", "l", ""),
-        ("entity_read_rich_text", "w", ""),            # chat drafts (insertTextIntoChatInputBox)
-        ("rich_text_set_text", "w", ""),
-        ("entity_handle_clone", "w", ""),
-        ("entity_weak_drop", "w", ""),
+        ("entity_read_rich_text", "wl", ""),           # chat drafts (insertTextIntoChatInputBox)
+        ("rich_text_set_text", "wl", ""),
+        ("entity_handle_clone", "wl", ""),
+        ("entity_weak_drop", "wl", ""),
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
     ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
-        ("deep_link_open", "w", ""),
+        ("deep_link_open", "wl", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wlm", ""),
@@ -227,11 +227,11 @@ GROUPS = [
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [
-        ("submit_classify", "w", ""),
-        ("autocomplete_enter", "w", ""),
-        ("picker_enter", "w", ""),                     # Enter with a row of the "/" picker highlighted
-        ("picker_move", "w", ""),
-        ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
+        ("submit_classify", "wl", ""),
+        ("autocomplete_enter", "wl", ""),
+        ("picker_enter", "wl", ""),                    # Enter with a row of the "/" picker highlighted
+        ("picker_move", "wl", ""),
+        ("composer_sticker_draft", "wl", ""),          # ui/composer_sticker.cpp
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
         ("menu_user_build", "wlm", ""),
@@ -276,12 +276,13 @@ GROUPS = [
         ("volume_to_slider_position", "w", ""),
         ("volume_slider_call_ret", "w", ""),           # a return address, not a function
         ("char_counter_state", "w", ""),               # characterCounter
-        ("char_counter_render", "wm", ""),
-        ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
+        ("char_counter_render", "wlm", ""),
+        ("char_counter_number_call", "l", ""),         # (its number's one SmolStr::new call)
+        ("char_counter_props", "wl", ""),              # (counter_state inlined into it on 2.0.101652)
         ("hover_bar_render", "wm", ""),                # showAllMessageButtons
         ("gif_picker_new", "w", ""),                   # betterGifPicker
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
-        ("gif_picker_chat_pick", "w", ""),             # gifPaste
+        ("gif_picker_chat_pick", "wl", ""),            # gifPaste
         ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
         ("gif_tab_view_store", "w", ""),               # an instruction, not a function
         ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
@@ -291,11 +292,12 @@ GROUPS = [
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
         ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
-        ("emoji_query", "w", ""),                      # favoriteEmojiFirst
-        ("emoji_search", "w", ""),                     # noServerEmojis
-        ("emoji_rows_drop", "w", ""),
+        ("emoji_query", "wl", ""),                     # favoriteEmojiFirst
+        ("emoji_search", "wl", ""),                    # noServerEmojis
+        ("emoji_rows_drop", "wl", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
-        ("composer_plus_clicked", "w", ""),            # betterUploadButton
+        ("composer_plus_clicked", "wl", ""),           # betterUploadButton
+        ("chat_pane_update", "l", ""),                 # (its right click)
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
         ("dm_order_update", "w", ""),
@@ -312,7 +314,7 @@ GROUPS = [
         ("sound_send", "w", ""),
         ("voice_sound_play", "w", ""),
         ("voice_sound_loop", "w", ""),
-        ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
+        ("masked_link_paste", "wl", ""),               # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
         ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
@@ -370,6 +372,26 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "submit_classify",
+    "autocomplete_enter",
+    "entity_read_rich_text",
+    "rich_text_set_text",
+    "entity_handle_clone",
+    "entity_weak_drop",
+    "picker_enter",
+    "picker_move",
+    "composer_sticker_draft",
+    "char_counter_props",
+    "char_counter_render",
+    "char_counter_number_call",
+    "emoji_query",
+    "emoji_search",
+    "emoji_rows_drop",
+    "masked_link_paste",
+    "deep_link_open",
+    "gif_picker_chat_pick",
+    "composer_plus_clicked",
+    "chat_pane_update",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -379,6 +401,16 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "pane_composer",
+    "picker_state",
+    "picker_index",
+    "picker_kind",
+    "char_counter_remaining",
+    "char_counter_max",
+    "char_counter_count",
+    "char_counter_flair",
+    "char_counter_upsell",
+    "composer_plus_bounds",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
