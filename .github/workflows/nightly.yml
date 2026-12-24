@@ -44,6 +44,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install packages
+        shell: bash          # it stops at the first command that fails, on Windows too
         run: |
           npm ci --no-audit --no-fund --prefix runtime/tools
           python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
@@ -58,7 +59,9 @@ jobs:
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28
           # clang++: sehlint_test. libcurl and libwebp: fetch_test and linux_image_test load them as Cinder does.
-          sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
+          if ! command -v clang++ || ! ldconfig -p | grep 'libcurl\.so\.4 ' || ! ldconfig -p | grep 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
+          fi
           sh runtime/build.sh
       - name: Build on the Mac
         if: runner.os == 'macOS'
@@ -109,7 +112,9 @@ jobs:
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28
           npm ci --no-audit --no-fund --prefix runtime/tools
-          sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
+          if ! ldconfig -p | grep 'libcurl\.so\.4 ' || ! ldconfig -p | grep 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q libcurl4t64 libwebp7
+          fi
           sh runtime/build.sh
           ldd runtime/out/libcinder.so | grep -q 'libasan\.so'
           python3 tools/checks.py run --all --only sh

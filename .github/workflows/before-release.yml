@@ -1,6 +1,7 @@
 # Started by hand before a beta (on develop) or a release (on main): builds the files from this commit, installs, updates and
 # uninstalls on a fresh Windows, and scans the final files with Windows Defender. It signs and publishes nothing, and there is
 # no key and no login here. The files are kept for a few days, so that the ones that were tested are the ones that get signed.
+# Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/building.md).
 # Discord itself is never downloaded here: the installer works with stand-ins. A real Discord is tested in our own machine.
 name: before-release
 
@@ -15,7 +16,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CINDER_CHANNEL: ${{ github.ref == 'refs/heads/main' && 'stable' || 'beta' }}
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:

@@ -9,11 +9,13 @@
 
 A test counts as affected when the changed file is one it reaches: it imports it, includes it or names it, or something it
 imports does. When that can't be told, more is picked:
-- a file that all tests stand on (ALL) picks everything, and so does a deleted or renamed one;
+- a file that all tests stand on (ALL) picks everything, and so does any deleted or renamed one, also a text;
 - a changed file that no test reaches picks every test of its part (PARTS), and everything when it has no part;
 - a test that goes through a folder of the repository by itself always runs.
 
-A test that can't run here is "not run" with the reason, never "passed". On a computer that isn't one of GitHub's
+A test that can't run here is "not run" with the reason, never "passed". Two things are red as well: a Python file in which
+every test was skipped (SYSTEM says which files are only for one system), and a picked test that no job of
+.github/workflows/checks.yml runs (JOBS), unless ELSEWHERE or NIGHTLY says where it runs instead. On a computer that isn't one of GitHub's
 runners, tests that install, uninstall or stop programs are not run at all (ONLY_THERE). Standard library only.
 """
 import argparse
@@ -36,11 +38,27 @@ PARTS = (("runtime/js/", "js"), ("runtime/plugins/", "js sh native"), ("runtime/
          ("website/", "website"), ("launcher/", "py"), ("patcher/", "py"), ("tools/", "py js"), ("install/", "py ps1 sh"), ("installer/", "native py"), ("sandbox/", ""))
 # Only text for people: nothing runs it. Tests that read one (docs/install.md, PROGRESS.md) are found by its name.
 PROSE = re.compile(r"\.(md|png|svg|txt|gif|ico)$|(^|/)(LICENSE|\.gitignore|\.gitattributes)$|\.github/(ISSUE_TEMPLATE|dependabot|pull_request)", re.I)
+# What the website is made from: a change there picks all of its tests, and it is built
+WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|install/compat\.json|runtime/ui/native_page\.cpp)$")
+# What the runtime is built from, and what of it only one system uses
+BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
+NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
 ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps url_handler linux_scan mapapply".split()} | \
-    {"launcher/tests/test_" + n + ".py" for n in "uninstall_last updater updater_stage updater_steps way_back".split()} | \
+    {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release".split()} | {"runtime/test/private_check_cli_test.mjs"}
-NEEDS_DISCORD = {"patcher/tests/test_build_scans.py": "it needs Discord's own files, which never go to GitHub"}
+DISCORDS = "it needs Discord's own files, which never go to GitHub"
+# These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
+ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
+             "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
+             "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person"}
+NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
+# Python files that are only for one system as a whole. Any other one in which every test is skipped is red.
+SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
+          **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
+          "patcher/tests/test_linux_launcher_recovery.py": "unix"}
+# The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
+JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows": ("windows", "native,ps1,py", True), "website": ("linux", "website", False)}
 WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
@@ -185,7 +203,10 @@ def closure(test):
 
 
 def changed(base):
-    """([changed files], [deleted or renamed ones]) since the branch left base, with what isn't committed yet."""
+    """([changed files], [deleted or renamed ones]) since the branch left base, with what isn't committed yet.
+    None: base is a commit that isn't here. GitHub says so (with zeros) at the first push of a branch."""
+    if re.fullmatch(r"[0-9a-f]{40}", base) and subprocess.run(["git", "-C", REPO, "cat-file", "-e", base + "^{commit}"], capture_output=True).returncode:
+        return None
     start = git("merge-base", base, "HEAD").strip()
     now, gone = set(git("ls-files", "-o", "--exclude-standard").splitlines()), set()
     fields = git("diff", "--no-renames", "--name-status", "-z", start).split("\0")
@@ -197,9 +218,8 @@ def changed(base):
 def pick(now, gone):
     """({test: why}, [notes])"""
     every, notes, out = tests(), [], {}
-    for f in gone:
-        if not PROSE.search(f):
-            return dict.fromkeys(every, f"{f} is gone"), [f"everything: {f} was deleted or renamed"]
+    for f in gone:        # what named it can't be told any more
+        return dict.fromkeys(every, f"{f} is gone"), [f"everything: {f} was deleted or renamed"]
     for f in now:
         if ALL.search(f):
             return dict.fromkeys(every, f), [f"everything: all tests stand on {f}"]
@@ -216,6 +236,11 @@ def pick(now, gone):
         for t, k in every.items():
             if k in part:
                 out.setdefault(t, f)
+    made_of = next((f for f in now if WEBSITE.match(f)), None)
+    if made_of:
+        for t, k in every.items():
+            if k == "website":
+                out.setdefault(t, made_of)
     # what puts the plugins together counts for every JS test, whether or not a test names it
     if any(f.startswith("runtime/tools/") and not PROSE.search(f) and not kind_of(f) for f in now):
         for t, k in every.items():
@@ -239,18 +264,22 @@ def vm_only():
     return set(re.findall(r'^    [TI] \+ "(\w+)":', text("runtime/test/run_all.py"), re.M))
 
 
-def why_not(test, kind):
-    """Why this system can't run a test, or None."""
-    windows, mac = os.name == "nt", sys.platform == "darwin"
-    if test in NEEDS_DISCORD:
-        return NEEDS_DISCORD[test]
-    if test == "install/tests/run_sh.sh":
-        return "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks"
-    if test.endswith("build_settings_ui_test.cmd"):
-        return "it opens a window and waits for a person"
-    if kind == "native" and not hosted() and (test.startswith("installer/") or os.path.basename(test)[:-4] in vm_only() or test.endswith("messageLogger/test/build.cmd")):
+def system():
+    return "windows" if os.name == "nt" else "mac" if sys.platform == "darwin" else "linux"
+
+
+def why_not(test, kind, on=None):
+    """Why a test can't run, or None: on this computer, or on GitHub's runner for a system ("linux", "windows")."""
+    there = bool(on) or hosted()
+    on = on or system()
+    windows, mac = on == "windows", on == "mac"
+    if test in ELSEWHERE:
+        return ELSEWHERE[test]
+    if test in SYSTEM and (SYSTEM[test] == "windows") != windows:
+        return "for Windows" if SYSTEM[test] == "windows" else "for Linux and the Mac"
+    if kind == "native" and not there and (test.startswith("installer/") or os.path.basename(test)[:-4] in vm_only() or test.endswith("messageLogger/test/build.cmd")):
         return THERE
-    if not hosted() and (test in ONLY_THERE or test.startswith("install/tests/")):
+    if not there and (test in ONLY_THERE or test.startswith("install/tests/")):
         return THERE
     if kind in ("native", "ps1") and not windows:
         return "for Windows"
@@ -261,6 +290,25 @@ def why_not(test, kind):
     if kind == "website" and windows:
         return "it runs on Linux"
     return None
+
+
+def wanted(test, only, windows_py):
+    kind = tests()[test]
+    differs = kind != "py" or WINDOWS_WORDS.search(text(test)) or test in UNREAD or SYSTEM.get(test) == "windows"
+    return kind in only and (not windows_py or bool(differs))
+
+
+def nobody_runs(picked):
+    """The picked tests that no job of checks.yml runs."""
+    return [t for t in sorted(picked) if t not in ELSEWHERE and t not in NIGHTLY and
+            not any(wanted(t, only.split(","), windows_py) and not why_not(t, tests()[t], on) for on, only, windows_py in JOBS.values())]
+
+
+def needs_build(picked, files):
+    """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
+    other = NOT_FOR.get(system())
+    return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
+        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]qjs\b", text(t)) for t in picked)
 
 
 def commands(kind, picked):
@@ -279,7 +327,9 @@ def commands(kind, picked):
         return [(t, ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", t], REPO) for t in picked]
     if kind == "cargo":
         return [("scanner tests", ["cargo", "test", "--release", "--locked", "--manifest-path", "scanner/Cargo.toml"], REPO)]
-    return [("website tests", ["npm", "test"], os.path.join(REPO, "website"))]
+    examples = [t for t in picked if t.startswith("website/examples/")]
+    return ([("website tests", ["npm", "test"], os.path.join(REPO, "website"))] if len(examples) < len(picked) else []) + \
+        ([("website examples", [py, "website/check_examples.py"], REPO)] if examples else [])
 
 
 def run(picked, minutes):
@@ -306,11 +356,11 @@ def run(picked, minutes):
                 code, said = f"could not start: {e.strerror}", ""
             last = (said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
-            state = "NOT RUN" if skipped else "ok" if code == 0 else "FAILED"
+            state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - start:6.1f} s  {what}  {last}", flush=True)
             if skipped:
-                not_run.append((what, "all of it was skipped: " + last))
-            elif code != 0:
+                bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
+            if skipped or code != 0:
                 bad.append(what)
                 print(f"---- {what}: {code}\n{said[-20000:]}", flush=True)
     return bad, not_run
@@ -331,13 +381,15 @@ def main(argv=None):
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:
-        now, gone = (sorted(f.replace(os.sep, "/") for f in a.files), []) if a.files else changed(a.base)
-        picked, notes = pick(now, gone)
+        since = (sorted(f.replace(os.sep, "/") for f in a.files), []) if a.files else changed(a.base)
+        now, gone = since or ([], [])
+        picked, notes = pick(now, gone) if since else (dict.fromkeys(tests(), "nothing to compare with"),
+                                                      [f"everything: there is no commit {a.base} here to compare with"])
+        now = now + gone
     only = set(a.only.split(","))
     if only - set(KINDS):
         ap.error("--only takes " + ", ".join(KINDS))
-    mine = {t: w for t, w in picked.items() if tests()[t] in only and
-            not (a.windows_py and tests()[t] == "py" and not WINDOWS_WORDS.search(text(t)))}
+    mine = {t: w for t, w in picked.items() if wanted(t, only, a.windows_py)}
     unread = sorted(t for t in tests() if t in UNREAD)
     if unread:
         notes.append("picked whatever changes, because these couldn't be read: " + ", ".join(unread))
@@ -356,17 +408,20 @@ def main(argv=None):
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump({"notes": notes, "picked": picked, "left_out": left}, f, indent=1)
-    if os.environ.get("GITHUB_OUTPUT"):       # for the steps after this one: does the runtime have to be built?
-        native = any(tests()[t] in ("native", "sh") for t in picked) or any(f.endswith(FAMILIES["c"]) for f in now)
+    if os.environ.get("GITHUB_OUTPUT"):       # for the steps after this one: do the runtime and the website have to be built?
+        site = any(k == "website" for k in map(tests().get, picked))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            f.write(f"build={'true' if native else 'false'}\n")
+            f.write(f"build={'true' if needs_build(picked, now) else 'false'}\nwebsite={'true' if site else 'false'}\n")
+    lost = [] if a.all else nobody_runs(picked)
+    for t in lost:
+        print(f"FAILED: {t}: picked, and no job of .github/workflows/checks.yml runs it")
     if a.do == "pick":
-        return 0
+        return 1 if lost else 0
     bad, not_run = run(mine, a.minutes)
     for t, why in not_run:
         print(f"not run: {t}: {why}")
     print(f"\n{len(mine) - len(not_run)} picked and run, {len(not_run)} not run, {len(left)} left out, {len(bad)} failed" + "".join(f"\nFAILED: {b}" for b in bad))
-    return 1 if bad else 0
+    return 1 if bad or lost else 0
 
 
 if __name__ == "__main__":

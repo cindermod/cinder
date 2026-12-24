@@ -7,7 +7,9 @@
 name: checks
 
 on:
-  pull_request:          # every base branch, also a pull request on top of another one
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened, edited]   # edited: another base branch or title needs a new answer
   push:
     branches: [develop]  # the merge itself: two changes that were fine alone can break each other
 
@@ -78,7 +80,9 @@ jobs:
           python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
           sudo sysctl -w vm.mmap_rnd_bits=28   # ASan's shadow memory doesn't fit the runner's 32 bits
           # clang++: sehlint_test. libcurl and libwebp: fetch_test and linux_image_test load them as Cinder does.
-          sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
+          if ! command -v clang++ || ! ldconfig -p | grep 'libcurl\.so\.4 ' || ! ldconfig -p | grep 'libwebp\.so\.7 '; then
+            sudo apt-get update -q && sudo apt-get install -y -q clang libcurl4t64 libwebp7
+          fi
       - name: The runtime builds   # first: some C++ tests link what it made
         if: steps.pick.outputs.build == 'true'
         run: sh runtime/build.sh
@@ -110,7 +114,9 @@ jobs:
       - name: Install packages
         run: |
           npm ci --no-audit --no-fund --prefix runtime/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }   # pwsh only looks at the last command
           python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Does the runtime have to be built?
         id: pick
         run: python tools/checks.py pick --base $env:BASE --only native,ps1,py --windows-py
@@ -132,18 +138,21 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Does this change touch what the website is made from?
-        id: touched
+      - name: Which of its tests
+        id: pick
+        run: python3 tools/checks.py pick --base "$BASE" --only website
+      - name: Install packages
+        if: steps.pick.outputs.website == 'true'
         run: |
-          if git diff --quiet "$BASE...HEAD" -- website PROGRESS.md LICENSE THIRD_PARTY_NOTICES.md install/compat.json runtime/plugins runtime/ui/native_page.cpp .github
-          then echo "not run: nothing the website is made from has changed"; echo "yes=false" >> "$GITHUB_OUTPUT"
-          else echo "yes=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Test and build it
-        if: steps.touched.outputs.yes == 'true'
+          npm ci --no-audit --no-fund --prefix runtime/tools   # its examples are built with Cinder's own tools
+          npm ci --ignore-scripts --no-audit --no-fund --prefix website
+      - name: Its tests and examples
+        if: steps.pick.outputs.website == 'true'
+        run: python3 tools/checks.py run --base "$BASE" --only website
+      - name: It builds
+        if: steps.pick.outputs.website == 'true'
         run: |
           cd website
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm test
           npm run build
           python3 check_export.py
 
