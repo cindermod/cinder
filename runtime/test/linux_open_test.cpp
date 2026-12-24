@@ -1,8 +1,10 @@
 // Linux test: opening links and folders (platform/linux/open.cpp) with a fake xdg-open on PATH that writes down
 // what it was given and exits as told. Checks: the four Open buttons' paths, built the Windows way with
 // "\\", arrive as real paths; a program that goes on running has opened; everything else that isn't
-// exit status 0 is told to the user, in words, and without the address in the log.
+// exit status 0 is told to the user, in words, and without the address in the log. Without xdg-open the
+// file manager and the portal of a session bus of their own (test/fake_dbus.h) are asked.
 // Run: runtime/test/linux_open_test.sh (Linux only).
+#include <windows.h>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -12,6 +14,7 @@
 #include <functional>
 #include <mutex>
 #include <sstream>
+#include <sys/stat.h>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -21,6 +24,7 @@
 #include "core/platform.h"
 #include "core/toast.h"
 #include "platform/linux/os.h"
+#include "fake_dbus.h"
 
 static std::string g_log;
 void vp_log(const char* fmt, ...) {
@@ -61,6 +65,7 @@ static std::string given() {   // the arguments of the last run
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     g_dir = argv[1];
+    setenv("DBUS_SESSION_BUS_ADDRESS", ("unix:path=" + g_dir + "/none").c_str(), 1);
     std::string why;
     // As ui/native_page.cpp and ui/themes.cpp build them.
     const std::wstring base = L"/media/a disk/.local/share/cinder";
@@ -97,8 +102,38 @@ int main(int argc, char** argv) {
     check("an xdg-open that is the program itself goes on running: opened", ok && took > std::chrono::seconds(4) && took < std::chrono::seconds(8));
     unsetenv("FAKE_SLEEP");
 
+    std::string path = getenv("PATH");
     setenv("PATH", "/nowhere", 1);
     check("no xdg-open: told which package", !os_open("x", why) && why == "xdg-open (package xdg-utils) is missing");
+    if (argc > 2) {   // (there is a dbus-daemon)
+        setenv("PATH", path.c_str(), 1);
+        Daemon bus(g_dir);
+        setenv("PATH", "/nowhere", 1);
+        auto asked = [&](const char* name, const char* method, const std::wstring& what, const char* sig, bool accept = true) {
+            Service s(g_dir, name);
+            std::string got;
+            bool ok = false;
+            std::thread t([&] { ok = os_open_path(what, why); });
+            if (s.wait_call(method) && s.last.signature == sig) {
+                dbus::Reader r(s.last.body);
+                if (sig[0] == 'a') r.array(4); else r.str();
+                got = r.str();
+                dbus::Writer w;
+                if (sig[0] != 'a') w.str("/request");
+                if (accept) s.reply(sig[0] == 'a' ? "" : "o", w); else s.refuse("org.example.No");
+            }
+            t.join();
+            return std::string(ok ? "opened " : "not opened ") + got;
+        };
+        std::string folder = g_dir + "/a b\xc3\xa9";
+        mkdir(folder.c_str(), 0700);
+        check("no xdg-open: the file manager opens a folder",
+              asked("org.freedesktop.FileManager1", "ShowFolders", cinder_wide(folder), "ass") == "opened file://" + g_dir + "/a%20b%C3%A9");
+        check("... and shows a file", asked("org.freedesktop.FileManager1", "ShowItems", L"/a/none.log", "ass") == "opened file:///a/none.log");
+        check("... the portal opens a link", asked("org.freedesktop.portal.Desktop", "OpenURI", L"https://example.com/?a=b", "ssa{sv}") == "opened https://example.com/?a=b");
+        check("... which may not work either", asked("org.freedesktop.portal.Desktop", "OpenURI", L"x:y", "ssa{sv}", false) == "not opened x:y" &&
+                                                   why == "xdg-open (package xdg-utils) is missing");
+    }
 
     printf("\n%d/%d passed\n", n - bad, n);
     return bad ? 1 : 0;
