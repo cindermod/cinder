@@ -141,6 +141,15 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
 
 
+def test_the_finished_linux_library_is_started_after_every_change_to_it(monkeypatch):
+    for f in ("runtime/js/@api/Http.js", "runtime/plugins/petpet/index.ts", "runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
+        assert checks.START in picked(f), f
+    for f in ("runtime/plugins/petpet/README.md", "runtime/platform/win_arm64/include/MinHook.h", "patcher/phxpatch.py", "docs/building.md"):
+        assert checks.START not in picked(f), f
+    monkeypatch.setattr(checks, "system", lambda: "linux")
+    assert checks.needs_build([checks.START], [])
+
+
 def test_every_test_file_has_a_kind():
     """A new test in a shape that kind_of doesn't know would never run."""
     looks = [f for f in checks.files() if not f.startswith("docs/") and re.search(r"(^|/)(test_\w+\.(py|ps1|sh)|\w+_test\.(mjs|cmd|sh|ps1))$", f)]

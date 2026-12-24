@@ -42,6 +42,9 @@ python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
   # The debug file knows where a function of the finished library is from
   at=$(nm -D libcinder.so | sed -n "s/ T vp_init$//p")
   addr2line -e libcinder.so.debug "0x$at" | grep "core/vpcore\.cpp:[0-9]"
+  # It starts in a stand-in for Phoenix, with every plugin
+  sh ../test/linux_start_test.sh >start.log 2>&1 || { cat start.log; exit 1; }
+  tail -1 start.log
   for f in libcinder.so libcinder.so.debug; do
     cp $f /dst/$f.release
     chown "'"$(id -u):$(id -g)"'" /dst/$f.release

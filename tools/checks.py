@@ -45,6 +45,7 @@ WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PA
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
+START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
 ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
@@ -247,6 +248,9 @@ def pick(now, gone):
         for t, k in every.items():
             if k == "website":
                 out.setdefault(t, made_of)
+    built = next((f for f in now if goes_into_build(f, "linux")), None)
+    if built and START in every:
+        out.setdefault(START, built)
     # what puts the plugins together counts for every JS test, whether or not a test names it
     if any(f.startswith("runtime/tools/") and not PROSE.search(f) and not kind_of(f) for f in now):
         for t, k in every.items():
@@ -310,11 +314,16 @@ def nobody_runs(picked):
             not any(wanted(t, only.split(","), windows_py) and not why_not(t, tests()[t], on) for on, only, windows_py in JOBS.values())]
 
 
+def goes_into_build(f, on):
+    """Whether a system's runtime is built from this file."""
+    other = NOT_FOR.get(on)
+    return bool(BUILT_FROM.match(f)) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f))
+
+
 def needs_build(picked, files):
     """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
-    other = NOT_FOR.get(system())
-    return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
-        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]qjs\b", text(t)) for t in picked)
+    return any(goes_into_build(f, system()) for f in files) or \
+        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
 
 
 def commands(kind, picked):

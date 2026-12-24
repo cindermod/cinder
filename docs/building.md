@@ -48,7 +48,8 @@ pieces of memory into the log. Only for your own research: the installer and the
 A local `libcinder.so` has its debug data inside, 9 of 10 bytes. `runtime/tools/build_linux_release.sh` takes it out into
 `libcinder.so.debug`, so that nobody downloads it. Both stay in `runtime/out`; `make_manifest.py --collect` and `tools/release.py`
 refuse a library with debug data inside and one whose debug file is missing or from another build, and the GitHub release
-gets `libcinder.so.debug` as a file of its own.
+gets `libcinder.so.debug` as a file of its own. Before the library leaves the container it is started once, with every
+plugin (`linux_start_test.sh`, below).
 
 `coredumpctl info` and other crash reports name a place in Cinder as `libcinder.so + 0x1f3c40`. To see what is there, get
 `libcinder.so.debug` from the release that the person has (`cinder --status`) and ask binutils:
@@ -177,7 +178,7 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke` and `linux_start_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Native tests on Windows (after `runtime\build.cmd`) | `python runtime\test\run_all.py` |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
@@ -187,6 +188,11 @@ Every Windows release also needs `python runtime\test\run_all.py --vm`, run in a
 build or isn't in its lists. The run without `--vm` works on any PC and is for everyday work. It is not enough for a release: it
 leaves out the seven tests that delete or strain something, and only builds two others. With `--vm` one of these two runs as
 well; the other, the settings window's, needs somebody to look at it.
+
+`linux_start_test.sh [LIBRARY]` starts the finished `libcinder.so` as the launcher does, in a small program in Phoenix's
+place: once without a symbol map, once with every plugin on and one of the user's own, once with broken settings, and it looks
+at how far the log gets. The program has none of Phoenix's functions, so the hooks, pages and themes only show there that they
+stay off. Whether they work, only Discord shows.
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
