@@ -2071,13 +2071,14 @@ pinned_newer() {
 }
 
 # maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
-# --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports), and
-# on Linux also about stable once the app there is about to end.
+# --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
+# On Linux --update and an install over Cinder's own app look on every channel once that app is about to end.
 maybe_newer() {
    pinned_newer && return 0
-   [ "$action" = update ] || return 1
-   [ "$(own_channel)" != stable ] || { [ "$os" = linux ] && discord_ends_soon; }
+   renews && return 0
+   [ "$action" = update ] && [ "$(own_channel)" != stable ]
 }
+renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && discord_ends_soon; }
 
 # newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
 # newer than VERSION, else $keep.
@@ -2116,7 +2117,8 @@ choose_phoenix() {
    # --channel ptb or canary with nobody to ask (--yes, no terminal): that channel's build, or none
    cp_named=''
    [ -n "$channel" ] && [ "$cp_own" != stable ] && [ -z "$tty_in" ] && cp_named=1
-   if [ "$action" = update ] || [ -n "$cp_gone$cp_named" ]; then
+   # (an install over an app that is about to end is an update of it, unless there is a menu to choose from)
+   if [ "$action" = update ] || [ -n "$cp_gone$cp_named" ] || { [ -z "$channel$verbose" ] && renews; }; then
       # The newest build of the user's own channel that this release supports, and never older than what
       # is installed from that channel.
       cp_cur=${phx_version:-0}
@@ -2775,7 +2777,8 @@ do_uninstall() {
    step "Remove the installer's files"; s_files=$steps
    draw_plan "Uninstalling"
    if [ "$os" = linux ]; then run_step "$s_rm" linux_uninstall; else run_step "$s_rm" mac_uninstall; fi
-   [ -n "$remove_owned" ] && run_step "$s_px" remove_owned_phoenix "$remove_owned"
+   if [ -n "$remove_owned" ]; then run_step "$s_px" remove_owned_phoenix "$remove_owned"
+   elif [ "$os" = linux ] && [ -n "$prev_owned" ]; then remove_phoenix_spares "$prev_owned"; fi
    run_step "$s_files" remove_installer_files
    end_plan
    undo_note
@@ -2878,14 +2881,20 @@ mac_uninstall() {
    else echo "Cinder.app is gone; nothing for its uninstaller to do"; fi
 }
 
+# What patcher/linux_discord.py keeps beside the app: a new one that waits, and the last one.
+remove_phoenix_spares() {
+   cinders_phoenix "$1" || return 0
+   if cinders_phoenix "$1.old"; then act rm -rf "$1.old"; fi
+   ro_near=$(dirname "$1")/.$(basename "$1").cinder-next
+   act rm -rf "$ro_near" "$ro_near".*
+}
+
 remove_owned_phoenix() {
    if [ "$os" = linux ]; then
       cinders_phoenix "$1" || { echo "$1 has no Cinder marker, or is a link; left alone"; return 0; }
       # (the marker last: without it a second try would not touch the folder)
-      # (patcher/linux_discord.py keeps a new app and the last one beside it)
-      ro_near=$(dirname "$1")/.$(basename "$1").cinder-next
-      if cinders_phoenix "$1.old"; then act rm -rf "$1.old"; fi
-      act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" "$ro_near" "$ro_near".* &&
+      remove_phoenix_spares "$1"
+      act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" &&
          act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1"
    else
       m=$(dirname "$1")/.cinder-phoenix

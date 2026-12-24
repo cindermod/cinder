@@ -97,6 +97,16 @@ def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
     assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("Up to date", [])
 
 
+def test_an_install_over_an_app_that_is_about_to_end_gets_a_new_one(tmp_path):
+    def again(days, action="install", latest="2.0.250", **kw):
+        return dated(tmp_path, days, action=action, latest={"stable": latest, "ptb": "2.0.300"}, **kw)[0]
+    assert "2.0.250 stable" in again(14.5) and "2.0.250 stable" in again(11.5)
+    assert "2.0.300 ptb" in again(14.5, phx_channel="ptb")
+    for kept in (again(10), again(14.5, latest="2.0.200"), again(14.5, latest="2.0.150"), again(14.5, action="repair"),
+                 again(14.5, phx_owned="", phx_channel="")):
+        assert "2.0." not in kept, kept
+
+
 def test_it_says_until_when_the_app_works(tmp_path):
     out = dated(tmp_path, 1, tail='say() { echo "$1"; }\ndo_install')[0]
     assert "is a tested build. This Discord works until 29 January 2027." in out or "until 28 January 2027." in out, out
