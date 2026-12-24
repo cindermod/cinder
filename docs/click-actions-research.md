@@ -333,7 +333,8 @@ on Windows, in the System V calling convention:
   itself. On Wayland only a client's own `wl_keyboard` tells it about keys. Phoenix's Wayland library gives every
   object one dispatcher through `wl_proxy_add_dispatcher`; Cinder hooks that function before Phoenix's `main()` and
   puts its own dispatcher in front of the keyboard's. Enter (which lists the keys already down), leave and key
-  events update a table of bits (`held_keys.h`). Under X11 it asks the server at the click (`xcb_query_keymap`).
+  events update a table of bits (`held_keys.h`). A keyboard that goes away with a key down says neither, so the table
+  is also cleared when Phoenix destroys it (`wl_proxy_destroy`). Under X11 it asks the server at the click (`xcb_query_keymap`).
   Both are public ABIs, so nothing depends on the Discord build. Keys are not logged, stored or given to plugins:
   a plugin only learns at a click whether Backspace was down.
 - **Not there yet:** plugin keybinds, and the replies they start.

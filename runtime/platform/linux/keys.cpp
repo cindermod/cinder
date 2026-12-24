@@ -5,7 +5,8 @@
 //     Phoenix (the wayland-backend crate) loads libwayland-client with dlopen and gives every object
 //     one dispatcher with wl_proxy_add_dispatcher. That function is hooked before Phoenix's main()
 //     runs; a wl_keyboard gets Cinder's dispatcher, which notes the key and calls Phoenix's. No other
-//     object is touched. Both functions are libwayland's public ABI, so no Phoenix build matters.
+//     object is touched. wl_proxy_destroy tells when a keyboard goes away with keys down. These are
+//     libwayland's public ABI, so no Phoenix build matters.
 //   - X11: the server is asked at the click (xcb_query_keymap, on a connection of Cinder's own).
 //     Keycodes are the evdev code + 8, as on every server that uses evdev or libinput.
 //
@@ -25,8 +26,10 @@ namespace {
 using Dispatcher = int (*)(const void* impl, void* proxy, uint32_t opcode, const void* message, WlArgument* args);
 using AddDispatcher = int (*)(void* proxy, Dispatcher dispatcher, const void* impl, void* data);
 using GetClass = const char* (*)(void* proxy);
+using Destroy = void (*)(void* proxy);
 
 AddDispatcher g_add = nullptr;
+Destroy g_destroy = nullptr;
 GetClass g_class = nullptr;
 std::atomic<Dispatcher> g_phoenix{nullptr};   // the dispatcher Phoenix gives its keyboards
 std::atomic<bool> g_wayland{false};           // a keyboard is listened to
@@ -47,9 +50,17 @@ int add_dispatcher(void* proxy, Dispatcher dispatcher, const void* impl, void* d
         vp_log("keys: a keyboard with another dispatcher, not listened to");
         return g_add(proxy, dispatcher, impl, data);
     }
+    if (!g_held.listen(proxy)) return g_add(proxy, dispatcher, impl, data);
     int rc = g_add(proxy, &on_keyboard, impl, data);
+    if (rc != 0) g_held.gone(proxy);
     if (rc == 0 && !g_wayland.exchange(true)) vp_log("keys: held keys come from Phoenix's Wayland keyboard");
     return rc;
+}
+
+// Runs for every Wayland object, a few times a frame: only four pointers are compared.
+void destroy(void* proxy) {
+    g_held.gone(proxy);   // before the address can belong to another object
+    g_destroy(proxy);
 }
 
 // ---- X11 (libxcb's public ABI)
@@ -101,10 +112,14 @@ void linux_keys_install() {
     if ((!display || !*display) && (!socket || !*socket)) return;
     void* h = dlopen("libwayland-client.so.0", RTLD_NOW | RTLD_LOCAL);   // the copy Phoenix's dlopen returns
     void* add = h ? dlsym(h, "wl_proxy_add_dispatcher") : nullptr;
+    void* gone = h ? dlsym(h, "wl_proxy_destroy") : nullptr;
     g_class = h ? (GetClass)dlsym(h, "wl_proxy_get_class") : nullptr;
-    if (!add || !g_class) { vp_log("keys: no libwayland-client, no held keys on Wayland"); return; }
+    if (!add || !gone || !g_class) { vp_log("keys: no libwayland-client, no held keys on Wayland"); return; }
     MH_Initialize();   // the runtime's own call later finds it done
-    MH_STATUS st = MH_CreateHook(add, (void*)&add_dispatcher, (void**)&g_add);
+    // wl_proxy_destroy first: without it no keyboard is listened to, or its keys could stay down for good.
+    MH_STATUS st = MH_CreateHook(gone, (void*)&destroy, (void**)&g_destroy);
+    if (st == MH_OK) st = MH_EnableHook(gone);
+    if (st == MH_OK) st = MH_CreateHook(add, (void*)&add_dispatcher, (void**)&g_add);
     if (st == MH_OK) st = MH_EnableHook(add);
     if (st != MH_OK) vp_log("keys: %s, no held keys on Wayland", MH_StatusToString(st));
 }
