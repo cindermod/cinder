@@ -60,6 +60,12 @@ int main() {
         is("... each of them", plugin_notes::short_text("A" + times(mark, 50), 60, 0), "A" + times(mark, 3));
     for (const char* letter : {"\u081a", "\u0824", "\u0828", "\u1ce9", "\u1cee", "\u1cf5"})
         is("... letters between them stay", plugin_notes::short_text(times(letter, 9), 60, 0), times(letter, 9));
+    const char* burmese = "\u1019\u103c\u103d\u103e\u1031\u1037 \u1000\u103b\u103d\u1014\u103a";
+    is("Burmese keeps all its signs", plugin_notes::short_text(burmese, 60, 0), burmese);
+    for (const char* sign : {"\u102d", "\u103e", "\u1056", "\u105e", "\u1064", "\u106d", "\u1071", "\u108d", "\u108f", "\u109d", "\ua9e5", "\uaa7b"})
+        is("... but it is no tower either", plugin_notes::short_text("\u1019" + times(sign, 57), 60, 0), "\u1019" + times(sign, 8));
+    is("... nor with accents between them", plugin_notes::short_text("\u1019" + times("\u102d\u0301", 50) + "\u1000\u102d", 60, 0),
+       "\u1019" + times("\u102d\u0301", 3) + times("\u102d", 2) + "\u1000\u102d");
     is("keycaps, copyright and registered keep their selector", plugin_notes::short_text("1\ufe0f\u20e3 #\ufe0f\u20e3 *\ufe0f\u20e3 \u00a9\ufe0f \u00ae\ufe0f", 60, 0), "1\ufe0f\u20e3 #\ufe0f\u20e3 *\ufe0f\u20e3 \u00a9\ufe0f \u00ae\ufe0f");
     is("... one, and no other joiner", plugin_notes::short_text("1\ufe0f\ufe0f\u200d2\u200d3 a\ufe0f", 60, 0), "1\ufe0f23 a");
     is("bytes that are no text", plugin_notes::short_text("a\xff" "b\xe2\x80", 60, 0), "a\ufffdb\ufffd\ufffd");

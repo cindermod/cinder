@@ -119,6 +119,8 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
     check("... nor can accents with joiners between them", accents.length, 3);
     const burmese = "\u1019\u103c\u103d\u103e\u1031\u1037 \u1000\u103b\u103d\u1014\u103a";
     check("... Burmese keeps all its signs", shownName(burmese), burmese);
+    check("... but it is no tower either", shownName(`\u1019${"\u102d".repeat(57)}`), `\u1019${"\u102d".repeat(8)}`);
+    check("... nor with accents between them", shownName(`\u1019${"\u102d\u0301".repeat(50)}\u1000\u102d`), `\u1019${"\u102d\u0301".repeat(3)}\u102d\u102d\u1000\u102d`);
     await bundle({ ts: `
         import definePlugin from "@utils/types";
         definePlugin({ name: "Known", description: "d", authors: [], protects: ["file names", "message text", "typing", "tracking", "activities"] });
