@@ -53,6 +53,7 @@ ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_st
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
+             "scanner/tests/check_golden.rs": DISCORDS + ": a step before a release (docs/install.md)",
              "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
              "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person",
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
@@ -137,7 +138,7 @@ def tests():
 
 def base_ok(path):
     # test_https_only.ps1 is started by test_https_only.py; test_uninstall_names.ps1 by settings_test.cmd, with its folders
-    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1", "scanner/tests/check_golden.rs")
+    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1")
 
 
 @functools.lru_cache(None)

@@ -31,8 +31,8 @@ count also depends on timing (threads share one budget), so the unit tests (`car
 every split that can occur against one thread. Check the release binary too
 (`scanner/build_release.sh`, then `scanner/out/cinder-scan`): only it uses mimalloc. While the
 Python Linux finders still exist, `tests/oracle.py` also compares against a live Python run.
-`CINDER_GOLDEN_BINS="<phoenix binary>..." cargo test --release --test check_golden` runs
-`cinder-scan check` on them: exit 0, the `--out` map equal to the reference here, nothing moved
+`CINDER_GOLDEN_BINS="<phoenix binary>..." cargo test --release --test check_golden -- --include-ignored`
+runs `cinder-scan check` on them (a plain `cargo test` lists these tests as ignored): exit 0, the `--out` map equal to the reference here, nothing moved
 against it; and a copy with the gateway's anchor string broken exits 1 naming the miss.
 
 To add a build:

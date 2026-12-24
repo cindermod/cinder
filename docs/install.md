@@ -676,6 +676,9 @@ the draft and the `/dl` upload are published by hand.
    - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
      ([before a release](patch-maps.md#before-a-release)). Stop when one is behind: it has to be signed and published
      before the release;
+   - the bundle's own `cinder-scan` finds everything in a real Discord. On Linux, with the `bin/discord-phoenix` of each build in
+     `scanner/tests/golden/` that you have (the tests on GitHub can't do this, because Discord's files never go there):
+     `sh scanner/tests/golden.sh <the unpacked bundle>/cinder-scan <discord-phoenix>...` says `same` for each;
    - the notes read well (edit them on the draft if needed);
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from

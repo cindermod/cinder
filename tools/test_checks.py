@@ -4,6 +4,8 @@ testguard.start_alone()   # before the code under test works out its paths
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 
@@ -168,7 +170,16 @@ def test_away_from_github_nothing_that_deletes(monkeypatch):
     assert checks.ONLY_THERE <= set(checks.tests())
 
 
+@pytest.mark.skipif(not shutil.which("node") or not os.path.isdir(os.path.join(checks.REPO, "runtime/tools/node_modules/esbuild")), reason="no node, or no npm ci in runtime/tools")
+def test_a_js_test_without_a_check_is_not_passed():
+    env = {k: v for k, v in os.environ.items() if k != "CI"} | {"PATH": "/nothing"}   # no clang++ there
+    r = subprocess.run([shutil.which("node"), "runtime/test/run_all.mjs", "sehlint"], cwd=checks.REPO, env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.startswith("SKIP  sehlint_test.mjs"), r.stdout + r.stderr
+    assert "0/1 test files passed, 1 skipped: sehlint_test.mjs (sehlint: clang++ not found)" in r.stdout
+
+
 def test_what_cannot_run_is_said():
+    assert "Discord" in (checks.why_not("scanner/tests/check_golden.rs", "cargo") or "")
     assert "Discord" in (checks.why_not("patcher/tests/test_build_scans.py", "py") or "")
 
 
