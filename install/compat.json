@@ -89,7 +89,7 @@
         "status": "partial",
         "cinder": "0.21.2",
         "gate": false,
-        "note": "Partial support. Not started, only compared: Cinder finds the same parts as in 2.0.101989, and their code is the same. The access gate is never touched. Discord stops this build on 5 January 2027.",
+        "note": "Partial support. Only its start was checked, against a pretend Discord: the same parts work and are off as in 2.0.101989, and the code they use is the same. The access gate is never touched. Discord stops this build on 5 January 2027.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.102170/full.distro",
         "built": 1797978028,
         "release": "2.0.20261217224052.109",
