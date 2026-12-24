@@ -391,14 +391,18 @@ const spotifyTracks = new Map();    // track id -> Web API track
 const spotifyLookups = new Map();   // track id -> { gen, answer }: the lookup running now
 let spotifyToken = null;
 // For the account of generation `gen`: null if another is in when an answer lands.
+// None is asked for while Cinder isn't sure whose answers Discord gives (accountCertain(), below): it could be
+// the other account's.
+const unsure = () => !accountCertain();
 async function spotifyAccessToken(force, gen) {
     if (spotifyToken && !force) return spotifyToken;
+    if (unsure()) return null;
     const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
-    if (gen !== accountGen) return null;
+    if (gen !== accountGen || unsure()) return null;
     const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
     if (!c) return spotifyToken = null;
     const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${c.id}/access-token` });
-    if (gen !== accountGen) return null;
+    if (gen !== accountGen || unsure()) return null;
     return spotifyToken = body?.access_token ?? null;
 }
 // The track, or null. Whoever asks while it is being looked up for the same account waits for that answer.
@@ -756,7 +760,9 @@ const handlers = {
         for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     RESUMED() {
-        if (login || resuming) login = resuming ?? { id: undefined };
+        // The resume itself isn't always seen (JS was busy). Whose it was is clear then only if one account
+        // has signed in since the start. (accountGen, not sessionUsers: that one drops old sessions.)
+        if (login || resuming) login = resuming ?? { id: accountGen === 0 ? login.id : undefined };
         resuming = null;
         if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
     },
@@ -1325,9 +1331,16 @@ import { addHttpInterceptor } from "@api/Http";
 
 // The login that Discord has confirmed, or null: from when a login or resume is sent, or somebody logs
 // out, until READY or RESUMED. A new object each time, so code can keep it and compare. id: whose it is,
-// undefined after a resume of a session whose READY wasn't seen. For what must not reach the wrong
+// undefined after a resume of a session whose READY wasn't seen, or after one that wasn't seen itself when
+// more than one account has signed in. For what must not reach the wrong
 // account: UserStore.getCurrentUser() is still the last one while the next logs in.
 export const currentLogin = () => login;
+C.currentLogin = currentLogin;
+// Whether what Discord answers now is for the account these stores have (accountGeneration()), as far as
+// Cinder can tell: not while that one or another signs in, and not while two are connected or one has just
+// left (twoAccounts(), cinder/accounts.js). For answers that are kept.
+export const accountCertain = () => N.changesHeld?.() !== true && !!login?.id && login.id === accountId;
+C.accountCertain = accountCertain;
 const leaveLogin = next => { login = null; resuming = next; };
 watchGatewayDispatch("send:2", () => leaveLogin(null));
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));

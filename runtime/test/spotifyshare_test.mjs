@@ -4,8 +4,9 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const rest = [], fetched = [];
+let held = false;   // two accounts are connected, or one has just left
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true,
+    now: () => 1000, pluginEnabled: () => true, changesHeld: () => held,
     rest: (id, method, url, body) => { rest.push({ id, method, url, body }); return true; },
 });
 const [{ default: Plugin }] = await bundle(["plugins/spotifyShareCommands/index.ts", "cinder/stores"]);
@@ -71,4 +72,55 @@ run("album");
 flux("READY", { user: { id: "2", username: "bea" }, session_id: "s2", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
 await answerAll();
 check("another account signs in meanwhile: nothing is sent", sent().length, last);
+
+// ---- not sure whose answers Discord gives: no token is asked for, and none is used
+const connections = () => rest.filter(r => r.url === "/users/@me/connections").length;
+const tokens = () => rest.filter(r => r.url.startsWith("/users/@me/connections/")).length;
+const reply = async (url, body) => {
+    const r = rest.find(x => !x.done && x.url.startsWith(url));
+    r.done = true;
+    globalThis.__cinderRestDone(r.id, 200, JSON.stringify(body), "");
+    await settle();
+};
+globalThis.fetch = async url => { fetched.push(String(url)); return { status: 200, ok: true, json: async () => ({ id: "t5", album: { id: "al5" }, artists: [] }) }; };
+rest.length = fetched.length = 0;
+held = true;
+playing(null, "t5");
+run("album");
+await settle();
+check("two accounts: nothing asked", [asked(), sent()], [[0, 0], []]);
+held = false;
+run("album");
+await settle();
+check("sure again: asked at once", [connections(), tokens()], [1, 0]);
+held = true;
+await reply("/users/@me/connections", [{ type: "spotify", id: "c1" }]);
+check("unsure when the connections come: no token is asked for", [connections(), tokens()], [1, 0]);
+held = false;
+run("album");
+await settle();
+await reply("/users/@me/connections", [{ type: "spotify", id: "c1" }]);
+held = true;
+await reply("/users/@me/connections/", { access_token: "tok" });
+check("unsure when the token comes: not used", [tokens(), fetched.length], [1, 0]);
+held = false;
+run("album");
+await settle();
+check("... nor kept: the next command asks again", connections(), 3);
+await answerAll();
+check("... and gets its link", sent().at(-1), "https://open.spotify.com/album/al5");
+
+// ---- another account signs in: its READY isn't there yet, Discord may already answer for it
+flux("READY", { user: { id: "1", username: "ada" }, session_id: "s", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
+playing(null, "t6");
+rest.length = fetched.length = 0;
+C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "t" } }));
+run("album");
+await settle();
+check("while somebody signs in: no token is asked for", asked(), [0, 0]);
+flux("READY", { user: { id: "1", username: "ada" }, session_id: "s3", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
+playing(null, "t6");
+run("album");
+await settle();
+check("signed in: asked", connections(), 1);
 done();

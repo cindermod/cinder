@@ -2332,6 +2332,7 @@ do_install() {
       fi
    fi
    gate_note
+   ask_notes
 
    if [ "$os" = linux ]; then linux_preflight; fi
    [ -n "$want_phoenix" ] && phoenix_room
@@ -2388,6 +2389,7 @@ Cinder will:$win_plan
 Good to know: $win_gate${CINDER_SETUP_VERSION:+
 
 Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.}" --ok-label=Install --cancel-label=Cancel || die "cancelled"
+      ask_notes_window
       win_open
    fi
 
@@ -2562,6 +2564,45 @@ gate_note() {
 }
 # A line of the gate note: on the terminal, and in --window's question as one paragraph.
 gate_line() { say "  $1"; win_gate="$win_gate${win_gate:+ }$1"; }
+
+# The question about privacy notes: only at the first install, and only with a person there. A settings.json, or the runtime's
+# copy of the last good one, means that Cinder was here before: what is in there counts, and nothing is asked.
+# notes_off: 1 for a "no". The same words are in install.ps1, installer.cpp and CinderInstaller.swift
+# (tools/test_notes_question.py).
+notes_question="Do you want to see privacy notes on plugins?"
+notes_text="Each plugin then says if it contacts another service, sends something about you or keeps data on this computer. You can change this later in Cinder's settings."
+notes_unasked() {
+   [ "$action" = install ] && [ -z "$installed_version$from_checkout" ] &&
+      ! there "$state_dir/settings.json" && ! there "$state_dir/settings.json.last-good.json"
+}
+ask_notes() {
+   notes_off=
+   [ -n "$tty_in" ] && notes_unasked || return 0
+   section "$notes_question"
+   printf '%s\n' "$notes_text" | fold -s -w 88 | sed 's/^/  /; s/ *$//'
+   menu notes_pick 1 "Show privacy notes?" "Yes (recommended)" "No"
+   if [ "$notes_pick" = 2 ]; then notes_off=1; fi
+}
+# --window: "No" is zenity's OK button here. Closing the window, Escape and a zenity that can't show it all end like Cancel or
+# an error, so only a click on "No" is a "no".
+ask_notes_window() {
+   notes_unasked || return 0
+   if win_dialog --question "$notes_question
+
+$notes_text" --ok-label=No --cancel-label=Yes --default-cancel; then notes_off=1; fi
+}
+# Only a "no" is written: without a setting Cinder shows them. Never over a file that is there by now (set -C), and when it
+# can't be written they show.
+save_notes() {
+   [ -n "$notes_off" ] || return 0
+   if [ -n "$dry_run" ]; then vlog "would write $state_dir/settings.json (privacy notes on plugins: off)"; return 0; fi
+   if ! there "$state_dir/settings.json" && (umask 077 && mkdir -p "$state_dir" && set -C &&
+         { printf '{"plugins":{"Cinder":{"privacyNotes":false}}}\n' ||
+            { rm -f "$state_dir/settings.json"; false; }   # (a full disk: made here just now, and cut)
+         } >"$state_dir/settings.json") 2>/dev/null; then :
+   else vlog "the answer about privacy notes was not saved, so they show"; fi
+   return 0
+}
 
 # Linux, no --mode and no earlier install: open Discord with Cinder unless the user has a regular
 # Discord app. Then Cinder becomes its own app, so their Discord keeps opening as before (it may be
@@ -2753,7 +2794,12 @@ linux_install() {
    # The mode's desktop id every time: linux.json keeps its own, and a switch that failed after
    # linux.py saved it (install.conf still names the old mode) would otherwise never be put right.
    if [ "$mode" = alongside ]; then set -- "$@" --desktop-id none; else set -- "$@" --desktop-id com.discord.libdiscord; fi
-   act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || { fail_step; return 1; }
+   act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || {
+      [ -f "$state_dir/linux.json" ] && save_notes   # (installed, only the scan failed: the next run doesn't ask again)
+      fail_step
+      return 1
+   }
+   save_notes   # (not before: linux.py looks at what is in a data folder it doesn't know)
    scan_replay
 }
 
@@ -3016,6 +3062,7 @@ mac_install() {
    inst="$work/mac/Cinder Installer.app/Contents/MacOS/CinderInstaller"
    set -- --install --yes
    if [ "$mode" = replace ]; then set -- "$@" --takeover; else set -- "$@" --no-takeover --dock; fi
+   save_notes   # before the installer, which makes Cinder ready to start
    act "$inst" "$@" || { fail_step; return 1; }
    if [ -n "$dry_run" ] && [ -n "${CINDER_TEST_WAIT:-}" ]; then
       # dry run: macOS asking for the OK for CINDER_TEST_WAIT seconds
