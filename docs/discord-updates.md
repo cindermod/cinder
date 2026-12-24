@@ -8,7 +8,7 @@ when a new Phoenix build comes out: start with [Checking a build](#checking-a-bu
 ## How addresses are found
 
 `patcher/update.py` copies the newest installed Phoenix build, patches it, and writes
-`vp-symbols.json` next to `vpcore.dll`: the build's version, every function and data address the
+`vp-symbols.json` next to `cindercore.dll`: the build's version, every function and data address the
 runtime asks for (`cinder_symbol` / `cinder_symbol_opt`, each with the first 16 bytes found there),
 and the struct offsets found for that build (`"fields"`). The runtime checks a function's bytes
 before it uses the address, so a wrong or stale entry is skipped, never called.
@@ -70,8 +70,9 @@ offsets come from `cinder_field(name, baseline)` instead of constants.
 
 Plugins' native sides (`plugins/<name>/native.cpp`) do the same through `NativePatch`'s `portable`
 flag: a portable patch takes its offsets from `cinder_field` (off on `kNoField`) and starts on
-every build; the rest wait for the checked build, and the log names them (`native plugin hooks
-waiting for a checked build: ...`). On 2.0.101652 these start this way:
+every build; the rest wait for the checked build, and the log and `health.json` name them (`native
+plugin hooks waiting for a checked build: ...`). All of Cinder's own are portable by now. On
+2.0.101652 these start this way:
 
 - ReplyTimestamp (fields `reply_ref_id`, `reply_author_name_len`) and TypingTweaks (no offsets).
 - CallTimer: no offsets. Its `rtc_panel_text` pattern spells out a frame size that grew; the
@@ -174,7 +175,9 @@ own check before they ship.
   cases are in the same order with the same String/Vec reads (Binary 3 is its second case).
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
-  rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
+  rest_request); RestAPI is off for a size that core/request_opts.h doesn't know.
+  Canary 2.0.102155 has 0x2e0 bytes: only what starts as 0, from +0x280 on, moved or is new. The
+  defaults of all three sizes, and where they were read, are in that file.
 - The message context menu builder now takes a 16-byte menu entry by reference: (out, &ctx,
   &entry), kind at +0, flag at +1 and a payload at +8 that only copy-project-id reads; the item ids
   sit in a separate leaf (`id(&entry) -> &str`) and items are 0x220 bytes. The kinds moved too
@@ -269,10 +272,12 @@ own check before they ship.
   clicks off.
 - The message body builder was split: the function using "age-verification-retry" is only the
   second half of 2.0.101652's and is called through a closure (0x6572ae0, no direct callers); the
-  half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
-  message-top element row stay off.
-- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
-  offsets check only the debug probes wait. The five plugin symbols whose patterns stopped
+  half that called msg_text_build (the text sizes 16/22) is elsewhere. So msg_text_build is found by
+  itself now (`_message_text`): the one function that starts by asking whether there is any text,
+  sets the sizes 16, 22 and 14 and hands the message's id on. The row above the text
+  (ui/message_top.cpp) is on again with it, not yet seen live on Windows.
+- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so only
+  the debug probes (`build.cmd probes`) are left to 2.0.101321. The five plugin symbols whose patterns stopped
   fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike
   (patcher/tests/test_build_scans.py checks them against the builds named in
   CINDER_TEST_PHOENIX):
@@ -330,7 +335,9 @@ own check before they ship.
   the accountpanel-above slot over the server list, so the patcher gives this build no
   ui_site_account_panel (the finder keeps to the old file). Off here with it: SpotifyControls'
   player above the panel and AccountPanelServerProfile's right-click menu (stock Phoenix has no
-  menu on the panel). The hover tooltips' host is the server list's Home button on every build.
+  menu on the panel). Both are back through the panel's card call (user_panels_child_call): the
+  player as a card of its own, the menu as a layer over the account row. The hover
+  tooltips' host is the server list's Home button on every build.
 - gpui's AnyElement::new::<Deferred> (ui_deferred_into_any, the layer CSS zIndex and the hover
   tooltips' bubble are drawn on) no longer fits its pattern. Its scan finds it from Deferred's vtable,
   whose methods call the functions with a gpui-pre elements/deferred.rs Location (0xb10ed10 here).

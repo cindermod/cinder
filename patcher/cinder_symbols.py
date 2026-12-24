@@ -183,6 +183,9 @@ GROUPS = [
         ("click_msg_reply_handler", "w", ""),
         ("chat_pane_type_id", "w", ""),
     ]),
+    ("Opened spoilers (ui/spoilers.cpp)", [
+        ("spoiler_is_open", "w", ""),
+    ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
         ("ui_node_new_node", "wm", ""),
@@ -254,6 +257,8 @@ GROUPS = [
         ("menu_chain_set_click", "wl", ""),
         ("menu_chain_push", "wl", ""),
         ("menu_chain_alloc", "l", ""),                 # Linux: __rust_alloc(size, align), where Windows has rc_alloc
+        ("menu_emoji_open", "w", ""),                  # the emoji menu of server menu records (2.0.101989)
+        ("menu_emoji_click", "w", ""),
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),

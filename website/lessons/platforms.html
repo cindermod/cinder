@@ -10,7 +10,7 @@ node runtime/tools/build_plugins.mjs</code></pre>
 <p>Install the Visual Studio C++ toolchain, Node.js, npm and Python. Check the <code>vcvars64.bat</code> path in <code>runtime\build.cmd</code>. The checked-in script expects Visual Studio 18 Community. If your edition lives elsewhere, point the local script at your installation.</p>
 <pre><code>runtime\build.cmd
 runtime\test\qjs_smoke.cmd</code></pre>
-<p>The script compiles plugin <code>.cpp</code> files and produces <code>runtime\out\vpcore.dll</code>. Check <code>runtime\out\obj</code> for a plugin’s compiler log. The runtime log is typically <code>%LOCALAPPDATA%\Cinder\vpcore.log</code>.</p>
+<p>The script compiles plugin <code>.cpp</code> files and produces <code>runtime\out\cindercore.dll</code>. Check <code>runtime\out\obj</code> for a plugin’s compiler log. The runtime log is typically <code>%LOCALAPPDATA%\Cinder\vpcore.log</code>.</p>
 <h2 id="mac">macOS · Apple silicon</h2>
 <p>Install Xcode Command Line Tools, Node.js, npm and Python 3. Check that <code>clang++ --version</code> works. If you’re building ByteCount, edit <code>runtime/platform/mac/build.sh</code> before compiling. Add this entry <strong>inside</strong> the existing <code>SRCS=(...)</code> array alongside the other plugin sources.</p>
 <pre><code>plugins/byteCount/byteCount.cpp</code></pre>

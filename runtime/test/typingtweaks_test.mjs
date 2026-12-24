@@ -4,11 +4,16 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
-let images = false;
+let images = false, realMarks = false;
+// The shape of a real mark (core/inline_icons.cpp, in_text; its length is checked in typing_runs_test.cpp).
+const realMark = id => "\u2007" + (String.fromCodePoint(0xE0100 + +id.slice(-2)) + "\u200c").repeat(17) + "\u2003";
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    imageMarker: (src, w, h, r, inText) => images && inText ? `[${src.match(/avatars\/(\w+)/)?.[1]}]` : "",
+    imageMarker: (src, w, h, r, inText) => {
+        const id = images && inText && src.match(/avatars\/(\w+)/)?.[1];
+        return !id ? "" : realMarks ? realMark(id) : `[${id}]`;
+    },
 });
 const { default: Plugin } = await bundle("plugins/typingTweaks");
 C.sync();
@@ -52,6 +57,43 @@ typing("10");
 check("six", C.typingSeveral(), "[2]u2, [3]u3, and 4 others are typing...");
 images = false;
 check("six, no pictures", C.typingSeveral(), "u2, u3, and 4 others are typing...");
+
+// Whose name is whose, for the colours: known from the text's making, never read from it.
+const people = [["11", "Ada, Jr"], ["12", "Bob"], ["13", "Ada"], ["14", "Eve"], ["15", "Bob"], ["16", "Bob, and 3 others"], ["17", "Zoë"]];
+const big = id => "1000000000000000" + id;   // as real ids: typing users stay in the order they started
+const roles = { 12: ["blue"], 13: ["red"], 16: ["red"], 17: ["blue"] };
+gateway("GUILD_CREATE", {
+    id: "g2", owner_id: "9", roles: [{ id: "g2", permissions: "3072" }, { id: "blue", color: 0x0000ff, position: 1 }, { id: "red", color: 0xff0000, position: 2 }],
+    channels: [{ id: "c2", type: 0 }, { id: "c3", type: 0 }, { id: "c4", type: 0 }, { id: "c5", type: 0 }, { id: "c6", type: 0 }, { id: "c7", type: 0 }],
+    members: people.map(([id, nick]) => ({ user: { id: big(id), username: "p" + id, avatar: "a" + id }, nick, roles: roles[id] ?? [] })),
+});
+const names = (channel, ...ids) => {
+    C.setSelected(channel, "g2");
+    for (const id of ids) gateway("TYPING_START", { channel_id: channel, guild_id: "g2", user_id: big(id), timestamp: 1 });
+    return C.typingSeveralNames(C.typingSeveral());
+};
+check("a comma in a name: Bob is blue, Ada, Jr has no colour", names("c2", "11", "12", "13", "14"), "7,-1,3,255");
+check("two of the same name: each their own", names("c3", "15", "12", "13", "14"), "3,-1,3,255");
+check("one of them by the name alone: not clear, no colour", Plugin.userColor("typing", { name: "Bob" }), undefined);
+check("a name alone that is in another name", [Plugin.userColor("typing", { name: "Ada" }), Plugin.userColor("typing", { name: "Ada, Jr" })], ["#ff0000", undefined]);
+check("a name with an end of its own", names("c4", "16", "17", "13", "14"), "17,16711680,4,255");
+check("the same text for the other Bob as well: not clear", names("c5", "12", "15", "13", "14"), "");
+check("a text nobody made", C.typingSeveralNames("Ada, Bob, and 2 others are typing..."), "");
+images = true;
+realMarks = true;
+const lengths = names("c6", "13", "12", "11", "14");
+check("avatars count as part of the name: 125 bytes, then the name", lengths, "128,16711680,128,255");
+{   // The lengths cut the text as Discord gets it, in UTF-8.
+    const text = Buffer.from(C.typingSeveral(), "utf8"), [a, , b] = lengths.split(",").map(Number);
+    check("and they cut out the two names", [text.subarray(0, a), text.subarray(a, a + 2), text.subarray(a + 2, a + 2 + b), text.subarray(a + 2 + b)].map(x => x.toString("utf8")),
+        [realMark(big("13")) + "Ada", ", ", realMark(big("12")) + "Bob", ", and 2 others are typing..."]);
+}
+realMarks = false;
+images = false;
+Plugin.settings.store.showRoleColors = false;
+check("role colours off", names("c7", "13", "12", "11", "14"), "");
+Plugin.settings.store.showRoleColors = true;
+C.setSelected("c1", "g1");
 
 const avatar = "\u2007" + "\u{E0100}\u200c".repeat(17) + "\u2003";
 check("role colour with avatar", Plugin.userColor("typing", { name: avatar + "u2" }), "#abcdef");

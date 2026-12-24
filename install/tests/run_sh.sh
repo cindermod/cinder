@@ -71,6 +71,7 @@ run linux-aarch64         linux aarch64 home-linux-empty      1 --yes
 run macos-no-phoenix      macos arm64   home-macos-empty      0 --yes
 run macos-alongside       macos arm64   home-macos-empty      0 --yes --mode alongside
 run macos-check-update    macos arm64   home-macos-installed  0 --check-update --gui
+run linux-uninstall-purge linux x86_64  home-linux-installed  0 --uninstall --yes --purge
 run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
@@ -98,6 +99,9 @@ before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and befo
 # downloaded stays: removing it unasked could take a running Discord. Asked, Remove is the default.
 has linux-uninstall "Phoenix at ~/.local/opt/cinder-phoenix was installed by Cinder: Keep it (default)"
 lacks linux-uninstall "Remove Phoenix installed by Cinder"
+has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
+has linux-uninstall-purge "A real run would also delete settings, plugins, themes and logs."
+lacks linux-uninstall-purge "were deleted"
 has linux-no-phoenix "Cinder works with this version of Discord"
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
@@ -194,7 +198,7 @@ done
 # before it (a failed download would leave the old Cinder running unpaused on that build).
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update
 has linux-paused-check "is supported by Cinder 0.9.0"
-# The update asks first (the release manifest is not signed yet); a dry run says so and goes on.
+# The update asks first; a dry run says so and goes on.
 has linux-paused-check "would ask: Update Cinder to 0.9.0 for Discord 2.0.20261218000000? (dry run: taking yes)"
 before linux-paused-check "would ask: Update Cinder" "Updating Cinder"
 before linux-paused-check "would save" "would run: rm -f $log_fix/home-linux-paused/.local/share/cinder/paused"
@@ -210,6 +214,24 @@ has linux-selfupdate-gui "the launcher's updater installs it"
 lacks linux-selfupdate-gui "Updating Cinder"
 has linux-selfupdate-gui "would run: rm -f $log_out/home-linux-paused-su/.local/share/cinder/paused"
 lacks linux-selfupdate-gui "update-request.json"
+# A Cinder newer than the release: nothing goes back to 0.9.0, whatever is asked for, and nothing is paused.
+for nw in home-linux-installed home-macos-installed home-linux-paused-su; do
+   nw_from=$fix/$nw nw_os=linux nw_arch=x86_64 nw_data=.local/share/cinder
+   [ -d "$nw_from" ] || nw_from=$out/$nw   # one made above
+   case $nw in *macos*) nw_os=macos nw_arch=arm64 nw_data="Library/Application Support/Cinder" ;; esac
+   cp -R "$nw_from" "$out/newer-$nw"
+   nw_conf="$out/newer-$nw/$nw_data/install.conf"
+   sed 's/^version=.*/version=0.10.0+new/' "$nw_conf" >"$out/newer.conf" && mv "$out/newer.conf" "$nw_conf"
+   run "newer-update-$nw" $nw_os $nw_arch "newer-$nw" 0 --update
+   run "newer-check-$nw" $nw_os $nw_arch "newer-$nw" 0 --check-update --gui
+   run "newer-repair-$nw" $nw_os $nw_arch "newer-$nw" 1 --repair --yes
+   run "newer-install-$nw" $nw_os $nw_arch "newer-$nw" 1 --yes
+   for nw_run in update check repair install; do
+      has "newer-$nw_run-$nw" "Cinder 0.10.0+new is installed"
+      lacks "newer-$nw_run-$nw" "Download Cinder"
+      lacks "newer-$nw_run-$nw" "Cinder is paused for"
+   done
+done
 # A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
 sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/share/cinder/install.conf" >"$out/su.conf" &&
    mv "$out/su.conf" "$out/home-linux-paused-su-old/.local/share/cinder/install.conf"
@@ -219,7 +241,7 @@ has linux-selfupdate-old "would write $log_out/home-linux-paused-su-old/.local/s
 # for that release and exactly its build (the updater installs no other one with this request)
 has linux-selfupdate-old '"action": "install", "at": '
 has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
-# asked first (the manifest is not signed yet; a dry run takes yes)
+# asked first (a dry run takes yes)
 has linux-selfupdate-old "would ask: Update Cinder to 0.9.0 for Discord"
 before linux-selfupdate-old "would ask: Update Cinder to 0.9.0" "asking the updater:"
 lacks linux-selfupdate-old "Updating Cinder"

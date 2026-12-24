@@ -63,11 +63,13 @@ extern char** environ;
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
+#include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
+#include "core/utf8_text.h"
 
 bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
@@ -140,7 +142,8 @@ void* g_fn[F_COUNT] = {};
 // Set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread; cleared again
 // when a page or modal build faults (native pages off). Redraws do not depend on it (g_redraw_ready).
 std::atomic<bool> g_ready{false};
-bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
+bool g_widgets = true;   // Switch and Button found (settings pages, plugin modals); element trees need none
+bool g_dropdowns = true; // Select found: without it a dropdown's value is shown, and that it can't be changed (add_select)
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
 #ifdef _WIN32
 // Both written once by native_page_init (Cinder's start thread), then published by g_redraw_ready
@@ -165,8 +168,22 @@ struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
 struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
-struct alignas(16) InputBuf { uint8_t b[0x340]; };
+// Phoenix writes a whole TextInput into this buffer (0x310 bytes on every build compared so far). Only
+// Phoenix's own functions touch what is in it, so a larger one is fine as long as it fits: the room is
+// for a build whose map doesn't say the size (field ui_text_input_size), where nothing else would
+// stop a grown TextInput from being written past the end.
+struct alignas(16) InputBuf { uint8_t b[0x800]; };
 constexpr size_t kInput = 0x310;
+// TextInput sizes whose layout the finders prove (patcher TEXT_INPUT_SIZES): 0x310, and 0x328 on
+// canary 2.0.102155. A map without the field means 0x310 (cinder_field_opt's default below).
+constexpr bool text_input_size_ok(int64_t n) {
+    return (n == 0x310 || n == 0x328) && n > 0 && (uint64_t)n <= sizeof(InputBuf);
+}
+static_assert(text_input_size_ok((int64_t)kInput), "the size of a map without the field");
+static_assert(text_input_size_ok(0x310) && text_input_size_ok(0x328), "the proven sizes");
+static_assert(!text_input_size_ok(0x320) && !text_input_size_ok(0x340) && !text_input_size_ok(0) &&
+              !text_input_size_ok(-1) && !text_input_size_ok(INT64_MIN), "anything else: no text fields");
+static_assert(sizeof(InputBuf) >= 0x328, "InputBuf holds every TextInput the runtime builds");
 
 // SharedString with tag 0x18: a &'static str, never freed by Phoenix.
 struct SStr { uint8_t tag; uint8_t pad[7]; const char* ptr; size_t len; };
@@ -239,7 +256,8 @@ const void* const kClickVtable[6] = VTABLE(on_click);
 const void* const kSelectVtable[6] = VTABLE(on_select);
 // Vencord's "Notification Style" (Settings.notifications.useNative), saved as Cinder.notifications.
 const char* const kNotifStyles[3] = {"not-focused", "always", "never"};
-const char* const kNotifLabels[3] = {"Only use Desktop notifications when Discord is not focused",
+// (as js/@api/Notifications.js decides: one that does something when clicked needs a Desktop notification)
+const char* const kNotifLabels[3] = {"Desktop notifications when Discord is not focused, and for those you can click",
                                      "Always use Desktop notifications", "Always use Cinder notifications (Discord's toasts)"};
 int notif_style() {
     nlohmann::json n = cinder_setting("Cinder", "notifications");
@@ -318,9 +336,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         return;
     }
     const PluginDef* p = plugin_at(plugin_of(a));
-    if (kind_of(a) == K_ENABLE && p) {
+    if (kind_of(a) == K_ENABLE && p && p->off) {
+        // turned off for this version of Discord: the saved choice stays
+    } else if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
-        vp_log("native page: %s enabled -> %d%s", p->name, (int)checked, ok ? "" : " (not saved)");
+        vp_log("native page: %s enabled -> %d%s", p->file_name ? "a user plugin" : p->name, (int)checked, ok ? "" : " (not saved)");
     } else if (kind_of(a) == K_BOOL && p) {
         if (const PluginOption* o = option_at(p, opt_of(a))) {
             cinder_setting_set_bool(p->name, o->key, checked != 0);
@@ -333,8 +353,8 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
 // ------------------------------------------------------------------ backup & restore
 
 // Vencord's Backup & Restore page: settings as one JSON file. The export has Vencord's backup shape
-// ({"settings": {...}}) plus "cinder": 1; an import of a Cinder backup replaces settings.json (which
-// Cinder re-reads on change), a Vencord backup goes through the importer (same-name plugins get its
+// ({"settings": {...}}) plus "cinder": 1. The settings writer validates and restores Cinder backups.
+// A Vencord backup goes through the importer (same-name plugins get its
 // enabled state and matching option values). The file dialogs run on their own thread.
 #ifndef __APPLE__
 std::mutex g_backup_mu;
@@ -355,22 +375,12 @@ std::string read_file(const std::wstring& path, bool* ok) {
     return ss.str();
 }
 
-bool write_file_atomic(const std::wstring& path, const std::string& data) {
-    std::wstring tmp = path + L".tmp";
-    {
-        std::ofstream f(wpath(tmp), std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(data.data(), (std::streamsize)data.size());
-        if (!f) return false;
-    }
-    return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-}
-
 #ifndef _WIN32
 // A file picked in zenity's or kdialog's dialog, "" when cancelled or there is none.
 std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
     std::string err;
-    std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "", "*.json", err);
+    std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "",
+                                     save ? "*.json" : "*.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
     if (!err.empty()) vp_log("backup: %s", err.c_str());
     return cinder_wide(p);
 }
@@ -381,7 +391,7 @@ std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_n
     HRESULT hr = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&dlg));
     if (FAILED(hr)) { vp_log("backup: file dialog unavailable (%08lx)", (unsigned long)hr); return L""; }
-    COMDLG_FILTERSPEC types[] = {{L"JSON files", L"*.json"}, {L"All files", L"*.*"}};
+    COMDLG_FILTERSPEC types[] = {{L"JSON files", save ? L"*.json" : L"*.json;settings.json.damaged-*"}, {L"All files", L"*.*"}};
     dlg->SetFileTypes(2, types);
     dlg->SetDefaultExtension(L"json");
     dlg->SetTitle(title);
@@ -413,7 +423,6 @@ DWORD WINAPI backup_thread(LPVOID param) {
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
-    std::wstring settings = native_page_cinder_dir() + L"\\settings.json";
     if (do_export) {
         SYSTEMTIME t;
         GetLocalTime(&t);
@@ -421,12 +430,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
         swprintf(name, 64, L"cinder-settings-backup-%04u-%02u-%02u.json", t.wYear, t.wMonth, t.wDay);
         std::wstring file = pick_file(true, L"Export Cinder settings", name);
         if (!file.empty()) {
-            bool ok;
-            nlohmann::json cur = nlohmann::json::parse(read_file(settings, &ok), nullptr, false);
-            if (!cur.is_object()) cur = nlohmann::json::object();
-            nlohmann::json out = {{"cinder", 1}, {"settings", cur}};
-            if (write_file_atomic(file, out.dump(4))) set_backup_status("Settings exported.");
-            else set_backup_status("Could not write the file.");
+            set_backup_status(cinder_settings_export_to(wpath(file)) ? "Settings exported."
+                : "Could not export settings. Check settings.json and choose a separate, writable file.");
         }
     } else {
         std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr);
@@ -435,12 +440,15 @@ DWORD WINAPI backup_thread(LPVOID param) {
             std::string text = read_file(file, &ok);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
             if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
-            else if (d.contains("cinder") && d.contains("settings") && d["settings"].is_object() && d["settings"].contains("plugins")) {
-                if (write_file_atomic(settings, d["settings"].dump(4))) set_backup_status("Settings imported.");
-                else set_backup_status("Could not write settings.json.");
+            else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
+                set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
+            else if (d.contains("cinder")) {
+                if (cinder_settings_import(d)) set_backup_status("Settings imported.");
+                else set_backup_status("Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
             } else {
                 int n = cinder_import_vencord(text);
                 if (n < 0) set_backup_status("That file is not a Cinder or Vencord settings backup.");
+                else if (!cinder_settings_flush()) set_backup_status("Could not save imported settings. Check the Cinder folder.");
                 else set_backup_status("Vencord settings imported into " + std::to_string(n) + " plugin(s).");
             }
         }
@@ -656,7 +664,7 @@ void logv_load() {
             if (e == std::string::npos) e = text.size();
             std::string l = text.substr(i, e - i);
             if (!l.empty() && l.back() == '\r') l.pop_back();
-            if (!l.empty()) lines.push_back(redact(l));
+            if (!l.empty()) lines.push_back(utf8_repair(redact(l)));   // "%.40s" in the log may end inside a character
             i = e + 1;
         }
         if (lines.size() > kLogLines) lines.erase(lines.begin(), lines.end() - kLogLines);
@@ -672,12 +680,14 @@ std::vector<std::string> logv_snapshot() {
 
 // ---- Relaunch Discord (Vencord's quick action): start Phoenix again the way Cinder started it, so
 // it comes back with Cinder, then end this process. Windows: the running Discord.exe is Cinder's
-// patched build, which loads vpcore.dll by itself; the new process waits (in vpcore's DllMain,
+// patched build, which loads cindercore.dll by itself; the new process waits (in vpcore's DllMain,
 // CINDER_RELAUNCH_WAIT) for this one to be gone before Phoenix's single-instance check runs.
 // Linux: Cinder's launcher (CINDER_LAUNCHER, as relaunch.cpp uses) once this process has exited.
 // macOS: `open -n` on the patched copy, whose Info.plist sets DYLD_INSERT_LIBRARIES, once this
 // process has exited.
 #ifdef _WIN32
+constexpr wchar_t kRuntimeDll[] = L"cindercore.dll";   // patcher/buildinfo.py RUNTIME_DLL
+
 std::wstring quote_arg(const std::wstring& a) {
     if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
     std::wstring q = L"\"";
@@ -702,7 +712,7 @@ std::string relaunch_app() {   // the .app this process runs from, when it is Ci
 
 bool relaunch_possible() {
 #ifdef _WIN32
-    // Cinder's patched build: its Discord.exe loads the vpcore.dll beside it at startup.
+    // Cinder's patched build: its Discord.exe loads the cindercore.dll beside it at startup.
     static const bool ok = [] {
         wchar_t exe[4096];
         DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
@@ -710,7 +720,7 @@ bool relaunch_possible() {
         std::wstring dll = exe;
         size_t slash = dll.find_last_of(L"\\/");
         if (slash == std::wstring::npos) return false;
-        dll = dll.substr(0, slash + 1) + L"vpcore.dll";
+        dll = dll.substr(0, slash + 1) + kRuntimeDll;
         return GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES;
     }();
     return ok;
@@ -1167,6 +1177,15 @@ enum { BV_PRIMARY = 0, BV_SECONDARY = 1, BV_GHOST = 8, BS_SMALL = 1 };
 struct BtnStyle { int variant = -1, scale = -1, icon = -1; const char* fallback = nullptr; };
 bool button_styles() { return g_btn_variant > 0 && g_btn_scale > 0 && g_btn_icon > 0; }
 #ifdef _WIN32
+// A fresh Button, made for looking at only. This is the first call of Button::new and runs on Cinder's
+// start thread, long before a page is drawn, where nothing else would catch a fault. False on one.
+bool fresh_button(uint8_t* b) {
+    SStr l = sstr("");
+    SEH_TRY {
+        fn<BtnNew>(F_BTN_NEW)(b, "cinder-probe", 12, &l);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 // The offsets Button::new writes on 2.0.101321 and 2.0.101652 (`mov word [rax+0x312], 0xffff` no
 // icon, `mov [rax+0x325], 2` medium, `mov [rax+0x32c], 0` primary; the same as macOS 2.0.101652,
 // where the call sites were checked), or the ones the patcher read off Button::new (fields
@@ -1183,8 +1202,10 @@ void probe_button_styles() {
     if ((size_t)variant + 2 > kButton) return;
     ButtonBuf b;
     memset(b.b, 0xcc, sizeof b.b);
-    SStr l = sstr("");
-    fn<BtnNew>(F_BTN_NEW)(b.b, "cinder-probe", 12, &l);
+    if (!fresh_button(b.b)) {
+        vp_log("native page: making a Button faulted, text buttons");
+        return;
+    }
     uint16_t ic;
     memcpy(&ic, b.b + icon, 2);
     if (ic != 0xffff || b.b[scale] != 2 || b.b[variant] != 0) {
@@ -1231,9 +1252,21 @@ std::string json_text(const nlohmann::json& v) {
 
 const char* pooled(const std::string& s) { return intern(s).c_str(); }
 
+void add_select_value(DivBuf& parent, const std::string& label, const char* now);
+
+// A dropdown is one control among many: the pages stay, and show its value instead (add_select).
+void no_dropdowns(const char* missing) {
+    if (g_dropdowns) vp_log("native page: %s not usable on this build, dropdowns show their value only", missing);
+    g_dropdowns = false;
+}
+
 // Discord's dropdown. Option values are their indexes ("0", "1", ...); picked < 0: none.
 void add_select(DivBuf& parent, const std::string& id, const std::string& label,
                 const std::vector<const char*>& labels, int picked, uint64_t act) {
+    if (!g_dropdowns) {
+        add_select_value(parent, label, picked >= 0 && (size_t)picked < labels.size() ? labels[picked] : nullptr);
+        return;
+    }
     SelectBuf a, b;
     fn<SelNew>(F_SEL_NEW)(a.b, pooled(id), id.size());
     if (!label.empty()) {
@@ -1482,6 +1515,16 @@ void add_label(DivBuf& parent, const char* s, float size, float weight, uint32_t
     add_text(span, s);
     st_text(span, size, weight, color);
     add_div(parent, span);
+}
+
+// In a dropdown's place, on a build without them (add_select). now: the chosen label, or null.
+void add_select_value(DivBuf& parent, const std::string& label, const char* now) {
+    DivBuf d;
+    stack(d, 2);
+    if (!label.empty()) add_label(d, pooled(label), 15, 600, g_look.text);
+    add_label(d, now ? now : "(nothing chosen)", 14, 0, g_look.text);
+    add_label(d, "This dropdown is not available on this Discord version.", 13, 0, g_look.muted);
+    add_div(parent, d);
 }
 
 // A section: heading, 8px, then the caller's content (returned stack, gap 8, added by section_end).
@@ -1878,10 +1921,12 @@ std::string backup_status() {
 
 // Vencord's Backup & Restore tab, as a section: Cinder's settings category has no page left for it
 // (it borrows Phoenix's three staff pages, two on macOS).
-void build_backup(DivBuf& root) {
+void build_backup(DivBuf& root, const std::string& warning) {
     DivBuf sec;
     section(sec, "Backup & Restore");
-    info_card(sec, "Warning", {"Importing a settings file will overwrite your current settings."}, true);
+    const char* overwrite = "Importing a settings file will overwrite your current settings.";
+    if (warning.empty()) info_card(sec, "Warning", {overwrite}, true);
+    else info_card(sec, "Settings recovery", {pooled(warning), overwrite}, true);
     add_label(sec, "You can import and export your Cinder settings as a JSON file. This allows you to easily transfer your settings to another device, or recover your settings after reinstalling Cinder or Discord.",
               14, 0, g_look.text);
     add_label(sec, "A Vencord backup (Vencord's Backup & Restore > Export Settings) can be imported too: plugins with the same name get its settings.",
@@ -2144,7 +2189,7 @@ void notif_modal(DivBuf& root) {
         if (list.empty()) {
             space(b, 24);
             add_label(b, "No notifications yet.", 16, 600, g_look.text);
-            add_label(b, "Notifications from plugins show up here, and stay until you clear them.", 14, 0, g_look.muted);
+            add_label(b, "Notifications from plugins show up here, the newest 50. A plugin can leave its own out.", 14, 0, g_look.muted);
             return;
         }
         uint32_t bg = themes_token(g_app, "background-base-lower", 0x2b2d31ff);
@@ -2258,6 +2303,11 @@ void cinder_banner(DivBuf& root) {
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
+    const std::string warning = cinder_settings_warning();
+    if (!warning.empty()) {
+        info_card(root, "Settings recovery", {pooled(warning)}, true);
+        space(root, 20);
+    }
     cinder_banner(root);
     space(root, 20);
     {
@@ -2285,7 +2335,7 @@ void build_cinder(DivBuf& root) {
     build_notifications(root);
     if (g_themes_inline) { divider(root); build_themes(root, false); }
     divider(root);
-    build_backup(root);
+    build_backup(root, warning);
 }
 
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
@@ -2321,8 +2371,10 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
                 has ? "Settings" : "Info", action(K_EXPAND, i));
-    add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
+    if (p.off) add_label(head, "Off", 14, 600, g_look.muted);   // no switch: the saved choice counts again later
+    else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
     add_div(c, head);
+    if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     add_div(r, c);
 }
@@ -2341,6 +2393,7 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
 }
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
+    if (p.off) add_label(c, p.off, 14, 600, g_look.text);
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
@@ -2434,7 +2487,7 @@ void build_plugins(DivBuf& root) {
             std::lock_guard<std::mutex> lk(g_expand_mu);
             g_in_modal.insert(dev_pending);
         }
-        vp_log("native page: dev expand %s (%s)", ps[dev_pending].name, open ? "modal requested" : "already open");
+        vp_log("native page: dev expand %s (%s)", ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name, open ? "modal requested" : "already open");
         dev_pending = (size_t)-1;
     }
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
@@ -2695,16 +2748,17 @@ bool lx_dims() {
     for (const Dim& d : dims) {
         int64_t v = cinder_field(d.name, -1);
         if (v <= 0 || (size_t)v > d.max) {
+            if (page_part(d.name) == PagePart::kDropdowns) { no_dropdowns(d.name); continue; }
             vp_log("native page: %s %lld not usable on this build, native pages off", d.name, (long long)v);
             return false;
         }
         *d.v = (size_t)v;
     }
-    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton ||
-        kSelectSlot + 16 > kSelect) {
+    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton) {
         vp_log("native page: widget sizes and slots disagree, native pages off");
         return false;
     }
+    if (kSelectSlot + 16 > kSelect) no_dropdowns("ui_select_slot");
     read_button_styles();
     return true;
 }
@@ -2755,10 +2809,9 @@ bool win_dims() {
     // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
     // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
     // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
-    // Switch and Select have no finder). On any other build a missing field turns the widgets
-    // off, since Phoenix would write a larger widget into a buffer sized by the default.
+    // Switch and Select have no finder). On any other build a missing field turns the widgets (or
+    // only the dropdowns) off, since Phoenix would write a larger widget into a buffer sized by the default.
     const bool defaults_ok = cinder_is_baseline() || strcmp(cinder_build(), "phoenix-2.0.101652") == 0;
-    const char* missing = nullptr;
     struct Dim { const char* name; size_t* v; size_t max; };
     const Dim dims[] = {
         {"ui_switch_size", &kSwitch, sizeof(SwitchBuf)},
@@ -2773,20 +2826,22 @@ bool win_dims() {
     for (const Dim& d : dims) {
         int64_t v = cinder_field_opt(d.name, 0);
         if (!v) {   // not in the map: the default, on the builds it is right for
-            if (!defaults_ok && !missing) missing = d.name;
-            continue;
+            if (defaults_ok) continue;
+            v = -1;
         }
         if (v < 0 || (size_t)v > d.max) {
+            if (page_part(d.name) == PagePart::kDropdowns) { no_dropdowns(d.name); continue; }
             vp_log("native page: %s %lld not usable on this build, settings pages and plugin modals off", d.name, (long long)v);
             g_widgets = false;
             continue;
         }
         *d.v = (size_t)v;
     }
-    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton || kSelectSlot + 16 > kSelect) {
+    if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton) {
         vp_log("native page: widget sizes and slots disagree, settings pages and plugin modals off");
         g_widgets = false;
     }
+    if (kSelectSlot + 16 > kSelect) no_dropdowns("ui_select_slot");
     vp_log("native page: widgets Switch %#zx (inner %#zx, slot %#zx), Button %#zx (slot %#zx), Select %#zx (slot %#zx, option %#zx)",
            kSwitch, kSwitchInner, kSwitchSlot, kButton, kButtonSlot, kSelect, kSelectSlot, kSelOpt);
     return true;
@@ -2839,10 +2894,10 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_FIELD_NEW || i == F_FIELD_TEXT || i == F_INPUT_NEW || i == F_INPUT_PLACEHOLDER ||
                    i == F_CHILD_INPUT || i == F_ENTITY_GET) {
             vp_log("native page: %s not found, no text fields (search, text options)", kFns[i]);
+        } else if (page_part(kFns[i]) == PagePart::kDropdowns) {
+            no_dropdowns(kFns[i]);
 #ifdef _WIN32
-        } else if (i == F_SW_NEW || i == F_SW_LABEL || i == F_SW_DESC || i == F_SW_ROW || i == F_BTN_NEW ||
-                   i == F_CHILD_BTN || i == F_SEL_NEW || i == F_SEL_LABEL || i == F_SEL_OPT_NEW ||
-                   i == F_SEL_OPTIONS || i == F_SEL_VALUE || i == F_SEL_INTO_ANY) {
+        } else if (page_part(kFns[i]) == PagePart::kWidgets) {
             // Widgets: only the settings pages and plugin modals use them; plugin elements go on.
             if (g_widgets) vp_log("native page: %s not found on this build, settings pages and plugin modals off", kFns[i]);
             g_widgets = false;
@@ -2856,7 +2911,19 @@ bool native_page_init(uint8_t* exe) {
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
     g_text_fields = g_fn[F_FIELD_NEW] && g_fn[F_FIELD_TEXT] && g_fn[F_INPUT_NEW] && g_fn[F_INPUT_PLACEHOLDER] &&
                     g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
-#ifndef _WIN32
+#ifdef _WIN32
+    // TextInput is opaque here (InputBuf holds it); the finders prove where TextInput::new puts
+    // the entity and the placeholder for each size they write. 0x310 when the map has no field
+    // (maps made before the field existed); 0x328 on canary 2.0.102155 (grown at the end).
+    if (g_text_fields) {
+        int64_t ti = cinder_field_opt("ui_text_input_size", (int64_t)kInput);
+        if (!text_input_size_ok(ti)) {
+            vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields",
+                   (unsigned long long)ti);
+            g_text_fields = false;
+        }
+    }
+#else
     if (g_text_fields && cinder_field("ui_text_input_size", -1) != (int64_t)kInput) {
         vp_log("native page: TextInput is not %#zx bytes on this build, no text fields", kInput);
         g_text_fields = false;
@@ -2935,6 +3002,9 @@ bool native_page_init(uint8_t* exe) {
                    i == F_CHILD_INPUT || i == F_ENTITY_GET) {
             vp_log("native page: %s not found, no text fields (search, text options)", kFns[i]);
             continue;
+        } else if (page_part(kFns[i]) == PagePart::kDropdowns) {
+            no_dropdowns(kFns[i]);
+            continue;
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i]);
             return false;
@@ -3001,6 +3071,24 @@ bool native_div_append(void* div, void* any) {
     if (!g_ready || !div || !any) return false;
     DivBuf t;
     fn<DivChild>(F_CHILD_ANY)(t.b, div, any);
+    memcpy(div, t.b, kDiv);
+    return true;
+}
+
+// Adds an empty layer to a Div of Phoenix's in place: full width, `height` tall, at the Div's bottom.
+// It is absolutely positioned, so nothing in the Div moves, and does not occlude, so what is under
+// it keeps its hover and clicks. `decorate` gets the layer. False: the Div is unchanged.
+bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+    if (!g_ready || !div || !decorate) return false;
+    DivBuf o, t;
+    column(o, 0);
+    uint8_t* S = style_of(o);
+    if (!S) return false;
+    S[kPosition] = 1;
+    for (int e = 1; e < 4; e++) put_len(S + kInset + 8 * e, 0, 0.0f);   // right, bottom, left
+    put_len(S + kHeight, 0, height);
+    decorate(o.b, ctx);
+    fn<DivChild>(F_CHILD_DIV)(t.b, div, o.b);
     memcpy(div, t.b, kDiv);
     return true;
 }
@@ -3530,6 +3618,17 @@ bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(
     if (!g_ready || !any_out || !node.is_object()) return false;
     DivBuf d;
     build_tree(d, node, 0, click);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
+    return true;
+}
+
+// An empty box in any_out, also after a fault turned the native pages off: a modal that is open, or an
+// element already in a message, still has to hand Phoenix an element then, and one it never got is
+// memory nobody has set. Needs only the two functions every element begins and ends with.
+bool native_empty_element(void* any_out) {
+    if (!any_out || !g_fn[F_DIV] || !g_fn[F_DIV_INTO_ANY]) return false;
+    DivBuf d;
+    fn<DivNew>(F_DIV)(d.b, &kLoc);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
     return true;
 }

@@ -17,6 +17,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -72,7 +73,7 @@ NEEDS = {
                 "rest_future_drop text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs icon_names",
         "settings": f"{ENTRY} settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
         "pages": f"{WIN} {WIN_WIDGETS}",
-        "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS}",
+        "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS} #ui_text_input_size",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
         "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
@@ -111,15 +112,23 @@ NOT_YET = {("linux", "x64"): {"toasts": "toast_show", "notices": "shown_notice_g
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
 # limits of the sizes are the runtime's own buffers (win_dims in ui/native_page.cpp).
 REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}
+WIN_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
 TAKES = {
-    ("win", "x64"): REQUEST_SIZES | {
+    ("win", "x64"): WIN_REQUEST_SIZES | {
         "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
         "ui_switch_size": range(1, 0x281), "ui_switch_inner": range(1, 0x201), "ui_switch_slot": range(1, 0x281),
         "ui_button_size": range(1, 0x361), "ui_button_slot": range(1, 0x361),
         "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
+        "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
     ("osx", "arm64"): REQUEST_SIZES,
 }
+# Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
+# cinder_min or a later one, so that no older Cinder uses it. None: that Cinder's number isn't known yet, so no map may
+# have it. After the change landed, python tools/version.py at that commit of main has to say the number that is here.
+SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
+                           # an older Cinder takes every TextInput for 0x310 bytes
+                           ("ui_text_input_size", 0x328): "0.96.0"}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
                          ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}
@@ -171,6 +180,11 @@ def _value(m, field):
     return fields.get(field) if isinstance(fields, dict) else None
 
 
+def _version(text):
+    """(1, 2, 3) of "1.2.3", or None."""
+    return tuple(map(int, text.split("."))) if isinstance(text, str) and re.fullmatch(r"[0-9]{1,4}(\.[0-9]{1,4}){2}", text) else None
+
+
 def _hex(value):
     return hex(value) if type(value) is int else repr(value)[:40]
 
@@ -190,6 +204,12 @@ def _wrong(m, name):
             return f"{name} (a field: {_hex(value)} is more than the {_hex(takes[-1])} the runtime has room for, so the runtime has to change)"
         return f"{name} (a field: the runtime doesn't take {_hex(value)}" + ("" if isinstance(takes, range) else
                                                                            f", it knows {' and '.join(map(hex, takes))}") + ")"
+    if type(value) is int and (name, value) in SINCE.get(system, {}):
+        since, least = SINCE[system][name, value], m.get("cinder_min")
+        if since is None:
+            return f"{name} (a field: no released Cinder takes {_hex(value)} yet)"
+        if _version(least) is None or _version(least) < _version(since):
+            return f"{name} (a field: only Cinder {since} and later take {_hex(value)}, and the map's cinder_min is {str(least)[:20]})"
     for part, more, whole in FITS.get(system, ()):
         size = _value(m, whole)
         if part == name and type(size) is int and value + more > size:

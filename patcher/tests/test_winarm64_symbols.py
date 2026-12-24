@@ -212,7 +212,7 @@ def test_find_adds_and_reorders_problems(monkeypatch):
 # --- fields: rest_opts_size from rest_encode_body's reads of its opts argument
 
 def encode_body(late):
-    """rest_encode_body as on 2.0.101989 (late = the 0x2b8 layout's +0x270) or before (+0x258)."""
+    """rest_encode_body as on 2.0.101989 and Canary 2.0.102155 (late: +0x270, 0x2b8 and 0x2e0 bytes) or before (+0x258)."""
     return [("stp", "x19, x20, [sp, #-0x50]!"), ("mov", "x21, x1"), ("mov", "x20, x8"),
             ("ldr", "x9, [x1, #0x1b0]"), ("cmn", "x9, #1"), ("ldp", "x0, x1, [x21, #0x1b8]"),
             ("bl", "#0x900"), ("ldr", "x8, [x21, #0x178]"), ("ldp", "x0, x1, [x21, #0x180]"),
@@ -220,7 +220,8 @@ def encode_body(late):
 
 
 def test_rest_opts_size():
-    assert W.rest_opts_size(Fake({0x100: (0x30, encode_body(True))}), 0x100) == 0x2b8
+    with pytest.raises(M.MachOError, match="0x2b8.*0x2e0"):      # one of two sizes: the smaller one would be too short
+        W.rest_opts_size(Fake({0x100: (0x30, encode_body(True))}), 0x100)
     assert W.rest_opts_size(Fake({0x100: (0x30, encode_body(False))}), 0x100) == 0x2a0
     both = encode_body(True)[:-1] + [("ldr", "x9, [x21, #0x258]"), ("ret", "")]
     with pytest.raises(M.MachOError, match="layouts matching"):
@@ -241,10 +242,12 @@ def test_rest_opts_size():
 
 
 def test_fields(monkeypatch):
-    monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True))}))
+    monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(False))}))
     problems = []
-    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {"rest_opts_size": 0x2b8} and problems == []
+    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {"rest_opts_size": 0x2a0} and problems == []
     assert W.fields(None, {}, problems) == {}
     monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True)[:3] + [("ret", "")])}))
     assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {}
     assert problems and problems[0].startswith("fields: win arm64: rest_opts_size")
+    monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True))}))
+    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {} and len(problems) == 2     # no size in the map: no requests

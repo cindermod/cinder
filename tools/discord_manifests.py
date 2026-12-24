@@ -31,6 +31,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+import net  # noqa: E402  (the system checks the certificates: Python alone refuses good servers on a new Windows)
+
 FEED = "https://updates.discord.com/distributions/phoenix/manifests/latest?platform={platform}&arch={arch}&channel={channel}"
 CHANNELS = ("stable", "ptb", "canary")
 PLATFORMS = ("win", "linux", "osx")
@@ -113,7 +116,8 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 def _ask(req, where, timeout):
     if not allowed(req.full_url, where):
         raise Refused(f"not an address of Discord's: {req.full_url[:200]!r}")
-    return urllib.request.build_opener(_Redirects(where)).open(req, timeout=timeout)
+    https = urllib.request.HTTPSHandler(context=net.context())
+    return urllib.request.build_opener(https, _Redirects(where)).open(req, timeout=timeout)
 
 
 def fetch_json(url, timeout=30):

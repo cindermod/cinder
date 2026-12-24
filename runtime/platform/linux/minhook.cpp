@@ -165,7 +165,9 @@ MH_STATUS enable(Hook& h, bool on) {
     } else {
         if (!write_code(at, h.backup, h.patch_above ? 7 : 5)) return MH_ERROR_MEMORY_PROTECT;
     }
-    h.enabled = on;
+    // queue_enable follows, as in MinHook: a later MH_ApplyQueued would otherwise undo a hook
+    // enabled (or disabled) directly, e.g. one a plugin's own thread enables while a batch is open.
+    h.enabled = h.queue_enable = on;
     return MH_OK;
 }
 }

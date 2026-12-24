@@ -116,6 +116,7 @@ int main() {
             calls++;
         }
     });
+    while (calls == 0) std::this_thread::yield();     // the thread has started
     for (int i = 0; i < 20000; i++) {
         MH_DisableHook((void*)add1);
         MH_EnableHook((void*)add1);
