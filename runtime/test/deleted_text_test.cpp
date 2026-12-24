@@ -71,6 +71,20 @@ static std::vector<std::string> words(const std::string& text) {
     std::erase(out, "");
     return out;
 }
+// The same when what is between two styles is painted by itself. (A _ stays: MessageLogger doesn't look at it inside a word.)
+static std::vector<std::string> parts(const std::string& content) {
+    std::vector<std::string> out(1);
+    for (size_t i = 0; i < content.size(); i++)
+        if (content[i] == '\\' && i + 1 < content.size()) out.back() += content[++i];   // escaped: text
+        else if (strchr(" \n*`~|", content[i])) out.emplace_back();
+        else out.back() += content[i];
+    std::erase(out, "");
+    return out;
+}
+static std::string mark_of(const std::string& content) {
+    for (const std::string& c : characters(content)) if (selector(c)) return c;
+    return "";
+}
 // Paints a line of text through the hook of WrappedLine::paint, and gives back its first colour.
 struct Color { float h, s, l, a; };
 constexpr Color kWhite{0.6f, 0.1f, 0.9f, 1.0f};
@@ -155,6 +169,19 @@ int main() {
         for (const std::string& c : characters(content)) mine += c == zwnj;
         for (const std::string& c : characters(text)) theirs += c == zwnj;
         check(mine == theirs, "no U+200C is added to a message: " + text);
+    }
+    // A style that ends inside a word: painted as one word without its markdown, or each part by itself.
+    for (const std::string& text : std::vector<std::string>{"**no**!", "**Note**:", "*well*,", "~~a~~b", "||that||.", "a**b**c", "(*x*)", "**`run`**!", "`run`:", "`run it`:",
+                                    "`a`b", "x`a`", "__so__,", "a\\*b", "2*3*4", "snake_case!", "a|b", kanji + "**" + book + "**!", "**one two**!"}) {
+        const std::string content = deleted(text);
+        for (const std::string& w : words(shown(content))) check(red(painted(w)), "a style inside a word: '" + w + "' of " + text);
+        for (const std::string& w : parts(content)) check(red(painted(w)) || w == "(", "each part by itself: '" + w + "' of " + text);
+        check(sent_as(shown(content), shown(text)), "and copied: " + text);
+    }
+    for (const std::string& text : std::vector<std::string>{"(*(x)*)", "\"~~(x)~~\"", "a\\**b", "snake_case_name", "[*(a)*]", "https://a.example/*b*c", "<@1>*!*"}) {
+        std::string content = deleted(text);   // no mark where it could change what the markdown means
+        for (const char* gone : {"(", "\"", "[", "\\", "snake", "case", "/", "b"})
+            for (const char* md : {"*", "~", "_"}) check(content.find(gone + mark_of(content) + md) == std::string::npos || mark_of(content).empty(), "no mark between " + std::string(gone) + " and " + md + ": " + text);
     }
     for (const std::string& c : characters(shown(deleted("mark")))) if (selector(c)) mark = c;
     check(!mark.empty(), "one selector marks a word");

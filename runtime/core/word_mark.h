@@ -33,15 +33,18 @@ inline const std::string& mark(Kind kind) {
     return marks.m[kind];
 }
 
-// What names the word that ends at t + end: its last 8 bytes, or fewer up to a space or a markdown
-// character (Phoenix takes those out, so the painted text may not have them). The last byte always
-// counts: a line of code can end in one.
-inline uint64_t word_key(const uint8_t* t, size_t end, Kind kind) {
+// What names the word that ends at t + end: its last 8 bytes, or fewer up to a space. Phoenix takes markdown characters
+// out of the text it paints, and may paint what is between them by itself, so a word has two names: one ends at such a
+// character ("`run`:" can be painted as "run" and ":"), the other leaves them out ("**no**!" is painted as "no!").
+// The last byte always counts: a line of code can end in one.
+inline uint64_t word_key(const uint8_t* t, size_t end, Kind kind, bool whole) {
     uint64_t h = 0xcbf29ce484222325ull ^ (uint64_t)kind;
-    for (size_t b = end; b > 0 && end - b < 8; b--) {
+    for (size_t b = end, left = 8; b > 0 && left; b--) {
         uint8_t c = t[b - 1];
-        if (c == ' ' || c == '\t' || c == '\n' || (b < end && c && strchr("*_~|`\\", c))) break;
+        if (c == ' ' || c == '\t' || c == '\n') break;
+        if (b < end && c && strchr("*_~|`\\", c)) { if (whole) continue; break; }
         h = (h ^ c) * 0x100000001b3ull;
+        left--;
     }
     return h;
 }
@@ -86,7 +89,7 @@ inline bool han(uint32_t c) { return (c >= 0x3400 && c < 0xA000) || (c >= 0xF900
 inline std::string marked(const std::string& word, Kind kind) {
     Words& w = words();
     std::lock_guard<std::mutex> lk(w.mu);
-    w.add(word_key((const uint8_t*)word.data(), word.size(), kind));
+    for (bool whole : {false, true}) w.add(word_key((const uint8_t*)word.data(), word.size(), kind, whole));
     if (uint32_t c = before((const uint8_t*)word.data(), word.size()); han(c)) han_ends(kind).insert(c);
     return word + mark(kind);
 }
@@ -96,7 +99,7 @@ inline bool at(const uint8_t* t, size_t n, size_t pos, Kind kind) {
     if (pos == 0 || pos > n || n - pos < size || memcmp(t + pos, mark(kind).data(), size)) return false;
     Words& w = words();
     std::lock_guard<std::mutex> lk(w.mu);
-    return w.has(word_key(t, pos, kind));
+    return w.has(word_key(t, pos, kind, false)) || w.has(word_key(t, pos, kind, true));
 }
 
 // Takes the marks out of a text that is sent, wherever they are: a copied piece of a word has one too, and at() wouldn't

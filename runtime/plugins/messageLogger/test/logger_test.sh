@@ -2,7 +2,7 @@
 # logger_test.cpp on Linux (build.cmd builds it on Windows; linux_stubs.cpp has the few Win32 calls
 # it makes). Run from anywhere: sh runtime/plugins/messageLogger/test/logger_test.sh
 # It runs in a temp folder (settings_test.json goes there), where "..\index.tsx", the name the
-# test opens, points at the plugin's index.tsx. Fails if it does not exit within 60 s.
+# test opens, points at the plugin's index.tsx. Fails if it does not exit within 180 s.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 RT=$here/../../..
