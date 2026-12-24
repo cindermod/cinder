@@ -229,6 +229,9 @@ static decode_text_t g_decode_text = nullptr;
 static std::mutex g_inject_mu;
 static std::deque<std::string> g_inject_queue;
 
+#if defined(_M_ARM64)   // gateway_can_inject and gateway_inject: platform/win_arm64/gateway_arm64.cpp
+static void wake_gateway();
+#else
 bool gateway_can_inject() { return g_on_message_orig && g_decode_text; }
 
 static void wake_gateway();
@@ -236,6 +239,7 @@ void gateway_inject(std::string frame) {
     { std::lock_guard<std::mutex> lk(g_inject_mu); g_inject_queue.push_back(std::move(frame)); }
     wake_gateway();
 }
+#endif
 
 static bool decode_one(void* transport, const std::string* f, uint64_t a5, uint64_t a6) {
     alignas(16) uint8_t out[0x100] = {};
@@ -649,6 +653,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // "not available" until then. Plugins' native.cpp (patches and helpers) stays off entirely.
     vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet; settings, the settings window and JS plugins start");
     cinder_log_native_patches_skipped("not ported to Windows ARM64 yet");
+    // Ported parts (platform/win_arm64): off unless CINDER_ARM64_HOOKS is passthru or on. One batch:
+    // the other threads are listed and stopped once for all of their hooks.
+    cinder_hooks_begin("arm64");
+    { extern void gateway_arm64_install(); gateway_arm64_install(); }
+    { extern void http_arm64_install(); http_arm64_install(); }
+    { extern void rest_arm64_install(); rest_arm64_install(); }   // after http's: it needs its poll and drop
+    { extern void settings_entry_arm64_install(); settings_entry_arm64_install(); }
+    cinder_hooks_apply();
     cinder_js_start();
     return 0;
 #endif

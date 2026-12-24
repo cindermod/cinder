@@ -2931,6 +2931,14 @@ def test_the_installer_unpacks_only_with_a_pwsh_that_starts(tmp_path):
         assert out == [how, how] and len(log) == said, (i, out, log)
 
 
+def test_the_installer_has_the_answer_of_a_pwsh_that_has_already_ended(tmp_path):
+    """On a busy computer it can end before the installer looks at it again."""
+    _windows_only()
+    late = "function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; Start-Sleep -Milliseconds 500; $p }\n"
+    out, log = _decoder(tmp_path, {"pwsh.cmd": "@exit 7\n"}, late + "Pwsh-Starts (Get-Command pwsh).Source\n")
+    assert out == ["True"] and not log, (out, log)
+
+
 def test_the_installer_does_not_wait_for_a_pwsh_that_hangs(tmp_path):
     _windows_only()
     busy = "@for /l %%i in (1,1,30000000) do @rem\n@exit 7\n"          # (minutes; stopped after one second)
