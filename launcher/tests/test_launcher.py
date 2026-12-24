@@ -2085,14 +2085,17 @@ def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
 DAY = 86400
 
 
-def _newer(tmp_path, out=(2, 0, 9), age=1, rc=0, rounds=1, up=1000, state=None, own=False, cfg=None, record=None, paused=False):
-    """The watcher with a current build of Discord 2.0.7, while Discord's server says out. age: days since the download, own: it
-    is Discord's own app. Returns (the looks install.ps1 was asked for, the notes, "newer_discord" afterwards)."""
+def _newer(tmp_path, out=(2, 0, 9), age=1, rc=0, rounds=1, up=1000, state=None, own=False, cfg=None, record=None, paused=False,
+           signed=None):
+    """The watcher with a current build of Discord 2.0.7, while Discord's server says out. age: days since the download, signed:
+    days since Discord signed it (None: can't be told), own: it is Discord's own app. Returns (the looks install.ps1 was asked for, the notes, "newer_discord" afterwards)."""
     src_dir, runtime, build = _setup(tmp_path)
     source, script, looks, notes = os.path.dirname(src_dir), write(str(tmp_path / "install.ps1"), "#"), [], []
     if not own:
         marker = write(os.path.join(source, ".cinder-phoenix"), "2.0.7\npinned\n")
         os.utime(marker, (time.time() - age * DAY,) * 2)
+        if signed is not None:
+            write(os.path.join(src_dir, "Discord.exe"), _signed(_when(signed)))
     statefile = str(tmp_path / "launcher-state.json")
     write(statefile, json.dumps({"newer_discord": {"have": "phoenix-2.0.7", **state}} if state else {}))
     write(str(tmp_path / "install.json"), json.dumps(record or {}))
@@ -2111,6 +2114,7 @@ def _newer(tmp_path, out=(2, 0, 9), age=1, rc=0, rounds=1, up=1000, state=None, 
             mock.patch.object(cinder, "DISCORD_FIRST", 0 if up else 300), mock.patch.object(cinder, "refresh_map", lambda *a: None), \
             mock.patch.object(cinder, "check_build", lambda *a, **kw: None), \
             mock.patch.object(cinder, "DISCORD_SOURCE", source if own else str(tmp_path / "other")), \
+            mock.patch.dict(globals(), _setup=lambda path: (src_dir, runtime, build)), \
             mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")), \
             mock.patch.object(cinder, "message_box", lambda text, flags: notes.append(text)):
         _watch(tmp_path, lambda cmd: 1, rounds, bad=set(),
@@ -2153,6 +2157,48 @@ def test_the_user_is_asked_before_a_downloaded_discord_ends_but_once_a_day(tmp_p
     assert _newer(tmp_path, age=15, state=st)[0] == ["quiet"]
     assert _newer(tmp_path, age=15, state={**st, "told": ago(1.1)})[0] == ["late"]
     assert _newer(tmp_path, age=8, paused=True, state={"since": ago(4)})[0] == ["ask"]     # it ends without Cinder too
+
+
+def _when(days):
+    return time.strftime("%y%m%d%H%M%S", time.gmtime(time.time() - days * DAY)).encode()
+
+
+def _signed(*times, size=None, magic=b"\x0b\x02"):
+    """A made-up Discord.exe whose certificate table holds these signing times."""
+    table = b"\x30\x82" + b"".join(b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x05\x31\x0f\x17\x0d" + t + b"Z" for t in times) + b"\0" * 9
+    exe = bytearray(5000)
+    exe[:2], exe[0x3c:0x40], exe[0x80:0x84], exe[0x98:0x9a] = b"MZ", b"\x80\0\0\0", b"PE\0\0", magic
+    exe[0x80 + 168:0x80 + 176] = (5000).to_bytes(4, "little") + (len(table) if size is None else size).to_bytes(4, "little")
+    return bytes(exe) + table
+
+
+def test_when_discord_was_signed(tmp_path):
+    now = time.time()
+    at = lambda data, downloaded=now: cinder.signed_at(write(str(tmp_path / "Discord.exe"), data), downloaded)
+    assert abs(at(_signed(_when(3))) - (now - 3 * DAY)) < 5
+    assert abs(at(_signed(_when(3), _when(2))) - (now - 3 * DAY)) < 5     # the timestamp's own: the first one counts
+    good = _signed(_when(3))
+    for bad in (b"", b"MZ", b"x" * 6000, _signed(), _signed(_when(3), size=0), _signed(_when(3), size=99999), _signed(_when(3), size=2 << 20),
+                _signed(_when(3), magic=b"\x0b\x01"), good[:-30], good[:0x3c] + b"\xff" * 4 + good[0x40:], _signed(b"269999999999"),
+                _signed(_when(-2)), _signed(_when(3), _when(-2)), _signed(_when(90))):
+        assert at(bad) == 0, bad[-60:]
+    assert at(good, now - 5 * DAY) == 0         # signed after it was downloaded
+    assert cinder.signed_at(str(tmp_path / "gone.exe"), now) == 0
+
+
+def test_the_signing_date_says_when_a_downloaded_discord_ends(tmp_path):
+    known = {"since": int(time.time() - 4 * DAY)}
+    looks, _, st, _ = _newer(tmp_path, signed=7.5, state=known)
+    assert looks == ["quiet"] and abs(time.time() - 7.5 * DAY - st["signed"]) < 5      # its end is counted as day 13
+    assert _newer(tmp_path, signed=8.5, state=known)[0] == ["ask"]         # though it was downloaded only yesterday
+    assert _newer(tmp_path, signed=8.5, age=8, state=known)[0] == ["ask"]
+    assert _newer(tmp_path, signed=12.5, age=12, state=known)[0] == ["ask"]
+    assert _newer(tmp_path, signed=13.5, up=0)[0] == ["late"]
+    assert _newer(tmp_path, signed=-3, age=8, state=known)[0] == ["ask"]   # no real date: the download counts
+    with mock.patch.object(cinder, "signed_at", side_effect=AssertionError("read again")):
+        st["next"] = 0
+        assert _newer(tmp_path, state=st)[0] == ["quiet"]
+        assert _newer(tmp_path, state={**known, "signed": 0}, age=8)[0] == ["ask"]
 
 
 def test_a_failed_download_of_a_newer_discord_waits_as_the_others(tmp_path):

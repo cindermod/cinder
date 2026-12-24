@@ -56,7 +56,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; the watcher puts Cinder's handler back.
 """
-import argparse, contextlib, gc, io, json, logging, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
+import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -1642,7 +1642,9 @@ def check_before_start(a):
 
 # A Discord that runs from Cinder's folders doesn't update itself, and stops working 14 days after Discord made it.
 DISCORD_LASTS = 14 * 86400
-DISCORD_OLD = 7 * 86400     # so old, a downloaded one: time to say something (it wasn't new any more when it was downloaded)
+DISCORD_SOON = 5 * 86400    # so long before its end, a downloaded one: time to say something
+DISCORD_SPARE = 86400       # Discord signs a build some hours after it made it, so its end is counted a day earlier
+DISCORD_OLD = 7 * 86400     # the same without that date: so long after the download (it wasn't new any more then)
 DISCORD_OUT = 3 * 86400     # a newer one has been out for so long, as far as this PC knows, before anything is said
 DISCORD_EVERY = 6 * 3600    # seconds between looks for a newer Discord
 DISCORD_FIRST = 300         # seconds after the watcher's start until the first one: Discord may be starting then too
@@ -1660,6 +1662,29 @@ def discord_out(channel, arm):
     return found
 
 
+def signed_at(exe, downloaded):
+    """When Discord signed this Discord.exe (its own file, not Cinder's copy), as a time, or 0 when it can't be told. Only for
+    when to look, ask and tell. The signature itself is not checked, so this says nothing about whether to trust the file."""
+    try:
+        with open(exe, "rb") as f:
+            head = f.read(4096)
+            pe = int.from_bytes(head[0x3c:0x40], "little")
+            if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0" or head[pe + 24:pe + 26] != b"\x0b\x02":     # (64 bit)
+                return 0
+            at, size = (int.from_bytes(head[pe + n:pe + n + 4], "little") for n in (168, 172))      # the certificate table
+            if not 0 < size <= 1 << 20 or at + size > os.fstat(f.fileno()).st_size:
+                return 0
+            f.seek(at)
+            table = f.read(size)
+        # signingTime (1.2.840.113549.1.9.5): a set with one UTCTime, YYMMDDhhmmssZ
+        found = re.findall(rb"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x05\x31\x0f\x17\x0d([0-9]{12})Z", table)
+        times = [calendar.timegm(time.strptime("20" + t.decode(), "%Y%m%d%H%M%S")) for t in found]
+    except (OSError, ValueError, OverflowError):
+        return 0
+    # It was signed before it was downloaded (an hour for clocks that differ), and not months before
+    return min(times) if times and downloaded - 60 * 86400 <= min(times) and max(times) <= min(downloaded + 3600, time.time()) else 0
+
+
 def look_for_discord(a, cfg, up):
     """Every few hours: whether Discord's server has a newer Discord than the one here. up: seconds this watcher runs.
     One that Cinder downloaded: how install.ps1 -CheckUpdate has to look at it (check_update's look), or None. Discord's own
@@ -1667,11 +1692,9 @@ def look_for_discord(a, cfg, up):
     have, now = buildinfo.pick_version(a.source), time.time()
     if not have:
         return None
-    age, channel, marker = 0, CHANNEL, os.path.join(a.source, ".cinder-phoenix")
+    channel, marker = CHANNEL, os.path.join(a.source, ".cinder-phoenix")
     ours = os.path.isfile(marker)
     if ours:
-        # When it was downloaded. That is an estimate: Discord made it some days before, so it stops working earlier.
-        age = now - os.path.getmtime(marker)
         with open(marker, encoding="utf-8", errors="replace") as f:
             said = f.read(200).split("\n")[1:2]
         if said and said[0].strip() in ("ptb", "canary"):     # (else "pinned" or "stable")
@@ -1680,9 +1703,18 @@ def look_for_discord(a, cfg, up):
             return None
     elif is_paused(cfg, have) or os.path.normcase(os.path.abspath(a.source)) != os.path.normcase(os.path.abspath(DISCORD_SOURCE)):
         return None     # (paused: Discord's own app is the one that opens)
-    late = age >= DISCORD_LASTS
     st = load_state().get("newer_discord")
     st = st if isinstance(st, dict) and st.get("have") == have else {"have": have}
+    old = late = False
+    if ours:
+        downloaded = os.path.getmtime(marker)
+        if not isinstance(st.get("signed"), int):
+            st["signed"] = signed_at(app_exe_path(os.path.join(a.source, have)), downloaded)
+        if st["signed"]:
+            end = st["signed"] + DISCORD_LASTS - DISCORD_SPARE
+            old, late = now >= end - DISCORD_SOON, now >= end
+        else:       # an estimate: Discord made it some days before the download, so it stops working earlier
+            old, late = now >= downloaded + DISCORD_OLD, now >= downloaded + DISCORD_LASTS
     since = lambda k: now - st[k] if isinstance(st.get(k), (int, float)) and st[k] <= now else None
     if up < DISCORD_FIRST and not late or isinstance(st.get("next"), (int, float)) and 0 <= st["next"] - now <= DISCORD_EVERY:
         return None
@@ -1699,7 +1731,7 @@ def look_for_discord(a, cfg, up):
         log.info("watch: Discord's newest version can't be read: %s: %s", type(e).__name__, e)
         new = None
     out, told = since("since"), since("told")
-    say = new and out is not None and (late or out >= DISCORD_OUT and (age >= DISCORD_OLD or not ours)) \
+    say = new and out is not None and (late or out >= DISCORD_OUT and (old or not ours)) \
         and (told is None or told >= 86400)
     if say and not ours:
         st["told"] = int(now)
