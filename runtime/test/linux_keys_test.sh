@@ -11,8 +11,9 @@ MH=third_party/minhook
 ${CC:-cc} -O2 -fPIC -shared -DWAYLAND test/linux_keys_libs.c -o "$dir/libwayland-client.so.0"
 ${CC:-cc} -O2 -fPIC -shared -DXCB test/linux_keys_libs.c -o "$dir/libxcb.so.1"
 ${CC:-cc} -O2 -fPIC -shared -DXKB test/linux_keys_libs.c -o "$dir/libxkbcommon.so.0"
+# (the disassembler reads code unaligned on purpose)
 # shellcheck disable=SC2086
-${CXX:-c++} -std=c++20 -O1 -g -Wall $SAN_FLAGS -I. -Iplatform/linux/include -I$MH/include \
+${CXX:-c++} -std=c++20 -O1 -g -Wall $SAN_FLAGS ${SAN_FLAGS:+-fno-sanitize=alignment} -I. -Iplatform/linux/include -I$MH/include \
   test/linux_keys_test.cpp platform/linux/keys.cpp platform/linux/minhook.cpp platform/linux/win32.cpp \
   -w -x c++ $MH/src/trampoline.c $MH/src/hde/hde64.c -x none -pthread -ldl -o "$dir/test"
 export LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

@@ -134,8 +134,16 @@ static bool write_code(uint8_t* p, const uint8_t* src, size_t n) {
 bool cinder_redirect_call(uint8_t* at, void* callee, void* to) {
     void* target = nullptr;
     size_t n = 0;
-    if (at[0] == 0xe8) { target = at + 5 + *(const int32_t*)(at + 1); n = 5; }
-    else if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + *(const int32_t*)(at + 2)); n = 6; }
+    int32_t off;   // (not aligned in the code)
+    if (at[0] == 0xe8) {
+        memcpy(&off, at + 1, 4);
+        target = at + 5 + off;
+        n = 5;
+    } else if (at[0] == 0xff && at[1] == 0x15) {
+        memcpy(&off, at + 2, 4);
+        memcpy(&target, at + 6 + off, 8);
+        n = 6;
+    }
     if (!target || target != callee) return false;
     uint8_t* slot = (uint8_t*)AllocateBuffer(at);   // MEMORY_SLOT_SIZE executable bytes within rel32 reach
     if (!slot) return false;

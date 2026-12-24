@@ -326,6 +326,13 @@ static int finish() {
     return g_fail ? 1 : 0;
 }
 
+// With a clone whose strings finish() frees: on Linux they come from malloc, and nobody here is Discord to free them.
+static bool install() {
+    const bool ok = notice_install(f_get);
+    g_clone = &phoenix_clone;
+    return ok;
+}
+
 // The bar in the new design, as Discord builds it for the slot; banner: all of its bytes.
 static bool banner_of(Account who, uint8_t* banner, std::string* text) {
     if (!list_has(who.a, who.b)) return false;
@@ -352,7 +359,7 @@ static void press_banner(const uint8_t* b) {   // as Discord does: a copy of the
 static int new_design() {
     g_has_old = false;
     g_has_new = true;
-    CHECK(notice_install(f_get) && logged("notice: ready (new design)") == 1);
+    CHECK(install() && logged("notice: ready (new design)") == 1);
     notice_set_listener([](uint64_t id, const char* what) { g_events.push_back(std::to_string(id) + " " + what); });
     uint8_t b[0x150], plain[0x150];
     std::string text;
@@ -416,7 +423,7 @@ static int new_design() {
 // Both designs, and Discord's experiment draws the new one; or a design nobody knows.
 static int other_design(bool known) {
     g_has_new = known;
-    CHECK(notice_install(f_get) && logged("notice: ready") == 1);
+    CHECK(install() && logged("notice: ready") == 1);
     notice_set_listener([](uint64_t id, const char* what) { g_events.push_back(std::to_string(id) + " " + what); });
     notice_show(1, "one", "Open", 5);
     if (known) {   // while the old one is drawn all is as before
@@ -451,15 +458,15 @@ static int other_design(bool known) {
 // A part is missing or doesn't go in: nothing of the bar is Cinder's.
 static int missing_parts() {
     g_has_old = false;
-    CHECK(!notice_install(f_get) && !notice_available() && g_hooks.empty() && logged("notice: off, message_notice_new and global_banner_new are missing") == 1);
+    CHECK(!install() && !notice_available() && g_hooks.empty() && logged("notice: off, message_notice_new and global_banner_new are missing") == 1);
     g_has_old = g_has_new = true;
     int failed = 0;
     for (void* target : {(void*)f_get, (void*)f_new, (void*)f_banner, (void*)f_dismiss}) {
         g_refused = target;
-        CHECK(!notice_install(f_get) && !notice_available() && g_units_failed == ++failed);
+        CHECK(!install() && !notice_available() && g_units_failed == ++failed);
     }
     g_refused = nullptr;
-    CHECK(notice_install(f_get) && notice_available());
+    CHECK(install() && notice_available());
     g_when_out();   // found out when the whole batch goes in
     CHECK(!notice_available() && logged("notice: off, one of its hooks didn't go in") == 1);
     return finish();
@@ -471,7 +478,7 @@ int main(int argc, char** argv) {
         const std::string mode = argv[1];
         return mode == "new" ? new_design() : mode == "both" ? other_design(true) : mode == "unknown" ? other_design(false) : mode == "parts" ? missing_parts() : 2;
     }
-    CHECK(notice_install(f_get));
+    CHECK(install());
     notice_set_listener([](uint64_t id, const char* what) { g_events.push_back(std::to_string(id) + " " + what); });
 
     // One account, as before: text, colour, button, close
