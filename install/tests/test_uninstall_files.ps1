@@ -35,7 +35,7 @@ function Check([string]$Name, $Got, $Want) {
 $id = 'cinder-uninstall-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $top = Join-Path ([IO.Path]::GetTempPath()) $id
 $reg = "HKCU:\Software\$id"
-$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'app.setup\_internal\part.bin', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
+$ours = @('app\Cinder.exe', 'app\install-unfinished', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'app.setup\_internal\part.bin', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.ab_d3fgh.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.ab_d3fgh.tmp', 'progress.txt',
     '.log-0123456789abcdef0123456789abcdef')

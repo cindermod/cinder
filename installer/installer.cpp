@@ -1549,7 +1549,7 @@ constexpr const wchar_t* kOurDirs[] = {L"builds", L"updates", L"app.new", L"app.
 // app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
 // their list, which comes with every release (install/make_manifest.py), and these, the list itself last.
 constexpr const wchar_t* kOurApps[] = {L"app", L"app.prev", L"app.old", L"app.failed", L"app.new-2"};
-constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"cindercore.dll", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"cinder-files.txt"};
+constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"cindercore.dll", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"install-unfinished", L"cinder-files.txt"};
 constexpr const wchar_t* kOurFiles[] = {
     L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"check.lock", L"open.lock", L"waiting.lock",
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
