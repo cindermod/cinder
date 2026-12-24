@@ -8,6 +8,7 @@ import shutil
 
 import build_coverage
 import handbook
+import milestones
 from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
@@ -186,6 +187,7 @@ def build():
     dest.mkdir(exist_ok=True)
     data = {
         'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
+        'milestones': milestones.milestones(REPO),
         'chapters': handbook.index(), 'wave': handbook.source('plugins/wave/index.ts'),
     }
     # The pages never contain these names. Only scripts use them, once the owner's settings are there.

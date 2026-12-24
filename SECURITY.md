@@ -146,7 +146,7 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
-- **Your token:** Cinder doesn't read your login token. It hides it from plugins and passes it on to Discord unread.
+- **Your token:** Cinder doesn't read your login token. The most it does is hide it from plugins and pass it on to Discord unread.
   "Unread" means that nothing is taken out of the token or worked out from it. Cinder does handle the messages that have
   it in them: IDENTIFY and RESUME, with which Discord's client signs in, and READY, which can bring a new one. On
   Windows, Linux and macOS, Cinder's JavaScript and the plugins get these messages without the token. What native code does:
@@ -205,6 +205,7 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 | --- | --- | --- | --- |
 | `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (macOS). To download a release | The file's name | The Updater plugin's settings, `cinder --updates off` on Linux |
 | `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
+| `https://github.com/cindermod/cinder/releases` | The Windows installer opens, or you let it get a newer version | The file's name | Install with `install.ps1` |
 | `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix | The version's name | Have Discord install Phoenix |
 
 As with any download, the server also sees your IP address and the name of the program that asks. No account
