@@ -34,7 +34,8 @@ Windows check below is not done by it.
 | Member, DM, channel and voice rows: icons, names, ForceOwnerCrown, RoleColorEverywhere in voice | both |
 | PinDMs' order, NoTypingAnimation, VoiceChatDoubleClick, VolumeBooster's slider, OverrideForumDefaults | 2.0.102170 |
 | AlwaysExpandRoles | 2.0.101989 |
-| CallTimer, AccountPanelServerProfile's menu and profile, TypingTweaks' text for several people | both |
+| CallTimer, AccountPanelServerProfile's menu and profile, TypingTweaks' text for several people and its avatars | both |
+| BetterSearch's `slop` and `includeNsfw` in the search request | 2.0.102170 |
 | CustomIdle (1 minute), DisableCallIdle, NoPendingCount's Friends row, PictureInPicture with a video | 2.0.102170 |
 | QuickReply's reply and edit keys (X11) | 2.0.102170 |
 | All plugins on and all off, plugins switched while channels change | both |

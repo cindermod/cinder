@@ -92,7 +92,7 @@ Milestones overlap; within each, items are in priority order.
   Phoenix has it. What is still missing for users:
   1. LoadingQuotes (`loading_tip_text`) and replaced assets (`asset_embedded_get`);
   2. icons on names whose effect runs (`display_name_*`, `paint_glyph*`);
-  3. avatars in the typing text; the DM list's category headers are off on Windows too.
+  3. clicks on text channel rows; the DM list's category headers are off on Windows too.
 - **macOS**: first settle on one model: keep the twin files, or move the arm64 differences (sret thunks,
   pre-hooks) under the shared files, the way Linux moved Win32 under them. Then port what is off:
   modals, themes, the user, channel and server menus, drafts, slash commands, clicks, keybinds and

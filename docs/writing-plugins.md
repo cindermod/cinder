@@ -789,7 +789,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
 - `httpUrl: { "GET /channels/:id/messages/search"(url, req) { return newUrl; } }` (Cinder only,
-  Windows only, GET requests only): a request's URL before it is sent, `"/path?k=v"` relative to
+  Windows and Linux, GET requests only): a request's URL before it is sent, `"/path?k=v"` relative to
   the API root, with the query Phoenix built. Return a new `"/path?query"` to send instead, or
   nothing to leave it. The new query replaces Phoenix's own parameters. The method and host stay:
   only an API path (one leading `/`, no `..`) and URL characters are accepted (build the query with
