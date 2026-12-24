@@ -1338,11 +1338,11 @@ mod tests {
 
     #[test]
     fn a_missing_optional_part_is_only_its_own_miss() {
-        let mut n = Native { syms: vec![("ui_select_new", 0x10)], fields: Vec::new(), text_error: None, option_error: None };
+        let mut n = Native { syms: vec![("ui_select_new", 0x10)], fields: Vec::new(), text_error: None, alone: Vec::new() };
         assert_eq!(lookup(&n, "ui_select_new"), Ok(0x10));
         assert_eq!(lookup(&n, OPTION_NEW), Err(Miss::Error(format!("_linux_native has no {OPTION_NEW}"))));
         n.text_error = Some("no text".into());
-        n.option_error = Some("no option".into());
+        n.alone.push((OPTION_NEW, "no option".into()));
         assert_eq!(lookup(&n, "ui_select_new"), Ok(0x10));
         assert_eq!(lookup(&n, "ui_app_notify"), Err(Miss::Error("no text".into())));
         assert_eq!(lookup(&n, OPTION_NEW), Err(Miss::Error("no option".into())));
