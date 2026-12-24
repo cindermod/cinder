@@ -34,6 +34,15 @@ def refused(root):
         return set()
 
 
+def refuse(root, ids):
+    """Never one of these maps again, whatever version of Cinder is in."""
+    new = sorted(set(ids) - refused(root))
+    if new:
+        os.makedirs(os.path.join(root, "runtime"), mode=0o700, exist_ok=True)
+        with open(os.path.join(root, "runtime", REFUSED), "a") as f:
+            f.write("".join(i + "\n" for i in new))
+
+
 def _cache(root):
     try:
         with open(os.path.join(root, "symbols-cache.json")) as f:
@@ -198,7 +207,6 @@ def drop(lx, root, which):
     phoenix, runtime = conf.get("phoenix"), conf.get("runtime")
     if not phoenix or not runtime or not _scan(lx, phoenix, root):
         return False
-    with open(os.path.join(root, "runtime", REFUSED), "a") as f:
-        f.write(which + "\n")
+    refuse(root, [which])
     lx.prepare(phoenix, runtime, root)
     return True

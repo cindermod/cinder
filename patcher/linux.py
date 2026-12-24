@@ -147,7 +147,10 @@ def default_runtime():
 
 
 def log(msg):
-    print(f"cinder: {msg}", file=sys.stderr)
+    try:
+        print(f"cinder: {msg}", file=sys.stderr)
+    except OSError:   # (the launcher sends this to a file, and the disk is full)
+        sys.stderr = open(os.devnull, "w")   # else Python fails once more at the end, and this exit status is lost
 
 
 def notify(title, body):
@@ -989,7 +992,9 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         st["trial"] = trial
     try:
         save_state(root, st)
+        saved = True
     except OSError as e:   # (a full disk: this start is still followed by the right one, only later ones know nothing of it)
+        saved = False
         log(f"could not note how Discord ended ({e})")
     if act == linux_crash.KEEP:
         log(f"Discord was ended from outside (exit {rc}) after {secs} s; crash count unchanged")
@@ -1001,6 +1006,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         return 0
     log(f"Discord with Cinder{' (plugins off)' if safe else ''} crashed at start (exit {rc} after {secs} s, "
         f"{n} in a row); see cindercore.log")
+    if act == linux_crash.COUNT and not saved:   # (every later crash would be the first one again)
+        act = linux_crash.STOCK if safe else linux_crash.SAFE
     if act == linux_crash.COUNT:
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"

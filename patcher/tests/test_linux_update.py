@@ -14,7 +14,9 @@ PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+import linux_maps  # noqa: E402
 import linux_update as LU  # noqa: E402
+import mapapply  # noqa: E402
 U = LU.U
 sys.path.insert(0, os.path.join(REPO, "install"))
 import sign_release  # noqa: E402
@@ -824,6 +826,20 @@ def take_back(h, trial=None, rc=0):
     return LU.take_back(h.root, h.lx(), trial or trial_of(h), WHY, now=3000, tell=lambda *a: h.told.append(a), run=run)
 
 
+def assert_revoked_maps_stay_away(h):
+    """The release before may not know them: they are among the maps it doesn't take, each once."""
+    lines = h.read("runtime", linux_maps.REFUSED).split()
+    assert mapapply.REVOKED_MAPS and sorted(lines) == sorted(mapapply.REVOKED_MAPS), lines
+
+
+def test_revoked_maps_are_added_to_those_refused_before():
+    h = updated_home()
+    write(os.path.join(h.root, "runtime", linux_maps.REFUSED), "f" * 64 + "\n" + min(mapapply.REVOKED_MAPS) + "\n")
+    assert take_back(h) == OLD
+    lines = h.read("runtime", linux_maps.REFUSED).split()
+    assert sorted(lines) == sorted({"f" * 64, *mapapply.REVOKED_MAPS})
+
+
 def test_an_installed_release_is_on_trial():
     h = updated_home()
     conf = linux.load_conf(h.root)
@@ -852,6 +868,7 @@ def test_a_release_that_crashes_is_taken_back_once_and_skipped():
     assert not os.path.exists(os.path.join(h.root, "app.prev")) and not os.path.exists(os.path.join(h.root, "app.failed"))
     assert linux.load_conf(h.root)["version"] == OLD and f"version={OLD}" in h.read("install.conf").splitlines()
     assert linux.load_conf(h.root)["phoenix"] == h.conf["phoenix"] and "base_url=" + BASE in h.read("install.conf")
+    assert_revoked_maps_stay_away(h)
     st = h.state()
     assert st["state"] == "idle" and "applying" not in st and st["current"] == OLD and "0.15.0 was taken back: " + WHY in st["error"], st
     assert h.told == [("Cinder 0.15.0 was taken back", WHY + ". Cinder 0.14.0 is back and waits for a newer release.")]
@@ -906,6 +923,7 @@ def test_an_undo_cut_short_is_finished_at_the_next_start():
         with mock.patch.object(LU, "_run", lambda cmd, env: 0):
             assert h.apply(now=4000) == 0
         assert h.read("app", "VERSION").strip() == OLD and linux.load_conf(h.root)["version"] == OLD, cut
+        assert_revoked_maps_stay_away(h)
         st: Any = h.state()
         assert st["state"] == "idle" and st["last"]["why"] == WHY and U.given_up(st, "0.15.0", DISCORD), (cut, st)
 

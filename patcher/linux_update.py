@@ -606,7 +606,14 @@ def _on_trial(root, lx, version, build, before):
 
 def _previous_back(root, lx, build, run=None):
     """_put_back for a release that was installed to the end: linux.json and install.conf name the one before it
-    (build) again, and its own linux.py writes the launcher and the menu entries. Said again after an interruption."""
+    (build) again, and its own linux.py writes the launcher and the menu entries. Said again after an interruption.
+    The one before doesn't know which maps were revoked since: it finds them among those it may not take."""
+    import linux_maps
+    import mapapply
+    try:
+        linux_maps.refuse(root, mapapply.REVOKED_MAPS)
+    except OSError as e:
+        _log(f"could not note the revoked maps ({e})")
     if os.path.isdir(os.path.join(root, "app.prev")):
         _put_back(root, lx)
     conf = lx.load_conf(root)

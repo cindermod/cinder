@@ -9,6 +9,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_cr
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, json, os, shutil, signal, subprocess, sys, tempfile, time, types, unittest
 from typing import Any
+from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -108,6 +109,15 @@ def test_a_full_disk_still_gets_the_start_that_follows_a_crash():
             assert linux.exited(h.root, KEY, 139, 3, tell, safe=True) == linux.EXIT_STOCK and len(calls) == 2
         finally:
             linux.save_state, linux.write_stock = saved
+
+
+def test_a_first_crash_that_can_not_be_noted_counts_as_the_last_one():
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    with temp_root() as h, mock.patch.object(linux, "save_state", full), mock.patch.object(linux, "write_stock", full):
+        calls, tell = told()
+        assert linux.exited(h.root, KEY, 139, 3, tell) == linux.EXIT_SAFE
+        assert linux.exited(h.root, KEY, 139, 3, tell, safe=True) == linux.EXIT_STOCK and len(calls) == 2
 
 
 def test_a_start_that_lasts_or_ends_plainly_clears_the_count():
@@ -463,6 +473,23 @@ def test_shell_crashes_then_stock_then_retry():
         assert state(s.root)["crashes"][s.key]["count"] == 1 and linux.read_stock(s.root) is None
 
 
+def test_shell_a_full_disk_still_leads_to_plugins_off_and_then_no_cinder():
+    """The real launcher where no file can grow, its helper's output included. Two starts: nothing is remembered."""
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        with open(os.path.join(t, "discord"), "w") as f:   # (says on the pipe how it was started)
+            f.write('#!/bin/sh\necho "preload=${LD_PRELOAD:-none} safe=$CINDER_SAFE_MODE"\n[ -z "$LD_PRELOAD" ] || kill -SEGV $$\n')
+        with open(os.path.join(s.root, "runtime", "stamp"), "w") as f:
+            f.write(linux.stamp(os.path.join(t, "discord"), os.path.join(t, "libcinder.so")))
+        for _ in range(2):
+            r = subprocess.run(["sh", "-c", 'trap "" XFSZ; ulimit -f 0; exec "$0"', s.launcher], env=s.env, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True, timeout=60)
+            runs = r.stdout.splitlines()
+            assert r.returncode == 0 and len(runs) == 3, (r, os.listdir(s.root))
+            assert "safe=crashed" not in runs[0] and runs[1].endswith("safe=crashed") and "preload=none" in runs[2], runs
+        assert not os.path.exists(os.path.join(s.root, linux.STATE)) and linux.read_stock(s.root) is None
+
+
 def test_shell_a_plugin_that_crashes_on_start_leads_to_a_start_with_plugins_off():
     with tempfile.TemporaryDirectory() as t:
         s = shell_home(t)
@@ -496,7 +523,8 @@ def test_shell_safe_is_for_one_start_and_also_after_without_cinder():
 def test_shell_safe_says_that_discord_still_runs():
     with tempfile.TemporaryDirectory() as t:
         s = shell_home(t)
-        sleeper = os.path.join(t, "sleeper")
+        sleeper = os.path.join(t, "bin", "sleep")   # (its own name: one program is all of coreutils on some systems)
+        os.mkdir(os.path.dirname(sleeper))
         shutil.copy2(shutil.which("sleep") or "/bin/sleep", sleeper)
         linux.save_conf(s.root, {"phoenix": sleeper})
         p = subprocess.Popen([sleeper, "60"])
