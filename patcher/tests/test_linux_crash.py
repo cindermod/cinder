@@ -94,6 +94,22 @@ def test_two_crashes_turn_plugins_off_and_a_third_turns_cinder_off():
         assert os.path.isfile(os.path.join(h.root, "runtime", "told"))
 
 
+def test_a_full_disk_still_gets_the_start_that_follows_a_crash():
+    """What is counted can't be written: the start after this one is the right one all the same."""
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    with temp_root() as h:
+        calls, tell = told()
+        linux.save_state(h.root, {"crashes": {KEY: {"count": 1}}})
+        saved = linux.save_state, linux.write_stock
+        linux.save_state = linux.write_stock = full
+        try:
+            assert linux.exited(h.root, KEY, 139, 3, tell) == linux.EXIT_SAFE
+            assert linux.exited(h.root, KEY, 139, 3, tell, safe=True) == linux.EXIT_STOCK and len(calls) == 2
+        finally:
+            linux.save_state, linux.write_stock = saved
+
+
 def test_a_start_that_lasts_or_ends_plainly_clears_the_count():
     for rc, secs in ((139, linux.CRASH_SECS), (0, 2), (1, 2), (3, 40), (143, linux.CRASH_SECS + 5)):
         with temp_root() as h:
@@ -348,6 +364,8 @@ def test_launcher_text():
     assert retry == ("--retry) shift rm -f \"$rt/stock\" \"$rt/told\" "
                      "grep -q '\"trial\"' \"$data/launcher-state.json\" 2>/dev/null || rm -f \"$data/launcher-state.json\" ;;"), retry
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
+    # the helper that waits for the start to last: not after its time, when its number may be another program's
+    assert text.count("kill $watch") == 1 and f'[ "$secs" -lt {linux.CRASH_SECS} ] && kill $watch' in text
     # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
     exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
     assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']

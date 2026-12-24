@@ -987,7 +987,10 @@ def exited(root, key, rc, secs, tell=None, safe=False):
     st["failed"] = {}   # Discord started with Cinder for key: its scan worked
     if trial and not (ours and kind == "good" and not safe):   # (a start that lasts, plugins and all, is what it waits for)
         st["trial"] = trial
-    save_state(root, st)
+    try:
+        save_state(root, st)
+    except OSError as e:   # (a full disk: this start is still followed by the right one, only later ones know nothing of it)
+        log(f"could not note how Discord ended ({e})")
     if act == linux_crash.KEEP:
         log(f"Discord was ended from outside (exit {rc}) after {secs} s; crash count unchanged")
         return 0
@@ -1027,7 +1030,10 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         return EXIT_SAFE
     if safe:
         why += ", also with plugins off"
-    write_stock(root, key, why)
+    try:
+        write_stock(root, key, why)
+    except OSError as e:
+        log(f"could not note that Discord starts without Cinder ({e})")
     retry = cinder_command(load_conf(root)) + " --retry"
     log(f"{why}: it starts without Cinder until Discord or Cinder updates ({retry} to try again)")
     tell("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates. To try now: right-click its "
@@ -1299,10 +1305,10 @@ while :; do
    kill -0 $pid 2>/dev/null || break   # (a trapped signal ends the wait, not Discord)
 done
 trap - TERM HUP INT
-[ -n "$watch" ] && kill $watch 2>/dev/null
 # linux.py counts it (launcher-state.json): only after a start that ended within {crash_secs} s with
 # something other than 0 (0: a second Discord handed its link to the first), or to clear a count.
 secs=$(($(date +%s) - t0))
+[ -n "$watch" ] && [ "$secs" -lt {crash_secs} ] && kill $watch 2>/dev/null   # (later it is gone, and its number may be another program's)
 if {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher-state.json" ]; then
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" "$rc" "$secs" $safe </dev/null >"$said" 2>&1
