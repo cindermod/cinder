@@ -27,14 +27,18 @@ NativePatch::NativePatch(const char* p, void (*i)(), bool portable) : plugin(p),
     native_patches().push_back(this);
 }
 static bool g_native_installed = false;
-void cinder_install_native_patches(bool portable_only) {
+static bool (*g_skip)(const char*) = nullptr;
+void cinder_native_patches_skip(bool (*skip)(const char*)) { g_skip = skip; }
+std::string cinder_install_native_patches(bool portable_only) {
     std::string waiting;
     for (const NativePatch* n : native_patches()) {
+        if (g_skip && g_skip(n->plugin)) continue;
         if (n->install && (n->portable || !portable_only)) n->install();
         else if (n->install) waiting += std::string(waiting.empty() ? "" : ", ") + n->plugin;
     }
     if (!waiting.empty()) vp_log("native plugin hooks waiting for a checked build: %s", waiting.c_str());
     if (!portable_only) g_native_installed = true;
+    return waiting;
 }
 // Native helpers reach into Phoenix with the offsets of the build they were written for: they only
 // run where the native patches were installed (the checked build).

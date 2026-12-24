@@ -323,10 +323,11 @@ LOCATORS = {
 
 # --- fields
 
-# RequestOpts layouts core/rest.cpp knows: size -> the offset rest_encode_body reads that only that
-# layout has. 2.0.101989 added a None at +0x210 and moved everything from there on by 0x18, so the
-# read at +0x258 (0x2a0 layout) became +0x270 (0x2b8).
-OPTS_LAYOUTS = {0x2a0: 0x258, 0x2b8: 0x270}
+# RequestOpts layouts core/request_opts.h knows: an offset rest_encode_body reads -> the sizes that have it. 2.0.101989
+# added a None at +0x210 and moved everything from there on by 0x18, so the read at +0x258 (0x2a0 layout) became +0x270
+# (0x2b8). Canary 2.0.102155 (0x2e0) grew behind +0x280 and is read at +0x270 too: this function can't tell those two
+# apart, and with the smaller size Discord would read past Cinder's buffer.
+OPTS_LAYOUTS = {0x258: (0x2a0,), 0x270: (0x2b8, 0x2e0)}
 OPTS_COMMON = (0x178, 0x1b0)          # raw body and multipart: the fields Cinder sets, read in both
 
 
@@ -352,12 +353,14 @@ def _opts_reads(ins):
 def rest_opts_size(c, encode):
     """sizeof(RequestOpts) (field rest_opts_size; core/rest.cpp builds it for Cinder's own requests):
     the layout whose own offset rest_encode_body reads through its opts argument, besides the raw
-    body and multipart fields both layouts share. Exactly one layout must match, else MachOError
-    (and the field stays out of the map: the runtime then makes no requests of its own)."""
+    body and multipart fields all layouts share. Exactly one size must match, else MachOError
+    (and the field stays out of the map: the runtime then makes no requests of its own). So for now
+    only 0x2a0 is ever found. The bigger ones need the size from where routes copy their options
+    before rest_request, as phxpatch._rest_opts_size has it on x64."""
     reads = _opts_reads(c.ins(encode))
     if not all(o in reads for o in OPTS_COMMON):
         raise M.MachOError(f"rest_opts_size: rest_encode_body does not read opts+{OPTS_COMMON[0]:#x}/+{OPTS_COMMON[1]:#x}")
-    hits = [size for size, off in OPTS_LAYOUTS.items() if off in reads]
+    hits = [size for off, sizes in OPTS_LAYOUTS.items() if off in reads for size in sizes]
     if len(hits) != 1:
         raise M.MachOError(f"rest_opts_size: layouts matching rest_encode_body's reads: {[hex(h) for h in hits]}")
     return hits[0]

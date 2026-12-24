@@ -26,7 +26,7 @@
  */
 
 import { sendBotMessage } from "@api/Commands";
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, savedValue } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
@@ -290,11 +290,11 @@ function revealAll() {
     if (!me || !running) return;
     const pass = ++scan;
     const list = Object.values(ChannelStore.getMutableGuildChannels()) as any[];
-    const guilds = new Map<string, any>();
     let i = 0, count = 0;
     const step = () => {
         if (pass !== scan || !running) return;
         const t = now(), frames: any[] = [];
+        const guilds = new Map<string, any>();   // per slice: roles can change between two
         for (let n = 0; i < list.length && n < SCAN_MAX && now() - t < SCAN_MS; n++) {
             const ch = list[i++];
             const gid = ch?.guild_id;
@@ -524,7 +524,7 @@ export default definePlugin({
 
     start() {
         // Cinder stored this choice as "all" / "voice" / "voiceWithUsers" before it used Vencord's values.
-        const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[settings.store.channelFilter as any];
+        const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[savedValue("ShowHiddenChannels", "channelFilter") as string];
         if (old !== undefined) settings.store.channelFilter = old;
         running = true;
         selected = { id: null, at: 0, opened: false };

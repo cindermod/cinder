@@ -13,6 +13,7 @@
 #include "core/toast.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
 #ifdef __linux__
 void modal_redraw_any();   // ui/modal.cpp
@@ -27,6 +28,7 @@ void modal_redraw_any();   // ui/modal.cpp
 #include <string>
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -85,7 +87,7 @@ bool toast_install(uint8_t* /*exe*/) {
         return false;
     }
     MH_STATUS st = MH_CreateHook(current, (void*)&hook_current, (void**)&g_current_orig);
-    if (st == MH_OK) st = MH_EnableHook(current);
+    if (st == MH_OK) st = cinder_enable_hook(current);
     vp_log("toast: hook %s", MH_StatusToString(st));
     if (st != MH_OK) g_show = nullptr;
     return st == MH_OK;
@@ -98,7 +100,7 @@ void toast_show(const std::string& text, int kind) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_queue.size() >= 16) g_queue.pop_front();
-        g_queue.push_back({text.substr(0, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
+        g_queue.push_back({utf8_cut(text, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
         g_pending = true;
     }
     vp_log("toast: queued (kind %d, %zu bytes)", kind, text.size());

@@ -15,6 +15,7 @@
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -24,8 +25,12 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include "core/js.h"
+#include "core/request_opts.h"
+#include "core/guarded.h"
 #include "core/rest.h"
 #include "core/http_url.h"
+#include "core/platform.h"
 #include "core/symbols.h"
 #include "core/log.h"
 #include "core/log_clean.h"
@@ -37,6 +42,7 @@ const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
 bool cinder_rest_hooks_on();
 void cinder_rest_future_drop_raw(uint8_t* future);   // rest_future_drop is hooked by http.cpp
+void* cinder_bytes_drop_checked(const uint64_t* b);   // core/http.cpp: null unless it is Phoenix's code
 
 namespace {
 #ifdef __linux__
@@ -76,7 +82,6 @@ std::atomic<bool> g_broken{false};        // a request faulted: no more requests
 bool g_get_only = false;                  // CINDER_REST_GET_ONLY=1: Cinder's own requests are GET only (testing)
 Handle g_handle = {2, nullptr};           // captured once, one strong ref kept forever
 std::atomic<void*> g_client{nullptr};     // ArcInner<ClientInner>*, one strong ref kept forever
-void* g_client_slot = nullptr;            // what rest_request reads through &Client
 std::mutex g_capture_mu;
 
 struct Job {
@@ -84,6 +89,7 @@ struct Job {
     std::string path, body;
     RestDone done;
     std::string content_type;   // "" for JSON; read by Phoenix while the request runs
+    uint64_t may_change = 0, asked_ms = 0;
 };
 // Never freed: a detached thread still waits on the condition variable when the process exits,
 // and on Linux exit() runs static destructors; destroying a condition variable that has a waiter
@@ -137,33 +143,12 @@ bool make_waker() {
     return true;
 }
 
-// ---- RequestOpts, defaults as Phoenix's own routes write them inline. 0x2a0 bytes on 2.0.101321
-// and 2.0.101652; 0x2b8 on 2.0.101989, whose routes write one more None (qword -1) at +0x210 and
-// everything from the old +0x210 on 0x18 bytes later (billing route; encode_body's +0x258 read
-// moved to +0x270). The size comes from the map (field rest_opts_size, from the routes' copies).
-constexpr size_t kOptsOld = 0x2a0, kOptsNew = 0x2b8;
+// ---- RequestOpts: the defaults for each size are in core/request_opts.h. The size comes from the map (field
+// rest_opts_size, from the routes' copies).
 size_t g_opts_size = 0;
 const char kJson[] = "application/json";
 
-void default_opts(uint8_t* o) {
-    memset(o, 0, g_opts_size);
-    auto q = [o](size_t off, int64_t v) { memcpy(o + off, &v, 8); };
-    auto d = [o](size_t off, int32_t v) { memcpy(o + off, &v, 4); };
-    size_t late = g_opts_size == kOptsNew ? 0x18 : 0;   // shift of the fields from +0x210 on
-    q(0x000, 2);
-    q(0x0b0, -1);
-    q(0x0d0, 0); q(0x0d8, 8); q(0x0e0, 0);   // empty Vec {cap, dangling ptr, len}
-    q(0x0e8, 0); q(0x0f0, 8); q(0x0f8, 0);
-    q(0x100, -1);
-    q(0x148, -1);
-    q(0x160, -1);
-    q(0x178, -1);   // no raw body
-    q(0x1b0, -1);   // no multipart
-    q(0x1e0, -1);
-    q(0x1f8, -1);
-    if (late) q(0x210, -1);
-    d(0x218 + late, -1); d(0x228 + late, -1); d(0x238 + late, -1);
-}
+void default_opts(uint8_t* o) { request_opts::defaults(o, g_opts_size); }
 
 // Raw body: the branch encode_body takes for Phoenix's raw-JSON routes. The content type String
 // {cap 0 (never freed), "application/json" or a multipart form's} at +0x178, Bytes at +0x190 over
@@ -191,9 +176,9 @@ bool set_body(uint8_t* o, const std::string& body, const std::string& content_ty
 }
 
 // ---- Calls into Phoenix, each guarded: a Rust panic or fault must not take Discord down.
-uint8_t* safe_request(void* method, const std::string& path, uint8_t* opts) {
+uint8_t* safe_request(void** client, void* method, const std::string& path, uint8_t* opts) {
     SEH_TRY {
-        return g_request(&g_client_slot, method, path.data(), path.size(), nullptr, opts);
+        return g_request(client, method, path.data(), path.size(), nullptr, opts);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
@@ -255,37 +240,63 @@ std::string json_str(const char* s) {
     return o + "\"";
 }
 
+void drop_body(BytesDrop drop, const uint64_t* b) {
+    SEH_TRY { drop((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+constexpr size_t kMaxAnswer = size_t(256) << 20;
+// The response's body, a Bytes {vtable, ptr, len, data}, copied and then freed with Phoenix's own drop.
+// One that does not read as a Bytes is left alone: a small leak instead of a call to somewhere.
 bool take_body(int64_t* out, std::string* body) {
-    SEH_TRY {
-        uint64_t* b = (uint64_t*)((uint8_t*)out + 0x68);
-        body->assign((const char*)b[1], (size_t)b[2]);
-        ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
-        return true;
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    const uint64_t* b = (const uint64_t*)((const uint8_t*)out + 0x68);   // in run()'s own buffer
+    BytesDrop drop = (BytesDrop)cinder_bytes_drop_checked(b);
+    if (!drop || !guarded_string((const void*)b[1], (size_t)b[2], kMaxAnswer, body)) return false;
+    drop_body(drop, b);
+    return true;
 }
 
 void finish(Job& j, int status, std::string body, std::string error) {
     if (j.done) j.done(status, std::move(body), std::move(error));
 }
+bool finished(Job& j, int status, std::string body, std::string error) {
+    finish(j, status, std::move(body), std::move(error));
+    return true;
+}
 
-void send(Job& j) {
-    if (g_broken) return finish(j, 0, {}, "REST is off after an earlier failure");
-    if (!g_client.load()) return finish(j, 0, {}, "Phoenix has not sent a request yet");
-    if (g_get_only && j.method != 1) return finish(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
+// False: nothing was done, as an account began to sign in just now.
+bool send(Job& j) {
+    if (g_broken) return finished(j, 0, {}, "REST is off after an earlier failure");
+    if (!g_client.load()) return finished(j, 0, {}, "Phoenix has not sent a request yet");
+    if (g_get_only && j.method != 1) return finished(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
     uint8_t method[24] = {};
     method[0] = (uint8_t)j.method;
     uint8_t* opts = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, g_opts_size);
-    if (!opts) return finish(j, 0, {}, "out of memory");
+    if (!opts) return finished(j, 0, {}, "out of memory");
     default_opts(opts);
     if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
         HeapFree(GetProcessHeap(), 0, opts);
-        return finish(j, 0, {}, "no body support");
+        return finished(j, 0, {}, "no body support");
     }
-    uint8_t* fut = safe_request(method, j.path, opts);
+    // What the request reads the client through (rest_request's &Client): it keeps this address, and reads it at every poll
+    // and try. So each request has its own, which rest_capture doesn't change, and it lives as long as the request: that is
+    // polled and freed here, and one that faulted is never touched again.
+    void* client;
+    ChangeTurn turn;
+    {
+        std::lock_guard<std::mutex> lk(g_capture_mu);
+        client = g_client.load();
+        turn = rest_turn(j, plat::now_ms());   // (it waited, and the accounts may have changed meanwhile)
+    }
+    if (turn != ChangeTurn::go) {
+        HeapFree(GetProcessHeap(), 0, opts);
+        if (turn == ChangeTurn::wait) return false;
+        return finished(j, 0, {}, kRestHeld);
+    }
+    uint8_t* fut = safe_request(&client, method, j.path, opts);
     if (!fut) {
         g_broken = true;
         vp_log("rest: rest_request faulted, REST off");
-        return finish(j, 0, {}, "request failed");
+        return finished(j, 0, {}, "request failed");
     }
     int64_t out[0x12] = {};
     ULONGLONG deadline = GetTickCount64() + 30000;
@@ -324,18 +335,18 @@ void send(Job& j) {
     HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
     vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
            error.empty() ? "" : ", ", error.c_str());
-    finish(j, status, std::move(body), std::move(error));
+    return finished(j, status, std::move(body), std::move(error));
 }
 
 [[noreturn]] void serve();
 
-void run(Job& j) {
+bool run(Job& j) {
 #ifdef __linux__
     // A Rust panic unwinds into this thread as a foreign exception (Windows: the SEH guards take
     // it). Rust aborts the process if a caught one is ever released, so the handler is never left:
     // this thread goes on from inside it, refusing requests (g_broken).
     try {
-        send(j);
+        return send(j);
     } catch (...) {
         g_broken = true;
         vp_log("rest: Phoenix panicked in a request, REST off");
@@ -343,7 +354,7 @@ void run(Job& j) {
         serve();
     }
 #else
-    send(j);
+    return send(j);
 #endif
 }
 
@@ -352,11 +363,16 @@ void serve() {
         Job j;
         {
             std::unique_lock<std::mutex> lk(jobq().mu);
-            jobq().cv.wait(lk, [] { return !jobq().jobs.empty(); });
-            j = std::move(jobq().jobs.front());
-            jobq().jobs.pop_front();
+            std::deque<Job>& jobs = jobq().jobs;
+            size_t i;
+            while (jobq().cv.wait(lk, [&] { return !jobs.empty(); }), (i = rest_next(jobs, plat::now_ms())) == jobs.size())
+                jobq().cv.wait_for(lk, std::chrono::milliseconds(50));   // all of them wait for a login
+            j = std::move(jobs[i]);
+            jobs.erase(jobs.begin() + (std::ptrdiff_t)i);
         }
-        run(j);
+        if (run(j)) continue;
+        std::lock_guard<std::mutex> lk(jobq().mu);
+        jobq().jobs.push_front(std::move(j));
     }
 }
 
@@ -380,6 +396,19 @@ void* read_client(const uint8_t* future) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
+// One more strong reference to the client, when `inner` looks like an ArcInner {strong, weak, ..} in
+// use. future+0x18 is not checked per build: on one where it is something else, adding to it would
+// change memory that isn't ours.
+bool take_client_ref(void* inner) {
+    SEH_TRY {
+        const uint64_t* n = (const uint64_t*)inner;
+        constexpr uint64_t kMost = 1ull << 32;
+        if (((uintptr_t)inner & 7) || n[0] == 0 || n[0] > kMost || n[1] == 0 || n[1] > kMost) return false;
+        _InterlockedIncrement64((volatile LONG64*)inner);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void safe_try_current(Handle* h) {
     SEH_TRY { g_try_current(h); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { h->tag = 2; }
 }
@@ -387,20 +416,25 @@ void safe_try_current(Handle* h) {
 
 void rest_capture(const uint8_t* future) {
     if (!g_ready) return;
+    const uint64_t accounts = cinder_js_accounts_epoch();
     void* inner = read_client(future);
-    if (!inner || inner == g_client.load()) return;
-    std::lock_guard<std::mutex> lk(g_capture_mu);
-    if (inner == g_client.load()) return;
+    if (!inner) return;
+    std::lock_guard<std::mutex> lk(g_capture_mu);   // the client and what is known about it change together (run)
+    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts, inner);
     if (g_handle.tag == 2) {
         Handle h = {2, nullptr};
         safe_try_current(&h);
         if (h.tag > 1) { vp_log("rest: no tokio runtime on Phoenix's REST thread (tag %llu)", (unsigned long long)h.tag); return; }
         g_handle = h;   // try_current returned a clone: that reference is ours to keep
     }
-    _InterlockedIncrement64((volatile LONG64*)inner);   // ArcInner strong count; never released
-    g_client_slot = inner;
+    if (!take_client_ref(inner)) {   // never released
+        static bool told = false;   // under g_capture_mu
+        if (!told) { told = true; vp_log("rest: Phoenix's REST client is not where it is expected on this build, RestAPI waits for one that is"); }
+        return;
+    }
     void* was = g_client.exchange(inner);
     vp_log("rest: %s Phoenix's REST client", was ? "switched to another" : "captured");
+    cinder_js_rest_client_seen(accounts, inner);
 }
 
 void rest_install() {
@@ -422,9 +456,9 @@ void rest_install() {
         vp_log("rest: symbols missing, RestAPI off");
         return;
     }
-    int64_t opts_size = cinder_field("rest_opts_size", (int64_t)kOptsOld);
-    if (opts_size != (int64_t)kOptsOld && opts_size != (int64_t)kOptsNew) {
-        vp_log("rest: RequestOpts is %#llx bytes on this build (known: 0x2a0, 0x2b8), RestAPI off",
+    int64_t opts_size = cinder_field("rest_opts_size", (int64_t)request_opts::kOld);
+    if (!request_opts::known(opts_size)) {
+        vp_log("rest: RequestOpts is %#llx bytes on this build (known: 0x2a0, 0x2b8, 0x2e0), RestAPI off",
                (unsigned long long)opts_size);
         return;
     }
@@ -441,7 +475,7 @@ void rest_install() {
 bool path_ok(const std::string& p) { return api_path_ok(p); }
 
 void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
-                 const std::string& content_type) {
+                 const std::string& content_type, uint64_t may_change) {
     if (!g_ready || !path_ok(path)) {
         if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
         return;
@@ -459,6 +493,6 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    jobq().jobs.push_back({method, path, body, std::move(done), content_type});
+    jobq().jobs.push_back({method, path, body, std::move(done), content_type, may_change, plat::now_ms()});
     jobq().cv.notify_one();
 }
