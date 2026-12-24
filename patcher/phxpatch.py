@@ -8,7 +8,7 @@ refuses, so a changed build fails loudly instead of being corrupted.
 Usage:
   python phxpatch.py check  <Discord.exe>              # locate only, print plan
   python phxpatch.py patch  <Discord.exe> <out.exe>    # write patched copy
-  python phxpatch.py access-check <Discord.exe>        # can the app-access patch open the gate here?
+  python phxpatch.py access-check <Discord.exe>        # can the app-access patch open the gate here? (x64 or ARM64)
 """
 import sys, bisect, functools, hashlib, mmap, re, struct
 import numpy as np
@@ -11386,6 +11386,345 @@ def app_access_check(img):
     except PatchError as e:
         return str(e)
 
+
+# The same gate in the Windows ARM64 build (Discord.exe for Windows on ARM), followed link for link
+# as above on ARM64 code. Every function on the way must be a .pdata function of its own.
+#   X, the exposure log: small, makes the address of an experiment's name (adrp + add), calls W
+#     once (bl), tests the answer against 2 (`[and wN, w0, #0xff;] cmp wN, #2`) and ends in a tail b;
+#   W: a small function whose second bl is E, with nothing written to x1..x7 between its first two;
+#   E: the start of a function, an adrp + add/ldr in it lands near an experiment's slot, called by
+#     W and by exactly one other function B, and reached in no other way (no b, b.cond, cbz/cbnz,
+#     tbz/tbnz, no range-extension thunk with a third caller, no adrp + add of its address outside
+#     a thunk, no pointer to it in .rdata/.data);
+#   B: small, writes nothing to x1..x7 before `bl E`, then `[and wN, w0, #0xff;] cmp wN, #1;
+#     cset w0, eq` and from there only its epilogue (directly, or through one b inside B) to ret.
+# The edit: that cset becomes `mov w0, #1` (B answers yes), as `sete al` -> `mov al, 1; nop` on
+# x64. E and the exposure log stay as they are.
+ACCESS_STOCK_ARM64 = bytes.fromhex("e0179f1a")   # cset w0, eq
+ACCESS_OPEN_ARM64 = bytes.fromhex("20008052")    # mov w0, #1
+ACCESS_OLD_ARM64 = bytes.fromhex("20008052c0035fd6")   # mov w0, #1; ret: an evaluator changed itself
+_ACCESS_SMALL_ARM64 = 0x80                       # most bytes X and W may have
+_ACCESS_GATE_MAX_ARM64 = 0x60                    # most bytes B may have
+_ACCESS_PIECE_ARM64 = 1 << 20                    # instructions per piece of .text (4 MB)
+_ARGS_ARM64 = {f"{p}{n}" for p in "xw" for n in range(1, 8)}   # the second to eighth argument
+
+
+class _AccessArm64:
+    """What the ARM64 finder needs of a pe_arm64.PeArm64Image: functions from .pdata, file bytes
+    by rva, and code read in pieces (the 400 MB of code is never copied whole)."""
+
+    def __init__(self, img):
+        from capstone import CS_ARCH_ARM64, CS_MODE_ARM
+        self.img = img
+        begin, n = img.pdata()
+        order = np.argsort(begin, kind="stable")
+        self.begin, self.length = begin[order], n[order]
+        self.cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        self.cs.detail = True
+        self.t0, self.nwords = img.text_rva, len(img.text)
+
+    def off(self, rva, n=1):
+        for srva, _vs, fo, fs in self.img.segs.values():
+            if srva <= rva and rva + n <= srva + fs:
+                return fo + rva - srva
+        raise PatchError(f"app-access: rva {rva:#x} is not in the file")
+
+    def bytes_at(self, rva, n):
+        o = self.off(rva, n)
+        return bytes(self.img.data[o:o + n])
+
+    def func_of(self, rva):
+        """(begin, end) of the .pdata function holding rva."""
+        i = int(np.searchsorted(self.begin, rva, side="right")) - 1
+        if i < 0 or not self.begin[i] <= rva < self.begin[i] + self.length[i]:
+            raise PatchError(f"app-access: {rva:#x} isn't inside a function of the exception directory")
+        return int(self.begin[i]), int(self.begin[i] + self.length[i])
+
+    def disasm(self, beg, end):
+        code = list(self.cs.disasm(self.bytes_at(beg, end - beg), beg))
+        if sum(x.size for x in code) != end - beg:
+            raise PatchError(f"app-access: {beg:#x}..{end:#x} doesn't read as ARM64 code throughout")
+        return code
+
+    def thunk_target(self, rva):
+        """Where a range-extension thunk (adrp x16; add x16, x16, #lo; br x16) at rva goes, else None."""
+        try:
+            w0, w1, w2 = struct.unpack("<3I", self.bytes_at(rva, 12))
+        except PatchError:
+            return None
+        if (w0 & 0x9F00001F) != 0x90000010 or (w1 & 0xFFC003FF) != 0x91000210 or w2 != 0xD61F0200:
+            return None
+        imm = (((w0 >> 5) & 0x7FFFF) << 2) | ((w0 >> 29) & 3)
+        imm -= (1 << 21) if imm & (1 << 20) else 0
+        return (rva & ~0xFFF) + (imm << 12) + ((w1 >> 10) & 0xFFF)
+
+    def pieces(self):
+        """(pc int64 array, words int64 array) for .text, piece by piece, each with 8 more words
+        after it (an adrp's add may lie in the next piece)."""
+        for at in range(0, self.nwords, _ACCESS_PIECE_ARM64):
+            w = self.img.text[at:min(at + _ACCESS_PIECE_ARM64 + 8, self.nwords)].astype(np.int64)
+            yield self.t0 + 4 * (at + np.arange(len(w), dtype=np.int64)), w, min(_ACCESS_PIECE_ARM64, self.nwords - at)
+
+    def made_addresses(self, targets):
+        """[(site, target)]: every adrp followed within 5 instructions by an add to the same register
+        whose sum is one of targets (the adrp's rva first)."""
+        pages = np.array(sorted({t >> 12 for t in targets}), dtype=np.int64)
+        out = []
+        for pc, w, n in self.pieces():
+            i = np.nonzero((w[:n] & 0x9F000000) == 0x90000000)[0]
+            imm = ((w[i] >> 29) & 3) | (((w[i] >> 5) & 0x7FFFF) << 2)
+            imm = np.where(imm & (1 << 20), imm - (1 << 21), imm)
+            page = (pc[i] >> 12) + imm
+            for k in np.nonzero(np.isin(page, pages))[0]:
+                j0, rd = int(i[k]), int(w[i[k]] & 31)
+                for j in range(j0 + 1, min(j0 + 6, len(w))):
+                    x = int(w[j])
+                    if (x & 0xFF800000) == 0x91000000 and ((x >> 5) & 31) == rd:   # add Xd, Xrd, #imm12
+                        t = (int(page[k]) << 12) + ((x >> 10) & 0xFFF)
+                        if t in targets:
+                            out.append((int(pc[j0]), t))
+                        break
+        return out
+
+    def branches_to(self, targets):
+        """{target: [(site, kind)]} of every b, bl, b.cond, cbz/cbnz and tbz/tbnz in .text that lands on one
+        of targets (kind "bl" or "jump")."""
+        tg = np.array(sorted(targets), dtype=np.int64)
+        out = {t: [] for t in targets}
+
+        def sx(v, bits):
+            return np.where(v & (1 << (bits - 1)), v - (1 << bits), v)
+        for pc, w, n in self.pieces():
+            w, pc = w[:n], pc[:n]
+            for mask, imm in (((w & 0x7C000000) == 0x14000000, sx(w & 0x3FFFFFF, 26)),
+                              ((w & 0xFF000010) == 0x54000000, sx((w >> 5) & 0x7FFFF, 19)),
+                              ((w & 0x7E000000) == 0x34000000, sx((w >> 5) & 0x7FFFF, 19)),
+                              ((w & 0x7E000000) == 0x36000000, sx((w >> 5) & 0x3FFF, 14))):
+                i = np.nonzero(mask)[0]
+                d = pc[i] + 4 * imm[i]
+                for k in np.nonzero(np.isin(d, tg))[0]:
+                    x = int(w[i[k]])
+                    kind = "bl" if (x & 0xFC000000) == 0x94000000 else "jump"
+                    out[int(d[k])].append((int(pc[i[k]]), kind))
+        return out
+
+    def pointers_to(self, targets):
+        """[(slot, target)]: 8-aligned words of .rdata/.data that hold ImageBase + target (pointers
+        are absolute on disk)."""
+        base, out = self.img.image_base, []
+        want = np.array([base + t for t in sorted(targets)], dtype=np.uint64)
+        for name in (".rdata", ".data"):
+            s = self.img.secs.get(name)
+            if not s or s[1] < 8:
+                continue
+            rva, size, fo = s
+            q = np.frombuffer(self.img.data, dtype="<u8", count=size // 8, offset=fo)
+            for i in np.nonzero(np.isin(q, want))[0]:
+                out.append((rva + int(i) * 8, int(q[i]) - base))
+        return out
+
+
+def _arm64_target(x):
+    """The branch target of a b/bl/b.cond, else None."""
+    op = x.op_str.split(", ")[-1]
+    return int(op[1:], 16) if op.startswith("#0x") else None
+
+
+def _arm64_writes(code, beg, end):
+    """Instructions in beg..end that write one of x1..x7 (w1..w7)."""
+    out = []
+    for x in code:
+        if beg <= x.address < end and x.mnemonic != "bl":
+            names = {x.reg_name(r) for r in x.regs_access()[1]}
+            if names & _ARGS_ARM64:
+                out.append(f"{x.mnemonic} {x.op_str} at {x.address:#x}")
+    return out
+
+
+def _arm64_answer(code, k, want):
+    """Index of `cmp wN, #want` that tests the answer of the bl at code[k]: right after it, or after
+    `and wN, w0, #0xff` right after it. None when it isn't there."""
+    reg, i = "w0", k + 1
+    if i < len(code) and code[i].mnemonic == "and":
+        ops = code[i].op_str.split(", ")
+        if len(ops) != 3 or ops[1] != "w0" or ops[2] != "#0xff" or not ops[0].startswith("w"):
+            return None
+        reg, i = ops[0], i + 1
+    if i < len(code) and code[i].mnemonic == "cmp" and code[i].op_str in (f"{reg}, #{want}", f"{reg}, #{want:#x}"):
+        return i
+    return None
+
+
+def _arm64_epilogue(code, at, beg, end, hops=1):
+    """True when from at (inside beg..end) only epilogue instructions run up to a ret: ldp/ldr from
+    sp, add sp, sp, #n, nothing that writes w0 or x0, and at most one b inside the function."""
+    by = {x.address: x for x in code}
+    while True:
+        x = by.get(at)
+        if x is None:
+            return False
+        if x.mnemonic == "ret" and x.op_str == "":
+            return True
+        if x.mnemonic == "b":
+            t = _arm64_target(x)
+            if hops == 0 or t is None or not beg <= t < end:
+                return False
+            hops, at = hops - 1, t
+            continue
+        ops = x.op_str.split(", ")
+        names = {x.reg_name(r) for r in x.regs_access()[1]}
+        if names & {"w0", "x0"}:
+            return False
+        if x.mnemonic in ("ldp", "ldr") and "[sp" in x.op_str:
+            pass
+        elif x.mnemonic == "add" and ops[:2] == ["sp", "sp"] and len(ops) == 3 and ops[2].startswith("#"):
+            pass
+        else:
+            return False
+        at += 4
+
+
+def app_access_gate_arm64(img):
+    """(rva, bytes there) of the `cset w0, eq` in the gate's question B of a Windows ARM64
+    Discord.exe (a pe_arm64.PeArm64Image); PatchError when anything on the way doesn't fit
+    exactly. The bytes are ACCESS_STOCK_ARM64, or ACCESS_OPEN_ARM64 where it was opened already."""
+    a = _AccessArm64(img)
+    strs = {name: img.strings(name) for name in APP_ACCESS_EXPERIMENTS}
+    if not any(strs.values()):
+        raise PatchError("no phoenix-app-access experiment in this build (gate moved?)")
+    # the names' slots (&'static str: pointer, length) and the pointers to those, as on x64
+    lengths = {}
+    for name, rvas in strs.items():
+        for st in rvas:
+            lengths.setdefault(st, set()).add(len(name))
+    slots = {slot for slot, st in a.pointers_to(set(lengths))
+             if struct.unpack("<Q", a.bytes_at(slot + 8, 8))[0] in lengths[st]}
+    if slots:
+        slots |= {p for p, _ in a.pointers_to(slots)}
+    # 1. the exposure log X
+    logs = set()
+    for site, _ in a.made_addresses({st for v in strs.values() for st in v}):
+        try:
+            beg, end = a.func_of(site)
+        except PatchError:
+            continue
+        if end - beg > _ACCESS_SMALL_ARM64:
+            continue
+        code = a.disasm(beg, end)
+        bls = [k for k, x in enumerate(code) if x.mnemonic == "bl"]
+        if len(bls) != 1 or code[-1].mnemonic != "b" or _arm64_answer(code, bls[0], 2) is None:
+            continue
+        w = _arm64_target(code[bls[0]])
+        if w is not None:
+            logs.add((beg, a.thunk_target(w) or w))
+    if len(logs) != 1:
+        raise PatchError(f"app-access: {len(logs)} exposure logs for the experiments, expected 1")
+    _, w = logs.pop()
+    # 2. the wrapper W and its second call, the evaluator E
+    wb, we = a.func_of(w)
+    if wb != w or we - wb > _ACCESS_SMALL_ARM64:
+        raise PatchError(f"app-access: the log's call {w:#x} isn't a small function of its own")
+    wcode = a.disasm(wb, we)
+    wcalls = [x for x in wcode if x.mnemonic == "bl"]
+    if len(wcalls) < 2 or _arm64_target(wcalls[1]) is None:
+        raise PatchError(f"app-access: wrapper {w:#x} makes {len(wcalls)} calls, the evaluator isn't the second")
+    e = _arm64_target(wcalls[1])
+    e = a.thunk_target(e) or e
+    args = _arm64_writes(wcode, wcalls[0].address + 4, wcalls[1].address)
+    if args:
+        raise PatchError(f"app-access: the wrapper gives evaluator {e:#x} more than one argument ({args[0]})")
+    eb, ee = a.func_of(e)
+    if eb != e:
+        raise PatchError(f"app-access: evaluator {e:#x} isn't the start of a function")
+    if a.bytes_at(e, 8) == ACCESS_OLD_ARM64:
+        raise AccessChanged("app-access: this isn't Discord's own program any more. An older patch changed it "
+                            f"(evaluator {e:#x} always answers yes). Install Discord again, then Cinder can use it")
+    ecode = a.disasm(eb, ee)
+    pages, near = {}, False
+    for x in ecode:
+        ops = x.op_str.split(", ")
+        if x.mnemonic == "adrp":
+            pages[ops[0]] = int(ops[1][1:], 16)
+        elif x.mnemonic in ("add", "ldr") and len(ops) == 3:
+            base_reg, imm = ops[1].strip("[]!"), ops[2].strip("[]!")
+            if base_reg in pages and imm.startswith("#"):
+                t = pages[base_reg] + int(imm[1:], 0)
+                near = near or any(abs(t - s) <= _ACCESS_NEAR for s in slots)
+                if x.mnemonic == "add":
+                    pages[ops[0]] = t
+    if not near:
+        raise PatchError(f"app-access: evaluator {e:#x} doesn't point at an experiment definition")
+    # 3. everything that reaches E: through thunks, too
+    made = [s for s, _ in a.made_addresses({e})]
+    thunks = [s for s in made if a.thunk_target(s) == e]
+    other_made = [s for s in made if s not in thunks]
+    hits = a.branches_to({e, *thunks})
+    sites = [s for t in hits for s, k in hits[t] if k == "bl"]
+    jumps = [s for t in hits for s, k in hits[t] if k == "jump" and not eb <= s < ee]
+    used = ([f"a jump at {j:#x}" for j in sorted(jumps)] + [f"its address in the code at {s:#x}" for s in other_made]
+            + [f"a pointer at {p:#x}" for p, _ in a.pointers_to({e, *thunks})])
+    others = []
+    for c in sites:
+        try:
+            cb, _ = a.func_of(c)
+        except PatchError:
+            cb = None
+        if cb != wb:
+            others.append(c)
+    if len(sites) != 2 or len(others) != 1:
+        raise PatchError(f"app-access: evaluator {e:#x} has {len(sites)} callers, expected the wrapper and one more")
+    if used:
+        raise PatchError(f"app-access: evaluator {e:#x} is used in another way, too ({used[0]})")
+    # 4. the question B
+    c = others[0]
+    bb, be = a.func_of(c)
+    if be - bb > _ACCESS_GATE_MAX_ARM64:
+        raise PatchError(f"app-access: the evaluator's other caller {bb:#x} has {be - bb:#x} bytes, more than a question")
+    code = a.disasm(bb, be)
+    k = next((i for i, x in enumerate(code) if x.address == c), None)
+    if k is None:
+        raise PatchError(f"app-access: the call at {c:#x} isn't an instruction of {bb:#x}")
+    args = _arm64_writes(code, bb, c)
+    if args:
+        raise PatchError(f"app-access: {bb:#x} gives evaluator {e:#x} more than one argument ({args[0]})")
+    i = _arm64_answer(code, k, 1)
+    at = code[i].address + 4 if i is not None else None
+    now = a.bytes_at(at, 4) if at is not None and at < be else None
+    if now not in (ACCESS_STOCK_ARM64, ACCESS_OPEN_ARM64) or not _arm64_epilogue(code, at + 4, bb, be):
+        raise PatchError(f"app-access: {bb:#x} doesn't end in `bl E; cmp w0, #1; cset w0, eq; ret`")
+    return at, now
+
+
+def patch_app_access_arm64(img):
+    """[(rva, old, new, why)] for a Windows ARM64 Discord.exe: the gate's question answers yes.
+    Where it was opened already, the edit keeps the bytes as they are."""
+    at, now = app_access_gate_arm64(img)
+    why = "the access gate's question answers yes (cset w0, eq -> mov w0, #1)"
+    return [(at, now, ACCESS_OPEN_ARM64, why + (", opened already" if now == ACCESS_OPEN_ARM64 else ""))]
+
+
+def unpatch_app_access_arm64(img):
+    """As unpatch_app_access, for a Windows ARM64 Discord.exe."""
+    try:
+        at, now = app_access_gate_arm64(img)
+    except AccessChanged:
+        raise
+    except PatchError:
+        return []
+    return [(at, now, ACCESS_STOCK_ARM64, "the access gate's question asks again (mov w0, #1 -> cset w0, eq)")] if now == ACCESS_OPEN_ARM64 else []
+
+
+def is_arm64_pe(path):
+    """True when path is a PE for ARM64 (machine 0xaa64)."""
+    with open(path, "rb") as f:
+        head = f.read(0x400)
+    if len(head) < 0x40 or head[:2] != b"MZ":
+        return False
+    pe = struct.unpack_from("<I", head, 0x3C)[0]
+    if pe + 6 > len(head) or head[pe:pe + 4] != b"PE\0\0":
+        return False
+    return struct.unpack_from("<H", head, pe + 4)[0] == 0xAA64
+
 # (name, function, binaries it applies to)
 PATCHES = [
     ("crash-reports-off", patch_crash_reports_off, ("discord.exe", "discord_clips.exe")),
@@ -11427,15 +11766,20 @@ def main(argv):
         print(__doc__)
         return 2
     if argv[1] == "access-check":
-        img = globals().get("MappedImage", Image)(argv[2])
+        arm64 = is_arm64_pe(argv[2])
+        if arm64:
+            import pe_arm64
+            img = pe_arm64.PeArm64Image(argv[2])
+        else:
+            img = globals().get("MappedImage", Image)(argv[2])
         try:
-            at, now = app_access_gate(img)
+            at, now = (app_access_gate_arm64 if arm64 else app_access_gate)(img)
         except PatchError as e:
             print(f"no: {e}")
             return 1
         finally:
             getattr(img, "close", lambda: None)()
-        state = "Discord's own" if now == ACCESS_STOCK else "opened"
+        state = "Discord's own" if now in (ACCESS_STOCK, ACCESS_STOCK_ARM64) else "opened"
         print(f"yes: Cinder can open the access gate on this build (rva {at:#x}: {now.hex()}, {state})")
         return 0
     img = Image(argv[2])
