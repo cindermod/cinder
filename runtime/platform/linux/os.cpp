@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <cstring>
 #include <memory>
@@ -91,19 +92,16 @@ bool os_spawn(const char* const* argv) {
     return true;
 }
 
-// The exit status of a child, waited for at most ms (-1: a signal ended it, or it was still running and
-// is killed). The child has to be ours alone.
+// The exit status of a child, waited for at most ms: -1 when a signal ended it, kStillRunning. The child
+// has to be ours alone.
 static int wait_exit(pid_t pid, int ms) {
-    int st = 0;
-    for (int waited = 0;; waited += 10) {
-        pid_t r = waitpid(pid, &st, ms < 0 ? 0 : WNOHANG);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    for (;;) {
+        int st = 0;
+        pid_t r = waitpid(pid, &st, WNOHANG);
         if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
         if (r < 0 && errno != EINTR) return -1;
-        if (ms >= 0 && waited >= ms) {
-            kill(pid, SIGKILL);
-            waitpid(pid, &st, 0);
-            return -1;
-        }
+        if (std::chrono::steady_clock::now() >= end) return kStillRunning;
         usleep(10 * 1000);
     }
 }
@@ -111,15 +109,9 @@ static int wait_exit(pid_t pid, int ms) {
 int os_run_a_while(const char* const* argv, int ms) {
     pid_t pid;
     if (!spawn(argv, -1, -1, &pid)) return -1;
-    for (int waited = 0; waited <= ms; waited += 10) {
-        int st = 0;
-        pid_t r = waitpid(pid, &st, WNOHANG);
-        if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-        if (r < 0 && errno != EINTR) return -1;
-        usleep(10 * 1000);
-    }
-    std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
-    return kStillRunning;
+    int status = wait_exit(pid, ms);
+    if (status == kStillRunning) std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
+    return status;
 }
 
 int os_feed(const char* const* argv, const std::string& input, int timeout_ms) {
@@ -137,7 +129,12 @@ int os_feed(const char* const* argv, const std::string& input, int timeout_ms) {
     pid_t pid;
     bool ok = spawn(argv, in, -1, &pid);
     close(in);
-    return ok ? wait_exit(pid, timeout_ms) : -1;
+    int status = ok ? wait_exit(pid, timeout_ms) : -1;
+    if (status != kStillRunning) return status;
+    int st;
+    kill(pid, SIGKILL);
+    waitpid(pid, &st, 0);
+    return -1;
 }
 
 std::string os_run(const char* const* argv, int* status) {

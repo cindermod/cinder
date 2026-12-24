@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include <windows.h>
 #include "core/platform.h"
 #include "core/symbols.h"
 
@@ -122,6 +123,7 @@ static void no_programs() {
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     g_dir = argv[2];
+    cinder_fault_handler_install();   // (the runtime's constructor does)
     std::thread(ui_thread).detach();
     setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 
