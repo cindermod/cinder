@@ -39,6 +39,22 @@ feat(core)!: drop the old symbol map format
   - The titles git and GitHub write themselves: `Merge pull request #...`, `Merge branch ...`, `Revert "..."`.
   - `fixup!` and `squash!` commits.
 
+### Milestones
+
+The website's About page has a timeline of Cinder's big steps, made from the commits. For one of those, add a line to the
+last paragraph of the message of the commit, or of the merge that brings it in:
+
+```
+feat(linux): colour Discord with themes
+
+X-Milestone: Themes work on Linux.
+```
+
+- **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
+- **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
+- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
+- **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
+
 ### Checking titles
 
 `tools/commit-title.mjs` checks titles.

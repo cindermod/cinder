@@ -2964,7 +2964,7 @@ def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
 # How each log of Cinder's began before it had its first line.
 OLD = {"vpcore": "12:00:01.250 SECRET\nmore SECRET\n", "launcher": "2026-12-22 12:00:01,250 INFO SECRET\nmore SECRET\n",
        "install": "\n===== 2026-12-22T12:00:01  install.sh SECRET  (ok)\nmore SECRET\n"}
-OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["launcher"]
+OLD["cindercore"], OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["vpcore"], OLD["launcher"]
 
 
 def test_what_a_log_begins_with(tmp_path):
@@ -2999,9 +2999,9 @@ def test_what_a_log_begins_with(tmp_path):
 
 
 def test_every_log_from_before_is_started_again(tmp_path):
-    """Once, whichever of Cinder's programs starts first: vpcore.log and cinder.log too, the older halves, all channels."""
+    """Once, whichever of Cinder's programs starts first: cindercore.log, vpcore.log and cinder.log too, the older halves, all channels."""
     logs = [os.path.join(folder, name + end) for folder in ("", "ptb", "canary")
-            for name in ("vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
+            for name in ("cindercore", "vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
     for d in ("ptb", "canary"):
         os.makedirs(tmp_path / d)
     for p in logs:
@@ -3032,7 +3032,8 @@ def not_logs(folder):
         f.write("12:00 my own letter\n")
     same = lambda: open(letter).read() == "12:00 my own letter\n"
     os.link(letter, os.path.join(folder, "launcher.log"))
-    made["launcher.log"] = lambda: same() and os.stat(letter).st_nlink == 2
+    os.link(letter, os.path.join(folder, "cindercore.log"))
+    made["launcher.log"] = made["cindercore.log"] = lambda: same() and os.stat(letter).st_nlink == 3
     os.mkdir(os.path.join(folder, "redirect.log"))
     made["redirect.log"] = lambda: os.path.isdir(os.path.join(folder, "redirect.log")) and not os.listdir(os.path.join(folder, "redirect.log"))
     try:        # needs a privilege on Windows
@@ -3319,6 +3320,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         (fine / "install.log").write_text(OLD["install"])
         (fine / "launcher.log").write_text(OLD["launcher"])
         (fine / "vpcore.log").write_text("12:00 my own letter\n")
+        (fine / "cindercore.log").write_text("12:00 my own letter\n")
         folder_link(str(fine), str(root / "b" / "Cinder"))
         (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
         if shell == run_sh:
@@ -3344,7 +3346,7 @@ $DryRun = $true; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/log'; Keep-Log 'ok';
             assert untouched(), (shell, name, said)
         if "install.log" in made:
             assert "not logged" in said or "isn't logged" in said, (shell, said)
-        assert (fine / "vpcore.log").read_text() == "12:00 my own letter\n", (shell, said)
+        assert (fine / "vpcore.log").read_text() == (fine / "cindercore.log").read_text() == "12:00 my own letter\n", (shell, said)
         text = (fine / "install.log").read_text(encoding="utf-8")
         assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)  # private-check: ok, made up
         assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)  # private-check: ok, made up

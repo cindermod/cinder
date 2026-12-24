@@ -1630,7 +1630,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             c["last"], c["code"] = stamp(), f"0x{rc & 0xFFFFFFFF:08x}"
             return c["count"]
         n = update_state(bump)
-        log.error("Discord with Cinder crashed at start (exit 0x%08x, %d of %d); see vpcore.log", rc & 0xFFFFFFFF, n, CRASH_LIMIT)
+        log.error("Discord with Cinder crashed at start (exit 0x%08x, %d of %d); see cindercore.log", rc & 0xFFFFFFFF, n, CRASH_LIMIT)
         if n < CRASH_LIMIT:
             return rc
         ver = os.path.basename(src).removeprefix("phoenix-")

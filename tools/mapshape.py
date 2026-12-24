@@ -24,6 +24,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402
 import cinder_symbols  # noqa: E402
+import map_notes  # noqa: E402
 import mapapply  # noqa: E402
 
 KEYS = {"format", "status", "discord", "cinder_min", "files", "edits", "symbols", "fields", "missing", "checks", "signature"}
@@ -113,7 +114,7 @@ def check(name, m, statuses=("verified-static",), ai=False):
         mapapply.check_plain(m)
     except (ValueError, RecursionError):
         raise No("it has something in it that maps don't have") from None
-    need(set(m) - {"made", "removed"} == KEYS, "it has other parts than a map")
+    need(set(m) - {"made", "removed", "not_in_this_build"} == KEYS, "it has other parts than a map")
     need(type(m["format"]) is int and m["format"] == mapapply.FORMAT, "another format")
     d = m["discord"]
     parts(d, ("build", "platform", "arch", "channel") + (("app_build",) if isinstance(d, dict) and "app_build" in d else ()), "discord")
@@ -155,6 +156,10 @@ def check(name, m, statuses=("verified-static",), ai=False):
     for field, v in m["fields"].items():
         need(text(field, r"[a-z0-9_]{1,64}", "a field's name") in runtime_names(), f"this Cinder doesn't use the field {field}")
         need(type(v) is int and abs(v) < 1 << 40, f"the field {field} has a strange value")
+    need(not map_notes.odd(m), map_notes.odd(m))
+    for sym, why in m.get("not_in_this_build", {}).items():
+        need(known(sym), f"this Cinder doesn't know the symbol {sym}")
+        need(why == map_notes.reason(sym, m), f"what it says about {sym} isn't what this Cinder does")
     if "removed" in m:                                 # wrong in an older map: builds that have it may lose it
         gone, must = m["removed"], cinder_symbols.required(mapapply.FINDERS[d["platform"]])
         need(isinstance(gone, list) and gone and all(isinstance(n, str) for n in gone) and len(set(gone)) == len(gone), "removed has a strange form")

@@ -47,18 +47,12 @@ export default function About() {
             </a>
           </div>
           <ol className="milestones" aria-label="Project milestones">
-            <li>
-              <time dateTime="2026-12-18">18 Dec 2026</time>Linux gained text rendering support. The
-              project began publishing a plugin-by-plugin progress list in the repository.
-            </li>
-            <li>
-              <time dateTime="2026-12-19">19 Dec 2026</time>Patch maps gained a common interface so each
-              desktop platform can handle its own files.
-            </li>
-            <li>
-              <time dateTime="2026-12-20">20 Dec 2026</time>The Rust scanner joined the Linux launcher.
-              Work on Arm64 maps expanded to mobile research.
-            </li>
+            {content.milestones.map(({ date, day, text }) => (
+              <li key={date + text}>
+                <time dateTime={date}>{day}</time>
+                {text}
+              </li>
+            ))}
           </ol>
         </section>
         <section id="authors">

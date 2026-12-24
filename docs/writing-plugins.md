@@ -42,10 +42,10 @@ These are the steps behind those commands and how to try the result in Discord.
    restart `cinder`.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
-   outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
+   outgoing rewrites work. Check [Linux support](development.md#linux) and `cindercore.log`
    before relying on message decorations or slash commands.
-6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
-   `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
+6. **Debug it.** `console.log` and errors (with the plugin's name) go to `cindercore.log`:
+   `%LOCALAPPDATA%\Cinder\cindercore.log` on Windows, `~/.local/share/cinder/cindercore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
    An error is logged as its kind, a status number and the place in the code. Its text can have an address or a
    piece of an answer in it, so only what the JavaScript engine itself says is there ("cannot read property of
@@ -299,7 +299,7 @@ the way a reload does (below) and fails if that adds a plugin or throws.
 
 Start Discord with `CINDER_JS_DIR` set to the checkout's `runtime` folder, for example
 `CINDER_JS_DIR=$PWD/runtime cinder` on Linux. Cinder then reads `js/...` from `runtime/js/` and
-plugins from `runtime/out/gen/plugins/` before its embedded copies (`vpcore.log` says
+plugins from `runtime/out/gen/plugins/` before its embedded copies (`cindercore.log` says
 "js: development mode"). A change to Cinder's own JS then needs only a Discord restart.
 
 A plugin can be swapped while Discord runs:
@@ -405,7 +405,7 @@ A `setTimeout` or `setInterval` made by a plugin's code belongs to that plugin. 
 turned off, Cinder runs its `stop()` and then clears every timer the plugin had running before
 `stop()` was called. An interval that `stop()` forgets therefore stops too. A timer that `stop()`
 itself sets, such as a last save or a delayed cleanup, is kept and runs. A `start()` that throws is
-handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `vpcore.log`
+handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `cindercore.log`
 names a plugin that left timers running: `plugin X stopped; it left 2 timer(s) running, cleared`.
 Clearing your own timers in `stop()` is still the right thing to do, as in Vencord. The clearing is
 a safety net.
@@ -431,7 +431,7 @@ up again.
 A plugin that is off sets no timers. Its code may still run after `stop()`: an `async start()`
 that is still waiting, a `fetch` answer that arrives later, or a listener it forgot to remove. A
 `setTimeout` or `setInterval` from that code returns an id but never fires, so a poll loop ends
-there (`vpcore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
+there (`cindercore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
 that `stop()` set runs, but it cannot set another.
 
 A setting that does nothing is worse than a missing one, and `runtime/test/deadsettings_test.mjs` fails for it. For one of
@@ -818,9 +818,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `SelectedChannelStore.getChannelId()` is the channel Phoenix last showed, taken from what Phoenix
   sends (guild subscriptions, history loads, acks, typing); `SessionsStore.getSessions()` your
   logged-in clients; `SpotifyStore.getTrack()` what you are playing (from the Spotify activity
-  Discord shows on you; it makes no request). That activity can lack the album and artist ids:
-  `await SpotifyStore.fetchTrack()` then asks Spotify for them, for 5 seconds at most. It gives `null` when
-  nothing plays or another account signed in meanwhile.
+  Discord shows on you). Its album and artist ids can be missing: `await SpotifyStore.loadTrack()` asks
+  Spotify for them, so call it only for something the user just asked for.
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.

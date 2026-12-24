@@ -70,7 +70,7 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
 - **What runs.** Every Phoenix hook is written for the x64 Rust ABI (a result pointer as the
   first argument, where AArch64 Rust passes it in x8, and x64 code stubs), so on ARM64
   `core/vpcore.cpp` loads the symbol map, starts the hook library, settings, the settings window
-  and the crash log, and installs no Phoenix hook (`vpcore.log`: "Windows ARM64: Phoenix hooks
+  and the crash log, and installs no Phoenix hook (`cindercore.log`: "Windows ARM64: Phoenix hooks
   are not ported yet"). JS plugins run: each native that reaches Phoenix waits for its part's
   install and answers "not available" until it is ported. Plugins' `native.cpp` (patches and
   helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
@@ -129,7 +129,7 @@ for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo
 
 ## The log
 
-People share `vpcore.log` (`cinder.log` on a Mac), `launcher.log` and `install.log` when they ask for help. A line may have
+People share `cindercore.log` (`cinder.log` on a Mac), `launcher.log` and `install.log` when they ask for help. A line may have
 kinds, counts, lengths, times, versions, the names of Cinder's own plugins, status numbers and routes, and never a name, a
 link or anything somebody typed or received. `runtime/test/private_core_logs_test.mjs` and `private_logs_test.mjs` read every
 line in the sources; a new text in one has to go on the list there.

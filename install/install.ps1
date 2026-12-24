@@ -249,7 +249,7 @@ function Get-LogStart([string]$Path) {
         if (@($lines -cmatch "$launcher|^(cinder: |Cinder: |Cinder |Discord .* Cinder)").Count) { return 'older' }
         return 'foreign'
     }
-    $shape = if ($name -match '^(vpcore|cinder)\.') { '^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ' }
+    $shape = if ($name -match '^(cindercore|vpcore|cinder)\.') { '^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ' }
              elseif ($name -like 'install.*') { '^===== [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}  install\.' } else { $launcher }
     if ($lines[0] -cmatch $shape) { return 'older' }
     return 'foreign'
@@ -261,7 +261,7 @@ function Restart-OldLogs {
             if ($folder -ine $script:CinderHome) { W "  $folder isn't a plain folder: the logs in it are left as they are." 'Yellow' }   # else Keep-Log says it
             continue
         }
-        foreach ($name in 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
+        foreach ($name in 'cindercore', 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
             foreach ($end in '.log', '.log.1') {
                 $old = Join-Path $folder ($name + $end)
                 try {
@@ -3054,7 +3054,7 @@ function Holds-Cinder([string]$Folder) {
 }
 # What an uninstall leaves: the runtime's log is in it, or nothing but Cinder's names. An empty folder is that too.
 function Holds-Settings($Place) {
-    if ($Place.Files -contains 'vpcore.log') { return $true }
+    if ($Place.Files -contains 'cindercore.log' -or $Place.Files -contains 'vpcore.log') { return $true }   # vpcore.log: its name before 1.0.0
     $dirs = 'userplugins', 'themes'
     return $Place.All -and -not @($Place.Files | Where-Object { $_ -in $dirs -or -not (Is-CinderName $_ ($CinderData + 'install.json', 'install.ps1')) }).Count -and
         -not @($Place.Folders | Where-Object { $_ -notin ($dirs + $CinderLeft) }).Count
@@ -3106,7 +3106,7 @@ $CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-
     'msglog.jsonl', 'msglog.jsonl.old', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
     'user-plugins.json', 'user-plugins.json.tmp', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',
     'cinder-settings-before-import-<seconds>.json', 'cinder-settings-before-import-<seconds>-<nn>.json',
-    'cinder-settings-before-import-<seconds>.json.tmp', 'cinder-settings-before-import-<seconds>-<nn>.json.tmp', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
+    'cinder-settings-before-import-<seconds>.json.tmp', 'cinder-settings-before-import-<seconds>-<nn>.json.tmp', 'cindercore.log', 'cindercore.log.1', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
     'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 # Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
