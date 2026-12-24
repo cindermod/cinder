@@ -2265,8 +2265,6 @@ pkg_names() {
          *:tar) pn_p=tar ;;
          *:dialog) pn_p=zenity ;;
          *:open) pn_p=xdg-utils ;;
-         *:wayland-clip) pn_p=wl-clipboard ;;
-         *:x11-clip) pn_p=xclip ;;
          apt:notify) pn_p=libnotify-bin ;;
          zypper:notify) pn_p=libnotify-tools ;;
          *:notify) pn_p=libnotify ;;
@@ -2392,11 +2390,10 @@ pf_missing() {
 
 # helpers_missing: of the programs plugins use while Discord runs, what this system lacks: oh_what in words and
 # oh_f as package hints. The same as linux.py's doctor_helpers. Nothing needs them, so nothing asks.
+# Copying isn't one of them: Discord does that for Cinder (runtime/core/clipboard.cpp).
 helpers_missing() {
    oh_f='' oh_what=''
    need notify-send || { oh_f="$oh_f notify"; oh_what="$oh_what, notifications"; }
-   if [ -n "${WAYLAND_DISPLAY:-}" ]; then need wl-copy || { oh_f="$oh_f wayland-clip"; oh_what="$oh_what, copying"; }
-   else need xclip || need xsel || { oh_f="$oh_f x11-clip"; oh_what="$oh_what, copying"; }; fi
    need zenity || need kdialog || { oh_f="$oh_f dialog"; oh_what="$oh_what, choosing files"; }
    need xdg-open || { oh_f="$oh_f open"; oh_what="$oh_what, opening links"; }
    oh_what=${oh_what#, }

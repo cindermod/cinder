@@ -133,24 +133,22 @@ def test_the_check_comes_before_a_missing_program(tmp_path):
 def test_missing_helpers_are_named_with_one_command(tmp_path):
     note = "os=linux action=install; helpers_note"
     nothing = tools(tmp_path / "none", apt_get="")
-    for env, features in (({}, ["notify", "x11-clip", "dialog", "open"]),
-                          ({"WAYLAND_DISPLAY": "wayland-0"}, ["notify", "wayland-clip", "dialog", "open"])):
-        out = functions(nothing, note, **env).stdout
-        assert "(notifications, copying, choosing files, opening links)" in " ".join(out.split())
-        os.environ["PATH"], saved = nothing, os.environ["PATH"]
-        try:
-            assert linux.install_hint(features) in out, out
-        finally:
-            os.environ["PATH"] = saved
-    all_there = tools(tmp_path / "all", notify_send="", xsel="", kdialog="", xdg_open="")
+    out = functions(nothing, note).stdout
+    assert "(notifications, choosing files, opening links)" in " ".join(out.split())   # (copying: Discord does it)
+    os.environ["PATH"], saved = nothing, os.environ["PATH"]
+    try:
+        assert linux.install_hint(["notify", "dialog", "open"]) in out, out
+    finally:
+        os.environ["PATH"] = saved
+    all_there = tools(tmp_path / "all", notify_send="", kdialog="", xdg_open="")
     assert functions(all_there, note).stdout == ""
     assert functions(nothing, "os=linux action=update; helpers_note").stdout == ""
 
 
 @pytest.mark.parametrize("pm", linux.PKGS)
 def test_the_helpers_packages_are_linux_pys(pm):
-    names = functions(os.environ["PATH"], f"for f in notify wayland-clip x11-clip dialog open; do pkg_names {pm} $f; echo; done").stdout
-    assert names.split() == [linux.PKGS[pm][f] for f in ("notify", "wayland-clip", "x11-clip", "dialog", "open")]
+    names = functions(os.environ["PATH"], f"for f in notify dialog open; do pkg_names {pm} $f; echo; done").stdout
+    assert names.split() == [linux.PKGS[pm][f] for f in ("notify", "dialog", "open")]
 
 
 def test_a_note_finds_another_way_without_notify_send(tmp_path):

@@ -493,19 +493,19 @@ def distro():
 PKGS = {
     "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": None, "notify": "libnotify-bin",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
     "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "rust", "notify": "libnotify",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "curl"},
     "dnf":    {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl"},
     "zypper": {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify-tools",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
 }
 INSTALL_CMD = {"apt": "sudo apt install", "pacman": "sudo pacman -S --needed", "dnf": "sudo dnf install",
@@ -2783,11 +2783,8 @@ def print_health(root):
 
 
 def doctor_helpers():
-    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
-    return [
+    return [   # (not for copying: Discord does that for Cinder, runtime/core/clipboard.cpp)
         ("Notifications", "notify", "notifications from plugins", ["notify-send"]),
-        ("Clipboard", "wayland-clip" if wayland else "x11-clip", "copying to the clipboard",
-         ["wl-copy"] if wayland else ["xclip", "xsel"]),
         ("Dialogs", "dialog", "file pickers (backup import/export, uploads)", ["zenity", "kdialog"]),
         ("Open links", "open", "opening links and folders", ["xdg-open"]),
     ]

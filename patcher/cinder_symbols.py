@@ -330,6 +330,12 @@ GROUPS = [
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
     ]),
+    ("Clipboard: text that plugins copy (core/clipboard.cpp)", [
+        ("clipboard_item_new", "l", ""),
+        ("clipboard_write", "l", ""),
+        ("clipboard_write_done", "l", ""),
+        ("clipboard_write_at", "l", ""),               # the instruction with the Location clipboard_write_done takes
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -370,6 +376,10 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "clipboard_item_new",
+    "clipboard_write",
+    "clipboard_write_done",
+    "clipboard_write_at",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

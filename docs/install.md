@@ -57,7 +57,7 @@ open at the end. See [Modes](#modes) to override that choice.
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
 
-Some plugins use small programs that most desktops have: `notify-send`, `xdg-open`, `wl-copy` or `xclip`, and `zenity` or `kdialog`.
+Some plugins use small programs that most desktops have: `notify-send`, `xdg-open`, and `zenity` or `kdialog`.
 The installer names the ones that are missing at the end, with the command that adds them.
 
 ### Install

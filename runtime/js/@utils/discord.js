@@ -19,8 +19,7 @@ export const getGuildAcronym = guild => guild.name.replace(/'s /g, " ").replace(
 export const hasGuildFeature = (guild, feature) => !!guild?.features?.includes?.(feature) || !!guild?.features?.has?.(feature);
 export const getIntlMessage = key => key;
 export async function copyWithToast(text, toastMessage = "Copied to clipboard!") {
-    Clipboard.copy(text);
-    showToast({ text: toastMessage, variant: "success" });
+    if (Clipboard.copy(text)) showToast({ text: toastMessage, variant: "success" });
 }
 // A profile opens in the client where the host can open one there, else in the browser (js/cinder.js
 // openUrl). Invites open in the browser.
@@ -31,8 +30,7 @@ export const openInviteModal = async code => open(`https://discord.gg/${code}`);
 // clipboard where this Phoenix build can't be written).
 export const insertTextIntoChatInputBox = text => {
     if (globalThis.__native.appendDraftText?.(String(text))) return;
-    Clipboard.copy(text);
-    showToast("Copied to clipboard (paste it into the message box)");
+    if (Clipboard.copy(text)) showToast("Copied to clipboard (paste it into the message box)");
 };
 export const fetchUserProfile = async () => undefined;
 // Vencord: confirmAction. Asks in a window and resolves to the answer; closing the window is a no,

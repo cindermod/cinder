@@ -302,6 +302,11 @@ DESCRIPTIONS = {
     "forum_default_sort": "the forum default sort order",
     # Checks only
     "client_mods_false": "a request setting",
+    # Clipboard
+    "clipboard_item_new": "a text to copy",
+    "clipboard_write": "copying text",
+    "clipboard_write_done": "the end of a copy",
+    "clipboard_write_at": "where a copy is logged",
 }
 
 # The binary patches (phxpatch.PATCHES and OPTIONAL_PATCHES), plus the loader update.py adds.
@@ -363,6 +368,7 @@ GROUPS = [
     ("server requests", ("rest_", "tokio_")),
     ("navigation", ("deep_link_",)),
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
+    ("copying", ("clipboard_",)),
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
     ("taskbar", ("tray_",)),

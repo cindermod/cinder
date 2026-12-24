@@ -56,6 +56,15 @@ toasts.length = 0;
 C.http("req:PATCH /channels/:id/messages/:id", "/channels/1/messages/2", 0, body);
 check("... an edit: the same", [toasts.length, /^Edit not saved/.test(toasts[0]?.[0]), toasts[0]?.[1]], [1, true, 2]);
 
+// ---- copying: "Copied" only when it was ------------------------------------------------------------
+const [clip, discord] = await bundle(["js/@utils/clipboard.js", "js/@utils/discord.js"]);
+for (const m of [clip, discord]) for (const done of [true, undefined, false]) {
+    toasts.length = 0;
+    globalThis.__native.copy = () => done;
+    m.copyWithToast("text", "Copied!");
+    check(`copied: ${done}`, toasts.map(t => [t[0].split(".")[0], t[1]]), [done === false ? ["Could not copy the text", 2] : ["Copied!", 1]]);
+}
+
 // ---- a host without toasts still has none ----------------------------------------------------------
 const D = bootCinder({ now: () => 1000, pluginEnabled: () => true }, { without: ["toast"] });
 check("a host without toasts: the feature stays off", D.host.has("toast"), false);

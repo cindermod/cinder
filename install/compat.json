@@ -66,7 +66,7 @@
         "cinder": "0.21.2",
         "gate": false,
         "release": "2.0.20261217224052.109",
-        "note": "the build Discord asks everybody to have since 2026-12-23. cinder-scan finds the same 120 of 122 symbols and 43 fields as on 2.0.101989 (only addresses moved), every hook goes in, 130 plugins load. What is off is off on 2.0.101989 too (vpcore.log lists each). The Linux launcher never touches the access gate.",
+        "note": "the build Discord asks everybody to have since 2026-12-23. cinder-scan finds the same symbols and fields as on 2.0.101989 (only addresses moved), every hook goes in, 130 plugins load. What is off is off on 2.0.101989 too (vpcore.log lists each). The Linux launcher never touches the access gate.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.102170/full.distro",
         "sha256": "deaa23ebb9bb86e46d3d02751051ce7ac01cc5a94f564ff36e528914309ffeef",
         "size": 336407189

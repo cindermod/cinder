@@ -156,8 +156,7 @@ export function applyFormat(wrapper: string, channelId = SelectedChannelStore.ge
     const next = toggleWrap(draft, wrapper);
     if (next === draft) return;
     if ((globalThis as any).__native.replaceDraftText?.(draft, next)) return;
-    Clipboard.copy(next);
-    showToast("Copied to clipboard (paste it into the message box)");
+    if (Clipboard.copy(next)) showToast("Copied to clipboard (paste it into the message box)");
 }
 
 export function FormatMenu() {

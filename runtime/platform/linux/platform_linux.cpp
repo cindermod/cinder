@@ -1,6 +1,7 @@
 // core/platform.h on Linux. Desktop services go through the helpers of platform/linux/os.cpp
 // (wl-copy/xclip, zenity/kdialog, xdg-open), each "not available" when its program is missing.
 #include "core/platform.h"
+#include "core/clipboard.h"
 #include "core/data_dir.h"
 #include "platform/linux/os.h"
 #include <cerrno>
@@ -93,7 +94,7 @@ bool file_mtime(const fs::path& path, int64_t& mtime) {
     return true;
 }
 
-bool clipboard_set(const std::string& text) { return os_clipboard_set(text); }
+bool clipboard_set(const std::string& text) { return clipboard_copy(text) || os_clipboard_set(text); }
 bool app_focused() { return os_app_focused(); }
 int pointer_inside() { return -1; }   // no portable pointer query on X11/Wayland
 
