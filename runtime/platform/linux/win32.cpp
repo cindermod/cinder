@@ -1,5 +1,6 @@
 // Linux implementations behind platform/linux/include/windows.h.
 #include <windows.h>
+#include "core/no_throw.h"
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -146,7 +147,7 @@ HANDLE CreateThread(void*, size_t, LPTHREAD_START_ROUTINE fn, LPVOID arg, DWORD,
     t->kind = kThread;
     try {
         std::thread([t, fn, arg] {
-            fn(arg);
+            cinder_no_throw("thread", [&] { fn(arg); });
             { std::lock_guard<std::mutex> lk(t->mu); t->done = true; }
             t->cv.notify_all();
             thread_release(t);

@@ -82,6 +82,8 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 
 #include "core/log.h"
 #include "core/log_clean.h"
+#include "core/no_throw.h"
+#include "core/js_native.h"
 
 using json = nlohmann::json;
 
@@ -455,7 +457,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return js_has_io(jsq()); });
         work = js_take_io(jsq());
     }
-    for (auto& job : work) job.fn();
+    for (auto& job : work) cinder_no_throw("js: a job", job.fn);
     run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
 }
@@ -494,7 +496,8 @@ JSValue n_plugin_settings(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 }
 JSValue n_setting_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
-    json v = arg_json(ctx, argv[2]);
+    const std::string text = arg_json_text(ctx, argv[2]);
+    json v = json_too_deep(text, kJsonValueDepth) ? json(json::value_t::discarded) : json::parse(text, nullptr, false);
     if (v.is_discarded()) return JS_FALSE;
     return JS_NewBool(ctx, cinder_setting_set(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str(), v));
 }
@@ -521,10 +524,10 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 #if defined(_M_ARM64)
     // Windows ARM64: plugins' native.cpp is written for x64 and not checked on ARM64 yet, so none
     // of it runs there, portable or not (vp_main lists them once).
-    if (h) return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on Windows ARM64 yet", plugin.c_str(), name.c_str());
+    if (h) return JS_ThrowPlainError(ctx, "%s.%s: native helpers are not available on Windows ARM64 yet", plugin.c_str(), name.c_str());
 #endif
     if (h && !h->portable && !cinder_native_helpers_ready())
-        return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on this Phoenix build", plugin.c_str(), name.c_str());
+        return JS_ThrowPlainError(ctx, "%s.%s: native helpers are not available on this Phoenix build", plugin.c_str(), name.c_str());
     if (!h) return JS_ThrowReferenceError(ctx, "%s has no native helper %s", plugin.c_str(), name.c_str());
     json args = arg_json(ctx, argv[2]);
     if (!args.is_array()) args = json::array();
@@ -532,7 +535,7 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     try {
         s = h->fn(args).dump(-1, ' ', false, json::error_handler_t::replace);
     } catch (const std::exception& e) {
-        return JS_ThrowInternalError(ctx, "%s.%s: %s", plugin.c_str(), name.c_str(), e.what());
+        return JS_ThrowPlainError(ctx, "%s.%s: %s", plugin.c_str(), name.c_str(), e.what());
     }
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
@@ -802,7 +805,7 @@ JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     if (!read_file(path, s)) {
         std::error_code ec;
         if (!std::filesystem::exists(path, ec) && !ec) return JS_NULL;   // none yet
-        return JS_ThrowInternalError(ctx, "datastore.json exists but cannot be read");
+        return JS_ThrowPlainError(ctx, "datastore.json exists but cannot be read");
     }
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
@@ -1154,7 +1157,7 @@ void install_native() {
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
-    for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
+    for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, js_native(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
     JS_FreeValue(g_ctx, global);
 }
@@ -1396,7 +1399,8 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     if (d.record_exists) read_file(user_record_path(), d.record);
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
     d.read = [](const std::string& p, std::string& out) {
-        try { return read_file(upath(p), out); } catch (const std::exception&) { return false; }   // a plugin can write anything as a file's name
+        // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
+        try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && read_file(upath(p), out); } catch (const std::exception&) { return false; }
     };
     g_user_plugins.load(d, loaded, failed);
 }
@@ -1596,7 +1600,7 @@ void js_thread() {
             jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake || !jsq().jobs.empty(); });
             jsq().wake = false;
         }
-        js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
+        js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); cinder_no_throw("js: a job", job); });
         if (g_mu.dead()) {
             vp_log("js: stopped after a fault, plugins are off until Discord is restarted");
             say_js_stopped();
@@ -1606,7 +1610,7 @@ void js_thread() {
             return;
         }
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
+        if (gen != seen_gen) { seen_gen = gen; cinder_no_throw("js: a change of the settings", sync_plugins); }
         if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
         g_mu.yield();
         std::string next;

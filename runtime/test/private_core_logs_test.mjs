@@ -32,6 +32,7 @@ const KNOWN = {
         // what core/log_clean.h made of a request's route
         "route.c_str()"],
     "core/links.cpp": ["name"],
+    "core/no_throw.h": ["what"],   // its callers' fixed names for a piece of Cinder's work (checked below)
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
@@ -128,6 +129,8 @@ ok("the log lines were found", lines > 600, String(lines));
 check("no log line of the core puts a text in that isn't known to be harmless", found, []);
 const used = new Set(files.flatMap(f => calls(source(f)).flatMap(([, args]) => texts(args)).map(v => `${f} ${v}`)));
 check("and nothing on the list is out of date", Object.entries(KNOWN).flatMap(([f, vs]) => vs.map(v => `${f} ${v}`)).filter(v => !used.has(v)), []);
+
+check("cinder_no_throw's name for the work is a fixed text", files.flatMap(f => [...source(f).matchAll(/\bcinder_no_throw\((?!const char\*)(?!"[^"]*",)[^\n]*/g)].map(m => `${f} ${m[0]}`)), []);
 
 // Nothing goes into the log past core/log_clean.h.
 for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {

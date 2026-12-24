@@ -1,6 +1,7 @@
 #include "core/settings.h"
 #include "core/plugins.h"
 #include "core/platform.h"
+#include "core/json_get.h"
 #include "core/log.h"
 #include <chrono>
 #include <condition_variable>
@@ -73,7 +74,9 @@ bool write_file(const std::filesystem::path& path, const std::string& s, int64_t
 
 std::string utf8(const std::filesystem::path& p) { auto u = p.u8string(); return std::string(u.begin(), u.end()); }
 
-std::string serialized() { return g_settings.dump(2) + "\n"; }
+// (replace: a text that isn't valid, from wherever it came, must not end the thread that writes)
+std::string text_of(const json& j, int indent) { return j.dump(indent, ' ', false, json::error_handler_t::replace) + "\n"; }
+std::string serialized() { return text_of(g_settings, 2); }
 
 // Puts `from` ({plugin: {key: value}}) on top of `into`; keys already in `into` stay (newer).
 void merge_under(json& into, const json& from) {
@@ -173,7 +176,7 @@ bool save_snapshot(const fs::path& path, const json& settings) {
         std::string previous;
         if (!fs::is_regular_file(status) || fs::hard_link_count(dest, ec) != 1 || ec ||
             !read_complete(dest, previous)) return false;
-        auto backup = json::parse(previous, nullptr, false);
+        auto backup = json_file(previous);
         if (!valid_backup(backup) || !backup.contains("lastGood") || backup["lastGood"] != true) return false;
         if (backup["settings"] == settings) return true;
     }
@@ -181,7 +184,7 @@ bool save_snapshot(const fs::path& path, const json& settings) {
     tmp += ".tmp";
     bool exists;
     json backup = {{"cinder", 1}, {"lastGood", true}, {"settings", settings}};
-    const std::string text = backup.dump(2) + "\n";
+    const std::string text = text_of(backup, 2);
     if (!create_copy(tmp, text, exists)) {
         // Discord was closed while an earlier start wrote it. Without this there would never be a new one.
         if (!exists || !fs::is_regular_file(fs::symlink_status(tmp, ec)) || fs::hard_link_count(tmp, ec) != 1 || ec ||
@@ -226,7 +229,7 @@ bool read_last_good(const fs::path& file, std::string& bytes, bool* held = nullp
         if (held) *held = type == fs::file_type::regular || type == fs::file_type::none || type == fs::file_type::unknown;
         return false;
     }
-    const auto backup = json::parse(bytes, nullptr, false);
+    const auto backup = json_file(bytes);
     return valid_backup(backup) && backup.contains("lastGood") && backup["lastGood"] == true &&
            backup["settings"] != for_backup(cinder_default_settings());
 }
@@ -240,7 +243,7 @@ std::string recovery_notice() {
     std::string saved;
     auto good = last_good(g_path);
     if (read_complete(good, saved)) {
-        auto backup = json::parse(saved, nullptr, false);
+        auto backup = json_file(saved);
         if (valid_backup(backup) && backup.contains("lastGood") && backup["lastGood"] == true)
             text += " To go back to the settings of your last good start, use Import Settings and choose " + utf8(good) + ".";
     }
@@ -362,7 +365,7 @@ void reload_locked(bool force = false, bool before_write = false) {
     if (!read_complete(g_path, bytes, g_linked)) return recover(false);
     g_mtime = mtime;
     if (!g_linked && !g_blocked && !g_disk.empty() && bytes == g_disk) return;
-    json j = json::parse(bytes, nullptr, false);
+    json j = json_file(bytes);
     if (!readable_settings(j)) {
         // An editor empties a file before it writes the new text: a change that waits to be written waits for that. Not
         // for good: a file that stays broken is copied and replaced like any other, or nothing would be saved anymore.
@@ -629,7 +632,7 @@ bool cinder_settings_export(json& out) {
     if (g_dirty || g_write_failed) return false;
     std::string bytes;
     if (!read_complete(g_path, bytes, g_linked)) return false;
-    json settings = json::parse(bytes, nullptr, false);
+    json settings = json_file(bytes);
     if (!readable_settings(settings)) return false;
     out = {{"cinder", 1}, {"settings", for_backup(std::move(settings))}};
     return valid_backup(out);
@@ -669,14 +672,14 @@ bool cinder_settings_export_to(const fs::path& file) {
         if (fs::exists(status) && fs::equivalent(candidate, settings, ec)) return false;
     }
     auto text = backup.dump(4);
-    if (!valid_backup(json::parse(text, nullptr, false)) || !plat::write_file_atomic(file, text)) return false;
+    if (!valid_backup(json_file(text)) || !plat::write_file_atomic(file, text)) return false;
     std::string saved;
     return read_complete(file, saved) && saved == text;
 }
 
 bool cinder_settings_import(const json& backup) {
     if (!valid_backup(backup)) return false;
-    auto text = backup["settings"].dump(4) + "\n";
+    auto text = text_of(backup["settings"], 4);
     std::unique_lock<std::mutex> lk(g_mu);
     if (g_path.empty() || !g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) return false;
     reload_locked(true, true);

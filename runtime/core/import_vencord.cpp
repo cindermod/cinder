@@ -9,11 +9,12 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/log.h"
+#include "core/json_get.h"
 using json = nlohmann::json;
 
 // Returns the number of plugins imported, -1 if the file is not a Vencord backup.
 int cinder_import_vencord(const std::string& text) {
-    json d = json::parse(text, nullptr, false);
+    json d = json_file(text);
     const json* plugins = nullptr;
     if (d.is_object() && d.contains("settings") && d["settings"].is_object() && d["settings"].contains("plugins")) plugins = &d["settings"]["plugins"];
     else if (d.is_object() && d.contains("plugins")) plugins = &d["plugins"];

@@ -169,7 +169,7 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         std::string s = j.dump(-1, ' ', false, json::error_handler_t::replace);
         return JS_NewStringLen(ctx, s.data(), s.size());
     } catch (const std::exception& e) {
-        return JS_ThrowInternalError(ctx, "updateInfo: %s", e.what());
+        return JS_ThrowPlainError(ctx, "updateInfo: %s", e.what());
     }
 }
 
@@ -209,7 +209,7 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
     ensure_watcher();
     return JS_TRUE;
 } catch (const std::exception& e) {
-    return JS_ThrowInternalError(ctx, "updateRequest: %s", e.what());
+    return JS_ThrowPlainError(ctx, "updateRequest: %s", e.what());
 }
 
 JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) try {
@@ -236,7 +236,7 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
     vp_log("updater ui: updates set to %s", mode.c_str());
     return JS_TRUE;
 } catch (const std::exception& e) {
-    return JS_ThrowInternalError(ctx, "updateSetMode: %s", e.what());
+    return JS_ThrowPlainError(ctx, "updateSetMode: %s", e.what());
 }
 
 JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) try {
@@ -264,5 +264,5 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
 #endif
     return JS_FALSE;
 } catch (const std::exception& e) {
-    return JS_ThrowInternalError(ctx, "updateQuit: %s", e.what());
+    return JS_ThrowPlainError(ctx, "updateQuit: %s", e.what());
 }

@@ -11,6 +11,7 @@
 #include <cstdio>
 
 #include "core/log.h"
+#include "core/no_throw.h"
 
 namespace plat {
 namespace {
@@ -179,7 +180,7 @@ void start_thread(size_t stack, std::function<void()> fn) {
     pthread_t t;
     if (pthread_create(&t, &attr, [](void* p) -> void* {
             auto* f = (std::function<void()>*)p;
-            (*f)();
+            cinder_no_throw("thread", *f);
             delete f;
             return nullptr;
         }, f) != 0)

@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -23,6 +24,7 @@
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
+#include "core/no_throw.h"
 #include "core/hook_batch.h"
 extern std::wstring native_page_cinder_dir();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
@@ -297,7 +299,7 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
 void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
-    nlohmann::json j = nlohmann::json::parse(text, nullptr, false, true);
+    nlohmann::json j = json_file(text, true);
     if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
@@ -406,6 +408,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         for (int depth = 0; depth < 8; depth++) {
             size_t p = v.find("var(");
             if (p == std::string::npos) break;
+            if (v.size() > 1000) return std::string();   // no colour, and many of these would take seconds
             size_t e = v.find(')', p);
             if (e == std::string::npos) break;
             std::string inner = v.substr(p + 4, e - p - 4), fallback;
@@ -453,6 +456,23 @@ void compose() {
     }
 }
 
+struct ThemeFile { ThemeInfo info; Compiled c; };
+constexpr uintmax_t kMaxThemeBytes = 4 << 20;
+
+// Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
+void read_theme(const std::wstring& path, bool json, ThemeFile& t) {
+    std::error_code ec;
+    const std::filesystem::path p(wpath(path));
+    if (!std::filesystem::is_regular_file(p, ec)) { t.info.notes.push_back("not a file"); return; }   // (reading a pipe would never end)
+    const uintmax_t size = std::filesystem::file_size(p, ec);
+    if (!ec && size > kMaxThemeBytes) { t.info.notes.push_back("larger than 4 MB, not read"); return; }
+    std::ifstream f(p, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!f.is_open() || f.bad()) { t.info.notes.push_back("could not be read"); return; }
+    if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
+    if (json) load_json(text, t.info, t.c); else load_css(text, t.info, t.c);
+}
+
 void load_all() {
     std::vector<ThemeInfo> themes;
     std::vector<Compiled> compiled;
@@ -466,16 +486,20 @@ void load_all() {
             std::wstring w = fd.cFileName;
             std::string file = utf8(w), ext = lower(file.substr(file.find_last_of('.') + 1));
             if (ext != "json" && ext != "css") continue;
-            std::ifstream f(wpath(dir + L"\\" + w), std::ios::binary);
-            std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
-            ThemeInfo info;
-            info.file = file;
-            info.name = file.substr(0, file.find_last_of('.'));
-            Compiled c;
-            if (ext == "json") load_json(text, info, c); else load_css(text, info, c);
-            themes.push_back(std::move(info));
-            compiled.push_back(std::move(c));
+            // A name that isn't valid text: Phoenix couldn't show it, and settings.json couldn't keep it.
+            if (utf8_repair(file) != file || file.find("\xEF\xBF\xBD") != std::string::npos) {
+                vp_log("themes: a file was left out, as its name isn't valid text");
+                continue;
+            }
+            ThemeFile t;
+            t.info.file = file;
+            t.info.name = file.substr(0, file.find_last_of('.'));
+            if (!cinder_no_throw("themes: a file", [&] { read_theme(dir + L"\\" + w, ext == "json", t); })) {
+                t.c = {};
+                t.info.notes = {"could not be read"};
+            }
+            themes.push_back(std::move(t.info));
+            compiled.push_back(std::move(t.c));
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }

@@ -1,0 +1,98 @@
+// ui/themes.cpp reading the themes folder, without Phoenix: whatever is in a file there, the others are listed and used,
+// and nothing throws. Built and run by test/theme_files_test.sh.
+#include "ui/themes.cpp"
+#include <cstdarg>
+#include <cstdio>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+
+static std::string g_log;
+void vp_log(const char* fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    g_log += std::string(buf) + "\n";
+}
+// What themes.cpp takes from the rest of Cinder.
+static std::wstring g_dir;
+static nlohmann::json g_enabled = nlohmann::json::array();
+std::wstring native_page_cinder_dir() { return g_dir; }
+void native_page_request_redraw() {}
+bool modal_run_ui(std::function<void(const void*, void*, void*)>) { return false; }
+nlohmann::json cinder_setting(const char*, const char*) { return g_enabled; }
+bool cinder_setting_set(const char*, const char*, const nlohmann::json& v) { g_enabled = v; return true; }
+uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
+int64_t cinder_field_opt(const char*, int64_t baseline) { return baseline; }
+MH_STATUS cinder_enable_hook(void*) { return MH_OK; }
+extern "C" {
+MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
+const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
+}
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+int main() {
+    char made[] = "/tmp/cinder-theme-files-test.XXXXXX";
+    if (!mkdtemp(made)) return 2;
+    const fs::path root = made, dir = root / "themes";
+    fs::create_directory(dir);
+    g_dir = root.wstring();
+    g_tokens = {"chat-background", "text-default"};
+    g_dark = {0x111111ff, 0xeeeeeeff};
+    for (size_t i = 0; i < g_tokens.size(); i++) g_token_idx[g_tokens[i]] = (int)i;
+    auto put = [&](const std::string& name, const std::string& text) { std::ofstream(dir / name, std::ios::binary) << text; };
+
+    put("good.json", "\xEF\xBB\xBF{\"name\": \"Good\", /* a comment */ \"base\": \"dark\", \"colors\": {\"text-default\": \"#102030\"}}");
+    put("good.css", "/**\n * @name Good CSS\n */\n:root { --text-default: rgb(1, 2, 3); }");
+    put("id is a number.json", R"({"id": 5, "base": ["dark"], "name": 7, "colors": {"text-default": "#fff", "chat-background": 3}})");
+    put("types.json", R"({"themes": [null, 3, "a", [], {"colors": []}, {"base": {}, "colors": {"text-default": null}}]})");
+    put("list.json", "[1, 2]");
+    put("empty.json", "");
+    put("empty.css", "");
+    put("cut.json", "{\"colors\": {\"text-default\": \"#fff");
+    put("cut.css", ":root { --text-default: var(--a");
+    put("zeros.json", std::string(5000, '\0'));
+    put("random.css", "\xff\xfe\x00:{}{}}};--;var(var(var(" + std::string("\0{", 2));
+    put("deep.json", std::string(300000, '['));
+    put("deeper.json", "{\"colors\": " + std::string(200000, '[') + std::string(200000, ']') + "}");
+    put("round.css", ":root { --a: var(--b); --b: var(--a); --text-default: var(--a); }");
+    std::string much = ":root { --a: " + std::string(200000, 'x') + ";";
+    for (int i = 0; i < 5000; i++) much += "--text-default: var(--a) var(--a) var(--a) var(--a);";
+    put("much.css", much + "}");
+    put("large.css", std::string((4 << 20) + 1, ' '));
+    put("\xff\xfe.css", ":root { --text-default: #fff; }");
+    put("not a theme.txt", "x");
+    fs::create_directory(dir / "folder.json");
+    fs::create_symlink("nowhere", dir / "gone.css");
+    CHECK(mkfifo((dir / "pipe.css").c_str(), 0600) == 0);
+    g_enabled = {"good.json", 5, nullptr, "deep.json", "id is a number.json"};
+
+    load_all();     // (a pipe that was opened, or a fault, ends this test by the time limit or a signal)
+    std::map<std::string, ThemeInfo> by;
+    for (const auto& t : themes_list()) by[t.file] = t;
+    auto note = [&](const char* file, const char* text) {
+        for (const auto& n : by[file].notes) if (n == text) return true;
+        return false;
+    };
+    for (const auto& [file, t] : by) printf("%s: %d colours%s%s\n", file.c_str(), t.colours, t.notes.empty() ? "" : ", ", t.notes.empty() ? "" : t.notes[0].c_str());
+    CHECK(by.size() == 18);     // every .json and .css but a folder and the one whose name is no text
+    CHECK(by["good.json"].enabled && by["good.json"].name == "Good" && by["good.json"].colours == 1 && by["good.json"].notes.empty());
+    CHECK(by["good.css"].name == "Good CSS" && by["good.css"].colours == 1 && !by["good.css"].enabled);
+    CHECK(by["id is a number.json"].name == "id is a number" && by["id is a number.json"].colours == 1);
+    for (const char* f : {"list.json", "empty.json", "cut.json", "zeros.json", "deep.json", "deeper.json"}) CHECK(note(f, "not valid JSON"));
+    for (const char* f : {"gone.css", "pipe.css"}) CHECK(note(f, "not a file"));
+    CHECK(note("large.css", "larger than 4 MB, not read"));
+    CHECK(g_log.find("a file was left out, as its name isn't valid text") != std::string::npos);
+    CHECK(g_file_over[0].size() == 2 && g_file_over[1].empty());    // good.json's colour and the one with a number as its id
+    for (const auto& [file, t] : by)
+        CHECK(g_log.find(file) == std::string::npos);   // a theme's name is somebody's own text
+
+    fs::remove_all(root);
+    printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

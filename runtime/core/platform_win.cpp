@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "core/log.h"
+#include "core/no_throw.h"
 
 namespace plat {
 namespace {
@@ -211,7 +212,7 @@ void start_thread(size_t stack, std::function<void()> fn) {
     auto* f = new std::function<void()>(std::move(fn));
     HANDLE t = CreateThread(nullptr, stack, [](LPVOID p) -> DWORD {
         auto* f = (std::function<void()>*)p;
-        (*f)();
+        cinder_no_throw("thread", *f);
         delete f;
         return 0;
     }, f, 0, nullptr);

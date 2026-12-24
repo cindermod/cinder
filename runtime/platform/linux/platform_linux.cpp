@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "core/log.h"
+#include "core/no_throw.h"
 
 namespace plat {
 
@@ -132,7 +133,7 @@ void start_thread(size_t stack, std::function<void()> fn) {
     pthread_t t;
     int rc = pthread_create(&t, &a, [](void* p) -> void* {
         auto* f = (std::function<void()>*)p;
-        (*f)();
+        cinder_no_throw("thread", *f);
         delete f;
         return nullptr;
     }, job);

@@ -66,9 +66,11 @@ extern char** environ;
 #include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/text_pool.h"
 #include "core/context_menu.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
+#include "core/json_get.h"
 #include "core/utf8_text.h"
 
 bool modal_ready();                                   // ui/modal.cpp
@@ -438,7 +440,7 @@ DWORD WINAPI backup_thread(LPVOID param) {
         if (!file.empty()) {
             bool ok;
             std::string text = read_file(file, &ok);
-            nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
+            nlohmann::json d = json_file(text);
             if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
@@ -508,7 +510,7 @@ void notif_load_locked() {
     std::string text;
     std::filesystem::path p = notif_path();
     if (p.empty() || !plat::read_file(p, text)) return;
-    nlohmann::json a = nlohmann::json::parse(text, nullptr, false);
+    nlohmann::json a = json_file(text);
     if (!a.is_array()) return;
     for (const auto& e : a) {
         if (!e.is_object()) continue;
@@ -3370,15 +3372,13 @@ void native_page_request_redraw() {
 // built from the same Div functions as the pages.
 namespace {
 
-size_t g_tree_strings = 0;
+TextPool g_tree_texts{16 << 20};
 const char* tree_text(const std::string& s) {
-    // Every distinct text is kept for the session (Phoenix holds &'static str); a plugin that
-    // renders ever-changing text stops getting new text past the cap instead of growing forever.
-    if (g_tree_strings > 20000) return "";
-    size_t before = g_pool_keys.size();
-    const char* p = pooled(s);
-    if (g_pool_keys.size() != before) g_tree_strings++;
-    return p;
+    if (const char* p = g_tree_texts.get(s)) return p;
+    static bool said = false;
+    if (!said) vp_log("native page: plugins have shown so many different texts that new ones stay empty until Discord is restarted");
+    said = true;
+    return "";
 }
 
 void bare_row(DivBuf& out) {

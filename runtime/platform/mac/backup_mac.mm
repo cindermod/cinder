@@ -4,7 +4,7 @@
 #include "platform/mac/native_page_mac.h"
 #include "core/platform.h"
 #include "core/settings.h"
-#include "json.hpp"
+#include "core/json_get.h"
 #import <AppKit/AppKit.h>
 #include <atomic>
 #include <ctime>
@@ -36,7 +36,7 @@ void write_export(const std::string& file) {
 
 // A Cinder backup replaces settings. A Vencord backup goes through the importer.
 void read_import(const std::string& text, bool ok) {
-    nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
+    nlohmann::json d = json_file(text);
     if (!ok || !d.is_object()) {
         set_status("That file is not a settings backup.");
     } else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1) {

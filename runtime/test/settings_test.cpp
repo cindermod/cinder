@@ -99,7 +99,9 @@ static double ms_since(std::chrono::steady_clock::time_point t) {
 static void recovery(const std::filesystem::path& path, const std::string& which) {
     namespace fs = std::filesystem;
     const std::string truncated = "{\r\n  \"plugins\": {\"Test\": {\"name\": \"unfinished";
-    const std::string damaged = which == "again" ? R"({"plugins":null})" : truncated;
+    // ("deep": correct JSON, but reading it would use up a thread's stack)
+    const std::string damaged = which == "again" ? R"({"plugins":null})" : which != "deep" ? truncated :
+        R"({"plugins":{"Test":{"name":)" + std::string(200000, '[') + std::string(200000, ']') + "}}}";
     std::ofstream(path, std::ios::binary) << damaged;
     const auto dir = path.parent_path();
     if (which == "blocked") {
@@ -147,6 +149,10 @@ static void recovery(const std::filesystem::path& path, const std::string& which
     }
     CHECK(found);
     if (which == "again") CHECK(previous);
+    if (which == "deep") {      // half a character, from a plugin or an old file: written, not thrown at
+        CHECK(cinder_setting_set_string("Test", "name", "a\xF0\x9F b") && cinder_settings_flush());
+        CHECK(file_json(path)["plugins"]["Test"]["name"] == "a\xEF\xBF\xBD b");
+    }
 }
 
 static void backups(const std::filesystem::path& path) {
@@ -745,7 +751,7 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
         const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
-                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again", "odd",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again", "deep", "odd",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
 #endif
@@ -775,7 +781,7 @@ int main(int argc, char** argv) {
                  mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed" ||
                  mode == "gone" || mode == "gone again" || mode == "no room" || mode == "no room again" || mode == "held" || mode == "held flush" || mode == "held import" ||
                  mode == "named" || mode == "named again") snapshot(path, mode);
-        else if (std::string mode = argv[2]; mode == "truncated" || mode == "again" || mode == "blocked") recovery(path, mode);
+        else if (std::string mode = argv[2]; mode == "truncated" || mode == "again" || mode == "deep" || mode == "blocked") recovery(path, mode);
         else { fprintf(stderr, "%s is in the list of steps, but has no test\n", argv[2]); return 2; }
         printf("%s: %d checks, %d failed\n", argv[2], g_checks, g_failed);
         return g_failed ? 1 : 0;

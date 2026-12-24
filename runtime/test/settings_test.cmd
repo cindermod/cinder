@@ -23,6 +23,7 @@ for %%s in (unsaved unsaved) do out\settings_test.exe "%D%\unsaved" %%s || exit 
 for %%s in (mixed missing linked hardlink collision stays unsafe guard odd) do out\settings_test.exe "%D%\%%s" %%s || exit /b 1
 for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || exit /b 1
 for %%s in (truncated again) do out\settings_test.exe "%D%\recovery" %%s || exit /b 1
+out\settings_test.exe "%D%\deep" deep || exit /b 1
 for %%s in (backups restart) do out\settings_test.exe "%D%\backups" %%s || exit /b 1
 out\settings_test.exe "%D%\basic" || exit /b 1
 rem "Delete all data" goes by exact names: install.ps1 has to know every one that was really written here.

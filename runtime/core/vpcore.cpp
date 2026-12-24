@@ -7,6 +7,7 @@
 #include "core/seh.h"
 #include "core/log.h"
 #include "core/log_file.h"
+#include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
@@ -786,6 +787,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     return 0;
 }
 
+// Cinder's start reads what people write: settings, themes, plugins. Whatever is in there, Discord goes on.
+static DWORD WINAPI vp_start(LPVOID self) {
+    cinder_no_throw("vpcore: the start", [&] { vp_main(self); });
+    return 0;
+}
+
 extern "C" __declspec(dllexport) int vp_init() { return 1; }
 
 #ifdef _WIN32
@@ -805,7 +812,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
                 CloseHandle(old);
             }
         }
-        HANDLE t = CreateThread(nullptr, 0, vp_main, h, 0, nullptr);  // never work under the loader lock
+        HANDLE t = CreateThread(nullptr, 0, vp_start, h, 0, nullptr);  // never work under the loader lock
         if (t) CloseHandle(t);
     }
     return TRUE;
@@ -855,7 +862,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
     if (second) return;
-    HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
+    HANDLE t = CreateThread(nullptr, 0, vp_start, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }
 #endif

@@ -31,6 +31,7 @@ const text = C.describe(), list = JSON.parse(text), of = name => list.find(p => 
 check("every plugin is in the list", list.map(p => p.name), ["Odd", "OneAuthor", "Big", "Loop", "Cut", "Getter", "LateName", "LateAuthors", "Good"]);
 check("description and authors are text", [of("Odd").description, of("Odd").authors, of("OneAuthor").authors], ["5", ["7", "Me", "?"], ["Me"]]);
 check("options: type a number, description text, one that is nothing left out", of("Odd").options.map(o => [o.key, o.type, typeof o.description]), [["a", -1, "string"], ["b", 0, "string"]]);
+check("... which is said once, with the setting's name", (C.describe(), logs.filter(l => /plugin Odd: its setting a isn't shown/.test(l)).length), 1);
 check("a BigInt is text", [of("Big").options[0].default, of("Big").options[1].default, of("Big").options[1].options.map(o => o.value)], ["0", "0", ["0", 1]]);
 check("a default that contains itself is nothing", of("Loop").options.map(o => [o.key, o.default]), [["a", null]]);
 check("half an emoji becomes the sign for a broken character, a whole one and a backslash stay",

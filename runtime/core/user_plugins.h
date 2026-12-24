@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "json.hpp"
+#include "core/json_get.h"
 #include "core/log.h"
 
 namespace userplugins {
@@ -181,7 +182,7 @@ inline bool valid_entry(const nlohmann::json& e) {
 // A damaged entry is left out: its file is asked about again.
 inline Record parse(const std::string& text) {
     Record r;
-    nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+    nlohmann::json j = json_file(text);
     if (!j.is_object() || !j.contains("plugins") || !j["plugins"].is_object()) return r;
     for (auto& [key, e] : j["plugins"].items()) if (valid_entry(e)) r.plugins[key] = std::move(e);
     return r;
@@ -274,7 +275,7 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
     }
     if (d.listed) forget_missing(s.record, d.keys);
     // A damaged record stays as it is until there is an answer to write: maybe it can be read next time.
-    s.keep = d.ask && (!d.record_exists || nlohmann::json::parse(d.record, nullptr, false).is_object());
+    s.keep = d.ask && (!d.record_exists || json_file(d.record).is_object());
     return s;
 }
 
