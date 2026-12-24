@@ -9,7 +9,7 @@ import unittest
 import build
 import build_coverage as coverage
 import handbook
-from check_export import PreviewCheck, check_names
+from check_export import PreviewCheck, check_names, check_release
 
 
 class SiteTests(unittest.TestCase):
@@ -19,6 +19,28 @@ class SiteTests(unittest.TestCase):
         page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
         with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
             page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
+    def test_nothing_offered_before_the_release(self):
+        plan = {'released': False, 'systems': ['windows'], 'installer': 'https://example.org/setup.exe',
+                'powershell': 'irm https://example.org/i.ps1 | iex', 'shell': 'curl https://example.org/i.sh | sh'}
+        both = '<a href="https://example.org/setup.exe">x</a><code>irm https://example.org/i.ps1 | iex</code>'
+        check_release('index.html', '<p>Coming soon</p>', plan)
+        for early in (both, '<code>curl https://example.org/i.sh | sh</code>'):
+            with self.assertRaisesRegex(ValueError, 'before the release'):
+                check_release('install.html', early, plan)
+        plan['released'] = True
+        check_release('index.html', both, plan)
+        check_release('install.html', '<p>Steps</p>', plan)
+        for wrong in ('<p>Coming soon</p>', both + plan['shell']):
+            with self.assertRaisesRegex(ValueError, 'offers'):
+                check_release('index.html', wrong, plan)
+        plan['systems'].append('linux')
+        check_release('index.html', both + plan['shell'], plan)
+
+    def test_unfinished_parts_are_counted(self):
+        page = PreviewCheck()
+        page.feed('<p data-placeholder="">Later</p><p>Now</p>')
+        self.assertEqual(page.placeholders, 1)
 
     def test_author_ids(self):
         # Saved settings refer to these. Another rule would drop every hidden or renamed author.

@@ -3,12 +3,14 @@ from html import unescape
 from html.parser import HTMLParser
 import json
 import re
+import sys
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
+RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
 
 
@@ -27,6 +29,7 @@ class PreviewCheck(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = []
+        self.placeholders = 0
         self.in_code = False
 
     def handle_data(self, data):
@@ -44,6 +47,7 @@ class PreviewCheck(HTMLParser):
         values = dict(attrs)
         if 'id' in values:
             self.ids.add(values['id'])
+        self.placeholders += 'data-placeholder' in values
         if 'download' in values:
             raise ValueError('Download control in pre-release preview')
         for attr in ('src', 'href'):
@@ -76,7 +80,18 @@ def check_authors():
             check_names(page.name, page.read_text(encoding='utf-8'), names)
 
 
-def check_preview():
+def check_release(page, text, release):
+    # Before the release nobody gets a button or a command that doesn't work yet. After it, they have to be there.
+    text = unescape(text)
+    names = ['installer', 'powershell'] + ['shell'] * ('linux' in release['systems'])
+    offered = [name for name in ('installer', 'powershell', 'shell') if release[name] in text]
+    if offered and not release['released']:
+        raise ValueError(f'{page}: offers the {offered[0]} before the release')
+    if release['released'] and page == 'index.html' and offered != names:
+        raise ValueError(f'{page}: offers {offered}, not {names}')
+
+
+def check_preview(preview=False):
     check_authors()
     pages = {}
     for page in OUTPUT.glob('*.html'):
@@ -87,6 +102,9 @@ def check_preview():
         except ValueError as exc:
             raise ValueError(f'{page.name}: {exc}') from exc
         pages[page.name] = parser
+        check_release(page.name, page.read_text(encoding='utf-8'), RELEASE)
+        if parser.placeholders and not preview:
+            raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
                 'security.html','privacy.html','guide.html','builds.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
@@ -103,7 +121,7 @@ def check_preview():
         for tag, attr, link in page.links:
             target = urlsplit(link)
             if tag == 'a' and attr == 'href':
-                if link == DISCORD:
+                if link == DISCORD or (name == 'index.html' and RELEASE['released'] and link == RELEASE['installer']):
                     continue
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue
@@ -139,4 +157,4 @@ def check_preview():
 
 
 if __name__ == '__main__':
-    check_preview()
+    check_preview('--preview' in sys.argv[1:])
