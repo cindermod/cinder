@@ -50,7 +50,7 @@ GROUPS = [
         ("rest_future_poll", "wlm", "w"),
         ("rest_future_drop", "wlm", "w"),
         ("tokio_try_current", "wm", ""),
-        ("tokio_enter", "wm", ""),
+        ("tokio_enter", "wlm", ""),                    # Linux: try_set_current, which gives -1 instead of panicking
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
         ("rust_alloc", "wm", ""),
     ]),
@@ -69,10 +69,10 @@ GROUPS = [
         ("icon_names", "wlm", "wl"),
     ]),
     ("Message context menu: plugin menu items (core/context_menu.cpp)", [
-        ("message_menu_item", "wm", ""),               # (kind, flag) by value; 2.0.101989 has message_menu_entry_item
-        ("message_menu_entry_item", "w", ""),          # 2.0.101989: the builder takes its 16-byte menu entry by reference
+        ("message_menu_item", "wm", ""),               # (kind, flag) by value; 2.0.101989 and Linux have message_menu_entry_item
+        ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
-        ("message_menu_collect", "wm", ""),
+        ("message_menu_collect", "wlm", ""),
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -146,7 +146,7 @@ GROUPS = [
         ("theme_rebuild_derived", "wlm", ""),
         ("theme_builtin", "wl", ""),
         ("theme_tokens_json", "wl", ""),
-        ("toast_show", "wm", ""),
+        ("toast_show", "wlm", ""),
         ("smolstr_new", "wm", ""),                     # core/smolstr.cpp
     ]),
     ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
@@ -176,12 +176,12 @@ GROUPS = [
         ("deep_link_open", "w", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
-        ("click_row_render", "wm", ""),
+        ("click_row_render", "wlm", ""),
         ("click_hitbox_is_hovered", "wlm", ""),
         ("click_msg_command_mods", "w", ""),
-        ("click_msg_edit_handler", "w", ""),
-        ("click_msg_reply_handler", "w", ""),
-        ("chat_pane_type_id", "w", ""),
+        ("click_msg_edit_handler", "wl", ""),
+        ("click_msg_reply_handler", "wl", ""),
+        ("chat_pane_type_id", "wl", ""),
     ]),
     ("Opened spoilers (ui/spoilers.cpp)", [
         ("spoiler_is_open", "w", ""),
@@ -235,37 +235,38 @@ GROUPS = [
         ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
-        ("menu_user_build", "wm", ""),
-        ("menu_user_collect", "w", ""),
-        ("menu_user_kind_build", "w", ""),             # 2.0.101989: the user menu's per-kind builder
-        ("menu_user_build_guild", "w", ""),
-        ("menu_user_build_members", "w", ""),
-        ("menu_channel_build", "wm", ""),
-        ("menu_gdm_build", "wm", ""),
-        ("menu_finish", "w", ""),
+        ("menu_user_build", "wlm", ""),
+        ("menu_user_collect", "wl", ""),
+        ("menu_user_kind_build", "wl", ""),            # 2.0.101989: the user menu's per-kind builder
+        ("menu_user_build_guild", "wl", ""),
+        ("menu_user_build_members", "wl", ""),
+        ("menu_channel_build", "wlm", ""),
+        ("menu_gdm_build", "wlm", ""),
+        ("menu_finish", "wl", ""),
         ("rc_alloc", "w", ""),
         ("menu_item_new_u64", "w", ""),
         ("menu_items_push", "w", ""),
-        ("menu_items_grow", "w", ""),                  # where the builders push inline (2.0.101652)
-        ("menu_item_new_inner", "w", ""),
-        ("menu_guild_build", "wm", ""),
-        ("menu_guild_finish", "w", ""),
-        ("menu_guild_click", "wm", ""),
-        ("menu_guild_item_new", "w", ""),
+        ("menu_items_grow", "wl", ""),                 # where the builders push inline (2.0.101652)
+        ("menu_item_new_inner", "wl", ""),
+        ("menu_guild_build", "wlm", ""),
+        ("menu_guild_finish", "wl", ""),
+        ("menu_guild_click", "wlm", ""),
+        ("menu_guild_item_new", "wl", ""),
         ("menu_guild_items_push", "w", ""),
-        ("menu_guild_items_grow", "w", ""),
-        ("menu_emoji_build", "wm", ""),
-        ("menu_chain_item_new", "w", ""),
-        ("menu_chain_icon", "w", ""),
-        ("menu_chain_set_click", "w", ""),
-        ("menu_chain_push", "w", ""),
+        ("menu_guild_items_grow", "wl", ""),
+        ("menu_emoji_build", "wlm", ""),
+        ("menu_chain_item_new", "wl", ""),
+        ("menu_chain_icon", "wl", ""),
+        ("menu_chain_set_click", "wl", ""),
+        ("menu_chain_push", "wl", ""),
+        ("menu_chain_alloc", "l", ""),                 # Linux: __rust_alloc(size, align), where Windows has rc_alloc
         ("menu_emoji_open", "w", ""),                  # the emoji menu of server menu records (2.0.101989)
         ("menu_emoji_click", "w", ""),
-        ("menu_role_item", "w", ""),
-        ("menu_role_open", "w", ""),
-        ("menu_profile_actions_build", "wm", ""),
+        ("menu_role_item", "wl", ""),
+        ("menu_role_open", "wl", ""),
+        ("menu_profile_actions_build", "wlm", ""),
         ("user_profile_open", "w", ""),
-        ("menu_search_result_build", "wm", ""),
+        ("menu_search_result_build", "wlm", ""),
         ("context_menu_open", "w", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
@@ -333,6 +334,55 @@ GROUPS = [
         ("client_mods_false", "w", ""),
     ]),
 ]
+
+# Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
+# (phxpatch.LINUX_SYMBOLS, linux_fields) is being retired and gets no new finders, so its maps lack
+# these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
+# (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
+LINUX_RUST_ONLY = (
+    "message_menu_entry_item",
+    "message_menu_collect",
+    "menu_user_build",
+    "menu_user_collect",
+    "menu_user_kind_build",
+    "menu_user_build_guild",
+    "menu_user_build_members",
+    "menu_channel_build",
+    "menu_gdm_build",
+    "menu_finish",
+    "menu_items_grow",
+    "menu_item_new_inner",
+    "menu_profile_actions_build",
+    "menu_guild_build",
+    "menu_guild_finish",
+    "menu_guild_click",
+    "menu_guild_item_new",
+    "menu_guild_items_grow",
+    "menu_search_result_build",
+    "menu_role_item",
+    "menu_role_open",
+    "menu_emoji_build",
+    "menu_chain_item_new",
+    "menu_chain_icon",
+    "menu_chain_set_click",
+    "menu_chain_push",
+    "menu_chain_alloc",
+    "toast_show",
+    "click_row_render",
+    "click_msg_edit_handler",
+    "click_msg_reply_handler",
+    "chat_pane_type_id",
+    "tokio_enter",
+)
+LINUX_RUST_ONLY_FIELDS = (
+    "menu_ctx_message",
+    "menu_user_by_kind",
+    "listeners_mouse_move",
+    "row_message_id",
+    "window_modifiers",
+    "tokio_context",
+    "rest_opts_size",
+)
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
 DECLS = [d for _, ds in GROUPS for d in ds]

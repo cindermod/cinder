@@ -56,7 +56,11 @@ CC=${CC:-gcc}
 JOBS=${JOBS:-$(nproc)}
 # Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts).
 SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp"
-CXXFLAGS="-O2 -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
+# -fno-optimize-sibling-calls: hooks forward more stack arguments than some functions take (ARGS20),
+# and those extra slots are the caller's own locals. A tail call writes the saved copies back there,
+# which undoes a change the hook made to a local it was given (a menu's Vec, regrown: Phoenix then
+# read the freed one). A plain call only reads them. test/hook_stack_args_test.sh
+CXXFLAGS="-O2 -fno-optimize-sibling-calls -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
   -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
 CFLAGS="-O2 -fPIC -std=gnu11 -w -D_GNU_SOURCE"
 LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now"

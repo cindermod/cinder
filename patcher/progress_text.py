@@ -256,6 +256,7 @@ DESCRIPTIONS = {
     "menu_chain_icon": "the emoji menu item icon",
     "menu_chain_set_click": "the emoji menu click setter",
     "menu_chain_push": "the add-an-emoji-menu-item helper",
+    "menu_chain_alloc": "the emoji menu memory helper",
     "menu_emoji_open": "the new emoji right-click menu",
     "menu_emoji_click": "the new emoji menu click handler",
     "menu_role_item": "the role menu item",
