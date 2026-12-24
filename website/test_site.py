@@ -98,5 +98,6 @@ class SiteTests(unittest.TestCase):
         self.assertEqual(len(links), len(set(links)))
         self.assertIn('## Out of scope', guide)
         # It is for people outside the team: nothing in it about signing, publishing or merging, and no way to that page.
-        self.assertNotIn('maintaining.md', guide + index)
+        pages = [(build.REPO / 'docs' / name).read_text(encoding='utf-8') for name in ('patch-maps.md', 'install.md')]
+        self.assertNotIn('maintaining.md', ''.join([guide, index, *pages]))
         self.assertFalse(re.findall(r'(?i)\b(?:sign(?:s|ed|ing)?|publish\w*|merg(?:e[sd]?|ing)|private key|upload\w*)\b', guide))

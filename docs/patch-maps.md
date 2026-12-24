@@ -12,7 +12,7 @@ shows which source the launcher used.
 
 Cinder only takes maps with the signature of Cinder's team. A map decides which of Discord's functions Cinder calls and, on
 Windows, which bytes it changes, so a wrong one can crash Discord and a bad one can do worse.
-How the team signs and publishes them is in [maintaining.md](maintaining.md#patch-maps).
+The team signs and publishes them.
 
 See [After a Discord update](install.md#after-a-discord-update) for the choices you may see
 during setup. The format and verification details below track

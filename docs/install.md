@@ -619,7 +619,8 @@ python install/make_manifest.py --dist dist/ --out out/ [--compat install/compat
 `out/` then holds `<version>/<files>`, `install.sh` (LF), `install.ps1` (CRLF, ASCII checked),
 `manifest.json`, `manifest.txt` (tab-separated, for sh) and `SHA256SUMS`. Names are
 `(cinder|cindercore|CinderInstaller)-(windows|linux|macos)-(x86_64|aarch64|arm64).(zip|dll|exe|tar.gz)`;
-an os-arch without files is listed under `missing`. Publishing a release is the team's part: [maintaining.md](maintaining.md#releasing).
+an os-arch without files is listed under `missing`. The team
+publishes the releases.
 
 `manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
