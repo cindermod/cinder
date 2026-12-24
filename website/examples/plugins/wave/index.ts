@@ -13,6 +13,8 @@ export default definePlugin({
     name: "Wave",
     description: "Wave hello with o/",
     authors: [{ name: "You", id: 0n }],
+    privacy: [],
+    security: [],
     settings,
 
     onBeforeMessageSend(_, msg) {

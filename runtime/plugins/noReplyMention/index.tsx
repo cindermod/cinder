@@ -64,6 +64,8 @@ export default definePlugin({
     description: "Disables reply pings by default",
     tags: ["Chat", "Notifications"],
     authors: [Devs.DustyAngel47, Devs.rae, Devs.pylix, Devs.outfoxxed],
+    privacy: [],
+    security: [],
     settings,
 
     shouldMention(message: Message, isHoldingShift: boolean) {

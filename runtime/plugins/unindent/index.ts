@@ -25,6 +25,8 @@ export default definePlugin({
     description: "Trims leading indentation from codeblocks",
     tags: ["Chat", "Utility"],
     authors: [Devs.Ven],
+    privacy: [],
+    security: [],
 
     patches: [
         {

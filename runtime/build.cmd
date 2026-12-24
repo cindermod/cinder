@@ -25,7 +25,8 @@ set DEVARG=
 :args
 if "%~1"=="" goto args_done
 if /i "%~1"=="dev" (set DEVARG=1) else (set TARGET=%~1)
-shift
+rem /1 keeps the name of this file in place, for the cd to its folder below: a plain shift moves it too
+shift /1
 goto args
 :args_done
 rem the name the launcher and the entry loader know: patcher\buildinfo.py RUNTIME_DLL

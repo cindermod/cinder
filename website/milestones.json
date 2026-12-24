@@ -1,0 +1,9 @@
+{
+  "earlier": [
+    {"date": "2026-12-14", "text": "Work on Cinder starts on Windows, with the first plugins, themes and settings pages."},
+    {"date": "2026-12-17", "text": "The first version for Linux, and the first for Macs with Apple silicon."},
+    {"date": "2026-12-19", "text": "More than 100 plugins."},
+    {"date": "2026-12-20", "text": "This website, with examples to try."}
+  ],
+  "change": {}
+}

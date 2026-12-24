@@ -152,16 +152,26 @@ struct Record {
     nlohmann::json plugins = nlohmann::json::object();
 };
 
+// A plugin's name: some text without control characters. The settings and the page know it as a C string, which a NUL
+// would end early. js/cinder.js (definePlugin) refuses the same.
+inline bool good_name(const std::string& s) {
+    for (size_t i = 0; i < s.size(); i++) {
+        unsigned char c = (unsigned char)s[i], next = i + 1 < s.size() ? (unsigned char)s[i + 1] : 0;
+        if (c < 0x20 || c == 0x7f || (c == 0xc2 && next >= 0x80 && next < 0xa0)) return false;
+    }
+    return !s.empty();
+}
+
 // Whether what cinder.js said about a plugin (describe()) still has the types that core/js.cpp reads.
 inline bool valid_about(const nlohmann::json& a) {
     using nlohmann::json;
-    if (!a.is_object() || !a.contains("name") || !a["name"].is_string() || a["name"].get_ref<const std::string&>().empty()) return false;
+    if (!a.is_object() || !a.contains("name") || !a["name"].is_string() || !good_name(a["name"].get_ref<const std::string&>())) return false;
     auto is = [](const json& o, const char* k, bool (json::*type)() const noexcept) { return !o.contains(k) || (o[k].*type)(); };
     auto texts = [&](const char* k) {
         return !a.contains(k) || (a[k].is_array() && std::all_of(a[k].begin(), a[k].end(), [](const json& x) { return x.is_string(); }));
     };
     for (const char* k : {"enabledByDefault", "required", "hidden", "protects"}) if (!is(a, k, &json::is_boolean)) return false;
-    for (const char* k : {"authors", "menus", "flux", "gateway"}) if (!texts(k)) return false;
+    for (const char* k : {"authors", "menus", "flux", "gateway", "privacy", "security"}) if (!texts(k)) return false;
     if (!is(a, "description", &json::is_string) || !is(a, "options", &json::is_array)) return false;
     if (a.contains("options")) for (const json& o : a["options"]) {
         if (!o.is_object() || !is(o, "type", &json::is_number_integer) || !is(o, "key", &json::is_string) || !is(o, "description", &json::is_string) ||
@@ -206,6 +216,15 @@ inline std::vector<std::string> names_of(const nlohmann::json& e) {
     if (e.is_object() && e.contains("about") && e["about"].is_array())
         for (const auto& a : e["about"]) if (std::string n = text_of(a, "name"); !n.empty()) out.push_back(n);
     return out;
+}
+
+// A file that ran and named no plugin: its card has the file's name, and its switch is the file's.
+inline nlohmann::json file_card(const std::string& key) {
+    return {{"name", key}, {"fileName", true}, {"authors", nlohmann::json::array()},
+            {"description", "A file in your plugins folder that doesn't say what it is. Switched off, it stays off from the next start."}};
+}
+inline bool only_file_card(const nlohmann::json& e) {
+    return e.is_object() && e.contains("about") && e["about"].is_array() && e["about"].size() == 1 && flag_of(e["about"][0], "fileName");
 }
 
 // What to do with a plugin at start. on(name): whether the user has that plugin switched on.
@@ -319,6 +338,7 @@ struct Host {
     std::function<std::string(const std::string& name)> why;         // ... and the reason, or ""
     std::function<bool(const std::string& text)> write_record;
     std::function<void()> changed;                                   // questions() has something new
+    std::function<bool(const std::string& name)> may_be_off;         // it, or a feature it can need, is off in this version of Discord
 };
 
 // Which user plugins run, what the user is asked, and what is remembered. Used on the JS thread or, before it
@@ -330,6 +350,7 @@ public:
         Load what;
         Question question;
         bool ran = false, allowed_now = false;   // allowed_now: in this session, so it runs from the next start
+        std::set<std::string> defined;           // the plugins its code defined in this session
     };
     Host host;
     Record record;
@@ -337,6 +358,7 @@ public:
     nlohmann::json stubs = nlohmann::json::array();   // describe()-like entries of the plugins that are not loaded
     std::map<std::string, size_t> by_name;            // the name on the Plugins page -> items
     std::set<std::string> seen_on;                    // the plugins that were on when their switch was last looked at
+    std::set<std::string> own;                        // the names of Cinder's own plugins, from before any file here ran
 
     void load(const Disk& d, int& loaded, int& failed) {
         if (!d.listed) vp_log("js: the user plugins folder could not be read to its end");
@@ -369,6 +391,87 @@ public:
                           : u.what == Load::Off ? "off, not loaded" : "not allowed, not loaded");
         }
         if (s.keep && dump(record) != d.record) save();
+    }
+
+    // Every plugin there is, for the page and the hooks. ours: what describe() said of Cinder's own before the first file
+    // here ran. now: what it says since. A file that ran shares the engine with that function and can change what it says,
+    // so of the user's plugins only new names count, each once, and none of them says that it is Cinder's ("user" is set
+    // here). Each file that ran has a card. ours is no list when that call failed: then by_name tells them apart.
+    nlohmann::json page(const nlohmann::json& ours, const nlohmann::json& now) {
+        using nlohmann::json;
+        json out = json::array();
+        std::set<std::string> taken, users;
+        auto add_own = [&](json p) {
+            std::string name = text_of(p, "name");
+            if (!good_name(name) || !taken.insert(name).second) return;
+            p["user"] = false;
+            out.push_back(std::move(p));
+        };
+        auto add_user = [&](json p, bool loaded) {
+            std::string name = text_of(p, "name");
+            if (taken.count(name)) return false;
+            if (p.is_object()) for (const char* k : {"privacy", "security"}) if (p.contains(k)) {   // one that is no text costs the note, not the plugin
+                json texts = json::array();
+                if (p[k].is_array()) for (const json& t : p[k]) if (t.is_string()) texts.push_back(t);
+                if (texts.empty() && !(p[k].is_array() && p[k].empty())) p.erase(k);
+                else p[k] = std::move(texts);
+            }
+            if (!valid_about(p)) return false;
+            for (const char* k : {"authors", "options", "menus", "flux", "gateway"}) if (!p.contains(k)) p[k] = json::array();
+            for (const char* k : {"enabledByDefault", "required", "hidden"}) p[k] = false;
+            p["user"] = true;
+            p["loaded"] = loaded;
+            taken.insert(name);
+            users.insert(name);
+            out.push_back(std::move(p));
+            return true;
+        };
+        if (ours.is_array()) for (const json& p : ours) add_own(p);
+        if (now.is_array()) for (json p : now) {
+            if (!p.is_object()) continue;
+            const std::string name = text_of(p, "name");
+            auto it = by_name.find(name);
+            if (!ours.is_array() && it == by_name.end()) { add_own(std::move(p)); continue; }
+            // The name of a file that hasn't run, or of a plugin in it, is that file's: its switch is under it, and so is its card.
+            if (it != by_name.end() ? !items[it->second].ran :
+                std::any_of(items.begin(), items.end(), [&](const Item& u) { return u.files.key == name; })) continue;
+            p.erase("fileName");
+            if (p.contains("off") && !(host.may_be_off && host.may_be_off(name))) p.erase("off");   // (a card that is off has no switch)
+            add_user(std::move(p), true);
+        }
+        for (const json& p : stubs) {
+            if (add_user(p, false)) continue;
+            // As definePlugin: a name is taken once, and the switch on the page is the other one's.
+            if (auto it = by_name.find(text_of(p, "name")); it != by_name.end() && !items[it->second].ran) by_name.erase(it);
+        }
+        bool changed = false;
+        for (size_t i = 0; i < items.size(); i++) {
+            Item& u = items[i];
+            if (!u.ran) continue;
+            bool shown = std::any_of(by_name.begin(), by_name.end(), [&](const auto& n) { return n.second == i && users.count(n.first) > 0; });
+            const json e = entry_of(record, u.files.key);
+            // (every name it is remembered by: one that is on keeps the file running, so its switch has to be there)
+            if (e.is_object() && e.contains("about") && e["about"].is_array()) for (const json& a : e["about"]) {
+                const std::string name = text_of(a, "name");
+                if (auto it = by_name.find(name); it != by_name.end() && it->second != i) continue;
+                if (!add_user(a, u.defined.count(name) > 0)) continue;
+                by_name[name] = i;
+                shown = true;
+            }
+            if (shown) continue;
+            // Nothing it is remembered by can be shown, so from now on it is remembered by its file's name.
+            add_user(file_card(u.files.key), false);   // (js.cpp logs the name of what is loaded)
+            const std::vector<std::string> names = names_of(e);
+            if (std::any_of(names.begin(), names.end(), host.on)) host.set_switch(u.files.key, true);
+            by_name[u.files.key] = i;
+            if (host.on(u.files.key)) seen_on.insert(u.files.key);
+            json& r = record.plugins[u.files.key];
+            if (!r.is_object()) r = {{"sha256", u.files.hash}, {"allowed", true}};
+            r["about"] = json::array({file_card(u.files.key)});
+            changed = true;
+        }
+        if (changed) { host.flush(); save(); }
+        return out;
     }
 
     // Before the plugin of this name starts or stops: one whose code has not run is loaded or asked about when it is switched on.
@@ -476,11 +579,43 @@ private:
     bool run(Item& u) {
         u.ran = true;
         nlohmann::json about;
-        if (!host.run(u.files, about) || !about.is_array()) return false;   // its part of the record stays: tried again at the next start
+        const bool ok = host.run(u.files, about) && about.is_array();
         const nlohmann::json was = entry_of(record, u.files.key);
+        const std::vector<std::string> before = names_of(was);
+        const size_t me = &u - items.data();
+        // Not one of Cinder's own, and not another file's.
+        auto mine = [&](const std::string& name) {
+            return good_name(name) && !own.count(name) &&
+                   std::none_of(items.begin(), items.end(), [&](const Item& o) { return &o != &u && o.files.key == name; });
+        };
+        nlohmann::json good = nlohmann::json::array();
+        if (about.is_array()) for (nlohmann::json& a : about) if (std::string name = text_of(a, "name"); mine(name)) {
+            u.defined.insert(name);
+            good.push_back(std::move(a));
+        }
+        about = std::move(good);
+        if (!ok) {
+            // Its part of the record stays: tried again at the next start, unless it is switched off until then.
+            bool known = false;
+            for (const std::string& name : before) {
+                auto it = by_name.find(name);
+                if (!mine(name) || (it != by_name.end() && it->second != me && items[it->second].ran)) continue;
+                by_name[name] = me;
+                if (host.on(name)) seen_on.insert(name);
+                known = true;
+            }
+            if (known) {
+                for (const std::string& name : u.defined) by_name[name] = me;
+                return false;
+            }
+        }
+        // It names no plugin, but it runs: it is on the page all the same, and on if what it was known by is.
+        const bool silent = about.empty();
+        if (silent) about.push_back(file_card(u.files.key));
         // Until its first run a file has one switch, under its own name. On means yes for what it defines, also when the
         // user had it off in between (switched_off).
-        const bool said_yes = flag_of(was, "fresh") || (names_of(was).empty() && host.on(u.files.key)), turn_on = flag_of(was, "turnOn");
+        const bool said_yes = flag_of(was, "fresh") || ((before.empty() || only_file_card(was)) && host.on(u.files.key)) ||
+                              (silent && std::any_of(before.begin(), before.end(), host.on)), turn_on = flag_of(was, "turnOn");
         bool set = false, kept = true, own_name = false;   // own_name: one of its plugins is called like the file
         for (nlohmann::json& a : about) {
             std::string name = text_of(a, "name");
@@ -498,8 +633,12 @@ private:
         // A switch that isn't on the disk is lost with this session. Then the record keeps the answer, and the
         // next start turns it on again.
         if (set) kept = host.flush() && kept;
-        if (kept) ran(record, u.files, about);
-        return true;
+        if (kept) {
+            ran(record, u.files, about);
+            // Stopped halfway: the yes still counts for what it defines when it gets through.
+            if (!ok) for (const char* k : {"fresh", "turnOn"}) if (flag_of(was, k)) record.plugins[u.files.key][k] = true;
+        }
+        return ok;
     }
 
     void ask(Item& u) {

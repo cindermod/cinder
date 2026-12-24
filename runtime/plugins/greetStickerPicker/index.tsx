@@ -180,6 +180,8 @@ export default definePlugin({
     description: "Allows you to use any greet sticker instead of only the random one, from a join message's context menu (Phoenix's 'Wave to say hi!' button takes no right-click)",
     tags: ["Emotes", "Customisation"],
     authors: [Devs.Ven],
+    privacy: [],
+    security: [],
 
     settings,
 

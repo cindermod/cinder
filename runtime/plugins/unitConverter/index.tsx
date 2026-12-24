@@ -47,6 +47,8 @@ export default definePlugin({
     description: "Converts metric units to Imperial units and vice versa",
     tags: ["Utility"],
     authors: [EquicordDevs.sadan],   // private-check: ok, the author's public credit
+    privacy: [],
+    security: [],
     settings,
 
     contextMenus: {

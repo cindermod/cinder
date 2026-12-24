@@ -140,6 +140,8 @@ export default definePlugin({
     tags: ["Servers", "Customisation"],
     searchTerms: ["MuteNewGuild", "mute", "server"],
     authors: [Devs.Glitch, Devs.Nuckyz, Devs.carince, Devs.Mopi, Devs.GabiRP],
+    privacy: [],
+    security: [],
     settings,
     applyDefaultSettings,
 
