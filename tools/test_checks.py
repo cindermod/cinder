@@ -160,6 +160,7 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert not built("windows", "installer/newest.h") and not built("windows", "patcher/phxpatch.py") and not built("windows", "docs/install.md")
     for f in ("runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
         assert built("linux", f)
+    assert checks.needs_build({"runtime/test/js_lacks_test.sh": 1}, ["docs/a.md"]) == (checks.system() == "linux")   # links out/obj
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
 
 

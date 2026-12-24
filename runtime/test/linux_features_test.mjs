@@ -22,6 +22,8 @@ check("every NativePatch was read", natives.filter(d => /\bNativePatch \w+\{/.te
     for (const m of vpcore.matchAll(/(?:cinder_feature_try|feature_is)\((?:\{([^}]*)\}|("[^"]*")),/g))
         for (const [, f] of (m[1] ?? m[2]).matchAll(/"([\w.]+)"/g)) recorded.add(f);
     for (const [, f] of vpcore.match(/for \(const char\* m : \{([^}]*)\}\)\n\s*cinder_feature_try\(\(std::string\("menu\."\)/)[1].matchAll(/"(\w+)"/g)) recorded.add(`menu.${f}`);
+    ok("... and core/js.cpp serverMenus() answers with the hook of a server's menu on Linux",
+        /n_server_menus\([^{]*\{[\s\S]*?defined\(__linux__\)\n\s*return JS_NewBool\(ctx, nav_menus_has\("guild"\)\);/.test(read("core/js.cpp")));
     const C = bootCinder({ now: () => 1000 });
     const known = [...Object.keys(FEATURE_SYMBOLS), ...Object.keys(LINUX_ANSWERS)];
     check("core/vpcore.cpp records each feature that this knows", known.filter(f => !recorded.has(f)), []);

@@ -331,7 +331,7 @@
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
-    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start));
+    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start).slice(-80));
     // (its own native.cpp in requires counts for the desktop core: a phone has its own ways, see choices)
     const requiredList = p => (Array.isArray(p.requires) ? p.requires : []).map(f => [f].flat().filter(x => typeof x === "string" && !(hostFull() && x === ownHook(p)))).filter(l => l.length);
     const requiredFeatures = p => requiredList(p).flat();
@@ -2638,7 +2638,7 @@
             readHost();
             const out = [];
             if (installed) for (const p of plugins) try {
-                const off = offLine(p) ?? absentLine(p), lines = off ? [] : lackLines(p);
+                const off = requiredOf(p) || hostUsable(p) ? undefined : offLine(p) ?? absentLine(p), lines = off ? [] : lackLines(p);
                 if (!off && !lines.length) continue;
                 const part = lines.length ? `Works in part on ${lines.some(l => l.startsWith(stateWords("no"))) && hostPlatform() === "linux" ? "Linux so far" : "this version of Discord"}: see its page` : "";
                 out.push({ name: p.name, on: !!savedOn(p) || requiredOf(p), user: fromUser.has(p.name), off: off ?? "", part, note: lines.join("\n") });
