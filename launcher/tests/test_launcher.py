@@ -357,6 +357,7 @@ class Env:
         make_install(self.source, "2.0.7")
         self.src_dir = os.path.join(self.source, "phoenix-2.0.7")
         self.build = os.path.join(self.out, "phoenix-2.0.7")
+        self.stock, self.cinder = os.path.join(self.src_dir, "Discord.exe"), os.path.join(self.build, "Discord.exe")
         self.started, self.boxes, self.patcher_calls = [], [], []
         self.answer = cinder.IDYES
         self.patch_result = (True, "")
@@ -759,7 +760,6 @@ def _updated(tmp_path, where=None, **build):
             write(os.path.join(e.build, "build.failed.json" if good else "build.json"), json.dumps(info))
         return e.patch_result
     e.fake_patcher = patcher
-    e.stock, e.cinder = os.path.join(e.src_dir, "Discord.exe"), os.path.join(e.build, "Discord.exe")
     return e
 
 
