@@ -2,6 +2,7 @@
 
 Questions before you start? Ask in our [Discord server](https://discord.gg/qjFwxh7JRA) or write to
 [contact@inimi.dev](mailto:contact@inimi.dev). For a security problem, follow [SECURITY.md](SECURITY.md) instead.
+Everyone who takes part follows our [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Where changes go
 
@@ -38,6 +39,22 @@ feat(core)!: drop the old symbol map format
 - **Left as they are:**
   - The titles git and GitHub write themselves: `Merge pull request #...`, `Merge branch ...`, `Revert "..."`.
   - `fixup!` and `squash!` commits.
+
+### Milestones
+
+The website's About page has a timeline of Cinder's big steps, made from the commits. For one of those, add a line to the
+last paragraph of the message of the commit, or of the merge that brings it in:
+
+```
+feat(linux): colour Discord with themes
+
+X-Milestone: Themes work on Linux.
+```
+
+- **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
+- **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
+- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
+- **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
 
 ### Checking titles
 
@@ -86,6 +103,12 @@ fine with their surname or their own address. The README says how Cinder is made
 it found. `--message FILE` checks a description before you post it. The `commit-msg` hook runs it on what you commit; in a
 merge only what you add yourself counts. If a line is fine on purpose, write `private-check: ok` and the reason into it. The
 check can't judge a picture or a sentence, so read your change once as a stranger would.
+
+## Plugins
+
+Every plugin that comes with Cinder has a `privacy` and a `security` list in its `definePlugin`: what it sends where, what it
+keeps or shows, and which protection it weakens. An empty list says that there is nothing to say.
+[Writing plugins](docs/writing-plugins.md#privacy-and-security-notes) says what counts. A reviewer compares them with the code.
 
 ## Progress
 

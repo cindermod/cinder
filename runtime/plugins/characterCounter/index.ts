@@ -20,6 +20,8 @@ export default definePlugin({
     name: "CharacterCounter",
     description: "Adds a character counter to the chat input",
     authors: [Devs.thororen, Devs.creations],
+    privacy: [],
+    security: [],
     tags: ["Utility"],
 
     // For hosts that ask for it as a value: phones. On desktop native.cpp does it.

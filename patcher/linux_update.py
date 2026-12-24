@@ -168,6 +168,19 @@ def _check_version(bundle, version, build):
             raise ValueError(f"bundle VERSION does not match {build}")
 
 
+def _intact(folder, version):
+    """A complete stage of version, with every file as its own record says (updater._intact for Linux)."""
+    try:
+        record = os.path.join(folder, "staged.json")
+        s = {} if os.path.islink(folder) or os.path.islink(record) else U.read_json(record)
+        if s.get("version") != version or _payload_hashes(folder) != s.get("payload"):
+            return False
+        _check_version(os.path.join(folder, "bundle"), version, s.get("build"))
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def staged(paths, version, build=None, st=None):
     """Return the verified stage or None. Old stages without a receipt must be downloaded again. The receipt is
     the one in st, what the caller read of update.json (read here without it: U.StateUnreadable, not None)."""
@@ -308,7 +321,8 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     if st["state"] not in ("available", "staged"):
         for k in ("restart", "wanted", "wanted_for"):
             st.pop(k, None)
-    U.save_state(paths, st)
+    if not U.save_state(paths, st):   # update.json names another release: a download now would be recorded as that one
+        return st, None, None
     return st, m, fbase
 
 
@@ -328,28 +342,18 @@ def _safe_members(t, dest):
 
 def stage(paths, m, fbase, opener=U.open_url):
     """Download and check the bundle and install.sh into updates/<version>/, unpack the bundle in
-    bundle/ there. Returns the version staged; older stages go."""
+    bundle/ there. Returns the version staged; older stages go once it is in, and a failed
+    download leaves nothing (updater.new_stage)."""
     version = m["version"]
     files = assets(m)
-    st = U.load_state(paths)
-    st["state"] = "downloading"
-    U.save_state(paths, st)
-    dest = paths.stage(version)
-    if os.path.isdir(paths.updates):
-        for name in os.listdir(paths.updates):
-            if name != version:
-                shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
-    shutil.rmtree(dest, ignore_errors=True)
-    receipt = _stage_files(dest, m, files, fbase, opener)
-    st = U.load_state(paths)
-    st.update(state="staged", error=None, stage_sha256=receipt)
-    U.save_state(paths, st)
+    with U.new_stage(paths, version, receipt=True, intact=_intact) as dest:
+        _stage_files(dest, m, files, fbase, opener)
     _log(f"Cinder {version} is downloaded and checked; it goes in at the next start of Discord")
     return version
 
 
 def _stage_files(dest, m, files, fbase, opener):
-    """Download, unpack and record the checked payload. Keep the receipt digest in update.json."""
+    """Download, unpack and record the checked payload in staged.json."""
     dl = os.path.join(dest, "files")
     for role in ("bundle", "script"):
         f = files[role]
@@ -371,10 +375,8 @@ def _stage_files(dest, m, files, fbase, opener):
     if payload["install.sh"] != files["script"]["sha256"].lower():
         raise ValueError("staged install.sh: SHA-256 mismatch")
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    record = os.path.join(dest, "staged.json")
-    U.write_json(record, {"trust": U.RELEASE_KEY, "version": m["version"], "build": build, "payload": payload, "staged": U.now_iso(),
-                          "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
-    return buildinfo.sha256_file(record)
+    U.write_json(os.path.join(dest, "staged.json"), {"trust": U.RELEASE_KEY, "version": m["version"], "build": build, "payload": payload,
+                          "staged": U.now_iso(), "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
 
 
 def tick(root, lx, opener=None, now=None, tell=None):
@@ -445,6 +447,18 @@ def _tick(root, lx, paths, opener, now, tell, request):
     st = U.load_state(paths)
     if st.get("state") in U.UNFINISHED:
         return 0
+    # A check interrupted after staging can still have a complete Linux bundle.
+    U.clean_stages(paths, validate=staged_latest, intact=_intact)
+    st = U.load_state(paths)
+    if st.get("state") == "downloading":
+        try:
+            with U.file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
+                st = U.load_state(paths)
+                if st.get("state") == "downloading" and staged_latest(paths, st):   # cut short: only its last record is missing
+                    st.update(state="staged", error=None)
+                    U.save_state(paths, st)
+        except (TimeoutError, OSError):   # (a download runs)
+            pass
     # Also with a signed release, in mode "notify" a yes counts only for the release
     # it was given for, exactly its build (wanted_for): the one the request names (the Updater page
     # and install.sh send the version and build they showed), or for `cinder --update-now` the one
@@ -607,6 +621,12 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
     tell = tell or lx.notify
     if after_pid:
         wait_exit(after_pid)
+        # Auxiliary processes outlive the main PID. Give them time to exit without
+        # holding up the check that consumes the page's restart request.
+        phoenix = lx.load_conf(root).get("phoenix")
+        end = time.monotonic() + 20
+        while phoenix and lx.discord_running(phoenix) and time.monotonic() < end:
+            time.sleep(0.25)
     # (the other start may have written the launcher anew: this one goes on with that)
     done = EXIT_RELAUNCH if not after_pid and _installing_elsewhere(paths) else 0
     # (2: a check, or another start that only looks whether it is free, has it for a moment)

@@ -33,8 +33,35 @@ check("... only its own id was cleared", cleared, [shown[0]]);
 off.add("GuardB"); C.syncOne("GuardB");
 check("and GuardB's too", [texts(), cleared], [[], [shown[0], shown[1]]]);
 
-bar = false;   // (no notice bar on this build)
-off.delete("GuardA"); C.syncOne("GuardA");
-off.add("GuardA"); C.syncOne("GuardA");
-check("without the bar nothing was shown, so nothing is cleared", [cleared.length, noticeIdOk(shown.at(-1))], [2, true]);
+// The bar turns out to be one Cinder can't use: the warning isn't lost
+{
+    const said = [], { notify } = globalThis.__native;
+    globalThis.__native.notify = (title, body) => !!said.push(body.split(" ")[0]);
+    off.clear(); C.syncOne("GuardA"); C.syncOne("GuardB");
+    const [a, b] = shown.slice(-2);
+    C.noticeOff(String(a)); C.noticeOff(String(a)); C.noticeOff("999999");
+    check("the bar goes off: its warning comes as a notification, once", said, ["GuardA"]);
+    const before = cleared.length;
+    off.add("GuardA"); C.syncOne("GuardA");
+    check("... and is not in the bar any more, the other one's is", [cleared.length - before, texts().includes("GuardB")], [0, true]);
+    off.add("GuardB"); C.syncOne("GuardB");
+    check("... which goes as before", cleared.splice(2), [b]);
+    notices.clear();
+    globalThis.__native.notify = notify;
+}
+
+bar = false;   // (no notice bar on this build, or it went off)
+{
+    const said = [], { notify, noticeShow } = globalThis.__native;
+    globalThis.__native.notify = (title, body) => !!said.push([title, body]);
+    off.delete("GuardA"); C.syncOne("GuardA");
+    check("without the bar a warning comes as a notification", [said.length, said[0][0], said[0][1].startsWith("GuardA failed to start, so Cinder holds back")], [1, "Cinder", true]);
+    off.add("GuardA"); C.syncOne("GuardA");
+    check("... nothing was shown in the bar, so nothing is cleared", [cleared.length, noticeIdOk(shown.at(-1)), said.length], [2, true, 1]);
+    delete globalThis.__native.noticeShow;
+    off.delete("GuardA"); C.syncOne("GuardA");
+    check("a host without the call: the same", [said.length, said[1][1] === said[0][1]], [2, true]);
+    off.add("GuardA"); C.syncOne("GuardA");
+    Object.assign(globalThis.__native, { notify, noticeShow });
+}
 done();

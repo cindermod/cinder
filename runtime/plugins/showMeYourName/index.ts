@@ -72,6 +72,8 @@ export default definePlugin({
     name: "ShowMeYourName",
     description: "Display usernames next to nicks, or no nicks at all",
     authors: [Devs.Rini, Devs.TheKodeToad, Devs.rae],
+    privacy: [],
+    security: [],
     settings,
 
     messageAuthorName(message: any, name: string) {

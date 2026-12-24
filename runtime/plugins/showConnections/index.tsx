@@ -114,6 +114,8 @@ export default definePlugin({
     description: "Show connected accounts in user popouts and the DM sidebar",
     tags: ["Friends", "Appearance"],
     authors: [Devs.TheKodeToad],
+    privacy: [],
+    security: [],
 
     stop() {
         connectionsCache.clear();

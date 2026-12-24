@@ -57,7 +57,7 @@ static std::mutex g_log_mu;
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 
-// Something else is where vpcore.log should be (core/log_file.h): the log viewer says so.
+// Something else is where cindercore.log should be (core/log_file.h): the log viewer says so.
 static bool g_log_refused = false;
 bool cinder_log_refused() { return g_log_refused; }
 
@@ -89,7 +89,7 @@ static void log_start() {
 static void open_log(const std::wstring& dir, CinderLogUse use) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
-    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
+    g_log = cinder_log_open(wpath(dir), "cindercore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
     log_start();
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
@@ -514,7 +514,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     cinder_symbols_load(std::move(json), exe);
     cinder_broken_apply(g_dir);
     g_map_loaded = true;
-    if (MH_Initialize() != MH_OK) return;
+    if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
     g_mh_ready = true;
     vp_log("vpcore: symbol map read and MinHook up in %llu ms (%llu ms after Cinder started)",
            (unsigned long long)(plat::now_ms() - t0), (unsigned long long)(plat::now_ms() - g_started_ms));
@@ -634,7 +634,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_broken_apply(g_dir);
     }
 #endif
-    if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    if (!g_mh_ready) {   // Linux: platform/linux/keys.cpp may have done it already
+        MH_STATUS st = MH_Initialize();
+        if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return 0; }
+    }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the version Cinder was first written for: every part checks what it needs before it starts");
 #if defined(_M_ARM64)
@@ -756,16 +759,17 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool native_page_init(uint8_t*); native_page_init(exe); }
 #endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
-    // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp).
+    // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp). Linux
+    // is never the baseline, so there every item is read back before it is used.
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
     cinder_hooks_apply();
     vp_log("hooks: Cinder's own hooks looked up and in after %llu ms", (unsigned long long)(plat::now_ms() - t_rest));
     cinder_hooks_begin("plugins");   // the plugins' own native hooks at start; later ones go in at once
-#ifndef _WIN32
-    // Past the baseline these are proved on Windows only (above).
+#if !defined(_WIN32) && !defined(__linux__)
+    // Past the baseline these are proved on Windows and Linux only (above).
     { extern bool nav_menus_install(); if (cinder_offsets_checked("plugin items in Phoenix's own menus")) nav_menus_install(); }
 #endif
     // JS plugins start on every build: what they reach natively is gated part by part (REST, inject,
@@ -855,6 +859,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
     if (second) return;
+    { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }

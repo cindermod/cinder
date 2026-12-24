@@ -38,6 +38,8 @@ migratePluginSettings("UserMessagesPronouns", "PronounDB");
 export default definePlugin({
     name: "UserMessagesPronouns",
     authors: [Devs.Tyman, Devs.TheKodeToad, Devs.Ven, Devs.Elvyra],
+    privacy: [],
+    security: [],
     description: "Adds pronouns to chat user messages",
     tags: ["Chat", "Appearance"],
     settings,

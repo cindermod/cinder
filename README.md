@@ -25,7 +25,7 @@ You can also build it from source if you have access to Phoenix, and
 | Build from source | What works today |
 | --- | --- |
 | [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. |
-| [Linux x86-64](docs/development.md#linux) | Plugins and themes work. Some menus and message decorations are missing. |
+| [Linux x86-64](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
 Windows ARM64, iOS and Android have no installable builds on this branch.
@@ -72,8 +72,8 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
 in **Cinder Settings → Themes**.
 
-The [progress table](PROGRESS.md) covers 197 plugins and features. It counts 82 as done,
-9 built into Cinder and 50 with partial support. These ratings refer to Windows unless a row says otherwise.
+The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 87 as done,
+9 built into Cinder and 51 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
@@ -143,6 +143,8 @@ simulated desktop. Then it walks you through adding a message menu action.
 
 For work on Cinder itself, start with the [repository tour and launcher guide](docs/development.md),
 [build and test instructions](docs/building.md) and [contribution guide](CONTRIBUTING.md).
+
+Using an AI? Point it to [AGENTS.md](AGENTS.md): what Cinder is, what is in scope and how to check the work.
 
 ## How it’s made
 

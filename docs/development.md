@@ -173,15 +173,16 @@ update Phoenix first. The next launch checks the new build.
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
 
-Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
+Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, clipboard, dialog, URL and network support.
 
-Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests
-and incoming and outgoing event rewrites. Text takes plugin colours: deleted messages in red,
-role colours on mentions, role headers and typing names, code themes. Instant delivery, message decorations,
-context menus, slash commands and toasts are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
+clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
+takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
+code themes. Instant delivery, message decorations and slash commands are still missing. Check the
+[plugin table](../PROGRESS.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
 ## macOS

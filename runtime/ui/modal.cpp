@@ -34,6 +34,7 @@
 #include "ui/modal_queue.h"
 #include "ui/redraw_plan.h"
 #include "ui/refresh_gate.h"
+#include "ui/themes.h"
 
 #include "core/log.h"
 #include "core/hook_batch.h"
@@ -70,11 +71,12 @@ const void* g_opts_vt = nullptr;
 std::atomic<void*> g_window{nullptr}, g_app{nullptr};
 HWND g_msg_hwnd = nullptr;
 void (*g_closed_listener)(const std::string& key) = nullptr;
+void (*g_drawn_listener)(const std::string& key) = nullptr;
 
 std::mutex g_mu;
 struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; };
 std::deque<Request> g_requests;
-struct Open { std::string key; uint8_t entity[0x20]; };
+struct Open { std::string key; uint8_t entity[0x20]; bool drawn = false; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
 RedrawViews g_views;   // the same ids, for redraws (UI thread only: no g_mu inside Phoenix's updates)
 std::unordered_set<std::string> g_broken;           // keys whose modal could not be drawn: closed, not opened again (UI thread)
@@ -249,6 +251,18 @@ void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
     g_built_this_frame = true;
     return r;
 }
+// The first time its content is in a frame.
+void say_drawn(uint64_t id) {
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_open_modals.find(id);
+        if (it == g_open_modals.end() || it->second.drawn) return;
+        it->second.drawn = true;
+        key = it->second.key;
+    }
+    if (g_drawn_listener) g_drawn_listener(key);
+}
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
 #ifndef _WIN32
     native_page_read_entity(h->entity, app);   // so that notify_views reaches this view
@@ -269,7 +283,7 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     native_tree_set_context(app, window);   // text inputs in the modal
     int built = tree ? build_tree_guarded(tree.get(), out) : 0;
     native_tree_set_context(nullptr, nullptr);
-    if (built == 1) return out;
+    if (built == 1) { say_drawn(id); return out; }
     // An empty box over Discord helps nobody: this modal is closed, and the plugin hears of it as of
     // any other close. The others go on, unless the fault turned the native pages off.
     if (!key.empty() && (built < 0 || !native_page_ready()) && g_broken.insert(key).second) {
@@ -381,7 +395,8 @@ void drain() {
                         else modal_requeue_open(g_requests, requeued, std::move(r));
                         retry_soon();
                     } else {
-                        vp_log("modal: UI request dropped (no workspace handle yet)");
+                        static bool said = false;
+                        if (!said) { said = true; vp_log("modal: UI request dropped (no workspace handle yet)"); }
                         if (!r.fn) closed_unopened(r.key);
                     }
                     continue;
@@ -712,6 +727,7 @@ void modal_capture(void* window, void* app) {
     if (!window || !app) return;
     g_window = window;
     g_app = app;
+    struct After { void* app; ~After() { themes_first_frame(app); } } after{app};   // it needs the message window made below
     if (handoff_ok() && g_open) return;
     static bool checked = false;
     if (checked) return;
@@ -771,6 +787,7 @@ bool modal_ready() { return handoff_ok() && g_open && (g_ws_ok || g_ws_type_ok);
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
+void modal_set_drawn_listener(void (*fn)(const std::string& key)) { g_drawn_listener = fn; }
 // The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
 void* modal_key_new() { return (void*)g_key_new; }
 
@@ -821,6 +838,13 @@ void modal_redraw_front() {
     if (!g_frame_hooked) return;
     if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_front();
     else g_redraw.want_window();
+}
+// The same from a mouse event (UI thread, inside Phoenix's own App update, as its listeners notify):
+// the next frame shows it, one sooner than a request.
+void modal_redraw_front_from_event() {
+    void* app = g_app.load(std::memory_order_relaxed);
+    if (g_frame_hooked && g_notify && app) notify_front(app);
+    else modal_redraw_front();
 }
 // Something waits for a render, any one (core/toast.cpp).
 void modal_redraw_any() {

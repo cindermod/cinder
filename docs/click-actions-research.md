@@ -308,3 +308,33 @@ Also in `kFns` already: `child_any` `0x9a432b0`, `div_into_any` `0x9cd5020`, `fl
 - Source B (frame scan) is unproven on 101321. Source A always works after one right-click.
 - The row render may not run every frame for every row (closure caching, see `ui-inject-research.md` section 8). A
   row rendered before the plugin was enabled has no listener until it re-renders.
+
+## 9. Linux (2.0.101686 and 2.0.101989)
+
+Found by `scanner/src/finders/clicks.rs`, with exactly one answer for each on both builds. The code is the same as
+on Windows, in the System V calling convention:
+
+- **Edit and Reply** (`click_msg_edit_handler`, `click_msg_reply_handler`): the same signature,
+  `usize handler(const WeakEntity<ChatPaneView>* pane, App** app_slot, const uint64_t* message_id, Window* window)`.
+  Found from the message menu: the entry `"edit"` or `"reply"` in `message_menu_entry_item`, the 0x48-byte click
+  closure its item gets, and the function that closure calls with the id at `closure+0x40`.
+- **ChatPaneView's TypeId** (`chat_pane_type_id`): the 16 bytes the handlers' inner closures compare the entity's
+  type with. The type's name does not follow it, as it does on Windows.
+- **Modifiers** (`window_modifiers`): `window+0x43e6` on 2.0.101686 and `window+0x43e8` on 2.0.101989, Shift at +2.
+  They are what a click's `shiftKey`, `ctrlKey` and `altKey` come from.
+- **Row render** (`click_row_render`): the one function using `"chat-visit-"`. It takes `(sret, row, 4 words, one f32
+  in xmm0, 4 words on the stack)`. The finder checks the float and the stack words, since the hook must pass on
+  exactly those. The message id is at `row+0x7f8` on both builds (`row_message_id`).
+- **The pane handle** comes from the message menu (source A) and from every chat bar as it is built: its builders get
+  the pane's `Context<ChatPaneView>`, which is `{&mut App, WeakEntity<ChatPaneView>}`. Cinder keeps each pane's handle
+  with the channel it shows (`runtime/ui/pane_list.h`), so an edit or reply starts in the pane of the clicked
+  message's channel, also with a thread open beside it. No stack is scanned (source B).
+- **Backspace** (`runtime/platform/linux/keys.cpp`): Linux has no `GetKeyState`, so Cinder keeps the held keys
+  itself. On Wayland only a client's own `wl_keyboard` tells it about keys. Phoenix's Wayland library gives every
+  object one dispatcher through `wl_proxy_add_dispatcher`; Cinder hooks that function before Phoenix's `main()` and
+  puts its own dispatcher in front of the keyboard's. Enter (which lists the keys already down), leave and key
+  events update a table of bits (`held_keys.h`). A keyboard that goes away with a key down says neither, so the table
+  is also cleared when Phoenix destroys it (`wl_proxy_destroy`). Under X11 it asks the server at the click (`xcb_query_keymap`).
+  Both are public ABIs, so nothing depends on the Discord build. Keys are not logged, stored or given to plugins:
+  a plugin only learns at a click whether Backspace was down.
+- **Not there yet:** plugin keybinds, and the replies they start.

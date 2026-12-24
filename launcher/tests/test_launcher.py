@@ -358,9 +358,10 @@ class Env:
         make_install(self.source, "2.0.7")
         self.src_dir = os.path.join(self.source, "phoenix-2.0.7")
         self.build = os.path.join(self.out, "phoenix-2.0.7")
+        self.stock, self.cinder = os.path.join(self.src_dir, "Discord.exe"), os.path.join(self.build, "Discord.exe")
         self.started, self.boxes, self.patcher_calls = [], [], []
         self.answer = cinder.IDYES
-        self.patch_result = (True, "")
+        self.patch_result: "tuple[bool, str]" = (True, "")
         self.patch_record = True   # a failure the patcher itself reports (build.json status failed)
 
     def args(self, *extra):
@@ -733,6 +734,169 @@ def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
     e.answer = 7
     e.run()
     assert len(e.patcher_calls) == 1 and len(e.boxes) == 1
+
+
+# ---------------------------------------------------------------- the previous build (#312)
+
+IDNO, IDCANCEL = 7, 2
+
+
+def _updated(tmp_path, where=None, **build):
+    """Cinder's runtime changed, Discord didn't, and the new build fails: the patcher leaves the build made
+    before alone and writes build.failed.json next to it. where: that build is only in this backup."""
+    e = Env(tmp_path)
+    make_build(where and os.path.join(e.out, where) or e.build, e.src_dir, e.runtime, phash="old", **build)
+    write(e.runtime, "runtime v2")
+    e.patch_result = (False, "[symbol:gateway_peek] FAILED")
+
+    def patcher(source, out, name, runtime, app_access, no_runtime=False):
+        e.patcher_calls.append(name)
+        if e.patch_result[0]:
+            make_build(e.build, e.src_dir, runtime, phash=buildinfo.patcher_hash())
+        elif e.patch_record:
+            info = {"version": name, "status": "failed", "runtime": True, "app_access": app_access, "built": str(len(e.patcher_calls)),
+                    "sources": {"Discord.exe": sha(b"exe 2.0.7")}, "runtime_sha256": sha(open(runtime, "rb").read()),
+                    "patcher_sha256": buildinfo.patcher_hash(), "errors": [{"patch": "symbol:gateway_peek", "error": "not found"}]}
+            good = os.path.isfile(buildinfo.runtime_in(e.build))
+            write(os.path.join(e.build, "build.failed.json" if good else "build.json"), json.dumps(info))
+        return e.patch_result
+    e.fake_patcher = patcher
+    return e
+
+
+def test_the_previous_build_is_offered_and_the_choice_is_kept(tmp_path):
+    e = _updated(tmp_path)
+    assert e.run() == 1
+    assert e.started == [e.cinder] and len(e.boxes) == 1 and "used before" in e.boxes[0]
+    assert e.last.started and e.last.previous                     # watched like every start with Cinder
+    e.run()
+    e.run()
+    assert e.started == [e.cinder] * 3 and len(e.boxes) == 1 and len(e.patcher_calls) == 1
+    write(e.runtime, "runtime v3")                                # Cinder updates again: tried and asked again
+    e.run()
+    assert len(e.boxes) == 2 and len(e.patcher_calls) == 2
+    e.patch_result = (True, "")
+    e.run("--retry")
+    assert e.state_now()["failed"] == {} and e.started[-1] == e.cinder and not e.last.previous
+
+
+def test_a_previous_build_whose_runtime_has_its_old_name_is_whole(tmp_path):
+    e = _updated(tmp_path)
+    os.rename(os.path.join(e.build, "cindercore.dll"), os.path.join(e.build, buildinfo.OLD_RUNTIME_DLL))
+    e.run()
+    assert e.started == [e.cinder] and "used before" in e.boxes[0]
+
+
+def test_no_to_the_previous_build_is_discord_without_cinder_and_cancel_is_nothing(tmp_path):
+    e = _updated(tmp_path)
+    e.answer = IDCANCEL
+    e.run()
+    assert e.started == [] and e.state_now()["failed"] == {}
+    e.answer = IDNO
+    e.run()
+    e.run()
+    assert e.started == [e.stock] * 2 and "used before" in e.boxes[1]
+    assert len(e.boxes) == 3 and "started without Cinder" in e.boxes[2]    # not asked again, a note once
+
+
+def test_a_failure_without_a_record_offers_the_previous_build_each_time(tmp_path):
+    e = _updated(tmp_path)
+    e.patch_result, e.patch_record = (False, "OSError: [Errno 28] No space left on device"), False
+    with mock.patch("tempfile.mkstemp", side_effect=OSError(28, "No space left on device")):    # nor for the state file
+        e.run()
+        e.run()
+    assert e.started == [e.cinder] * 2 and len(e.boxes) == 2 and len(e.patcher_calls) == 2
+    assert "No space left" in e.boxes[0] and "next start" in e.boxes[0]
+
+
+def test_the_previous_build_is_not_offered_when_it_is_no_good(tmp_path):
+    def other_discord(e):
+        write(e.stock, "exe 2.0.7, repaired")
+
+    def other_module(e):
+        write(os.path.join(e.src_dir, "discord_media_core.dll"), "new")
+
+    def no_runtime(e):
+        os.remove(os.path.join(e.build, "cindercore.dll"))
+
+    def access(e):
+        e.configure(app_access=True)
+
+    def broken_record(e):
+        write(os.path.join(e.build, "build.json"), "{")
+
+    def odd_record(e):
+        write(os.path.join(e.build, "build.json"), json.dumps({"status": "ok", "version": "phoenix-2.0.7", "runtime": True, "sources": [1]}))
+
+    def crashed(e):
+        write(e.state, json.dumps({"crashes": {cinder.run_key(e.build): {"count": 2}}}))
+    for i, spoil in enumerate((other_discord, other_module, no_runtime, access, broken_record, odd_record, crashed)):
+        e = _updated(tmp_path / str(i), sources={"Discord.exe": sha(b"exe 2.0.7"), "discord_media_core.dll": sha(b"media")})
+        write(os.path.join(e.src_dir, "discord_media_core.dll"), "media")
+        assert cinder.previous_build(e.build, e.src_dir, app_access=False) == e.build
+        spoil(e)
+        e.patch_record = False
+        e.run()
+        assert e.started == [e.stock] and "used before" not in e.boxes[0], spoil.__name__   # Yes: without Cinder
+
+
+def test_the_previous_build_in_a_backup_gets_its_name_back(tmp_path):
+    """The swap failed, and so did putting the old build back: it is only in phoenix-<ver>.old-<time>."""
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000-2")
+    broken = os.path.join(e.out, "phoenix-2.0.7.old-1700000009")      # newer, but its clean-up had begun
+    make_build(broken, e.src_dir, e.runtime)
+    os.remove(os.path.join(broken, "Discord.exe"))
+    e.run()
+    assert e.started == [e.cinder] and open(e.cinder).read() == "patched"
+    assert sorted(os.listdir(e.out)) == ["phoenix-2.0.7", "phoenix-2.0.7.old-1700000009"]
+    e.run()                                                             # the failure's record moved along
+    assert e.started == [e.cinder] * 2 and len(e.patcher_calls) == 1 and len(e.boxes) == 1
+    cinder.prune(e.out, keep=2, protect=())
+    assert os.listdir(e.out) == ["phoenix-2.0.7"]
+
+
+def test_a_backup_takes_the_place_of_nothing_but_a_failed_record(tmp_path):
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    write(os.path.join(e.build, "somebody's file"), "x")
+    e.run()
+    assert e.started == [e.stock] and os.path.isfile(os.path.join(e.build, "somebody's file"))
+
+
+def test_a_backup_that_loses_files_of_discord_is_not_whole(tmp_path):
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    write(os.path.join(e.src_dir, "modules", "voice.node"), "x")
+    e.run()
+    assert e.started == [e.stock]
+
+
+def test_the_previous_build_says_nothing_about_the_new_cinder(tmp_path):
+    e = _updated(tmp_path)
+    e.run()
+    with mock.patch.object(cinder.buildinfo, "FROZEN", True), mock.patch.object(cinder, "retry_shortcut") as entry, \
+            mock.patch.object(cinder.updater, "confirmed") as confirmed:
+        assert e.confirm(None) is None
+    assert not confirmed.called and not entry.called       # app.prev and "Cinder (try again)" stay
+
+
+def test_a_previous_build_that_crashes_is_not_offered_any_more(tmp_path):
+    e = _updated(tmp_path)
+    for _ in range(2):
+        e.run()
+        e.confirm(0xC0000005)
+    assert e.started[-1] == e.stock
+    e.run()
+    assert e.started[-1] == e.stock and "used before" not in e.boxes[-1]
+
+
+def test_a_new_build_the_check_rejects_is_not_the_previous_one(tmp_path):
+    e = _updated(tmp_path)
+
+    def patcher(source, out, name, runtime, app_access, no_runtime=False):
+        make_build(e.build, e.src_dir, runtime, phash="another")
+        return True, ""
+    e.fake_patcher = patcher
+    e.run()
+    assert e.started == [e.stock] and "used before" not in e.boxes[0]
 
 
 def _built(e):
@@ -2800,7 +2964,7 @@ def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
 # How each log of Cinder's began before it had its first line.
 OLD = {"vpcore": "12:00:01.250 SECRET\nmore SECRET\n", "launcher": "2026-12-22 12:00:01,250 INFO SECRET\nmore SECRET\n",
        "install": "\n===== 2026-12-22T12:00:01  install.sh SECRET  (ok)\nmore SECRET\n"}
-OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["launcher"]
+OLD["cindercore"], OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["vpcore"], OLD["launcher"]
 
 
 def test_what_a_log_begins_with(tmp_path):
@@ -2835,9 +2999,9 @@ def test_what_a_log_begins_with(tmp_path):
 
 
 def test_every_log_from_before_is_started_again(tmp_path):
-    """Once, whichever of Cinder's programs starts first: vpcore.log and cinder.log too, the older halves, all channels."""
+    """Once, whichever of Cinder's programs starts first: cindercore.log, vpcore.log and cinder.log too, the older halves, all channels."""
     logs = [os.path.join(folder, name + end) for folder in ("", "ptb", "canary")
-            for name in ("vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
+            for name in ("cindercore", "vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
     for d in ("ptb", "canary"):
         os.makedirs(tmp_path / d)
     for p in logs:
@@ -2868,7 +3032,8 @@ def not_logs(folder):
         f.write("12:00 my own letter\n")
     same = lambda: open(letter).read() == "12:00 my own letter\n"
     os.link(letter, os.path.join(folder, "launcher.log"))
-    made["launcher.log"] = lambda: same() and os.stat(letter).st_nlink == 2
+    os.link(letter, os.path.join(folder, "cindercore.log"))
+    made["launcher.log"] = made["cindercore.log"] = lambda: same() and os.stat(letter).st_nlink == 3
     os.mkdir(os.path.join(folder, "redirect.log"))
     made["redirect.log"] = lambda: os.path.isdir(os.path.join(folder, "redirect.log")) and not os.listdir(os.path.join(folder, "redirect.log"))
     try:        # needs a privilege on Windows
@@ -3155,6 +3320,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         (fine / "install.log").write_text(OLD["install"])
         (fine / "launcher.log").write_text(OLD["launcher"])
         (fine / "vpcore.log").write_text("12:00 my own letter\n")
+        (fine / "cindercore.log").write_text("12:00 my own letter\n")
         folder_link(str(fine), str(root / "b" / "Cinder"))
         (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
         if shell == run_sh:
@@ -3180,7 +3346,7 @@ $DryRun = $true; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/log'; Keep-Log 'ok';
             assert untouched(), (shell, name, said)
         if "install.log" in made:
             assert "not logged" in said or "isn't logged" in said, (shell, said)
-        assert (fine / "vpcore.log").read_text() == "12:00 my own letter\n", (shell, said)
+        assert (fine / "vpcore.log").read_text() == (fine / "cindercore.log").read_text() == "12:00 my own letter\n", (shell, said)
         text = (fine / "install.log").read_text(encoding="utf-8")
         assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)  # private-check: ok, made up
         assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)  # private-check: ok, made up

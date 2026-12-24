@@ -52,7 +52,8 @@ uint64_t cinder_js_accounts_epoch();
 void cinder_js_rest_client_seen(uint64_t since, const void* client);
 // The notice bar is drawn for (a, b), UI thread: core/account_check.h (CINDER_DIAG=1 only).
 void cinder_js_notice_scope(uint64_t a, uint64_t b);
-bool cinder_js_account_connected(uint64_t id);   // id is the user id of an account that is connected
+struct AccountsUp { uint64_t only; bool several, unsure, any; };   // Connections::Shown
+AccountsUp cinder_js_accounts_up();
 // A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
 void cinder_js_presence_unchecked(int op, const char* why);
 std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len);
