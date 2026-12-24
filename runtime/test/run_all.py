@@ -27,7 +27,7 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 RUN = {T + n for n in """
     broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test fetch_policy_test
     fetch_win_test gateway_events_test hook_batch_test hook_names_test http_private_test http_url_test
-    identify_state_test inline_images_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
+    identify_state_test inline_images_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     page_parts_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
     sent_frames_test session_marker_test settings_visible_test theme_table_test token_guard_test typing_runs_test user_plugins_test
 """.split()}
@@ -37,6 +37,7 @@ VM = {
     T + "display_name_test": "makes and deletes a folder in the temporary folder",
     T + "minhook_detours_test": "a stress test: changes its own code while other threads run it",
     T + "settings_test": "writes and deletes many settings files",
+    T + "theme_start_test": "makes and deletes a folder in the temporary folder",
     I + "kept_test": "makes and deletes folders in the temporary folder",
     I + "newest_test": "makes and deletes folders in the temporary folder",
     I + "pe_test": "makes and deletes a folder in the temporary folder",
@@ -68,8 +69,8 @@ ELSEWHERE = {T + n for n in """
     overrideforumdefaults_native_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     secretringtone_native_test seh_test spoilers_native_test symbols_test user_modules_test utf8_text_test
 """.split()}
-# Not tests of their own: parts of others, and the website's example (website/check_examples.py runs it).
-NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", "website/examples/test/byteCount_test.cpp"}
+# Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
+NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp"}
 NOT_SCRIPTS = {I + "only_vm.cmd"}
 SKIP_FOLDERS = {".git", "node_modules", "third_party", "out", "target", "_ref", "build"}
 
