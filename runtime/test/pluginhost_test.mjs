@@ -45,7 +45,7 @@ export const Menus = definePlugin({
 
 const stored = new Map();
 const logs = [], wants = new Map(), uiSets = new Map(), notices = [];
-let now = 1000, gen = 1, settingGets = 0, pointerInside = true;
+let now = 1000, gen = 1, settingGets = 0, pointerInside = true, pointerAsked = 0;
 let dataFile = "{}", dataSaves = [], keepBad = () => "datastore.json.bad-1";
 const restQueue = [];   // [{ id, method, url }]: answered by the test
 const want = (k, d) => wants.set(k, (wants.get(k) ?? 0) + d);
@@ -60,7 +60,7 @@ const nativeBase = {
     fluxWant: k => want("flux:" + k, 1), fluxUnwant: k => want("flux:" + k, -1),
     dataLoad: () => dataFile, dataSave: v => { dataSaves.push(v); return true; },
     dataKeepBad: () => keepBad(),
-    uiSet: (slot, json) => uiSets.set(slot, json), pointerInside: () => pointerInside,
+    uiSet: (slot, json) => uiSets.set(slot, json), pointerInside: () => { pointerAsked++; return pointerInside; },
     noticeShow: (id, text) => { notices.push(text); return true; },
     rest: (id, method, url) => { restQueue.push({ id, method, url }); return true; },
 };
@@ -200,6 +200,26 @@ pointerInside = false;
 await after(250); await after(250);
 check("hovered, then its slot removed: no leave from a gone element later", [enters, leaves], [1, 0]);
 pointerInside = true;
+
+// ---- the pointer left the window in one jump ---------------------------------------------------
+M.addSlotRenderer("test-slot", render);
+await after(300);
+const hoverId = JSON.parse(uiSets.get("test-slot")).click;
+enters = leaves = 0;
+C.uiClick(hoverId, 3);
+await after(250);
+pointerInside = false;
+await after(250);
+check("a host that knows where the pointer is: the hover ends", [enters, leaves], [1, 1]);
+pointerInside = undefined;   // Linux: nobody can tell
+pointerAsked = 0;
+C.uiClick(hoverId, 3);
+await after(900);
+check("a host that doesn't know is asked once, not five times a second", pointerAsked, 1);
+C.uiClick(hoverId, 4);
+check("... and the hover ends with the next move in the window", [enters, leaves], [2, 2]);
+pointerInside = true;
+M.removeSlotRenderer("test-slot", render);
 
 // ---- favourite emoji ----------------------------------------------------------------------------
 const favProto = (...ids) => {
