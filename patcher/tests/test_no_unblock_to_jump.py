@@ -147,7 +147,7 @@ def test_two_candidates_are_refused():
 
 def test_declared_and_registered():
     import cinder_symbols
-    assert ("jump_rejection_for_message", "w", "") in [x for _, g in cinder_symbols.GROUPS for x in g]
+    assert ("jump_rejection_for_message", "wl", "") in [x for _, g in cinder_symbols.GROUPS for x in g]
     assert ("jump_rejection_for_message", P.sym_jump_rejection_for_message, "discord.exe") in P.SYMBOLS
 
 
