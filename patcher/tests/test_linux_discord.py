@@ -419,13 +419,13 @@ def test_a_download_that_stops_goes_on_later():
         entry = h.server.offer(NEW, fresh(NEW))
         h.server.stop_after = 4000
         h.look()
-        assert h.here() == OLD and h.start() == 0 and "stopped at 4000" in h.state["error"] and "tried" in h.said[0][1]
+        assert h.here() == OLD and h.start() == 0 and "stopped at 4000" in h.state["error"] and "It tries again later" in h.said[0][1]
         assert len(h.beside()) == 1
         age = time.time() - os.path.getmtime(LD.state_path(h.root))
         assert LD.CHECK_EVERY - LD.RETRY_EVERY - 60 < age < LD.CHECK_EVERY      # the launcher asks again in half an hour
         h.server.stop_after = None
         h.look()
-        assert h.server.asked[-1] == (entry["url"][len(h.server.url):], 4000) and h.state["state"] == LD.READY
+        assert h.server.asked[-1] == (entry["url"][len(h.server.url):], 4000) and (h.state["state"], h.state["error"]) == (LD.READY, None)
         assert h.beside() == [".cinder-phoenix.cinder-next"]
 
 

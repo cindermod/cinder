@@ -671,7 +671,7 @@ def _refresh(root, lx, opener, now, say, question):
             st.setdefault("refused", {})[offer["version"]] = {"why": why, "patcher": patcher}
             return _failed(root, lx, st, end, now, say, due, f"Discord {offer['version']} doesn't work with this Cinder ({why})",
                            every=CHECK_EVERY)
-        st.update(state=READY, ready={"version": offer["version"], "from": current, "end": new_end, "patcher": patcher, "old_end": end or 0})
+        st.update(state=READY, error=None, ready={"version": offer["version"], "from": current, "end": new_end, "patcher": patcher, "old_end": end or 0})
         save(root, st)
         _log(f"Discord {offer['version']} is downloaded and scanned; it goes in at the next start of Discord")
         _say_ready(st, say, window=left <= 0)
@@ -713,9 +713,9 @@ def _warn(root, lx, st, end, now, say, own, why=None):
         return
     st["warned_at"] = now
     title, body = _warning(end, now)
-    how = f"To get a new one, quit Discord and run {LU.command(root, lx)} --update in a terminal." if own else \
+    how = f"To get a new one{' now' if why else ''}, quit Discord and run {LU.command(root, lx)} --update in a terminal." if own else \
         "Cinder didn't install it and doesn't replace it: get a newer one where you got this one."
-    say(title, " ".join(x for x in (body, f"Cinder tried: {why}." if why else "", how) if x), end <= now)
+    say(title, " ".join(x for x in (body, f"Cinder tried: {why}. It tries again later." if why else "", how) if x), end <= now)
 
 
 def _still_ready(root, lx, st, folder, current, now, patcher):
