@@ -33,7 +33,7 @@ if not getattr(sys, "frozen", False):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
 import buildinfo  # noqa: E402
 import net  # noqa: E402  (every https request)
-from buildinfo import discord_in as _discord_in, is_link as _is_link, mounted_in as _mounted_in  # noqa: E402
+from buildinfo import discord_in as _discord_in, is_link as _is_link  # noqa: E402
 
 SCHEMA = 1
 DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
@@ -885,6 +885,11 @@ def _stage_entry(name):
     if name.startswith((".new-", ".old-")):
         return bool(VERSION_RE.fullmatch(name[5:]))
     return name.endswith((".new", ".old")) and bool(VERSION_RE.fullmatch(name[:-4]))
+
+
+def _mounted_in(path):
+    # (On Windows a mounted disk is a kind of link: _is_link knows it, and rmtree doesn't go into one.)
+    return os.name != "nt" and buildinfo.mounted_in(path)
 
 
 def _clear(paths, path):
