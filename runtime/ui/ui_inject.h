@@ -7,6 +7,8 @@
 bool ui_inject_install(uint8_t* exe);
 // From the JS thread: a slot's description (JSON, see js/cinder/ui.js), "" to remove it.
 void ui_inject_set(const std::string& slot, const std::string& json);
+// From the JS thread: the pointer left the window, no plugin element is hovered any more.
+void ui_inject_hover_end();
 // Clicks on plugin elements: (click id, button 0 left / 2 right).
 void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
 // From a message row's render (ui/click_actions.cpp): the slot "message:<id>" below the row.

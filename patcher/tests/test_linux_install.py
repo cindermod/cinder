@@ -245,7 +245,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         cli = write(os.path.join(app, "linux.py"), "import os, sys, time\n"
                     "os.write(2, b'scan of /home/SEC'); time.sleep(0.2); os.write(2, b'RET/bin 1234567890'); os.write(1, b'12345678\\n')\n"  # private-check: ok, made up
                     "sys.exit(1)\n")
-        write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py")).read())
+        write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py"), encoding="utf-8").read())
         phoenix = write(os.path.join(h.home, "bin", "phoenix"), "#!/bin/sh\necho started\n", 0o755)
         conf = {"python": sys.executable, "cli": cli, "phoenix": phoenix, "runtime": os.path.join(h.home, "libcinder.so"),
                 "version": "0.9.0", "desktop_id": "none", "launcher": os.path.join(h.home, "bin", "cinder")}

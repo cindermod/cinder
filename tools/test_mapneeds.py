@@ -22,7 +22,7 @@ MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
                      "core/smolstr.cpp", "ui/modal.cpp"),
-    "linux": SHARED + ("ui/modal.cpp",),
+    "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -178,13 +178,13 @@ SIZES = {"ui_style_box": 0x448, "ui_switch_size": 0x260, "ui_switch_inner": 0x1f
 
 
 def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000", status="verified-static"):
-    """A map with every must-have: of alternatives the last one."""
+    """A map with every must-have: of alternatives the last one that every Cinder knows."""
     m = {"format": 1, "status": status, "discord": {"build": build, "platform": system[0], "arch": system[1], "channel": channel},
          "cinder_min": "0.39.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {"static": "static gate passed: x"},
          "signature": None}
     for needs in mn.NEEDS[system].values():
         for need in needs.split():
-            for n in need.replace("?", "+").split("|")[-1].split("+"):
+            for n in [x for x in need.replace("?", "+").split("|") if x not in mn.SINCE_SYMBOL.get(system, {})][-1].split("+"):
                 if n not in without:
                     m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = \
                         SIZES.get(n[1:], 8) if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
@@ -237,7 +237,7 @@ def test_one_of_two_ways_is_enough(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
@@ -290,6 +290,39 @@ def test_each_new_value_is_one_the_runtime_takes():
     for system, values in mn.SINCE.items():
         for (field, value), since in values.items():
             assert value in mn.TAKES[system][field] and (since is None or mn._version(since)), (field, value)
+    for system, symbols in mn.SINCE_SYMBOL.items():
+        asks = names(" ".join(mn.NEEDS[system].values()))
+        assert all(n in asks and (since is None or mn._version(since)) for n, since in symbols.items())
+
+
+def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
+    old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
+    m = a_map(channel="canary")
+    assert old in m["symbols"] and new not in m["symbols"] and mn.missing(m) == {}
+    head = m["symbols"].pop(old)
+    assert mn.missing(m)["settings"].names == [old]                              # neither
+    m["symbols"][new], m["cinder_min"] = head, "9999.0.0"
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: None})
+    assert mn.missing(m)["settings"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: "0.98.0"})
+    assert mn.missing(m) == {}
+    m["cinder_min"] = "0.97.9"
+    assert "only Cinder 0.98.0 and later take it, and the map's cinder_min is 0.97.9" in (mn.why_not(m) or "")
+    m["symbols"][old] = head
+    assert mn.missing(m) == {}
+
+
+def test_the_new_design_of_the_notice_bar(allow):
+    old, new = "message_notice_new", "global_banner_new"
+    m = a_map(channel="canary")
+    head = m["symbols"][old]
+    assert mn.missing(m) == {}                                                   # only the old one, as every Cinder knows it
+    m["symbols"][new] = head
+    assert mn.missing(m) == {}                                                   # both: 0.96.0 takes it too
+    del m["symbols"][old]
+    assert mn.missing(m)["notices"].names == [f"{new} (no released Cinder takes it yet)"]
+    del m["symbols"][new]
+    assert "notices" in mn.missing(m)
 
 
 @pytest.mark.parametrize("field, value, said", [
@@ -544,6 +577,16 @@ def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
         assert startcheck.main([str(path), "--platform", "win"]) == 2 and said in capsys.readouterr().out
     path.write_text(old + new, encoding="utf-8")
     assert startcheck.main([str(path), "--platform", "win"]) == 0
+
+
+def test_startcheck_either_settings_loader():
+    old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
+    piece = f"hook {old}"                       # (a_log writes the first of the two)
+    pages = lambda *said: (startcheck.check(a_log("win", {piece}, said), "win") or {})["pages"][0]
+    for name in (old, new):
+        assert pages(f"hook {name} @ +0x10: MH_OK (queued)") == "ready"
+        assert pages(f"hook {name} @ +0x10: MH_ERROR_MEMORY_PROTECT") == "off"
+    assert pages() == "no word"
 
 
 def test_startcheck_the_plugins_code():

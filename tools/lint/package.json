@@ -1,0 +1,13 @@
+{
+  "name": "cinder-lint",
+  "private": true,
+  "description": "The type checks and linters behind tools/lint.py. Not part of any build.",
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "pyright": "1.1.414",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "8.77.0"
+  }
+}

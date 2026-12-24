@@ -445,9 +445,7 @@ def check_linux_elf(data, key):
 
 def check_linux_bundle(path, name):
     """Match make_manifest.collect's Linux payload without unpacking or running it."""
-    modules = sorted("patcher/" + n for n in os.listdir(os.path.join(REPO, "patcher"))
-                     if n.endswith(".py") and not n.startswith("."))
-    required = ("libcinder.so", "cinder-scan", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", *modules)
+    required = ("libcinder.so", "cinder-scan", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", *make_manifest.linux_patcher())
     try:
         with tarfile.open(path, "r:gz") as archive:
             members = {}
