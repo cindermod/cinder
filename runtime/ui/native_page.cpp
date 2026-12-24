@@ -61,6 +61,7 @@ extern char** environ;
 #include <unordered_map>
 #include <unordered_set>
 #include "core/plugins.h"
+#include "core/plugin_notes.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
@@ -2392,6 +2393,9 @@ void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
         for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_line);
 }
 
+// A name is one line on its card: a plugin's own can be as long as it likes.
+const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_text(p.name, 60, 1)); }
+
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
 void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
@@ -2402,7 +2406,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     stack(name, 0);
     st_grow(name);
     if (g_btn_icon > 0) st_one_line(name);   // text buttons leave too little room for one line
-    add_label(name, p.name, 15, 700, g_look.text);
+    add_label(name, shown_name(p), 15, 700, g_look.text);
     add_div(head, name);
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
@@ -2411,6 +2415,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
     add_div(c, head);
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
+    if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
@@ -2422,7 +2427,8 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
     hrow(head, 8);
     stack(name, 4);
     st_grow(name);
-    add_label(name, p.name, 20, 700, g_look.text);
+    add_label(name, shown_name(p), 20, 700, g_look.text);
+    if (p.unchecked) add_label(name, p.unchecked, 13, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(name, p.description, 14, 0, g_look.text);
     add_plugin_notes(name, p, 13);
     add_div(head, name);
@@ -2438,7 +2444,7 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         std::string names;
         for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
         add_label(a, "Authors", 16, 600, g_look.text);
-        add_label(a, pooled(names), 14, 0, g_look.muted);
+        add_label(a, pooled(plugin_notes::short_text(names, 200, 1)), 14, 0, g_look.muted);
         add_div(c, a);
     }
     if (!p.options.empty() || !p.components.empty()) {

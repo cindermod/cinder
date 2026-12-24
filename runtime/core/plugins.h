@@ -62,6 +62,9 @@ struct PluginDef {
     bool file_name = false;   // a user plugin that has not run yet: its name is its file's, which the log must not have
     // One sentence each, from the plugin's `privacy` and `security`: the page shows them under the description.
     std::vector<const char*> privacy, security;
+    // Set: a plugin of the user's own, and the line that says nobody at Cinder checked it (core/plugin_notes.h). It
+    // stands above the description, where nothing the plugin says can push it away.
+    const char* unchecked = nullptr;
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);

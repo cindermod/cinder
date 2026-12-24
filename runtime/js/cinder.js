@@ -947,9 +947,10 @@
     // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
     // definition is a user's. defining: the names since beginUser().
     const fromUser = new Set();
-    // Shown at each of them (core/js.cpp has the same two for one that hasn't run yet).
+    // Shown at each of them (core/plugin_notes.h has the same, and says so itself whatever comes from here).
     const USER_SECURITY = "Not checked by Cinder. It can read your messages and act as you.";
     const USER_PRIVACY = "Doesn't say what it does with your data.";
+    const NOTES = 5, NOTE_LENGTH = 140;
     let defining = null, usersOnly = false;
     function definePlugin(p) {
         const name = p?.name;
@@ -2622,11 +2623,27 @@
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
             // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
             // user's own plugin, so its page says that first, and also when it says nothing about privacy.
-            const noteTexts = v => v.map(n => String(typeof n === "string" ? n : n?.text ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
-            const notesIn = (p, field) => { try { return Array.isArray(p[field]) ? noteTexts(p[field]) : null; } catch { return null; } };
+            // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
+            // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
+            const notesIn = (p, field, first) => {
+                const out = first ? [first] : [];
+                let had = 0;
+                try {
+                    const list = p[field];
+                    if (!Array.isArray(list)) return null;
+                    had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
+                    for (let i = 0; i < had && out.length < NOTES; i++) {
+                        const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
+                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(said)) continue;
+                        out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
+                    }
+                } catch { return null; }
+                return out.length || !had ? out : null;
+            };
             const saysOf = p => {
-                const own = fromUser.has(p.name), privacy = notesIn(p, "privacy"), security = notesIn(p, "security") ?? [];
-                return { privacy: privacy ?? (own ? [USER_PRIVACY] : []), security: own ? [USER_SECURITY, ...security] : security };
+                const own = fromUser.has(p.name);
+                return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
+                    security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
             };
             const describeOne = p => ({
                 ...(() => {
@@ -2690,6 +2707,8 @@
         errorText: (e, loading) => clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
         endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
 
+        // core/js.cpp asks before the first of the user's files runs: any other name later is a user's.
+        pluginNames: () => JSON.stringify(plugins.map(p => p.name)),
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
         beginUser() { usersOnly = true; defining = []; },

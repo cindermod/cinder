@@ -66,6 +66,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/flux_slices.h"
 #include "core/gateway_events.h"
 #include "core/user_plugins.h"
+#include "core/plugin_notes.h"
 #include "core/health.h"
 #include <cstdlib>
 #include <thread>
@@ -1463,6 +1464,12 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, g_user_plugins.answer(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), JS_ToBool(ctx, argv[2]) > 0));
 }
 
+std::set<std::string> g_own_plugins;   // the names of Cinder's own, asked before any file of the user's runs
+void learn_own_plugins() {
+    json names = json::parse(json_from_js(call_cinder("pluginNames", {})), nullptr, false);
+    if (names.is_array()) for (const json& n : names) if (n.is_string()) g_own_plugins.insert(n.get<std::string>());
+}
+
 void register_plugins() {
     // A plugin keybind pressed in Phoenix (already swallowed there): the plugins' onKeyDown in JS.
     cinder_set_key_listener([](int vk, int mods, bool repeat) {
@@ -1487,9 +1494,6 @@ void register_plugins() {
             continue;
         }
         for (const char* k : {"authors", "options", "menus", "flux", "gateway"}) if (!p[k].is_array()) p[k] = json::array();
-        // Not run yet, or remembered by a Cinder that had no such notes: as js/cinder.js says it (USER_SECURITY, USER_PRIVACY).
-        if (!p["security"].is_array()) p["security"] = json::array({"Not checked by Cinder. It can read your messages and act as you."});
-        if (!p["privacy"].is_array()) p["privacy"] = json::array({"Doesn't say what it does with your data."});
         p["loaded"] = false;
         list.push_back(std::move(p));
     }
@@ -1501,10 +1505,14 @@ void register_plugins() {
     for (const json& p : list) try {
         PluginDef d{};
         d.name = keep(p.value("name", "?"));
-        d.description = keep(p.value("description", ""));
+        d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
-        for (const json& t : p["privacy"]) d.privacy.push_back(keep(t.get<std::string>()));
-        for (const json& t : p["security"]) d.security.push_back(keep(t.get<std::string>()));
+        // A user plugin is known by its file, or by not being there before the user's files ran: not by what describe() says.
+        bool user = g_user_plugins.by_name.count(d.name) || (!g_own_plugins.empty() && !g_own_plugins.count(d.name));
+        plugin_notes::Notes notes = plugin_notes::read(p, user);
+        if (notes.unchecked) d.unchecked = plugin_notes::kUnchecked;
+        for (const std::string& t : notes.privacy) d.privacy.push_back(keep(t));
+        for (const std::string& t : notes.security) d.security.push_back(keep(t));
         d.enabledByDefault = p.value("enabledByDefault", false);
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
@@ -1795,6 +1803,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
         (eval_entry(p, src) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
+    learn_own_plugins();
     load_user_plugins(user_dir, loaded, failed);
     register_plugins();
     {

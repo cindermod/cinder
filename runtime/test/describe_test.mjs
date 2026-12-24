@@ -47,6 +47,18 @@ definePlugin({ name: "BadNotes", description: "x", authors: [], get privacy() { 
     const said = name => (p => [p.privacy, p.security])(JSON.parse(C.describe()).find(p => p.name === name));
     check("notes are text, one line each, and what is none is left out", said("Notes"), [["Sends it there.", "Plain."], []]);
     check("notes that can't be read don't take the plugin down", said("BadNotes"), [[], ["Kept."]]);
+    await bundle({ ts: `
+import definePlugin from "@utils/types";
+const odd = (list: any[], own: any) => Object.assign(list, own);
+definePlugin({ name: "OwnMap", description: "x", authors: [], privacy: odd(["Real."], { map: () => ({ filter: () => [5] }) }),
+    security: odd(["Real."], { map: () => ({ filter: () => ({ a: 1 }) }), [Symbol.iterator]: () => { throw new Error("no"); } }) });
+definePlugin({ name: "TooMuch", description: "x", authors: [], privacy: Array.from({ length: 20000 }, (_, i) => "Note " + i), security: ["x".repeat(1e6)] });
+definePlugin({ name: "Unseen", description: "x", authors: [], privacy: ["\\u200b\\u200b", "\\u3164", "Seen."], security: new Proxy([], { get: (t: any, k) => k === "length" ? 1e9 : t[k] }) });
+` });
+    check("the list's own map() has no say", said("OwnMap"), [["Real."], ["Real."]]);
+    check("five notes at most", said("TooMuch")[0], [0, 1, 2, 3, 4].map(i => "Note " + i));
+    check("... of 140 characters", [said("TooMuch")[1][0].length, said("TooMuch")[1][0].endsWith("x...")], [140, true]);
+    check("invisible text is none, and a made-up length ends nothing", said("Unseen"), [["Seen."], []]);
     check("a plugin that comes with Cinder gets none of its own", said("Good"), [[], []]);
 }
 
@@ -68,5 +80,5 @@ on.delete("LateAuthors"); C.syncOne("LateAuthors"); C.syncOne("LateAuthors");
 check("... until it is switched off", globalThis.ran.slice(4), ["LateAuthors stop"]);
 let refused = "";
 try { await bundle({ ts: `import definePlugin from "@utils/types"; definePlugin({ name: "Half \\ud83d", description: "x" });` }); } catch (e) { refused = e.message; }
-check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 11]);
+check("a name with half an emoji is refused: its switch would do nothing", [/half an emoji/.test(refused), JSON.parse(C.describe()).length], [true, 14]);
 done();
