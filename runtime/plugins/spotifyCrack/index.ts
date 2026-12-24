@@ -85,6 +85,8 @@ export default definePlugin({
     tags: ["Media", "Utility", "Activity"],
     authors: [Devs.Cyn, Devs.Nuckyz],
     requires: ["hook.SpotifyCrack"],   // its native.cpp does the work
+    privacy: [],
+    security: [],
     settings,
 
     // Only observed: what goes out is never changed.

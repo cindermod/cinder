@@ -31,7 +31,7 @@ function fixture(name, fields, imports = "") {
     writeFileSync(join(cwd, file), `
         import definePlugin from "@utils/types";
         ${imports}
-        export default definePlugin({ name: "${name}", description: "Test", authors: [], ${fields} });
+        export default definePlugin({ name: "${name}", description: "Test", authors: [], ${/\bprivacy:/.test(fields) ? "" : "privacy: [], security: [],"} ${fields} });
     `);
     return file;
 }
@@ -56,6 +56,10 @@ for (const [name, specifier] of [["VencordImport", "@api/Styles"], ["NodeImport"
     const result = report(fixture(name, "start() {}", `import "${specifier}";`), 1);
     ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
 }
+
+// A plugin without its notes still passes: a user's own may leave them out.
+const asked = report(fixture("NoSecurity", "privacy: [], start() {}"), 0, ["missing-notes"]);
+ok("a missing list is asked for by name", /Add security to definePlugin/.test(asked.diagnostics[0].message), JSON.stringify(asked.diagnostics));
 
 const pending = report(fixture("Pending", "async onBeforeMessageSend() { await new Promise(() => {}); }"), 1);
 check("unsettled send is diagnosed once", pending.diagnostics.map(d => d.code), ["unanswered"]);

@@ -72,6 +72,8 @@ export default definePlugin({
     description: "Show what tone indicators like /srs, /gen, etc. mean, under the message they are in.",
     tags: ["Chat", "Utility"],
     authors: [EquicordDevs.justjxke],   // private-check: ok, the author's public credit
+    privacy: [],
+    security: [],
     settings,
 
     renderMessageAccessory({ message }: any) {

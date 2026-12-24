@@ -60,7 +60,9 @@ extern char** environ;
 #endif
 #include <unordered_map>
 #include <unordered_set>
+#include "core/plugin_authors.h"
 #include "core/plugins.h"
+#include "core/plugin_notes.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
@@ -77,7 +79,7 @@ bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
-extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
+extern bool cinder_log_refused();                // something else is where cindercore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 #ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
@@ -242,8 +244,8 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_SOURCE,
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -328,6 +330,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     uint64_t a = self->action;
     if (kind_of(a) == K_KEEP_STAFF) {   // applies at the next start (settings_entry decide())
         cinder_setting_set_bool("Cinder", "keepStaffPage", checked != 0);
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_PRIVACY_NOTES) {
+        cinder_setting_set_bool("Cinder", "privacyNotes", checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -578,7 +585,7 @@ std::string notif_time(int64_t ms) {
     return buf;
 }
 
-// ---- Cinder Logs: the end of vpcore.log (the log this runtime writes), read when the viewer opens
+// ---- Cinder Logs: the end of cindercore.log (the log this runtime writes), read when the viewer opens
 // and on Refresh. Secrets never reach the screen: see redact.
 constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
@@ -590,7 +597,7 @@ std::filesystem::path log_path() {
     return {};   // macOS logs elsewhere (cinder.log) and has no viewer (no modals there yet)
 #else
     std::wstring d = native_page_cinder_dir();
-    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "vpcore.log";
+    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "cindercore.log";
 #endif
 }
 
@@ -654,7 +661,7 @@ void logv_load() {
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
     // Something else is there, so nothing of it is shown (core/log_file.h).
-    if (cinder_log_refused()) { p.clear(); lines.push_back("vpcore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
+    if (cinder_log_refused()) { p.clear(); lines.push_back("cindercore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
 #endif
     std::ifstream f(p, std::ios::binary);
     if (!p.empty() && f) {
@@ -814,16 +821,26 @@ void relaunch_now() {
 #endif
 }
 
-// ---- the banner's credit links: plain text with a press listener (ui_inject_add_press, routed
+// ---- the banner's credit links and a plugin's authors: plain text with a press listener (ui_inject_add_press, routed
 // here by native_page_press) and a hover listener for the hover colour.
 constexpr uint64_t kPressTag = 0xC1DE000000000000ull, kPressMask = 0xffff000000000000ull;
-std::atomic<int> g_link_hover{-1};
+std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without the tag)
 
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
     if (modal_ready() && modal_request_open(credit_key(i))) return;
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
+}
+
+// An author's Discord profile, in the browser: a click on this page has no way to open Phoenix's own (nav_open_user_profile).
+void open_author(size_t plugin, size_t author) {
+    const PluginDef* p = plugin_at(plugin);
+    if (!p || author >= p->author_ids.size()) return;
+    const std::string url = author_profile_url(p->author_ids[author]);
+    if (url.empty()) return;
+    vp_log("settings: opening an author's profile in the browser");
+    open_url_async(url);
 }
 
 void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
@@ -868,6 +885,9 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         vp_log("settings: credits: profile of %s %s", kCredits[i].name, ok ? "opened" : "not available");
         return;
     }
+    case K_AUTHOR:   // opt: the author
+        open_author(plugin_of(a), opt_of(a));
+        return;
     case K_LINK: {   // plugin: the credit; opt 0 GitHub, 1 website
         size_t i = plugin_of(a);
         if (i >= kCreditCount) return;
@@ -909,7 +929,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
 #ifndef __APPLE__
-    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
+    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log
         std::wstring dir = native_page_cinder_dir();
         if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
@@ -1993,6 +2013,9 @@ void build_core_settings(DivBuf& root) {
         rows.push_back({"cinder-keep-staff", cinder_setting_bool("Cinder", "keepStaffPage", false), "Keep Discord's Experiments page",
                         "Your account can see Discord's staff pages, and Cinder borrows them for its tabs. On: Experiments stays and Themes moves onto this page. Restart Discord to apply.",
                         action(K_KEEP_STAFF)});
+    rows.push_back({"cinder-privacy-notes", cinder_setting_bool("Cinder", "privacyNotes", true), "Show privacy notes",
+                    "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
+                    action(K_PRIVACY_NOTES)});
     DivBuf sec;
     section(sec, "Settings");
     add_label(sec, "Plugins and their settings are on the Plugins tab.", 14, 0, g_look.muted);
@@ -2117,7 +2140,7 @@ void credits_line(DivBuf& parent, uint32_t text) {
     DivBuf row;
     hrow(row, 0);
     add_label(row, "Made with \xe2\x99\xa5 by ", 14, 0, text);
-    int hover = g_link_hover.load();
+    int64_t hover = g_link_hover.load();
     for (size_t i = 0; i < kCreditCount; i++) {
         if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
 #ifdef __linux__
@@ -2129,7 +2152,7 @@ void credits_line(DivBuf& parent, uint32_t text) {
         DivBuf link;
         column(link, 0);
         add_text(link, kCredits[i].name);
-        st_text(link, 14, 700, hover == (int)i ? 0x05254fff : 0x0b4fa8ff);   // link blue, darker under the mouse
+        st_text(link, 14, 700, hover == (int64_t)i ? 0x05254fff : 0x0b4fa8ff);   // link blue, darker under the mouse
         ui_inject_add_press(link.b, kPressTag | i);
         ui_inject_add_hover(link.b, kPressTag | i);
         if (uint8_t* S = style_of(link)) S[kCursor] = 5;   // pointer
@@ -2234,7 +2257,7 @@ void notif_modal(DivBuf& root) {
         {"cinder-notif-clear", "Clear Notification Log", 2 /* critical */, nullptr, action(K_NOTIF_CLEAR)}});
 }
 
-// Cinder Logs: the end of vpcore.log, oldest first, opened at the newest line.
+// Cinder Logs: the end of cindercore.log, oldest first, opened at the newest line.
 void logs_modal(DivBuf& root) {
     std::vector<std::string> lines = logv_snapshot();
     cinder_modal(root, kLogsModal, "Cinder Logs", action(K_MODAL_CLOSE, 0, M_LOGS), 900, true, [&](DivBuf& b) {
@@ -2377,6 +2400,16 @@ void add_component(DivBuf& root, const PluginDef& p, const char* key) {
     add_slot(root, std::string("setting:") + p.name + ":" + key);
 }
 
+// What a plugin's definition says about security and privacy, a line each under its description.
+void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
+    for (const char* t : p.security) add_label(d, t, size, 0, g_look.warn_line);
+    if (cinder_setting_bool("Cinder", "privacyNotes", true))
+        for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_line);
+}
+
+// A name is one line on its card: a plugin's own can be as long as it likes.
+const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_name(p.name)); }
+
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
 void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
@@ -2387,7 +2420,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     stack(name, 0);
     st_grow(name);
     if (g_btn_icon > 0) st_one_line(name);   // text buttons leave too little room for one line
-    add_label(name, p.name, 15, 700, g_look.text);
+    add_label(name, shown_name(p), 15, 700, g_look.text);
     add_div(head, name);
     bool has = !p.options.empty() || !p.components.empty();
     icon_action(head, pooled(std::string("cinder-ex-") + p.name), has ? "Settings" : "CircleInformation",
@@ -2396,8 +2429,10 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, action(K_ENABLE, i));
     add_div(c, head);
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
+    if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
+    add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
 
@@ -2407,11 +2442,57 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
     hrow(head, 8);
     stack(name, 4);
     st_grow(name);
-    add_label(name, p.name, 20, 700, g_look.text);
+    add_label(name, shown_name(p), 20, 700, g_look.text);
+    if (p.unchecked) add_label(name, p.unchecked, 13, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(name, p.description, 14, 0, g_look.text);
+    add_plugin_notes(name, p, 13);
     add_div(head, name);
     icon_action(head, pooled(std::string("cinder-cl-") + p.name), "XLarge", "Close", action(K_EXPAND, i));
     add_div(c, head);
+}
+
+// A plugin's authors. A name that came with a Discord id opens that profile when it is clicked; nothing is looked up before.
+// Anybody can write any name and id into a plugin, so next to the ids of one that isn't Cinder's it says so.
+void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
+    const bool links = std::any_of(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; });
+    // Above the names, where they can't push it away.
+    if (links && p.unchecked)
+        add_label(parent, std::count_if(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; }) == 1 ? "The plugin's own file names this profile. Cinder hasn't checked it."
+                                                                                       : "The plugin's own file names these profiles. Cinder hasn't checked them.", 13, 0, g_look.muted);
+    if (!links) {
+        std::string names;
+        for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
+        add_label(parent, pooled(plugin_notes::short_text(names, 200, 1)), 14, 0, g_look.muted);
+    }
+    const int64_t hover = g_link_hover.load();
+    for (size_t at = 0, n; links && (n = authors_on_line(p.authors, at, 60)); at += n) {
+        DivBuf row;
+        hrow(row, 0);
+        for (size_t k = at; k < at + n; k++) {
+            const uint64_t link = p.author_ids[k] ? author_link(i, k) : 0;
+            if (!link) add_label(row, p.authors[k], 14, 0, g_look.muted);
+            else {
+#ifdef __linux__
+                // (as credits_line)
+                add_button(row, pooled("cinder-author-" + std::to_string(i) + "-" + std::to_string(k)), p.authors[k], action(K_AUTHOR, i, k), {BV_GHOST, BS_SMALL, -1});
+#else
+                DivBuf name;
+                column(name, 0);
+                add_text(name, p.authors[k]);
+                st_text(name, 14, 600, hover == (int64_t)link ? g_look.text : themes_token(g_app, "text-link", 0x76aff6ff));
+                ui_inject_add_press(name.b, kPressTag | link);
+                ui_inject_add_hover(name.b, kPressTag | link);
+                if (uint8_t* S = style_of(name)) S[kCursor] = 5;   // pointer
+                add_div(row, name);
+#endif
+            }
+            if (k + 1 < p.authors.size()) add_label(row, ", ", 14, 0, g_look.muted);
+        }
+        add_div(parent, row);
+    }
+    (void)hover;   // (Linux: the button shows it)
+    if (p.more_authors) add_label(parent, pooled("and " + std::to_string(p.more_authors) + " more"), 14, 0, g_look.muted);
+    if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
@@ -2423,10 +2504,8 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
-        std::string names;
-        for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
         add_label(a, "Authors", 16, 600, g_look.text);
-        add_label(a, pooled(names), 14, 0, g_look.muted);
+        plugin_authors(a, p, i);
         add_div(c, a);
     }
     if (!p.options.empty() || !p.components.empty()) {
@@ -3291,13 +3370,16 @@ std::string cinder_notif_log_json() {
 // platform/mac/ui_inject_mac.cpp, before JS sees it): true when the id was Cinder's.
 bool native_page_press(uint64_t id, int button) {
     if ((id & kPressMask) != kPressTag) return false;
-    if (button == 0) open_credit((size_t)(id & 0xffff));
+    const uint64_t link = id & ~kPressMask;
+    if (button != 0) return true;
+    if (is_author_link(link)) open_author(author_link_plugin(link), author_link_author(link));
+    else open_credit((size_t)link);
     return true;
 }
 bool native_page_hover(uint64_t id, bool on) {
     if ((id & kPressMask) != kPressTag) return false;
-    int i = (int)(id & 0xffff);
-    int cur = g_link_hover.load();
+    int64_t i = (int64_t)(id & ~kPressMask);
+    int64_t cur = g_link_hover.load();
     if (on) g_link_hover = i;
     else if (cur == i) g_link_hover = -1;
     if (g_link_hover.load() != cur) native_page_request_page_redraw();

@@ -56,6 +56,8 @@ export default definePlugin({
     authors: [Devs.Aria],
     requires: ["gateway.inject", "composer.text"],
     uses: ["image.paint"],
+    privacy: [],
+    security: [],
 
     chatBarButton: {
         icon: PreviewIcon,

@@ -18,6 +18,8 @@ export default definePlugin({
     name: "BetterUploadButton",
     authors: [Devs.fawn, Devs.Ven],
     requires: ["hook.BetterUploadButton"],   // its native.cpp does the work
+    privacy: [],
+    security: [],
     tags: ["Utility", "Shortcuts"],
     description: "Upload with a single click, open menu with right click",
 });

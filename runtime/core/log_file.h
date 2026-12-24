@@ -60,7 +60,7 @@ struct CinderLogFolder {
 };
 #endif
 
-// The log of this name in Cinder's folder ("vpcore.log", "ptb/launcher.log"), open for reading and adding, or -1.
+// The log of this name in Cinder's folder ("cindercore.log", "ptb/launcher.log"), open for reading and adding, or -1.
 // create: make it when there is none.
 inline int cinder_log_open_fd(const std::filesystem::path& home, const std::string& name, bool create, CinderLogGot* got) {
     const size_t slash = name.find('/');

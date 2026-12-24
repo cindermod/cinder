@@ -55,8 +55,12 @@ export function KeywordEntries() {
     if (!loaded) return <Paragraph>Loading your keywords...</Paragraph>;
 
     const entries = getEntries();
+    // What each row stands for. Two changes can come before the next draw, so they go by the entry and not by its place.
+    const rows = [...entries];
     const change = (i: number, part: Partial<KeywordEntry> | null, typed?: boolean) => {
-        saveEntries(part ? entries.map((e, j) => j === i ? { ...e, ...part } : e) : entries.filter((_, j) => j !== i), typed);
+        const old = rows[i], list = getEntries();
+        if (part) rows[i] = { ...old, ...part };
+        saveEntries(part ? list.map(e => e === old ? rows[i] : e) : list.filter(e => e !== old), typed);
         update();
     };
 
@@ -64,7 +68,7 @@ export function KeywordEntries() {
         <Flex flexDirection="column" gap={8}>
             <Paragraph>Each keyword is a regular expression. One that takes too long on a message is cut off, and that message then doesn't notify you.</Paragraph>
             {entries.map((entry, i) => <Entry key={i} entry={entry} index={i} change={(part, typed) => change(i, part, typed)} />)}
-            <Flex><Button size="small" onClick={() => { saveEntries([...entries, newEntry()]); update(); }}>Add Keyword Entry</Button></Flex>
+            <Flex><Button size="small" onClick={() => { saveEntries([...getEntries(), newEntry()]); update(); }}>Add Keyword Entry</Button></Flex>
         </Flex>
     );
 }

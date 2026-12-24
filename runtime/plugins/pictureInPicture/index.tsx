@@ -47,5 +47,7 @@ export default definePlugin({
     description: "Keeps videos and voice messages playing in Discord's own floating player when you switch channels or scroll away (Vencord's adds a pop-out button instead). Not on macOS yet.",
     tags: ["Media", "Utility"],
     authors: [Devs.Lumap],
+    privacy: [],
+    security: [],
     settings,
 });

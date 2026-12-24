@@ -161,6 +161,8 @@ export default definePlugin({
     name: "ViewRaw",
     description: "Copy and view the raw content/data of any message, channel or guild",
     authors: [Devs.KingFish, Devs.Ven, Devs.rad, Devs.ImLvna],
+    privacy: [],
+    security: [],
     tags: ["Chat", "Developers"],
     settings,
 

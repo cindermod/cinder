@@ -166,5 +166,7 @@ export default definePlugin({
     tags: ["Friends", "Servers"],
     authors: [Devs.Dolfies],
     uses: ["image.paint"],
+    privacy: [],
+    security: [],
     settings,
 });

@@ -191,6 +191,8 @@ export default definePlugin({
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Alyxia, Devs.Remty],
     uses: ["image.paint"],
+    privacy: [],
+    security: [],
     settings,
 
     httpResponse: {

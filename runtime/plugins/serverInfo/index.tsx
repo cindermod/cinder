@@ -26,6 +26,8 @@ export default definePlugin({
     tags: ["Servers", "Utility"],
     authors: [Devs.Ven, Devs.Nuckyz],
     uses: ["image.paint"],
+    privacy: [],
+    security: [],
     searchTerms: ["guild", "info", "ServerProfile"],
 
     contextMenus: {

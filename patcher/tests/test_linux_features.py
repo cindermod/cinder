@@ -29,7 +29,7 @@ HEALTH = {
 def printed(tmp_path, health, log=""):
     if health is not None:
         (tmp_path / "health.json").write_text(json.dumps(health), encoding="utf-8")
-    (tmp_path / "vpcore.log").write_text("12:00:00.000 vpcore loaded: pid=1\n" + log, encoding="utf-8")
+    (tmp_path / "cindercore.log").write_text("12:00:00.000 vpcore loaded: pid=1\n" + log, encoding="utf-8")
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         linux.print_health(str(tmp_path))
@@ -63,7 +63,7 @@ def test_a_runtime_that_does_not_say_it_the_log_as_before(tmp_path, plugins):
     if plugins is not None:
         health["plugins"] = plugins
     out = printed(tmp_path, health, LOG)
-    assert "1 parts off at the last start (vpcore.log):" in out and "PinDMs: off (not found on this build)" in out
+    assert "1 parts off at the last start (cindercore.log):" in out and "PinDMs: off (not found on this build)" in out
 
 
 def test_no_report_yet(tmp_path):

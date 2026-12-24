@@ -83,6 +83,8 @@ export default definePlugin({
     tags: ["Appearance", "Fun", "Customisation"],
     authors: [Devs.Ven, Devs.KraXen72, Devs.UlyssesZhan],
     requires: ["loading.quotes"],
+    privacy: [],
+    security: [],
 
     settings,
 

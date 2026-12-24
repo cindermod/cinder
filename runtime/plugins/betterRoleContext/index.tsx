@@ -160,6 +160,8 @@ export default definePlugin({
     tags: ["Roles", "Utility"],
     authors: [Devs.Ven, Devs.goodbee, Devs.nightmaresan, Devs.Nuckyz],
     uses: ["image.paint"],
+    privacy: [],
+    security: [],
     settings,
 
     contextMenus: {

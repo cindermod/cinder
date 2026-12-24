@@ -34,6 +34,7 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   "symbols": { "gateway_peek": { "rva": "0xd4e1c70", "head": "00112233445566778899aabbccddeeff" } },
   "fields": { "row_message_id": 2040 },
   "missing": [],
+  "not_in_this_build": { "menu_items_push": "Cinder uses menu_items_grow instead" },
   "made": 1797800000,
   "checks": { "scans": "65/65", "smoke": "pass", "verified_by": "ci" },
   "signature": null
@@ -56,7 +57,9 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   - `mapapply.apply_file(stock, edits)` (patcher/mapapply.py) is the reference for applying them: strip_cert first, then the byte edits (whose old bytes must match), then append_section. A test checks that it rebuilds `add_entry_loader`'s exact output from a real Discord.exe (`patcher/tests/test_entry_loader_record.py`, given `CINDER_TEST_PHOENIX`).
 - `symbols`: the RVA and the first 16 bytes (`head`) of each function. The runtime already refuses an address whose bytes don't match.
 - `fields`: the numbers `vp-symbols.json` carries.
-- `missing`: the symbols the finders looked for and didn't find in this build. With `symbols` it holds every name the finders knew when the map was made, so a name in neither was never looked for ([stale maps](#stale-maps)). The gates after the first (`crash_reports_gate_branch_2` and up) are the exception: a build has as many as it has, and none are listed.
+- `missing`: the symbols the finders looked for and didn't find in this build, and that Cinder has nothing else for there. What needs one stays off.
+- `not_in_this_build` (optional): the symbols the finders didn't find either, but that Cinder doesn't need in this build, each with the reason: it uses another function or field that the map has, or the name only helps the scanner. The reasons come from one table, `map_notes.INSTEAD` in `patcher/`, and count only when the map really has what the table names; without that, or without an entry, the symbol stays in `missing`. The text is for people: Cinder reads only the names, and takes a good map whatever is written there. `mappipeline.py sign` refuses a reason that isn't the table's, and `publish` one with a strange form.
+- With `symbols` these two hold every name the finders knew when the map was made, so a name in none of them was never looked for ([stale maps](#stale-maps)). The gates after the first (`crash_reports_gate_branch_2` and up) are the exception: a build has as many as it has, so one that isn't listed says nothing.
 - `removed` (optional): symbols and fields that an older map or a scan got wrong, by name. They are not in `symbols` or `fields`, and a symbol is in `missing` too. A Windows build normally keeps every symbol and field it has, so a newer map without one of them is refused; one that names it here takes it away ([stale maps](#stale-maps)). `patchmap.py build --removed NAME` writes it. A symbol Cinder can't do without can't be removed. Every later map for the same build repeats the names, for those who missed this one: `mappipeline.py build` and `allmaps.py` take them over from the map before (`--before DIR` when that is in another folder, `--restore NAME` once a finder has it right).
 - `made`: when the scan behind the map was done (`build.json` written), in seconds since 1970. It is signed, and says which of two maps for one build is newer. Maps from before it existed have none and count as the oldest; a Cinder from before it existed ignores it.
 - `signature`: `"ed25519:<base64>"` over `signing_bytes(map)`: the map without `signature`, as canonical JSON (UTF-8, sorted keys, no whitespace; `mapapply.canonical_json`). It is `null` until signed.
@@ -101,9 +104,9 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
   - **Linux maps:** `verify` reads symbol heads from the raw file, but the scanners record them as loaded, with `.rela.dyn`'s relocations applied. A head in relocated data (on 2.0.101989, `gateway_utf8_got` in the GOT) reads as zeros in the file, so `verify` reports a mismatch there and exits 1 on a good map. Check Linux maps with the pipeline's static gate (`tools/mappipeline.py`), which uses the Linux adapter's `verify`, until this CLI uses the same verifier.
 
 - **`sign`** signs the map with Ed25519, after the same check as the pipeline's `sign` (below); `--unchecked` leaves it out.
-  - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
+  - The private key is 32 random bytes in base64, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
   - The real key is the maintainer's, who signs by hand. It is stored only if the automatic signer gets one, and then protected for that signer's user (`key-setup`, [map-schedule.md](map-schedule.md#a-stored-key)). The job that makes maps never has it, and it is never written anywhere in the repo.
-  - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
+  - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`Z6CsQxL7msTuKwDgB92shKBDCxy3uMSSJnKfOOeID6Y=`).
 - **`debug`** writes the commented debug copy of a map (below); `build -o <name>.json` writes it too.
 - **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
 
@@ -117,7 +120,7 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
   - each edit: what its patch does and, from `build.json`, what that edit changes (for the PE header edits, which header fields);
   - each symbol: what the Discord function is (`patcher/progress_text.py`) and which runtime files name it;
   - each field: which struct and member it is;
-  - `files`, `missing` and `checks`: a short note each.
+  - `files`, `missing`, `not_in_this_build` and `checks`: a short note each.
 - The hand-written notes are in `patcher/map_notes.py`. A symbol or field with no note falls back to `used by: <runtime files>`, found by looking for its name as a string in `runtime/`.
 - `debug` writes the copy for an existing map, named after its Discord build; `--folder` adds the notes from that build's `build.json` and patched files.
 
@@ -163,7 +166,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 - **Timing:** `fetch` and `build` print one stderr line per phase as it ends, `time: <channel>-<platform>-<arch>-<build> <phase> 12.3 s`, for the feed poll, `download` (with its size in MB, or `cached`), `unpack`, `scan`, `map + static gate` (with the symbol and field counts) and each target's `total`. The run ends with `time: fetch total … s, peak RAM … MB`: the peak working set of the process on Windows (with psutil installed; the win scan runs in that process), elsewhere the larger of the process's and its largest child's (cinder-scan) peak RSS.
 - **On a schedule:** `tools/mapjob.py` runs fetch as a user without the signing key, and leaves the maps unsigned. Signing is done by hand. `tools/mapsign.py` can do it, and is switched off: see [map-schedule.md](map-schedule.md).
 - **`sign`** by hand is the maintainer's step.
-  - It asks for the map signing password, without echo. The key stays in memory.
+  - It asks for the key in base64, without echo. The key stays in memory. `key-check` asks the same way and only says whether it is the right one.
   - It writes the signed map only if the key is `PUBLIC_KEY` in `patcher/map_pubkey.py` and the new signature verifies. Then it updates the index.
   - Every way to sign first checks the map with `tools/mapshape.py` and refuses it, with the reason, when it doesn't look like one Cinder's tools make. A refused map doesn't stop the others in the folder. The rules:
     - Each part has its form, and every symbol and field is one this Cinder knows. For fields that means a name `runtime/` uses.
@@ -197,7 +200,7 @@ A map can pass every check of its bytes and still leave Cinder's settings pages 
 - **An exception** is an entry in `tools/map_exceptions.json`, for one map and one feature, with the reason: `{"<channel>-<platform>-<arch>-<build>.json": {"toasts": "why this map may go without them"}}`. Every report shows it. An entry that isn't right allows nothing, and stops no other map.
 - **When the runtime asks for a new symbol or field** in one of these features, `tools/test_mapneeds.py` fails until it is in the list.
 - **A value that only a newer runtime takes** is in `SINCE` with the first Cinder that takes it. A map with that value needs that version or a later one as its `cinder_min`, so no older Cinder uses it. While the version is `None`, no map with the value is signed. `SINCE_SYMBOL` is the same for a function in a form that only a newer runtime hooks: it has a name of its own, so an older Cinder finds nothing there. After the change is on main, `python tools/version.py` at that commit has to say the number that is there.
-- **After a start on a real machine:** `python3 tools/startcheck.py LOG` says for each feature whether it came up (`LOG`: `vpcore.log` in Cinder's folder, `cinder.log` on a Mac). Make it the last step of every test build: it exits 1 when a feature is off, and 2 when there is no start in the log or the build is too old for this check. It is one file, so it can be copied to a Mac or a VM. Then look at the three things it names: a log can't show how it looks.
+- **After a start on a real machine:** `python3 tools/startcheck.py LOG` says for each feature whether it came up (`LOG`: `cindercore.log` in Cinder's folder, `cinder.log` on a Mac). Make it the last step of every test build: it exits 1 when a feature is off, and 2 when there is no start in the log or the build is too old for this check. It is one file, so it can be copied to a Mac or a VM. Then look at the three things it names: a log can't show how it looks.
 
 ### The osx and ios adapters
 
@@ -323,10 +326,10 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
 
 ## Stale maps
 
-A map is a snapshot of what the finders knew when it was made. When a later Cinder adds a plugin that needs a new symbol, the map has no word about it: the symbol is neither in `symbols` nor in `missing`. `mapapply.not_looked_for(map)` lists these names (`cinder_symbols.declared` for the platform, less the map's `symbols` and `missing`), and a map with any is **stale**. A symbol in `missing` was looked for and isn't in the build, so it doesn't make a map stale. This needs nothing new in the map, so it also holds for the maps made before this check.
+A map is a snapshot of what the finders knew when it was made. When a later Cinder adds a plugin that needs a new symbol, the map has no word about it: the symbol is in none of `symbols`, `missing` and `not_in_this_build`. `mapapply.not_looked_for(map)` lists these names (`cinder_symbols.declared` for the platform, less the map's `symbols`, `missing` and `not_in_this_build`), and a map with any is **stale**. A symbol in one of the last two was looked for and isn't in the build, so it doesn't make a map stale. This needs nothing new in the map, so it also holds for the maps made before this check.
 
 - **A stale map is used at once** (not on a Mac, where only a map from this Cinder's own finders is used). Everything the map does have works, and only what needs the new symbols is off. Cinder doesn't scan for them: a scan takes minutes and several GB of RAM on every user's PC, and gives one optional feature a few hours earlier than the one rebuild that serves everybody. The exception on Windows is a symbol Cinder can't do without (`cinder_symbols.required`): a map whose finders never looked for one is refused, and the scan runs.
-- **It says so.** The patcher's log (`launcher.log`) names each symbol and what it is for, and says why the feature is off. `build.json` has them in `patch_map.not_looked_for`; on Linux `cinder --status` lists them. The plugin settings page doesn't show it, and `vpcore.log` still says "not in symbol map".
+- **It says so.** The patcher's log (`launcher.log`) names each symbol and what it is for, and says why the feature is off. `build.json` has them in `patch_map.not_looked_for`; on Linux `cinder --status` lists them. The plugin settings page doesn't show it, and `cindercore.log` still says "not in symbol map".
 - **A newer map is picked up**:
   - when Cinder builds or prepares for any reason (a Cinder or Discord update), by comparing with the hosted map as above;
   - on Windows by looking at most every 6 hours (`mapapply.REFRESH_EVERY`) in the background, whether the map in use is stale or not, and also when the build came from Cinder's own scan. The sign-in watcher does it, and the launcher once Discord has started. On Linux only while the map in use is stale: the launcher runs `linux.py --refresh-map`. Not on a Mac. It works from Discord's next start on.

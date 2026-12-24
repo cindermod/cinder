@@ -26,6 +26,8 @@ export default definePlugin({
     tags: ["Voice", "Utility"],
     authors: [Devs.Nuckyz],
     requires: ["hook.DisableCallIdle"],   // its native.cpp does the work
+    privacy: [],
+    security: [],
 
     // For hosts that read choices (phones).
     choices: { "calls.idle": "stay" },

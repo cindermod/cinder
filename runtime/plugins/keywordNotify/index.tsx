@@ -143,6 +143,8 @@ function applyKeywordEntries(m: any) {
 export default definePlugin({
     name: "KeywordNotify",
     authors: [EquicordDevs.camila314, EquicordDevs.x3rt, EquicordDevs.benjas333],
+    privacy: [],
+    security: [],
     description: "Sends a notification if a given message matches certain keywords or regexes",
     tags: ["Notifications", "Utility"],
     settings,

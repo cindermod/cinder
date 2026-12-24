@@ -70,6 +70,8 @@ export default definePlugin({
     name: "UpsideDownText",
     description: "Flips your messages upside down before they are sent",
     authors: [{ name: "smokeygigabit", id: 0n }],
+    privacy: [],
+    security: [],
     tags: ["Chat", "Fun"],
     settings,
 

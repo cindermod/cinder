@@ -134,6 +134,8 @@ export default definePlugin({
     tags: ["Servers", "Roles", "Utility"],
     authors: [Devs.Nuckyz, Devs.Ven],
     uses: ["image.paint", "menu.element"],
+    privacy: [],
+    security: [],
     settings,
 
     contextMenus: {

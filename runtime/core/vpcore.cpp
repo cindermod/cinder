@@ -61,7 +61,7 @@ static std::mutex g_log_mu;
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 
-// Something else is where vpcore.log should be (core/log_file.h): the log viewer says so.
+// Something else is where cindercore.log should be (core/log_file.h): the log viewer says so.
 static bool g_log_refused = false;
 bool cinder_log_refused() { return g_log_refused; }
 
@@ -93,7 +93,7 @@ static void log_start() {
 static void open_log(const std::wstring& dir, CinderLogUse use) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
-    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
+    g_log = cinder_log_open(wpath(dir), "cindercore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
     log_start();
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());

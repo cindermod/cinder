@@ -250,6 +250,8 @@ export default definePlugin({
     tags: ["Appearance"],
     authors: [Devs.kemo, Devs.TheSun, Devs.Nuckyz, Devs.Ven],
     requires: [["text.messageHeader", "text.memberRow", "text.dmRow"]],   // any of these places
+    privacy: [],
+    security: [],
     dependencies: ["MessageDecorationsAPI", "MemberListDecoratorsAPI"],
     settings,
 

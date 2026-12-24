@@ -70,7 +70,7 @@ def test_install_ps1(servers, shell):
     base, other, asked = servers
     try:
         r = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "test_https_only.ps1"),
-                            "-Base", base, "-Other", other], capture_output=True, text=True, timeout=120)
+                            "-Base", base, "-Other", other], capture_output=True, text=True, timeout=300)   # (100 s on GitHub)
     except OSError as e:        # the Store's alias for PowerShell 7 doesn't start everywhere
         pytest.skip(f"{shell} doesn't start here: {e}")
     assert r.returncode == 0 and "FAIL" not in r.stdout and r.stdout.count("PASS") == 23, r.stdout + r.stderr

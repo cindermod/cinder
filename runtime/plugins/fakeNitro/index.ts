@@ -389,6 +389,10 @@ export default definePlugin({
     name: "FakeNitro",
     authors: [Devs.Arjix, Devs.D3SOX, Devs.Ven, Devs.fawn, Devs.captain, Devs.Nuckyz, Devs.AutumnVN, Devs.sadan],
     uses: ["message.cancel"],   // to ask before it sends
+    privacy: [],
+    security: [
+        { text: "Works around Nitro limits, which is against Discord's rules." },
+    ],
     description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,

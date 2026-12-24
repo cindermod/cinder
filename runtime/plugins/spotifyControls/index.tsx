@@ -51,6 +51,11 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev],
     requires: ["signin", "slot.account"],
     uses: ["image.paint", "menu.element"],
+    privacy: [
+        { text: "Uses your Spotify connection in Discord to ask Spotify what you play and to control it.",
+          contacts: ["api.spotify.com"] },
+    ],
+    security: [],
     settings,
 
     start() {

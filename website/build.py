@@ -8,6 +8,7 @@ import shutil
 
 import build_coverage
 import handbook
+import milestones
 from descriptions import NOTES
 
 HERE = Path(__file__).resolve().parent
@@ -158,7 +159,8 @@ def plugin_authors(records):
         if not match:
             raise ValueError(f'No author list in {path.name} for {plugin}')
         items = match[1].strip().rstrip(',')
-        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)",\s*id:\s*\d+n\s*\}'
+        # An author's Discord id is optional and stays out of everything made here: only the name goes on.
+        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)"(?:,\s*id:\s*(?:\d+n|"\d*"))?\s*,?\s*\}'
         credits = re.findall(pattern, items)
         if not credits or re.sub(pattern, '', items).replace(',', '').strip():
             raise ValueError(f'Check plugin authors for {plugin}')
@@ -174,6 +176,42 @@ def plugin_authors(records):
     return authors, credited
 
 
+def discord_ids():
+    # The ids that authors gave with their names. check_export.py makes sure that no page has them.
+    files = [*SOURCE.glob('*/index.*'), SOURCE.parent / 'js/@utils/constants.js']
+    ids = set()
+    for path in files:
+        for authors in re.findall(r'^\s*authors:\s*\[(.*?)\]|^const known = \{(.*?)^\};', path.read_text(encoding='utf-8'), re.M | re.S):
+            ids.update(re.findall(r'\bid:\s*"?(\d{17,20})[n"]', ''.join(authors)))
+    return ids
+
+
+RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
+
+
+def for_agents(output):
+    """/agents.txt is the repository's AGENTS.md with full links, /llms.txt says where to start."""
+    text = (REPO / 'AGENTS.md').read_text(encoding='utf-8')
+    linked = []
+
+    def full(match):
+        file = match[2]
+        if not (REPO / file).is_file():
+            raise ValueError(f'AGENTS.md links to {file}, which is not there')
+        if file not in linked:
+            linked.append(file)
+        return f'[{match[1]}]({RAW}{file}{match[3] or ""})'
+    text = re.sub(r'\[([^\]]+)\]\((?!https?:)([^)#]+)(#[^)]*)?\)', full, text)
+    (output / 'agents.txt').write_text(text, encoding='utf-8', newline='\n')
+    lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
+             'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
+             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)', '', '## Documentation', '']
+    for file in linked:
+        title = re.search(r'^# (.+)$', (REPO / file).read_text(encoding='utf-8'), re.M)
+        lines.append(f'- [{title[1] if title else file}]({RAW}{file})')
+    (output / 'llms.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+
+
 def build():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
@@ -181,11 +219,13 @@ def build():
     for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
     build_coverage.export_ratings(OUTPUT)
+    for_agents(OUTPUT)
     plugins = catalog()
     dest = HERE / 'generated'
     dest.mkdir(exist_ok=True)
     data = {
         'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
+        'milestones': milestones.milestones(REPO),
         'chapters': handbook.index(), 'wave': handbook.source('plugins/wave/index.ts'),
     }
     # The pages never contain these names. Only scripts use them, once the owner's settings are there.

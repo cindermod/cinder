@@ -360,6 +360,10 @@ export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
     authors: [Devs.rushii, Devs.Ven, Devs.AutumnVN, Devs.Nickyux, Devs.Kyuuhachi, Devs.sadan, Devs.f3tch, Devs.Cinder],
+    privacy: [
+        { text: "Saves deleted and edited messages, private ones included, to a file on this computer if you turn that on." },
+    ],
+    security: [],
     settings,
     hidesMenuItems: buttonsToRemove,
 

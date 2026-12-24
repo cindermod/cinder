@@ -46,6 +46,8 @@ export default definePlugin({
     tags: ["Appearance", "Servers"],
     authors: [Devs.Nuckyz, Devs.relitrix],
     requires: [["slot.account", "menu.user"]],   // either of its two places
+    privacy: [],
+    security: [],
 
     start() { addElementContextMenu("account-panel", openAccountPanelContextMenu); },
     stop() { removeElementContextMenu("account-panel", openAccountPanelContextMenu); },

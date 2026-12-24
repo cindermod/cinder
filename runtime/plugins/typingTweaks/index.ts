@@ -93,6 +93,8 @@ export default definePlugin({
     tags: ["Appearance", "Customisation"],
     authors: [Devs.zt, Devs.sadan],
     uses: ["image.paint"],
+    privacy: [],
+    security: [],
     settings,
 
     // Vencord's buildSeveralUsers, as text: two names, then how many more. Vencord names all but two

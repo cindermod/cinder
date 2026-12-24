@@ -210,6 +210,8 @@ export default definePlugin({
     tags: ["Chat", "Commands"],
     authors: [Devs.Ven, Devs.Tyler, Devs.Grzesiek11],
     uses: ["composer.text"],   // else its button copies the timestamp
+    privacy: [],
+    security: [],
     settings,
 
     chatBarButton: {
