@@ -105,7 +105,7 @@ int main() {
     // ---- entries of the record with something of another type: left out, so asked again, and nothing throws
     for (const char* wrong : {"7", "null", "[]", "{\"sha256\": 1}", "{\"allowed\": \"yes\"}", "{\"fresh\": 1}", "{\"turnOn\": []}", "{\"big\": \"\"}",
              "{\"about\": {}}", "{\"about\": [3]}", "{\"about\": [{}]}", "{\"about\": [{\"name\": \"\"}]}", "{\"about\": [{\"name\": 1}]}",
-             "{\"about\": [{\"name\": \"A\", \"description\": 1}]}", "{\"about\": [{\"name\": \"A\", \"authors\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"security\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"privacy\": \"x\"}]}", "{\"about\": [{\"name\": \"A\", \"flux\": \"x\"}]}",
+             "{\"about\": [{\"name\": \"A\", \"description\": 1}]}", "{\"about\": [{\"name\": \"A\", \"authors\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"authorIds\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"security\": [1]}]}", "{\"about\": [{\"name\": \"A\", \"privacy\": \"x\"}]}", "{\"about\": [{\"name\": \"A\", \"flux\": \"x\"}]}",
              "{\"about\": [{\"name\": \"A\", \"protects\": \"x\"}]}", "{\"about\": [{\"name\": \"A\", \"required\": 1}]}", "{\"about\": [{\"name\": \"A\", \"options\": [1]}]}",
              "{\"about\": [{\"name\": \"A\", \"options\": [{\"type\": \"3\"}]}]}", "{\"about\": [{\"name\": \"A\", \"options\": [{\"key\": 1}]}]}",
              "{\"about\": [{\"name\": \"A\", \"options\": [{\"type\": 4, \"options\": [{\"label\": 1}]}]}]}"}) {
@@ -113,7 +113,7 @@ int main() {
         if (r.plugins.contains("one.js") || !r.plugins.contains("x.js") || decide(r, one, on) != Load::Ask) { check(wrong, false); break; }
     }
     check("damaged entries are left out, the others stay", r.plugins.size() == 1);
-    json whole = {{"name", "A"}, {"description", "d"}, {"authors", {"me"}}, {"privacy", json::array()}, {"security", {"s"}}, {"protects", true}, {"menus", json::array()}, {"flux", {"X"}}, {"gateway", {"Y"}},
+    json whole = {{"name", "A"}, {"description", "d"}, {"authors", {"me"}}, {"authorIds", {"100000000000000001"}}, {"privacy", json::array()}, {"security", {"s"}}, {"protects", true}, {"menus", json::array()}, {"flux", {"X"}}, {"gateway", {"Y"}},
                   {"options", {{{"key", "k"}, {"type", 4}, {"description", ""}, {"default", nullptr}, {"options", {{{"label", "l"}, {"value", 1}}}}}}}};
     r = {};
     ran(r, one, json::array({whole}));
@@ -196,6 +196,17 @@ int main() {
     check("changed: asked, not run", !m.ran("a.js") && m.asks("a.js") && m.l.questions()[0]["changed"] == true && m.l.questions()[0]["name"] == "A");
     m.flip("A", false); m.flip("A", true);
     check("switched on during the session: asked again, not run", !m.ran("a.js") && m.l.questions()[0]["count"] == 2);
+    {
+        // The names of a plugin that has changed stand in the question, above what allowing it means.
+        Machine t;
+        t.files = {{"/u/a.js", "x"}};
+        t.defines["a.js"] = {"A\xe2\x80\xa8\xe2\x80\xa8" "B", std::string(500, 'x'), "C\xe2\x80\xae", "D", "E", "F", "G"};
+        t.start(); t.say("a.js", true); t.end(); t.start(); t.end();
+        t.files["/u/a.js"] = "y";
+        t.start();
+        const json q = t.l.questions();
+        check("a question's names can't push the rest of it away", q.size() == 1 && q[0]["name"] == "A B, " + std::string(60, 'x') + "..., C, D, E and 2 more");
+    }
     check("Keep it off", m.say("a.js", false) && !m.now["A"]);
     m.end(); m.start();
     check("refused: not asked at the next start", !m.asks("a.js") && !m.ran("a.js"));
@@ -473,6 +484,12 @@ int main() {
         check("no list, or no text in it, says nothing", plugin_notes::read(json::object(), true).privacy == List{kSilent} &&
               plugin_notes::read(json::parse(R"({"privacy": [5]})"), true).privacy == List{kSilent} && plugin_notes::read(json::parse(R"({"privacy": "x"})"), true).privacy == List{kSilent});
         check("one of Cinder's own gets neither", !plugin_notes::read(json::object(), false).unchecked && plugin_notes::read(json::object(), false).privacy.empty());
+        {
+            Loader l;
+            l.stubs = json::array({{{"name", "Ids"}, {"authors", {"a"}}, {"authorIds", {"100000000000000001"}}}, {{"name", "OddIds"}, {"authors", {"a"}}, {"authorIds", {1}}}});
+            const json all = l.page(json::array(), json());
+            check("the authors' ids come along, and ids of another type cost only the ids", all.size() == 2 && all[0]["authorIds"][0] == "100000000000000001" && !all[1].contains("authorIds"));
+        }
         check("text: a short one stays", short_text("One\ntwo", 300, 4) == "One\ntwo" && short_text("", 300, 4).empty() && short_text("abc\n\n", 3, 1) == "abc");
         check("text: too many lines", short_text("a\n\n\n\n\nb", 300, 4) == "a...");
         check("text: too many characters, never half of one", short_text("\xc3\xb6\xc3\xb6\xc3\xb6", 2, 1) == "\xc3\xb6\xc3\xb6...");

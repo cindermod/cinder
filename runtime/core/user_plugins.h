@@ -16,6 +16,7 @@
 #include <vector>
 #include "json.hpp"
 #include "core/log.h"
+#include "core/plugin_notes.h"
 
 namespace userplugins {
 
@@ -171,7 +172,7 @@ inline bool valid_about(const nlohmann::json& a) {
         return !a.contains(k) || (a[k].is_array() && std::all_of(a[k].begin(), a[k].end(), [](const json& x) { return x.is_string(); }));
     };
     for (const char* k : {"enabledByDefault", "required", "hidden", "protects"}) if (!is(a, k, &json::is_boolean)) return false;
-    for (const char* k : {"authors", "menus", "flux", "gateway", "privacy", "security"}) if (!texts(k)) return false;
+    for (const char* k : {"authors", "authorIds", "menus", "flux", "gateway", "privacy", "security"}) if (!texts(k)) return false;
     if (!is(a, "description", &json::is_string) || !is(a, "options", &json::is_array)) return false;
     if (a.contains("options")) for (const json& o : a["options"]) {
         if (!o.is_object() || !is(o, "type", &json::is_number_integer) || !is(o, "key", &json::is_string) || !is(o, "description", &json::is_string) ||
@@ -421,6 +422,9 @@ public:
                 if (texts.empty() && !(p[k].is_array() && p[k].empty())) p.erase(k);
                 else p[k] = std::move(texts);
             }
+            // (ids of another type cost the ids, not the plugin)
+            if (p.is_object() && p.contains("authorIds") && !(p["authorIds"].is_array() && std::all_of(p["authorIds"].begin(), p["authorIds"].end(), [](const json& x) { return x.is_string(); })))
+                p.erase("authorIds");
             if (!valid_about(p)) return false;
             for (const char* k : {"authors", "options", "menus", "flux", "gateway"}) if (!p.contains(k)) p[k] = json::array();
             for (const char* k : {"required", "hidden"}) p[k] = false;
@@ -541,9 +545,12 @@ public:
         for (const Item& u : items) {
             if (!u.question.open) continue;
             const nlohmann::json e = entry_of(record, u.files.key);
-            const std::string file = u.files.key.substr(0, u.files.key.find('/'));   // "name.js", or the folder's name
+            const std::string file = plugin_notes::short_name(u.files.key.substr(0, u.files.key.find('/')));   // "name.js", or the folder's name
             std::string shown;
-            for (const std::string& n : names_of(e)) shown += (shown.empty() ? "" : ", ") + n;
+            // They stand in the question above what allowing it means, so they can't push that away.
+            const std::vector<std::string> names = names_of(e);
+            for (size_t i = 0; i < names.size() && i < 5; i++) shown += (shown.empty() ? "" : ", ") + plugin_notes::short_name(names[i]);
+            if (names.size() > 5) shown += " and " + std::to_string(names.size() - 5) + " more";
             out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", file}, {"name", shown.empty() ? file : shown},
                            {"changed", !shown.empty() && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
                            {"problem", u.files.hash.empty() ? "big" : ""}});
