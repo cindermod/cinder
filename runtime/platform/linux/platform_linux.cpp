@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <mutex>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -25,14 +26,16 @@ uint64_t now_ms() {
 
 // $XDG_DATA_HOME/cinder (~/.local/share/cinder); CINDER_DATA_DIR overrides it (tests, a second
 // profile). Empty: refused, and data_dir_problem() says why (the log would be in there).
-static std::string g_problem;
-std::string data_dir_problem() { return g_problem; }
+// constinit: Cinder's library asks while it is still being loaded.
+static constinit std::mutex g_problem_mu;
+static constinit std::string g_problem;
+std::string data_dir_problem() { std::lock_guard<std::mutex> lk(g_problem_mu); return g_problem; }
 static fs::path refuse(const fs::path& d, const std::string& why) {
+    std::lock_guard<std::mutex> lk(g_problem_mu);
     g_problem = "Cinder can't use its data folder " + d.string() + ": " + why;
     return {};
 }
 fs::path data_dir() {
-    g_problem.clear();
     fs::path standard;
     if (const char* x = getenv("XDG_DATA_HOME"); x && *x) standard = fs::path(x) / "cinder";
     else if (const char* h = getenv("HOME"); h && *h) standard = fs::path(h) / ".local/share/cinder";
