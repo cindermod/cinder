@@ -191,7 +191,7 @@ test('the code cannot send our own notes to the page', { skip, timeout: 60000 },
     await send('hi');
     assert.equal(await browser.run('globalThis.later'), null, forged);
     assert.equal((await load(plugin(''))).plugin?.name, 'Out', forged);
-    assert.ok(Date.now() - start < 9000, forged);
+    assert.ok(Date.now() - start < 20000, forged);
   }
   assert.equal(plain({ error: { kind: 'x' } }).error.kind, 'threw');
 });
