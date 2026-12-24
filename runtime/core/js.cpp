@@ -42,6 +42,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/fetch.h"
 #include "core/http_url.h"
 #include "core/identify_state.h"
+#include "core/import_vencord.h"
 #include "core/http_guard.h"
 #include "core/enter_guard.h"
 #include "core/json_get.h"
@@ -834,6 +835,36 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
     return JS_NewStringLen(ctx, name.data(), name.size());
 }
+// settingsBackup(): the settings as they are now, in a new file next to settings.json, in the form
+// Import Settings takes back. The file's path once it was read back whole, else false.
+JSValue n_settings_backup(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const std::filesystem::path dir = g_user_dir.parent_path();
+    json now;
+    if (!cinder_settings_export(now)) {
+        vp_log("settings: no copy made, settings.json could not be saved or read");
+        return JS_FALSE;
+    }
+    std::string copy;
+    const std::string out = now.dump(4);
+    const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::filesystem::path file;
+    std::error_code ec;
+    for (int i = 0; i < 100; i++) {   // never over a copy made before
+        file = dir / ("cinder-settings-before-import-" + std::to_string(secs) + (i ? "-" + std::to_string(i) : "") + ".json");
+        if (!std::filesystem::exists(file, ec)) break;
+    }
+    if (ec || std::filesystem::exists(file, ec) || !plat::write_file_atomic(file, out) || !plat::read_file(file, copy) || copy != out) {
+        vp_log("settings: the copy could not be written");
+        return JS_FALSE;
+    }
+    const std::string path = ustr(file);
+    vp_log("settings: copied before an import");
+    return JS_NewStringLen(ctx, path.data(), path.size());
+}
+// settingsFlush(): writes the changes made so far into settings.json now. False when that failed.
+JSValue n_settings_flush(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return JS_NewBool(ctx, cinder_settings_flush());
+}
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string s = arg_str(ctx, argv[0]);
@@ -1168,6 +1199,8 @@ void install_native() {
         {"loadingQuotes", n_loading_quotes, 1},
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
+        {"settingsBackup", n_settings_backup, 0},
+        {"settingsFlush", n_settings_flush, 0},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
@@ -1742,7 +1775,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/vencordImport\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
@@ -1778,6 +1811,16 @@ static bool js_init(const std::filesystem::path& user_dir) {
         g_loaded_ms = plat::now_ms();
     }
     g_plugins_loaded.store(true, std::memory_order_release);
+    return true;
+}
+
+// A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it
+// only when the user says so there. problem: why there is no text ("big", "unreadable"), which the page
+// then says; a text that is too large becomes "big" here. False when JS is off: nothing can show or import it.
+bool cinder_js_preview_vencord(const std::string& text, bool from_file, const char* problem) {
+    if (!g_ctx) return false;
+    const std::string why = text.size() > kVencordFileMax ? "big" : problem;
+    post([text = why.empty() ? text : std::string(), from_file, why] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page", why}); });
     return true;
 }
 
