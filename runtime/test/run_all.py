@@ -25,12 +25,12 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 
 # Harmless on any PC: they write at most into runtime\out.
 RUN = {T + n for n in """
-    broken_test connections_random_test connections_test crashlog_test experiment_override_test fetch_policy_test
+    broken_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test fetch_policy_test
     fetch_win_test gateway_events_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     page_parts_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
-    sent_frames_test session_marker_test symbols_reloc_test theme_table_test token_guard_test typing_runs_test
-    user_plugins_test
+    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_table_test token_guard_test
+    typing_runs_test user_plugins_test
 """.split()}
 # Only with --vm, and why.
 VM = {
@@ -56,8 +56,8 @@ SCRIPTS = {LOGGER: L + "build.cmd", SETTINGS_UI: T + "build_settings_ui_test.cmd
 PROGRAMS = {
     LOGGER: L + "logger_test.exe", SETTINGS_UI: T + "settings_ui_test.exe",
     T + "broken_test": "runtime/out/broken_test_*/broken_test.exe",
-    T + "minhook_detours_test": "runtime/out/mhd/minhook_detours_test.exe",
-    T + "minhook_far_test": "runtime/out/mhf-arm64/minhook_far_test.exe",
+    T + "minhook_detours_test": "runtime/test/out/mhd/minhook_detours_test.exe",
+    T + "minhook_far_test": "runtime/test/out/mhf-arm64/minhook_far_test.exe",
     I + "kept_test": None, I + "newest_test": None, I + "pe_test": None, I + "phoenix_test": None, I + "wait_test": None,
 }
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.
@@ -68,7 +68,7 @@ ELSEWHERE = {T + n for n in """
     js_budget_test js_lock_test json_get_test json_head_test key_settle_test linux_image_test linux_minhook_test
     linux_modes_test linux_notify_test linux_spawn_test linux_vcnarrator_test log_clean_test log_file_test
     modal_queue_test name_colors_test nopendingcount_native_test notice_id_test notice_native_test
-    notificationvolume_native_test overrideforumdefaults_native_test refresh_gate_test relaunch_test
+    notificationvolume_native_test overrideforumdefaults_native_test refresh_gate_test relaunch_test render_lines_test
     secretringtone_native_test seh_test spoilers_native_test symbols_test user_modules_test utf8_text_test
 """.split()}
 # Not tests of their own: parts of others, and the website's example (website/check_examples.py runs it).

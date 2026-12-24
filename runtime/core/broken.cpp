@@ -78,7 +78,7 @@ bool cinder_broken_needed_symbol(const std::string& name) {
     if (name == "ui_site_settings_footer") return true;                        // the Settings plugin's text
     if (starts(name, "ui_site_") || starts(name, "ui_node_")) return false;   // plugins' elements
     static const char* const kPrefixes[] = {"crash_reports_", "gateway_", "rest_", "tokio_", "rust_", "settings_", "ui_", "shown_notice_"};
-    static const char* const kNames[] = {"bytes_static_clone", "message_notice_new", "string_clone", "scroll_handle_new", "smolstr_new",
+    static const char* const kNames[] = {"bytes_static_clone", "message_notice_new", "global_banner_new", "string_clone", "scroll_handle_new", "smolstr_new",
                                          "toast_show", "theme_current"};   // (toasts are shown from the hook on theme_current)
     return std::any_of(std::begin(kPrefixes), std::end(kPrefixes), [&](const char* p) { return starts(name, p); }) || one_of(name, kNames);
 }

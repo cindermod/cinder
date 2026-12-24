@@ -324,7 +324,10 @@ bool read_color(u64 p, NameColor* c) {
     SEH_TRY { memcpy(c, (const void*)p, sizeof *c); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
     if (c->set > 1) return false;
     if (!c->set) return true;
-    for (float v : {c->h, c->s, c->l, c->a}) if (!(v >= 0.0f && v <= 1.0f)) return false;
+    for (float* v : {&c->h, &c->s, &c->l, &c->a}) {
+        if (!(*v >= 0.0f && *v <= 1.001f)) return false;   // rounding can end just above 1 (#0101ff)
+        if (*v > 1.0f) *v = 1.0f;
+    }
     return true;
 }
 

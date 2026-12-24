@@ -55,6 +55,7 @@
 #include <vector>
 #include "pe.h"
 #include "wait.h"
+#include "../runtime/core/log_file.h"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -685,7 +686,8 @@ bool lock_held(const wchar_t* name) {
 
 // look: how long (ms) to see whether it stays. Returns whether a watcher runs then. The new one stops at once when
 // another one is there (watch.lock), so the lock is only tried then: trying it must not be what makes the new one stop.
-bool start_watcher(const std::wstring& exe, const std::wstring& dir, DWORD look = 0) {
+// refused: the Windows error when it can't be started at all.
+bool start_watcher(const std::wstring& exe, const std::wstring& dir, DWORD look = 0, DWORD* refused = nullptr) {
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --watch";
@@ -695,7 +697,7 @@ bool start_watcher(const std::wstring& exe, const std::wstring& dir, DWORD look 
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         if (stays) return true;
-    }
+    } else if (refused) *refused = GetLastError();
     return look && lock_held(L"watch.lock");
 }
 
@@ -1286,6 +1288,25 @@ std::wstring still_paused() {
            launcher_json(S.channel) + L", then select Repair / Update.";
 }
 
+// Cinder.exe isn't in app any more, or Windows doesn't start it (why: its error, 0 without one). Said as it is, also in launcher.log.
+std::wstring not_started(const std::wstring& exe, DWORD why) {
+    const bool there = exists(exe);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char line[200];
+    snprintf(line, sizeof line, "%04d-%02d-%02d %02d:%02d:%02d,%03d ERROR installer: Cinder.exe %s, Windows error %lu\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+             t.wSecond, t.wMilliseconds, there ? "is in app, but can't be started" : "is not in app any more", why);
+    std::vector<std::string> refused;
+    if (FILE* log = cinder_log_open(cinder_home(), "launcher.log", false, CinderLogUse::beside, &refused)) {
+        fputs(line, log);
+        fclose(log);
+    }
+    const std::wstring number = why ? L" (Windows error " + std::to_wstring(why) + L")" : L"";
+    return (there ? L"!Cinder's files are installed, but Windows doesn't start Cinder.exe" + number + L". A virus protection may be blocking it."
+                  : L"!Cinder isn't installed completely: Cinder.exe is gone from " + app_dir() + number + L". A virus protection may have moved it.") +
+           L" Select Repair / Update to install it again, or ask us on our Discord server: discord.gg/qjFwxh7JRA";
+}
+
 // What a setup that has ended means. Never for one that still runs: it has no exit code yet.
 std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks) {
     if (!awake) return still_paused();
@@ -1473,8 +1494,11 @@ std::wstring install_app(bool desktop) {
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only --allow-build --set-app-access " + (S.access ? L"on" : L"off");
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
-        return !awake ? still_paused() : L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi)) {
+        DWORD why = GetLastError();
+        if (exists(exe)) set_watcher_autostart(exe);   // (the watcher finishes the setup at the next sign-in, if it starts then)
+        return not_started(exe, why);
+    }
     CloseHandle(pi.hThread);
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
     int pct = 0, last_pct = -1;
@@ -1490,7 +1514,7 @@ std::wstring install_app(bool desktop) {
         if (std::wstring says = wait.says(step, pct); state == setup::Now::kWait && says != last) post_status(last = says);
     } while (state == setup::Now::kWait);
     post_percent(-1);
-    set_watcher_autostart(exe);
+    if (exists(exe)) set_watcher_autostart(exe);
     if (state == setup::Now::kBackground) {
         // No watcher yet: it would find no build and ask about this Discord (install.ps1 -CheckUpdate) in the middle of the
         // setup, then wait for launcher.lock to build it. It starts when the setup has ended (worker), or at the next sign-in.
@@ -1500,7 +1524,9 @@ std::wstring install_app(bool desktop) {
                                              lnk_name() + L"\" from the Start Menu. You can close this window.";
     }
     CloseHandle(pi.hProcess);
-    bool watcher = start_watcher(exe, app, code == 8 ? 5000 : 0);
+    DWORD refused = 0;
+    bool watcher = start_watcher(exe, app, code == 8 ? 5000 : 0, &refused);
+    if (refused || !exists(exe)) return not_started(exe, refused);
     return setup_said(code, watcher, awake, asks);
 }
 
@@ -1686,7 +1712,8 @@ std::wstring remove_app(const OpenFolder& home, const std::wstring& name, const 
     list = dir.find(L"cinder-files.txt");
     if (list.folder()) left.push_back(list.name);
     else if (!erase(dir, list)) return L"\n" + app + L"\\cinder-files.txt";
-    if (left.empty()) return !exists(keep) && !dir.remove() ? L"\n" + app : L"";
+    const bool waits = _wcsnicmp(keep.c_str(), (app + L"\\").c_str(), app.size() + 1) == 0 && exists(keep);   // (only the folder it is in)
+    if (left.empty()) return !waits && !dir.remove() ? L"\n" + app : L"";
     if (is_phoenix(dir)) {   // (install.ps1 -Dir with this very folder)
         *discords += L"\n" + app;
         return L"";
@@ -2685,9 +2712,10 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         delete (Setup*)lp;
         if (e.id != S.setup[e.channel]) return 0;   // (stopped by what the user did since)
         S.setup[e.channel] = 0;
-        start_watcher(e.exe, e.app);
+        DWORD refused = 0;
+        start_watcher(e.exe, e.app, 0, &refused);
         if (wp || S.busy || S.channel != e.channel) return 0;   // (something else is shown by now)
-        std::wstring said = setup_said(e.code, true, e.awake, e.asks) + e.kept;
+        std::wstring said = (refused || !exists(e.exe) ? not_started(e.exe, refused) : setup_said(e.code, true, e.awake, e.asks)) + e.kept;
         S.status_error = said[0] == L'!';
         S.status_ok = said[0] == L'+';
         S.status = said.substr(S.status_error || S.status_ok ? 1 : 0);

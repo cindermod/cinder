@@ -38,6 +38,18 @@ def code(roll=ROLL, jae=JAE, mask=MASK, op=AND, split=SPLIT, cmove=CMOVE, names=
     return out + cmove + jmp + b"\x90" * 28 + b"\xc3", FN + len(head) + len(roll)
 
 
+def near_code(jae=bytes.fromhex("0f834f000000"), split=bytes.fromhex("4889c1 48c1e920 4885c0 488d5cc911"), snow=b"\x48\x8d\x3d", cmove=bytes.fromhex("480f44f8")):
+    """2.0.102180's: the name in rdi, the length in rbx, a near jae."""
+    out = ROLL + jae + MASK + AND + split
+    out += lea(b"\x48\x8d\x05", FN + len(out), NAMES)
+    out += lea(snow, FN + len(out), NAMES + len(BEAT))
+    at = FN + len(ROLL)
+    out += cmove
+    plain = at + len(jae) + int.from_bytes(jae[2:6], "little")
+    out += bytes([0xeb, plain - (FN + len(out) + 2)])
+    return out + b"\x90" * (plain - FN - len(out)) + b"\xc3", at
+
+
 class Img:
     def __init__(self, text):
         self.text, self.cs = text, Cs(CS_ARCH_X86, CS_MODE_64)
@@ -66,6 +78,24 @@ def find(text, refs=({(FN, 0)}, {(FN, 0)}), monkey=phxpatch):
 def test_the_989_roll():
     text, jae = code()
     assert find(text) == jae
+
+
+def test_the_102180_roll():
+    text, jae = near_code()
+    assert find(text) == jae
+
+
+@pytest.mark.parametrize("change", [
+    dict(jae=bytes.fromhex("0f824f000000")),                          # jb
+    dict(jae=bytes.fromhex("0f834f010000")[:3] + b"\1\0\0"),          # farther than one byte says: the runtime changes only that
+    dict(split=bytes.fromhex("4889c1 48c1e920 4885c0 4c8d74c911")),   # the other form's length
+    dict(snow=b"\x48\x8d\x1d"),                                       # the other form's name
+    dict(cmove=bytes.fromhex("480f44d8")),
+])
+def test_another_near_roll_is_refused(change):
+    with pytest.raises((phxpatch.PatchError, ValueError)) as e:
+        find(near_code(**change)[0])
+    assert e.type is phxpatch.PatchError or "0x00-0xff" in str(e.value) or "range(0, 256)" in str(e.value)
 
 
 @pytest.mark.parametrize("change", [
@@ -106,7 +136,7 @@ def test_not_exactly_one_function_or_roll():
 
 def pick(text, jae, rand, secret):
     """Runs the code from the jae with rax = rand: the (name, length) it picks, None for the plain ring."""
-    r = {"rax": rand, "rcx": 0, "rbx": 0, "r14": 0}
+    r = {"rax": rand, "rcx": 0, "rbx": 0, "r14": 0, "rdi": 0}
     zero, i = False, jae
     ins = {x.address: x for x in Img(text).disasm(FN, FN + len(text))}
     taken = not secret     # the jae: taken for the 999 in 1000
@@ -117,7 +147,7 @@ def pick(text, jae, rand, secret):
         if x.mnemonic == "jae":
             if taken:
                 i = int(x.op_str, 16)
-                if i != x.address + 2:
+                if i != x.address + x.size:
                     return None
         elif x.mnemonic in ("movabs", "mov"):
             r[dst] = r[src] if src in r else int(src, 0)
@@ -137,7 +167,7 @@ def pick(text, jae, rand, secret):
         elif x.mnemonic == "cmove":
             r[dst] = r[src] if zero else r[dst]
         elif x.mnemonic == "jmp":
-            return r["rbx"], r["r14"]
+            return (r["rdi"], r["rbx"]) if r["rdi"] else (r["rbx"], r["r14"])
         else:
             raise AssertionError(x.mnemonic)
 
@@ -149,9 +179,9 @@ NAME_OF = {NAMES: BEAT, NAMES + len(BEAT): SNOW}
 def changed(text, jae, roll=None, op=None):
     t = bytearray(text)
     if roll is not None:
-        t[jae - FN + 1] = roll
+        t[jae - FN + (2 if t[jae - FN] == 0x0f else 1)] = roll
     if op is not None:
-        t[jae - FN + 13] = op
+        t[jae - FN + (17 if t[jae - FN] == 0x0f else 13)] = op
     return bytes(t)
 
 
@@ -161,8 +191,9 @@ def named(p):
     return NAME_OF[p[0]]
 
 
-def test_what_the_runtimes_changes_pick():
-    text, jae = code()
+@pytest.mark.parametrize("made", [code, near_code])
+def test_what_the_runtimes_changes_pick(made):
+    text, jae = made()
     for rand in RANDOM:
         phoenix = SNOW if rand >> 32 & 1 else BEAT
         assert pick(text, jae, rand, secret=False) is None and named(pick(text, jae, rand, secret=True)) == phoenix

@@ -1572,7 +1572,7 @@ def test_every_result_has_a_number_of_its_own():
         text = f.read()
         assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in text
         assert f"if (code == {buildinfo.IN_USE})   // launcher/updater.py EXIT_IN_USE" in text
-        assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0)" in text
+        assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0, &refused)" in text
 
 
 def test_only_a_setup_that_has_ended_can_have_failed():
@@ -1660,6 +1660,18 @@ def test_set_app_access_keeps_every_other_setting(tmp_path):
     assert access_choice(e, tmp_path, False) == (
         {"source": "X:\\Phoenix", "pin": "phoenix-2.0.7", "app_access": False}, {"mode": "Replace", "gate": "Leave"})
     assert access_choice(e, tmp_path, True)[1]["gate"] == "Open"
+
+
+def test_set_app_access_keeps_the_settings_of_a_file_with_a_byte_order_mark(tmp_path):
+    """Notepad and PowerShell 5.1 can write one; load_config reads such a file as well."""
+    e = Env(tmp_path)
+    record = str(tmp_path / "install.json")
+    for path, cfg in ((e.config, {"updates": "off", "source": "X:\\Phoenix"}), (record, {"mode": "Replace", "gate": "Open"})):
+        with open(path, "w", encoding="utf-8-sig") as f:
+            json.dump(cfg, f)
+    assert access_choice(e, tmp_path, False) == (
+        {"updates": "off", "source": "X:\\Phoenix", "app_access": False}, {"mode": "Replace", "gate": "Leave"})
+    assert not os.path.exists(e.config + ".broken")
 
 
 def test_set_app_access_and_files_it_cannot_read(tmp_path):

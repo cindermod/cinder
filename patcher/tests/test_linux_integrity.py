@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 import test_linux_update as T
+from test_linux_update import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 @pytest.mark.parametrize("file", [

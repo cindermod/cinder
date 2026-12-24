@@ -70,6 +70,7 @@ FIELDS = {
     "ui_button_scale": "mana Button: offset of the scale byte",
     "ui_button_variant": "mana Button: offset of the variant byte",
     "ui_select_size": "leyline Select: size of a Select",
+    "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
