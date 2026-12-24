@@ -32,6 +32,10 @@ int main() {
     assert(http_guard_default(c, I, R"({"type":3,"data":{"custom_id":"m","component_type":3,"values":["a"]}})").empty());   // a menu
     assert(http_guard_default(c, I, R"({"type":4,"data":{"name":"say","options":[{"type":3,"name":"text","value":"se","focused":true}]}})").empty());   // suggestions
     assert(http_guard_default(c, I, R"({"type":5,"data":{"custom_id":"f","components":[]}})").empty());   // a form
+    assert(http_guard_default(c, I, R"({"type":5,"data":{"custom_id":"f","attachments":[{"id":"0","filename":"a.png"}]}})") == "{}");   // one with a file
+    assert(http_guard_default(c, I, R"({"type":5,"data":{"custom_id":"f","attachments":[]}})").empty());
+    assert(http_guard_default(c, I, R"({"type":5,"data":{"custom_id":"f","attachments":null}})").empty());
+    assert(http_guard_default(c, I, R"({"type":5,"data":{"custom_id":"f","attachments":{}}})") == "{}");   // a shape not known
     assert(http_guard_default(c, I, R"({"data":{"name":"say"}})") == "{}");   // no type
     assert(http_guard_default(c, I, R"({"type":"3"})") == "{}");   // a type that isn't a number
     assert(http_guard_default(c, I, R"({"type":3,"payload_json":"{}"})") == "{}");   // what payload_json hides isn't read here
