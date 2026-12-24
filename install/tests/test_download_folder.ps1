@@ -129,7 +129,7 @@ Try-Owned 'Discord in the normal place' 'phoenix' $false
 function Load-Manifest { }
 function Older-Release { $false }
 function Find-Phoenix { }
-function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.10' } }
+function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Latest = 'stable'; Version = '2.0.10' } }
 function Allowed-By([string]$Build) { if ($script:supported -and $Build -eq '2.0.10') { 'list' } else { '' } }   # (nothing about the one that runs)
 function Section { throw 'it went on' }
 function Compat { throw 'it went on' }

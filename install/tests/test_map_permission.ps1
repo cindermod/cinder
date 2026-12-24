@@ -38,7 +38,7 @@ function Open-AfterUninstall($Folder) { $script:Did += "open from $Folder" }
 function Do-Install { $script:Did += 'install' }
 function Discord-InTheWay { if ($script:InWay) { $script:Did += 'in the way' }; return $script:InWay }   # (itself: test_download_folder.ps1)
 function Discord-InApp { return $(if ($script:InWay) { 'X\app' } else { '' }) }
-function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = $script:Newest } }
+function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Latest = 'stable'; Version = $script:Newest } }
 function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
 function Gui-Choice($Text, $Try) { $script:Asked1 = $Text; $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
@@ -171,5 +171,46 @@ Check 'getting old, paused: asked, pause'         ''    $false 1 'map-check, ask
 Check 'getting old, skipped: not asked again'     ''    $false 1 '; 2.0.7 by list; skipped 2.0.8' ($ask + $skip)
 Check 'too old, skipped: asked again'             ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
 Check 'too old, skipped, a map fits: it comes'    ''    $true  1 'map-check, download; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
+
+# The real Phoenix-Offers: Discord's newest version is taken whether the release's list has it or not, with its address or
+# without, and never the pin when that is older. Only the answers of Discord's server are made up.
+foreach ($name in 'Phoenix-Offers', 'Discord-UrlOk') {
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    . ([scriptblock]::Create($f.Extent.Text))
+}
+function Log($Text) { }
+function Say-PassedOver($What, $Url) { $script:Said += "passed over $What" }
+function Get-Text($Url) {
+    $ch = if ($Url -match 'channel=(\w+)') { $Matches[1] }
+    if (-not $script:Feed[$ch]) { throw 'no answer' }
+    return @{ full = @{ url = (Package-Url $ch $script:Feed[$ch] 'canary'); host_version = @($script:Feed[$ch] -split '\.' | ForEach-Object { [int]$_ }); package_sha256 = 'of the server' } } | ConvertTo-Json -Depth 4
+}
+function Package-Url($Ch, $Version, $Server = 'stable') { return "https://$Server.dl2.discordapp.net/distro/phoenix/$Ch/win/x64/$Version/full.distro" }
+function Update-OwnedPhoenix { $script:Did += "download $($script:PickPhx.Version), sha $($script:PickPhx.Sha)" }
+$DiscordApi = 'https://discord.com/api/updates/distributions/phoenix/manifests/latest'; $script:Arch = 'x86_64'; $script:Side = 'stable'
+$env:CINDER_NEWER_DISCORD = 'quiet'
+# $List: version = whether its address is in the list. $Copy: the channel in the copy's marker ("pinned" is stable's).
+function Check-Offer($What, $List, $Pin, $Feed, $Want, $Copy = 'pinned') {
+    $builds = @{}
+    foreach ($v in $List.Keys) { $builds[$v] = @{ status = 'ok'; cinder = '1.0.0' }; if ($List[$v]) { $builds[$v] += @{ url = (Package-Url 'stable' $v); sha256 = 'of the list'; size = 7 } } }
+    $script:Man = @{ discord = @{ 'windows-x86_64' = @{ pin = $Pin; unlisted = 'pause'; builds = $builds } } } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+    $script:Feed = $Feed; $script:Map = $true; $script:Did = @(); $script:Said = @(); $script:Record = @{ version = '1.0.0' }; $script:LCfg = @{}
+    $script:PhxOwned = $true; $script:PhxVersion = '2.0.7'; $script:There = @('2.0.7'); $script:PhxChannel = $Copy; $script:Release = '1.0.0'
+    $script:InWay = $false; $script:Held = $false; $script:Meanwhile = $null; $script:PickPhx = $null; Save-Json 'L' $script:LCfg
+    try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
+    $got = @($script:Did | Where-Object { $_ -ne 'map-check' }) -join ', '
+    if ($got -eq $Want) { "PASS: $What" } else { "FAIL: $What`n  got  $got`n  want $Want`n  said $($script:Said -join ' | ')"; $script:Fails++ }
+}
+$theirs = 'download 2.0.8, sha of the server'; $ours = 'download 2.0.8, sha of the list'
+Check-Offer 'newest: not in the list'                @{ '2.0.7' = $true }                    '2.0.7' @{ stable = '2.0.8' } $theirs
+Check-Offer 'newest: listed without its address'     @{ '2.0.7' = $true; '2.0.8' = $false }  '2.0.7' @{ stable = '2.0.8' } $theirs
+Check-Offer 'newest: listed with its address'        @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.7' @{ stable = '2.0.8' } $ours
+Check-Offer 'newest: listed, and the pin'            @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.8' @{ stable = '2.0.8' } $ours
+Check-Offer 'newest: above the pin'                  @{ '2.0.6' = $true; '2.0.7' = $true }   '2.0.6' @{ stable = '2.0.8' } $theirs
+Check-Offer 'newest: the one that is here'           @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.8' @{ stable = '2.0.7' } ''
+Check-Offer 'no answer: the list alone is no news'   @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.8' @{ } ''
+Check-Offer 'a stable copy'                          @{ '2.0.8' = $true }                    '2.0.8' @{ stable = '2.0.8' } $ours 'stable'
+Check-Offer 'a PTB copy takes PTB, not the list'     @{ '2.0.8' = $true }                    '2.0.8' @{ stable = '2.0.8'; ptb = '2.0.9' } 'download 2.0.9, sha of the server' 'ptb'
+Check-Offer 'a Canary copy, no answer for Canary'    @{ '2.0.8' = $true }                    '2.0.8' @{ stable = '2.0.8' } '' 'canary'
 $env:CINDER_NEWER_DISCORD = $null
 exit $script:Fails

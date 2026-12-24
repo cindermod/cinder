@@ -1437,7 +1437,7 @@ function Phoenix-Offers {
             if (-not (Discord-UrlOk $b.Value.url)) { Say-PassedOver "Phoenix $($b.Name)" $b.Value.url; continue }
             $offers += [pscustomobject]@{ Label = "Phoenix $($b.Name) (tested with Cinder: $($b.Value.status))"; Version = $b.Name
                 Url = $b.Value.url; Sha = $b.Value.sha256; Size = [long]$b.Value.size; Supported = (Supported $b.Name)
-                Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned' }
+                Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned'; Latest = '' }
         }
         $offers = @($offers | Sort-Object { -not $_.Pinned })
     }
@@ -1450,11 +1450,12 @@ function Phoenix-Offers {
         if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
         $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
-        if ($offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at }) { continue }
+        $listed = $offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at } | Select-Object -First 1
+        if ($listed) { $listed.Latest = $ch; continue }   # (the release's list has it, with the package it was tested with)
         $sup = Supported $v
         $t = if ($sup) { "supported by Cinder $($script:Release)" } elseif ((Compat $v).status -eq 'bad') { "doesn't work with Cinder yet" } else { 'not tested with Cinder yet' }
         $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
-            Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch }
+            Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch; Latest = $ch }
     }
     return $offers
 }
@@ -3368,7 +3369,7 @@ function Do-CheckUpdate {
         $ch = if ($script:PhxChannel -and $script:PhxChannel -ne 'pinned') { $script:PhxChannel } else { 'stable' }
         $script:ChannelNow = $ch
         Set-Variable -Name Channel -Value $ch -Scope Script
-        $o = @(Phoenix-Offers) | Where-Object { $_.Channel -eq $ch } | Select-Object -First 1
+        $o = @(Phoenix-Offers) | Where-Object { $_.Latest -eq $ch } | Select-Object -First 1
         if ($o) { $offered = $o.Version; $script:PickPhx = $o }
     } else {
         # Discord updated itself: the newest build it installed, even while a pin keeps an older one.
