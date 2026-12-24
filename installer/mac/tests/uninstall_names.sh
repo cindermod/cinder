@@ -22,13 +22,13 @@ ours='.log.aB3xY9 .log.000000 progress.txt progress.txt.tmp progress-detail.txt 
 takeover.json.broken takeover.json.broken-1 takeover.json.broken-10 takeover.json.broken-99 build-result.txt wait-cancel launcher.lock'
 data='settings.json settings.json.tmp settings.json.damaged-1700000000123-0 settings.json.damaged-1700000000123-12
 settings.json.last-good.json settings.json.last-good.json.tmp datastore.json datastore.json.tmp datastore.json.bad-1700000000 msglog.jsonl
-notification-log.json notification-log.json.tmp health.json health.json.tmp errors.json vpcore.log vpcore.log.1 launcher.log
+notification-log.json notification-log.json.tmp health.json health.json.tmp errors.json cindercore.log cindercore.log.1 vpcore.log vpcore.log.1 launcher.log
 launcher.log.1 install.log install.log.1 cinder.log cinder.log.1 redirect.log redirect.log.1'
 theirs='.log.my-log .log.a.b.cd .log.my-notes .log.123456.txt .log.aB3xY .log.aB3xY99 .log.ab_def .log.åäöåäö progress.txt.tmp.user
 progress.txt.user takeover.json.user takeover.json.broken-mine takeover.json.broken-1.user takeover.json.broken-100 takeover.json.bak
 settings.json.damaged-mine settings.json.damaged-1700000000-0 settings.json.damaged-1700000000123-100 settings.json.last-good.json.user
 settings.json.bak settings.json.user settings.json.tmp.user datastore.json.bak datastore.json.bad-mine datastore.json.bad-17000000001
-msglog.jsonl.user msglog.jsonl.1 notification-log.json.user health.json.user vpcore.log.user vpcore.log.10 launcher.log.user
+msglog.jsonl.user msglog.jsonl.1 notification-log.json.user health.json.user vpcore.log.user vpcore.log.10 cindercore.log.user cindercore.log.10 launcher.log.user
 install.log.user cinder.log.user redirect.log.user builds.user install.old.user themes.user userplugins-mine notes.txt'
 
 fail=0

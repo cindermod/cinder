@@ -110,6 +110,6 @@ node tools/private-check.mjs --range origin/develop..HEAD  # nothing private, no
 - Cinder comes only from [github.com/cindermod/cinder](https://github.com/cindermod/cinder) and
   [cinder.inimi.dev](https://cinder.inimi.dev). Don't name any other download, and don't make up a version: look at the releases page.
 - Client mods are against Discord's terms. Say so when somebody asks whether it is safe for their account.
-- The log is `vpcore.log`: `%LOCALAPPDATA%\Cinder\` on Windows, `~/.local/share/cinder/` on Linux. On a Mac it is `cinder.log`. Tell people to read it before they
+- The log is `cindercore.log` (`vpcore.log` before 1.0.0): `%LOCALAPPDATA%\Cinder\` on Windows, `~/.local/share/cinder/` on Linux. On a Mac it is `cinder.log`. Tell people to read it before they
   share it, and never ask for a login, a token or a code.
 - What Cinder contacts and stores: [SECURITY.md](SECURITY.md#what-cinder-contacts).
