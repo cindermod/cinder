@@ -10,9 +10,89 @@ and Discord channel. **Signed map** means a map is listed for that build. Check 
 compatibility rating to see whether features may be missing. On Linux, `cinder --status`
 shows which source the launcher used.
 
+Cinder only takes maps with the signature of Cinder's team. A map decides which of Discord's functions Cinder calls and, on
+Windows, which bytes it changes, so a wrong one can crash Discord and a bad one can do worse.
+How the team signs and publishes them is in [maintaining.md](maintaining.md#patch-maps).
+
 See [After a Discord update](install.md#after-a-discord-update) for the choices you may see
 during setup. The format and verification details below track
 [#173](https://github.com/cindermod/cinder/issues/173).
+
+## Make a map for a new Discord build
+
+Discord has a new build, and Cinder has no map for it or lacks something there? You can make the map on your own computer, see
+what is missing, and mend the finder that didn't find it. Windows, Linux and macOS all work, each for the maps of every system.
+You need a checkout ([get the source](development.md#get-the-source)) and Python 3.11 or newer. The tools download Discord's
+builds from Discord's own servers, only read them, and leave the Discord and the Cinder on your computer alone.
+
+**1. Look, then make the map**
+
+```
+python tools/allmaps.py doctor --install
+python tools/allmaps.py check --channels canary
+python tools/allmaps.py --channels canary --platforms win --arches x64
+```
+
+- `doctor` says what your computer lacks. With `--install` it offers to get it, one question each.
+- `check` says which builds have no map yet. It downloads no build and writes nothing.
+- The last one downloads one build (up to 360 MB), scans it and checks the map. A Windows scan takes minutes and about 2.5 GB of
+  memory. Everything goes into the folder `cinder-maps` in your home folder, or `--root DIR`. [all-maps.md](all-maps.md) has
+  the rest.
+
+**2. Read the result**
+
+It ends with a table. The same is in `cinder-maps/report.md`.
+
+| The table says | It means |
+| --- | --- |
+| new map | Everything Cinder can't do without is there. Smaller things can still be missing: they are listed below the table, with the plugins they touch. |
+| checked again, same map | The finders changed and the result didn't. |
+| not good enough | The map lacks a [must-have](#must-haves), or its bytes don't fit the build. The report says which. |
+| failed | There is no map. The report has the reason, often a finder and why it stopped (`expected 1, found 0`). |
+
+This check compares bytes. It can't see whether a finder picked the right function, so read the code at the address before you
+trust it.
+
+**3. Mend a finder**
+
+- The finders are in `patcher/phxpatch.py` (Windows), `patcher/mac_symbols.py` and `patcher/mac_ui_symbols.py` (Mac and Windows
+  arm64) and `scanner/src/finders/` (Linux). [discord-updates.md](discord-updates.md#how-addresses-are-found) says how they work, how to
+  [add a symbol](discord-updates.md#adding-a-symbol) and how to [search a new build](discord-updates.md#finding-functions-on-a-new-build).
+- For the reason behind every symbol, and what moved since an older build, check a Discord program that is on your disk. The
+  older build's map is at `https://cinder.inimi.dev/maps/<channel>-<platform>-<arch>-<build>.json`:
+
+  ```
+  python patcher/check.py <folder>/Discord.exe --baseline <older map>.json
+  ```
+- A finder insists on exactly one match and raises an error otherwise. It has no fixed addresses in it, and it still finds the same
+  function on the builds before. [What a good fix looks like](ai-maps-guide.md#what-a-good-fix-looks-like) has more.
+- Then run step 1's last command again, also with `--channels stable`. It sees that the finders changed and scans again.
+- Write a test with made-up code, without anything of Discord's in it, like `patcher/tests/test_canary_102180.py`:
+
+  ```
+  python -m pip install -r patcher/requirements-test.txt
+  python -m pytest patcher/tests/test_canary_102180.py patcher/tests/test_symbol_decls.py
+  ```
+
+**4. Try it in your own Discord**
+
+Cinder from your checkout scans your Discord with your finders when there is no signed map for that build.
+[development.md](development.md) says how to build and start it. On Windows, start it with `python launcher\cinder.py --force`.
+Where there is a signed map already, set the environment variable `CINDER_MAP_URL` to `off` first. `launcher.log` says whether it
+used a map or scanned. Then `python tools/startcheck.py LOG` says which features came up (`LOG` is `cindercore.log` in Cinder's
+folder, `cinder.log` on a Mac).
+
+**5. Send it**
+
+Open a pull request against `develop` ([CONTRIBUTING.md](../CONTRIBUTING.md)) with:
+
+- the change to the finder and its test;
+- the text of `report.md`. It has no folder or user names in it;
+- which builds you scanned, and whether you started Discord with it.
+
+Never add Discord's files or parts of them: no program, no package, and nothing from `work/` or `excerpts/`. You don't have to
+send the map either. The team reviews the change, makes the maps again with it and does the rest. The report's line about maps
+that wait for a signature is for the team.
 
 ## Format 1
 
@@ -44,7 +124,7 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
 - `status`, lowest to highest:
   - `experimental`: the static gate failed or didn't run. Its `missing` lists the optional symbols that weren't found, so the client can name the features that won't work (every status has `missing`).
   - `verified-static`: the pipeline's static gate passed (below): the bytes and heads match the stock build, but nothing has run it.
-  - `verified`: verified-static, plus a recorded live launch passed (the live launch gate, below). Only `mappipeline.py promote` sets it.
+  - `verified`: verified-static, plus a recorded live launch passed.
   - `supported` only once every check of the verification gate in #173 passed.
 - `files`: each patched file's stock and patched sha256. Paths use `/`.
   - The installer checks the build before and after patching, and after a restore.
@@ -86,7 +166,6 @@ Pure stdlib.
 ```
 python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable --cinder-min 0.96.0 [--status experimental|verified-static|supported] [--checks '{"scans": "65/65"}'] [--removed NAME] [-o map.json]
 python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
-python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json] [--unchecked]
 python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.debug.jsonc]
 ```
@@ -103,12 +182,8 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
   - It exits 0 when everything matches.
   - **Linux maps:** `verify` reads symbol heads from the raw file, but the scanners record them as loaded, with `.rela.dyn`'s relocations applied. A head in relocated data (on 2.0.101989, `gateway_utf8_got` in the GOT) reads as zeros in the file, so `verify` reports a mismatch there and exits 1 on a good map. Check Linux maps with the pipeline's static gate (`tools/mappipeline.py`), which uses the Linux adapter's `verify`, until this CLI uses the same verifier.
 
-- **`sign`** signs the map with Ed25519, after the same check as the pipeline's `sign` (below); `--unchecked` leaves it out.
-  - The private key is 32 random bytes in base64, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
-  - The real key is the maintainer's, who signs by hand. It is stored only if the automatic signer gets one, and then protected for that signer's user (`key-setup`, [map-schedule.md](map-schedule.md#a-stored-key)). The job that makes maps never has it, and it is never written anywhere in the repo.
-  - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`Z6CsQxL7msTuKwDgB92shKBDCxy3uMSSJnKfOOeID6Y=`).
 - **`debug`** writes the commented debug copy of a map (below); `build -o <name>.json` writes it too.
-- **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
+- **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py` (`Z6CsQxL7msTuKwDgB92shKBDCxy3uMSSJnKfOOeID6Y=`). It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
 
 `build` and `verify` are pure stdlib, with small PE and ELF section readers of their own. Only signing needs PyNaCl (`tools/requirements-maps.txt`, also pulled in by `patcher/requirements-test.txt`). Tests: `tools/test_patchmap.py` and `tools/test_discord_manifests.py`, on made-up files with no network.
 
@@ -134,7 +209,6 @@ Maps are made on a build machine, not in GitHub Actions. The script is plain Pyt
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.96.0 --out maps/
 python tools/mappipeline.py build <stock phoenix-<build> folder> --platform linux --channel stable --cinder-min 0.96.0 --out maps/
 python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.96.0 [--channels stable,ptb,canary] [--platforms win,linux]
-python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
 python tools/mappipeline.py index maps/
 python tools/mappipeline.py status --out maps/ [--channels stable,ptb,canary] [--json]
 python tools/mappipeline.py stale <maps folder or published tree> [--json]
@@ -164,18 +238,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - A target no adapter can scan is listed as `not scannable: <why>`, and one that fails as `failed: <error>`. Neither stops the run.
   - `--platforms` limits the run to some platforms. Packages stay in `<work>` and are used again while their sha256 still matches the feed. Nothing in `<work>` is deleted; [Disk space](map-schedule.md#disk-space) says how to free it.
 - **Timing:** `fetch` and `build` print one stderr line per phase as it ends, `time: <channel>-<platform>-<arch>-<build> <phase> 12.3 s`, for the feed poll, `download` (with its size in MB, or `cached`), `unpack`, `scan`, `map + static gate` (with the symbol and field counts) and each target's `total`. The run ends with `time: fetch total … s, peak RAM … MB`: the peak working set of the process on Windows (with psutil installed; the win scan runs in that process), elsewhere the larger of the process's and its largest child's (cinder-scan) peak RSS.
-- **On a schedule:** `tools/mapjob.py` runs fetch as a user without the signing key, and leaves the maps unsigned. Signing is done by hand. `tools/mapsign.py` can do it, and is switched off: see [map-schedule.md](map-schedule.md).
-- **`sign`** by hand is the maintainer's step.
-  - It asks for the key in base64, without echo. The key stays in memory. `key-check` asks the same way and only says whether it is the right one.
-  - It writes the signed map only if the key is `PUBLIC_KEY` in `patcher/map_pubkey.py` and the new signature verifies. Then it updates the index.
-  - Every way to sign first checks the map with `tools/mapshape.py` and refuses it, with the reason, when it doesn't look like one Cinder's tools make. A refused map doesn't stop the others in the folder. The rules:
-    - Each part has its form, and every symbol and field is one this Cinder knows. For fields that means a name `runtime/` uses.
-    - A map for Linux, Mac or a phone changes no file.
-    - A map for Windows x64 changes exactly what `patcher/phxpatch.py` does: two places for the crash reports in both programs, one place for the Krisp check, and the loader for `cindercore.dll` with everything in the file header that belongs to it. All of it is worked out again from the addresses, and each address must belong to its place in the file.
-    - When `phxpatch.py` changes what it edits, `mapshape.py` has to change with it.
-  - There are no rules for Windows arm64 yet. To sign such a map, or another one the check refuses, look at every edit in it and then run `sign MAP --unchecked`. That works for one map by hand, not for `--all` or a stored key.
-  - The check can't see whether an address is the right one. Whoever picks the addresses decides which of Discord's functions Cinder calls. That can crash Discord, and somebody who chooses them on purpose may do worse. So sign only maps you or somebody you trust made.
-  - It uses the pure-Python Ed25519 in `patcher/ed25519.py`, so it needs no PyNaCl.
+- **When `patcher/phxpatch.py` changes what it edits**, `tools/mapshape.py` has to change with it: it knows exactly which bytes a map for Windows x64 may change.
 - **Platforms** are adapters in `tools/mapplatforms.py`, one per OS. Each adapter has:
   - `arches` and `check(arch)`, which raises `NotScannable` with the reason for an arch it can't scan;
   - `available()`, which says whether this host has what its scan needs (Python packages, a native helper such as `cinder-scan`) and why not;
@@ -197,9 +260,8 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 A map can pass every check of its bytes and still leave Cinder's settings pages empty. `tools/mapneeds.py` lists, by feature and system, the symbols and fields that must be there. Some fields must also have a value that the runtime takes: a widget of Discord that got larger than the runtime's buffer for it stops the map, and the message says that the runtime has to change. Without one of them the map is `experimental`, and no command signs it, `--unchecked` or not. Maps that are signed already stay as they are.
 
 - **See what is missing:** `python tools/mapneeds.py MAP.json`.
-- **An exception** is an entry in `tools/map_exceptions.json`, for one map and one feature, with the reason: `{"<channel>-<platform>-<arch>-<build>.json": {"toasts": "why this map may go without them"}}`. Every report shows it. An entry that isn't right allows nothing, and stops no other map.
 - **When the runtime asks for a new symbol or field** in one of these features, `tools/test_mapneeds.py` fails until it is in the list.
-- **A value that only a newer runtime takes** is in `SINCE` with the first Cinder that takes it. A map with that value needs that version or a later one as its `cinder_min`, so no older Cinder uses it. While the version is `None`, no map with the value is signed. After the change is on main, `python tools/version.py` at that commit has to say the number that is there.
+- **A value that only a newer runtime takes** goes into `SINCE` there, with `None` for the version. The team fills in the version.
 - **After a start on a real machine:** `python3 tools/startcheck.py LOG` says for each feature whether it came up (`LOG`: `cindercore.log` in Cinder's folder, `cinder.log` on a Mac). Make it the last step of every test build: it exits 1 when a feature is off, and 2 when there is no start in the log or the build is too old for this check. It is one file, so it can be copied to a Mac or a VM. Then look at the three things it names: a log can't show how it looks.
 
 ### The osx and ios adapters
@@ -265,32 +327,6 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 - **Building `cinder-scan`** on any host: `cargo build --release` in `scanner/`, which writes `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs Rust and a C compiler (the capstone crate builds capstone's C sources). `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
 - **The Python fallback goes away** once `cinder-scan` is confirmed on Windows. Until then a Windows map machine without a Rust build can still make linux maps.
 
-## The live launch gate (`verified`)
-
-`tools/mapverify.py`; nothing in it launches anything. The live check (in the Windows Sandbox or on a Mac) runs a build made from a `verified-static` map and records what it saw:
-
-```
-python tools/mappipeline.py attest <map.json> --installed <the build folder that ran> \
-    --check launch=pass --check runtime=pass --check symbols=pass --check gateway=pass \
-    --by "sandbox live check, <host>" --cinder 0.96.0 -o <name>.live.json
-python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [--out DIR]
-```
-
-- **The checks**, each `pass` or `fail: <why>` (more names may be added and are kept):
-  - `launch`: Discord started from the build made with this map, and its window came up;
-  - `runtime`: Cinder's runtime loaded (cindercore.dll, libcinder.so) and said so in its log;
-  - `symbols`: the runtime took every symbol of the map, with no head mismatch or missing-symbol line in its log;
-  - `gateway`: a live gateway event (such as MESSAGE_CREATE) reached the runtime's hooks.
-- **The attestation** (`{"format": 1, "kind": "cinder-live-launch", "map": {"name", "content_sha256", "discord"}, "files", "checks", "result", "problems", "by", "cinder", "when"}`) is tied to one map and one build:
-  - `content_sha256` is the sha256 of the map's canonical JSON without `status`, `checks` and `signature` (what promotion changes), so it names exactly these symbols, fields, edits and hashes;
-  - `files` is the sha256 of each of the map's files in the folder that ran, and must be the map's `patched_sha256`s: a launch of a build that wasn't made from this map can't promote it;
-  - `result` is `pass` only when every file matches and every check passed. `attest` exits 1 otherwise, and writes the attestation anyway, as a record of the failure.
-- **`promote`** checks the attestation against the map and writes it with `"status": "verified"` and `checks.live` (`result`, `by`, `cinder`, `when`, the checks as one string, and the attestation's sha256). Only a `verified-static` map can be promoted.
-  - The status is part of the signed bytes, so promotion comes before signing. A signed map is never rewritten: with one, `--out` must be another folder, and the promoted map there is unsigned until it is signed again. The folder's `index.json` is rewritten.
-- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it. `sign MAP`, `sign --all` (both also with a stored key) and `publish` refuse a `verified` or `supported` map without one, so a status that was only typed in never gets signed or served; `sign` then exits 1. The automatic signer (`tools/mapsign.py`) signs only `verified-static` maps, and the scheduled job signs nothing.
-- An attestation (`<name>.live.json`) can sit next to its map: `index.json`, `sign --all`, the job and `publish` skip it (and any other JSON that isn't a map), and it is never uploaded.
-- Tests: `tools/test_mapverify.py`, with made-up attestations (no live run).
-
 ## Installing from a map
 
 `patcher/mapapply.py` applies a map; the installers' build step uses it before scanning.
@@ -315,7 +351,7 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
   - Maps are made without the app-access patch, and a map that has it is refused: `check_map` accepts the patch names in `mapapply.MAP_PATCHES` alone, spelled exactly so, and refuses that patch's 3 bytes under those names too, also when several edits make the change together. It knows those bytes, not every other way to get the same effect: that is what the signature is for. Only the user's own setting turns it on. With the setting on, `update.access_edits` looks for that patch alone in Discord's program (mapped, a few seconds) and `build` makes those edits after the map's own files passed their hashes. They are in `build.json`'s `edits` too, with `gate_open: true`. Where the patch isn't possible, or looking for it fails in any other way, the build is the map's alone (`gate_open: false`); with `--app-access` it fails instead.
   - A build without the runtime always scans.
 - **Linux** (`linux.py`): maps have no edits (the binary is never patched). A map whose file entry for the Phoenix binary has the binary's sha256 as `stock_sha256` gives the symbols and fields, and the result is cached like a scan.
-- **Mac** (`cinder_mac.signed_map`): maps have no edits here either, and the file they name must be Discord's program, with its sha256. A map that fits means no scan. It must also come from exactly the finders this Cinder has: `checks.scanner` of an osx map ends in `finders:<hash>`, `buildinfo.mac_finders_hash` over `buildinfo.MAC_FINDERS` (line endings don't count). A scan takes seconds on a Mac, so a map made by other finders, which could lack something, is passed over and Cinder scans. That includes every osx map from before this hash. `launcher.log` says whether a map (with its file's SHA-256) or a scan was used, and why a map was passed over. **Changing one of those four files puts every Mac back to scanning until there are new maps** ([discord-updates.md](discord-updates.md#the-mac-finders-are-frozen-between-maps)).
+- **Mac** (`cinder_mac.signed_map`): maps have no edits here either, and the file they name must be Discord's program, with its sha256. A map that fits means no scan. It must also come from exactly the finders this Cinder has: `checks.scanner` of an osx map ends in `finders:<hash>`, `buildinfo.mac_finders_hash` over `buildinfo.MAC_FINDERS` (line endings don't count). A scan takes seconds on a Mac, so a map made by other finders, which could lack something, is passed over and Cinder scans. That includes every osx map from before this hash. `launcher.log` says whether a map (with its file's SHA-256) or a scan was used, and why a map was passed over. **Changing one of those four files puts every Mac back to scanning until there are new maps** ([discord-updates.md](discord-updates.md#changing-the-mac-finders)).
 - **On Windows a map that fits is also the permission to patch.** A Discord version that the release's list (`install/compat.json`) doesn't have is patched without a question when a signed map fits it exactly. `install.ps1 -CheckUpdate` asks `Cinder.exe --map-check <version>` (`update.map_fits`, `mapapply.check_fit`): the map passes every check above, all its files hash to `stock_sha256`, each symbol's first bytes are at its place in the program, and nothing Cinder can't do without is missing. Without such a map it asks what to do, and trying it with a scan is one of the answers. A version the list calls `bad` stays off, whatever maps there are. A build that is allowed only because of a map is never scanned: when no map applies any more as it is built, Cinder is paused for that version until a map does, or until the user picks another answer ([install.md](install.md#discord-update-gate---check-update)). Linux tries every version, and a Mac still needs the list.
 - **If no map applies**, the local scan runs as before. A hosted tree that is down, slow, or has no map for the build only adds a `patch map refused: hosted maps: …` line to the log; it never fails the install.
 - **What the installers report:** after their steps, both say which way was taken:
@@ -336,30 +372,8 @@ A map is a snapshot of what the finders knew when it was made. When a later Cind
   - On Windows only `vp-symbols.json` and `build.json` are rewritten (`mapapply.refresh_build`), so Discord may be running. The new map must have every symbol and field the build has, but for the ones it names in `removed`. One that also changes the byte edits waits in the cache for the next full build. A build from a scan takes a map that is at most 7 days older than the scan (`mapapply.OLDER_THAN_SCAN`). A build from a map of the user's own (`own_map` in `build.json`) is left alone.
 - **An older map never replaces a newer one.** `mapapply.supersedes`: a map takes another's place only if its `made` isn't earlier, it doesn't lack a symbol the other's finders looked for, and it is better in one of the two. Without `made` in either map, the one whose finders looked for more wins.
 - **What this doesn't see:**
-  - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one. When a release adds a field for a plugin and no symbol, rebuild the maps by hand.
-  - A **better finder** for a symbol in `missing`. The map isn't stale, so on Linux nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update. The check [before a release](#before-a-release) does see it, and a new field too.
-
-To see which published maps to rebuild, run `mappipeline.py stale <tree>`; the job writes the same list to `last-run.json`. How to rebuild one is in [map-schedule.md](map-schedule.md#rebuilding-stale-maps).
-
-### Before a release
-
-A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
-
-1. Make the maps again from the release's commit, for the builds below: `python tools/allmaps.py --root <a new folder>`, which puts them into `maps/` there, or `mappipeline.py build` or `fetch`. `finders.txt` beside the maps says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same. A map with an AI's fix in it ([ai-maps.md](ai-maps.md)) doesn't count either: the fix has to be in the release's finders first.
-2. `python tools/release.py --dist DIST --maps https://cinder.inimi.dev/maps --new-maps <the folder with the maps>` compares them with the published ones. This is a dry run that reads the maps from that server. It says what would stop a draft, and ends with exit code 0 also then. `--maps` can name another address or a folder to try something out. `--draft` doesn't take it: a draft always looks at the maps users get.
-3. A map that says the same stays as it is, with its signature. Each one that differs is signed and published first, then the release.
-
-| Map | Behind, or not there |
-| --- | --- |
-| The newest stable build, for every system the release has a file for | no draft |
-| The newest PTB build of those systems | no draft, unless `--allow-ptb-behind` is given |
-| Canary, and systems the release has no file for | only a note |
-
-On Linux, stable can be the same program as an earlier PTB and use its map. Without a map of its own, the newest PTB map up to the stable build of the other systems counts as stable's. The check knows only builds that have a map. It can't tell that Discord has released a newer one since.
-
-Any change to a finder file asks for a new scan, also one that changes nothing in the maps. If a map can't be read from the server, there is no draft either.
-
-Tests: `patcher/tests/test_stale_maps.py`, `tools/test_mapbehind.py`.
+  - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one.
+  - A **better finder** for a symbol in `missing`. The map isn't stale, so on Linux nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update.
 
 ## Hosted maps
 
@@ -370,12 +384,8 @@ maps/index.json
 maps/<channel>-<platform>-<arch>-<build>.json      signed maps only, byte for byte as signed
 ```
 
-- **Making the tree:** `python tools/mappipeline.py publish <maps folder> [<more folders>] --out <tree> [--min-status verified-static] [--to user@host:/path]` (`tools/mappublish.py`).
-  - A map is published only when its signature verifies against `PUBLIC_KEY` in `patcher/map_pubkey.py` (an unsigned map, or one signed with another key, never is), its file name is its `map_name`, and its status is at least `--min-status` (default `verified-static`; the order is experimental, verified-static, verified, supported). `.debug.jsonc` files never go out.
-  - A map older than the one in the tree (`made`) is not copied over it, so the job's `maps/` folder can't undo a rebuild.
-  - Maps already in the tree stay, so clients on older Discord builds keep finding theirs; a map in the tree that no longer passes those checks is left out of the index.
-  - `index.json` is written last, and `--to` copies the maps first and `index.json` last (rsync when the host has it, else scp), so the server never has an index naming a map it doesn't have. It sends only `index.json` and the maps it lists, each checked again (sha256 as indexed, signed with the key) into a staging folder first; anything else left in the tree, such as a map `publish` refused, stays behind, and an index that doesn't check stops the upload before anything is sent. Nothing is deployed unless `--to` is given.
-  - `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`. The pipeline's own `<out>/index.json` has the same entries.
+- `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`. The pipeline's own `<out>/index.json` has the same entries.
+- Only maps signed with Cinder's key are in the tree, and they stay there, so clients on older Discord builds keep finding theirs.
 - **The client** (`mapapply.find_map(..., hosted=True, cache_dir=…)`, used by `update.try_map` and `linux.map_symbols`):
   - It reads `<base>/index.json`, then the map for this Discord: on Windows `map_name` of the build, channel, platform and arch, if the index lists it as signed; on Linux, which doesn't know the build or channel, the signed entries for its platform and arch whose `files` give the binary's sha256 (at most 3, newest first).
   - The index isn't signed and is only a hint. Map names are rebuilt from the index entry's `discord` values (lowercase letters, digits, `.` and `_` only), never taken as paths; the downloaded map's sha256 must be the index's; and the map is then checked exactly like a local one (signature, `discord` block, and for Linux the binary's hash), and its `discord` block must give the name it was served under.

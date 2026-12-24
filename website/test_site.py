@@ -97,3 +97,6 @@ class SiteTests(unittest.TestCase):
         self.assertIn(build.RAW + 'docs/writing-plugins.md', links)
         self.assertEqual(len(links), len(set(links)))
         self.assertIn('## Out of scope', guide)
+        # It is for people outside the team: nothing in it about signing, publishing or merging, and no way to that page.
+        self.assertNotIn('maintaining.md', guide + index)
+        self.assertFalse(re.findall(r'(?i)\b(?:sign(?:s|ed|ing)?|publish\w*|merg(?:e[sd]?|ing)|private key|upload\w*)\b', guide))
