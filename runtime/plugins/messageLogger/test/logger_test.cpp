@@ -41,7 +41,10 @@ static json entry(const char* channel, const char* id) {
     return e.is_object() && e.contains(id) ? e[id] : json();
 }
 static void settings(const char* opts) {
-    FILE* f = _wfopen(L"settings_test.json", L"wb");
+    Sleep(50);     // Cinder's own write may be as young as a tick of the file clock: the same time would look like no change
+    FILE* f = nullptr;
+    for (int i = 0; i < 100 && !(f = _wfopen(L"settings_test.json", L"wb")); i++) Sleep(100);   // a virus scanner can hold it for a moment
+    if (!f) { printf("FAIL settings_test.json can't be written: another program holds it\n"); exit(1); }
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
     Sleep(1100);   // the settings file is re-read when its time changes
@@ -79,6 +82,7 @@ static std::string tsx_default(const std::string& tsx, const char* key) {
 }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);   // a crash must not lose the lines before it
     DeleteFileW(L"msglog_test.jsonl");
     DeleteFileW(L"settings_test.json");
     cinder_settings_init(L"settings_test.json");
@@ -404,9 +408,13 @@ int main() {
         create("3000", "45", "old");
         edit("3000", "45", "new");
         auto took = [] {
+            // for a while, not a number of times: a virtual machine's clock may move in steps of 20 ms
             const auto t0 = std::chrono::steady_clock::now();
-            for (int i = 0; i < 200; i++) msglog_entries_json("900"), msglog_history_ids("900");
-            return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 200;
+            double us = 0;
+            int calls = 0;
+            for (; us < 400000; us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count())
+                for (int i = 0; i < 50; i++, calls++) msglog_entries_json("900"), msglog_history_ids("900");
+            return us / calls;
         };
         cinder_defer_drain();
         const double few = took();

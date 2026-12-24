@@ -7,11 +7,14 @@ import keep_in_folder  # noqa: F401  (first: the code under test works out its p
 import contextlib, io, os, re, stat, sys
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import faults  # noqa: E402
 import test_linux_install as t  # noqa: E402
 
 linux = t.linux
+needs_proc = pytest.mark.skipif(os.name == "nt", reason="the uninstall looks through /proc")
 OWN = {".local/bin/cinder": ("#!/bin/sh\n# a render tool\n", 0o700), ".local/bin/discord": ("#!/bin/sh\n# mine\n", 0o750)}
 
 
@@ -114,6 +117,7 @@ def every_step(before, scenario, after):
     return steps
 
 
+@needs_proc
 def test_every_step_of_an_install():
     def after(h, where, rc):
         check(h, where)
@@ -129,6 +133,7 @@ def test_every_step_of_an_install():
     every_step(users_files, scenario, after)
 
 
+@needs_proc
 def test_every_step_of_an_uninstall():
     def before(h):
         users_files(h)
@@ -170,6 +175,7 @@ def test_the_app_lists_its_modules():
         assert mine not in linux.our_files(app) and os.path.join(app, "patcher", "linux.py") in linux.our_files(app)
 
 
+@needs_proc
 def test_a_name_from_mktemp_is_known_too():
     """What a killed launcher or install.sh leaves in Cinder's folder. Read from both, so that a new one is seen here."""
     with open(os.path.join(t.PATCHER, "linux.py"), encoding="utf-8") as f:
@@ -193,6 +199,7 @@ def test_a_name_from_mktemp_is_known_too():
         assert there == theirs, there
 
 
+@needs_proc
 def test_only_names_that_are_exactly_cinders_are_deleted():
     """Each name that Cinder puts something changing into, and the closest ones somebody could give a file."""
     hexes = "0123456789abcdef" * 2
@@ -249,6 +256,7 @@ EMPTY = ("app/empty", "app/patcher/empty", "app.old/unrelated/deep", "app.failed
          "updates/empty", "backup/mine", "backup/bin/empty")
 
 
+@needs_proc
 def test_an_empty_folder_of_the_users_stays():
     """Also in a folder that has one of Cinder's names and nothing of Cinder's in it."""
     with t.temp_home() as h:
@@ -266,6 +274,7 @@ def test_an_empty_folder_of_the_users_stays():
             assert os.path.join("app", "patcher", "empty") in said, said
 
 
+@needs_proc
 def test_the_last_report_survives_what_it_cannot_read():
     """A folder that goes away, or that cannot be read, when the uninstall says at its end what is left."""
     real = os.scandir
@@ -288,6 +297,7 @@ def test_the_last_report_survives_what_it_cannot_read():
             assert os.path.isfile(os.path.join(private, "a.txt"))
 
 
+@needs_proc
 def test_the_marks_of_a_first_start_that_failed_go_too():
     """runtime has nothing else then. A file beside them stays, and without an install they are somebody's."""
     for marks in (linux.START_MARKS, *((m,) for m in linux.START_MARKS)):
@@ -305,6 +315,7 @@ def test_the_marks_of_a_first_start_that_failed_go_too():
                     assert rc == 0 and left == want, (marks, theirs, installed, left, said)
 
 
+@needs_proc
 def test_a_file_of_the_users_in_app_or_runtime_stays():
     """In its place, under the folder's own name, whatever step fails; and the log names it."""
     def before(h):

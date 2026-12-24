@@ -189,7 +189,9 @@ int main() {
     for (const std::string& c : characters(shown(deleted("mark")))) if (selector(c)) mark = c;
     check(!mark.empty(), "one selector marks a word");
     if (mark.empty()) mark = "\U000E0100";
-    const std::string other = mark == "\U000E0150" ? "\U000E0151" : "\U000E0150";
+    std::string other;   // neither of the two marks of this run: they are picked at random
+    for (const char* c : {"\U000E0150", "\U000E0151", "\U000E0152"})
+        if (c != mark && c != word_mark::mark(word_mark::Deleted) && c != word_mark::mark(word_mark::Edited)) other = c;
 
     // ---- what other people write
     check(sent_as(persian, persian) && sent_as("\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9", "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9"),

@@ -89,12 +89,12 @@ Deploy the admin service before publishing an export that uses new settings.
 
 ## Publishing to https://cinder.inimi.dev/
 
-Merge the site changes into main. The Website workflow also watches the plugin
-entry points, progress table, compatibility data, native credits and licenses.
+Merge the site changes into main, then start the Website workflow by hand
+(Actions, Website, Run workflow, on main). Nothing publishes the site by itself.
 It runs the site tests, checks the JavaScript and builds from the latest main.
 It compares the result with the separate site-dist branch, publishes only
-changed files and removes obsolete files in the same commit. A manual run on
-main can retry a failed deployment. Do not merge site-dist into main.
+changed files and removes obsolete files in the same commit. Starting it again
+retries a failed deployment. Do not merge site-dist into main.
 
 The server checks for a new build ten minutes after the last check finishes.
 The workflow waits up to 15 minutes for the public content digest at
