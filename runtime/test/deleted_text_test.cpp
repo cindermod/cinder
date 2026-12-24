@@ -33,6 +33,8 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
 void vp_log(const char*, ...) {}
 #ifndef _WIN32
 void Sleep(DWORD) {}
+CinderFaultGuard::CinderFaultGuard() {}   // (render.cpp's SEH_TRY needs them; the real ones are in platform/linux/win32.cpp)
+CinderFaultGuard::~CinderFaultGuard() {}
 HANDLE CreateThread(void*, size_t, DWORD (*)(void*), void*, DWORD, DWORD*) { return nullptr; }
 #endif
 
