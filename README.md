@@ -21,15 +21,15 @@
 **The first release is out for Windows.** Linux and Mac come later. Until then you can build Cinder there from source,
 if you have access to Phoenix.
 
-**[Download for Windows](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe)** · Windows 11, 64-bit (x64) ·
+**[Install on Windows](https://cinder.inimi.dev/install#windows-primary)** · Windows 11, 64-bit (x64) ·
 [What’s in it and what doesn’t work yet](https://github.com/cindermod/cinder/releases/latest)
 
-The installer needs Phoenix, Discord’s new desktop app. If you don’t have it, use the PowerShell command below:
-it also gets Phoenix from Discord. The [install guide](https://cinder.inimi.dev/install) shows every step.
+The guide shows every step. It uses [the PowerShell command below](#install-with-powershell), which also gets Phoenix,
+Discord’s new desktop app, if you don’t have it.
 
 | System | Release | What works today |
 | --- | --- | --- |
-| Windows x64 | [Download](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) or [build from source](docs/development.md#windows) | The widest plugin support, including custom menus. |
+| Windows x64 | [Install](https://cinder.inimi.dev/install#windows-primary) or [build from source](docs/development.md#windows) | The widest plugin support, including custom menus. |
 | Linux x86-64 | Not yet. [Build from source](docs/development.md#linux) | Plugins and themes work. Some menus and message decorations are missing. |
 | Mac · Apple silicon | Not yet. [Build from source](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
@@ -37,12 +37,18 @@ Windows ARM64, iOS and Android have no release and no installable builds yet.
 
 ### Install with PowerShell
 
-This command downloads and runs an installer. You can read [the script](install/install.ps1) first.
-It works in PowerShell 5.1 and 7.
+Open the Start menu, type `PowerShell` and press Enter. Paste this command and press Enter again. You don’t need
+administrator rights.
 
 ```powershell
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
+
+The command downloads and runs an installer, and gets Phoenix from Discord if it’s missing. You can read
+[the script](install/install.ps1) first. It works in PowerShell 5.1 and 7.
+
+Only if you already have Phoenix and opened it once: there’s also [an installer with a window](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe). It doesn’t
+download Phoenix.
 
 Cinder is an independent client mod based on [Vencord](https://github.com/Vendicated/Vencord).
 Discord didn’t make or endorse it. Using a modified client is against

@@ -9,9 +9,9 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-**The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works. You can also
-download [the installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe).
-It needs Discord's new app on the PC already. The PowerShell command can download it.
+**The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works.
+It also downloads Discord's new app if you don't have it. Only if you already have that app and opened it once, you can
+use [the installer with a window](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) instead.
 
 **Linux and macOS come later.** Everything about them on this page is for then. Until then you can
 [build Cinder from source](development.md).
