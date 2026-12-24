@@ -189,7 +189,7 @@ export default function Install() {
                     <h3>Install and launch</h3>
                     <p>
                       Select <strong>Install</strong> and wait for Cinder to prepare its own copy of
-                      Discord. Then open Cinder from the Start menu.
+                      Discord. Then open Cinder from the Start menu, or with your usual Discord shortcut.
                     </p>
                     <p className="note">
                       <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
@@ -199,11 +199,12 @@ export default function Install() {
                   </li>
                 </ol>
                 <details>
-                  <summary>Want to keep regular Discord too?</summary>
+                  <summary>To keep your Discord shortcut for regular Discord</summary>
                   <p>
-                    You can. This installer adds a separate Cinder shortcut to the Start menu. Use your existing
-                    Discord shortcut for regular Discord.
+                    After this installer, your usual Stable shortcut opens Discord with Cinder. To give Cinder an icon of
+                    its own instead, use PowerShell.
                   </p>
+                  {windows && <Copy text={`${withOptions} -Mode Alongside`} label="Copy the PowerShell command" />}
                 </details>
               </div>
             </fieldset>

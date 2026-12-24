@@ -50,8 +50,8 @@ export default function Questions() {
           once more. On Linux it loads when you start Discord through Cinder’s launcher.
         </p>
         <p>
-          The Windows installer adds a separate Cinder shortcut. The PowerShell command makes your usual Discord
-          shortcut open Cinder, unless you tell it not to. Uninstalling puts the shortcuts back.
+          On Windows, your usual Discord shortcut opens Cinder afterwards. With PowerShell you can give Cinder an
+          icon of its own instead. Uninstalling puts the shortcuts back.
         </p>
       </details>
       <details>

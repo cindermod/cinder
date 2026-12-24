@@ -41,10 +41,13 @@ export default function Guide() {
           can restore the original launch behaviour when you uninstall.
         </p>
         <p>
-          Both modes leave your original Discord files in place. The Windows graphical installer
-          uses Alongside. PowerShell offers both modes for Stable. On Mac, clear{' '}
-          <strong>Open Cinder when Discord opens</strong> for Alongside. On Linux, check the
-          installer’s summary to see which icon to use.
+          Both modes leave your original Discord files in place. On Windows, a first Stable install
+          uses Replace, with PowerShell and with the installer window. For Alongside, add{' '}
+          <code>-Mode Alongside</code> to the PowerShell command.
+        </p>
+        <p>
+          On Mac, clear <strong>Open Cinder when Discord opens</strong> for Alongside. On Linux, check
+          the installer’s summary to see which icon to use.
         </p>
         <h2>Bring your settings</h2>
         <p>
