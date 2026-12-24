@@ -57,6 +57,8 @@ LINES = {
         "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
     },
     "linux": {
+        "gateway": (hooks("gateway_utf8", "ws_buffer_frame_a", "ws_buffer_frame_b") + ("hooks: Discord's session is hooked before ",),
+                    ("READY MISSED", "READY PARTIAL", "outgoing rewrites off", "injection off")),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
         "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF),
         "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),

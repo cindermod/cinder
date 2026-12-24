@@ -638,7 +638,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

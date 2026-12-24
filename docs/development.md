@@ -164,6 +164,11 @@ Cinder loads its shared library with `LD_PRELOAD` in the main process only. The 
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
 
+What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. The
+plugins are loaded meanwhile. The events that carry the account's data (`READY`, `INITIAL_GUILD`) wait up to 10 seconds for them, others that come
+earlier are kept (up to 64 MB) and handed on in order. `gateway: READY MISSED` in `cindercore.log` means that the hooks
+didn't go in; the lines above it say why.
+
 A scan failure or a two-minute timeout starts regular Discord. Two failed scans of the
 same build, or two crashes within 90 seconds of startup, can keep Cinder off until
 an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix

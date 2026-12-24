@@ -62,6 +62,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/platform.h"
 #include "core/js_budget.h"
 #include "core/js_lock.h"
+#include "core/early_events.h"
 #include "core/updater_native.h"
 #include "core/error_log.h"
 #include "core/user_modules.h"
@@ -1329,6 +1330,8 @@ struct JsPlugin {
 std::vector<JsPlugin> g_js_plugins;
 std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
 
+EarlyEvents g_early;   // gateway events from before that (core/early_events.h)
+
 std::atomic<bool> g_flux_any{false};
 std::mutex g_flux_mu;
 // Event types wanted at run time, each with how many want it: a want (FluxDispatcher.subscribe,
@@ -1782,18 +1785,25 @@ static void js_off() {
 
 // From here a READY waits for the JS runtime and then for the plugins (cinder_js_init, cinder_js_start):
 // the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
-// fails to start.
-void cinder_js_expect() { g_startup.begin(); }
+// fails to start. Other events are kept until the plugins are loaded (g_early).
+void cinder_js_expect() {
+    g_early.begin();
+    g_startup.begin();
+}
 bool cinder_js_starting() { return g_startup.running(); }
 bool cinder_js_wait_started(uint32_t ms) {
     return g_startup.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms));
 }
 
 static bool js_init(const std::filesystem::path& user_dir);
+static void flux_post(const std::string& type, EarlyEvents::Text text, bool starting);
 bool cinder_js_init(const std::filesystem::path& user_dir) {
     const uint64_t t0 = plat::now_ms();
     bool ok = js_init(user_dir);
-    if (!ok) g_startup.end();   // nothing to wait for: a READY waiting goes on at once
+    if (!ok) {
+        g_startup.end();   // nothing to wait for: a READY waiting goes on at once
+        g_early.drop();
+    }
     vp_log("js: runtime %s in %llu ms", ok ? "set up and plugins loaded" : "failed to start",
            (unsigned long long)(plat::now_ms() - t0));
     return ok;
@@ -1877,6 +1887,14 @@ static bool js_init(const std::filesystem::path& user_dir) {
         g_loaded_ms = plat::now_ms();
     }
     g_plugins_loaded.store(true, std::memory_order_release);
+    if (const EarlyEvents::Count n = g_early.open([](const std::string& type, EarlyEvents::Text text) { flux_post(type, std::move(text), true); });
+        n.kept || n.left_out) {
+        vp_log("js: %zu gateway event(s), %zu bytes, came before the plugins were loaded; they get them now", n.kept, n.bytes);
+        if (n.left_out) {
+            vp_log("js: %zu gateway event(s) after those had no room: plugins lack them until the next session", n.left_out);
+            cinder_health("startup", "events", false, "more events than Cinder keeps came before the plugins were loaded");
+        }
+    }
     return true;
 }
 
@@ -1893,6 +1911,7 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file, const ch
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
+        g_early.drop();
         js_queue_close(jsq());
         return;
     }
@@ -2307,33 +2326,29 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 // been left half way through a change.
 bool cinder_js_after_fault() { return g_mu.abandon(); }
 
-void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
-    if (!g_flux_any) return;
-    {
-        std::lock_guard<std::mutex> lk(g_flux_mu);
-        bool wanted = false;
-        wanted = wanted_locked(type, false);
-        if (!wanted) return;
-    }
-    // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
-    auto text = std::make_shared<std::string>((const char*)frame, len);
-    if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
-        vp_log("js: READY not handed to plugins, it isn't as expected");
-        return;
-    }
-    if (len < kFluxSlicedFrameBytes) {
+static bool flux_wanted(const std::string& type) {
+    if (!g_flux_any) return false;
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    return wanted_locked(type, false);
+}
+
+// The event's job for the JS thread. starting: the plugins haven't all started, and one may ask for this type in its
+// start(), so whether it is wanted is asked when the job runs (they have started by then), not now.
+static void flux_post(const std::string& type, EarlyEvents::Text text, bool starting) {
+    if (text->size() < kFluxSlicedFrameBytes) {
         // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
         // job, which then hands the event to the plugins without feeding the stores again.
         static std::atomic<uint64_t> ids{0};
         std::string id = std::to_string(++ids);
-        js_post(jsq(), [type, text, id] { call_cinder("flux", {type, *text, id}); }, true,
-                [type, text, id] { call_cinder("feedEarly", {id, type, *text}); });
+        js_post(jsq(), [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("flux", {type, *text, id}); }, true,
+                [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("feedEarly", {id, type, *text}); });
         return;
     }
     // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
     // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
     // Each call has the budget the whole job had: a handler that ran before runs now.
-    js_post(jsq(), [type, text] {
+    js_post(jsq(), [type, text, starting] {
+        if (starting && !flux_wanted(type)) return;
         static std::atomic<unsigned> n_sliced{0};
         uint64_t t0 = plat::now_ms();
         unsigned calls = 0, yields = 0;
@@ -2349,6 +2364,24 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
             vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
                    type.c_str(), text->size(), calls, (unsigned long long)(plat::now_ms() - t0), yields);
     }, true);
+}
+
+void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
+    // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
+    auto copy = [&]() -> EarlyEvents::Text {
+        auto text = std::make_shared<std::string>((const char*)frame, len);
+        if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
+            vp_log("js: READY not handed to plugins, it isn't as expected");
+            return nullptr;
+        }
+        return text;
+    };
+    if (type.empty() || type == "(no t)") return;   // (HELLO, heartbeat answers: no event)
+    if (g_early.keep(type, len, copy)) return;
+    // (asked first: an event that nobody wants isn't copied)
+    const bool starting = g_startup.running();
+    if (!starting && !flux_wanted(type)) return;
+    if (EarlyEvents::Text text = copy()) flux_post(type, std::move(text), starting);
 }
 
 bool cinder_js_wants(const std::string& key) {
@@ -2654,10 +2687,11 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             late = true;
             std::string list;
             for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
-            if (list.empty()) list = "(the one starting then)";
+            if (!g_plugins_loaded.load(std::memory_order_acquire)) list = "all of them, still being loaded";
+            else if (list.empty()) list = "(the one starting then)";
             // (told once READY has the JS lock, or gave up on it: no plugin starts meanwhile)
-            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they see the next "
-                   "one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
+            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they still read it, but "
+                   "change only the next one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
             cinder_health("startup", type.c_str(), false, "went on before these plugins had started: " + list);
         };
         if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};

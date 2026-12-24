@@ -52,8 +52,10 @@ std::atomic<int> g_ask{(int)SessionAsk::unknown};
 // (off; not a setting, so that no plugin can switch it on), at most once per run of Discord. Phoenix is handed an Invalid Session (op 9, d false: not resumable)
 // as if Discord had sent it, so it starts a new session with a new IDENTIFY rather than a RESUME
 // (a RESUME gets RESUMED and no new READY), and that IDENTIFY passes Cinder's hooks. Nothing is
-// sent by Cinder itself and the token isn't touched; costs one more IDENTIFY. For a try in the
-// test VM: how Phoenix takes it is not yet seen.
+// sent by Cinder itself and the token isn't touched; costs one more IDENTIFY. It stays off: it
+// ends a working session and signs in once more, which nobody asked for, and only Phoenix against a
+// pretend Discord was seen to take it. The hooks come before the session instead (core/vpcore.cpp
+// session_hooks, early_hooks), so there is nothing to recover from.
 void maybe_recover(const char* what) {
     const char* env = getenv("CINDER_RECOVER_READY");
     if (!env || strcmp(env, "1") != 0) {
