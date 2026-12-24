@@ -97,7 +97,7 @@ def current(root):
         names = os.listdir(root)
     except OSError:
         return None
-    for n in sorted(filter(buildinfo.parse_version, names), key=buildinfo.parse_version, reverse=True):
+    for n in sorted(filter(buildinfo.parse_version, names), key=lambda n: buildinfo.parse_version(n) or (), reverse=True):
         exe = binary(root, n[len("phoenix-"):])
         if exe:
             return exe

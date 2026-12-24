@@ -380,7 +380,7 @@ def test_a_new_build_that_cinder_is_paused_for_is_not_scanned():
         old_stamp = open(before).read()
         names(h, NEW)
         # a program that starts, and is an ELF file with its end
-        exe = shutil.copy2(os.path.realpath(shutil.which("true")), b[NEW])
+        exe = shutil.copy2(os.path.realpath(shutil.which("true") or "/bin/true"), b[NEW])
         assert lo.whole(exe)
         st = os.stat(exe)
         write(os.path.join(h.root, "paused"), f"2.0.1\n{st.st_size} {int(st.st_mtime)} {st.st_ino}\n")   # install.sh's
@@ -473,7 +473,7 @@ def test_discords_files_are_only_read():
 def test_the_programs_that_run_now():
     """proc_exes on this machine, with a program whose file is deleted while it runs."""
     with tempfile.TemporaryDirectory() as t:
-        exe = shutil.copy2(os.path.realpath(shutil.which("sleep")), os.path.join(os.path.realpath(t), "sleep"))
+        exe = shutil.copy2(os.path.realpath(shutil.which("sleep") or "/bin/sleep"), os.path.join(os.path.realpath(t), "sleep"))
         with subprocess.Popen([exe, "60"]) as p:
             try:
                 assert exe in linux.proc_exes() and os.path.realpath(sys.executable) in linux.proc_exes()

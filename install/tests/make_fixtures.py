@@ -337,7 +337,8 @@ def elf(version, whole=True):
     return data if whole else data[:-100]
 
 
-def official_discord(h, versions=(OFFICIAL_OLD, OFFICIAL_NEW), nxt=OFFICIAL_NEW, distribution="phoenix", half=(), folder="discord"):
+def official_discord(h, versions=(OFFICIAL_OLD, OFFICIAL_NEW), nxt: "str | bytes | None" = OFFICIAL_NEW,
+                     distribution: "str | None" = "phoenix", half=(), folder="discord"):
     """What Discord's own package keeps in ~/.config: the layout of package 1:1.0.174 (launcher 0.1.3, December 2026),
     with stand-in programs. nxt: the build phoenix.toml names (None: no such file; bytes: the whole file). half: builds
     whose copy is not complete. Returns {version: the binary}."""
