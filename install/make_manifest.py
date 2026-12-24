@@ -150,6 +150,14 @@ def write_script(src, dst):
         f.write(data)
 
 
+def linux_patcher():
+    """{name in the Linux bundle: its file here}: the app's modules, and the self-update's shared half, which
+    patcher/linux_update.py imports from next to itself. tools/release.py checks a bundle for the same ones."""
+    folder = os.path.join(REPO, "patcher")
+    files = {"patcher/" + name: os.path.join(folder, name) for name in app_modules(folder)}
+    return files | {"patcher/updater.py": os.path.join(REPO, "launcher", "updater.py")}
+
+
 def collect(dist):
     """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
     Only what was built is collected; nothing is built here."""
@@ -207,12 +215,8 @@ def collect(dist):
             # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
             for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
                 t.add(os.path.join(REPO, doc), doc)
-            for name in app_modules(os.path.join(REPO, "patcher")):
-                t.add(os.path.join(REPO, "patcher", name), "patcher/" + name)
-            # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
-            upd = os.path.join(REPO, "launcher", "updater.py")
-            if os.path.isfile(upd):
-                t.add(upd, "patcher/updater.py")
+            for name, path in linux_patcher().items():
+                t.add(path, name)
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)
