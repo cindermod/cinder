@@ -31,7 +31,7 @@ def windows_only(why):
         raise unittest.SkipTest(f"Windows only: {why}")
 
 
-def write(path, data=b""):
+def write(path, data: "bytes | str" = b""):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data if isinstance(data, bytes) else data.encode())
