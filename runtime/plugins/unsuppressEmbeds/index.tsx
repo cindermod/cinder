@@ -24,6 +24,8 @@ const logger = new Logger("UnsuppressEmbeds");
 export default definePlugin({
     name: "UnsuppressEmbeds",
     authors: [Devs.rad, Devs.HypedDomi],
+    privacy: [],
+    security: [],
     description: "Allows you to unsuppress embeds in messages",
     tags: ["Chat", "Utility"],
 
