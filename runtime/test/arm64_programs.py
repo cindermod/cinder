@@ -7,7 +7,8 @@ layer's gate and its far patch (minhook_detours_test, minhook_far_test), what a 
     python runtime\\test\\arm64_programs.py
 
 One line per program, with nothing but its name and its result: "NAME: green", "NAME: RED", "NAME: NOT BUILT" or
-"NAME: not in this tree", and the program's own last line when it is a count ("12/12 passed", "ok", "1 failed").
+"NAME: not in this tree" (only minhook_far_test), and the program's own last line when it is a count ("12/12 passed",
+"ok", "1 failed"). Green needs exit code 0, no FAIL line and a count line that says that everything passed.
 After a RED one, its failed checks (lines that start with FAIL), at most 10, each cut at 200 characters. What the
 compiler and the programs said in full stays in a temporary folder of the machine. Exit code 0: every program there
 is is green. 1: one is not. 2: this is no ARM64 Windows, or it has no ARM64 C++ tools.
@@ -18,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "runtime"
 TEST = RUNTIME / "test"
-MINUTES = 10   # for one program
+MINUTES = 3   # for one program
 D = r"..\third_party\detours\src"
 DETOURS = [D + "\\" + n for n in "detours.cpp modules.cpp disasm.cpp image.cpp creatwth.cpp disolx86.cpp disolx64.cpp "
            "disolia64.cpp disolarm.cpp disolarm64.cpp".split()]
@@ -30,6 +31,8 @@ PROGRAMS = {
     "page_parts_test": (RUNTIME, ["/O1", "/W4", "/I."], [r"test\page_parts_test.cpp"]),
     "gateway_events_test": (RUNTIME, ["/O1", "/W4", "/I.", r"/Ithird_party\json"], [r"test\gateway_events_test.cpp", r"core\gateway_events.cpp"]),
 }
+# Only this one may be missing: it comes with the ARM64 branch's far patch, and this goes when that has landed.
+MAY_BE_MISSING = {"minhook_far_test"}
 COUNT = re.compile(r"^(?:\w+: ok|\d+/\d+ passed|\d+ failed|\w+: \d+ failed|(?:PASS|FAIL): \d+ of \d+ checks failed)$")
 ARM64 = 0xAA64
 
@@ -73,7 +76,7 @@ def run(name, env, out):
     """One result line, and the failed checks to print after it. Ok: True, False, or None (not in this tree)."""
     folder, options, sources = PROGRAMS[name]
     if not (folder / sources[0]).is_file():
-        return None, f"{name}: not in this tree", []
+        return (None, f"{name}: not in this tree", []) if name in MAY_BE_MISSING else (False, f"{name}: RED (its test file is missing)", [])
     exe, objs = out / f"{name}.exe", out / name
     objs.mkdir()
     cl = shutil.which("cl", path=next((v for k, v in env.items() if k.upper() == "PATH"), ""))
@@ -95,12 +98,28 @@ def run(name, env, out):
     lines = (out / f"{name}.log").read_bytes().decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
     failed = [x[:200] for x in lines if x.startswith("FAIL")]
     count = next((x for x in reversed(lines) if COUNT.match(x.strip())), "").strip()
-    ok = code == 0 and not failed
+    ok = code == 0 and not failed and all_passed(count)
     state = "green" if ok else f"RED (exit {code})" if isinstance(code, int) else f"RED ({code})"
+    if code == 0 and not failed and not ok:
+        state = "RED (exit 0, but no count line that says everything passed)"
     return ok, f"{name}: {state}" + (f", {count}" if count else ""), failed[:10]
 
 
+def all_passed(count):
+    """Whether the program's own count line says that every check passed. A program that ends early has none."""
+    if mm := re.fullmatch(r"(\d+)/(\d+) passed", count):
+        return mm.group(1) == mm.group(2) and int(mm.group(2)) > 0
+    if mm := re.fullmatch(r"(?:\w+: )?(\d+) failed", count):
+        return mm.group(1) == "0"
+    if mm := re.fullmatch(r"(PASS|FAIL): (\d+) of (\d+) checks failed", count):
+        return mm.group(1) == "PASS" and mm.group(2) == "0" and int(mm.group(3)) > 0
+    return bool(re.fullmatch(r"\w+: ok", count))
+
+
 def main():
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure:
+        reconfigure(errors="replace")   # an odd byte in a FAIL line must not end the run
     if native_machine() != ARM64:
         print("not an ARM64 Windows: these programs run only there")
         return 2
