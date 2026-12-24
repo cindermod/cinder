@@ -1640,6 +1640,103 @@ def check_before_start(a):
     return False
 
 
+# A Discord that runs from Cinder's folders doesn't update itself, and stops working 14 days after Discord made it.
+DISCORD_LASTS = 14 * 86400
+DISCORD_OLD = 7 * 86400     # so old, a downloaded one: time to say something (it wasn't new any more when it was downloaded)
+DISCORD_OUT = 3 * 86400     # a newer one has been out for so long, as far as this PC knows, before anything is said
+DISCORD_EVERY = 6 * 3600    # seconds between looks for a newer Discord
+DISCORD_FIRST = 300         # seconds after the watcher's start until the first one: Discord may be starting then too
+DISCORD_LATEST = "https://discord.com/api/updates/distributions/phoenix/manifests/latest"
+
+
+def discord_out(channel, arm):
+    """The newest Discord version of this channel, from Discord's server, as (2, 0, 7). Raises when it can't be told."""
+    r, _ = updater.open_url(f"{DISCORD_LATEST}?channel={channel}&platform=win&arch={'arm64' if arm else 'x64'}", timeout=20)
+    with r:
+        v = json.loads(r.read(1 << 20))["full"]["host_version"]
+    found = buildinfo.parse_version("phoenix-" + ".".join(map(str, v)))
+    if not found:
+        raise ValueError(f"not a version: {str(v)[:60]}")
+    return found
+
+
+def look_for_discord(a, cfg, up):
+    """Every few hours: whether Discord's server has a newer Discord than the one here. up: seconds this watcher runs.
+    One that Cinder downloaded: how install.ps1 -CheckUpdate has to look at it (check_update's look), or None. Discord's own
+    app: None. It updates itself, but only while it is open, so a note says so (once a day) when it stays behind."""
+    have, now = buildinfo.pick_version(a.source), time.time()
+    if not have:
+        return None
+    age, channel, marker = 0, CHANNEL, os.path.join(a.source, ".cinder-phoenix")
+    ours = os.path.isfile(marker)
+    if ours:
+        # When it was downloaded. That is an estimate: Discord made it some days before, so it stops working earlier.
+        age = now - os.path.getmtime(marker)
+        with open(marker, encoding="utf-8", errors="replace") as f:
+            said = f.read(200).split("\n")[1:2]
+        if said and said[0].strip() in ("ptb", "canary"):     # (else "pinned" or "stable")
+            channel = said[0].strip()
+        if not cfg.get("check_update"):
+            return None
+    elif is_paused(cfg, have) or os.path.normcase(os.path.abspath(a.source)) != os.path.normcase(os.path.abspath(DISCORD_SOURCE)):
+        return None     # (paused: Discord's own app is the one that opens)
+    late = age >= DISCORD_LASTS
+    st = load_state().get("newer_discord")
+    st = st if isinstance(st, dict) and st.get("have") == have else {"have": have}
+    since = lambda k: now - st[k] if isinstance(st.get(k), (int, float)) and st[k] <= now else None
+    if up < DISCORD_FIRST and not late or isinstance(st.get("next"), (int, float)) and 0 <= st["next"] - now <= DISCORD_EVERY:
+        return None
+    st["next"] = int(now + LIST_RETRY)
+    try:
+        new = discord_out(channel, buildinfo.is_arm64(os.path.join(a.source, have)))
+        if new <= buildinfo.parse_version(have):
+            st.pop("since", None)
+        elif since("since") is None:
+            st["since"] = int(now)
+        if not ours or "since" not in st:
+            st["next"] = int(now + DISCORD_EVERY)       # (else discord_looked says when)
+    except Exception as e:      # (offline, or an answer that makes no sense)
+        log.info("watch: Discord's newest version can't be read: %s: %s", type(e).__name__, e)
+        new = None
+    out, told = since("since"), since("told")
+    say = new and out is not None and (late or out >= DISCORD_OUT and (age >= DISCORD_OLD or not ours)) \
+        and (told is None or told >= 86400)
+    if say and not ours:
+        st["told"] = int(now)
+        old_discord_note(have, new)
+    update_state(lambda s: s.__setitem__("newer_discord", st))
+    if not ours or not new or out is None:
+        return None
+    log.info("watch: Discord %s is out, and %s is here", ".".join(map(str, new)), have)
+    return ("late" if late else "ask") if say else "quiet"
+
+
+def discord_looked(look, rc, wait):
+    """After the check that look_for_discord asked for: when the next one is, and that the user was asked."""
+    def change(st):
+        s, now = st.get("newer_discord"), time.time()
+        if isinstance(s, dict):
+            s["next"] = int(now + (DISCORD_EVERY if rc == 0 else wait or LIST_RETRY))
+            if look != "quiet" and rc in (0, CHECK_ASKED):
+                s["told"] = int(now)
+    update_state(change)
+
+
+def old_discord_note(have, new):
+    """Says that Discord's own app stays behind, and what to do. Not while the last note is still open."""
+    if any(t.name == "old-discord" for t in threading.enumerate()):
+        return
+    how = "open your usual Discord once, and leave it open until it has updated."
+    if load_config(RECORD_PATH).get("mode") == "Replace":      # its shortcuts open Cinder
+        how = ("open Discord once without Cinder: close Discord, press Windows+R, enter this line and press Enter. "
+               f"Leave Discord open until it has updated.\n\n{subprocess.list2cmdline(self_command('--stock'))}")
+    text = (f"Discord {'.'.join(map(str, new))} is out, but this PC still has {have.removeprefix('phoenix-')}. "
+            "Discord doesn't update while you only open it with Cinder, and an old version can stop working.\n\n"
+            f"To fix it, {how}\n\nCinder then uses the new version too.")
+    log.warning("watch: %s", text.replace("\n", " "))
+    threading.Thread(target=message_box, args=(text, MB_OK | MB_ICONINFORMATION), name="old-discord", daemon=True).start()
+
+
 CHECK_QUIET = 1.5      # seconds a check before a start may take before a window says so
 CHECK_TEXT = ("Cinder is checking whether it works with this version of Discord.\n"
               "This can take a few minutes. Discord opens when it is done.")
@@ -1672,6 +1769,7 @@ def watch(a):
     log.info("watch: started, every %d s", a.interval)
     failed = {}   # build name -> (patcher hash, runtime mtime) it failed with
     held = None    # the build that waits for Discord to close
+    began = time.monotonic()
     asked = set()  # builds install.ps1 -CheckUpdate already ran for, without an error
     next_at = {}   # build name -> when it is checked again after CHECK_ASKED or CHECK_FAILED (monotonic: a changed clock doesn't matter)
     downloads = {}  # build name -> how often its check ended with CHECK_FAILED
@@ -1682,6 +1780,16 @@ def watch(a):
             updater.clean_stages(paths)
             if not updater.lock_held(paths.lock):   # this runs from app\: nothing to put back any more
                 updater.clear_way_back(paths)
+    def wait_after(name, rc):
+        """After a check that ended with CHECK_ASKED or CHECK_FAILED: seconds until the next one."""
+        wait = ASK_AGAIN
+        if rc == CHECK_FAILED:
+            downloads[name] = downloads.get(name, 0) + 1
+            wait = DOWNLOAD_AGAIN[min(downloads[name], len(DOWNLOAD_AGAIN)) - 1]
+        next_at[name] = time.monotonic() + wait
+        log.info("watch: %s; the next check is in %d minutes",
+                 "what the user chose didn't work" if rc == CHECK_ASKED else "the download failed", wait // 60)
+        return wait
     woke = None
     while True:
         try:
@@ -1708,13 +1816,7 @@ def watch(a):
                 if rc == 0:
                     asked.add(name)
                 elif rc in (CHECK_ASKED, CHECK_FAILED):
-                    wait = ASK_AGAIN
-                    if rc == CHECK_FAILED:
-                        downloads[name] = downloads.get(name, 0) + 1
-                        wait = DOWNLOAD_AGAIN[min(downloads[name], len(DOWNLOAD_AGAIN)) - 1]
-                    next_at[name] = time.monotonic() + wait
-                    log.info("watch: %s; the next check is in %d minutes",
-                             "what the user chose didn't work" if rc == CHECK_ASKED else "the download failed", wait // 60)
+                    wait_after(name, rc)
                 cfg = load_config()
                 name = pick_build(a.source, cfg)
                 if name != checked:   # it brought another Discord, or went back to one: that one's turn is next round
@@ -1726,6 +1828,12 @@ def watch(a):
                 run_check_update(cfg["check_update"])
                 failed.pop(name, None)
                 cfg = load_config()
+            elif name and not waits and (look := look_for_discord(a, cfg, time.monotonic() - began)):
+                rc = run_check_update(cfg["check_update"], look=look)
+                discord_looked(look, rc, wait_after(name, rc) if rc in (CHECK_ASKED, CHECK_FAILED) else None)
+                cfg = load_config()
+                if pick_build(a.source, cfg) != name:   # it is there: checked and built at once, not a round later
+                    continue
             if name and cfg.get("check_update") and not is_paused(cfg, name) and stop_when_bad(a, cfg, name):
                 cfg = load_config()
             current = name   # the update check wants it even while Cinder is paused for it
@@ -2080,10 +2188,10 @@ CHECK_FAILED = 5       # its exit code when a download or the unpacking failed w
 DOWNLOAD_AGAIN = 300, 900, 3600   # seconds until the watcher tries that again: the first time, the second, every later one
 
 
-def run_check_update(script, busy=None, opens=False):
+def run_check_update(script, busy=None, opens=False, look=None):
     """check_update(script), one at a time, or the user would be asked twice. script: its path, or a
     function that says it (None: no check is needed any more) once no other check runs. While another
-    one runs, this starts none and returns busy. opens: see check_update.
+    one runs, this starts none and returns busy. opens, look: see check_update.
     Without a lock that can be opened it checks all the same: a question asked twice is better than none."""
     path = os.path.join(CINDER_HOME, "check.lock")
     with contextlib.ExitStack() as held:
@@ -2095,14 +2203,16 @@ def run_check_update(script, busy=None, opens=False):
         except OSError as e:
             log.warning("checking Discord's version without %s: %s", path, e)
         script = script() if callable(script) else script
-        return check_update(script, **({"opens": True} if opens else {})) if script else None
+        return check_update(script, **({"opens": True} if opens else {}), **({"look": look} if look else {})) if script else None
 
 
-def check_update(script, opens=False):
+def check_update(script, opens=False, look=None):
     """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build.
     Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run.
     opens: Discord is to open after it. The script does that itself when the user chooses to uninstall Cinder in its
-    window, as the uninstall ends this process."""
+    window, as the uninstall ends this process.
+    look: the Discord here works, and this is only about a newer one (look_for_discord). "quiet": no question. "ask": this
+    one is getting old, so it may ask. "late": it may have stopped working already, so an earlier "skip" doesn't count."""
     if not os.path.isfile(script):
         log.info("watch: %s is gone; not checking Discord updates", script)
         return
@@ -2112,7 +2222,8 @@ def check_update(script, opens=False):
     try:
         rc = subprocess.call(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT,
-                             env={**os.environ, "CINDER_OPENS_DISCORD": "1"} if opens else None)
+                             env={**os.environ, **({"CINDER_OPENS_DISCORD": "1"} if opens else {}),
+                                  **({"CINDER_NEWER_DISCORD": look} if look else {})} if opens or look else None)
         log.info("watch: update check exited %d", rc)
         return rc
     except subprocess.TimeoutExpired as e:      # (it was stopped, perhaps in the middle of a slow download)

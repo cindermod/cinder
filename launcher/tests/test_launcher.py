@@ -5,7 +5,7 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import ast, contextlib, gc, hashlib, inspect, json, os, re, sys, threading, time, unittest
+import ast, contextlib, gc, hashlib, inspect, io, json, os, re, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -2080,6 +2080,123 @@ def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
     checks = [c for c in calls if "-CheckUpdate" in c]
     assert len(checks) == 1 and checks[0][checks[0].index("-File") + 1] == script
     assert any("--build-only" in c for c in calls)
+
+
+DAY = 86400
+
+
+def _newer(tmp_path, out=(2, 0, 9), age=1, rc=0, rounds=1, up=1000, state=None, own=False, cfg=None, record=None, paused=False):
+    """The watcher with a current build of Discord 2.0.7, while Discord's server says out. age: days since the download, own: it
+    is Discord's own app. Returns (the looks install.ps1 was asked for, the notes, "newer_discord" afterwards)."""
+    src_dir, runtime, build = _setup(tmp_path)
+    source, script, looks, notes = os.path.dirname(src_dir), write(str(tmp_path / "install.ps1"), "#"), [], []
+    if not own:
+        marker = write(os.path.join(source, ".cinder-phoenix"), "2.0.7\npinned\n")
+        os.utime(marker, (time.time() - age * DAY,) * 2)
+    statefile = str(tmp_path / "launcher-state.json")
+    write(statefile, json.dumps({"newer_discord": {"have": "phoenix-2.0.7", **state}} if state else {}))
+    write(str(tmp_path / "install.json"), json.dumps(record or {}))
+    asked = []
+
+    def server(channel, arm):
+        asked.append(channel)
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+    def check(path, look=None, **kw):
+        looks.append(look)
+        return rc
+    with mock.patch.object(cinder, "discord_out", server), mock.patch.object(cinder, "check_update", check), \
+            mock.patch.object(cinder, "DISCORD_FIRST", 0 if up else 300), mock.patch.object(cinder, "refresh_map", lambda *a: None), \
+            mock.patch.object(cinder, "check_build", lambda *a, **kw: None), \
+            mock.patch.object(cinder, "DISCORD_SOURCE", source if own else str(tmp_path / "other")), \
+            mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")), \
+            mock.patch.object(cinder, "message_box", lambda text, flags: notes.append(text)):
+        _watch(tmp_path, lambda cmd: 1, rounds, bad=set(),
+               cfg={"check_update": script, **({"paused": "2.0.7"} if paused else {}), **(cfg or {})})
+        for t in threading.enumerate():
+            if t.name == "old-discord":
+                t.join(10)
+    return looks, notes, _json(statefile).get("newer_discord"), asked
+
+
+def test_the_watcher_gets_a_newer_discord_for_a_downloaded_one(tmp_path):
+    looks, notes, st, _ = _newer(tmp_path, rounds=3)
+    assert looks == ["quiet"] and not notes            # once, then not for 6 hours
+    assert 0 < st["next"] - time.time() <= 6 * 3600 and "told" not in st
+    st["next"] = int(time.time()) - 1
+    assert _newer(tmp_path, state=st)[0] == ["quiet"]
+
+
+def test_no_check_without_a_newer_discord(tmp_path):
+    looks, _, st, asked = _newer(tmp_path, out=(2, 0, 7), rounds=3)
+    assert looks == [] and len(asked) == 1 and "since" not in st
+    st["next"] = 0
+    looks, _, st, _ = _newer(tmp_path, out=OSError("offline"), state=st)
+    assert looks == [] and 0 < st["next"] - time.time() <= cinder.LIST_RETRY
+
+
+def test_the_first_look_leaves_discords_start_alone_but_an_expired_one_does_not_wait(tmp_path):
+    assert _newer(tmp_path, up=0)[3] == []
+    assert _newer(tmp_path, up=0, age=20)[0] == ["late"]       # the PC was off for weeks
+
+
+def test_the_user_is_asked_before_a_downloaded_discord_ends_but_once_a_day(tmp_path):
+    ago = lambda days: int(time.time() - days * DAY)
+    assert _newer(tmp_path, age=8, state={"since": ago(1)})[0] == ["quiet"]    # that one is only just out
+    assert _newer(tmp_path, age=6, state={"since": ago(5)})[0] == ["quiet"]    # there is time
+    looks, _, st, _ = _newer(tmp_path, age=8, state={"since": ago(4)})
+    assert looks == ["ask"] and time.time() - st["told"] < 60
+    st["next"] = 0
+    assert _newer(tmp_path, age=8, state=st)[0] == ["quiet"]
+    assert _newer(tmp_path, age=15, state=st)[0] == ["quiet"]
+    assert _newer(tmp_path, age=15, state={**st, "told": ago(1.1)})[0] == ["late"]
+    assert _newer(tmp_path, age=8, paused=True, state={"since": ago(4)})[0] == ["ask"]     # it ends without Cinder too
+
+
+def test_a_failed_download_of_a_newer_discord_waits_as_the_others(tmp_path):
+    looks, _, st, _ = _newer(tmp_path, rc=cinder.CHECK_FAILED, rounds=3)
+    assert looks == ["quiet"] and 0 < st["next"] - time.time() <= cinder.DOWNLOAD_AGAIN[0]
+    st["next"] = 0
+    looks, _, st, _ = _newer(tmp_path, rc=1, age=15, state=st)      # it never came to the question: not asked yet
+    assert looks == ["late"] and "told" not in st and st["next"] - time.time() <= cinder.LIST_RETRY
+
+
+def test_a_note_when_discords_own_app_stays_behind(tmp_path):
+    ago = lambda days: int(time.time() - days * DAY)
+    looks, notes, st, _ = _newer(tmp_path, own=True)
+    assert looks == [] and notes == [] and st["since"]         # only just out
+    old = {"since": ago(4)}
+    looks, notes, st, _ = _newer(tmp_path, own=True, state=old, record={"mode": "Replace"})
+    assert looks == [] and len(notes) == 1 and "--stock" in notes[0] and "2.0.9" in notes[0] and "2.0.7" in notes[0]
+    assert _newer(tmp_path, own=True, state={**st, "next": 0})[1] == []        # once a day
+    assert len(_newer(tmp_path, own=True, state={**st, "next": 0, "told": ago(1.1)})[1]) == 1
+    assert "--stock" not in _newer(tmp_path, own=True, state=old)[1][0]        # Alongside: the usual shortcut
+    assert _newer(tmp_path, own=True, state=old, paused=True)[3] == []         # paused: that app is the one that opens
+
+
+def test_what_discords_server_says(tmp_path):
+    def answer(text):
+        with mock.patch.object(cinder.updater, "open_url", lambda url, timeout: (urls.append(url), (io.BytesIO(text), url))[1]):
+            return cinder.discord_out("stable", False)
+    urls = []
+    assert answer(b'{"full": {"host_version": [2, 0, 102999]}}') == (2, 0, 102999)
+    assert "channel=stable&platform=win&arch=x64" in urls[0]
+    for bad in (b"", b"[]", b"{}", b'{"full": {"host_version": "2.0"}}', b'{"full": {"host_version": ["..", 0, 1]}}'):
+        try:
+            got = answer(bad)
+        except Exception:
+            continue
+        raise AssertionError(f"{bad} gave {got}")
+
+
+def test_the_check_is_told_that_it_is_about_a_newer_discord(tmp_path):
+    script, seen = write(str(tmp_path / "install.ps1"), "#"), []
+    with mock.patch.object(cinder.subprocess, "call", lambda cmd, **kw: seen.append(kw["env"]) or 0):
+        cinder.check_update(script)
+        cinder.check_update(script, look="quiet")
+    assert seen[0] is None and seen[1]["CINDER_NEWER_DISCORD"] == "quiet" and "CINDER_OPENS_DISCORD" not in seen[1]
 
 
 def test_watch_skips_a_paused_build(tmp_path):
