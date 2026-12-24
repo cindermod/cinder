@@ -2272,7 +2272,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     uninstalled = true;
     if (own && (in_app || same_name(running, moved))) {
         // This installer's own file goes once this process has exited, and nothing else. The helper waits on its pid (a fixed delay lost the race whenever
-        // the window stayed open); with purge it also removes the then empty Cinder folder (not
+        // the window stayed open), and tries for half a minute: a virus scanner can hold the file just then. With purge it also removes the then empty Cinder folder (not
         // recursive).
         auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
             std::wstring r = L"'";
@@ -2283,8 +2283,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
             return r + L"'";
         };
         std::wstring helper = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
-                              L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(running) +
-                              L" -Force -ErrorAction SilentlyContinue";
+                              L" -ErrorAction SilentlyContinue; foreach ($i in 1..60) { Remove-Item -LiteralPath " + ps_quote(running) +
+                              L" -Force -ErrorAction SilentlyContinue; if (-not [IO.File]::Exists(" + ps_quote(running) + L")) { break }; Start-Sleep -Milliseconds 500 }";
         if (whole) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
                            helper + L"\"";

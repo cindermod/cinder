@@ -9,6 +9,9 @@ release on pypi.org has the hash), the version in requirements-build.txt, and in
 import hashlib, os, subprocess, sys, tarfile, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "patcher"))
+import net  # noqa: E402  (the system checks the certificates: Python alone refuses good servers on a new Windows)
+
 VERSION = "6.22.3"
 SHA256 = "05eb2f5615503e72939a7224d68b4aff572c6b0438ee4a17d0a4b481f399362d"
 URL = f"https://files.pythonhosted.org/packages/source/p/pyinstaller/pyinstaller-{VERSION}.tar.gz"
@@ -19,7 +22,7 @@ def source(folder, archive=None):
     """The archive in folder (downloaded when it isn't there yet). One with another hash stops the build."""
     archive = archive or os.path.join(folder, f"pyinstaller-{VERSION}.tar.gz")
     if not os.path.isfile(archive):
-        with urllib.request.urlopen(URL, timeout=120) as r:
+        with urllib.request.urlopen(URL, timeout=120, context=net.context()) as r:
             data = r.read(50_000_000)
         check(data, URL)
         with open(archive, "wb") as f:
