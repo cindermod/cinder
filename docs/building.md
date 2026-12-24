@@ -178,11 +178,8 @@ line then says not to share it.
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_own_cinder.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 
-Every Windows release also needs `python runtime\test\run_all.py --vm`, run in a virtual machine for tests
-(`installer\tests\only_vm.cmd` says which one counts). It builds and runs each native test and fails on one that is red, doesn't
-build or isn't in its lists. The run without `--vm` works on any PC and is for everyday work. It is not enough for a release: it
-leaves out the seven tests that delete or strain something, and only builds two others. With `--vm` one of these two runs as
-well; the other, the settings window's, needs somebody to look at it.
+The Windows run without `--vm` works on any PC. It leaves out the seven tests that delete or strain something, and only builds
+two others. Those run with `--vm`, in a virtual machine for tests only (`installer\tests\only_vm.cmd` says which one counts).
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
@@ -213,15 +210,9 @@ GitHub runs them (`.github/workflows/`). Its logs and files are public, so a tes
   origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the
   sanitizers. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also starts by hand (Actions, nightly, Run workflow).
-- **before-release**, by hand: builds the unsigned files for Windows and Linux, installs, updates and uninstalls on a fresh
-  Windows with stand-ins for Discord, and scans the files with Windows Defender.
 
 A picked Python test file in which every test is skipped fails, and so does a picked test that no job runs. If that is right, a
 list at the top of `tools/checks.py` needs an entry with the reason. `tools/lint_known.json` may only get shorter.
-
-Nothing that GitHub builds is signed today. Before that ever changes, everything the build downloads has to be pinned by its
-hash: the packages in `installer/requirements-build.txt`, and the container images, their packages and the Rust version of the
-Linux build.
 
 ## Linux: the scanner, `scanner/` (cinder-scan)
 
