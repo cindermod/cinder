@@ -14,7 +14,12 @@ rem                       files whose source or headers changed; without it ever
 rem                       (releases), in parallel (tools\cl_build.py)
 rem   CINDER_JOBS=N       number of parallel cl processes (default: cores, capped by free memory)
 setlocal
-set VC=C:\Program Files\Microsoft Visual Studio\18\Community\VC
+set "VC=C:\Program Files\Microsoft Visual Studio\18\Community\VC"
+if exist "%VC%\Auxiliary\Build\vcvarsall.bat" goto studio_known
+rem another edition, or only the Build Tools
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if exist "%VSWHERE%" for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "VC=%%i\VC"
+:studio_known
 set TARGET=x64
 set DEVARG=
 :args
