@@ -1666,20 +1666,19 @@
     // order stands in for the position). A state change renders the slots again. Outside a slot
     // render (no scope) the hooks hold no state, as before.
     const hookStore = new Map();   // key -> { scope, hooks: [] }
-    let hookScope = null;          // { prefix, counts: Map<name, n>, seen: Set<key>, effects: [] }
-    let hookCur = null;            // { rec, i } of the component being called
+    let hookScope = null;          // { prefix, part, counts: Map<name, n>, seen: Set<key>, effects: [] }
+    let hookCur = null;            // { scope, key, rec, i } of the component being called; rec is made for its first hook
     const noop = () => { };
     function callComponent(type, props) {
         if (!hookScope) return type(props);
         const name = type.displayName || type.name || "c";
         const n = hookScope.counts.get(name) ?? 0;
         hookScope.counts.set(name, n + 1);
-        const key = hookScope.prefix + name + "#" + n;
-        let rec = hookStore.get(key);
-        if (!rec) hookStore.set(key, rec = { scope: hookScope.prefix, hooks: [] });
-        hookScope.seen.add(key);
+        const key = hookScope.prefix + hookScope.part + name + "#" + n;
+        const rec = hookStore.get(key);
+        if (rec) hookScope.seen.add(key);
         const prev = hookCur;
-        hookCur = { rec, i: 0 };
+        hookCur = { scope: hookScope, key, rec, i: 0 };
         try { return type(props); } finally { hookCur = prev; }
     }
     function dropHooks(rec) {
@@ -1689,7 +1688,7 @@
     // time are unmounted (their effects cleaned up).
     function withHooks(prefix, fn) {
         const prev = hookScope;
-        const scope = hookScope = { prefix, counts: new Map(), seen: new Set(), effects: [] };
+        const scope = hookScope = { prefix, part: "", counts: new Map(), seen: new Set(), effects: [] };
         try { return fn(); } finally {
             hookScope = prev;
             for (const [key, rec] of hookStore) {
@@ -1705,12 +1704,24 @@
             }
         }
     }
+    // Draws a part of the slot whose hook state goes by its name, whatever else the slot draws before it.
+    function hookPart(part, draw) {
+        if (!hookScope) return draw();
+        hookScope.part = part + "/";
+        hookScope.counts.clear();
+        return callComponent(draw);
+    }
     function dropHookScope(prefix) {
         for (const [key, rec] of hookStore) if (rec.scope.startsWith(prefix)) { dropHooks(rec); hookStore.delete(key); }
     }
     const hookSlot = init => {
         if (!hookCur) return null;
-        const { rec } = hookCur, i = hookCur.i++;
+        const { scope, key } = hookCur, i = hookCur.i++;
+        let { rec } = hookCur;
+        if (!rec) {
+            hookStore.set(key, rec = hookCur.rec = { scope: scope.prefix, hooks: [] });
+            scope.seen.add(key);
+        }
         if (!(i in rec.hooks)) rec.hooks[i] = init();
         return rec.hooks[i];
     };
@@ -2823,7 +2834,7 @@
             return runFlux(type, () => ({ type, ...action }));
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, colorVar,
-        withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
+        withHooks, hookPart, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, defaultOf, optionFits, fieldProblems, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, httpWatchers, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.

@@ -47,7 +47,8 @@ function sorted() {
 }
 
 // The provider is the API's own, no plugin's (even when added from one's start()).
-const provide = C.unowned(function provide() {
+const HOOKS = "message-accessories:";
+const provide = C.unowned(() => C.withHooks(HOOKS, () => {
     const out = new Map();
     const channelId = SelectedChannelStore.getChannelId();
     if (!channelId || !accessories.size) return out;
@@ -59,7 +60,8 @@ const provide = C.unowned(function provide() {
         const items = [], top = [];
         for (const [key, accessory] of sorted()) {
             try {
-                const el = C.callOwned(accessory.render, undefined, props);
+                // (as in Vencord, where it is a component: its own hooks keep their state, for each message)
+                const el = C.hookPart(`${message.id}/${key}`, () => C.callOwned(accessory.render, undefined, props));
                 if (el != null && el !== false) (accessory.top && topSlot ? top : items).push(owned(el, C.ownerOf(accessory.render)));
             } catch (e) { globalThis.__cinder.report?.(`${key} message accessory`, e); }
         }
@@ -75,7 +77,7 @@ const provide = C.unowned(function provide() {
         }));
     }
     return out;
-});
+}));
 
 let on = false, topWanted = false;
 function sync() {
@@ -83,7 +85,7 @@ function sync() {
     const wantTop = [...accessories.values()].some(a => a.top);
     if (wantTop !== topWanted) { topWanted = wantTop; N?.uiSet?.("message-top", wantTop ? "{}" : ""); }
     if (accessories.size && !on) { addSlotProvider(provide); on = true; }
-    else if (!accessories.size && on) { removeSlotProvider(provide); on = false; }
+    else if (!accessories.size && on) { removeSlotProvider(provide); C.dropHookScope(HOOKS); on = false; }
     else globalThis.__cinder.uiSchedule?.();
 }
 
