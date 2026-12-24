@@ -144,6 +144,8 @@ simulated desktop. Then it walks you through adding a message menu action.
 For work on Cinder itself, start with the [repository tour and launcher guide](docs/development.md),
 [build and test instructions](docs/building.md) and [contribution guide](CONTRIBUTING.md).
 
+Using an AI? Point it to [AGENTS.md](AGENTS.md): what Cinder is, what is in scope and how to check the work.
+
 ## How it’s made
 
 Discord’s new client, Phoenix, is one huge native program with no public source code, and any update can move everything

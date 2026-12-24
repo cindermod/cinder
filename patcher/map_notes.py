@@ -1,15 +1,18 @@
-"""One-line notes for the commented debug copy of a patch map (<name>.debug.jsonc).
+"""What a patch map says for people: why a symbol isn't in it (its "not_in_this_build"), and the one-line
+notes of the commented debug copy (<name>.debug.jsonc).
 
-Only tools/patchmap.py reads this; the installer and the runtime never do. Sources:
-docs/phoenix-binary-analysis.md (patches), docs/discord-updates.md,
+Only the tools that make, sign and publish maps read this; the installer and the runtime never do. Sources:
+runtime/ (what stands in for a symbol), docs/phoenix-binary-analysis.md (patches), docs/discord-updates.md,
 fields.py and phxpatch.py (fields), progress_text.DESCRIPTIONS (symbols).
 """
 import os
 import re
 
 try:
+    import cinder_symbols
     from progress_text import describe
 except ImportError:                                  # imported as patcher.map_notes
+    from . import cinder_symbols
     from .progress_text import describe
 
 # What each patch is for (the edits' "patch" value).
@@ -99,11 +102,98 @@ TOP = {
     "symbols": "Discord functions the runtime finds by RVA; head is their first bytes, which the runtime checks",
     "fields": "struct offsets and sizes the runtime reads (vp-symbols.json fields)",
     "missing": "optional symbols the scan did not find on this build; what needs them stays off "
-               "(a symbol neither here nor in symbols wasn't looked for)",
+               "(a symbol in none of symbols, missing and not_in_this_build wasn't looked for)",
+    "not_in_this_build": "symbols the scan did not find either, but Cinder doesn't need them on this build, and why",
     "made": "when the map was made (seconds since 1970): a client never takes an older map over a newer one",
     "checks": "who checked this map, and how",
     "signature": "Ed25519 over the map without this key; null until signed",
 }
+
+
+# --- why a symbol isn't in a map
+
+# For a symbol that isn't in a build: what the runtime uses in its place there. Each choice is (the names
+# that have to be in the map, all of them, "#" marks a field; what the map then says). Without a choice whose
+# names are all there, the symbol is really missing. Only what the runtime's code does belongs here; the
+# comment says where. Per system: another one's runtime may not have the second way.
+INSTEAD = {("win", "x64"): {
+    "menu_item_new_u64": [("menu_item_new_inner",)],                                    # nav_menus.cpp, g_inner
+    "menu_items_push": [("menu_items_grow",)],                                          # nav_menus.cpp, push_item
+    "menu_guild_items_push": [("menu_guild_items_grow",)],
+    "rc_alloc": [("ui_alloc_or_oom",), ("rust_alloc",)],                                # nav_menus.cpp, nav_menus_install
+    "ui_alloc_or_oom": [("rust_alloc",)],                                               # native_page.cpp, win_alloc
+    "message_menu_item": [("message_menu_entry_item", "message_menu_collect")],         # context_menu.cpp
+    "message_menu_next": [("message_menu_collect",)],
+    "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
+    "ui_switch_description": [("ui_switch_inner_description",)],
+    "ui_flex_col": [("#ui_style_box",)],                                                # native_page.cpp, div_flex_col
+    "ui_site_account_panel": [("user_panels_child_call", "ui_child_any")],              # ui_inject.cpp, user_panels_install
+    "char_counter_state": [("char_counter_props",)],                                    # characterCounter/native.cpp
+    "display_name_paint": [("display_name_paint_40",)],                                 # display_name.cpp
+    "settings_set_page": [("#settings_page_off", "#settings_prev_off")],                # settings_entry.cpp, decode_offsets
+    "click_msg_command_mods": [("#window_modifiers",)],                                 # click_actions.cpp, g_shift_off
+}}
+HELPER = "only helps the scanner check other functions, Cinder itself never uses it"
+GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as many as it has
+FEWER = "this build has fewer of these places, and Cinder uses every one it has"
+MAX_REASON = 200
+
+
+def _has(m, name):
+    if not name.startswith("#"):
+        return name in m["symbols"]
+    v = m["fields"].get(name[1:])
+    return type(v) is int and v > 0                  # a field can say "not found" with a number below 1
+
+
+def reason(name, m):
+    """Why Cinder doesn't need the symbol `name`, which isn't in the map m, in one sentence; None when it is
+    really missing. It goes only by what is in m."""
+    if name in m["symbols"] or name in (m.get("removed") or ()):          # removed: wrong, so it is missed
+        return None
+    system = (m["discord"]["platform"], m["discord"]["arch"])
+    if system == ("win", "x64") and cinder_symbols.is_pattern_helper(name):
+        return HELPER
+    if system[0] in ("linux", "osx") and re.fullmatch(GATE + "[2-9]", name):
+        first = GATE[:-1] in m["symbols"]
+        return FEWER if first and not any(n.startswith(GATE) and n > name for n in m["symbols"]) else None
+    for names in INSTEAD.get(system, {}).get(name, ()):
+        if all(_has(m, n) for n in names):
+            kinds = [("the field " if n.startswith("#") else "") + n.lstrip("#") for n in names]
+            return f"Cinder uses {' and '.join(kinds)} instead"
+    return None
+
+
+def explain(m):
+    """The map m with its "missing" split: what is really missing stays there, and the rest goes to
+    "not_in_this_build" with its reason, right behind it. Without a reason for any, m as it is."""
+    gone = set(m["missing"]) | set(m.get("not_in_this_build") or {})
+    why = {n: r for n in sorted(gone) if (r := reason(n, m))}
+    out = {}
+    for k, v in m.items():
+        if k == "missing":
+            out[k] = sorted(gone - set(why))
+            if why:
+                out["not_in_this_build"] = why
+        elif k != "not_in_this_build":
+            out[k] = v
+    return out
+
+
+def odd(m):
+    """What is wrong with the form of m's "not_in_this_build", or None. For signing and publishing: the
+    installer takes a map whatever it says there."""
+    if "not_in_this_build" not in m:
+        return None
+    why = m["not_in_this_build"]
+    if not isinstance(why, dict) or not 0 < len(why) <= 1000:
+        return "not_in_this_build has a strange form"
+    for n, text in why.items():
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", n) or not isinstance(text, str) or not re.fullmatch(r"[ -~]{1,%d}" % MAX_REASON, text):
+            return "not_in_this_build has a strange entry"
+        if n in (m.get("symbols") or {}) or n in (m.get("missing") or ()):
+            return f"{n} is in not_in_this_build and somewhere else, too"
+    return None
 
 
 def _first_line(s):

@@ -9,8 +9,8 @@
  *
  * Same commands (/track, /album, /artist) and messages. The track comes from the Spotify activity
  * on your account (SpotifyStore, from the gateway's session list), so it needs a client that
- * publishes that activity while you listen. That activity can come without album and artist ids:
- * /album and /artist then ask Spotify for the track (SpotifyStore.fetchTrack). /track asks nobody.
+ * publishes that activity while you listen. When it has no album and artist ids, /album and /artist
+ * ask Spotify for them (loadTrack), and only then; /track needs no ids.
  */
 
 import { ApplicationCommandInputType, findOption, OptionalMessageOption, sendBotMessage } from "@api/Commands";
@@ -19,14 +19,15 @@ import { sendMessage } from "@utils/discord";
 import definePlugin from "@utils/types";
 import { FluxDispatcher, MessageActions, PendingReplyStore, SpotifyStore } from "@webpack/common";
 
-function makeCommand(name: string, formatUrl: (track: any) => string) {
+function makeCommand(name: string, formatUrl: (track: any) => string, needsIds = true) {
     return {
         name,
         description: `Share your current Spotify ${name} in chat`,
         inputType: ApplicationCommandInputType.BUILT_IN,
         options: [OptionalMessageOption],
         async execute(options: any[], { channel }: any) {
-            let track = SpotifyStore.getTrack();
+            const track = needsIds ? await SpotifyStore.loadTrack() : SpotifyStore.getTrack();
+            if (track === undefined) return;   // another account signed in while Spotify was asked
             if (!track) {
                 return sendBotMessage(channel.id, {
                     content: "You're not listening to any music."
@@ -39,15 +40,9 @@ function makeCommand(name: string, formatUrl: (track: any) => string) {
                 });
             }
 
-            let data = formatUrl(track);
+            const data = formatUrl(track);
             // Cinder: the activity may lack album/artist ids (its metadata is optional).
-            const isMissing = () => !data || data.includes("undefined");
-            if (isMissing()) {
-                track = await SpotifyStore.fetchTrack();
-                if (!track) return;   // another account signed in meanwhile: this isn't its command
-                data = formatUrl(track);
-            }
-            if (isMissing()) {
+            if (!data || data.includes("undefined")) {
                 return sendBotMessage(channel.id, {
                     content: `Failed to find the ${name} on spotify.`
                 });
@@ -74,7 +69,7 @@ export default definePlugin({
     authors: [Devs.katlyn],
     requires: ["signin"],
     commands: [
-        makeCommand("track", track => `https://open.spotify.com/track/${track.id}`),
+        makeCommand("track", track => `https://open.spotify.com/track/${track.id}`, false),
         makeCommand("album", track => `https://open.spotify.com/album/${track.album.id}`),
         makeCommand("artist", track => track.artists[0]?.external_urls.spotify)
     ]
