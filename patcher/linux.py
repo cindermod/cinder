@@ -361,15 +361,12 @@ def choose_phoenix(arg, root):
 
 def phoenix_expired(phoenix):
     """True when Phoenix's last run logged that this build has expired (it then never connects).
-    Each run starts with a "logging" startup step; a log older than the binary is about a previous one."""
+    Each run starts with a "logging" startup step; a log older than the binary is about a previous one.
+    One in the folder of Discord's own package never ends: what the log says is about another copy."""
+    if linux_official.version(phoenix):
+        return False
     try:
-        since = os.path.getmtime(phoenix)
-        if linux_official.version(phoenix):   # an update was unpacked beside the build that wrote the log, and that one may run on
-            runs = discord_running(phoenix)
-            if runs and runs != os.path.realpath(phoenix):
-                return False
-            since = max(since, os.stat(phoenix).st_ctime)
-        if os.path.getmtime(PHOENIX_LOG) < since:
+        if os.path.getmtime(PHOENIX_LOG) < os.path.getmtime(phoenix):
             return False
         with open(PHOENIX_LOG, "rb") as f:
             f.seek(max(0, os.path.getsize(PHOENIX_LOG) - 512 * 1024))
@@ -2471,9 +2468,10 @@ def main():
         refresh_map(phoenix, runtime, root)
         return 0
     relocated = False
-    if conf and conf.get("phoenix") != phoenix and how not in ("--phoenix", "$CINDER_PHOENIX") and conf.get("python"):
-        new = linux_official.version(phoenix)
-        log(f"Discord updated itself: now {new} ({phoenix})" if new else f"Phoenix moved: now {phoenix}")
+    # Another build in the same folder of Discord's is an update, also when $CINDER_PHOENIX names that folder.
+    updated = linux_official.root_of(phoenix) and linux_official.root_of(phoenix) == linux_official.root_of(conf.get("phoenix"))
+    if conf and conf.get("phoenix") != phoenix and (updated or how not in ("--phoenix", "$CINDER_PHOENIX")) and conf.get("python"):
+        log(f"Discord updated itself: now {linux_official.version(phoenix)} ({phoenix})" if updated else f"Phoenix moved: now {phoenix}")
         conf["phoenix"] = phoenix
         save_conf(root, conf)
         write_launcher(conf, root)

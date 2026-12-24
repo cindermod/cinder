@@ -7,6 +7,8 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_of
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, os, shutil, subprocess, sys, tempfile, types, unittest
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATCHER = os.path.dirname(HERE)
 for p in (PATCHER, HERE, os.path.join(os.path.dirname(PATCHER), "install", "tests")):
@@ -17,6 +19,7 @@ import make_fixtures  # noqa: E402
 from make_fixtures import OFFICIAL_NEW as NEW, OFFICIAL_OLD as OLD, elf  # noqa: E402
 from test_linux_install import ELF, run_main, temp_home, write  # noqa: E402
 
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Discord's Linux package, with Linux paths")
 runs_launcher = unittest.skipIf(sys.platform != "linux", "Linux only: the shell launcher")
 NEWER = "2.0.102170"
 
@@ -95,8 +98,6 @@ def scan_only(h):
 
 def test_the_layouts_that_install_sh_gets():
     """official_phoenix's homes, which run_sh.sh gives to install.sh: both pick the same Phoenix."""
-    if os.name == "nt":
-        return   # (POSIX mtimes, as on Linux)
     for how in make_fixtures.OFFICIAL:
         with temp_home() as h:
             want = make_fixtures.official_phoenix(h.home, how)
@@ -248,20 +249,32 @@ def test_an_update_while_discord_runs():
         linux.uninstall(h.root, False, False)
 
 
-def test_the_log_of_the_old_build_says_nothing_about_the_new_one():
-    """"This build has expired" is in the log of the build that ran. The new one was unpacked with an older mtime."""
+def test_an_update_when_cinder_phoenix_names_discords_folder():
+    """$CINDER_PHOENIX set for good is no choice of the old build: else the launcher starts that one, with the map of the
+    new one. One that names another Discord leaves the install as it is."""
+    with official(nxt=OLD) as (h, b):
+        installed(h, b[OLD])
+        os.environ["CINDER_PHOENIX"] = h.cfg
+        names(h, NEW)
+        rc, seen, said = scan_only(h)
+        assert (rc, seen, linux.load_conf(h.root)["phoenix"]) == (linux.EXIT_RELOCATED, [], b[NEW]), (rc, seen, said)
+        assert scan_only(h)[:2] == (0, [b[NEW]])
+        other = write(os.path.join(h.home, "phx", "bin", "discord-phoenix"), ELF, 0o755)
+        os.environ["CINDER_PHOENIX"] = other
+        assert scan_only(h)[:2] == (0, [os.path.realpath(other)]) and linux.load_conf(h.root)["phoenix"] == b[NEW]
+
+
+def test_it_never_ends():
+    """Discord ends a loose copy 14 days after it was built, and one in its own package's folder never. "This build has
+    expired" in the log, which all copies write to, is about another one."""
     with official() as (h, b):
-        log = write(linux.PHOENIX_LOG, '{"step":"logging"}\nThis build has expired\n')
-        os.utime(b[NEW], (1_700_000_000, 1_700_000_000))
-        later = os.stat(b[NEW]).st_ctime + 100
-        os.utime(log, (later - 200, later - 200))
-        assert not linux.phoenix_expired(b[NEW])   # the log ended before that build came
-        os.utime(log, (later, later))
-        assert linux.phoenix_expired(b[NEW])       # its own run
-        h.exes = {b[OLD]}
-        assert not linux.phoenix_expired(b[NEW])   # the old one is still writing
-        h.exes = {b[NEW]}
-        assert linux.phoenix_expired(b[NEW])
+        write(linux.PHOENIX_LOG, '{"step":"logging"}\nThis build has expired\n')
+        installed(h, b[NEW])
+        text = printed(linux.status, h.root) + printed(linux.doctor, h.root)
+        assert "expired" not in text.lower() and "ok    Discord (Phoenix)" in text and "keeps it up to date" in text, text
+        loose = write(os.path.join(h.home, "phx", "bin", "discord-phoenix"), ELF, 0o755)
+        os.utime(loose, (1_700_000_000, 1_700_000_000))
+        assert linux.phoenix_expired(loose)
 
 
 def test_no_build_is_left():
