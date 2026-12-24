@@ -3066,6 +3066,15 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     return true;
 }
 
+bool native_div_background(uint8_t* div, uint32_t rgba) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    if (!S) return false;
+    memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
+    put_hsla(S + kBackground + 8, rgba);
+    return true;
+}
+
 // Like native_page_wrap, for an element that is absolutely positioned (a plain wrapper would lay
 // out at 0 x 0 and the element be placed against it): the wrapper is absolute too, at the bottom of
 // the same parent, full width and `height` tall. `decorate` gets an overlay over the element (also

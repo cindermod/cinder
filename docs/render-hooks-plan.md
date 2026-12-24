@@ -43,6 +43,7 @@ below are its RVAs unless marked 101652) and 2.0.101652 (`_ref/phoenix-2.0.10165
 | 6 | Cinder-built trees | `ui/native_page.cpp`, `ui/modal.cpp` | Whole gpui trees from Phoenix's own builders: settings pages, modals, deferred (z-index) layers painted over Phoenix (SpotifyControls) | Full custom UI in Cinder-owned surfaces [live] | Changing Phoenix's own trees |
 | 7 | Themes | `ui/themes.cpp` | Writes the live colour token tables and refreshes (`theme_resolve`, `theme_rebuild_derived`, `app_refresh_windows`) | Recolour everything tied to a token [live] | Per-element styling; the "selectors, layout rules" part of Vencord themes (PROGRESS: Themes ⚠️) |
 | 8 | Redraw | `requestRedraw` (message 0x405), `app_refresh_windows`; `ui_app_notify` on Linux and macOS only | Forces a frame | Repaint of views that are not cached | Re-render of cached views: text channel rows were not rebuilt by any of these, nor by `App::notify` on the renderer's entity (docs/research-text-injection.md 3.8) [live] |
+| 9 | Per-message paint (Linux) | `platform/linux/grey_images.cpp` (`div_element_paint`, `paint_image`), rules in `ui/grey_rules.h` | The row's wrapper div gets a copy of its element vtable with Cinder's paint, which knows the message while Phoenix paints everything in the row. Meanwhile `paint_image` is told to draw grey, and text runs in the theme's text, muted and link colours turn red | Pictures and text of one message [live] | Name the element a picture belongs to: told by size, corners and place |
 
 ## 2. Blocked plugins by the render capability they need
 
@@ -55,7 +56,7 @@ note says which part of it the group covers.
 |---|:-:|---|
 | RoleColorEverywhere | ⚠️ | reactors list, poll results, message text (colorChatMessages) |
 | ShikiCodeblocks | ⚠️ | the code block background (needed for light themes) |
-| MessageLogger | ⚠️ | deleteStyle "overlay" (a tinted row background) |
+| MessageLogger | ⚠️ | grey pictures of deleted messages on Windows (Linux: row 9 above) |
 | TypingTweaks | ⚠️ | role colours on the names inside "A, B, and N others" (one text: needs run splitting) |
 | IrcColors | ➖ | author name colour per user |
 | BetterRoleDot | ❌ | role dot and coloured name together (plus a click: group B) |

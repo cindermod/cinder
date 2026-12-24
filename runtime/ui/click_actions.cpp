@@ -33,6 +33,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "json.hpp"
+#include "ui/grey_images.h"
 #include "ui/key_settle.h"
 #include "ui/native_page.h"
 #include "ui/pane_list.h"
@@ -374,15 +375,38 @@ void add_ctx_listener(uint8_t* div, void* ctx) {
     g_push(inter + g_mouse_down_list, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
 }
 
-struct WrapCtx { uint64_t id; };
-void add_listener(uint8_t* div, void* ctx) {
-    uint8_t* inter = *(uint8_t**)(div + 8);
-    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
-    if (g_key_rows && g_mouse_move_list) g_push(inter + g_mouse_move_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kKeyMoveVtable);
+// A plugin's colour behind a message row (click_actions_set_row_tint).
+uint32_t (*g_row_tint)(uint64_t message) = nullptr;
+#ifdef __linux__
+// How a plugin wants a message's pictures (click_actions_set_row_images).
+GreyImages (*g_row_images)(uint64_t message, std::vector<GreyAttachment>* attachments) = nullptr;
+// On a row with grey pictures: the one under the mouse has its colours back.
+void grey_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void*) {
+    if (phase != kPhaseBubble) return;
+    float at[2];   // MouseMoveEvent's position, as MouseDownEvent's (kEvPosition)
+    if (!read_bytes(ev + kEvPosition, at, sizeof at)) return;
+    if (grey_images_mouse((uint64_t)(uintptr_t)data, at[0], at[1], hovered_guarded(hitbox, window) == 1))
+        native_page_request_redraw();
 }
-bool wrap_guarded(void* sret, uint64_t id) {
+const void* const kGreyMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&grey_move, (void*)&grey_move, (void*)&grey_move};
+#endif
+
+struct WrapCtx { uint64_t id; bool listen; uint32_t tint; bool grey; };
+void add_listener(uint8_t* div, void* ctx) {
+    const WrapCtx& w = *(const WrapCtx*)ctx;
+    if (w.tint) native_div_background(div, w.tint);
+    uint8_t* inter = *(uint8_t**)(div + 8);
+#ifdef __linux__
+    if (w.grey && g_fn[S_HOVERED] && g_mouse_move_list)
+        g_push(inter + g_mouse_move_list, (void*)(uintptr_t)w.id, kGreyMoveVtable);
+#endif
+    if (!w.listen) return;
+    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)w.id, kPressVtable);
+    if (g_key_rows && g_mouse_move_list) g_push(inter + g_mouse_move_list, (void*)(uintptr_t)w.id, kKeyMoveVtable);
+}
+bool wrap_guarded(void* sret, uint64_t id, bool listen, uint32_t tint, bool grey = false) {
     SEH_TRY {
-        WrapCtx c{id};
+        WrapCtx c{id, listen, tint, grey};
         return native_page_wrap(sret, &add_listener, &c);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -418,12 +442,18 @@ void* row_render_hook(void* sret, uint8_t* row, void* a2, void* a3, void* a4, vo
         return r;
     }
     ui_inject_message(sret, id);   // message accessories, under the row's content
-    if (!wanted()) return r;
+    const uint32_t tint = g_row_tint ? g_row_tint(id) : 0;
+    std::vector<GreyAttachment> files;
+    const GreyImages images = g_row_images && grey_images_ready() ? g_row_images(id, &files) : GreyImages::none;
+    const bool listen = wanted(), grey = images != GreyImages::none;
+    if (!listen && !tint && !grey) return r;
     static bool logged = false;   // UI thread only
     if (!logged) { logged = true; vp_log("clicks: first message row wrapped (%llu)", (unsigned long long)id); }
-    if (!wrap_guarded(sret, id)) {
+    if (!wrap_guarded(sret, id, listen, tint, grey)) {
         g_failed = true;
         vp_log("clicks: wrapping a message row faulted, message clicks off");
+    } else if (grey) {
+        grey_images_wrap(sret, id, images, std::move(files));
     }
     return r;
 }
@@ -435,13 +465,15 @@ void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3
     uint64_t id = read_u64(row + g_row_id);
     if (!id) return r;
     ui_inject_message(sret, id);   // message accessories, under the row's content
-    if (!wanted()) return r;
+    const uint32_t tint = g_row_tint ? g_row_tint(id) : 0;
+    const bool listen = wanted();
+    if (!listen && !tint) return r;
     long off = scan_type(a2, 0x1000);
     uint8_t h[0x20];
     if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) note_pane(h, "row frame");
     static std::atomic<int> rows{0};
     if (rows.fetch_add(1) < 5) vp_log("clicks: row %llu rendered, pane type id at a2%+ld", (unsigned long long)id, off);
-    if (!wrap_guarded(sret, id)) {
+    if (!wrap_guarded(sret, id, listen, tint)) {
         g_failed = true;
         vp_log("clicks: wrapping a message row faulted, message clicks off");
     }
@@ -450,6 +482,19 @@ void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3
 #endif
 
 }  // namespace
+
+// What a plugin draws behind a message's row: 0xRRGGBBAA, 0 for nothing. Asked on the UI thread for
+// every row drawn, so it must be cheap. Changing the answer needs a redraw.
+void click_actions_set_row_tint(uint32_t (*tint)(uint64_t message)) { g_row_tint = tint; }
+#ifdef __linux__
+// The same for the message's pictures (ui/grey_images.h).
+void click_actions_set_row_images(GreyImages (*images)(uint64_t message, std::vector<GreyAttachment>* attachments)) { g_row_images = images; }
+#endif
+// Whether rows can be tinted on this build: the row hook is in and every check passed.
+bool click_actions_rows() { return g_on && !g_failed && native_page_ready(); }
+#ifdef __linux__
+bool click_actions_row_images() { return click_actions_rows() && grey_images_ready(); }
+#endif
 
 // Called by the message menu builder with its context: *ctx is the pane handle (0x20 bytes).
 void click_actions_note_menu(uint8_t* ctx) {
@@ -613,6 +658,9 @@ bool click_actions_install() {
     vp_log("clicks: row render hook @ +%#llx: %s (shift at window+%#zx, message id at row+%#zx)",
            (unsigned long long)(g_fn[S_ROW] - exe), MH_StatusToString(st), g_shift_off, g_row_id);
     g_on = st == MH_OK;
+#ifdef __linux__
+    if (g_on) grey_images_install();
+#endif
     return g_on;
 }
 
