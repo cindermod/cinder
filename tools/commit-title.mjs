@@ -86,6 +86,28 @@ export function checkTitle(title, known = null) {
     return { problems, warnings };
 }
 
+// The website shows a commit's "X-Milestone: ..." line on its About page (website/milestones.py). Git only takes such a line
+// from the last paragraph, and once it is merged nobody can change it. Returns a list of problems.
+export function checkMilestone(message) {
+    const isOne = l => /^x-milestone\s*:/i.test(l), lines = message.replace(/\r/g, "").trimEnd().split("\n");
+    const found = lines.filter(isOne), last = lines.slice(lines.lastIndexOf("") + 1);
+    if (!found.length) return [];
+    if (found.length > 1) return ["more than one X-Milestone line"];
+    const text = found[0].slice(found[0].indexOf(":") + 1).trim(), problems = [];
+    if (!lines.includes("") || !last.some(isOne) || !last.every(l => /^([A-Za-z0-9-]+\s*:|\s)/.test(l))) problems.push("X-Milestone belongs in the last paragraph, with nothing but such lines");
+    if (/^\s/.test(lines[lines.lastIndexOf(found[0]) + 1] ?? "")) problems.push("X-Milestone has to fit on one line");
+    if (text.length < 10 || text.length > 140) problems.push(`X-Milestone has ${text.length} characters: 10 to 140`);
+    if (!/^[\p{Lu}\d]/u.test(text) || !/[.!]$/.test(text)) problems.push("X-Milestone is a sentence: a capital letter or a number first, a full stop at the end");
+    if (/[\u2013\u2014\ufffd<>`]/.test(text)) problems.push("X-Milestone is plain text, without dashes, tags or backticks");
+    return problems;
+}
+
+function reportMilestone(label, message) {
+    const problems = checkMilestone(message);
+    if (problems.length) process.stderr.write(`${label}:\n${problems.map(p => `  - ${p}\n`).join("")}`);
+    return !problems.length;
+}
+
 function report(label, title, known) {
     const { problems, warnings } = checkTitle(title, known);
     // The problems name words of the title, so neither is shown when tools/private-check.mjs finds something in it.
@@ -109,6 +131,7 @@ const HELP = `Commit titles: "type(scope): subject" (Conventional Commits).
   plugin work: plugin(PluginName): subject   e.g. plugin(ShowAllMessageButtons): show the delete button
   other scopes are lowercase and optional: fix(mac): ..., feat(installer): ..., docs: ...
   breaking change: feat(core)!: ...
+A big step for users can have a last line for the website: X-Milestone: Themes work on Linux.
 See CONTRIBUTING.md.
 `;
 
@@ -121,6 +144,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         try { text = fs.readFileSync(args[1], "utf8"); } catch { stop("can't read the message file"); }
         const title = text.split(/\r?\n/).find(l => l.trim() && !l.startsWith("#")) ?? "";
         ok = report("commit title", title.trimEnd(), known);
+        ok = reportMilestone("milestone", text.split(/\r?\n/).filter(l => !l.startsWith("#")).join("\n")) && ok;
     } else if (args[0] === "--range") {
         // A merge commit's title says nothing about a change, and an old one can't be reworded without rewriting
         // the branch. (The commit-msg hook still checks a new one; tools/private-check.mjs reads them all.)
@@ -131,6 +155,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
             const sha = line.slice(0, 40), title = line.slice(41);
             ok = report(`commit ${sha.slice(0, 7)}`, title, known) && ok;
         }
+        let bodies;
+        try { bodies = execFileSync("git", ["log", "-z", "--no-show-signature", "--format=%H %B", args[1], "--"], { encoding: "utf8", maxBuffer: 1 << 29, stdio: ["ignore", "pipe", "ignore"] }); } catch { stop("git can't read this range"); }
+        for (const one of bodies.split("\0").filter(Boolean)) ok = reportMilestone(`commit ${one.slice(0, 7)}`, one.slice(41)) && ok;
     } else if (args.length) {
         ok = report("title", args.join(" "), known);
     } else {

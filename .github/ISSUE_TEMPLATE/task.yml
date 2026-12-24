@@ -1,0 +1,21 @@
+name: Something to work on
+description: A clear piece of work on Cinder's code or docs. For ideas and wishes, use Discussions.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What should change, and why?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could it work?
+      description: Files, similar code, or how Vencord does it. Leave it empty if you don't know yet.
+  - type: checkboxes
+    id: self
+    attributes:
+      label: Would you like to do it yourself?
+      options:
+        - label: Yes, I'd like to work on this
