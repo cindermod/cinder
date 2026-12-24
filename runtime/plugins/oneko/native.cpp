@@ -10,12 +10,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <atomic>
 #include <memory>
-#include <mutex>
 #include <random>
 #include "core/plugins.h"
 #include "plugins/oneko/cat.h"
+#include "plugins/oneko/runner.h"
 
 #include "core/log.h"
 #pragma comment(lib, "user32.lib")
@@ -26,9 +25,11 @@ namespace {
 struct Stop {
     HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     ~Stop() { if (event) CloseHandle(event); }
+    bool ok() const { return event != nullptr; }
+    void set() { SetEvent(event); }
 };
-std::mutex g_mu;
-std::shared_ptr<Stop> g_running;   // of the cat that is there now
+using Runner = oneko::Runner<Stop>;
+Runner g_runner;
 
 // The picture for UpdateLayeredWindow.
 struct Canvas {
@@ -68,21 +69,24 @@ HWND front() {
 }
 
 DWORD WINAPI walk(void* arg) {
-    std::unique_ptr<std::shared_ptr<Stop>> stop((std::shared_ptr<Stop>*)arg);
+    const std::unique_ptr<Runner::Ref> run((Runner::Ref*)arg);
+    struct End { const Runner::Ref& run; ~End() { g_runner.ended(run); } } end{*run};
     // Positions in real pixels, on a screen with any scaling.
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const std::vector<uint8_t> sheet = oneko::sheet();
-    static std::once_flag once;
-    std::call_once(once, [] {
-        WNDCLASSW wc{};
-        wc.lpfnWndProc = DefWindowProcW;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.lpszClassName = L"CinderOneko";
-        RegisterClassW(&wc);
-    });
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"CinderOneko";
+    RegisterClassW(&wc);   // (does nothing from the second time on)
     HWND win = sheet.empty() ? nullptr : CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
         L"CinderOneko", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-    if (!win) { vp_log("oneko: no window for the cat (%lu)", GetLastError()); return 0; }
+    if (!win) {
+        vp_log("oneko: no window for the cat (%lu)", GetLastError());
+        (*run)->up.set_value(false);
+        return 0;
+    }
+    (*run)->up.set_value(true);
     vp_log("oneko: the cat is there");
     {
         Canvas canvas;
@@ -94,7 +98,7 @@ DWORD WINAPI walk(void* arg) {
         int drawn_scale = 0;
         POINT at{};
         for (;;) {
-            DWORD w = MsgWaitForMultipleObjects(1, &(*stop)->event, FALSE, 100, QS_ALLINPUT);
+            DWORD w = MsgWaitForMultipleObjects(1, &(*run)->stop.event, FALSE, 100, QS_ALLINPUT);
             if (w == WAIT_OBJECT_0 || w == WAIT_FAILED) break;
             MSG m;
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
@@ -135,21 +139,14 @@ DWORD WINAPI walk(void* arg) {
 
 nlohmann::json show(const nlohmann::json& args) {
     const bool on = args.is_array() && !args.empty() && args[0].is_boolean() && args[0].get<bool>();
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (on == (g_running != nullptr)) return true;
-    if (!on) {
-        SetEvent(g_running->event);   // its thread takes the window away
-        g_running.reset();
+    if (!on) { g_runner.off(); return true; }
+    return g_runner.on([](const Runner::Ref& run) {
+        auto* arg = new Runner::Ref(run);
+        HANDLE t = CreateThread(nullptr, 0, walk, arg, 0, nullptr);
+        if (!t) { delete arg; return false; }
+        CloseHandle(t);
         return true;
-    }
-    auto stop = std::make_shared<Stop>();
-    if (!stop->event) return false;
-    auto* arg = new std::shared_ptr<Stop>(stop);
-    HANDLE t = CreateThread(nullptr, 0, walk, arg, 0, nullptr);
-    if (!t) { delete arg; return false; }
-    CloseHandle(t);
-    g_running = std::move(stop);
-    return true;
+    });
 }
 
 }  // namespace

@@ -1,8 +1,11 @@
-// plugins/oneko/cat.h: the cat's rules and pictures, against oneko.js.
+// plugins/oneko/cat.h: the cat's rules and pictures, against oneko.js. And runner.h: one cat at a time.
 //   test\oneko_test.cmd (Windows), sh test/oneko_test.sh (elsewhere)
 #include "plugins/oneko/cat.h"
+#include "plugins/oneko/runner.h"
+#include <condition_variable>
 #include <cstdio>
 #include <set>
+#include <thread>
 #include <utility>
 
 static int g_checks = 0, g_failed = 0;
@@ -22,7 +25,78 @@ static Set towards(double dx, double dy) {
     return seen;
 }
 
+// The thread of native.cpp without its window.
+struct Stop {
+    static inline bool possible = true;
+    std::mutex mu;
+    std::condition_variable cv;
+    bool stopped = false;
+    bool ok() const { return possible; }
+    void set() { std::lock_guard<std::mutex> lk(mu); stopped = true; cv.notify_all(); }
+    void wait() { std::unique_lock<std::mutex> lk(mu); cv.wait(lk, [&] { return stopped; }); }
+};
+using Runner = oneko::Runner<Stop>;
+static void runner() {
+    Runner r;
+    std::vector<std::thread> threads;
+    std::vector<Runner::Ref> runs;
+    bool window = true, ends = false;
+    int late = 0;
+    auto launch = [&](const Runner::Ref& run) {
+        runs.push_back(run);
+        threads.emplace_back([&r, run, window, ends, late] {
+            if (late) std::this_thread::sleep_for(std::chrono::milliseconds(late));
+            run->up.set_value(window);
+            if (window && !ends) run->stop.wait();
+            r.ended(run);
+        });
+        return true;
+    };
+    auto join = [&] { for (auto& t : threads) t.join(); threads.clear(); };
+
+    window = false;
+    check(!r.on(launch), "no window: says so");
+    check(!r.on(launch) && runs.size() == 2, "the next try is a real one");
+    window = true;
+    check(r.on(launch) && runs.size() == 3, "and works once a window can be made");
+    check(r.on(launch) && runs.size() == 3, "on twice: still one cat");
+    for (int i = 0; i < 200; i++) { r.off(); if (!r.on(launch)) check(false, "off and on quickly"); }
+    check(runs.size() == 203, "off and on quickly: a new cat each time");
+    int left = 0;
+    for (auto& x : runs) { std::lock_guard<std::mutex> lk(x->stop.mu); left += !x->stop.stopped; }
+    check(left == 1, "and all but the last are told to go");
+    r.ended(runs[2]);
+    check(r.on(launch) && runs.size() == 203, "the end of an older one leaves the newer one alone");
+    r.off();
+    join();
+    check(runs.back()->stop.stopped, "off: none is left");
+
+    ends = true;
+    check(r.on(launch), "one that goes away by itself");
+    join();
+    ends = false;
+    size_t before = runs.size();
+    check(r.on(launch) && runs.size() == before + 1, "is forgotten: the next one is started");
+    r.off();
+    join();
+
+    late = 200;
+    check(!r.on(launch, std::chrono::milliseconds(20)), "a window that takes too long");
+    join();
+    check(runs.back()->stop.stopped, "is taken away as soon as it is there");
+    late = 0;
+    before = runs.size();
+    check(!r.on([](const Runner::Ref&) { return false; }), "no thread");
+    Stop::possible = false;
+    check(!r.on(launch) && runs.size() == before, "nothing to stop it with: not started");
+    Stop::possible = true;
+    check(r.on(launch), "and it works again after both");
+    r.off();
+    join();
+}
+
 int main() {
+    runner();
     const std::vector<uint8_t> sheet = oneko::sheet();
     check(sheet.size() == 256 * 128, "the sheet unpacks to its full size");
     if (sheet.empty()) return 1;
