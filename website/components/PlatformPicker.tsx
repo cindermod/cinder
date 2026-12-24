@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
+import { detectSystem, systemNames as names } from './system';
 
 export default function PlatformPicker({ children }: { children: React.ReactNode }) {
   const ref = useRef<HTMLElement>(null);
@@ -9,23 +10,7 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
     const guides = links.map((link) => document.getElementById(link.hash.slice(1))!);
     const notes = root.querySelectorAll<HTMLElement>('[data-system]');
     const hint = root.querySelector('#device-hint')!;
-    const { userAgentData: ua } = navigator as Navigator & {
-      userAgentData?: { platform: string; mobile: boolean };
-    };
-    const platform = ua?.platform || navigator.platform;
-    const mobile =
-      ua?.mobile ||
-      /Android|iPhone|iPad|iPod|CrOS/i.test(navigator.userAgent) ||
-      (/Mac/i.test(platform) && navigator.maxTouchPoints > 1);
-    const detected = mobile
-      ? ''
-      : /^Win/i.test(platform)
-        ? 'windows'
-        : /^Mac/i.test(platform)
-          ? 'mac'
-          : /^Linux/i.test(platform) && !/arm|aarch/i.test(platform)
-            ? 'linux'
-            : '';
+    const detected = detectSystem();
     let selected = detected;
     function sync() {
       const target = document.getElementById(location.hash.slice(1));
@@ -42,7 +27,6 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
         else link.removeAttribute('aria-current');
       });
       for (const note of notes) note.hidden = !!id && !note.dataset.system!.split(' ').includes(id);
-      const names: Record<string, string> = { windows: 'Windows', mac: 'macOS', linux: 'Linux' };
       hint.textContent =
         id && id !== detected
           ? 'Showing the ' + names[id] + ' guide'
