@@ -382,6 +382,21 @@ void mark_word(std::string& out, const std::string& w, Mark mark) {
     out += word_mark::marked(w, mark == kMarkDeleted ? word_mark::Deleted : word_mark::Edited);
 }
 
+// The same for a word with a style that ends inside it, as **no**!: Phoenix may paint its parts one by one, so each
+// gets a marker, in front of the markdown after it. Not after an opening bracket or quote, where a style can only
+// begin (a marker there could keep it from being one), not between a backslash and what it escapes, and not at a _,
+// which means nothing in the middle of a word like snake_case.
+void mark_parts(std::string& out, const std::string& w, Mark mark) {
+    size_t from = 0;
+    for (size_t i = 1; i < w.size() && w[0] != '<'; i++) {
+        if (!strchr("*~|`", w[i]) || strchr("*_~|`\\([{<\"'", w[i - 1])) continue;
+        mark_word(out, w.substr(from, i - from), mark);
+        from = i;
+    }
+    if (from && w.find_first_not_of("*_~|`", from) == std::string::npos) out += w.substr(from);   // only what closes the last
+    else mark_word(out, w.substr(from), mark);
+}
+
 bool is_fence(const std::string& line) {
     size_t i = line.find_first_not_of(' ');
     return i != std::string::npos && line.compare(i, 3, "```") == 0;
@@ -393,37 +408,44 @@ bool is_fence(const std::string& line) {
 std::string mark_line(const std::string& line, Mark mark) {
     std::string out, unit;
     bool line_start = true;
+    size_t span = 0;   // the code span the unit begins with
     auto flush = [&]() {
         if (unit.empty()) return;
-        bool code = unit.size() >= 2 && unit.front() == '`' && unit.back() == '`';
         if (line_start && md_syntax(unit)) out += unit;
         else if (unit.find("://") != std::string::npos) out += unit;
-        else if (code) {   // Phoenix paints the span word by word: mark each word inside it
-            size_t open = unit.find_first_not_of('`'), close = unit.find_last_not_of('`') + 1;
-            if (open == std::string::npos || open >= close) { out += unit; }
-            else {
-                out += unit.substr(0, open);
-                std::string w;
-                for (size_t k = open; k <= close; k++) {
-                    if (k == close || unit[k] == ' ') {
-                        mark_word(out, w, mark);
-                        w.clear();
-                        if (k < close) out += ' ';
-                    } else w += unit[k];
+        else {
+            if (span) {   // Phoenix paints the span word by word: mark each word inside it
+                size_t open = unit.find_first_not_of('`'), close = unit.find_last_not_of('`', span - 1) + 1;
+                if (open == std::string::npos || open >= close) out += unit.substr(0, span);
+                else {
+                    out += unit.substr(0, open);
+                    std::string w;
+                    for (size_t k = open; k <= close; k++) {
+                        if (k == close || unit[k] == ' ') {
+                            mark_word(out, w, mark);
+                            w.clear();
+                            if (k < close) out += ' ';
+                        } else w += unit[k];
+                    }
+                    out += unit.substr(close, span - close);
                 }
-                out += unit.substr(close);
+                unit.erase(0, span);
             }
-        } else {
             // The marker goes before closing markdown delimiters (**bold**, ~~x~~, ||x||) so it
             // stays inside the styled text it belongs to.
             size_t body = unit.find_last_not_of("*_~|");
             if (body == std::string::npos) out += unit;
             else {
-                mark_word(out, unit.substr(0, body + 1), mark);
-                out += unit.substr(body + 1);
+                size_t end = body + 1;
+                size_t text = unit.find_last_not_of('\\', body);   // what comes before the backslashes at the end
+                size_t slashes = text == std::string::npos ? end : body - text;
+                if (slashes % 2 && end < unit.size()) end++;   // an escaped sign is text: \*sighs\*
+                mark_parts(out, unit.substr(0, end), mark);
+                out += unit.substr(end);
             }
         }
         unit.clear();
+        span = 0;
         line_start = false;
     };
     for (size_t i = 0; i < line.size(); i++) {
@@ -434,6 +456,7 @@ std::string mark_line(const std::string& line, Mark mark) {
             size_t end = line.find(std::string(ticks, '`'), i + ticks);
             if (end != std::string::npos) {
                 unit = line.substr(i, end + ticks - i);
+                span = unit.size();
                 i = end + ticks - 1;
                 continue;
             }
@@ -1128,29 +1151,15 @@ std::string without_history(const std::string& method, const std::string& path, 
     j["content"] = content;
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
-
-// Takes Cinder's marks out of every text in a request's body.
-bool strip_marks(json& j) {
-    if (j.is_string()) {
-        auto& text = j.get_ref<std::string&>();
-        bool deleted = word_mark::strip(text, word_mark::Deleted), edited = word_mark::strip(text, word_mark::Edited);
-        return deleted || edited;
-    }
-    bool any = false;
-    if (j.is_structured()) for (auto& v : j) any |= strip_marks(v);
-    return any;
-}
 } // namespace
 
 std::string msglog_guard_outgoing(const std::string& method, const std::string& path, const std::string& body) {
     std::string out = without_history(method, path, body);
     // A part of a marked message, copied into the box: its words still carry the invisible marks.
-    const std::string& text = out.empty() ? body : out;
-    if (text.find(word_mark::mark(word_mark::Deleted)) == std::string::npos && text.find(word_mark::mark(word_mark::Edited)) == std::string::npos) return out;
-    json j = json::parse(text, nullptr, false);
-    if (!strip_marks(j)) return out;
+    std::string text = out.empty() ? body : out;
+    if (!word_mark::strip(text)) return out;
     vp_log("MessageLogger: took Cinder's invisible marks out of an outgoing message");
-    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+    return text;
 }
 
 void msglog_remember(const json& messages) {

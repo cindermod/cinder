@@ -199,6 +199,7 @@ DESCRIPTIONS = {
     "shown_notice_dismiss_click": "the notice bar's close click",
     "shown_notice_render_ret": "the notice bar drawing",
     "message_notice_new": "the notice bar message",
+    "global_banner_new": "the new notice bar",
     "string_clone": "a text copying helper",
     # Composer
     "submit_classify": "the code that sends your message",
@@ -365,7 +366,7 @@ GROUPS = [
     ("navigation", ("deep_link_",)),
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
     ("themes", ("theme_", "asset_")),
-    ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
+    ("notices", ("toast_", "shown_notice_", "message_notice_", "global_banner_", "smolstr_")),
     ("taskbar", ("tray_",)),
     ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),

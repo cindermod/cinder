@@ -3,13 +3,13 @@
   python installer/build.py            (runtime\\build.cmd must have built runtime\\out\\cindercore.dll)
 
 Steps: draw the icon, freeze launcher/cinder.py with the patcher into Cinder.exe (PyInstaller,
-one folder, no console), add cindercore.dll and the licenses (licenses.py) next to it, pack that folder into payload.bin (format in
-installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
+one folder, no console; its starter is compiled here, starter.py), add cindercore.dll and the licenses
+(licenses.py) next to it, pack that folder into payload.bin (format in installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
 Needs: pip install -r installer/requirements-build.txt (checked first); MSVC (vcvars64).
 brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
 PowerShell 5.1 with no other brotli decoder, so a Cinder.exe without it is not built.
 """
-import json, os, re, struct, subprocess, sys, shutil
+import contextlib, json, os, re, struct, subprocess, sys, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -154,11 +154,20 @@ def excluded():
     return out
 
 
-def freeze(icon):
+def freeze(icon, ver):
     need_requirements()
     need_brotli()
     work = os.path.join(OUT, "pyi")
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--name", "Cinder",
+    os.makedirs(work, exist_ok=True)
+    sys.path.insert(0, HERE)
+    import starter
+    import version_info
+    packager = starter.build(os.path.join(OUT, "starter"), VCVARS)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in (packager, os.environ.get("PYTHONPATH")) if p))
+    details = os.path.join(work, "Cinder.version")
+    with open(details, "w", encoding="utf-8") as f:
+        f.write(version_info.pyinstaller("Cinder.exe", ver))
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--noupx", "--name", "Cinder",
                     "--distpath", os.path.join(work, "dist"), "--workpath", os.path.join(work, "build"), "--specpath", work,
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
@@ -166,8 +175,26 @@ def freeze(icon):
                     "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
                     "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519", "--hidden-import", "net", "--hidden-import", "truststore",
                     *patcher_data(), *excluded(),
-                    "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
-    return os.path.join(work, "dist", "Cinder")
+                    "--icon", icon, "--version-file", details, os.path.join(REPO, "launcher", "cinder.py")], check=True, env=env)
+    app = os.path.join(work, "dist", "Cinder")
+    check_program(os.path.join(app, "Cinder.exe"), ver, os.path.join(packager, "PyInstaller", "bootloader", "Windows-64bit-intel", "runw.exe"))
+    return app
+
+
+def check_program(exe, ver, starter=None):
+    """The program says what it is (version_info.py), and its code is that of the starter compiled here."""
+    import pefile
+    import version_info
+    with contextlib.closing(pefile.PE(exe)) as pe:
+        said = {k.decode(): v.decode() for info in getattr(pe, "FileInfo", []) for part in info for table in getattr(part, "StringTable", [])
+                for k, v in table.entries.items()}
+        code = [s.get_data() for s in pe.sections if s.Name.startswith(b".text")]
+    if said != version_info.fields(os.path.basename(exe), ver):
+        sys.exit(f"{exe} has other version details than installer/version_info.py: {said}")
+    if starter:
+        with contextlib.closing(pefile.PE(starter)) as pe:
+            if code != [s.get_data() for s in pe.sections if s.Name.startswith(b".text")]:
+                sys.exit(f"{exe} was not made with {starter}")
 
 
 def write_app_list(app):
@@ -220,7 +247,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     icon = os.path.join(OUT, "cinder.ico")
     draw_icon(icon)
-    app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
+    app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon, version())
     check_brotli(app)
     check_truststore(app)
     if os.path.isfile(os.path.join(app, OLD_RUNTIME_DLL)):   # --no-freeze: left there by a build from before the new name
@@ -228,6 +255,7 @@ def main():
     shutil.copy2(dll, os.path.join(app, RUNTIME_DLL))
     sys.path.insert(0, HERE)
     import licenses
+    import version_info
     licenses.write(app)     # in the zip (make_manifest.py --collect) and in CinderInstaller.exe
     write_app_list(app)
     n = pack(app, os.path.join(OUT, "payload.bin"))
@@ -247,6 +275,7 @@ def main():
         f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n4 RCDATA "access.txt"\n')
         f.write('1 24 "../manifest.xml"\n')
         f.write('5 RCDATA "install.ps1"\n')
+        f.write(version_info.resource("CinderInstaller.exe", ver))
     # the script the watcher starts for a Discord version no release supports yet (installer.cpp set_update_check)
     sys.path.insert(0, os.path.join(REPO, "install"))
     from make_manifest import write_script
@@ -261,6 +290,7 @@ def main():
                 '/DELAYLOAD:winhttp.dll /DELAYLOAD:bcrypt.dll || exit /b 1\n')
     subprocess.run(["cmd", "/c", script], check=True)
     exe = os.path.join(OUT, "CinderInstaller.exe")
+    check_program(exe, ver)
     print(f"built {exe} ({os.path.getsize(exe) // 1024} KiB, {n} files, version {ver})")
 
 

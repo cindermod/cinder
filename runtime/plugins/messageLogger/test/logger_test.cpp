@@ -254,7 +254,7 @@ int main() {
     check(guard("PATCH", "/channels/900/messages/1", {{"content", "two" + M + " (edited)" + M}}) == "two (edited)", "guard: marks of old versions too");
     std::string forum = msglog_guard_outgoing("POST", "/channels/900/threads", json({{"name", "t"}, {"message", {{"content", "beta" + D}}}}).dump());
     check(!forum.empty() && parse(forum)["message"]["content"] == "beta" && parse(forum)["name"] == "t", "guard: a forum post as well");
-    check(guard("POST", "/channels/900/messages", {{"content", "\xe8\x91\x9b" + D + " b"}}) == "<unchanged>", "guard: a character that gives a CJK sign its shape stays");
+    check(guard("POST", "/channels/900/messages", {{"content", "a\xe2\x80\x8c\xf3\xa0\x84\x80 b"}}) == "<unchanged>", "guard: other invisible characters stay");
     settings(R"("editsInContent":true)");
     create("125", "45", "line one\nline two");
     check(content_of(edit("125", "45", "new")) == HIST + "new", "styled fallback: old version above, faded markers");

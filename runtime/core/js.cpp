@@ -2019,11 +2019,14 @@ bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rg
 }
 
 // Which painted texts plugins may colour (ui/role_colors.cpp; js/cinder.js userColorTexts). Never waits for JS.
+// "?": the question failed or was cut off, so the answer before still counts.
 bool cinder_js_user_color_texts(std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(10);
-    out = call_cinder("userColorTexts", {});
+    JsScope js(10, JsWork::paint);
+    bool threw = false;
+    out = call_cinder("userColorTexts", {}, &threw);
+    if (threw) out = "?";
     return true;
 }
 

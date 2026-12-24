@@ -22,7 +22,11 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
 } }));
 C.setSelected("c1", "g1");
 check("hoisted roles with a colour", wanted(), { headers: ["Mods"] });
-check("which it colours", C.userColor("roleHeader", "", "", "Mods"), String(0xabcdef));
+const timers = [];   // by hand: the harness lets node end while one is waiting
+globalThis.setTimeout = fn => timers.push(fn);
+check("which it colours: not before its list is made, outside of painting", C.userColor("roleHeader", "", "", "Mods"), "?");
+while (timers.length) timers.shift()();
+check("then it has the colour", C.userColor("roleHeader", "", "", "Mods"), String(0xabcdef));
 stored.set("RoleColorEverywhere.memberList", false);
 check("none with that setting off", wanted(), { headers: [] });
 stored.delete("RoleColorEverywhere.memberList");

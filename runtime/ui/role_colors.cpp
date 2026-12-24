@@ -28,8 +28,8 @@
 #include "core/hook_batch.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
-bool cinder_js_user_color_texts(std::string& out);                                     // core/js.cpp
 uint64_t cinder_js_open_guild();   // core/js.cpp
+bool cinder_js_user_color_texts(std::string& out);                                     // core/js.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -127,6 +127,11 @@ void refresh_wanted() {
     { std::lock_guard<std::mutex> lk(g_mu); if (now < g_wanted.next) return; }
     std::string s;
     if (!cinder_js_user_color_texts(s)) return;   // JS is busy: ask at the next text
+    if (s == "?") {   // names keep their colour; asked again in a second, not at every text
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_wanted.next = now + 1000;
+        return;
+    }
     Wanted w;
     w.next = now + 1000;
     if (!s.empty()) {
@@ -143,12 +148,12 @@ void refresh_wanted() {
 // "@Name" mention, "roleHeader" for a member list group header. 0xRRGGBB or -1. Called from the text
 // paint hook (plugins/messageLogger/render.cpp), so answers are kept for a while (ui/name_colors.h).
 int32_t role_colors_name(const char* kind, const char* name, size_t n) {
+    static NameColors colors;
     const std::string text(name, n);
-    if (!strcmp(kind, "roleHeader")) {
+    if (!strcmp(kind, "roleHeader")) {   // only the names plugins would colour are worth a call
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_wanted.all_headers && !g_wanted.headers.count(text)) return -1;
     }
-    static NameColors colors;
     return colors.get(kind, text, GetTickCount64(), cinder_js_open_guild, [&](int32_t* rgb) { return cinder_js_name_color(kind, text, rgb); });
 }
 

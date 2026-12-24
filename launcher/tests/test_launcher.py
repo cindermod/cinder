@@ -1572,7 +1572,7 @@ def test_every_result_has_a_number_of_its_own():
         text = f.read()
         assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in text
         assert f"if (code == {buildinfo.IN_USE})   // launcher/updater.py EXIT_IN_USE" in text
-        assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0)" in text
+        assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0, &refused)" in text
 
 
 def test_only_a_setup_that_has_ended_can_have_failed():
