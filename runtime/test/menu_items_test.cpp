@@ -124,6 +124,14 @@ int main() {
     check("a capacity no string has, or one below the length: none", [&] { return emoji_of(1ull << 63, still) == 0 && emoji_of(5, still) == 0; });
     check("a URL without an emoji: none", [&] { const std::string x = "https://cdn.discordapp.com/icons/123.webp"; return emoji_of(x.size(), x) == 0; });
 
+    // What a Linux menu builder gets: only ids give a menu plugin items.
+    const uint64_t user = 100000000000000001, guild = 100000000000000002, pointer = 0x7ffd12345678;
+    check("ids: a user, with and without a server", [&] { return menu_ids_ok(user, 0, 0) && menu_ids_ok(user, 1, guild); });
+    check("ids: only the tag's low byte says there is a server", [&] { return menu_ids_ok(user, 0xabcd00, pointer) && !menu_ids_ok(user, 0xabcd01, pointer); });
+    check("ids: no user", [&] { return !menu_ids_ok(0, 0, 0) && !menu_ids_ok(pointer, 1, guild) && !menu_ids_ok(~0ull, 1, guild); });
+    check("ids: a server that is none", [&] { return !menu_ids_ok(user, 1, 0) && !menu_ids_ok(user, 1, pointer); });
+    check("ids: a count, a pointer and all bits are none", [&] { return !menu_is_id(3) && !menu_is_id(pointer) && !menu_is_id(~0ull) && menu_is_id(user); });
+
     // Random items: nothing throws. 3000 menus of up to 5 items each, a fixed seed.
     std::mt19937 rng(20261223);
     int threw = 0;
