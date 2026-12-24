@@ -36,7 +36,7 @@ It fills in the login form and opens #general; Ctrl+C ends it. The options that 
 | Option | |
 |---|---|
 | `--folder DIR` | everything of this rig: home, logs, certificates, `rig.json`. One rig per folder, kept between starts |
-| `--display :91` | the X display; started if it isn't there. Default: a free one from :200. On your own desktop's display a click on a link can reach your running browser |
+| `--display :91` | the X display; started if it isn't there. Default: a free one from :200. |
 | `--shot FILE --once` | log in, wait (`--wait 8`), take a picture, end |
 | `--open NAME` | the channel or friend to open: `showcase`, `ideas`, `"Pixel Pancake"`, `friends` |
 | `--no-cinder` | Discord alone, to compare |
@@ -48,7 +48,7 @@ It fills in the login form and opens #general; Ctrl+C ends it. The options that 
 | `--keep-notices` | the bars at the top stay. Without it those of the first 20 seconds get a click on their close button, Cinder's too |
 | `--wayland` | the client in weston, which fills the display |
 | `--repo DIR`, `--runtime FILE` | another checkout or build |
-| `--env NAME=VALUE`, `-- ARGS` | for the client. `--env BROWSER=/bin/true` when a browser opens over it at the start |
+| `--env NAME=VALUE`, `-- ARGS` | for the client. Links open nothing; `--env BROWSER=firefox` when they should |
 | `--login` | stay at the login form |
 
 Several at once: each needs its own `--folder`; displays and ports are picked free by themselves.

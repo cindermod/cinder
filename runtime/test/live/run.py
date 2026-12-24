@@ -250,6 +250,7 @@ class Rig:
         proxy = f"http://127.0.0.1:{INSIDE_PORT}"
         return {"LANG": "C.UTF-8", **keep, "HOME": home, "XDG_RUNTIME_DIR": run, "SSL_CERT_FILE": os.path.join(f, "ca.pem"), "CURL_CA_BUNDLE": os.path.join(f, "ca.pem"), "SSL_CERT_DIR": run,
                 "HTTPS_PROXY": proxy, "https_proxy": proxy, "HTTP_PROXY": proxy, "http_proxy": proxy, "ALL_PROXY": proxy,
+                "BROWSER": "/bin/true",    # (xdg-open's: a page that the client opens would lie over it and get its keys)
                 "LIBGL_ALWAYS_SOFTWARE": "1", "LIBDISCORD_FAKE_AUDIO": "1", "CINDER_DATA_DIR": os.path.join(home, ".local", "share", "cinder"),
                 **dict(e.split("=", 1) for e in a.env)}
 
