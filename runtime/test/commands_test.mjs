@@ -24,6 +24,16 @@ const plain = { options: [{ name: "user", type: 6, required: true }, { name: "co
 check("commands without subcommands: name:value options as before", parseArgs(plain, 'loud:yes user:<@123456789012345678> count:3'),
     [{ name: "user", type: 6, value: "123456789012345678", focused: undefined }, { name: "count", type: 4, value: 3, focused: undefined }, { name: "loud", type: T.BOOLEAN, value: true, focused: undefined }]);
 
+// A mention picked from Discord's list: it only offers names after a space, and puts one behind the mention.
+const ID = "123456789012345678", got = (o, text) => parseArgs(o, text).map(a => a.value);
+check("a mention after a space", got(plain, `user: <@${ID}> count:3`), [ID, 3]);
+check("... a channel's and a role's", [got({ options: [{ name: "c", type: 7 }, { name: "n", type: 4 }] }, `c: <#${ID}> `), got({ options: [{ name: "r", type: 8 }, { name: "n", type: 4 }] }, `n:1 r: <@&${ID}>`)], [[ID], [ID, 1]]);
+const role = { options: [{ name: "role", type: 8, required: true }] };
+check("the only option needs no name", [`<@&${ID}> `, `role: <@&${ID}>`, `role:<@&${ID}>`, ID].map(t => got(role, t)), [[ID], [ID], [ID], [ID]]);
+const bad = (o, text) => { try { parseArgs(o, text); return "no error"; } catch (e) { return String(e); } };
+check("... and is still asked for", [bad(role, " "), bad(role, "@Moderators")], ["role is required", "role must be a mention or an id"]);
+check("a word after an empty option is not its value", got(plain, `user:<@${ID}> count: 3`), [ID]);
+
 // ATTACHMENT options: named on their own ("image", "image:", or with any value), they come with no
 // value; runCommand asks for the file with the Open dialog before execute() (petpet_test.mjs).
 const att = { options: [{ name: "image", type: 11 }, { name: "url", type: T.STRING }, { name: "n", type: 4 }] };

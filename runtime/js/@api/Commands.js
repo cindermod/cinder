@@ -81,12 +81,13 @@ export function findOption(args, name, fallbackValue) {
 }
 
 // "name:value" tokens (value may be quoted) -> { name: rawValue }.
-const TOKEN = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|(\S+))/g;
+// Discord only offers names after a space ("user: @Pi"), so a mention may have one before it.
+const TOKEN = /([\w-]+):(?:"((?:[^"\\]|\\.)*)"|\s*(<(?:@[!&]?|#)\d+>)|(\S+))/g;
 function tokenize(rest) {
     const out = {};
     const re = new RegExp(TOKEN);
     let m;
-    while ((m = re.exec(rest))) out[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3];
+    while ((m = re.exec(rest))) out[m[1]] = m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3] ?? m[4];
     return out;
 }
 // The words outside "name:value" tokens ("image" and "image:" for an ATTACHMENT option).
@@ -126,6 +127,8 @@ export function parseArgs(cmd, rest) {
         return text ? [{ name: opts[0].name, type: T.STRING, value: text, focused: undefined }] : [];
     }
     const raw = tokenize(rest);
+    // The only option needs no name: "/inrole @Moderators".
+    if (opts.length === 1 && opts[0].type !== T.ATTACHMENT && raw[opts[0].name] === undefined && rest.trim()) raw[opts[0].name] = rest.trim();
     const words = bareWords(rest);
     const args = [];
     for (const opt of opts) {

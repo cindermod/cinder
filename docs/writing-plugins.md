@@ -921,8 +921,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...` (on Linux Discord
   then shows that text as not sent: nobody else sees it): a command
-  whose only option is a string takes the rest of the line (`/track check this out`), others take
-  `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
+  with one option takes the rest of the line (`/track check this out`), others take
+  `option:value` pairs (`/petpet user: @someone delay:30`, quotes for spaces). Discord only offers names after
+  a space, so a mention may have one before it. `execute` may be
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
   returns; other commands send what they want themselves (`sendMessage`), and
   `sendBotMessage(channelId, { content })` shows a message only you see. An `ATTACHMENT` option is
