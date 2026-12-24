@@ -3,7 +3,7 @@
 # uninstalls on a fresh Windows and on Linux distributions (in containers), and scans the final files with Windows Defender.
 # It signs and publishes nothing, and there is no key and no login here. The files are unsigned and anybody can
 # download them, so they are kept for one day only.
-# Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/building.md).
+# Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/maintaining.md).
 # Discord itself is never downloaded here: the installer works with stand-ins. A real Discord is tested in our own machine.
 name: before-release
 

@@ -77,6 +77,18 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   install and answers "not available" until it is ported. Plugins' `native.cpp` (patches and
   helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
   ones in `runtime/platform/mac/`.
+- **Ported hooks.** `runtime/platform/win_arm64/` holds the ports, starting with the gateway
+  (`gateway_arm64.cpp`, from `platform/mac/gateway_mac.cpp`) and the REST traffic hooks
+  (`http_arm64.cpp`, from `http_mac.cpp`), then Cinder's own REST requests (`rest_arm64.cpp`, from
+  `rest_mac.cpp`; only with `on`, and only with the map's `rest_opts_size`), and the "Cinder Settings"
+  category in the settings sidebar (`settings_entry_arm64.cpp`, from `settings_entry_mac.cpp`; its pages
+  are empty until Cinder's own pages are ported). Their call and hook thunks
+  (`abi_arm64.asm`, assembled with `armasm64`: a result pointer goes to x8, the arguments from x0)
+  let the detours keep the Windows shape. `CINDER_ARM64_HOOKS` chooses what they do: unset or
+  `off` installs nothing; `passthru` hooks the same functions, only forwards, and logs counts and
+  kinds ("arm64 passthru:" lines: event names, op numbers, lengths, result tags, never contents);
+  `on` is the full behaviour. Offsets come only from the map: a part whose field is missing turns
+  itself off.
 - **The patch map.** A win arm64 map's entry loader (`.vpload`, `patcher/winarm64_patch.py`)
   loads `cindercore.dll` from Discord's folder; see `docs/patch-maps.md`.
 - **Checking without the tools.** `x64-detours` builds the same sources with the ARM64 build's
@@ -167,13 +179,10 @@ line then says not to share it.
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 | The Linux bundle on real distributions (docker or podman) | `sh install/tests/distros/run.sh --bundle dist/cinder-linux-x86_64.tar.gz all` |
 
-Every Windows release also needs `python runtime\test\run_all.py --vm`, run in a virtual machine for tests
-(`installer\tests\only_vm.cmd` says which one counts). It builds and runs each native test and fails on one that is red, doesn't
-build or isn't in its lists. The run without `--vm` works on any PC and is for everyday work. It is not enough for a release: it
-leaves out the seven tests that delete or strain something, and only builds two others. With `--vm` one of these two runs as
-well; the other, the settings window's, needs somebody to look at it.
+The Windows run without `--vm` works on any PC. It leaves out the seven tests that delete or strain something, and only builds
+two others. Those run with `--vm`, in a virtual machine for tests only (`installer\tests\only_vm.cmd` says which one counts).
 
-`install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](install.md#releasing))
+`install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
 in containers of Ubuntu, Debian, Fedora, Arch and openSUSE, as a normal user, and removes it again: missing packages, status and
 doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, and what an uninstall leaves. On
 Alpine, where Discord can't run, it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
@@ -205,21 +214,16 @@ The patcher tests that can check a real Discord build look for it in `_ref/` or 
 GitHub runs them (`.github/workflows/`). Its logs and files are public, so a test must not print anything private:
 - **checks**, on every pull request to main or develop and every push to them: type checks and linters (`tools/lint.py`, only new findings count),
   commit titles, the tests that the changed files can affect, on Linux and Windows x64, and the dry runs of the install scripts
-  (`install.ps1` with PowerShell 7 and with Windows' own). A pull request whose description alone changed isn't checked again.
+  (`install.ps1` with PowerShell 7 and with Windows' own). When only the description of a pull request changed, nothing is tested
+  again: that run waits for the full run on the same commit and gives its answer (`tools/checks_answer.py`). If the full run failed and
+  passes when it is run again, run that one again too.
   `python tools/checks.py pick --base
   origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the
   sanitizers. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also starts by hand (Actions, nightly, Run workflow).
-- **before-release**, by hand: builds the unsigned files for Windows and Linux, installs, updates and uninstalls on a fresh
-  Windows and on the Linux distributions of `install/tests/distros`, with stand-ins for Discord, and scans the files with Windows Defender.
 
 A picked Python test file in which every test is skipped fails, and so does a picked test that no job runs. If that is right, a
 list at the top of `tools/checks.py` needs an entry with the reason. `tools/lint_known.json` may only get shorter.
-
-Nothing that GitHub builds is signed today. Before that ever changes, everything the build downloads has to be pinned by its
-hash: the packages in `installer/requirements-build.txt`, and the packages that the Linux build installs in its containers. The
-images themselves, and with them Rust, are pinned in `runtime/tools/build_linux_release.sh` and `scanner/build_release.sh`, which
-say how to get a newer one.
 
 ## Linux: the scanner, `scanner/` (cinder-scan)
 

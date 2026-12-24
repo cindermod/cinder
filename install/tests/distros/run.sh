@@ -4,7 +4,7 @@
 #   sh install/tests/distros/run.sh --bundle dist/cinder-linux-x86_64.tar.gz all
 #   DOCKER=podman sh install/tests/distros/run.sh --bundle ... fedora debian-12
 #
-#   --bundle FILE     the bundle of `python3 install/make_manifest.py --collect dist` (docs/building.md says how to build it)
+#   --bundle FILE     the bundle of `python3 install/make_manifest.py --collect dist` (docs/maintaining.md, Releasing, says how to build it)
 #   --prepared DIR    what prepare.py made of it, to use it again
 #   --discord FILE    also scan a real Discord (its bin/discord-phoenix). It is only read, never started
 #   --keep-images     leave the images that this run had to download
