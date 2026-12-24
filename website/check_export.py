@@ -87,11 +87,13 @@ def check_release(page, text, release):
     offered = [name for name in ('installer', 'powershell', 'shell') if release[name] in text]
     if offered and not release['released']:
         raise ValueError(f'{page}: offers the {offered[0]} before the release')
-    if release['released'] and page == 'index.html' and offered != names:
+    if release['released'] and page in ('index.html', 'install.html') and offered != names:
         raise ValueError(f'{page}: offers {offered}, not {names}')
 
 
 def check_preview(preview=False):
+    if f"/{RELEASE['version']}/" not in RELEASE['installer']:
+        raise ValueError('release.json: the installer has another version')
     check_authors()
     pages = {}
     for page in OUTPUT.glob('*.html'):
@@ -121,7 +123,10 @@ def check_preview(preview=False):
         for tag, attr, link in page.links:
             target = urlsplit(link)
             if tag == 'a' and attr == 'href':
-                if link == DISCORD or (name == 'index.html' and RELEASE['released'] and link == RELEASE['installer']):
+                if link == DISCORD:
+                    continue
+                if RELEASE['released'] and (link == RELEASE['installer'] and name in ('index.html', 'install.html')
+                                            or link == RELEASE['github'] and name == 'index.html'):
                     continue
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue

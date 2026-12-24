@@ -112,6 +112,9 @@ export default function GetCinder() {
                 <a className="big-button" href={release.installer}>
                   Download the installer
                 </a>
+                <p className="fine">
+                  Or get it from <a href={release.github}>GitHub’s release page</a>.
+                </p>
                 <p className="or">Or paste this into PowerShell:</p>
                 <Copy text={release.powershell} label="Copy the PowerShell command" />
                 <p className="fine">

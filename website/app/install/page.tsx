@@ -1,8 +1,12 @@
 import { SiteText } from '../../components/Site';
 import PlatformPicker from '../../components/PlatformPicker';
 import Platforms from '../../components/Platforms';
+import Copy from '../../components/Copy';
 import links from '../../components/links.json';
+import release from '../../components/release.json';
 export const metadata = { title: 'Install Cinder' };
+
+const windows = release.released && release.systems.includes('windows');
 
 function SetupHeading({ system }: { system: string }) {
   return (
@@ -23,8 +27,17 @@ export default function Install() {
           <SiteText field="">Install Cinder</SiteText>
         </h1>
         <p className="lead">
-          <strong>In testing</strong> Public installers aren’t available yet. Here’s how setup will work
-          for Discord Phoenix.
+          {windows ? (
+            <>
+              <strong>Out now</strong> Cinder {release.version} is here for Windows. Mac and Linux come after it,
+              so their steps show how setup will work.
+            </>
+          ) : (
+            <>
+              <strong>In testing</strong> Public installers aren’t available yet. Here’s how setup will work for
+              Discord Phoenix.
+            </>
+          )}
         </p>
 
         <div className="platform-heading">
@@ -64,7 +77,16 @@ export default function Install() {
                   <li>
                     <h3>Open the installer</h3>
                     <p>
-                      Once the release is available, open <code>CinderInstaller.exe</code>. It finds the
+                      {windows ? (
+                        <>
+                          <a href={release.installer}>Download the installer</a> and open it.
+                        </>
+                      ) : (
+                        <>
+                          Once the release is available, open <code>CinderInstaller.exe</code>.
+                        </>
+                      )}{' '}
+                      It finds the
                       Discord apps on your PC. You won’t need administrator rights.
                     </p>
                   </li>
@@ -90,10 +112,18 @@ export default function Install() {
                   <li>
                     <h3>Open PowerShell</h3>
                     <p>
-                      Use PowerShell 5.1 or 7. Once it’s available, start the official{' '}
-                      <code>install.ps1</code> installer. It checks for Discord and can offer Phoenix if
+                      Use PowerShell 5.1 or 7.{' '}
+                      {windows ? (
+                        'Paste the command below to start the installer.'
+                      ) : (
+                        <>
+                          Once it’s available, start the official <code>install.ps1</code> installer.
+                        </>
+                      )}{' '}
+                      It checks for Discord and can offer Phoenix if
                       it’s missing.
                     </p>
+                    {windows && <Copy text={release.powershell} label="Copy the PowerShell command" />}
                   </li>
                   <li>
                     <h3>Choose a channel</h3>
