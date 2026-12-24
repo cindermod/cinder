@@ -912,13 +912,15 @@ bool nav_menus_install() {
         }
 #endif
         if (g_fn[f]) found++;
-        else if (f < KIND_BUILD || !kinds_optional)
+    }
+    for (int f = 0; f < kFns; f++) {
+        // A build has either these three or what they were inlined from.
+        const Fn instead = f == ITEM_NEW ? ITEM_INNER : f == PUSH_A ? GROW_A : f == PUSH_B ? GROW_B : kFns;
+        if (g_fn[f] || (instead != kFns && g_fn[instead]) || (f >= KIND_BUILD && kinds_optional)) continue;
 #if defined(__linux__)
-            if (f == RC_ALLOC) vp_log("menus: menu_chain_alloc not found on this build");
-            else vp_log("menus: %s not found on this build", kDef[f]);
-#else
-            vp_log("menus: %s not found on this build", kDef[f]);
+        if (f == RC_ALLOC) { vp_log("menus: menu_chain_alloc not found on this build"); continue; }
 #endif
+        vp_log("menus: %s not found on this build", kDef[f]);
     }
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).
