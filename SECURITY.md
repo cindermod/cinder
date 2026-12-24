@@ -146,7 +146,7 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
-- **Your token:** Cinder doesn't read your login token. It hides it from plugins and passes it on to Discord unread.
+- **Your token:** Cinder doesn't read your login token. The most it does is hide it from plugins and pass it on to Discord unread.
   "Unread" means that nothing is taken out of the token or worked out from it. Cinder does handle the messages that have
   it in them: IDENTIFY and RESUME, with which Discord's client signs in, and READY, which can bring a new one. On
   Windows, Linux and macOS, Cinder's JavaScript and the plugins get these messages without the token. What native code does:
