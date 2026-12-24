@@ -500,6 +500,22 @@ def test_a_package_at_fault_is_not_loaded_again_for_a_while():
                 assert h.state["state"] == LD.READY and downloads(h) == 2 and len(h.questions) == (mode == "notify")
 
 
+def test_a_half_download_that_was_damaged_starts_again_once():
+    for sha, wanted in ((None, 2), ("0" * 64, 2)):            # (the half goes on, then the whole one: good, or wrong as well)
+        with home(mode="auto") as h:
+            h.server.offer(NEW, fresh(NEW), sha=sha)
+            h.server.stop_after = 4000
+            h.look()
+            half, = (os.path.join(os.path.dirname(h.folder), n) for n in h.beside())
+            with open(half, "r+b") as f:
+                f.write(b"\0" * 500)
+            h.server.stop_after = None
+            h.server.asked.clear()
+            h.look()
+            assert [start for p, start in h.server.asked if p != "/latest"] == [4000, 0] and downloads(h) == wanted
+            assert (h.state.get("state") == LD.READY) == (sha is None) and bool(h.state.get("skip")) == (sha is not None)
+
+
 def test_a_clock_too_far_ahead_downloads_once():
     for mode in ("auto", "notify"):
         with home(mode=mode) as h:

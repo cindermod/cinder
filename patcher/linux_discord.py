@@ -472,6 +472,7 @@ def fetch(folder, offer, opener):
     have = os.path.getsize(path) if os.path.isfile(path) and not os.path.islink(path) else 0
     if have and _sha256(path) == offer["sha256"]:   # (from a look that failed after the download)
         return path
+    resumed = have > 0
     if not have:
         with contextlib.suppress(OSError):
             os.remove(path)
@@ -507,6 +508,8 @@ def fetch(folder, offer, opener):
             raise OSError(f"the download stopped at {have} of {size} bytes")
     if _sha256(path) != offer["sha256"]:
         os.remove(path)
+        if resumed:   # (the half that was here can be what is wrong, after a power cut)
+            return fetch(folder, offer, opener)
         raise BadPackage("the package Discord's server sent has the wrong SHA-256")
     return path
 
