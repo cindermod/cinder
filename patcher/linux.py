@@ -1894,6 +1894,59 @@ def keep_links():
             subprocess.call(["xdg-mime", "default", now, "x-scheme-handler/discord"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+LINKS = "x-scheme-handler/discord="
+
+
+def links_choice():
+    """(mimeapps.list, its lines, the number of the one that says which app opens discord:// links, the apps it names),
+    from [Default Applications]; None and [] when it says nothing."""
+    path = os.path.realpath(os.path.join(config_dir(), "mimeapps.list"))   # (people keep it as a link into their dotfiles)
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            lines = f.read().splitlines(keepends=True)
+    except OSError:
+        lines = []
+    section = ""
+    for n, line in enumerate(lines):
+        if line.startswith("["):
+            section = line.strip()
+        elif section == "[Default Applications]" and line.startswith(LINKS):
+            return path, lines, n, [app for app in line.strip()[len(LINKS):].split(";") if app]
+    return path, lines, None, []
+
+
+def note_links(conf):
+    """What opened discord:// links before Cinder's handler, for give_back_links. A reinstall finds Cinder's: the note stays."""
+    apps = links_choice()[3]
+    if not any(app in desktop_files(conf) for app in apps):
+        conf["links_before"] = apps
+
+
+def give_back_links(conf, names):
+    """Cinder's handler (one of names) is gone: discord:// links open what they did before. Discord's own, put back in its
+    place or written by Discord since, stays the choice."""
+    path, lines, n, apps = links_choice()
+    gone = {name for name in names if not os.path.lexists(os.path.join(apps_dir(), name))}
+    if not gone.intersection(apps):
+        return
+    before = conf.get("links_before")
+    now = [app for app in apps if app not in gone]
+    now += [app for app in before if isinstance(app, str) and app not in now] if isinstance(before, list) else []
+    lines[n:n + 1] = [LINKS + ";".join(now) + "\n"] if now else []
+    text = "".join(lines)
+    try:
+        if text.strip() in ("", "[Default Applications]"):   # it was made for this line
+            os.remove(path)
+        else:
+            fd, new = tempfile.mkstemp(prefix=".mimeapps.list.", dir=os.path.dirname(path))
+            with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(text)
+            shutil.copymode(path, new)
+            os.replace(new, path)
+    except OSError as e:
+        log(f"{path} still names {', '.join(sorted(gone.intersection(apps)))} for discord:// links: {e}")
+
+
 def write_desktop(root, launcher, conf):
     """The menu entry and the discord:// handler under Phoenix's own desktop id, so they replace
     Phoenix's; files Cinder did not write are saved in <root>/backup first (keep.py): the first one is what
@@ -1986,6 +2039,8 @@ def install(a, root):
         app = copy_app(root, runtime, scanner)
         conf.update({"runtime": os.path.join(app, "libcinder.so"), "cli": os.path.join(app, "patcher", "linux.py"),
                      "version": open(os.path.join(app, "VERSION")).read().strip()})
+    if desktop_files(conf):
+        note_links(conf)
     save_conf(root, conf)
     if not os.environ.get("CINDER_SELF_UPDATE"):
         # A fresh install (or install.sh --update): no earlier self-update to finish or roll back
@@ -2011,7 +2066,9 @@ def install(a, root):
                 os.remove(os.path.join(root, f))
                 log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
     if old_desktop != desktop_files(conf):
-        remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
+        gone = [n for n in old_desktop if n not in desktop_files(conf)]
+        remove_desktop(root, gone)
+        give_back_links(conf, gone)
     try:
         write_desktop(root, launcher, conf)
     except OSError as e:
@@ -2416,6 +2473,7 @@ def uninstall(root, purge, force, keep_phoenix=False):
     if remove_desktop(root, names, conf_lost=not conf):   # only this program can: it stays
         sys.exit("cinder: not uninstalled yet: a menu entry of Discord's could not be put back (above). "
                  "Then uninstall again. Settings, backups and Cinder itself were not deleted.")
+    give_back_links(conf, names)
     left = []
     here = set(os.listdir(root)) if os.path.isdir(root) else set()
     ours = our_folders(root)

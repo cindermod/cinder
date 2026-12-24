@@ -43,7 +43,7 @@ def write(path, text, mode=None):
     return path
 
 
-def fake_install(h, checkout):
+def fake_install(h, checkout, desktop_id="none"):
     """linux.install() from a checkout (install-linux.sh next to it) or a release bundle."""
     repo = os.path.join(h.home, "src" if checkout else "bundle")
     write(os.path.join(repo, "VERSION"), "0.9.0+test\n")
@@ -57,7 +57,7 @@ def fake_install(h, checkout):
         os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o755)
     else:          # the bundle's
         write(os.path.join(repo, linux.SCANNER), ELF, 0o755)
-    a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
+    a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id=desktop_id, bindir=None)
     assert linux.install(a, h.root) == 0
 
 
@@ -538,6 +538,58 @@ def test_links_stay_with_the_regular_discord_alongside():
             linux.write_desktop(h.root, "/bin/cinder", {"desktop_id": "none"})
             want = [["xdg-mime", "default", now, "x-scheme-handler/discord"]] if kept else []
             assert [c for c in h.calls if c[0] == "xdg-mime"] == want, h.calls
+
+
+def test_the_uninstall_gives_the_links_back():
+    """The app for discord:// links in mimeapps.list: a handler that is gone isn't named any more, and an earlier choice returns."""
+    if os.name != "posix":
+        raise unittest.SkipTest("Linux only: ~/.config/mimeapps.list")
+    ours, key = linux.desktop_files({}), linux.LINKS
+    other = "[Added Associations]\n" + key + "discord.desktop;\n\n[Default Applications]\ntext/html=firefox.desktop\n"
+    for before, after in ((None, None), ("[Default Applications]\n", None), (other, other),
+                          (other + key + "discord.desktop;\n", other + key + "discord.desktop\n"),
+                          (other + key + "a.desktop;b.desktop\nx=y\n", other + key + "a.desktop;b.desktop\nx=y\n")):
+        for reinstall in (False, True):
+            with temp_home() as h:
+                path = os.path.join(h.home, ".config", "mimeapps.list")
+                if before:
+                    write(path, before)
+                conf = {}
+                for _ in range(1 + reinstall):
+                    linux.note_links(conf)
+                    text = open(path).read() if os.path.exists(path) else "[Default Applications]\n"
+                    lines = [ln for ln in text.split("[Default Applications]\n")[1].splitlines(True) if not ln.startswith(key)]
+                    write(path, text.split("[Default Applications]\n")[0] + "[Default Applications]\n" + "".join(
+                        [ln for ln in lines if ln != "x=y\n"] + [key + ours[1] + "\n"] + [ln for ln in lines if ln == "x=y\n"]))
+                linux.give_back_links(conf, ours)
+                assert (open(path).read() if os.path.exists(path) else None) == after, (before, reinstall)
+    with temp_home() as h:       # Discord's own handler is there: it stays the choice, and so does another app's
+        path = write(os.path.join(h.home, ".config", "mimeapps.list"), f"[Default Applications]\n{key}{ours[1]}\n")
+        write(os.path.join(linux.apps_dir(), ours[1]), "[Desktop Entry]\n")
+        linux.give_back_links({"links_before": ["discord.desktop"]}, ours)
+        assert open(path).read() == f"[Default Applications]\n{key}{ours[1]}\n"
+        write(path, f"[Default Applications]\n{key}mine.desktop\n")
+        os.remove(os.path.join(linux.apps_dir(), ours[1]))
+        linux.give_back_links({"links_before": ["discord.desktop"]}, ours)
+        assert open(path).read() == f"[Default Applications]\n{key}mine.desktop\n"
+
+
+def test_install_and_uninstall_use_the_note_about_links():
+    if os.name != "posix":
+        raise unittest.SkipTest("Linux only: ~/.config/mimeapps.list")
+    ours, key = linux.desktop_files({}), linux.LINKS
+    with temp_home() as h:
+        path = write(os.path.join(h.home, ".config", "mimeapps.list"), f"[Default Applications]\n{key}discord.desktop\n")
+        write_desktop = linux.write_desktop
+        linux.write_desktop = lambda *a: (write_desktop(*a), write(path, f"[Default Applications]\n{key}{ours[1]}\n"))
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=True, desktop_id=None)
+        finally:
+            linux.write_desktop = write_desktop
+        assert linux.load_conf(h.root)["links_before"] == ["discord.desktop"]
+        quiet_uninstall(h, purge=False)
+        assert open(path).read() == f"[Default Applications]\n{key}discord.desktop\n"
 
 
 def test_only_an_installer_that_shows_the_scan_keeps_it_from_notifying():

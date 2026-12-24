@@ -346,7 +346,7 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     watcher (`Cinder.exe --watch`, every 2 minutes) puts Cinder's back (`launcher.json`
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
-    entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
+    entries and the app that opened those links before are restored by linux.py), and the script adds a `~/.local/bin/discord` command
     (an existing one is moved to `backup/bin/` and put back). The command runs the launcher by its
     path in single quotes, so a home folder with a quote, `$` or backtick in it works.
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
