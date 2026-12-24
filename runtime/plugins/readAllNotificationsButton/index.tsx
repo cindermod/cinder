@@ -100,6 +100,8 @@ export default definePlugin({
     description: "Read all server notifications with a single button click!",
     tags: ["Notifications", "Shortcuts"],
     authors: [Devs.kemo],
+    privacy: [],
+    security: [],
 
     contextMenus: {
         "guild-context"(children) { addItem(children); },

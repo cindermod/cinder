@@ -42,6 +42,8 @@ export default definePlugin({
     description: "Customize how users appear in your Discord client.",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Ven],
+    privacy: [],
+    security: [],
     settings,
 
     contextMenus: {

@@ -56,7 +56,7 @@ def test_reports_are_identical_and_read_only(home, monkeypatch, capsys):
     (home / "install.conf").write_text("discord_build=private\ndiscord_build=2.0.101989\n")
     (home / "health.json").write_text(json.dumps({"entries": [
         {"kind": "hook", "name": "private name", "ok": False, "why": "private failure"}]}))
-    for name in ("vpcore.log", "launcher.log", "symbols-cache.json"):
+    for name in ("cindercore.log", "vpcore.log", "launcher.log", "symbols-cache.json"):
         (home / name).write_text("private log")
     before = {p: p.read_bytes() for p in home.iterdir()}
     real_open = builtins.open
@@ -168,3 +168,18 @@ def test_shell_routes_share_before_automatic_work():
     route = linux.LAUNCHER.index("--share|--share=*")
     assert linux.LAUNCHER.index("--) break") < route < linux.LAUNCHER.index("--check-update")
     assert 'exec "$py" "$cli" "$@"' in linux.LAUNCHER[route:].splitlines()[0]
+
+
+def test_health_reads_the_old_log_only_without_a_new_one(tmp_path, capsys):
+    """An update leaves vpcore.log (the log's name before 1.0.0) where it is: it is read while there is no cindercore.log."""
+    root = tmp_path / "data"
+    root.mkdir()
+    start = linux.buildinfo.LOG_FIRST + "12:00:01.000 vpcore loaded: pid=1\n"
+    (root / "vpcore.log").write_text(start + "12:00:01.250 the old part: off on this build\n")
+    linux.print_health(str(root))
+    out = capsys.readouterr().out
+    assert "the old part: off" in out and "(vpcore.log)" in out
+    (root / "cindercore.log").write_text(start + "12:00:01.250 the new part: off on this build\n")
+    linux.print_health(str(root))
+    out = capsys.readouterr().out
+    assert "the new part: off" in out and "the old part" not in out and "(cindercore.log)" in out
