@@ -5,6 +5,7 @@ import os
 import sys
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -154,3 +155,139 @@ def test_a_missing_row_is_missing_alone(monkeypatch):
     assert phxpatch._lxn("ui_select_new")(None) == 1
     with pytest.raises(phxpatch.PatchError, match="ui_switch_row: not found"):
         phxpatch._lxn("ui_switch_row")(None)
+
+
+# The searches themselves (_linux_native_find and _linux_native_text) on a made-up program: the bytes that
+# they look for, and the instructions as text. Every step of phxpatch runs, only the disassembler is replaced.
+BASE = 0x1000
+(FLEX, COL, DIV, NOT_DIV, STYLE, ITEMS, GAP, SPACING, PUSH, DIV_ANY, STR_ANY, TO_STR, KID_DIV, KID_STR, KID_SHARED, IDENT, PUSH_ANY,
+ KID_ANY, SWITCH, LABEL, ABOUT, PAGE, INPUT_ANY, KID_INPUT, INPUT, HINT, HELPER, THUNK, INSERT, INSERT_2, SET_TEXT, CALLERS, A, B, C) = (
+    range(BASE, BASE + 35 * 0x400, 0x400))
+FORMS, OVERLAY = 0x20000, 0x20008                                        # the Locations of forms.rs and overlay.rs
+NAMES = {"/src/forms.rs": 0x30000, "text_input::TextInput": 0x30100, "field_state::FieldState": 0x30200}
+MOVE_DIV, MOVE_SWITCH = "mov edx, 0x88", "mov edx, 0x2c8"
+
+
+class Program:
+    """What phxpatch.ElfImage offers these searches: {address: (instructions, bytes at its start, size)}."""
+    is_elf, text_rva, _got_by_site = True, BASE, {}
+
+    def __init__(self, functions):
+        self.data, self.ins, self.size = bytearray(CALLERS + 0x2000 - BASE), {}, {}
+        for at, (lines, raw, size) in functions.items():
+            self.data[at - BASE:at - BASE + len(raw)] = raw
+            self.size[at] = size
+            for i, line in enumerate(lines):
+                mnemonic, _, ops = line.partition(" ")
+                here = at + 4 * i
+                if ops.startswith("rsi, @"):                             # a Location: its distance from here
+                    ops = f"rsi, [rip + {int(ops[6:], 16) - here - 4:#x}]"
+                self.ins[here] = SimpleNamespace(address=here, size=4, mnemonic=mnemonic, op_str=ops)
+        self.text = np.frombuffer(self.data, dtype=np.uint8)
+        calls = sorted((int(x.op_str, 16), at) for at, x in self.ins.items() if x.mnemonic == "call")
+        self._lx_calls = tuple(np.array(column, dtype=np.int64) for column in zip(*calls))
+
+    def func_of(self, rva):
+        at = next((f for f, size in self.size.items() if f <= rva < f + size), None)
+        if at is None:
+            raise phxpatch.PatchError("no function here")
+        return at, at + self.size[at]
+
+    def disasm(self, lo, hi):
+        return [x for at, x in sorted(self.ins.items()) if lo <= at < hi]
+
+    def strings(self, text):
+        return [at for name, at in NAMES.items() if text.endswith(name)]
+
+    def refs(self, at):
+        return {NAMES["text_input::TextInput"]: [INPUT_ANY], NAMES["field_state::FieldState"]: [HELPER]}.get(at, [])
+
+    def got_calls(self):
+        return [], [], []
+
+    def rva_to_off(self, rva):
+        return rva - BASE
+
+
+def call(*targets):
+    return [f"call {t:#x}" for t in targets]
+
+
+def program(monkeypatch, functions):
+    """The parts that the searches need before they get to the row and the field, and these functions."""
+    hexed = bytes.fromhex
+    push = lambda at: hexed("488d7b404889e6e8") + (PUSH - at - 12).to_bytes(4, "little", signed=True)  # noqa: E731
+    both = call(STYLE) + [MOVE_DIV]
+    known = {
+        FLEX: ([MOVE_DIV], hexed("488b80b0030000c6807702000001")), COL: ([MOVE_DIV], hexed("488b80b0030000c6807802000001")),
+        ITEMS: (both, hexed("c6807902000004")), GAP: (both, hexed("488948b8010000488948c0010000")), SPACING: ([], hexed("50400fb6c7f30f2ac0")),
+        DIV_ANY: ([MOVE_DIV], b""), KID_DIV: (call(DIV_ANY, PUSH) + [MOVE_DIV], push(KID_DIV)),
+        KID_STR: (call(TO_STR, STR_ANY, PUSH) + [MOVE_DIV], push(KID_STR)),
+        KID_SHARED: (call(STR_ANY, PUSH) + [MOVE_DIV], push(KID_SHARED)), IDENT: ([], hexed("4889f80f10060f104e100f114f100f1107c3")),
+        KID_ANY: (call(IDENT, PUSH_ANY) + ["mov rdi, rbx", MOVE_DIV], b""),
+        SWITCH: (["mov ebp, ecx", "mov byte ptr [rsp + 8], 0x18", "mov qword ptr [rsp + 0x10], rsi", "mov qword ptr [rsp + 0x18], rdx",
+                  "mov byte ptr [rbx + 0x2c0], bpl", "mov edx, 0x1a0", "mov qword ptr [rbx + 0x2b0], 0"], hexed("c683c302000002")),
+        LABEL: ([], hexed("0fb686980000003cff")), ABOUT: ([], hexed("488d86b000000048c74330ffffffff")),
+        PAGE: (call(DIV, FLEX, DIV, FLEX, DIV, FLEX, NOT_DIV, FLEX, LABEL, ABOUT, INPUT, HINT, KID_INPUT), bytes(0x30) + hexed("c8020000")),
+        INPUT_ANY: (["mov edx, 0x310"], b""), KID_INPUT: (call(INPUT_ANY) + [MOVE_DIV], b""), INPUT: ([], hexed("534889fb4881c798020000")),
+        HINT: (["lea r14, [rsi + 0x1d8]", "mov edx, 0x310"], b""), HELPER: ([], b""), THUNK: ([], hexed("534889d14889f24889fb31f6e8")),
+        **{at: ([], b"") for at in (DIV, NOT_DIV, STYLE, PUSH, STR_ANY, TO_STR, PUSH_ANY, INSERT, INSERT_2, SET_TEXT)}}
+    monkeypatch.setattr(phxpatch, "_qwords", lambda img: [(FORMS, np.array([NAMES["/src/forms.rs"], 0x30300], dtype=np.uint64))])
+    return Program({**{at: (*what, 0x80) for at, what in known.items()}, **functions})
+
+
+def row(place, *cleanup, after=()):
+    """A row around a Switch: a div with this Location, the spacing scale, the Switch moved in."""
+    return [f"lea rsi, @{place:x}", *call(DIV, SPACING), *after, MOVE_SWITCH, "ret", *call(*cleanup)], b"", 0x80
+
+
+def find_row(monkeypatch, functions):
+    """(what _linux_native_find had found, the symbols missed alone) when it got to the Button, which isn't there."""
+    cache = {}
+    with pytest.raises(phxpatch.PatchError, match="ui_button: ") as stop:
+        phxpatch._linux_native_find(program(monkeypatch, functions), cache)
+    found = next(at.frame.f_locals for at in stop.traceback if at.name == "_linux_native_find")
+    return found["S"], cache["_alone"]
+
+
+def test_the_search_takes_the_row_of_forms_rs(monkeypatch):
+    # B is another copy of A with a cleanup of its own; C, called most, has the Location of overlay.rs and mentions forms.rs
+    twin = row(OVERLAY, after=[f"lea rsi, @{FORMS:x}"])
+    functions = {A: row(FORMS, INSERT), B: row(FORMS, INSERT_2), C: twin, CALLERS: (call(A, B, B, C, C, C), b"", 0x80)}
+    found, alone = find_row(monkeypatch, functions)
+    assert (found["ui_div"], found["ui_spacing"], found["ui_switch_row"], alone) == (DIV, SPACING, B, {})
+
+
+@pytest.mark.parametrize("functions, why", [
+    ({C: row(OVERLAY)}, "ui_switch_row: not found"),
+    ({C: ([x for x in row(FORMS)[0] if x != MOVE_SWITCH], b"", 0x80)}, "ui_switch_row: not found"),
+    ({A: row(FORMS), B: row(FORMS, after=call(SET_TEXT))}, "ui_switch_row: 2 different functions fit"),
+])
+def test_the_search_goes_on_without_the_row(monkeypatch, functions, why):
+    found, alone = find_row(monkeypatch, functions)
+    assert "ui_switch_row" not in found and found["ui_switch_inner_description"] == ABOUT and alone == {"ui_switch_row": why}
+
+
+def new_field(insert, lines=FIELD):
+    """FIELD (or a twin) with the calls of this program, as long as a real one."""
+    for old, new in (("0x880", HELPER), ("0x900", THUNK), ("0x980", insert), ("0xb00", SET_TEXT), ("0xa00", TO_STR)):
+        lines = lines.replace(f"call {old}", f"call {new:#x}")
+    return [line.split(" ", 1)[1] for line in lines.splitlines() if " " in line], b"", 0x140
+
+
+def test_the_search_takes_the_plain_field(monkeypatch):
+    functions = {A: new_field(INSERT), B: new_field(INSERT_2), C: new_field(INSERT, PLACEHOLDER),
+                 CALLERS: (call(A, B, B, C, C, C), b"", 0x80)}
+    found = {}
+    with pytest.raises(phxpatch.PatchError, match="ui_field_state_text"):    # the next one isn't in this program
+        phxpatch._linux_native_text(program(monkeypatch, functions), found, {})
+    assert (found["ui_text_input_new"], found["ui_field_state_new"]) == (INPUT, B)
+
+
+@pytest.mark.parametrize("functions, why", [
+    ({C: new_field(INSERT, PLACEHOLDER)}, "ui_field_state_new: not found"),
+    ({A: new_field(INSERT), B: new_field(INSERT, FIELD.replace("54 mov", "52 nop\n54 mov"))}, "ui_field_state_new: 2 different functions fit"),
+])
+def test_the_search_stops_without_one_plain_field(monkeypatch, functions, why):
+    with pytest.raises(phxpatch.PatchError, match=why):
+        phxpatch._linux_native_text(program(monkeypatch, functions), {}, {})
