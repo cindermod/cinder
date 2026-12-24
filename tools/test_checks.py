@@ -158,9 +158,22 @@ def test_only_a_new_description_tests_nothing_and_stops_nothing():
     assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, True]
     assert "$RESULTS" in steps[0] and steps[2].endswith("        run: python3 tools/checks_answer.py\n") and "continue-on-error" not in whole
     assert not re.search(r"^    name:", jobs[-1], flags=re.M)       # the rules ask for "checks", in every run
-    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}\n" in whole
     assert "\nrun-name: \"${{ github.event.pull_request && format((" + only + ") && '#{0}, only the description: {2}' || '#{0} into {1}: {2}', " \
         "github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}\" " in whole
+
+
+def test_a_stopped_run_does_not_hold_the_new_one_back():
+    """Each job stops its own older one. "checks" is in no group and is never skipped: in a stopped run it is red, whenever it gets a machine."""
+    whole = checks.text(".github/workflows/checks.yml")
+    only = "github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
+    key = "${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}"
+    head, rest = whole.split("\njobs:\n")
+    assert "\nconcurrency:" not in head
+    jobs = re.split(r"^  ([\w-]+):[^\n]*\n", rest, flags=re.M)
+    for name, body in zip(jobs[1::2], jobs[2::2]):
+        own = f"    concurrency:\n      group: checks-{key}-{name}\n      cancel-in-progress: true\n"
+        assert body.count("concurrency:") == (name != "checks") and (name == "checks" or own in body), name
+    assert jobs[-2] == "checks" and jobs[-1].startswith("    if: always()\n") and "cancelled()" not in rest
 
 
 def full(n, name="#5 into develop: fix: x", status="completed", conclusion: Optional[str] = "success", head="c1", event="pull_request"):
