@@ -16,6 +16,8 @@ done
 out=$(mktemp -d "$fix/run-XXXXXX") || exit 2
 echo "transcripts in $out"
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/own_home.sh"
+own_home "$out/own" || exit 2   # nothing below finds a Cinder that is installed here
 script=$here/../install.sh
 # No questions: a dry run started from a terminal would wait for an answer on /dev/tty.
 export CINDER_TEST_NO_TTY=1
@@ -909,4 +911,5 @@ PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
 has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
+own_home_end || fail=$((fail + 1))
 exit $fail
