@@ -398,7 +398,9 @@ def run(picked, minutes, within=None):
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
             code, said = start(command, folder, min(minutes * 60, end - began))
-            last = (said.strip().splitlines() or [""])[-1][:120]
+            # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
+            result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
+            last = (result or said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
