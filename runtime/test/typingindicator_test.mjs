@@ -21,7 +21,7 @@ const flux = (type, d) => C.flux(type, JSON.stringify({ op: 0, t: type, d }));
 const ids = Array.from({ length: 80 }, (_, i) => String(i + 2));
 flux("READY", {
     user: { id: "1", username: "me" }, users: [...ids, "99"].map(id => ({ id, username: "u" + id, avatar: id === "99" ? null : "a" + id })),
-    guilds: [{ id: "10", owner_id: "9", roles: [{ id: "10", permissions: "3072" }], channels: [{ id: "20", type: 0, name: "general" }, ...ids.map(id => ({ id: "3" + id.padStart(3, "0"), type: 0, name: "c" }))] }],
+    guilds: [{ id: "10", owner_id: "9", roles: [{ id: "10", permissions: "3072" }], channels: [{ id: "20", type: 0, name: "general" }, { id: "21", type: 2, name: "Voice" }, ...ids.map(id => ({ id: "3" + id.padStart(3, "0"), type: 0, name: "c" }))] }],
     merged_members: [[{ user_id: "1", roles: [] }]], relationships: [],
 });
 C.setSelected("20", "10");
@@ -40,10 +40,15 @@ Plugin.settings.store.indicatorMode = 2;
 check("only the avatars", name(), "general [2][3][4]");
 for (const id of ["2", "3", "4"]) absent.add(id);
 check("only the avatars, and none is there yet: the dots", name(), "general [dots]");
-const before = redraws;
+let before = redraws;
+clock += 300; C.tick();
+check("a text channel's row isn't built in a redraw, so none is asked for", redraws - before, 0);
+for (const id of ["2", "3", "4"]) typing(id, "21");
+check("the same in a voice channel", name("21"), "general [dots]");
+before = redraws;
 absent.delete("3");
 clock += 300; C.tick();
-check("Phoenix is asked to draw again a moment later, once for all of them", redraws - before, 1);
+check("there Phoenix is asked to draw again a moment later, once for all of them", redraws - before, 1);
 check("one is there: it and the dots for the others", name(), "general [3][dots]");
 absent.clear();
 check("all are there", name(), "general [2][3][4]");
@@ -64,16 +69,19 @@ check("who has one keeps it", C.channelListName(channel("10"), "c"), "c [10][dot
 Plugin.settings.store.indicatorMode = 2;
 absent.add("2"); absent.delete("3");
 const gone = redraws;
-for (let i = 0; i < 60; i++) { if (i % 20 === 0) for (const id of ["2", "3", "4"]) typing(id); name(); clock += 300; C.tick(); }
-check("a picture that never comes: the dots stay, and nothing goes on for ever", [name(), redraws - gone <= 20 + 9], ["general [3][4][dots]", true]);
+for (let i = 0; i < 60; i++) { if (i % 20 === 0) for (const id of ["2", "3", "4"]) typing(id, "21"); name("21"); clock += 300; C.tick(); }
+check("a picture that never comes: the dots stay, and nothing goes on for ever", [name("21"), redraws - gone > 0 && redraws - gone <= 20 + 9], ["general [3][4][dots]", true]);
 // Every redraw draws the whole window on Linux and macOS, where no channel row takes plugin names yet:
 // nobody typing asks for one there.
 const during = fn => { const b = redraws; fn(); return redraws - b; };
 const runOut = () => { for (let i = 0; i < 12; i++) { clock += 1000; C.tick(); } };
 runOut();
-check("somebody typing draws the channel list again", during(() => typing("7")) > 0, true);
+check("somebody typing in a voice channel draws the channel list again", during(() => typing("7", "21")) > 0, true);
 check("and so does their typing running out", during(runOut) > 0, true);
+check("in a text channel nothing is drawn for it", during(() => typing("7")) + during(runOut), 0);
+check("in one nobody knows it is", during(() => typing("7", "99")) > 0, true);
+runOut();
 listRows = 0;
-check("no channel rows: typing draws nothing", during(() => typing("7")), 0);
+check("no channel rows: typing draws nothing", during(() => typing("7", "21")), 0);
 check("no channel rows: running out draws nothing", during(runOut), 0);
 done();

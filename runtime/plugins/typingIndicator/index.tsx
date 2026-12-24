@@ -74,16 +74,21 @@ const seen = new Set<string>();
 
 // 32 px as TypingTweaks has it, so the two share a picture. Fitted into the line.
 // "" until the picture can be drawn: until then its place would stay empty.
-function avatar(id: string, guildId: string) {
+function avatar(id: string, guildId: string, channelId: string) {
     if (!seen.has(id) && seen.size >= MAX_AVATARS) return "";
     const N = (globalThis as any).__native, url = UserStore.getUser(id)?.getAvatarURL?.(guildId, 32);
     const marker = url ? N.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";   // starts loading it
     if (!marker) return "";
     seen.add(id);
     if (N.imageReady?.(url, 32, 32, 16)) return marker;
-    lookAgain(url);
+    if (builtOnRedraw(channelId)) lookAgain(url);
     return "";
 }
+
+// A redraw is the whole window, tens of milliseconds, and only a voice or stage channel's row is built in it. Phoenix
+// keeps a text channel's row until something of the row itself changes, so for one there is nothing to ask for.
+// (A channel nobody knows: it may be one.)
+const builtOnRedraw = (id: string) => [2, 13, undefined].includes(ChannelStore.getChannel(id)?.type);
 
 // Phoenix asks for a name again when it draws, and at most every 250 ms, so a picture that comes sooner would wait for
 // the next change in the list. After 6 seconds it isn't coming.
@@ -96,7 +101,7 @@ function lookAgain(url: string) {
     looks.set(url, n + 1);
 }
 
-function onTypingChange() { redrawChannelNames(); }
+function onTypingChange(channels?: string[]) { if (!channels || channels.some(builtOnRedraw)) redrawChannelNames(); }
 
 export default definePlugin({
     name: "TypingIndicator",
@@ -124,7 +129,7 @@ export default definePlugin({
         if (!ids.length) return;
 
         const mode = settings.store.indicatorMode;
-        const avatars = mode & IndicatorMode.Avatars ? ids.slice(0, 3).map(id => avatar(id, guildId)) : [""];
+        const avatars = mode & IndicatorMode.Avatars ? ids.slice(0, 3).map(id => avatar(id, guildId, channelId)) : [""];
         return [name, " ", avatars.join(""), (mode & IndicatorMode.Dots || avatars.includes("")) && <TypingDots />];
     },
 });

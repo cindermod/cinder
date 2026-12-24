@@ -876,7 +876,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
   inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
   for a quarter second); call `redrawChannelNames()` from `@utils/misc` when your answer changes so
-  the list is drawn again (it does nothing where Cinder can't change channel rows yet: macOS).
+  the list is drawn again (it does nothing where Cinder can't change channel rows yet: macOS). That draws
+  the whole window, which takes tens of milliseconds, and only voice and stage rows are built in it: don't
+  ask for it when only a text channel's name changed.
   TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
 - `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,

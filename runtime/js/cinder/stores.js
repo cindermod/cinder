@@ -427,24 +427,24 @@ const typing = new Map();   // channelId -> Map(userId -> expires at, ms)
 const typingListeners = new Set();
 let typingEarly = null;   // the interceptors' remove functions
 let typingTimer = null;
-function typingChanged() {
-    for (const fn of typingListeners) { try { C.callOwned(fn); } catch (e) { C.report("TypingStore listener", e); } }
+function typingChanged(channels) {   // the ids of the channels where somebody began or stopped
+    for (const fn of typingListeners) { try { C.callOwned(fn, undefined, channels); } catch (e) { C.report("TypingStore listener", e); } }
 }
 function stopTyping(channelId, userId) {
     if (typing.get(channelId)?.delete(userId)) {
         if (!typing.get(channelId).size) typing.delete(channelId);
-        typingChanged();
+        typingChanged([channelId]);
     }
 }
 function expireTyping() {
     const now = N.now();
-    let changed = false;
+    const changed = new Set();
     for (const [cid, users] of typing) {
-        for (const [uid, at] of users) if (at <= now) { users.delete(uid); changed = true; }
+        for (const [uid, at] of users) if (at <= now) { users.delete(uid); changed.add(cid); }
         if (!users.size) typing.delete(cid);
     }
     if (!typing.size) { clearInterval(typingTimer); typingTimer = null; }
-    if (changed) typingChanged();
+    if (changed.size) typingChanged([...changed]);
 }
 // Vencord's EmojiStore, the favourites part (FavoriteEmojiFirst and friends).
 const isFavorite = e => {
@@ -615,7 +615,7 @@ const handlers = {
         const isNew = !typing.get(d.channel_id).has(d.user_id);
         typing.get(d.channel_id).set(d.user_id, N.now() + 9000);
         typingTimer ??= setInterval(expireTyping, 1000);
-        if (isNew) typingChanged();
+        if (isNew) typingChanged([d.channel_id]);
     },
 
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
