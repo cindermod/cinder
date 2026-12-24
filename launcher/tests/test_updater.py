@@ -563,7 +563,7 @@ def test_settings_that_cannot_be_read_put_the_update_back_and_do_not_count_as_a_
     before, runs = h.read("app", "Cinder.exe"), []
     with mock.patch.object(updater, "read_patiently", side_effect=updater.SettingsUnreadable(13, "held")):
         assert updater.apply_update(h.paths, "0.15.0", run=lambda c: runs.append(c) or 0, start=h.start, procs={}, discord_build="2.0.7") == 1
-    st = h.state()
+    st: dict = h.state()
     assert not runs and h.read("app", "Cinder.exe") == before and updater.read_json(h.paths.config) == {"paused": "2.0.7"}
     assert st["state"] == "staged" and st["last"]["result"] == "retry" and "a file it needs was in use" in st["error"] and updater.attempts(st, "0.15.0") == 0
 

@@ -90,6 +90,8 @@ def test_a_missing_or_malformed_one_is_replaced(state, there):
 def test_windows_itself_refuses(state):
     import ctypes
     from ctypes import wintypes
+    if sys.platform != "win32":     # (said again for pyright, which reads this as for Linux)
+        return
     k32 = ctypes.WinDLL("kernel32")
     k32.CreateFileW.restype = wintypes.HANDLE
     k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]

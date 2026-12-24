@@ -220,7 +220,7 @@ def _writable_then_again(func, path, error):
 
 
 def _clean_up():
-    if not _made_here:
+    if not _made_here or ROOT is None:
         return          # shared: it belongs to the process that made it
     if os.environ.get("CINDER_KEEP_TEST_DIR"):
         sys.stderr.write(f"kept the tests' folder: {ROOT}\n")
