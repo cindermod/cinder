@@ -2086,7 +2086,6 @@ def uninstall(root, purge, force):
     if remove_desktop(root, names, conf_lost=not conf):   # only this program can: it stays
         sys.exit("cinder: not uninstalled yet: a menu entry of Discord's could not be put back (above). "
                  "Then uninstall again. Settings, backups and Cinder itself were not deleted.")
-    restore_autostart()
     left = []
     here = set(os.listdir(root)) if os.path.isdir(root) else set()
     ours = our_folders(root)
@@ -2117,6 +2116,7 @@ def uninstall(root, purge, force):
     except OSError as e:
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
+    restore_autostart()   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
     remove_ours(root, (SECOND_TRY & here) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
     remove_parts(root, names)
     remove_empty(root)   # what is still in them is the user's

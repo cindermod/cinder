@@ -48,6 +48,16 @@ int main() {
         write(other, text);
         CHECK(autostart_settle(dir, launcher) == 0 && slurp(other) == text);
     }
+    std::string longer = entry(package);   // more than an entry has: nothing of it gets lost
+    for (int i = 0; i < 1000; i++) longer += "#\n";
+    write(other, longer);
+    CHECK(autostart_settle(dir, launcher) == 0 && slurp(other) == longer);
+    unlink(other.c_str());
+    // cinder --uninstall --force while Discord runs: the launcher is gone, so no login may be sent to it again.
+    write(file, entry(package));
+    CHECK(rename(launcher.c_str(), (launcher + ".gone").c_str()) == 0);
+    CHECK(autostart_settle(dir, launcher) == 0 && slurp(file) == entry(package));
+    CHECK(rename((launcher + ".gone").c_str(), launcher.c_str()) == 0);
     // The user goes back to the regular app: the package's launcher opens it, so the entry is Discord's again.
     write(file, entry(package + " --start-minimized"));
     CHECK(autostart_settle(dir, launcher) == 1);

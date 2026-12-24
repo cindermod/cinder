@@ -25,6 +25,7 @@ bool starts_this_discord(const char* path);   // relaunch.cpp
 namespace {
 
 const char kExec[] = "Exec=", kKept[] = "X-Cinder-Exec=";
+constexpr size_t kMaxLines = 1000;   // (a longer file is no entry of Discord's: left alone)
 
 // The program an Exec= value starts, and what follows it.
 std::string program(const std::string& exec, std::string* rest = nullptr) {
@@ -43,7 +44,7 @@ bool settle(const std::string& path, const std::string& launcher) {
     if (!f) return false;
     char* line = nullptr;
     size_t cap = 0;
-    for (ssize_t n; lines.size() < 1000 && (n = getline(&line, &cap, f)) > 0;) {
+    for (ssize_t n; lines.size() <= kMaxLines && (n = getline(&line, &cap, f)) > 0;) {
         std::string l(line, (size_t)n - (line[n - 1] == '\n'));
         if (l.rfind(kExec, 0) == 0 && exec.empty()) exec = l.substr(strlen(kExec));
         if (l.rfind(kKept, 0) == 0) { kept = l.substr(strlen(kKept)); continue; }
@@ -51,9 +52,10 @@ bool settle(const std::string& path, const std::string& launcher) {
     }
     free(line);
     fclose(f);
-    if (exec.empty()) return false;
+    if (exec.empty() || lines.size() > kMaxLines) return false;
     std::string want, rest;
     if (kept.empty()) {
+        if (access(launcher.c_str(), X_OK) != 0) return false;   // uninstalled while Discord runs (--force)
         if (!starts_this_discord(program(exec, &rest).c_str())) return false;   // another program, or the regular app
         want = "\"" + launcher + "\"" + rest + "\n" + kKept + exec;
     } else {

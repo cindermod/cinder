@@ -455,7 +455,9 @@ def test_one_discord_in_the_menu():
         install()
         assert linux.MARK in open(mine).read()
         a.desktop_id = "none"
+        login = write(os.path.join(linux.config_dir(), "autostart", "discord.desktop"), 'Exec="/x/cinder"\nX-Cinder-Exec=/usr/share/discord/discord\n')
         assert install()[0] == ["discord.desktop"] and "Name=Mine" in open(mine).read()
+        assert open(login).read() == "Exec=/usr/share/discord/discord\n"
 
 
 def test_the_start_at_login_is_discords_again():
@@ -465,9 +467,15 @@ def test_the_start_at_login_is_discords_again():
         ours = write(os.path.join(apps, "discord.desktop"),
                      '[Desktop Entry]\nExec="/x/cinder" --start-minimized\nX-Cinder-Exec=/usr/share/discord/discord --start-minimized\nIcon=discord\n')
         other = write(os.path.join(apps, "other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n")
-        installed(h, b[NEW])
-        with contextlib.redirect_stderr(io.StringIO()):
-            linux.uninstall(h.root, False, False)
+        launcher, restore, there = installed(h, b[NEW]), linux.restore_autostart, []
+        # (only once the launcher is gone: a Discord that still runs points the entry at it again until then)
+        linux.restore_autostart = lambda: there.append(os.path.lexists(launcher)) or restore()
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.uninstall(h.root, False, False)
+        finally:
+            linux.restore_autostart = restore
+        assert there == [False]
         assert open(ours).read() == "[Desktop Entry]\nExec=/usr/share/discord/discord --start-minimized\nIcon=discord\n"
         assert open(other).read() == "[Desktop Entry]\nExec=/usr/bin/other\n" and len(os.listdir(apps)) == 2
 
