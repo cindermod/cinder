@@ -1,6 +1,7 @@
 import { SiteText } from '../../components/Site';
 import content from '../../generated/content.json';
 
+import release from '../../components/release.json';
 export const metadata = { title: 'Desktop guide' };
 
 export default function Guide() {
@@ -11,8 +12,10 @@ export default function Guide() {
           <SiteText field="">Desktop guide</SiteText>
         </h1>
         <p className="lead">
-          Cinder runs inside Discord Phoenix, the native desktop client. It’s currently in testing.
-          Public installers are still to come.
+          Cinder runs inside Discord Phoenix, the native desktop client. {' '}
+          {release.released
+            ? `Version ${release.version} is out for Windows. Mac and Linux come after it.`
+            : 'It’s currently in testing. Public installers are still to come.'}
         </p>
         <h2>Check your computer</h2>
         <p>

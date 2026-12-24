@@ -80,6 +80,11 @@ def check_authors():
             check_names(page.name, page.read_text(encoding='utf-8'), names)
 
 
+# What the pages say as long as there is no release. Each sentence has to follow release.json.
+EARLY = re.compile(r'In testing</strong>|(?:still|currently) in testing|installers (?:are still to come|aren’t available)'
+                   r'|No public download|during this preview|(?:isn’t|not) out yet|Once the release is')
+
+
 def check_release(page, text, release):
     # Before the release nobody gets a button or a command that doesn't work yet. After it, they have to be there.
     text = unescape(text)
@@ -87,6 +92,9 @@ def check_release(page, text, release):
     offered = [name for name in ('installer', 'powershell', 'shell') if release[name] in text]
     if offered and not release['released']:
         raise ValueError(f'{page}: offers the {offered[0]} before the release')
+    old = release['released'] and EARLY.search(re.sub(r'(?s)<script\b.*?</script>', '', text))
+    if old:
+        raise ValueError(f'{page}: still says "{old[0]}" after the release')
     if release['released'] and page in ('index.html', 'install.html') and offered != names:
         raise ValueError(f'{page}: offers {offered}, not {names}')
 

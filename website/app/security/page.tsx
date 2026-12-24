@@ -1,5 +1,6 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
+import release from '../../components/release.json';
 export const metadata = { title: 'Security and privacy' };
 
 export default function Security() {
@@ -160,8 +161,10 @@ export default function Security() {
               <h2>Supported versions</h2>
               <p>
                 Only the latest public release receives security fixes. Older releases and test builds
-                are outside support. There’s no supported public release during this preview. Once
-                releases begin, update and check whether the problem still occurs before reporting it.
+                are outside support.{' '}
+                {release.released
+                  ? 'Update first and check whether the problem still occurs before reporting it.'
+                  : 'There’s no supported public release during this preview. Once releases begin, update and check whether the problem still occurs before reporting it.'}
               </p>
             </section>
             <section id="scope">

@@ -33,6 +33,8 @@ class SiteTests(unittest.TestCase):
         check_release('index.html', both, plan)
         check_release('install.html', both, plan)
         check_release('guide.html', '<p>Steps</p>', plan)
+        with self.assertRaisesRegex(ValueError, 'after the release'):
+            check_release('guide.html', '<p>It’s currently in testing.</p>', plan)
         with self.assertRaisesRegex(ValueError, 'offers'):
             check_release('install.html', '<p>Steps</p>', plan)
         for wrong in ('<p>Coming soon</p>', both + plan['shell']):
