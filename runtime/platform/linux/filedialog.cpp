@@ -15,7 +15,9 @@ constexpr const char* kPortalPath = "/org/freedesktop/portal/desktop";
 
 struct Picked {
     enum { chosen, cancelled, failed } how = failed;
-    std::string path, why;
+    std::string path, why, kind;   // kind: why, without a service's own words (for the log)
+    void fail(const dbus::Bus& bus) { why = bus.error(); kind = bus.error_kind(); }
+    void fail(const char* text) { why = kind = text; }
 };
 
 std::string file_of_uri(const std::string& uri) {   // "" when it isn't a file here
@@ -51,7 +53,7 @@ void filter_entry(dbus::Writer& w, const std::string& name, const std::string& g
 Picked from_portal(bool save, const std::string& title, const std::string& name, const std::string& filter) {
     Picked p;
     dbus::Bus bus;
-    if (!bus.open()) { p.why = bus.error(); return p; }
+    if (!bus.open()) { p.fail(bus); return p; }
     // The answer is a signal of a request object. Its path is known beforehand, and asked for before the
     // call: a dialog can't answer before anybody listens.
     std::string token = "cinder" + std::to_string(getpid());
@@ -60,7 +62,7 @@ Picked from_portal(bool save, const std::string& title, const std::string& name,
     std::string request = std::string(kPortalPath) + "/request/" + me + "/" + token;
     if (!bus.match("type='signal',interface='org.freedesktop.portal.Request',member='Response'") ||
         !bus.match(std::string("type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='") + kPortal + "'")) {
-        p.why = bus.error();
+        p.fail(bus);
         return p;
     }
     dbus::Writer w;
@@ -80,25 +82,25 @@ Picked from_portal(bool save, const std::string& title, const std::string& name,
     w.end(options);
     dbus::Message m;
     if (!bus.call(kPortal, kPortalPath, "org.freedesktop.portal.FileChooser", save ? "SaveFile" : "OpenFile", "ssa{sv}", w, m, 25 * 1000)) {
-        p.why = bus.error();
+        p.fail(bus);
         return p;
     }
     std::string portal = m.sender;
     request = dbus::Reader(m.body).str();   // (portals before 0.9 choose their own)
     for (;;) {   // as long as the user needs
-        if (bus.next(m, -1) != 1) { p.why = bus.error(); return p; }
+        if (bus.next(m, -1) != 1) { p.fail(bus); return p; }
         if (m.sender == "org.freedesktop.DBus" && m.member == "NameOwnerChanged") {
             dbus::Reader r(m.body);
             r.str();
             if (r.str() != portal) continue;   // (it was just started for this call)
-            p.why = "the desktop portal stopped";
+            p.fail("the desktop portal stopped");
             return p;
         }
         if (m.path != request || m.sender != portal || m.member != "Response") continue;
         dbus::Reader r(m.body);
         uint32_t code = r.u32();
         if (code == 1) { p.how = Picked::cancelled; return p; }
-        if (code != 0) { p.why = "the desktop portal showed no dialog"; return p; }
+        if (code != 0) { p.fail("the desktop portal showed no dialog"); return p; }
         for (size_t end = r.array(8); r.more(end);) {
             r.align(8);
             std::string key = r.str(), type = r.sig();
@@ -107,7 +109,7 @@ Picked from_portal(bool save, const std::string& title, const std::string& name,
             if (r.more(uris)) p.path = file_of_uri(r.str());
             break;
         }
-        if (p.path.empty()) p.why = "the chosen place isn't a file on this computer";
+        if (p.path.empty()) p.fail("the chosen place isn't a file on this computer");
         else p.how = Picked::chosen;
         return p;
     }
@@ -149,7 +151,7 @@ std::string os_pick_file_ex(bool save, const std::string& title, const std::stri
                             std::string& error) {
     Picked p = from_portal(save, title, name, filter);
     if (p.how == Picked::failed) {
-        vp_log("file dialog: %s", p.why.c_str());
+        vp_log("file dialog: %s", p.kind.c_str());
         p = from_program(save, title, name, filter);
     }
     if (p.how == Picked::failed) error = p.why;

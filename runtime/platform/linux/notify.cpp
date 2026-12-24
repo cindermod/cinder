@@ -58,7 +58,7 @@ public:
         }
         if (!ok) {
             static bool said = false;   // (this thread only)
-            if (!said) vp_log("notify: no notification service: %s", bus.error().c_str());
+            if (!said) vp_log("notify: no notification service: %s", bus.error_kind().c_str());
             said = true;
             if (toast_available()) toast_show(n.title.empty() || n.body.empty() ? n.title + n.body : n.title + ": " + n.body, 0);
             return;

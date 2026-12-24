@@ -73,6 +73,8 @@ public:
     void close();
     int fd() const { return sock; }   // -1: closed (it also closes when the bus goes away)
     const std::string& error() const { return err; }
+    // The same for the log: a service's own words may hold a file's name or a text, so only the error's name.
+    const std::string& error_kind() const { return kind; }
     const std::string& name() const { return unique; }   // ":1.42"
     // Calls a method and waits for the answer. False: error() is the error's name and text.
     // Signals that come meanwhile are kept for next().
@@ -85,11 +87,11 @@ public:
 private:
     int sock = -1;
     uint32_t serial = 0;
-    std::string in, err, unique;
+    std::string in, err, kind, unique;
     std::deque<Message> signals;
     bool send(const std::string& bytes, int64_t deadline);
     int read_some(int64_t deadline);   // 1 bytes came, 0 time is up, -1 closed
-    bool fail(const std::string& why) { err = why; return false; }
+    bool fail(const std::string& why) { err = kind = why; return false; }
 };
 
 }  // namespace dbus

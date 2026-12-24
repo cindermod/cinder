@@ -339,7 +339,9 @@ bool Bus::call(const char* dest, const char* path, const char* interface, const 
         } else if (m.reply_to == id && m.type == Message::error) {
             Reader r(m.body);
             std::string text = !m.signature.empty() && m.signature[0] == 's' ? r.str() : "";
-            return fail(m.error_name + (text.empty() ? "" : ": " + text));
+            fail(m.error_name);
+            if (!text.empty()) err += ": " + text;
+            return false;
         }   // else a call to us or a late answer: nothing here takes either
     }
 }
