@@ -33,9 +33,9 @@ prepare() {
 start() {
   preload="$san$at/lib/libcinder.so:$dir/other.so"
   if env -i HOME="$at/home" XDG_RUNTIME_DIR="$at/run" PATH="$at/none" ASAN_OPTIONS=detect_leaks=0 CINDER_DATA_DIR="$at/data" \
-    CINDER_TARGET="$dir/phoenix" LD_PRELOAD="$preload" "$dir/phoenix" run "$1" "${3:+$preload}" "$at/data/vpcore.log" "$2"
+    CINDER_TARGET="$dir/phoenix" LD_PRELOAD="$preload" "$dir/phoenix" run "$1" "${3:+$preload}" "$at/data/cindercore.log" "$2"
   then :; else fail "ended with $?"; fi
-  log=$at/data/vpcore.log
+  log=$at/data/cindercore.log
   [ -f "$log" ] || { fail "no log"; return; }
   [ "$(grep -c 'start: Cinder ' "$log")" = 1 ] || fail "not one start in the log"
 }

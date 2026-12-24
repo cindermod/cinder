@@ -103,6 +103,8 @@ export default definePlugin({
     description: "Adds an indicator if someone is typing on a channel.",
     tags: ["Notifications", "Appearance", "Servers"],
     authors: [Devs.Nuckyz, Devs.fawn, Devs.Sqaaakoi],
+    privacy: [],
+    security: [],
     requires: ["text.channelRow"],
     settings,
 

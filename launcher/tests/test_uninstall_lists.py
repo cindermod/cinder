@@ -304,7 +304,7 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
     assert "(install && holds_settings(*dir))" in body(CPP, "std::wstring check_home(")
     assert "($Install -and (Holds-Settings $at))" in body(PS, "function Linked-Elsewhere(")
     cpp, ps = body(CPP, "bool holds_settings(const OpenFolder& dir) {"), body(PS, "function Holds-Settings(")
-    for n in ("vpcore.log", "install.json", "install.ps1"):
+    for n in ("cindercore.log", "vpcore.log", "install.json", "install.ps1"):
         assert f'L"{n}"' in cpp and f"'{n}'" in ps
     files = [re.findall(r'L"([^"]+)"', body(CPP, "bool holds_cinder(")), re.findall(r"'([^']+)'", body(PS, "function Holds-Cinder("))]
     assert [n.replace("\\\\", "\\").lstrip("\\") for n in files[0]] == files[1] and len(files[1]) == 4
@@ -532,13 +532,13 @@ def test_the_answers_about_user_plugins_go_with_the_data():
 
 
 def test_what_belongs_to_the_user_is_never_matched():
-    for n in ("settings.json", "settings.json.bak", "datastore.json", "plugins", "themes", "vpcore.log", "launcher.log",
+    for n in ("settings.json", "settings.json.bak", "datastore.json", "plugins", "themes", "cindercore.log", "vpcore.log", "launcher.log",
               "launcher.log.1", "ptb", "canary", "phoenix", "map-signing", "update.txt", "install.tmp", "my update.json"):
         assert not gone(n), n
     for n in ("map-signing", "ptb", "canary", "phoenix", "notes.txt", "my settings.json", "settings.json2", "takeover",
-              "settings.json.bak", "launcher.json.mine.tmp", "launcher.json.broken-mine", "launcher.json.broken-1000", "vpcore.log.10", "datastore.json.bad-mine"):
+              "settings.json.bak", "launcher.json.mine.tmp", "launcher.json.broken-mine", "launcher.json.broken-1000", "vpcore.log.10", "cindercore.log.10", "cindercore.log.user", "datastore.json.bad-mine"):
         assert not gone(n, purge=True), n
-    assert all(gone(n, purge=True) for n in ("settings.json", "settings.json.tmp", "userplugins", "themes", "vpcore.log", "launcher.log.1"))
+    assert all(gone(n, purge=True) for n in ("settings.json", "settings.json.tmp", "userplugins", "themes", "cindercore.log", "cindercore.log.1", "vpcore.log", "launcher.log.1"))
 
 
 def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch):

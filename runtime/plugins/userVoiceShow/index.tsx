@@ -101,6 +101,10 @@ export default definePlugin({
     description: "Shows an indicator when a user is in a Voice Channel",
     tags: ["Voice", "Appearance", "Friends"],
     authors: [Devs.Nuckyz, Devs.LordElias],
+    privacy: [
+        { text: "Shows voice channels you can't see when ShowHiddenChannels is on." },
+    ],
+    security: [],
     settings,
 
     start: redraw,
