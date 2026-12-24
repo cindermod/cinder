@@ -173,7 +173,7 @@ def test_install_ps1_takes_no_package_of_another_channel(shell):
 @pytest.mark.parametrize("shell", SHELLS)
 def test_install_ps1_channel_stable_takes_its_latest(shell):
     """-Channel stable: Discord's latest, whether the release's list has it (as the pinned one or as another) or not. No answer:
-    the pinned one when there is no app yet, else the app stays."""
+    the pinned one when there is no app yet, else the app stays. An update never goes back to an older one."""
     script = "\n\n".join([
         "$Verbose = $false; $Channel = 'stable'; $DiscordApi = 'x'; $DownloadPhoenixAllowed = 1; $script:PhxVersion = $null",
         "$script:Arch = 'x86_64'; $script:OsArch = 'windows-x86_64'; $script:Side = 'stable'; $script:Release = '1.0.0'",
@@ -185,7 +185,9 @@ def test_install_ps1_channel_stable_takes_its_latest(shell):
         ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Choose-Phoenix"),
         "$in = ConvertFrom-Json $env:ADDRESSES; $script:Man = $in.man",
         "foreach ($a in $in.answers) { foreach ($app in $null, 'C:\\app') { $script:Answer = $a; $script:Phx = $app; $script:PickPhx = $null; "
-        "try { Choose-Phoenix; $e = [string]$script:PickPhx.Version } catch { $e = $_.Exception.Message }; [Console]::Out.WriteLine($e) } }"])
+        "try { Choose-Phoenix; $e = [string]$script:PickPhx.Version } catch { $e = $_.Exception.Message }; [Console]::Out.WriteLine($e) } }",
+        "$Update = $true; $script:PhxVersion = '2.0.102170'; $script:Phx = 'C:\\app'",
+        "foreach ($a in $in.answers) { $script:Answer = $a; $script:PickPhx = $null; Choose-Phoenix; [Console]::Out.WriteLine('update ' + $script:PickPhx.Version) }"])
 
     def package(n):
         return GOOD[0].replace("2.0.101989", f"2.0.{n}")
@@ -195,7 +197,8 @@ def test_install_ps1_channel_stable_takes_its_latest(shell):
     man = {"discord": {"windows-x86_64": {"pin": "2.0.101989", "builds": {
         f"2.0.{n}": {"status": "partial", "url": package(n), "sha256": "a" * 64, "size": 5} for n in (101989, 102170)}}}}
     out = run_ps(shell, script, {"man": man, "answers": [latest(101989), latest(102170), latest(102300), json.dumps(answer(""))]})
-    assert out.splitlines() == ["2.0.101989"] * 2 + ["2.0.102170"] * 2 + ["2.0.102300"] * 2 + ["2.0.101989", ""], out
+    assert out.splitlines() == ["2.0.101989"] * 2 + ["2.0.102170"] * 2 + ["2.0.102300"] * 2 + ["2.0.101989", ""] + [
+        "update ", "update 2.0.102170", "update 2.0.102300", "update "], out
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="no sh")

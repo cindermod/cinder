@@ -1489,9 +1489,9 @@ function Choose-Phoenix {
         elseif ($Channel) { if ($Channel -eq 'stable' -and -not $script:Phx) { $pinOk } }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
-    # A repair never goes back to an older build of the same channel by itself: the app that is there stays.
+    # A repair or an update never goes back to an older build of the same channel by itself: the app that is there stays.
     $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
-    if ($Repair -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+    if (($Repair -or $Update) -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
         $ok = $null
         if (-not (Supported $script:PhxVersion)) {
             Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
