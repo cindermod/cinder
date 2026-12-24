@@ -72,7 +72,6 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_text_input_placeholder", "native", native::symbol),
     ("ui_field_state_new", "native", native::symbol),
     ("ui_field_state_text", "native", native::symbol),
-    ("ui_deferred_into_any", "deferred", deferred::symbol),
     ("ui_entity_map_get", "native", native::symbol),
     ("ui_field_set_value_call", "native", native::symbol),
     ("ui_update_entity", "native", native::symbol),
@@ -178,6 +177,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("pending_home_total", "services", services::symbol),
     ("message_requests_count", "services", services::symbol),
     ("idle_timer_poll", "services", services::symbol),
+    ("ui_deferred_into_any", "deferred", deferred::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
