@@ -66,9 +66,17 @@ export default function Security() {
             <section id="plugins">
               <h2>Your account and plugins</h2>
               <p>
-                Cinder’s own code doesn’t read or transmit your Discord token. Its Discord API requests
-                go through the client, which handles authentication. That still lets plugins make
-                requests as your account.
+                Cinder doesn’t read your login token. It hides it from plugins and passes it on to Discord
+                unread. Discord’s client signs in with that token, so it is in some of the messages Cinder
+                handles. On Windows, Linux and macOS, Cinder’s JavaScript and the plugins get these messages
+                without it. No code of Cinder’s writes the token to its log or to a file on purpose, or sends
+                it to anyone but Discord.{' '}
+                <a href="https://github.com/cindermod/cinder/blob/main/SECURITY.md">SECURITY.md</a> has the
+                details.
+              </p>
+              <p>
+                Cinder’s Discord API requests go through the client, which handles authentication. That still
+                lets plugins make requests as your account.
               </p>
               <h3>Where the sandbox ends</h3>
               <p>
@@ -179,8 +187,8 @@ export default function Security() {
               <p>
                 Email <a href="mailto:security@inimi.dev?subject=%5BCINDER%5D%20">security@inimi.dev</a>.
                 Start the subject with <code>[CINDER]</code> so the team can find it. Keep details out of
-                public issues. When private reporting is available on GitHub, you can also use Security →
-                Report a vulnerability.
+                public issues and the Discord server. You can also report it privately on GitHub: open the
+                repository’s Security tab and choose Report a vulnerability.
               </p>
               <ul>
                 <li>Describe the problem, its impact and how to reproduce it.</li>

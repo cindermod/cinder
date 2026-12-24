@@ -3,6 +3,7 @@
 // the main queue after the click has been handled (as plat::pick_file does).
 #include "platform/mac/native_page_mac.h"
 #include "core/platform.h"
+#include "core/settings.h"
 #include "json.hpp"
 #import <AppKit/AppKit.h>
 #include <atomic>
@@ -29,23 +30,21 @@ void set_status(const std::string& s) {
 
 // The export: Vencord's backup shape ({"settings": {...}}) plus "cinder": 1.
 void write_export(const std::string& file) {
-    std::string text;
-    nlohmann::json cur = plat::read_file(plat::data_dir() / "settings.json", text)
-                             ? nlohmann::json::parse(text, nullptr, false) : nlohmann::json();
-    if (!cur.is_object()) cur = nlohmann::json::object();
-    nlohmann::json out = {{"cinder", 1}, {"settings", cur}};
-    set_status(plat::write_file_atomic(file, out.dump(4)) ? "Settings exported." : "Could not write the file.");
+    set_status(cinder_settings_export_to(file) ? "Settings exported."
+        : "Could not export settings. Check settings.json and choose a separate, writable file.");
 }
 
-// A Cinder backup replaces settings.json (re-read on change); of a Vencord backup the page shows what
-// it would change first (js/cinder/vencordImport.js).
+// A Cinder backup replaces settings. Of a Vencord backup the page shows what it would change first
+// (js/cinder/vencordImport.js).
 void read_import(const std::string& text, bool ok) {
     nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
     if (!ok || !d.is_object()) {
         set_status("That file is not a settings backup.");
-    } else if (d.contains("cinder") && d.contains("settings") && d["settings"].is_object() && d["settings"].contains("plugins")) {
-        set_status(plat::write_file_atomic(plat::data_dir() / "settings.json", d["settings"].dump(4)) ? "Settings imported."
-                                                                                                        : "Could not write settings.json.");
+    } else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1) {
+        set_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
+    } else if (d.contains("cinder")) {
+        set_status(cinder_settings_import(d) ? "Settings imported."
+            : "Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
     } else {
         set_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
     }

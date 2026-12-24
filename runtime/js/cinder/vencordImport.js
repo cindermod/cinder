@@ -19,13 +19,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Whether Cinder's option can take this value.
 function fits(def, value) {
-    switch (def.type) {
-        case OptionType.BOOLEAN: return typeof value === "boolean";
-        case OptionType.STRING: return typeof value === "string";
-        case OptionType.NUMBER: case OptionType.SLIDER: return typeof value === "number" && Number.isFinite(value);
-        case OptionType.SELECT: return (def.options ?? []).some(o => o.value === value);
-    }
-    // CUSTOM, COMPONENT, BIGINT: the plugin's own data. Where there is a default, of its kind.
+    if (typeof value === "number" && !Number.isFinite(value)) return false;   // (1e999 in the file)
+    if (![OptionType.CUSTOM, OptionType.COMPONENT, OptionType.BIGINT].includes(def.type)) return C.optionFits(def, value);
+    // The plugin's own data. Where there is a default, of its kind.
     const d = def.default;
     return d == null || (Array.isArray(d) === Array.isArray(value) && typeof d === typeof value);
 }
@@ -191,7 +187,7 @@ C.previewVencordImport = (text, from) => {
     addSlotRenderer(SLOT, page);
     renderAll();
     if (from === "file") showNotice({
-        message: "Cinder found a Vencord settings file. See what it would change in User Settings → Cinder, under Backup & Restore. Later, choose import-vencord.read.json there with Import Settings.",
+        message: "Cinder found a Vencord settings file. See what it would change in User Settings → Cinder Settings, under Backup & Restore. Later, choose import-vencord.read.json there with Import Settings.",
         color: NoticeColors.BRAND, buttonText: "OK", callback: ({ dismiss }) => dismiss(),
     });
 };

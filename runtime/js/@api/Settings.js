@@ -20,7 +20,7 @@ export const Settings = {
                     return p ? C.isEnabled(p) : N.pluginEnabled(plugin, false);
                 }
                 const raw = N.settingGet(plugin, key);
-                return raw === undefined ? undefined : JSON.parse(raw);
+                return raw === undefined ? undefined : C.readSetting(plugin, key, JSON.parse(raw));
             },
             set: (_, key, value) => N.settingSet(plugin, key, JSON.stringify(value ?? null)),
         }),
@@ -60,6 +60,13 @@ export function setUiElement(kind, id, enabled) {
     N.settingSet("Cinder", "uiElements", JSON.stringify(all));
 }
 export function useSettings() { return Settings; }
+
+// Cinder: what is saved for a setting, as it is (undefined: nothing). For moving over a value from when the setting was
+// of another kind: settings.store gives the default for one the option can't have now.
+export function savedValue(pluginName, setting) {
+    const raw = N.settingGet(pluginName, setting);
+    return raw === undefined ? undefined : JSON.parse(raw);
+}
 
 // Vencord: migratePluginSettings(name, ...oldNames). For a renamed plugin: when there are no
 // settings under the new name yet, copy the first old name's settings (enabled state included).

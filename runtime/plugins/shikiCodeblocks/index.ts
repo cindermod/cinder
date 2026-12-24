@@ -27,6 +27,8 @@ const Native = VencordNative.pluginHelpers.ShikiCodeblocks as {
 const N = globalThis.__native as any;
 
 const SHIKI_REPO = "shikijs/textmate-grammars-themes";
+// A saved theme is its whole address, this commit included: whoever raises it has to move the saved ones over as well
+// (savedValue in @api/Settings), or they are no choice any more and fall back to the default.
 const SHIKI_REPO_COMMIT = "bc5436518111d87ea58eb56d97b3f9bec30e6b83";
 const shikiRepoTheme = (name: string) => `https://cdn.jsdelivr.net/gh/${SHIKI_REPO}@${SHIKI_REPO_COMMIT}/packages/tm-themes/themes/${name}.json`;
 
@@ -135,7 +137,8 @@ const settings = definePluginSettings({
     },
     useDevIcon: {
         type: OptionType.SELECT,
-        description: "How to show language icons on codeblocks (not on Cinder yet)",
+        description: "How to show language icons on codeblocks",
+        unavailable: "Not on Cinder yet: only the colors of the code change.",
         options: [
             { label: "Disabled", value: DeviconSetting.Disabled },
             { label: "Colorless", value: DeviconSetting.Greyscale, default: true },
@@ -252,7 +255,7 @@ async function apply() {
         Native.setPalette(palette(t));
         if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
     } catch (e) {
-        console.error("ShikiCodeblocks: could not load the theme", url, e);
+        console.error("ShikiCodeblocks: could not load the theme", e);
         setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
     }
 }

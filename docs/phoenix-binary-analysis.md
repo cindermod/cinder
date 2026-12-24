@@ -22,7 +22,7 @@ Root `ld_desktop_src/misc/incubator/libdiscord/`:
 - Test control (`discord-desktop/src/platform/test_control/*`): UI tree reads, press/type, selectors, screenshots, REST routing. Env `DISCORD_DESKTOP_CDP_SOCKET`, `DISCORD_DESKTOP_TEST_SIGN_IN`. Production log string: "test control: ignored, this build reads no debug env knobs".
 - Env overrides `LIBDISCORD_API_BASE`, `LIBDISCORD_GATEWAY_URL`, `LIBDISCORD_CDN_HOST`, `LIBDISCORD_WEB_ORIGIN`, ... exist but production ignores them: "...this build ignores developer env knobs (built without libdiscord-dev's `dev` feature)".
 - Settings keys `desktop.appearance.theme/custom_theme/gradient_preset/zoom`, `desktop.devtools.fps`, `desktop.phoenix.update_channel`, etc. "electron sync": Phoenix reuses/revokes sessions in sync with the Electron client.
-- Data dir names: Linux `discord-phoenix`, macOS `DiscordPhoenix`; Windows TBD (not created yet).
+- Data dir names: Linux `discord-phoenix`, macOS `DiscordPhoenix`, Windows `%LOCALAPPDATA%\DiscordPhoenix`.
 
 ## Ways in (assessment)
 A. Network layer (local proxy + user root CA; rustls-platform-verifier trusts the OS store unless pinned: to test). Read/modify REST + gateway JSON. No binary touching, survives updates. No custom UI.
@@ -55,7 +55,7 @@ Launch the copy: find the Windows data dir, test the proxy + CA path, see what t
 ## Runtime loading (2026-12-14)
 - Discord.exe load config: `DependentLoadFlags = 0x800` (LOAD_LIBRARY_SEARCH_SYSTEM32). Static imports resolve from System32 only, so a DLL added to the import table is never found, and the process ends at load. Cinder leaves this setting as it is.
 - Moving AddressOfEntryPoint to a stub -> fast-fail 0xC0000409 / code 0xa (FAST_FAIL_GUARD_ICALL_CHECK_FAILURE): ntdll calls the entry via CFG (GuardFlags 0x10500).
-- Working: the entry is the usual MSVC start: cookie_init, then a jump to `__scrt_common_main_seh`. The tail `jmp` is redirected to a stub in new section `.vpload` that calls `LoadLibraryExW(L"vpcore.dll", 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR)` via the existing IAT slot, then jumps on. Missing DLL -> app starts unmodded. Authenticode cert stripped (already invalid).
+- Working: the entry is the usual MSVC start: cookie_init, then a jump to `__scrt_common_main_seh`. The tail `jmp` is redirected to a stub in new section `.vpload` that calls `LoadLibraryExW(L"cindercore.dll", 0, LOAD_LIBRARY_SEARCH_APPLICATION_DIR)` via the existing IAT slot, then jumps on. Missing DLL -> app starts unmodded. Authenticode cert stripped (already invalid).
 - Variant test (sandbox): patched / no-cert / +section all run; only moved-entry crashed.
 - Run 5: `vpcore loaded` + `symbol map: 166 bytes` inside Phoenix; app boots normally.
 - Symbol `gateway_peek` = 0xd4e1c70 (gateway/src/compression.rs): fn(out, ptr, len) peeking raw JSON of each inbound gateway text frame; anchor = only fn referencing literal `"READY"`, with `mov ..., 0x7b` ('{') check at start.

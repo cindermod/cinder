@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // BetterUploadButton: the composer's "+" uploads on a click and opens its menu on a right click,
 // as Vencord's (which swaps the button's onClick and onDoubleClick).
 //
@@ -20,6 +23,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -101,9 +105,9 @@ void start() {
     g_bounds_cell = cinder_field("composer_plus_bounds", 0x410);
     if (g_bounds_cell == kNoField) { vp_log("BetterUploadButton: the + button's bounds not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(plus, (void*)&plus_hook, (void**)&g_plus_orig);
-    if (st == MH_OK) st = MH_EnableHook(plus);
+    if (st == MH_OK) st = cinder_enable_hook(plus);
     if (st == MH_OK) st = MH_CreateHook(render, (void*)&render_hook, (void**)&g_render_orig);
-    if (st == MH_OK) st = MH_EnableHook(render);
+    if (st == MH_OK) st = cinder_enable_hook(render);
     vp_log("BetterUploadButton: hooks %s", MH_StatusToString(st));
 }
 

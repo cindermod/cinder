@@ -1,9 +1,11 @@
-// Probe: research tool, off unless %LOCALAPPDATA%\Cinder\probes.txt exists.
+// Probe: research tool. Only in a build made with CINDER_PROBES (build.cmd probes), never in a release, and there off
+// unless %LOCALAPPDATA%\Cinder\probes.txt exists, and on any build but the baseline.
 // Hooks each listed function (one hex RVA per line) with a generic stub that keeps
 // every argument register (rcx, rdx, r8, r9, xmm0-3) intact, then looks through the
 // four integer args (and one pointer deref of each) for the marker text "CNDRPRB".
 // The first hits per function are written to vpcore.log, so a message containing the
 // marker shows which functions handle message text on its way to the screen.
+#ifdef CINDER_PROBES
 #include "core/probe.h"
 #include "core/prehook.h"
 #include <windows.h>
@@ -14,6 +16,7 @@
 #include "MinHook.h"
 
 #include "core/log.h"
+#include "core/symbols.h"
 
 namespace {
 
@@ -113,6 +116,11 @@ extern "C" void __cdecl probe_on_call(uintptr_t id, uintptr_t a0, uintptr_t a1, 
 void probes_install(const std::wstring& list_path, uint8_t* exe_base) {
     FILE* f = _wfopen(list_path.c_str(), L"rb");
     if (!f) return;
+    if (!cinder_is_baseline()) {
+        fclose(f);
+        vp_log("probes: probes.txt is not used: probes run on %s, not on %s", kCinderBaseline, *cinder_build() ? cinder_build() : "this build");
+        return;
+    }
     g_base = exe_base;
     char line[128]; int ok = 0, bad = 0;
     while (fgets(line, sizeof line, f) && g_count < kMaxProbes) {
@@ -139,11 +147,6 @@ void probes_install(const std::wstring& list_path, uint8_t* exe_base) {
     }
     fclose(f);
     MH_ApplyQueued();
-    vp_log("probes: %d installed, %d failed (marker \"%s\")", ok, bad, kMarker);
+    vp_log("probes: %d installed, %d failed. DON'T SHARE THIS LOG: probes.txt puts pieces of messages into it", ok, bad);
 }
-
-void probes_report() {
-    for (int i = 0; i < g_count; i++)
-        if (g_probes[i].calls)
-            vp_log("probe stats +%#llx calls=%ld hits=%ld", (unsigned long long)g_probes[i].rva, g_probes[i].calls, g_probes[i].hits);
-}
+#endif

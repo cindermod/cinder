@@ -73,6 +73,7 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Whether to ignore messages by yourself",
         default: false,
+        ifUnreadable: true,
     },
     ignoreUsers: {
         type: OptionType.STRING,
@@ -337,9 +338,9 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
 export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
-    authors: [Devs.Cinder],
-    enabledByDefault: true,
+    authors: [Devs.rushii, Devs.Ven, Devs.AutumnVN, Devs.Nickyux, Devs.Kyuuhachi, Devs.sadan, Devs.f3tch, Devs.Cinder],
     settings,
+    hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
     // soon as the delete request succeeds, so tell the native side to add it back.

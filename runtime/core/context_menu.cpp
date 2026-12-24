@@ -36,7 +36,9 @@
 #include "core/context_menu.h"
 #include "core/plugins.h"
 #include "core/settings.h"
+#include "core/hook_batch.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #ifdef __APPLE__
 // macOS (arm64): the builder and collector return through x8; their hooks keep the Windows shape
 // through the entry/call thunks of platform/mac/native_page_mac.cpp. Reads of Phoenix memory use
@@ -59,6 +61,7 @@ static ULONGLONG GetTickCount64() { return clock_gettime_nsec_np(CLOCK_UPTIME_RA
 #include <set>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 void click_actions_note_menu(uint8_t* ctx);   // ui/click_actions.cpp
 
 namespace {
@@ -190,7 +193,7 @@ bool find_click(const uint8_t* self, Click& out) {
 void run_click(const Click& c) {
     vp_log("menu: click %s on message %llu", c.id.c_str(), (unsigned long long)c.message);
     try { if (c.fn && *c.fn) (*c.fn)(c.message); }
-    catch (const std::exception& e) { vp_log("menu: %s threw: %s", c.id.c_str(), e.what()); }
+    catch (const std::exception& e) { vp_log("menu: %s threw: %s", c.id.c_str(), cinder_error_kind(e).c_str()); }
     catch (...) { vp_log("menu: %s threw", c.id.c_str()); }
 }
 
@@ -297,7 +300,9 @@ const MenuCache& menu_for(uint64_t message) {
     std::vector<Patch> patches;
     { std::lock_guard<std::mutex> lk(g_patches_mu); patches = g_patches; }
     for (const Patch& p : patches) {
-        if (!cinder_plugin_enabled(p.plugin.c_str(), true)) continue;
+        // Without a saved choice the plugin's own default counts (cinder_settings_know, before any plugin's patch is
+        // added): on for the required ones, which have no switch. "debug" is the Mac debug channel's test item, no plugin.
+        if (p.source != "debug" && !cinder_plugin_enabled(p.plugin.c_str(), false)) continue;
         try { p.fn(t_menu.menu); }
         catch (...) { vp_log("menu: patch of %s threw", p.plugin.c_str()); }
     }
@@ -551,7 +556,7 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     *(const char**)(out + kLabel + 8) = label->data();
     *(uint64_t*)(out + kLabel + 16) = label->size();
 
-    size_t n = item.id.size() < kSmolInlineMax ? item.id.size() : kSmolInlineMax;
+    size_t n = utf8_cut(item.id, kSmolInlineMax).size();
     memset(out + kId, 0, 24);
     out[kId] = (uint8_t)n;
     memcpy(out + kId + 1, item.id.data(), n);
@@ -865,6 +870,7 @@ bool context_menu_install() {
         }
         g_entry = 16;
         g_ctx_indirect = true;
+        HookUnit unit;   // both or neither
         bool ok = cinder_hook("message_menu_entry_item", (void*)&build_hook_ref, (void**)&g_build_ref_orig) &&
                   cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig);
         vp_log(ok ? "menu: message menu entries are 16 bytes, passed by reference: hooks on"
@@ -873,6 +879,7 @@ bool context_menu_install() {
     }
     const bool collect = !cinder_symbol_opt("message_menu_next") && cinder_symbol_opt("message_menu_collect");
     g_ctx_indirect = collect;
+    HookUnit unit;   // both or neither
     bool a = cinder_hook("message_menu_item", (void*)&build_hook, (void**)&g_build_orig);
     bool b = a && (collect ? cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig)
                            : cinder_hook("message_menu_next", (void*)&next_hook, (void**)&g_next_orig));

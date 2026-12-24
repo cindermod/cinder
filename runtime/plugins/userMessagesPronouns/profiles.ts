@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 /*
  * The pronouns of Discord's UserProfileStore, which is not on Cinder: kept from the profiles Discord
  * fetches itself, as its store keeps them (USER_PROFILE_FETCH_SUCCESS and, for your own profile,
