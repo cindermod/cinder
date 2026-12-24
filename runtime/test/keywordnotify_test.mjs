@@ -97,6 +97,10 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     C.uiClick(add().click, 0); renderAll();
     now += 400; C.tick();
     check("... and one more is added to them", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["kept", ""]);
+    const twice = add().click, first = all().find(x => x.t === "input" && x.v === "kept").id;
+    C.uiInput(first, "changed"); C.uiClick(twice, 0); C.uiClick(twice, 0); renderAll();
+    now += 400; C.tick();
+    check("changes before the next draw all count", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["changed", "", "", ""]);
 }
 ok("off by default", !P.enabledByDefault);
 done();

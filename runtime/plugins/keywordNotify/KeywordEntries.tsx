@@ -56,7 +56,8 @@ export function KeywordEntries() {
 
     const entries = getEntries();
     const change = (i: number, part: Partial<KeywordEntry> | null, typed?: boolean) => {
-        saveEntries(part ? entries.map((e, j) => j === i ? { ...e, ...part } : e) : entries.filter((_, j) => j !== i), typed);
+        const list = getEntries();   // (as they are now: two changes can come before the next draw)
+        saveEntries(part ? list.map((e, j) => j === i ? { ...e, ...part } : e) : list.filter((_, j) => j !== i), typed);
         update();
     };
 
@@ -64,7 +65,7 @@ export function KeywordEntries() {
         <Flex flexDirection="column" gap={8}>
             <Paragraph>Each keyword is a regular expression. One that takes too long on a message is cut off, and that message then doesn't notify you.</Paragraph>
             {entries.map((entry, i) => <Entry key={i} entry={entry} index={i} change={(part, typed) => change(i, part, typed)} />)}
-            <Flex><Button size="small" onClick={() => { saveEntries([...entries, newEntry()]); update(); }}>Add Keyword Entry</Button></Flex>
+            <Flex><Button size="small" onClick={() => { saveEntries([...getEntries(), newEntry()]); update(); }}>Add Keyword Entry</Button></Flex>
         </Flex>
     );
 }
