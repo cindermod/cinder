@@ -22,7 +22,7 @@ MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
                      "core/smolstr.cpp", "ui/modal.cpp"),
-    "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/smolstr.cpp", "ui/modal.cpp"),
+    "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -237,7 +237,7 @@ def test_one_of_two_ways_is_enough(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size

@@ -40,6 +40,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("rest_encode_body", 2, false),
     ("rest_future_poll", 2, false),
     ("rest_future_drop", 2, false),
+    ("tokio_enter", 2, false),
     ("rich_text_glyph_runs", 3, false),
     ("icon_names", 3, true),
     ("message_menu_entry_item", 4, false),

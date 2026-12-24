@@ -50,7 +50,7 @@ GROUPS = [
         ("rest_future_poll", "wlm", "w"),
         ("rest_future_drop", "wlm", "w"),
         ("tokio_try_current", "wm", ""),
-        ("tokio_enter", "wm", ""),
+        ("tokio_enter", "wlm", ""),                    # Linux: try_set_current, which gives -1 instead of panicking
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
         ("rust_alloc", "wm", ""),
     ]),
@@ -231,6 +231,8 @@ GROUPS = [
     ("Composer: Enter in the message box (ui/composer.cpp)", [
         ("submit_classify", "w", ""),
         ("autocomplete_enter", "w", ""),
+        ("picker_enter", "w", ""),                     # Enter with a row of the "/" picker highlighted
+        ("picker_move", "w", ""),
         ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
@@ -371,6 +373,7 @@ LINUX_RUST_ONLY = (
     "click_msg_edit_handler",
     "click_msg_reply_handler",
     "chat_pane_type_id",
+    "tokio_enter",
     "paint_image",
     "div_element_paint",
 )
@@ -380,6 +383,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "listeners_mouse_move",
     "row_message_id",
     "window_modifiers",
+    "tokio_context",
+    "rest_opts_size",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

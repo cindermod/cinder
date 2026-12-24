@@ -65,6 +65,7 @@ bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
 unsigned cinder_settings_generation() { return 1; }
 void* cinder_near_slot(void*) { return nullptr; }
+short cinder_key_state(int) { return 0; }   // no key is held
 bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
 void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }

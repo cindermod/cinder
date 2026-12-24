@@ -42,7 +42,9 @@ static json entry(const char* channel, const char* id) {
 }
 static void settings(const char* opts) {
     Sleep(50);     // Cinder's own write may be as young as a tick of the file clock: the same time would look like no change
-    FILE* f = _wfopen(L"settings_test.json", L"wb");
+    FILE* f = nullptr;
+    for (int i = 0; i < 100 && !(f = _wfopen(L"settings_test.json", L"wb")); i++) Sleep(100);   // a virus scanner can hold it for a moment
+    if (!f) { printf("FAIL settings_test.json can't be written: another program holds it\n"); exit(1); }
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
     Sleep(1100);   // the settings file is re-read when its time changes
@@ -562,6 +564,38 @@ int main() {
         // an id that is only the user's
         event("READY", {{"user", {{"id", "61"}}}});
         check(logged("924", "45") && logged("922", "51") && !logged("922", "61"), "READY: replaces what the one before set");
+
+        // ---- Since 2.0.101989 the server that is open at start comes ahead of READY, and READY has it
+        // without its channels
+        auto server = [](const char* id, const char* channel, const char* thread, const char* parent) {
+            return json{{"id", id}, {"channels", {{{"id", channel}, {"parent_id", parent}}}}, {"threads", {{{"id", thread}, {"parent_id", parent}}}}};
+        };
+        auto ready = [&] { event("READY", {{"user", {{"id", "61"}}}, {"guilds", {{{"id", "g4"}}, server("g5", "932", "933", "777")}}}); };
+        event("GUILD_CREATE", server("g6", "934", "935", "777"));
+        event("INITIAL_GUILD", server("g4", "930", "931", "777"));
+        check(!logged("930", "45"), "INITIAL_GUILD: its channels get their parents before READY");
+        ready();
+        check(!logged("930", "45") && !logged("931", "45"), "INITIAL_GUILD, then READY: its channels and threads keep their parents");
+        check(!logged("932", "45") && !logged("933", "45") && logged("934", "45"), "INITIAL_GUILD, then READY: READY's own servers, and nothing older");
+        ready();
+        check(logged("930", "45") && !logged("932", "45"), "a second READY without an INITIAL_GUILD forgets it");
+        event("INITIAL_GUILD", server("g4", "930", "931", "777"));
+        event("CHANNEL_UPDATE", {{"id", "930"}, {"parent_id", nullptr}});
+        ready();
+        check(logged("930", "45") && !logged("931", "45"), "INITIAL_GUILD: a channel moved before READY stays where it is");
+        feed("INITIAL_GUILD", R"J({"t":"INITIAL_GUILD","op":0,"d":{"id":"g4","channels":[{"id":"931")J");
+        ready();
+        check(logged("931", "45"), "INITIAL_GUILD: a broken frame brings nothing");
+
+        // ---- ignoreChannels set after the servers came
+        settings("");
+        event("INITIAL_GUILD", server("g4", "940", "941", "777"));
+        ready();
+        event("GUILD_CREATE", server("g7", "942", "943", "777"));
+        check(logged("940", "45") && logged("942", "45"), "ignoreChannels empty: everything is logged");
+        settings(R"("ignoreChannels":"777")");
+        check(!logged("940", "45") && !logged("941", "45") && !logged("942", "45") && !logged("943", "45"),
+              "ignoreChannels set later: the servers that came before count too");
     }
 
     // ---- The histories are asked for several times a second to be drawn. That must cost what the few

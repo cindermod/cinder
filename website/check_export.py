@@ -104,7 +104,7 @@ def check_preview():
                 if name == 'project.html' and link == 'mailto:contact@inimi.dev':
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name == 'developers.html' or name.startswith('dev-')) and link.startswith(repo):
+                if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
                     doc = link[len(repo):]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue
