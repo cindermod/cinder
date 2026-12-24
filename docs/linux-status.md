@@ -106,7 +106,7 @@ broken.
 | ImageFilename | works | the name under the picture | 2.0.102170 | Same code. Not checked on Windows |
 | ImageLink | works | the link stays above its picture, in replies too | both | Same |
 | ImplicitRelationships | partly | the list in its settings, which was empty and said so | 2.0.102170 | Not checked on Windows either |
-| InRole | works | "View Members in ..." in the channel's menu and the window with the members | 2.0.102170 | Same code. Not checked on Windows |
+| InRole | works | "View Members in ..." in the menu of a message that names a role, and the window with the members | 2.0.102170 | Same code. Not checked on Windows |
 | IrcColors | works | names above messages have their colours | both | Same |
 | JumpToTop | works | opens the first message | 2.0.102170 | Same |
 | KeepCurrentChannel | works | the channel is open again after a restart | 2.0.102170 | Same |
