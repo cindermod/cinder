@@ -187,7 +187,9 @@ The patcher tests that can check a real Discord build look for it in `_ref/` or 
 GitHub runs them (`.github/workflows/`). Its logs and files are public, so a test must not print anything private:
 - **checks**, on every pull request to main or develop and every push to them: type checks and linters (`tools/lint.py`, only new findings count),
   commit titles, the tests that the changed files can affect, on Linux and Windows x64, and the dry runs of the install scripts
-  (`install.ps1` with PowerShell 7 and with Windows' own). A pull request whose description alone changed isn't checked again.
+  (`install.ps1` with PowerShell 7 and with Windows' own). When only the description of a pull request changed, nothing is tested
+  again: that run waits for the full run on the same commit and gives its answer (`tools/checks_answer.py`). If the full run failed and
+  passes when it is run again, run that one again too.
   `python tools/checks.py pick --base
   origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the

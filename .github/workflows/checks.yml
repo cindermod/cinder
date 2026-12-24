@@ -5,6 +5,8 @@
 # A pull request from a fork runs this with a read-only token and without secrets. There are no secrets here at all, and there
 # must never be: logs and artifacts are public. Never use pull_request_target. Actions: only GitHub's own, by full commit.
 name: checks
+# (tools/checks_answer.py knows the full runs by this name; empty: GitHub's own, for a push)
+run-name: "${{ github.event.pull_request && format((github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) && '#{0}, only the description: {2}' || '#{0} into {1}: {2}', github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}"   # (in quotes: YAML takes a bare one with ": " in it for something else)
 
 on:
   pull_request:
@@ -16,8 +18,9 @@ on:
 permissions:
   contents: read
 
-# When only the description of a pull request changed, nothing is checked again. That run must not stop one that is going on (so it has
-# a group of its own), and it must not answer for it: its last job isn't called "checks". test_checks.py wants the same condition everywhere.
+# When only the description of a pull request changed, nothing is tested again. That run must not stop one that is going on (so it has
+# a group of its own). GitHub asks the newest run for "checks" though, and a run without it blocks the merge: so its last job waits for
+# the full run on the same commit and gives that one's answer (tools/checks_answer.py). test_checks.py wants the same condition everywhere.
 # A new push stops the run before it, on a pull request and on develop: only the newest state is tested to the end. After a push to
 # develop the tests are picked for what that push changed, not for what a stopped run had left: a change was tested in its pull request,
 # with its commit titles and private details (never here), and every night all tests run there. On main every push is tested to the end.
@@ -228,12 +231,13 @@ jobs:
           python3 check_export.py
 
   checks:
-    name: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && 'only the description changed' || 'checks' }}
     if: always()
     needs: [lint, linux, windows-python, windows-native, windows-install, website]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
+    timeout-minutes: 120     # it may wait for a full run
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Every job above has passed
         if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
@@ -242,3 +246,14 @@ jobs:
         run: |
           echo "$RESULTS"
           [ "$RESULTS" = "success success success success success success" ]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base }}
+        with:
+          persist-credentials: false
+      - name: Only the description changed, so this is the answer of the full run
+        if: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 tools/checks_answer.py
