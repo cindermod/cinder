@@ -287,7 +287,7 @@ struct Curl {
 };
 enum {
     CURLOPT_WRITEDATA = 10001, CURLOPT_URL = 10002, CURLOPT_POSTFIELDS = 10015, CURLOPT_USERAGENT = 10018,
-    CURLOPT_HTTPHEADER = 10023, CURLOPT_HEADERDATA = 10029, CURLOPT_CUSTOMREQUEST = 10036,
+    CURLOPT_HTTPHEADER = 10023, CURLOPT_HEADERDATA = 10029, CURLOPT_CUSTOMREQUEST = 10036, CURLOPT_CAINFO = 10065,
     CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_TIMEOUT = 13, CURLOPT_SSLVERSION = 32, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
     CURLOPT_MAXREDIRS = 68,
     CURLOPT_CONNECTTIMEOUT = 78, CURLOPT_NOSIGNAL = 99, CURLOPT_PROTOCOLS_STR = 10318, CURLOPT_REDIR_PROTOCOLS_STR = 10319,
@@ -380,6 +380,9 @@ FetchResult run(const std::string& method, const std::string& url,
     must(CURLOPT_HEADERDATA, &r);
     c.easy_setopt(h, CURLOPT_USERAGENT, "Cinder");   // (these two may be missing)
     c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
+    // The user's own certificate file, which only the curl program reads by itself.
+    const char* ca = getenv("SSL_CERT_FILE");
+    if (ca && *ca) must(CURLOPT_CAINFO, ca);
     int rc = refused ? 0 : c.easy_perform(h);
     if (refused) {
         log_refused(refused);
