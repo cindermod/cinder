@@ -17,7 +17,7 @@ network or settings file is unavailable, including what the user sees and how to
 
 What works on main:
 
-- A new Phoenix build is noticed (Windows: the watcher, every 2 minutes while Discord is open, and the launcher
+- A new Phoenix build is noticed (Windows: the sign-in watcher, every 2 minutes, and the launcher
   on every start; Linux: the launcher's stamp; macOS: the launcher) and patched or rescanned
   before it is used. Cinder's copies never update themselves ("updater: selected none") and
   Discord's own install is never written to (`docs/discord-updates.md`).
@@ -84,7 +84,7 @@ keeps working:
 - A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays the
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
-  no environment variable for the launcher: shortcuts and Discord start it, where none would be set.
+  no environment variable for the launcher: it runs at sign-in, where none would be set.
 - Without a saved base (installs by `CinderInstaller.exe`, which writes no `install.json`, or an
   install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
@@ -401,7 +401,7 @@ Discord the user starts keeps the handler.
   After 3 seconds a window says so, until Discord shows its own window or ends. A click meanwhile brings that window to
   the front, leaves its link and ends. Closing the window only hides it, and a click brings it back. A start that hangs longer than 5 minutes
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
-- **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord
+- **Watcher** (`Cinder.exe --watch`, HKCU Run at sign-in): every 2 minutes as today (new Discord
   builds, `discord://`), plus:
   - Replace mode: each `Discord.lnk` Cinder took over (`install.json` `takeover`, copied into
     `launcher.json` `shortcuts` with the SHA-256 of the file Cinder wrote) is checked; when Discord's

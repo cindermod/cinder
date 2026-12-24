@@ -147,6 +147,9 @@ about to stop working, it asks you what to do. If you have Discord's own app and
 that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should
 update itself.
 
+If you haven't opened Cinder for a few weeks, the Discord that Cinder downloaded can be too old to work. Cinder then
+gets the new one before it opens Discord. A window says so, and it can take a few minutes.
+
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded only changes with `cinder --update`, or when you run
 `sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.

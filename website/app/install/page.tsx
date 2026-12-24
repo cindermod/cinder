@@ -485,6 +485,17 @@ export default function Install() {
                 </ul>
                 <Copy text={'"updates": "off"'} label="Copy the setting" />
               </details>
+              <details>
+                <summary>If your PC went off before or during an update</summary>
+                <p>
+                  Open Discord as usual. If the power went during an update, Cinder finishes it, or goes back to the
+                  version you had before.
+                </p>
+                <p>
+                  If you shut Windows down while Discord is open, a waiting update doesn’t go in yet. It goes in the
+                  next time you close Discord yourself.
+                </p>
+              </details>
             </div>
             <div data-system="mac">
               <h3>macOS</h3>
@@ -586,6 +597,20 @@ export default function Install() {
                 Discord permanently.
               </li>
             </ul>
+            <details data-system="windows">
+              <summary>A window says “This version of Discord is too old”</summary>
+              <p>
+                You can see this when you haven’t opened Cinder for a few weeks. Cinder is getting the new Discord,
+                which can take a few minutes. Discord opens when it is done.
+              </p>
+            </details>
+            <details data-system="windows">
+              <summary>Your Discord icon opens Discord without Cinder again</summary>
+              <p>
+                A Discord update can change its icon back. <a href="#repair">Repair Cinder</a>, and the icon opens
+                Discord with Cinder again.
+              </p>
+            </details>
             <details>
               <summary>How Cinder checks a new version</summary>
               <p data-system="windows linux">
