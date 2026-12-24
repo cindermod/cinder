@@ -7,7 +7,7 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 const dialogs = [];   // open dialogs' ids, answered with answer()
 let names = null;   // what the core was told (__native.commandNames)
 const C = bootCinder({ now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
-    { allowErrors: /executing command "hold" \(a text\)$/ });
+    { allowErrors: /executing command "(hold" \(a text\)$|fails" )/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };
@@ -109,6 +109,16 @@ await settle();
 globalThis.__cinderFileDone(dialogs.shift(), "", "", undefined);
 await settle();
 check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
+
+// What went wrong is said, also where an error's stack has only the places in the code (QuickJS).
+for (const [stack, says] of [["    at x (y.js:1:2)", "Error: no file dialog program\n    at x (y.js:1:2)"], ["Error: no file dialog program\n    at x", "Error: no file dialog program\n    at x"], ["", "Error: no file dialog program"]]) {
+    registerCommand({ name: "fails", description: "x", execute() { throw Object.assign(new Error("no file dialog program"), { stack }); } });
+    bot.length = 0;
+    C.runCommand("/fails", "10");
+    await settle();
+    check("a command's error says what went wrong", bot, [`An Error occurred while executing command "fails":\n\`\`\`\n${says}\n\`\`\``]);
+    unregisterCommand("fails");
+}
 
 // The core keeps the names, so that a command isn't posted as a message when JavaScript can't run it.
 check("the core knows every command", names, [...C.commands.keys()]);
