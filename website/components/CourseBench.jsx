@@ -1,32 +1,39 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { checkStep, troubleText } from '../course/course.mjs';
+import { checkStep, shownCode, troubleText } from '../course/course.mjs';
 import { getText, setText } from '../course/edit.mjs';
 import engine from '../generated/course.json';
+import CourseDiscord from './CourseDiscord';
 import CourseEditor from './CourseEditor';
 import { Text } from './CourseText';
 
 let runner = null;
 let loading = null;
+let told = () => {}; // the bench that is shown now
 // The heavy part: Cinder's own JavaScript. It is fetched once, when the first editor comes into view.
 function getRunner() {
   loading ??= (async () => {
     const [{ createRunner }, answer] = await Promise.all([import('../course/runner.mjs'), fetch(`/static/course-engine.js?v=${engine.version}`)]);
     if (!answer.ok) throw Error();
-    runner = createRunner(await answer.text());
+    runner = createRunner(await answer.text(), { onStopped: () => told({ error: { kind: 'stopped' } }), onLater: (answer) => told(answer) });
     return runner;
   })();
   loading.catch(() => (loading = null));
   return loading;
 }
 
-export default function CourseBench({ level, step, start, saved, onCode, onDone }) {
+export default function CourseBench({ level, i, step, start, saved, onCode, onDone }) {
   const [code, setCode] = useState(saved ?? start);
   const [mine, keepMine] = useState(null); // the reader's code while "Show me" is in the editor
   const [state, setState] = useState('waiting');
   const [plugin, setPlugin] = useState(null);
   const [trouble, setTrouble] = useState(null);
   const [chat, setChat] = useState([]);
+  const [values, setValues] = useState({}); // what is chosen in the plugin's settings
+  const chosen = useRef(values); // the same for a load that was planned before the last change
+  const [on, setOn] = useState(true);
+  const [notes, setNotes] = useState([]); // what the plugin has shown or copied, the last three
+  const [file, setFile] = useState(null); // the code that was downloaded
   const [draft, setDraft] = useState('');
   const [result, setResult] = useState(null);
   const [misses, setMisses] = useState(0);
@@ -38,6 +45,7 @@ export default function CourseBench({ level, step, start, saved, onCode, onDone 
 
   useEffect(() => {
     active.current = true;
+    told = (answer) => active.current && hear(answer);
     return () => {
       active.current = false;
     };
@@ -60,12 +68,24 @@ export default function CourseBench({ level, step, start, saved, onCode, onDone 
     return () => seen.disconnect();
   }, []);
 
+  // What every answer can bring: a mistake, short messages and copied text.
+  function hear({ error, toasts = [], copies = [] }) {
+    if (error && error.kind !== 'replaced') {
+      loaded.current = null;
+      setTrouble({ say: troubleText(error), number: error.line });
+    }
+    const news = [...toasts, ...copies.map((text) => `Copied: ${text}`)];
+    if (news.length) setNotes((old) => [...old, ...news].slice(-3));
+  }
+
   async function load(text) {
     loaded.current = text;
-    const answer = await runner.load(text);
+    const answer = await runner.load(text, chosen.current);
     if (!active.current || loaded.current !== text || answer.error?.kind === 'replaced') return false;
-    if (answer.error) loaded.current = null;
-    setTrouble(answer.error ? { say: troubleText(answer.error), number: answer.error.line } : null);
+    setTrouble(null);
+    setNotes([]);
+    hear(answer);
+    setOn(true);
     if (answer.plugin) setPlugin(answer.plugin);
     return !answer.error;
   }
@@ -82,30 +102,59 @@ export default function CourseBench({ level, step, start, saved, onCode, onDone 
     onCode(text);
   }
 
+  // One question to the plugin, with the code as it is now.
+  async function ask(way, ...args) {
+    if (loaded.current !== code && !(await load(code))) return {};
+    const answer = await runner[way](...args);
+    if (active.current) hear(answer);
+    return answer;
+  }
+
   async function send(text) {
     if (!text.trim() || busy || state !== 'ready') return chat;
     setBusy(true);
     let next = chat;
-    if (loaded.current === code || (await load(code))) {
-      const answer = await runner.send(text);
-      if (answer.error) {
-        loaded.current = null;
-        setTrouble({ say: troubleText(answer.error), number: answer.error.line });
-      }
-      if (answer.text !== undefined) {
-        const notes = answer.logs.filter(([kind]) => kind === 'log').map(([, note]) => note);
-        next = [...chat, { typed: text, text: answer.text, stopped: answer.stopped, notes }].slice(-20);
-        setChat(next);
-        setDraft(answer.stopped ? text : '');
-      }
+    const answer = await ask('send', text);
+    if (answer.text !== undefined) {
+      const notes = answer.logs.filter(([kind]) => kind === 'log').map(([, note]) => note);
+      next = [...chat, { typed: text, text: answer.text, stopped: answer.stopped, notes }].slice(-20);
+      setChat(next);
+      setDraft(answer.stopped ? text : '');
     }
     if (active.current) setBusy(false);
     return next;
   }
 
-  async function check(withChat = chat, text = code) {
+  async function receive(text) {
+    setChat((old) => [...old, { from: 'Robin', text }].slice(-20));
+    await ask('receive', text);
+  }
+  const menu = async (text) => (await ask('menu', text)).items;
+  const click = (id) => ask('click', id);
+  async function power(next) {
+    await ask('power', next);
+    if (active.current) setOn(next);
+  }
+  function set(key, value) {
+    chosen.current = { ...chosen.current, [key]: value };
+    setValues(chosen.current);
+    if (state === 'ready' && loaded.current === code) runner.set(key, value).then((answer) => active.current && hear(answer));
+  }
+
+  // The file is made here in the browser. Nothing is fetched.
+  function download() {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    link.download = fileName;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    setFile(code);
+    check(chat, code, code);
+  }
+
+  async function check(withChat = chat, text = code, kept = file) {
     setBusy(true);
-    const answer = await checkStep(step, runner, text, withChat);
+    const answer = await checkStep(step, runner, text, { chat: withChat, start, saved: kept === text });
     loaded.current = null;
     if (!active.current) return;
     setBusy(false);
@@ -118,12 +167,12 @@ export default function CourseBench({ level, step, start, saved, onCode, onDone 
     setHelp({ ...help, shown: true });
     if (step.show.sends) return check(await send(step.show.sends));
     keepMine(mine ?? code);
-    const answer = step.show.code(start);
+    const answer = shownCode(level, i, start);
     change(answer);
     await check(chat, answer);
   }
 
-  const author = plugin?.authors.map(({ name }) => name).filter(Boolean).join(', ');
+  const fileName = `${plugin?.name.replace(/[^\w-]/g, '') || 'my-plugin'}.js`;
   const ready = state === 'ready' && !busy;
   return (
     <div className="bench-live" ref={box}>
@@ -153,15 +202,22 @@ export default function CourseBench({ level, step, start, saved, onCode, onDone 
           <Text>{step.task}</Text>
         </p>
         <div className="turn-buttons">
-          <button type="button" className="main" disabled={!ready} onClick={() => check()}>
+          {step.take && (
+            <button type="button" className="main" disabled={!ready} onClick={download}>
+              Download {fileName}
+            </button>
+          )}
+          <button type="button" className={step.take ? undefined : 'main'} disabled={!ready} onClick={() => check()}>
             {state === 'loading' ? 'Getting ready…' : 'Check'}
           </button>
           <button type="button" aria-expanded={!!help.hint} onClick={() => setHelp({ ...help, hint: !help.hint })}>
             Hint
           </button>
-          <button type="button" disabled={!ready} onClick={show}>
-            Show me
-          </button>
+          {step.show && (
+            <button type="button" disabled={!ready} onClick={show}>
+              Show me
+            </button>
+          )}
           {code !== start && (
             <button type="button" className="quiet" onClick={() => (change(start), keepMine(null))}>
               Undo my changes
@@ -213,51 +269,7 @@ export default function CourseBench({ level, step, start, saved, onCode, onDone 
           </p>
         )}
       </section>
-      <section className="made-up">
-        <h2>The made-up Discord</h2>
-        <div className="plugin-card" aria-label="Your plugin in Cinder’s list">
-          <div>
-            <strong>{plugin?.name || 'Your plugin'}</strong>
-            {plugin?.description && <p>{plugin.description}</p>}
-            {author && <small>by {author}</small>}
-          </div>
-          <span className="switch" aria-hidden="true" />
-        </div>
-        <ol className="chat" aria-label="Chat" aria-live="polite">
-          <li>
-            <b>Robin</b>
-            <p>Hey! Did you make something?</p>
-          </li>
-          {chat.map(({ typed, text, stopped, notes }, i) => (
-            <li key={i} className="own">
-              <b>You</b>
-              {stopped ? <p className="not-sent">Not sent. Your plugin stopped “{typed}”.</p> : <p>{text}</p>}
-              {!stopped && text !== typed && <small>You typed “{typed}”. Your plugin changed it.</small>}
-              {notes.map((note, n) => (
-                <small key={n}>Your plugin noted: {note}</small>
-              ))}
-            </li>
-          ))}
-        </ol>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            send(draft);
-          }}
-        >
-          <input
-            aria-label="Message"
-            placeholder="Message"
-            value={draft}
-            maxLength={500}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <button type="submit" disabled={!ready}>
-            Send
-          </button>
-        </form>
-        <small className="aside">Nothing here goes to Discord or to us. It all happens in your browser.</small>
-      </section>
+      <CourseDiscord {...{ plugin, on, values, chat, notes, draft, ready }} act={{ send, draft: setDraft, set, receive, menu, click, power }} />
       <span hidden data-level={level} data-state={busy ? 'busy' : state} />
     </div>
   );

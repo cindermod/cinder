@@ -3,26 +3,38 @@ import start from './steps/start.mjs';
 import name from './steps/name.mjs';
 import credit from './steps/credit.mjs';
 import send from './steps/send.mjs';
+import setting from './steps/setting.mjs';
+import api from './steps/api.mjs';
+import condition from './steps/condition.mjs';
+import button from './steps/button.mjs';
+import event from './steps/event.mjs';
+import tidy from './steps/tidy.mjs';
+import trouble from './steps/trouble.mjs';
+import port from './steps/port.mjs';
+import test from './steps/test.mjs';
+import feature from './steps/feature.mjs';
+import take from './steps/take.mjs';
+import { known } from './steps/lines.mjs';
 
-const all = [start, name, credit, send];
+const all = [start, name, credit, send, setting, api, condition, button, event, tidy, trouble, port, test, feature, take];
 
 // Each level has its own way through the steps. A step belongs to a level if it has a text for it.
 export const levels = {
   first: {
     answer: 'I’ve barely written code',
-    make: 'You make a greeter: it turns o/ into a greeting that you pick. Every new word is explained.',
+    make: 'You make a greeter: it turns o/ into a greeting that you pick, and it counts who waves. Every new word is explained.',
   },
   some: {
     answer: 'I know some programming',
-    make: 'You make a message helper. We skip what a function is and look at how Cinder works.',
+    make: 'You make a message helper with settings, a menu button and an eye on new messages. We skip what a function is and look at how Cinder works.',
   },
   often: {
     answer: 'I write code often',
-    make: 'You make a small real plugin. It is about what is different in Discord Phoenix.',
+    make: 'You make a plugin that holds back unfinished messages, port one from Vencord and test it. It is about what is different in Discord Phoenix.',
   },
 };
 for (const [level, info] of Object.entries(levels))
-  info.steps = all.filter((step) => step.levels[level]).map((step) => ({ id: step.id, ...step.levels[level] }));
+  info.steps = all.filter((step) => step.levels[level]).map((step) => ({ id: step.id, known: known[level], ...step.levels[level] }));
 
 export { words };
 
@@ -34,15 +46,54 @@ export function stepAt(hash) {
   return null;
 }
 
-export const explain = (step, line) => step.lines.find(([start]) => line.trim().startsWith(start))?.[1];
+export const explain = (step, line) =>
+  [...(step.lines ?? []), ...step.known].find(([start]) => line.trim().startsWith(start))?.[1];
 
-// The code a step starts with: the reader's own from the step before, with the new lines in it.
+// Which lines a step has added. A line with only closing brackets belongs to the one that opened them.
+export const isCloser = (line) => /^[)\]}]+[,;]*$/.test(line.trim());
+export function newLines(step, code) {
+  const opened = {};
+  return code.split('\n').map((line) => {
+    const deep = line.length - line.trimStart().length;
+    if (!line.trim()) return false;
+    if (isCloser(line)) return !!opened[deep];
+    return (opened[deep] = !!step.isNew?.(line.trim()));
+  });
+}
+
+// Our own answer to a step. It is written for the code we expect, so it may not fit the reader's.
+const answered = (step, code) => step.show.code?.(code) ?? code;
+function ours(level, i) {
+  let code;
+  for (const step of levels[level].steps.slice(0, i)) if (!step.aside) code = answered(step, step.code(code));
+  return code;
+}
+
+// The code a step starts with: the reader's own from the last step they wrote in, with what came since then and the new
+// lines in it. An aside has code of its own and leaves the reader's alone.
 export function startCode(level, i, own = {}) {
   const { steps } = levels[level];
-  return steps[i].code(own[steps[i - 1]?.id]);
+  const step = steps[i];
+  if (step.aside) return step.code();
+  let k = steps.slice(0, i).findLastIndex(({ id, aside }) => !aside && own[id] !== undefined);
+  if (k >= 0) {
+    let code = own[steps[k].id];
+    while (code && ++k < i) if (!steps[k].aside) code = answered(steps[k], steps[k].code(code) ?? '');
+    const mine = code && step.code(code);
+    if (mine) return mine;
+  }
+  return step.code(ours(level, i));
+}
+
+// What "Show me" puts into the editor.
+export function shownCode(level, i, start) {
+  const step = levels[level].steps[i];
+  const code = step.show.code(start);
+  return code && code !== start ? code : step.show.code(step.code(ours(level, i)));
 }
 
 const SYNTAX = [
+  [/['"]<['"]/, 'Code in < > is JSX. A plugin file of your own is plain JavaScript, so write Menu.MenuItem({ ... }) here.'],
   [/unterminated|invalid or unexpected token|string literal contains/i, 'A quotation mark may be missing: each text needs one before it and one after it.'],
   [/missing \) after argument|unexpected end|missing \}|end of (input|script)/i, 'A closing bracket may be missing: each { needs a } and each ( needs a ).'],
   [/unexpected string/i, 'Something is missing before the text in quotation marks: a colon, or a comma at the end of the line above.'],
@@ -61,17 +112,23 @@ export function troubleText({ kind, text = '', line }) {
   return `${where}The computer says: ${text}`;
 }
 
-// Runs the check of a step. `runner` runs code, `chat` is what the reader sent so far.
-export async function checkStep(step, runner, code, chat) {
+// Runs the check of a step. `runner` runs code, `more` is what the reader did so far: the chat, and if the file was saved.
+export async function checkStep(step, runner, code, { chat = [], saved = false, start = '' } = {}) {
   const loaded = await runner.load(code);
   if (loaded.error) return { say: troubleText(loaded.error), number: loaded.error.line };
   let trouble = null;
-  const send = async (text) => {
-    const result = await runner.send(text);
-    if (result.error) trouble ??= result.error;
-    return { ...result, text: result.text ?? '' };
-  };
-  const result = await step.check({ plugin: loaded.plugin, send, chat });
+  // Each question to the plugin, with a look at whether something broke.
+  const asks = Object.fromEntries(
+    ['send', 'set', 'receive', 'menu', 'click', 'power', 'wait'].map((way) => [
+      way,
+      async (...args) => {
+        const result = await runner[way](...args);
+        if (result.error) trouble ??= result.error;
+        return { ...result, text: result.text ?? '', items: result.items ?? [], toasts: result.toasts ?? [], copies: result.copies ?? [] };
+      },
+    ]),
+  );
+  const result = await step.check({ ...asks, plugin: loaded.plugin, code, start, chat, saved });
   if (trouble) return { say: troubleText(trouble), number: trouble.line };
   const at = result.line ? code.split('\n').findIndex((line) => line.trim().startsWith(result.line)) : -1;
   return { ...result, number: at < 0 ? null : at + 1 };

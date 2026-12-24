@@ -1,8 +1,29 @@
-import { words } from '../course/course.mjs';
+import { newLines, words } from '../course/course.mjs';
+import links from './links.json';
 
-const PARTS = /``\s(.+?)\s``|`([^`]+)`|\[\[([^\]]+)\]\]/g;
+const PARTS = /``\s(.+?)\s``|`([^`]+)`|\[\[([^\]]+)\]\]|\[([^\]]+)\]\(([^)\s]+)\)/g;
 
-// The texts of the course: `code`, and [[word]] for a word that can be tapped. Everything else is shown as it is.
+// Puts the explanation under the tapped word, or above it if there is no room. Without JavaScript it is at the bottom.
+function place({ currentTarget: button }) {
+  const card = document.getElementById(button.getAttribute('popovertarget'));
+  const word = button.getBoundingClientRect();
+  const column = (button.closest('.step-text, .turn') ?? document.body).getBoundingClientRect();
+  const page = document.documentElement;
+  const width = Math.min(column.width, 430);
+  const left = Math.max(column.left, Math.min(word.left, column.right - width));
+  const below = word.bottom + 260 < page.clientHeight || word.top < 260;
+  Object.assign(card.style, {
+    position: 'absolute',
+    margin: 0,
+    width: `${width}px`,
+    left: `${left + scrollX}px`,
+    right: 'auto',
+    top: below ? `${word.bottom + scrollY + 8}px` : 'auto',
+    bottom: below ? 'auto' : `${page.clientHeight - word.top - scrollY + 8}px`,
+  });
+}
+
+// The texts of the course: `code`, [text](address), and [[word]] for a word that can be tapped. Everything else is shown as it is.
 export function Text({ children }) {
   const out = [];
   let last = 0;
@@ -12,11 +33,17 @@ export function Text({ children }) {
     if (match[3]) {
       const [shown, word = shown] = match[3].split('|');
       out.push(
-        <button key={last} type="button" className="word" popoverTarget={`word-${word.replaceAll(' ', '-')}`}>
+        <button key={last} type="button" className="word" onClick={place} popoverTarget={`word-${word.replaceAll(' ', '-')}`}>
           {shown}
         </button>,
       );
-    } else out.push(<code key={last}>{match[1] ?? match[2]}</code>);
+    } else if (match[4])
+      out.push(
+        <a key={last} href={links[match[5]] ?? match[5]}>
+          {match[4]}
+        </a>,
+      );
+    else out.push(<code key={last}>{match[1] ?? match[2]}</code>);
   }
   return [...out, children.slice(last)];
 }
@@ -53,11 +80,12 @@ function Coloured({ line }) {
 }
 
 // The code in colours, each line a block of its own: marked if it is new, chosen or the one to look at.
-export function Listing({ code, isNew, chosen, wrong }) {
+export function Listing({ code, step, chosen, wrong }) {
+  const news = newLines(step, code);
   return code.split('\n').map((line, i) => (
     <span
       key={i}
-      className={['line', line.trim() && isNew(line.trim()) && 'new', i === chosen && 'chosen', i + 1 === wrong && 'wrong']
+      className={['line', news[i] && 'new', i === chosen && 'chosen', i + 1 === wrong && 'wrong']
         .filter(Boolean)
         .join(' ')}
     >

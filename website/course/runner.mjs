@@ -4,9 +4,14 @@ import { page } from './frame.mjs';
 // The reader's code could send something of its own instead of the answer. So only what we know is taken, in the form we expect.
 const text = (value, most) => (typeof value === 'string' ? value.slice(0, most) : '');
 const list = (value) => (Array.isArray(value) ? value.slice(0, 20) : []);
+const value = (one) => (typeof one === 'number' || typeof one === 'boolean' ? one : text(one, 1000));
 export function plain(data) {
-  const { error, plugin } = data;
-  const out = { logs: list(data.logs).map((entry) => list(entry).map((part) => text(part, 300))) };
+  const { error, plugin, items } = data;
+  const out = {
+    logs: list(data.logs).map((entry) => list(entry).map((part) => text(part, 300))),
+    toasts: list(data.toasts).map((one) => text(one, 300)),
+    copies: list(data.copies).map((one) => text(one, 4000)),
+  };
   if (error)
     out.error = { kind: text(error.kind, 20), text: text(error.text, 300), line: Number.isSafeInteger(error.line) ? error.line : null };
   if (plugin)
@@ -18,12 +23,40 @@ export function plain(data) {
         id: author?.id == null ? null : text(author.id, 40),
         idKind: text(author?.idKind, 20),
       })),
+      settings: list(plugin.settings).map((one) => ({
+        key: text(one?.key, 100),
+        type: Number.isSafeInteger(one?.type) ? one.type : -1,
+        description: text(one?.description, 300),
+        value: value(one?.value),
+        options: list(one?.options).map((option) => ({ label: text(option?.label, 100), value: value(option?.value) })),
+      })),
+      menu: plugin.menu === true,
+      listens: plugin.listens === true,
     };
+  if (items)
+    out.items = list(items).map((item) => ({
+      id: text(item?.id, 100),
+      label: text(item?.label, 200),
+      danger: item?.danger === true,
+      disabled: item?.disabled === true,
+    }));
   if (typeof data.text === 'string') Object.assign(out, { text: text(data.text, 4000), stopped: data.stopped === true });
   return out;
 }
 
-export function createRunner(engine, onStopped = () => {}) {
+// What a page or a check can ask. The runner of the tests has the same.
+export const asks = (ask) => ({
+  load: (code, values = {}) => ask('load', { code, values }),
+  send: (text) => ask('send', { text }),
+  set: (key, value) => ask('set', { key, value }),
+  receive: (text) => ask('receive', { text }),
+  menu: (text) => ask('menu', { text }),
+  click: (item) => ask('click', { item }),
+  power: (on) => ask('power', { on }),
+  wait: (ms) => ask('wait', { ms }),
+});
+
+export function createRunner(engine, { onStopped = () => {}, onLater = () => {} } = {}) {
   let frame, port, up;
   let count = 0;
   const waiting = new Map();
@@ -36,7 +69,7 @@ export function createRunner(engine, onStopped = () => {}) {
     const channel = new MessageChannel();
     port = channel.port1;
     port.onmessage = ({ data }) => {
-      if (data.stopped) return onStopped();
+      if (data.id === undefined) return data.later ? onLater(plain(data)) : onStopped();
       waiting.get(data.id)?.(plain(data));
     };
     up = new Promise((resolve) => {
@@ -71,5 +104,5 @@ export function createRunner(engine, onStopped = () => {}) {
       port.postMessage({ id, type, ...more });
     });
   }
-  return { load: (code) => ask('load', { code }), send: (text) => ask('send', { text }), close };
+  return { ...asks(ask), close };
 }

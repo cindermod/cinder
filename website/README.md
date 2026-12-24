@@ -62,6 +62,11 @@ check for each level that has it, and `course/course.mjs` puts them in order. `c
 that a text marks as `[[word]]`. `tests/course.test.mjs` runs every step: its starting code has to work and must not
 pass the check, its answer has to pass, and every line needs an explanation.
 
+A step goes on with the reader's own code. One with `aside` has a plugin of its own, and the reader's comes back after
+it. `course/steps/lines.mjs` explains the lines of earlier steps. The checks can send, receive, change settings, open
+the message menu and use the switch, as the reader can. `tests/course-plugins.test.mjs` runs the finished plugins in
+`check-plugin` and in Cinder's test harness.
+
 The reader's code runs against Cinder's own JavaScript. `course/build.mjs` bundles `runtime/js` with the made-up
 Discord of `course/engine.mjs`, using the esbuild from `runtime/tools`. The code runs in a worker inside a frame
 that has no origin and may not connect to anything (`course/frame.mjs`). An answer that takes over two seconds ends

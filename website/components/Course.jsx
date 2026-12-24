@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { address, explain, levels, startCode, stepAt } from '../course/course.mjs';
+import { address, explain, isCloser, levels, newLines, startCode, stepAt } from '../course/course.mjs';
 import CourseBench from './CourseBench';
 import { Listing, Text, Words } from './CourseText';
 import { progressOf, readProgress, saveProgress } from './courseProgress.mjs';
@@ -94,7 +94,8 @@ function Step({ level, i, step, live, progress, save, startOver }) {
   const start = startCode(level, i, progress.code);
   const next = steps[i + 1];
   const done = progress.done.includes(step.id);
-  const news = start.split('\n').filter((line) => line.trim() && step.isNew(line.trim()));
+  const isNew = newLines(step, start);
+  const news = start.split('\n').filter((line, n) => isNew[n] && (!isCloser(line) || line === '});'));
   return (
     <section className="step" id={address(level, step.id)}>
       <div className="step-bar">
@@ -129,19 +130,21 @@ function Step({ level, i, step, live, progress, save, startOver }) {
           <p>
             <Text>{step.about}</Text>
           </p>
-          <details open={!live}>
-            <summary>{news.length === 1 ? 'What the new line does' : 'What each new line does'}</summary>
-            <dl className="line-list">
-              {news.map((line, n) => (
-                <div key={n}>
-                  <dt>
-                    <code>{line.trim()}</code>
-                  </dt>
-                  <dd>{explain(step, line)}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
+          {news.length > 0 && (
+            <details open={!live}>
+              <summary>{news.length === 1 ? 'What the new line does' : 'What each new line does'}</summary>
+              <dl className="line-list">
+                {news.map((line, n) => (
+                  <div key={n}>
+                    <dt>
+                      <code>{line.trim()}</code>
+                    </dt>
+                    <dd>{explain(step, line)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
           {step.more?.map(([title, text]) => (
             <details key={title}>
               <summary>{title}</summary>
@@ -155,6 +158,7 @@ function Step({ level, i, step, live, progress, save, startOver }) {
           {live ? (
             <CourseBench
               level={level}
+              i={i}
               step={step}
               start={start}
               saved={progress.code[step.id]}
@@ -165,7 +169,7 @@ function Step({ level, i, step, live, progress, save, startOver }) {
             <>
               <div className="course-editor">
                 <pre>
-                  <Listing code={start} isNew={step.isNew} />
+                  <Listing code={start} step={step} />
                 </pre>
               </div>
               <div className="turn">
@@ -188,7 +192,11 @@ function Step({ level, i, step, live, progress, save, startOver }) {
           {i > 0 && <a href={`#${address(level, steps[i - 1].id)}`}>← {steps[i - 1].title}</a>}
           {next ? <a href={`#${address(level, next.id)}`}>Next: {next.title} →</a> : <a href="/developers">All steps →</a>}
         </div>
-        {!next && <p>This is as far as the course goes for now. The next steps are being written.</p>}
+        {!next && (
+          <p>
+            You are through! If you want to go on, <a href="#level">the other two courses</a> make another plugin each.
+          </p>
+        )}
         {live && (
           <button type="button" className="quiet" onClick={startOver}>
             Start over

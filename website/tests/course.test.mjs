@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { buildEngine } from '../course/build.mjs';
-import { checkStep, explain, levels, startCode, stepAt, troubleText, words } from '../course/course.mjs';
+import { checkStep, explain, isCloser, levels, newLines, shownCode, startCode, stepAt, troubleText, words } from '../course/course.mjs';
 import { addAfter, addAtEnd, getText, setText } from '../course/edit.mjs';
 import { createRunner } from '../course/node-runner.mjs';
 import { places } from '../course/source.mjs';
@@ -14,25 +14,29 @@ for (const [level, { steps }] of Object.entries(levels)) {
   for (const [i, step] of steps.entries())
     test(`${level}: ${step.id}`, async () => {
       const start = startCode(level, i, own);
-      assert.equal((await runner.load(start)).error, undefined, 'the starting code runs');
-      const before = await checkStep(step, runner, start, []);
+      const broken = (await runner.load(start)).error;
+      if (!step.broken) assert.equal(broken, undefined, 'the starting code runs');
+      const before = await checkStep(step, runner, start, { start });
       assert.ok(!before.ok && before.say, 'the starting code is not the answer');
-      const { sends } = step.show;
-      const answer = step.show.code?.(start) ?? start;
+      const sends = step.show?.sends;
+      const shown = step.show?.code ? shownCode(level, i, start) : start;
+      // The last step wants a name of the reader's own.
+      const answer = step.take ? shown.replace(/authors: .*/, 'authors: [{ name: "Lin", id: 100000000000000003n }],') : shown;
       const chat = [];
       if (sends) {
         await runner.load(answer);
         chat.push({ typed: sends, text: (await runner.send(sends)).text });
       }
-      const result = await checkStep(step, runner, answer, chat);
+      const result = await checkStep(step, runner, answer, { chat, start, saved: true });
       assert.ok(result.ok, `the answer passes: ${result.say}`);
-      own[step.id] = answer;
+      if (!step.aside) own[step.id] = answer;
       for (const line of `${start}\n${answer}`.split('\n'))
-        if (line.trim()) assert.ok(explain(step, line), `explained: ${line}`);
-      assert.ok(start.split('\n').some((line) => line.trim() && step.isNew(line.trim())), 'something is new');
+        if (line.trim() && (!step.take || !isCloser(line))) assert.ok(explain(step, line), `explained: ${line}`);
+      if (step.isNew) assert.ok(newLines(step, start).some(Boolean), 'something is new');
       if (level !== 'first') assert.ok(step.fuller, 'has the longer explanation');
-      const said = JSON.stringify(step) + step.about;
-      for (const [, , word] of said.matchAll(/\[\[(?:([^\]|]*)\|)?([^\]]+)\]\]/g)) assert.ok(words[word], `word: ${word}`);
+      const said = JSON.stringify({ ...step, known: null });
+      for (const [, , word] of said.matchAll(/\[\[(?!\")(?:([^\]|]*)\|)?([^\]]+)\]\]/g)) assert.ok(words[word], `word: ${word}`);
+      assert.doesNotMatch(step.title + step.what + step.learned, /`|\[\[|\]\(/, 'shown as it is');
       assert.doesNotMatch(said, /\b(simply|just|obviously|easy|beginner)\b|—/i);
       assert.deepEqual(stepAt(`#${level}-${step.id}`), { level, i });
     });
@@ -51,7 +55,7 @@ test('what the credit step says about an ID', async () => {
     ['{ name: "Ada", id: 12n }', /this one has 2/],
     ['', /can’t find an author/],
   ]) {
-    const { ok, say, number } = await checkStep(credit, runner, plugin(`    authors: [${author}],`), []);
+    const { ok, say, number } = await checkStep(credit, runner, plugin(`    authors: [${author}],`));
     if (wanted === true) assert.ok(ok, say);
     else assert.match(say, wanted), assert.equal(number, 5);
   }
@@ -79,6 +83,38 @@ test('stopping and waiting', async () => {
   assert.equal((await runner.send('hi')).text, 'hi!');
 });
 
+test('what a plugin can use here', async () => {
+  const code = `import definePlugin, { OptionType } from "@utils/types";
+import { definePluginSettings } from "@api/Settings";
+import { showToast } from "@webpack/common";
+
+const settings = definePluginSettings({
+    level: { type: OptionType.SELECT, description: "Level", options: [{ label: "Low", value: 1, default: true }, { label: "High", value: 2 }] },
+    loud: { type: OptionType.BOOLEAN, description: "Loud", default: false },
+});
+export default definePlugin({
+    name: "Tools",
+    settings,
+    start() { setTimeout(() => showToast("later"), 100); },
+    flux: { MESSAGE_CREATE({ message }) { showToast(message.author.username + settings.store.level + settings.store.loud); } },
+});`;
+  const { plugin: made } = await runner.load(code, { loud: true });
+  assert.deepEqual(made.settings, [
+    { key: 'level', type: 4, description: 'Level', value: 1, options: [{ label: 'Low', value: 1 }, { label: 'High', value: 2 }] },
+    { key: 'loud', type: 3, description: 'Loud', value: true, options: [] },
+  ]);
+  assert.deepEqual([made.listens, made.menu], [true, false]);
+  await runner.set('level', 2);
+  assert.deepEqual((await runner.receive('hi')).toasts, ['robin2true']);
+  assert.deepEqual((await runner.send('hi')).toasts, ['you2true'], 'your own messages come back too');
+  assert.deepEqual((await runner.wait(200)).toasts, ['later']);
+  await runner.power(false);
+  assert.deepEqual((await runner.receive('hi')).toasts, []);
+  // Cinder's engine has neither.
+  await runner.load(plugin('    onBeforeMessageSend(_, m) { m.content = typeof navigator + typeof Intl.Segmenter + typeof Intl.Collator; },'));
+  assert.equal((await runner.send('hi')).text, 'undefinedundefinedfunction');
+});
+
 test('import and export lines', () => {
   assert.equal(places('import a, { b as c, d } from "x";'), 'const { default: a, b: c, d } = __use("x", ["default","b","d"]);');
   assert.equal(places('import * as a from \'x\'\nlet b'), 'const a = __use("x", []);\nlet b');
@@ -100,7 +136,17 @@ test('new lines go into the code of the reader', () => {
   assert.equal(setText('name: x', 'name', 'y'), null);
   // Code that can't be extended: the step starts with ours.
   assert.match(startCode('first', 3, { credit: 'something else' }), /Ada[\s\S]*onBeforeMessageSend/);
-  assert.match(startCode('first', 3, { credit: levels.first.steps[2].code(undefined).replace('Your name', 'Lin') }), /Lin/);
+  assert.match(startCode('first', 3, { credit: startCode('first', 2).replace('Your name', 'Lin') }), /Lin/);
+});
+
+test('the code of the reader goes on from step to step', () => {
+  const at = (id) => levels.first.steps.findIndex((step) => step.id === id);
+  const mine = startCode('first', at('setting')).replace('Ada', 'Lin');
+  const later = startCode('first', at('take'), { setting: mine, break: 'their plugin' });
+  assert.match(later, /Lin[\s\S]*settings\.store\.greeting[\s\S]*MESSAGE_CREATE[\s\S]*stop\(\)/);
+  assert.match(startCode('first', at('break'), { setting: mine }), /LoudVoice/);
+  // One small mistake is kept: the next step still finds its places.
+  assert.match(startCode('first', at('if'), { setting: mine.replace('👋', '') }), /default: ""/);
 });
 
 test('an address is a step or nothing', () => {

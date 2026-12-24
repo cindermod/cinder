@@ -18,7 +18,7 @@ export default function CourseEditor({ step, code, wrong, trouble, onChange }) {
     <div className="course-editor">
       <div className="code-box">
         <pre aria-hidden="true">
-          <Listing code={code} isNew={step.isNew} chosen={chosen} wrong={wrong} />
+          <Listing code={code} step={step} chosen={chosen} wrong={wrong} />
         </pre>
         <textarea
           aria-label="The code of your plugin"

@@ -39,7 +39,7 @@ before(async () => {
     localStorage.setItem('mine', 'secret');
     const { createRunner } = await import('/runner.mjs');
     globalThis.stops = 0;
-    globalThis.make = (engine) => createRunner(engine, () => stops++);
+    globalThis.make = (engine) => createRunner(engine, { onStopped: () => stops++, onLater: (answer) => (globalThis.later = answer) });
     globalThis.runner = make(await (await fetch('/engine.js')).text());
   })()`);
 });
@@ -122,6 +122,15 @@ test('the frame has no origin, storage or cookies, and does not see the page', {
   assert.deepEqual(leaks, []);
 });
 
+test('a plugin that does something by itself is heard', { skip, timeout: 60000 }, async () => {
+  const code = `import definePlugin from "@utils/types";
+import { showToast } from "@webpack/common";
+export default definePlugin({ name: "Later", start() { setTimeout(() => showToast("<b>later</b>"), 100); } });`;
+  await load(code);
+  await browser.until('globalThis.later?.toasts.length', 8000);
+  assert.deepEqual(await browser.run('later.toasts'), ['<b>later</b>']);
+});
+
 test('an endless loop ends, and the page stays alive', { skip, timeout: 60000 }, async () => {
   await load(plugin('for (;;);'));
   const start = Date.now();
@@ -137,8 +146,22 @@ test('an endless loop ends, and the page stays alive', { skip, timeout: 60000 },
 test('answers of the wrong kind are not taken', () => {
   assert.deepEqual(plain({ plugin: { name: {}, authors: [null, { name: 3, id: 5 }] }, text: 4, logs: 'x', html: '<b>' }), {
     logs: [],
-    plugin: { name: '', description: '', authors: [{ name: '', id: null, idKind: '' }, { name: '', id: '', idKind: '' }] },
+    toasts: [],
+    copies: [],
+    plugin: {
+      name: '',
+      description: '',
+      authors: [{ name: '', id: null, idKind: '' }, { name: '', id: '', idKind: '' }],
+      settings: [],
+      menu: false,
+      listens: false,
+    },
   });
+  const odd = plain({ items: [{ id: {}, label: 3, danger: 'yes' }], copies: ['x'.repeat(9999), {}], toasts: Array(99).fill('x') });
+  assert.deepEqual(odd.items, [{ id: '', label: '', danger: false, disabled: false }]);
+  assert.deepEqual([odd.copies[0].length, odd.copies[1], odd.toasts.length], [4000, '', 20]);
+  const [setting] = plain({ plugin: { settings: [{ key: 'a', type: '0', value: { b: 1 }, options: [null] }] } }).plugin.settings;
+  assert.deepEqual(setting, { key: 'a', type: -1, description: '', value: '', options: [{ label: '', value: '' }] });
   assert.equal(plain({ text: 'x'.repeat(9999), stopped: 'yes' }).text.length, 4000);
   assert.deepEqual(plain({ error: { kind: 'threw', line: 'x' } }).error, { kind: 'threw', text: '', line: null });
 });

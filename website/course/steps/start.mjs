@@ -4,6 +4,7 @@ export default {
   id: 'start',
   levels: {
     first: {
+      aside: true,
       title: 'What a plugin is',
       what: 'We look at a small finished plugin and watch it work. You don’t have to write anything yet.',
       why: 'A [[plugin]] is a small file that teaches Discord something new. This one turns `o/` into a waving hand. It helps to see where we are going first: in the next steps you build a plugin like this yourself, line by line.',

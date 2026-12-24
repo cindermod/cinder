@@ -4,15 +4,19 @@ import { places } from './source.mjs';
 
 const answer = globalThis.postMessage.bind(globalThis);
 const later = globalThis.setTimeout.bind(globalThis);
-const settings = new Map();
+const settings = new Map(); // the plugin's own, by their key
 const waiting = new Map(); // answers that Cinder gives later, for async hooks
 let logs = [];
+let toasts = [];
+let copies = [];
+let on = true;
+let ids = 900000000000000000n;
 let failure = null; // what the reader's code threw last
 let modules = {};
 let plugin = null;
 
 const NAMED = new Set(globalThis.NATIVE_NAMES);
-const features = ['core', 'message.send', 'message.cancel', 'http.request', 'http.response', 'gateway.events', 'toast'];
+const features = ['core', 'message.send', 'message.cancel', 'http.request', 'http.response', 'gateway.events', 'toast', 'clipboard', 'menu.message'];
 const discord = {
   hostInfo: () =>
     JSON.stringify({ platform: 'windows', features: Object.fromEntries(features.map((name) => [name, 'yes'])) }),
@@ -20,9 +24,11 @@ const discord = {
     if (logs.length < 20) logs.push([String(level), String(text).slice(0, 300)]);
   },
   now: () => performance.now(),
-  pluginEnabled: () => true,
-  settingGet: (name, key) => settings.get(`${name}.${key}`),
-  settingSet: (name, key, value) => !!settings.set(`${name}.${key}`, value),
+  pluginEnabled: () => on,
+  settingGet: (name, key) => (name === plugin?.name ? settings.get(key) : undefined),
+  settingSet: (name, key, value) => name === plugin?.name && !!settings.set(key, value),
+  toast: (text) => toasts.length < 20 && !!toasts.push(String(text).slice(0, 300)),
+  copy: (text) => copies.length < 20 && !!copies.push(String(text).slice(0, 4000)),
   httpDone: (n, body) => {
     waiting.get(n)?.(body);
     waiting.delete(n);
@@ -33,7 +39,7 @@ globalThis.__native = discord;
 
 // The code of the reader is one function. How far its lines are from those in the editor depends on the browser.
 const FILE = 'your-plugin.js';
-const compile = (code) => new Function('__use', '__out', `"use strict"; ${code}\n//# sourceURL=${FILE}`);
+const compile = (code) => new Function('__use', '__out', 'console', `"use strict"; ${code}\n//# sourceURL=${FILE}`);
 function lineOf(error) {
   const spot = String(error?.stack).match(/your-plugin\.js:(\d+)/) ?? String(error?.stack).match(/Function:(\d+)/);
   return spot && Number(spot[1]);
@@ -51,22 +57,18 @@ function described(error) {
   return { kind, name: String(error?.name ?? ''), text: text.slice(0, 300), line: line && line > shift ? line - shift : null };
 }
 
-// Cinder logs a mistake in a hook without its text. Here it is the reader's own, so it is kept on its way.
-function watched(definition) {
-  for (const [key, value] of Object.entries(definition ?? {})) {
-    if (typeof value !== 'function') continue;
-    definition[key] = function (...args) {
-      try {
-        const result = value.apply(this, args);
-        result?.catch?.((error) => (failure = described(error)));
-        return result;
-      } catch (error) {
-        failure = described(error);
-        throw error;
-      }
-    };
-  }
-  return definition;
+// Cinder reports a mistake in a hook with the error, but keeps its text out of the log. Here it is the reader's own.
+let noted; // the console that the reader's code gets
+function listen() {
+  const { console } = globalThis;
+  globalThis.console = {
+    ...console,
+    error(where, error) {
+      if (error instanceof Error) failure ??= described(error);
+      return console.error(where, error);
+    },
+  };
+  return console;
 }
 
 function use(name, wanted) {
@@ -75,7 +77,7 @@ function use(name, wanted) {
   const missing = wanted.find((key) => !(key in found));
   if (missing) throw Error(missing === 'default' ? `"${name}" needs { } around what you import.` : `"${name}" has nothing called ${missing}.`);
   if (name !== '@utils/types') return found;
-  const define = (definition) => (plugin = found.default(watched(definition)));
+  const define = (definition) => (plugin = found.default(definition));
   return { ...found, default: define, definePlugin: define };
 }
 
@@ -91,7 +93,7 @@ function load({ code, values = {} }) {
   }
   const out = {};
   try {
-    run(use, out);
+    run(use, out, noted);
   } catch (error) {
     return { error: described(error) };
   }
@@ -109,8 +111,48 @@ function load({ code, values = {} }) {
         id: author?.id == null ? null : String(author.id).slice(0, 40),
         idKind: typeof author?.id,
       })),
+      settings: options(),
+      menu: !!plugin.contextMenus?.message,
+      listens: !!plugin.flux || globalThis.__cinder.fluxListeners.get('MESSAGE_CREATE')?.size > booted,
     },
   };
+}
+
+// The plugin's settings as Cinder's own page gets them, with what is chosen now.
+let booted = 0;
+function options() {
+  const [about] = JSON.parse(globalThis.__cinder.describe());
+  return about.options.slice(0, 20).map(({ key, type, description, options }) => {
+    const value = plugin.settings.store[key];
+    return { key, type, description, value: typeof value === 'object' ? null : value, options: options ?? [] };
+  });
+}
+
+function set({ key, value }) {
+  settings.set(key, JSON.stringify(value));
+  globalThis.__cinder.settingChanged(plugin.name, key);
+}
+
+const you = { id: '100000000000000001', username: 'you', global_name: 'You' };
+const robin = { id: '100000000000000002', username: 'robin', global_name: 'Robin' };
+const happens = (type, d) => globalThis.__cinder.flux(type, JSON.stringify({ op: 0, t: type, d }));
+const messageOf = (author, content) => ({ id: String(++ids), channel_id: '1', author, content, timestamp: new Date().toISOString() });
+
+function receive({ text }) {
+  happens('MESSAGE_CREATE', messageOf(robin, text));
+}
+
+function menu({ text }) {
+  const made = plugin && globalThis.__cinder.messageMenu(plugin.name, JSON.stringify(messageOf(robin, text)));
+  const items = (made ? JSON.parse(made).add : []).slice(0, 20);
+  return { items: items.map(({ id, label, danger, disabled }) => ({ id, label, danger, disabled })) };
+}
+
+const click = ({ item }) => globalThis.__cinder.menuAction(plugin.name, item);
+
+function power(request) {
+  on = request.on;
+  globalThis.__cinder.sync();
 }
 
 async function send({ text }) {
@@ -119,20 +161,26 @@ async function send({ text }) {
   const pending = result.startsWith('{"pending"') && JSON.parse(result).pending;
   if (pending) result = await new Promise((resolve) => waiting.set(pending, resolve));
   const stopped = result === 'CANCEL';
-  return { text: stopped || !result ? text : String(JSON.parse(result).content).slice(0, 4000), stopped };
+  const sent = stopped || !result ? text : String(JSON.parse(result).content).slice(0, 4000);
+  // Discord tells everybody about a new message, also the one who wrote it.
+  if (!stopped) happens('MESSAGE_CREATE', messageOf(you, sent));
+  return { text: sent, stopped };
 }
 
-const ways = { load, send, ping: () => ({}) };
+const wait = ({ ms }) => new Promise((resolve) => later(resolve, Math.min(ms, 1000)));
+const ways = { load, send, set, receive, menu, click, power, wait, ping: () => ({}) };
 async function asked({ data }) {
   let result;
-  failure = null;
   try {
-    result = await ways[data.type](data);
+    result = { ...(await ways[data.type](data)) };
+    // What is done a moment later, after an await, still belongs to this answer.
+    if (data.type !== 'ping') await new Promise((resolve) => later(resolve, 5));
     if (failure && !result.error) result.error = failure;
   } catch (error) {
     result = { error: described(error) };
   }
-  answer({ id: data.id, ...result, logs: logs.splice(0) });
+  failure = null;
+  answer({ id: data.id, ...result, logs: logs.splice(0), toasts: toasts.splice(0), copies: copies.splice(0) });
 }
 
 globalThis.__course = {
@@ -145,7 +193,14 @@ globalThis.__course = {
     globalThis.fetch = async () => none();
     for (const name of ['XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'importScripts', 'Worker'])
       if (name in globalThis) Object.defineProperty(globalThis, name, { value: none });
+    // Cinder's engine has less than a browser (runtime/test/quickjs_env.mjs): a plugin that works here works there.
+    globalThis.Intl = { Collator: Intl.Collator };
+    for (const name of ['navigator', 'location', 'indexedDB', 'caches']) Object.defineProperty(globalThis, name, { value: undefined });
+    noted = listen();
+    happens('READY', { user: you, users: [robin], guilds: [], private_channels: [], session_id: '1' });
+    booted = globalThis.__cinder.fluxListeners.get('MESSAGE_CREATE')?.size ?? 0;
     logs = [];
+    toasts = [];
     globalThis.onmessage = asked;
     (function tick() {
       globalThis.__cinder.tick();

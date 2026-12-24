@@ -1,11 +1,10 @@
 import { addAtEnd } from '../edit.mjs';
-import credit, { creditProblem } from './credit.mjs';
+import { creditProblem } from './credit.mjs';
 import { ends, opening } from './lines.mjs';
 
 const WAVE = `    onBeforeMessageSend(channelId, message) {
         message.content = message.content.replaceAll("o/", "👋");
     },`;
-const before = () => credit.levels.first.show.code(credit.levels.first.code());
 
 const helper = (rest) => `import definePlugin from "@utils/types";
 
@@ -40,8 +39,8 @@ export default {
       what: 'Your plugin gets its first ability: it changes a message right before it is sent.',
       why: 'So far Cinder knows your plugin, but the plugin does nothing. It needs to say when it wants to be asked, and what to do then. If the message were already sent, it would be too late to change it. So the right moment is before.',
       about: 'The new lines are a [[function]]: a set of instructions with a name. The name is not free to choose here. Cinder looks for exactly `onBeforeMessageSend` and calls it for every message. Such a place is called a [[hook]].',
-      code: (last) => (last?.includes(hook) ? last : (last?.includes('authors:') && addAtEnd(last, WAVE)) || addAtEnd(before(), WAVE)),
-      isNew: (line) => line.startsWith(hook) || line.startsWith('message.content =') || line === '},',
+      code: (last) => (last.includes(hook) ? last : addAtEnd(last, WAVE)),
+      isNew: (line) => line.startsWith(hook) || line.startsWith('message.content ='),
       lines: [
         ...opening,
         ['name:', 'The name of your plugin.'],
@@ -102,7 +101,7 @@ export default {
         const code = await send('see `a -> b`');
         if (arrow.text !== 'a → b') return { say: `I sent “a -> b” and expected “a → b”. What arrived was “${arrow.text}”.`, line: 'message.content =' };
         if (code.text !== 'see `a -> b`') return { say: 'I sent “see `a -> b`”, and the arrow in the code was changed. Look for the backtick before you replace.', line: hook };
-        return creditProblem(plugin.authors, 'Your name') ?? { ok: true, say: 'Arrows change, code stays as it is, and your name is on it.' };
+        return creditProblem(plugin.authors) ?? { ok: true, say: 'Arrows change, code stays as it is, and your name is on it.' };
       },
       learned: 'A hook gets an object and changes it. Return early for everything your plugin shouldn’t touch.',
     },
@@ -141,7 +140,7 @@ export default {
         if (word.stopped) return { say: '“my TODOS” was cancelled. Only the whole word TODO counts.', line: 'if (' };
         if (wip.stopped) return { say: '“wip but fine” was cancelled. That rule was only the example, so it can go.', line: 'if (' };
         if (spaces.text !== 'done') return { say: `I sent “done” with two spaces after it, and got ${JSON.stringify(spaces.text)}.`, line: hook };
-        return creditProblem(plugin.authors, 'Your name') ?? { ok: true, say: 'Cancelled, trimmed and credited. All four test messages did what they should.' };
+        return creditProblem(plugin.authors) ?? { ok: true, say: 'Cancelled, trimmed and credited. All four test messages did what they should.' };
       },
       learned: 'No patches: a plugin lists the moments it wants, changes what it is given, or returns { cancel: true }.',
     },

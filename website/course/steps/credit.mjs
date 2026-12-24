@@ -1,12 +1,10 @@
 import { addAfter } from '../edit.mjs';
 import { ends, opening } from './lines.mjs';
-import name from './name.mjs';
 
 const LINE = '    authors: [{ name: "Your name" }],';
-const before = () => name.levels.first.show.code(name.levels.first.code());
 
 // What is wrong with an author entry, or null. Also for the levels that have this inside of a larger step.
-export function creditProblem(authors, placeholder) {
+export function creditProblem(authors, placeholder = 'Your name') {
   const line = 'authors:';
   if (!authors.length) return { say: 'I can’t find an author. The line starts with authors: and has your name in it.', line };
   const mine = authors.find((author) => author.name.trim() && author.name !== placeholder);
@@ -29,7 +27,7 @@ export default {
       what: 'You add one line that says who made the plugin: you.',
       why: 'You made it, so you should get the credit. People who use it can also see whom to ask when something doesn’t work. Without this line nobody knows where the plugin came from.',
       about: 'There is one new line. The square brackets [ ] hold a list, because a plugin can have more than one author. In the list is an [[object]] with your name.',
-      code: (last) => (last?.includes('authors:') ? last : addAfter(last ?? '', 'description:', LINE) ?? addAfter(before(), 'description:', LINE)),
+      code: (last) => (last.includes('authors:') ? last : addAfter(last, 'description:', LINE)),
       isNew: (line) => line.startsWith('authors:'),
       lines: [
         ...opening,
@@ -50,7 +48,7 @@ export default {
         text: 'We put in Ada and a made-up ID. Change it to your own name before you go on: it is your plugin.',
       },
       async check({ plugin }) {
-        const problem = creditProblem(plugin.authors, 'Your name');
+        const problem = creditProblem(plugin.authors);
         if (problem) return problem;
         const all = plugin.authors.map((author) => author.name);
         return { ok: true, say: `It says “by ${all.join(', ')}”. Everybody who sees the plugin sees that too.` };

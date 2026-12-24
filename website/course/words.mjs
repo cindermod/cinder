@@ -10,6 +10,7 @@ export const words = {
   hook: 'A place where Cinder stops for a moment and asks the plugins. “A message is about to be sent” is one.',
   ID: 'A long number that Discord gives to every account, message and server. Two people can have the same name, but never the same ID.',
   import: 'Fetching a ready-made piece from another file, so that you don’t have to write it yourself.',
+  JSX: 'A way to write parts of a page in JavaScript with < and >, as in <Button />. It has to be turned into normal JavaScript before it runs.',
   module: 'A file with ready-made pieces that other files can import.',
   object: 'A group of facts that belong together, between { and }. Each fact has a name and a value, like the lines of a form.',
   plugin: 'A small program that adds something to a bigger one. Cinder’s plugins add things to Discord.',

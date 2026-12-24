@@ -53,8 +53,8 @@ function script(LIMIT, START) {
     limit(START);
     mine.onerror = (event) => event.preventDefault();
     mine.onmessage = ({ data }) => {
-      if (mine !== worker || !now || !data) return;
-      if (data.up && !now.sent) {
+      if (mine !== worker || !data) return;
+      if (data.up && now && !now.sent) {
         now.sent = true;
         limit(LIMIT);
         mine.postMessage(now);
@@ -66,11 +66,17 @@ function script(LIMIT, START) {
         }, 1500);
         return;
       }
-      if (data.id !== now.id) return;
-      if (now.type === 'ping') {
-        clearTimeout(clock);
-        now = null;
-      } else if (data.source) {
+      if (data.id === -1) {
+        if (now?.type === 'ping') {
+          clearTimeout(clock);
+          now = null;
+        }
+        // A timer of the plugin did something while nobody asked.
+        if (data.toasts?.length || data.copies?.length || data.error) port.postMessage({ ...data, id: undefined, later: true });
+        return;
+      }
+      if (data.id !== now?.id) return;
+      if (data.source) {
         clearTimeout(clock);
         const asked = now;
         findLine(String(data.source), (line) => {
