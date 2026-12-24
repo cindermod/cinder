@@ -2581,7 +2581,8 @@ void build_themes(DivBuf& root, bool own_page) {
         add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
         return;
     }
-    if (!own_page) {
+    if (own_page) safe_mode_card(root);
+    else {
         DivBuf h;
         section(h, "Themes");
         add_div(root, h);
