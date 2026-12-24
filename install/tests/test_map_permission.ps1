@@ -41,7 +41,7 @@ function Discord-InApp { return $(if ($script:InWay) { 'X\app' } else { '' }) }
 function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Latest = 'stable'; Version = $script:Newest } }
 function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
-function Gui-Choice($Text, $Try) { $script:Asked1 = $Text; $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
+function Gui-Choice($Text, $Try, $Skip) { $script:Asked1 = $Text; $script:Skip1 = $Skip; $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
 
 $Gui = $true
 $script:OsArch = 'windows-x86_64'; $script:Release = '1.0.0'; $script:ReleaseBuild = '1.0.0+a'; $script:InstalledVersion = '1.0.0+a'
@@ -167,9 +167,13 @@ Check 'look: only for a newer Cinder: it waits'   'ok'  $false 1 '; 2.0.7 by lis
 Check 'getting old, for a newer Cinder: it waits' 'ok'  $false 1 '; 2.0.7 by list' ($ask + $new)
 Check 'getting old, no map: asked, pause'         ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list' $ask
 if ($script:Asked1 -notlike 'Discord 2.0.7 will stop working soon. Discord 2.0.8 is not yet supported*') { "FAIL: the question says $script:Asked1"; $script:Fails++ }
+if ($script:Skip1 -ne 'Skip: keep this Discord with Cinder. It will stop working soon.') { "FAIL: skip says $script:Skip1"; $script:Fails++ }
 Check 'getting old, paused: asked, pause'         ''    $false 1 'map-check, asked with try, download; paused 2.0.8' ($ask + @{ old = 'bad'; cfg = @{ paused = '2.0.7' } })
 Check 'getting old, skipped: not asked again'     ''    $false 1 '; 2.0.7 by list; skipped 2.0.8' ($ask + $skip)
 Check 'too old, skipped: asked again'             ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
+if ($script:Skip1 -ne 'Skip: keep this Discord with Cinder. It may not work any more.') { "FAIL: skip says $script:Skip1"; $script:Fails++ }
+Check 'without a look: asked as before'           ''    $false 1 'map-check, asked with try; paused 2.0.8'
+if ($script:Skip1 -ne 'Skip: Cinder stays on. Discord can still update itself.') { "FAIL: skip says $script:Skip1"; $script:Fails++ }
 Check 'too old, skipped, a map fits: it comes'    ''    $true  1 'map-check, download; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
 
 # The real Phoenix-Offers: Discord's newest version is taken whether the release's list has it or not, with its address or

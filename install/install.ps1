@@ -3465,7 +3465,12 @@ function Do-CheckUpdate {
     $q = if ($try) { "Discord $target is not yet supported by Cinder $($script:Release)." }
         else { "Discord $target does not work with Cinder yet." }
     if ($look) { $q = "Discord $current $(if ($look -eq 'late') { 'may have stopped working' } else { 'will stop working soon' }). $q" }
-    if ($Gui) { $choice = Gui-Choice $q $try; $script:Asked = $true } else {
+    $skip = switch ($look) {
+        '' { 'Skip: Cinder stays on. Discord can still update itself.' }
+        'late' { 'Skip: keep this Discord with Cinder. It may not work any more.' }
+        default { 'Skip: keep this Discord with Cinder. It will stop working soon.' }
+    }
+    if ($Gui) { $choice = Gui-Choice $q $try $skip; $script:Asked = $true } else {
         Say $q
         $choice = Menu 'How should Cinder handle this update?' 1 @(@(
             "Update Discord, pause Cinder until it supports $target (recommended)",
@@ -3620,7 +3625,8 @@ function Gui-Note([string]$Text) {
 }
 
 # Three or, with $Try, four buttons in a small window (the watcher runs -CheckUpdate -Gui). Pause is the default.
-function Gui-Choice([string]$Text, [bool]$Try = $false) {
+# $Skip: the line about the second one.
+function Gui-Choice([string]$Text, [bool]$Try, [string]$Skip) {
     if ($DryRun) { Log "would ask in a window: $Text (Pause / Skip / Uninstall$(if ($Try) { ' / Try it' })); taking Pause"; return 1 }
     try {
         Add-Type -AssemblyName System.Windows.Forms
@@ -3628,7 +3634,7 @@ function Gui-Choice([string]$Text, [bool]$Try = $false) {
         $f.Text = 'Cinder'; $f.Width = $(if ($Try) { 682 } else { 520 }); $f.Height = 225; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
         $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
         $l = New-Object Windows.Forms.Label
-        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip: Cinder stays on. Discord can still update itself.`nUninstall Cinder and update Discord.$(if ($Try) { "`nTry it: use Cinder anyway. Some plugins may not work." })"
+        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`n$Skip`nUninstall Cinder and update Discord.$(if ($Try) { "`nTry it: use Cinder anyway. Some plugins may not work." })"
         $l.SetBounds(14, 12, $f.Width - 40, 115); $f.Controls.Add($l)
         $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
         foreach ($t in @('Pause Cinder', 'Skip update', 'Uninstall Cinder') + @(if ($Try) { 'Try it' })) {
