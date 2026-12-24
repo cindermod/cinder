@@ -8,7 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-const C = bootCinder({ pluginEnabled: () => true, dataLoad: () => "{}", dataSave: () => {} });
+const injected = [];
+let enabled = true;
+const C = bootCinder({ pluginEnabled: () => enabled, dataLoad: () => "{}", dataSave: () => {}, inject: f => { injected.push(JSON.parse(f)); return true; } });
 const [{ default: Plugin }] = await bundle(["plugins/noPendingCount/index.ts"]);
 C.sync();
 
@@ -26,5 +28,15 @@ ok("native reads the two settings it uses, hidden when unset", /flag\("hideFrien
 ok("native checks the plugin under its name", /kPlugin = "NoPendingCount"/.test(native) && /NativePatch reg\{"NoPendingCount"/.test(native));
 ok("off: Phoenix's own counts answer", /if \(!enabled\(\)\) return g_row_orig\(/.test(native) && /if \(!enabled\(\)\) return total;/.test(native));
 ok("the symbols native.cpp asks for are the patcher's", ["pending_friends_row", "pending_home_total", "message_requests_count"].every(s => native.includes(`cinder_symbol_opt("${s}")`)));
+
+// Phoenix draws its counts anew when the plugin goes on or off, by a harmless relationship event.
+check("nothing is sent before you are logged in", injected.length, 0);
+C.flux("READY", JSON.stringify({ t: "READY", d: { user: { id: "42", username: "me" }, guilds: [], relationships: [{ id: "7", type: 3 }] } }));
+enabled = false;
+C.sync();
+enabled = true;
+C.sync();
+const again = { t: "RELATIONSHIP_REMOVE", op: 0, d: { id: "42", type: 0 } };
+check("off and on: Phoenix counts again", injected, [again, again]);
 
 done();
