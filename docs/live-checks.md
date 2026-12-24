@@ -39,6 +39,13 @@ Windows check below is not done by it.
 | CustomIdle (1 minute), DisableCallIdle, NoPendingCount's Friends row, PictureInPicture with a video | 2.0.102170 |
 | QuickReply's reply and edit keys (X11) | 2.0.102170 |
 | All plugins on and all off, plugins switched while channels change | both |
+| 76 starts, 56 on X11 (four at a time) and 20 on Wayland, half with every plugin, each ended with Ctrl+Q: no crash, hang or error | both |
+| 26 minutes of `soak.py` with every plugin, twice: 10 things a second from other people, menus, settings, plugins and themes switched, window resized and minimised, connection lost: no crash or hang | both |
+| Six minutes of the same on Wayland (there without the window) | both |
+
+Memory in the second of those walks, Cinder with every plugin against Discord alone on the same steps: 236 against 211 MB of its own at
+the end, and about 1 against 0.2 MB more each minute in the second half. Part of that is by design: the frames that plugins changed
+are kept (8 MB, or five minutes), and MessageLogger keeps messages. Cinder as installed grew like Discord alone.
 
 Not seen: anything one hears (NotificationVolume, SecretRingToneEnabler, VolumeBooster above 200 %), SpotifyCrack
 and SpotifyControls with a real player, NoSystemBadge in a real tray, a real graphics card, compact message display, message

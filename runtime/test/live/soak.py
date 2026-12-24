@@ -68,7 +68,7 @@ class Walk:
     def __init__(self, client, rng, wayland):
         self.c, self.s, self.rng, self.wayland = client, client.screen, rng, wayland
         self.at = (0, 0) if wayland else (60, 50)
-        self.found, self.did, self.off, self.dark = [], [], None, False
+        self.found, self.did, self.off = [], [], None
         self.env = dict(os.environ, DISPLAY=client.rig["display"])
 
     # ---- hands
