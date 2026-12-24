@@ -865,11 +865,11 @@ Cinder shows each `text` under the plugin's description. People can hide the pri
 Cinder's settings page. The security notes always show. An empty list is a statement: there is nothing to say. A plugin that comes
 with Cinder needs both lists.
 
-A **privacy** note is due when the plugin
+A **privacy** note is about the privacy of the person who uses the plugin: what leaves their computer, what others learn
+about them, and what is kept. It is due when the plugin
 - contacts anything other than Discord, also when only a click does it, and also for pictures and lists;
 - sends something to others through Discord that they wouldn't get without it (an activity, a status);
 - keeps something about people or messages on the computer, beyond its own settings;
-- shows or uses something that others may not expect to be seen (deleted messages, hidden channels);
 - reads something outside Discord by itself: the clipboard, files, other programs.
 
 A **security** note is due when the plugin
@@ -879,7 +879,8 @@ A **security** note is due when the plugin
 - keeps a login or a key for another service;
 - can get the account into trouble with Discord's rules. Say so calmly, and only when it is really so.
 
-Native code alone is no reason for a note.
+A plugin that only shows its user more (hidden channels, deleted messages, which device others use) needs no privacy note.
+Native code alone is no reason for a note either.
 
 `text` is one plain sentence, at most two, of 10 to 140 characters together, with a full stop. A list has at most 5 notes. Say what goes where, or what is kept. Write what the
 plugin does, not what it "may" do. `contacts` lists the hosts that a privacy note is about. The page doesn't show them.
