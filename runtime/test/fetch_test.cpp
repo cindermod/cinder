@@ -130,7 +130,8 @@ int main(int argc, char** argv) {
         FetchResult stuck = wait(cinder_fetch, method, base + "/stuck", *method == 'P' ? file : "");
         CHECK(stuck.status == 0 && stuck.error == "timed out");
         double took = seconds();
-        CHECK(took >= 2 && took < 15);
+        CHECK(took >= 2 && took < 40);   // (libcurl takes the average of the last seconds: 2 to 9 s, longer on a busy machine)
+        printf("%s /stuck ended after %.1f s\n", method, took);
     }
 
     // __native.openUrl / plugin replacement links

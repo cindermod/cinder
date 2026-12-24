@@ -30,14 +30,14 @@ class H(http.server.BaseHTTPRequestHandler):
             for i in range(20): self.wfile.write(b"ab"); self.wfile.flush(); time.sleep(0.2)
         elif self.path == "/stuck":
             self.send_response(200); self.send_header("Content-Length", "40"); self.end_headers()
-            self.wfile.write(b"ab"); self.wfile.flush(); time.sleep(20)
+            self.wfile.write(b"ab"); self.wfile.flush(); time.sleep(60)
         else: self.reply(True)
     def do_POST(self):
         self.connection.setsockopt(1, 8, 65536)   # SO_RCVBUF: what is not read yet stays with the sender
         size = left = int(self.headers["Content-Length"]); step = size // 20
         while left > 0:
             left -= len(self.rfile.read(min(step, left))); time.sleep(0.2)
-            if self.path == "/stuck" and left < size // 2: time.sleep(20)
+            if self.path == "/stuck" and left < size // 2: time.sleep(60)
         self.send_response(200); self.send_header("Content-Length", str(len(str(size)))); self.end_headers()
         self.wfile.write(str(size).encode())
     def do_HEAD(self): self.reply(False)
