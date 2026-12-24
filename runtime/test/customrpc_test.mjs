@@ -175,7 +175,7 @@ await sharingTable({
 });
 
 // ---- the form: the preview stands below the fields, so typing never moves them
-settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];
+Plugin.settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];
 C.settingsExpanded("CustomRPC", true);
 for (let i = 0; i < 12; i++) { await new Promise(r => nodeTimeout(r, 50)); C.tick(); }
 const form = [...slots].filter(([k]) => k.startsWith("setting:CustomRPC")).map(([, tree]) => tree).join();
