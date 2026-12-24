@@ -188,7 +188,7 @@ ulimit -c 0
 run() {   # $1: ready or older, $2: a name for the run, $3: broken, when its files are
     at=$dir/$2
     mkdir -m 700 "$at" "$at/data" "$at/home"   # (Cinder takes no folder that others can look into)
-    if [ "${3:-}" = broken ]; then mkdir "$at/data/settings.json"; echo '{"broken' >"$at/data/broken.json"; fi
+    if [ "${3:-}" = broken ]; then mkdir "$at/data/settings.json"; echo '{"broken' >"$at/data/blocked.json"; fi
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
     said=$(cd "$dir" && timeout 120 env -i PATH=/usr/bin:/bin HOME="$at/home" ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD="$SAN_PRELOAD$dir/lib/libcinder.so" \
