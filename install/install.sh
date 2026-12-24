@@ -1073,7 +1073,7 @@ fetch() {
       else wget_https "$f_url" "$f_dest"; fi
       return
    fi
-   if need curl; then limited curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
+   if need curl; then limited curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --retry 2 -o "$f_dest" "$f_url"
    else wget_https "$f_url" "$f_dest"; fi
 }
 
@@ -1161,52 +1161,58 @@ fixture_path() {
 }
 
 # download STEP URL DEST SIZE SHA256: with a progress bar in the status line, then size and hash
-# checks. Never leaves a file that failed them.
+# checks. Never leaves a file that failed them. A Discord package that can't be had from one of Discord's two
+# package servers (some networks block one) comes from the other: the size and hash asked for are the same.
 download() {
-   d_n=$1 d_url=$2 d_dest=$3 d_size=$4 d_sha=$5
+   d_n=$1 d_url=$2 d_dest=$3 d_size=$4 d_sha=$5 d_other=1
    eval "st_state_$d_n=run"
    start=$(now10)
    redraw "$d_n"
    win_step "$d_n"
-   rm -f "$d_dest"
-   (win_sub=1; fetch "$d_url" "$d_dest") 7>&- >>"$log" 2>&1 &
-   pid=$! step_pid=$!
-   last=0 lastt=$start speed=0 d_tick=0
-   frames=$g_spin
-   while kill -0 "$pid" 2>/dev/null; do
-      for f in $frames; do
-         kill -0 "$pid" 2>/dev/null || break
-         got=0
-         [ -f "$d_dest" ] && got=$(wc -c <"$d_dest" | tr -d ' ')
-         t=$(now10)
-         if [ $((t - lastt)) -ge 5 ]; then speed=$(((got - last) * 10 / (t - lastt))); last=$got lastt=$t; fi
-         if [ -n "$plan_drawn" ]; then
-            redraw "$d_n" "$f"
-            status_line "$(progress_bar "$got" "${d_size:-0}" "$speed")"
-         elif [ -n "${win_on:-}" ] && [ $((d_tick % 10)) = 0 ] && [ "${d_size:-0}" != 0 ]; then
-            win_say "$(human "$got") of $(human "$d_size")"
-         fi
-         d_tick=$((d_tick + 1))
-         sleep 0.1 2>/dev/null || sleep 1
+   while :; do
+      rm -f "$d_dest"
+      (win_sub=1; fetch "$d_url" "$d_dest") 7>&- >>"$log" 2>&1 &
+      pid=$! step_pid=$!
+      last=0 lastt=$start speed=0 d_tick=0
+      frames=$g_spin
+      while kill -0 "$pid" 2>/dev/null; do
+         for f in $frames; do
+            kill -0 "$pid" 2>/dev/null || break
+            got=0
+            [ -f "$d_dest" ] && got=$(wc -c <"$d_dest" | tr -d ' ')
+            t=$(now10)
+            if [ $((t - lastt)) -ge 5 ]; then speed=$(((got - last) * 10 / (t - lastt))); last=$got lastt=$t; fi
+            if [ -n "$plan_drawn" ]; then
+               redraw "$d_n" "$f"
+               status_line "$(progress_bar "$got" "${d_size:-0}" "$speed")"
+            elif [ -n "${win_on:-}" ] && [ $((d_tick % 10)) = 0 ] && [ "${d_size:-0}" != 0 ]; then
+               win_say "$(human "$got") of $(human "$d_size")"
+            fi
+            d_tick=$((d_tick + 1))
+            sleep 0.1 2>/dev/null || sleep 1
+         done
       done
-   done
-   wait "$pid"
-   rc=$? step_pid=
-   status_line ''
-   if [ "$rc" = 0 ]; then
-      got=$(wc -c <"$d_dest" | tr -d ' ')
-      if [ -n "$d_size" ] && [ "$d_size" != 0 ] && [ "$got" != "$d_size" ]; then
-         vlog "size: got $got bytes, the manifest says $d_size"
-         rc=1
-      elif [ "$(sha256 "$d_dest")" != "$d_sha" ]; then
-         vlog "sha256: got $(sha256 "$d_dest"), the manifest says $d_sha"
-         rc=1
+      wait "$pid"
+      rc=$? step_pid=
+      status_line ''
+      if [ "$rc" = 0 ]; then
+         got=$(wc -c <"$d_dest" | tr -d ' ')
+         if [ -n "$d_size" ] && [ "$d_size" != 0 ] && [ "$got" != "$d_size" ]; then
+            vlog "size: got $got bytes, the manifest says $d_size"
+            rc=1
+         elif [ "$(sha256 "$d_dest")" != "$d_sha" ]; then
+            vlog "sha256: got $(sha256 "$d_dest"), the manifest says $d_sha"
+            rc=1
+         else
+            vlog "verified $d_dest: $got bytes, sha256 $d_sha"
+         fi
       else
-         vlog "verified $d_dest: $got bytes, sha256 $d_sha"
+         vlog "download of $d_url failed"
       fi
-   else
-      vlog "download of $d_url failed"
-   fi
+      [ "$rc" != 0 ] && d_next=$(other_server "$d_url") && [ -n "$d_other" ] || break
+      d_url=$d_next d_other=
+      vlog "trying Discord's other package server: $(web_site "$d_url")"
+   done
    eval "st_time_$d_n=\"\$(elapsed \$start)\""
    if [ "$rc" = 0 ]; then
       d_ok=verified
@@ -1408,6 +1414,15 @@ discord_url_ok() {
    )
 }
 
+# other_server URL: the same Discord package on the other of its two servers (nothing for any other address).
+other_server() {
+   discord_url_ok "$1" || return 1
+   case $1 in
+      https://dl.discordapp.net/*) printf 'https://%s.dl2.discordapp.net/%s' "$(url_channel "$1")" "${1#https://*/}" ;;
+      *) printf 'https://dl.discordapp.net/%s' "${1#https://*/}" ;;
+   esac
+}
+
 # passed_over WHAT URL: a Discord build that isn't offered because of its address. Said, not only logged.
 passed_over() {
    printf '%s\n' "skipping $1: $2 is not an address of Discord's package servers" >>"$log"
@@ -1496,7 +1511,7 @@ find_phoenix() {
             phx_version=$(sed -n 1p "$root/.cinder-phoenix")
             phx_channel=$(sed -n 2p "$root/.cinder-phoenix")
          else
-            phx_version=$(linux_phoenix_build "$phx") phx_foreign=1
+            phx_version=$(build_of_release "$(linux_phoenix_build "$phx")") phx_foreign=1
          fi
       fi
    else
@@ -1534,6 +1549,13 @@ linux_phoenix_build() {
    v=$(LC_ALL=C grep -a -o -E -m 1 'discord-desktop-phoenix@[0-9]+\.[0-9]+\.[0-9]{8,}[0-9.]*' "$1" 2>/dev/null | head -n 1)
    if [ -n "$v" ]; then printf '%s' "${v#*@}"; return 0; fi
    h=$(sha256 "$1" 2>/dev/null) && [ -n "$h" ] && printf 'sha256-%.12s' "$h"
+}
+
+# build_of_release RELEASE: the number people know that build by (2.0.102170), when the manifest has it, else as given.
+build_of_release() {
+   br_v=
+   [ -n "${man:-}" ] && [ -f "$man" ] && br_v=$(awk -F'\t' -v k="$osarch" -v r="$1" '$1 == "compat" && $2 == k && $7 != "" && $7 == r { print $3; exit }' "$man")
+   printf '%s' "${br_v:-$1}"
 }
 
 # The Phoenix linux.py installed for last (linux.json "phoenix"; its checkout installs too). A path
@@ -2421,10 +2443,10 @@ linux_install() {
 
 # How linux.py got this Discord build's symbols (docs/patch-maps.md): a signed patch map
 # ($CINDER_MAP_URL, the bundle's maps folder, or cinder.inimi.dev/maps) when one matches the binary, else the local scan
-# (experimental). linux.py writes the line to runtime/patch-source.txt.
+# itself. linux.py writes the line to runtime/patch-source.txt.
 patch_source() {
    if [ -n "$dry_run" ]; then
-      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan (experimental)"
+      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan"
       return 0
    fi
    [ -f "$state_dir/runtime/patch-source.txt" ] && wrap $(($(cols) - 2)) <"$state_dir/runtime/patch-source.txt" | sed 's/^/  /'

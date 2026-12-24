@@ -45,6 +45,23 @@ def allowed(url):
     return dm.allowed(url, dm.PACKAGE_URL)
 
 
+def other_server(url):
+    """The same package on the other of Discord's two package servers (as install.sh's other_server)."""
+    host, _, path = url.removeprefix("https://").partition("/")
+    return f"https://{path.split('/')[2]}.dl2.discordapp.net/{path}" if host == "dl.discordapp.net" else f"https://dl.discordapp.net/{path}"
+
+
+def fetch(url, path, size, sha256):
+    """download, from Discord's other package server when this one can't be reached (some networks block one)."""
+    try:
+        download(url, path, size, sha256)
+    except (OSError, SystemExit) as e:
+        if not allowed(url):
+            raise
+        print(f"{e}; trying {other_server(url)}", file=sys.stderr)
+        download(other_server(url), path, size, sha256)
+
+
 def download(url, path, size, sha256):
     if not allowed(url):
         raise SystemExit(f"{url}: not one of Discord's Phoenix download URLs")
@@ -142,7 +159,7 @@ def main(argv):
     version, b = entry(osarch, args[1] if len(args) == 3 else None)
     pkg = dest.rstrip("/") + ".distro"
     print(f"{osarch} {version}: {b['url']} ({b['size']} bytes)")
-    download(b["url"], pkg, b["size"], b["sha256"])
+    fetch(b["url"], pkg, b["size"], b["sha256"])
     n = unpack(pkg, dest, only)
     os.remove(pkg)
     print(f"{n} files in {dest}")
