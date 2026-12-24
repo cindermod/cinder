@@ -172,6 +172,15 @@ int main() {
     const std::string longer = deleted("see " + kudzu + other + " now");
     check(sent_as(shown(longer), "see " + kudzu + other + " now"), "a form of a character in a deleted message stays when it is copied");
 
+    // ---- the rest of what is sent stays byte for byte
+    const std::string front = R"J({"nonce":"100000000000000001","z":100000000000000001234,"a":1.0,"b":1e3,"c":"\u00e9\/\ud83d\ude00\n","content":"see beta)J",
+                      back = R"J( \"now\"","tts":false , "a":2,"flags":0})J";
+    for (const char* path : {"/channels/900/messages", "/channels/900/threads"})
+        check(msglog_guard_outgoing("POST", path, front + mark + back) == front + back, std::string("only the mark goes, nothing else changes: ") + path);
+    check(msglog_guard_outgoing("POST", "/channels/900/messages", front + back).empty(), "nothing to take out: the body goes as Discord made it");
+    check(msglog_guard_outgoing("POST", "/channels/900/messages", "{\"content\": not json \xff").empty(), "one that isn't JSON too");
+    check(msglog_guard_outgoing("POST", "/channels/900/messages", "{\"content\":\"a" + mark + "\xff").compare("{\"content\":\"a\xff") == 0, "and it still loses a mark");
+
     // ---- an old version written above the text (the editsInContent setting)
     feed("READY", {{"user", {{"id", "1"}}}, {"guilds", json::array()}});
     g_edits_in_content = true;
