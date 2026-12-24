@@ -1,4 +1,5 @@
 import Demo from './Demo';
+import Opens from './Opens';
 import { PluginLink, Shown } from './Hidden';
 import MenuPiece from './MenuPiece';
 import Message from './Message';
@@ -10,22 +11,46 @@ const earlierVersions: boolean = true; // MessageLogger: what an edited message 
 
 function Deleted() {
   return (
-    <Demo seconds={8} className="chat deleted-demo">
+    <Demo seconds={11} className="chat deleted-demo">
       <p className="channel-name"># kitchen</p>
-      <Message who="Ada" time="18:02">
-        What are you two planning?
-      </Message>
-      <Message who="Sam" time="18:03" className="gone">
-        <span className="sr">Deleted message: </span>The cake is for Ada. Don’t tell her!
-      </Message>
-      <Message who="Sam" time="18:04" className="edited">
-        {earlierVersions && (
-          <p className="before">
-            <span className="sr">Before: </span>Nothing! Come at 7 <small>(edited)</small>
-          </p>
-        )}
-        Nothing! Come at 8, not earlier <small>(edited)</small>
-      </Message>
+      <div className="log">
+        <Message who="Ada" time="17:40">
+          Who left the oven on?
+        </Message>
+        <Message who="Sam" time="17:41">
+          Me. It’s off now.
+        </Message>
+        <Message who="Ada" time="17:52">
+          Thanks! Do we have milk?
+        </Message>
+        <Message who="Sam" time="17:53">
+          Two bottles, and butter.
+        </Message>
+        <Message who="Ada" time="18:02">
+          What are you two planning?
+        </Message>
+        <Opens className="comes-1">
+          <Message who="Sam" time="18:03" className="gone">
+            <span className="sr">Deleted message: </span>The cake is for Ada. Don’t tell her!
+          </Message>
+        </Opens>
+        <Opens className="comes-2">
+          <Message who="Sam" time="18:04" className="again">
+            {earlierVersions && (
+              <Opens className="before">
+                <span className="sr">Before: </span>Nothing! Come at 7 <small>(edited)</small>
+              </Opens>
+            )}
+            <p className="sent" aria-hidden="true">
+              Nothing! Come at 7
+            </p>
+            <p className="now">
+              Nothing! Come at 8, not earlier <small>(edited)</small>
+            </p>
+          </Message>
+        </Opens>
+      </div>
+      <p className="box">Message #kitchen</p>
     </Demo>
   );
 }
@@ -85,9 +110,9 @@ export default function Features() {
           <div>
             <h3>Deleted messages stay</h3>
             <p>
-              Somebody deletes a message? It stays in the chat, in red.
-              {earlierVersions && ' Edited ones show what they said before.'} Cinder forgets all of it when you
-              close Discord, unless you choose to save it.
+              A deleted message stays in the chat, in red.
+              {earlierVersions && ' An edited one shows its earlier text in grey, above the new one.'} Cinder forgets
+              all of it when you close Discord, unless you choose to save it.
             </p>
             <PluginLink name="MessageLogger" />
           </div>

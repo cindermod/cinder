@@ -613,6 +613,21 @@ nav .install-link:hover { background:#ffd094 }
 }
 .setup summary:hover { color:var(--peach) }
 .setup details[open] summary::after { transform:rotate(225deg); margin-top:4px }
+.setup .note { padding-left:12px; border-left:2px solid var(--peach); font-size:.95rem }
+.option { margin:0 0 16px }
+.option p { margin:0 0 6px !important }
+.setup .command { margin-bottom:16px }
+.setup-guide li .command { margin-top:12px }
+.setup-guide aside ol { margin:13px 0; padding-left:20px; list-style:decimal; color:var(--sub) }
+.setup-guide aside li { padding:0 0 4px }
+.setup-guide aside li::before,.setup-guide aside li::after { content:none }
+.setup-help h3 { margin:4px 0 8px; font-size:1.05rem }
+.setup-help :is(ol,ul) { margin:0 0 18px; padding-left:22px; color:var(--sub) }
+.setup-help ol { list-style:decimal }
+.setup-help ul { list-style:disc }
+.setup-help :is(ol,ul) li { margin-bottom:6px }
+.setup details details { margin-bottom:10px; padding-left:14px; border-top:0; border-left:1px solid var(--line) }
+.setup details details summary { padding-block:10px }
 .setup-help .textlink { margin-top:18px }
 .setup-help .ask { margin-top:22px }
 @media(prefers-reduced-motion:no-preference) {
@@ -849,6 +864,8 @@ nav .install-link:hover { background:#ffd094 }
 .replay { visibility:hidden; min-height:44px; padding:0 12px; border:0; background:none; color:var(--sub); font:inherit; font-size:.92rem; text-decoration:underline; text-underline-offset:.24em; cursor:pointer }
 .replay[data-ready] { visibility:visible }
 .replay:hover { color:white }
+.opens { display:grid; grid-template-rows:minmax(0,1fr) }
+.opens > div { min-height:0; overflow:hidden }
 .get-panel > .replay { position:absolute; right:0; top:-44px }
 .get-panel > .steps { margin-top:0 }
 
@@ -871,14 +888,16 @@ nav .install-link:hover { background:#ffd094 }
 .installer-buttons span { padding:.55em .2em; border-radius:.5em; background:#f26b2a; white-space:nowrap }
 .installer-buttons span:nth-child(2) { background:#3f4147; color:#949ba4 }
 .installer-buttons span:nth-child(3) { background:#4e5058 }
-.tick { display:flex; align-items:center; gap:.65em; line-height:1.35 }
-.tick svg { flex:none; width:1.25em; height:1.25em; border-radius:.25em; background:#f26b2a }
-.track { height:.42em; border-radius:1em; background:#1e1f22; overflow:hidden }
+.installer .tick { display:flex; align-items:center; gap:.65em; line-height:1.35 }
+.installer .tick svg { flex:none; width:1.25em; height:1.25em; border-radius:.25em; background:#f26b2a }
+/* One text at a time, all in the same place, so the window keeps its size. The bar belongs to the text while it works. */
+.track { display:block; height:.42em; margin:.3em 0 .7em; border-radius:1em; background:#1e1f22; overflow:hidden }
 .track i { display:block; height:100%; border-radius:inherit; background:#f26b2a; transform-origin:left }
-.installer-status { display:grid; min-height:3em }
+.installer-status { display:grid }
 .installer-status p { grid-area:1/1; color:#949ba4; opacity:0 }
 .installer-status p:last-child { opacity:1; color:#4fc27c }
-.pointer { position:absolute; width:1.5rem; left:78%; top:69%; opacity:0; filter:drop-shadow(0 2px 2px #0008) }
+.pointer { position:absolute; z-index:6; left:0; top:0; opacity:0; pointer-events:none }
+.pointer svg { display:block; width:24px; height:24px; margin:-2px 0 0 -4px; transform-origin:4px 2px; filter:drop-shadow(0 2px 2px #0008) }
 
 .features { padding-top:clamp(80px,11vw,150px) }
 .features > .lead { margin-top:14px }
@@ -902,8 +921,19 @@ nav .install-link:hover { background:#ffd094 }
 .message > p b { color:var(--head); font-weight:650 }
 .message > p time { margin-left:9px; font-size:.8rem; color:var(--dim) }
 .gone > div { color:#fa8387 }
+.again > i,.again > p { display:none }
+.again > div { grid-column:2 }
+.message.again { padding-top:0 }
 .chat .before { color:var(--dim) }
-.deleted-demo { padding-bottom:4px }
+.chat .before small { font-size:.72rem }
+.sent,.now { overflow:hidden }
+.sent { display:none }
+/* A chat stands at the bottom of its box, as in Discord. New lines push the older ones up and out at the top, so the box
+   keeps its height. Only the top is cut off: a menu may reach over the message box. */
+.log { display:flex; flex-direction:column; justify-content:flex-end; height:17.4rem; clip-path:inset(0 -40px -400px) }
+.log > * { flex:none }
+.log + .box { margin-top:6px; color:var(--dim) }
+.deleted-demo,.menu-demo { padding-bottom:4px }
 .chat > .replay { display:block; margin:0 -10px 0 auto; color:var(--dim) }
 
 .theme-demo { padding:0; background:none; box-shadow:none }
@@ -926,17 +956,17 @@ nav .install-link:hover { background:#ffd094 }
 .tiny > ul li { padding:7px 10px; border-radius:7px; white-space:nowrap; overflow:hidden }
 .tiny > ul li:last-child { background:var(--bg); color:var(--head) }
 .tiny > div { padding:14px 20px 20px; min-width:0 }
-.box { display:flex; align-items:center; gap:14px; margin-top:14px; padding:11px 16px; border-radius:9px; background:var(--edge) }
+.box { display:flex; align-items:center; margin-top:14px; padding:11px 16px; border-radius:9px; background:var(--edge) }
 .tiny .box { color:var(--dim); box-shadow:inset 3px 0 var(--hot) }
 
-.menu-demo .message:first-child { padding-right:196px }
-.menu-demo .message:first-child > div { min-height:104px }
-.translated { margin-top:3px; color:var(--dim) !important }
+.menu-demo .message > div { position:relative }
+.spot,.menu { position:absolute; left:min(8rem,100% - 182px); top:.8em }
+.translated { color:var(--dim) }
 .translated small { display:block }
-.menu { position:absolute; right:22px; top:18px; width:182px; padding:7px; border-radius:9px; background:#111214; font-size:.95rem; box-shadow:0 8px 22px #0007 }
+.menu { z-index:5; width:182px; padding:7px; border-radius:9px; background:#111214; font-size:.95rem; box-shadow:0 8px 22px #0007 }
+.used { display:none }
 .menu li { padding:6px 10px; border-radius:5px }
 .menu .from-cinder { color:#ffc595 }
-.menu .picked { background:#4752c4; color:white }
 
 .switch-demo .switches { margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid var(--edge) }
 .switches label { display:flex; justify-content:space-between; align-items:center; gap:18px; min-height:58px; cursor:pointer; color:var(--dim); font-size:.95rem; line-height:1.4 }
@@ -946,11 +976,16 @@ nav .install-link:hover { background:#ffd094 }
 .switches input:checked { background:#23a55a }
 .switches input:checked::before { transform:translateX(20px) }
 .username { font-weight:450; font-size:.9rem; color:var(--dim) }
+/* What a switch adds takes room only while it is there */
+.extra { display:inline-grid; grid-template-columns:minmax(0,1fr); vertical-align:bottom }
+.extra > span { min-width:0; overflow:hidden; white-space:nowrap; padding-left:.45em }
+.box .extra > span { padding-left:14px }
 .box > :first-child { flex:1; min-width:0 }
 .counter { font-size:.85rem; color:var(--dim); font-variant-numeric:tabular-nums }
-.stamp-button { display:grid; color:var(--ink2) }
+.stamp-button { color:var(--ink2) }
+.stamp-button svg { display:block }
 .switch-demo:not(:has(#switch-names:checked)) .username,.switch-demo:not(:has(#switch-count:checked)) .counter,
-.switch-demo:not(:has(#switch-stamp:checked)) .stamp-button { opacity:0 }
+.switch-demo:not(:has(#switch-stamp:checked)) .stamp-button { grid-template-columns:minmax(0,0fr); opacity:0 }
 
 /* From here on the browser draws a part only when it comes near. The side padding keeps shadows and focus rings whole. */
 .late { box-sizing:content-box; padding:clamp(72px,9vw,120px) 12px 12px; content-visibility:auto; contain-intrinsic-size:auto 680px }
@@ -1011,6 +1046,7 @@ nav .install-link:hover { background:#ffd094 }
 #questions summary { width:auto; padding:17px 4px; color:var(--text); font-size:1.14rem; font-weight:650 }
 #questions summary:hover { color:var(--peach) }
 #questions details > :not(summary) { margin:0 4px 14px 22px; max-width:68ch }
+#questions details > ul { padding-left:20px; list-style:disc; color:var(--sub) }
 
 #last { text-align:center }
 #last img { image-rendering:pixelated }
@@ -1040,19 +1076,23 @@ nav .install-link:hover { background:#ffd094 }
   .swatches { display:grid; grid-template-columns:repeat(2,1fr) }
   .tiny { grid-template-columns:1fr }
   .tiny > ul { display:none }
-  .menu-demo .message:first-child { padding-right:0 }
-  .menu-demo .message:first-child > div { min-height:0 }
-  .menu { position:static; width:auto; margin:6px 0 6px 56px }
+  .log { height:18.4rem }
+  .menu-demo > .replay { margin-left:0; margin-right:auto }
+  .chat .message { grid-template-columns:38px minmax(0,1fr); column-gap:10px }
+  .chat .message > i { width:38px; height:38px }
 }
 
-@media(prefers-reduced-motion:reduce) { .replay { display:none !important } }
+@media(prefers-reduced-motion:reduce) {
+  .replay { display:none !important }
+  .deleted-demo,.menu-demo { padding-bottom:22px }
+}
 @media(prefers-reduced-motion:no-preference) {
   .tiny,.tiny * { transition:background-color .5s,color .5s,box-shadow .5s }
-  .switches input,.switches input::before,.username,.counter,.stamp-button { transition:background-color .2s,transform .28s var(--spring),opacity .25s }
+  .switches input,.switches input::before,.extra { transition:background-color .2s,transform .28s var(--spring),grid-template-columns .26s ease-out,opacity .26s }
   .big-button { transition:background-color .2s,transform .28s var(--spring) }
   .big-button:active { transform:translateY(3px) }
   .get-panel:not([hidden]) > .get-now { animation:arrive .32s var(--spring) }
-  [data-play] :is(.pointer,.track i,.installer-status p,.installer dd span,.installer-buttons span,.channels span,.steps li,.message,.gone > div,.before,.edited,.menu,.menu li,.translated) {
+  [data-play] :is(.pointer,.pointer svg,.opens,.track i,.installer-status p,.installer dd span,.installer-buttons span,.channels span,.steps li,.gone > div,.sent,.now,.menu,.menu li) {
     animation-duration:var(--time); animation-fill-mode:both; animation-timing-function:ease-in-out;
   }
   [data-play].path svg,[data-play].path li::before { animation-duration:var(--time); animation-fill-mode:both; animation-timing-function:ease-in-out }
@@ -1078,7 +1118,8 @@ nav .install-link:hover { background:#ffd094 }
   @keyframes hp-shelf { to { transform:translateX(-50%) } }
 
   [data-play=wait] * { animation-play-state:paused !important }
-  [data-play] .pointer { animation-name:hp-pointer }
+  [data-play] .pointer { animation-name:hp-point-x }
+  [data-play] .pointer svg { animation-name:hp-point-y }
   [data-play] .channels span { animation-name:hp-press-1 }
   [data-play] .installer-buttons span:first-child { animation-name:hp-press-2 }
   [data-play] .installer-buttons span:last-child { animation-name:hp-press-3 }
@@ -1091,41 +1132,81 @@ nav .install-link:hover { background:#ffd094 }
   [data-play] .steps li:first-child { animation-name:hp-step-1 }
   [data-play] .steps li:nth-child(2) { animation-name:hp-step-2 }
   [data-play] .steps li:last-child { animation-name:hp-step-3 }
-  @keyframes hp-pointer {
-    0% { left:88%; top:88%; opacity:0 }
-    6% { opacity:1 }
-    14%,20% { left:31%; top:34%; opacity:1 }
-    28%,33% { left:19%; top:67%; opacity:1 }
-    42%,72% { left:60%; top:90%; opacity:1 }
-    84%,92% { left:80%; top:67%; opacity:1 }
-    100% { left:80%; top:67%; opacity:0 }
+  /* Sideways and down have their own pace, which makes the way a little round. A press comes after a short rest. */
+  @keyframes hp-point-x {
+    0% { transform:translateX(var(--x0)); opacity:0 }
+    4% { transform:translateX(var(--x0)); opacity:1; animation-timing-function:cubic-bezier(.45,0,.35,1) }
+    14%,21% { transform:translateX(var(--x1)); animation-timing-function:cubic-bezier(.45,0,.35,1) }
+    29%,36% { transform:translateX(var(--x2)); animation-timing-function:cubic-bezier(.45,0,.35,1) }
+    45%,77% { transform:translateX(var(--x3)); animation-timing-function:cubic-bezier(.45,0,.35,1) }
+    86%,95% { transform:translateX(var(--x4)); opacity:1 }
+    100% { transform:translateX(var(--x4)); opacity:0 }
   }
-  @keyframes hp-press-1 { 0%,15% { background:#4e5058 } 18%,100% { background:#f26b2a } }
-  @keyframes hp-press-2 { 0%,28%,33%,100% { transform:none } 30% { transform:scale(.94) } }
+  @keyframes hp-point-y {
+    0%,4% { transform:translateY(var(--y0)); animation-timing-function:cubic-bezier(.6,0,.2,1) }
+    14%,16%,18%,21% { transform:translateY(var(--y1)); animation-timing-function:cubic-bezier(.6,0,.2,1) }
+    17% { transform:translateY(var(--y1)) scale(.84) }
+    29%,31%,33%,36% { transform:translateY(var(--y2)); animation-timing-function:cubic-bezier(.6,0,.2,1) }
+    32% { transform:translateY(var(--y2)) scale(.84) }
+    45%,77% { transform:translateY(var(--y3)); animation-timing-function:cubic-bezier(.6,0,.2,1) }
+    86%,88%,90%,100% { transform:translateY(var(--y4)) }
+    89% { transform:translateY(var(--y4)) scale(.84) }
+  }
+  @keyframes hp-press-1 { 0%,16%,18%,100% { background:#f26b2a; transform:none } 17% { background:#c25622; transform:scale(.94) } }
+  @keyframes hp-press-2 { 0%,31%,33%,100% { background:#f26b2a; transform:none } 32% { background:#c25622; transform:scale(.94) } }
+  @keyframes hp-press-3 { 0%,73% { background:#3f4147; color:#949ba4 } 76%,88%,90%,100% { background:#4e5058; color:white; transform:none } 89% { background:#6d6f78; color:white; transform:scale(.94) } }
   @keyframes hp-until { 0%,73% { opacity:1 } 76%,100% { opacity:0 } }
-  @keyframes hp-press-3 { 0%,73% { background:#3f4147; color:#949ba4 } 76%,100% { background:#4e5058; color:white } 86%,91% { transform:none } 88.5% { transform:scale(.94) } }
-  @keyframes hp-fill { 0%,31% { transform:scaleX(0) } 45% { transform:scaleX(.36) } 56% { transform:scaleX(.52) } 72%,100% { transform:none } }
-  @keyframes hp-note { 0%,30% { opacity:1 } 32%,100% { opacity:0 } }
-  @keyframes hp-busy { 0%,31% { opacity:0 } 33%,72% { opacity:1 } 74%,100% { opacity:0 } }
+  @keyframes hp-fill { 0%,35% { transform:scaleX(0) } 45% { transform:scaleX(.36) } 56% { transform:scaleX(.52) } 72%,100% { transform:none } }
+  @keyframes hp-note { 0%,33% { opacity:1 } 34.5%,100% { opacity:0 } }
+  @keyframes hp-busy { 0%,33.5% { opacity:0 } 35.5%,72% { opacity:1 } 74%,100% { opacity:0 } }
   @keyframes hp-ready { 0%,73% { opacity:0 } 76%,100% { opacity:1 } }
   @keyframes hp-step-1 { 0%,30% { border-color:#ffb078 } 33%,100% { border-color:#4b3a4a } }
   @keyframes hp-step-2 { 0%,30% { border-color:#4b3a4a } 33%,73% { border-color:#ffb078 } 76%,100% { border-color:#4b3a4a } }
   @keyframes hp-step-3 { 0%,73% { border-color:#4b3a4a } 76%,96% { border-color:#ffb078 } 100% { border-color:#4b3a4a } }
 
-  [data-play].deleted-demo .gone { animation-name:hp-first }
+  [data-play].deleted-demo .comes-1 { animation-name:hp-first }
   [data-play].deleted-demo .gone > div { animation-name:hp-gone }
-  [data-play].deleted-demo .edited { animation-name:hp-second }
+  [data-play].deleted-demo .comes-2 { animation-name:hp-second }
+  [data-play].deleted-demo .sent { display:block; animation-name:hp-sent }
+  [data-play].deleted-demo .now { animation-name:hp-now }
   [data-play].deleted-demo .before { animation-name:hp-before }
-  @keyframes hp-first { 0%,10% { opacity:0; transform:translateY(8px) } 14%,100% { opacity:1; transform:none } }
-  @keyframes hp-gone { 0%,38% { color:#dbdee1 } 42%,100% { color:#fa8387 } }
-  @keyframes hp-second { 0%,58% { opacity:0; transform:translateY(8px) } 62%,100% { opacity:1; transform:none } }
-  @keyframes hp-before { 0%,80% { opacity:0 } 86%,100% { opacity:1 } }
+  @keyframes hp-first { 0%,9% { grid-template-rows:minmax(0,0fr); opacity:0 } 11.4%,100% { grid-template-rows:minmax(0,1fr); opacity:1 } }
+  @keyframes hp-gone { 0%,29% { color:#dbdee1 } 31.4%,100% { color:#fa8387 } }
+  @keyframes hp-second { 0%,45% { grid-template-rows:minmax(0,0fr); opacity:0 } 47.4%,100% { grid-template-rows:minmax(0,1fr); opacity:1 } }
+  /* The edit changes the text in one go: one line of the two is there at any time */
+  @keyframes hp-sent { 0%,65% { max-height:8em; opacity:1 } 65.01%,100% { max-height:0; opacity:0 } }
+  @keyframes hp-now { 0%,65% { max-height:0; opacity:0 } 65.01%,100% { max-height:8em; opacity:1 } }
+  @keyframes hp-before { 0%,79% { grid-template-rows:minmax(0,0fr); opacity:0 } 81.4%,100% { grid-template-rows:minmax(0,1fr); opacity:1 } }
 
-  [data-play].menu-demo .menu { animation-name:hp-menu; transform-origin:0 0 }
-  [data-play].menu-demo .menu .picked { animation-name:hp-pick }
+  .menu { transform-origin:0 0 }
+  [data-play].menu-demo .pointer { animation-name:hp-menu-x }
+  [data-play].menu-demo .pointer svg { animation-name:hp-menu-y }
+  [data-play].menu-demo .used { display:block; animation-name:hp-menu-1 }
+  [data-play].menu-demo:has(.used) .asked .menu { animation-name:hp-menu-2 }
+  [data-play].menu-demo:not(:has(.used)) .asked .menu { animation-name:hp-menu-only }
+  [data-play].menu-demo .used .picked { animation-name:hp-pick }
   [data-play].menu-demo .translated { animation-name:hp-translated }
-  @keyframes hp-menu { 0%,16% { opacity:0; transform:scale(.94) } 21%,100% { opacity:1; transform:none } }
-  @keyframes hp-pick { 0%,44% { background:transparent; color:#ffc595 } 48%,58% { background:#4752c4; color:white } 60% { background:#3a45a8 } 63%,100% { background:#4752c4; color:white } }
-  @keyframes hp-translated { 0%,66% { opacity:0; transform:translateY(-4px) } 74%,100% { opacity:1; transform:none } }
+  @keyframes hp-menu-x {
+    0% { transform:translateX(var(--x0)); opacity:0 }
+    4% { transform:translateX(var(--x0)); opacity:1; animation-timing-function:cubic-bezier(.45,0,.35,1) }
+    14%,23% { transform:translateX(var(--x1)); animation-timing-function:cubic-bezier(.45,0,.35,1) }
+    31%,55% { transform:translateX(var(--x2)); animation-timing-function:cubic-bezier(.45,0,.35,1) }
+    65%,78% { transform:translateX(var(--x3)); opacity:1 }
+    83%,100% { transform:translateX(var(--x3)); opacity:0 }
+  }
+  @keyframes hp-menu-y {
+    0%,4% { transform:translateY(var(--y0)); animation-timing-function:cubic-bezier(.6,0,.2,1) }
+    14%,16%,18%,23% { transform:translateY(var(--y1)); animation-timing-function:cubic-bezier(.6,0,.2,1) }
+    17% { transform:translateY(var(--y1)) scale(.84) }
+    31%,34%,36%,55% { transform:translateY(var(--y2)); animation-timing-function:cubic-bezier(.6,0,.2,1) }
+    35% { transform:translateY(var(--y2)) scale(.84) }
+    65%,67%,69%,100% { transform:translateY(var(--y3)) }
+    68% { transform:translateY(var(--y3)) scale(.84) }
+  }
+  @keyframes hp-menu-1 { 0%,17.4% { opacity:0; transform:scale(.94) } 19%,36% { opacity:1; transform:none } 37.5%,100% { opacity:0; transform:none } }
+  @keyframes hp-menu-2 { 0%,68.4% { opacity:0; transform:scale(.94) } 70%,100% { opacity:1; transform:none } }
+  @keyframes hp-menu-only { 0%,17.4% { opacity:0; transform:scale(.94) } 19%,100% { opacity:1; transform:none } }
+  @keyframes hp-pick { 0%,29.5% { background:transparent; color:#ffc595 } 31%,34% { background:#4752c4; color:white } 35% { background:#36409c; color:white } 36%,100% { background:#4752c4; color:white } }
+  @keyframes hp-translated { 0%,43% { grid-template-rows:minmax(0,0fr); opacity:0 } 45.6%,100% { grid-template-rows:minmax(0,1fr); opacity:1 } }
 }
 /* Home page (end) */
