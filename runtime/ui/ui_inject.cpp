@@ -735,17 +735,29 @@ void* user_panels_child(void* out, void* host, void* card) {
 }
 
 // Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.
-// Run at startup, before Phoenix's first frame builds the panel.
+// Run at startup, before Phoenix's first frame builds the panel. On Linux the call goes to a copy of
+// ui_child_any (user_panels_child, scanner/src/finders/lists.rs) through its GOT, `call [rip + slot]`.
 bool user_panels_install(uint8_t* exe) {
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
+#ifdef __linux__
+    const char* const child_name = "user_panels_child";
+    uint8_t* child = cinder_symbol_opt("user_panels_child");
+#else
+    const char* const child_name = "ui_child_any";
     uint8_t* child = cinder_symbol_opt("ui_child_any");
+#endif
     if (!at || !child) {
-        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "ui_child_any" : "user_panels_child_call");
+        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? child_name : "user_panels_child_call");
         return false;
     }
-    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
-        vp_log("ui: the account panel's card call at +%#llx is not a call to ui_child_any, accountpanel-above off",
-               (unsigned long long)(at - exe));
+    void* target = at[0] == 0xe8 ? at + 5 + *(const int32_t*)(at + 1) : nullptr;
+    size_t n = 5;
+#ifdef __linux__
+    if (at[0] == 0xff && at[1] == 0x15) { target = *(void* const*)(at + 6 + *(const int32_t*)(at + 2)); n = 6; }
+#endif
+    if (target != child) {
+        vp_log("ui: the account panel's card call at +%#llx is not a call to %s, accountpanel-above off",
+               (unsigned long long)(at - exe), child_name);
         return false;
     }
 #ifdef __linux__
@@ -771,13 +783,14 @@ bool user_panels_install(uint8_t* exe) {
 #ifdef __linux__
     memcpy(thunk, code, sizeof code);
     __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
-    uint8_t call[5] = {0xe8};
+    uint8_t call[6] = {0xe8, 0, 0, 0, 0, 0x90};   // (+ nop for the GOT form's sixth byte)
     memcpy(call + 1, &rel32, 4);
-    if (!cinder_write_code(at, call, 5)) {
+    if (!cinder_write_code(at, call, n)) {
         vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
         return false;
     }
 #else
+    (void)n;
     DWORD old;
     if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
         vp_log("ui: the account panel's thunk can't be written (%lu), accountpanel-above off", GetLastError());
