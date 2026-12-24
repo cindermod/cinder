@@ -73,6 +73,19 @@ jobs:
         run: |
           python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
           sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
+      - name: Dry runs of install.ps1 with PowerShell 7 and with Windows' own   # its stand-ins for Discord are for x64
+        if: ${{ !cancelled() && matrix.name == 'windows-x64' }}
+        shell: pwsh
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
+          python install/tests/make_fixtures.py $fixtures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bad = 0
+          foreach ($shell in 'pwsh', 'powershell.exe') {   # both, also when the first one finds something
+            pwsh -NoProfile -File install/tests/run_windows.ps1 -Fixtures $fixtures -Shell $shell -Quiet
+            if ($LASTEXITCODE) { $bad = 1 }
+          }
+          exit $bad
 
   website:
     runs-on: ubuntu-24.04

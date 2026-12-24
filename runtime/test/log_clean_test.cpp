@@ -69,8 +69,8 @@ int main() {
     }
     check(begun > 25 ? "all starts" : "too few starts", "all starts");
     size_t logs = 0;
-    cinder_logs([&](const std::string& name) { logs += name == "vpcore.log" || name == "ptb/launcher.log.1" || name == "install.log"; });
-    check(std::to_string(logs), "3");
+    cinder_logs([&](const std::string& name) { logs += name == "cindercore.log" || name == "vpcore.log" || name == "ptb/launcher.log.1" || name == "install.log"; });
+    check(std::to_string(logs), "4");
     printf("%d/%d\n", total - bad, total);
     return bad != 0;
 }
