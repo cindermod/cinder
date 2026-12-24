@@ -210,13 +210,13 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
     data = ("settings.json", "settings.json.tmp", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-12",
             "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "notification-log.json.tmp",
             "health.json.tmp", "settings.json.tmp.aB3xY9", "datastore.json.tmp.aB3xY9", "notification-log.json.tmp.aB3xY9",
-            "health.json.tmp.aB3xY9", "vpcore.log.1", "launcher.log.1", "install.log.1")
+            "health.json.tmp.aB3xY9", "cindercore.log.1", "vpcore.log.1", "launcher.log.1", "install.log.1")
     theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.bak", "update.json.old copy.tmp",
               "update-request.json.mine.taking", f"update-request.json.170000000.{hexes}.taking", "symbols-cache.json.old",
               ".log.my-log", ".log.a.b.cd", ".log.123456.txt", ".log.aB3xY", ".log.\u00e5\u00e4\u00f6\u00e5\u00e4\u00f6",
               ".update-request.json.my-own", "user-plugins.json.bak", "user-plugins.json.mine", "settings.json.bak", "settings.json.tmp.mine", "linux.json.mine.tmp", "settings.json.mine", "settings.json.damaged-mine",
               "settings.json.damaged-1700000000-0", "settings.json.damaged-1700000000123-100", "settings.json.last-good.json.mine", "datastore.json.bak", "datastore.json.bad-mine",
-              "datastore.json.bad-17000000001", "msglog.jsonl.mine", "notification-log.json.mine", "vpcore.log.mine", "vpcore.log.10",
+              "datastore.json.bad-17000000001", "msglog.jsonl.mine", "notification-log.json.mine", "vpcore.log.mine", "vpcore.log.10", "cindercore.log.user", "cindercore.log.10",
               "launcher.log.mine", "install.log.mine")
     for purge in (False, True):
         with t.temp_home() as h:

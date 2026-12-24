@@ -3,7 +3,7 @@
 // Hooks each listed function (one hex RVA per line) with a generic stub that keeps
 // every argument register (rcx, rdx, r8, r9, xmm0-3) intact, then looks through the
 // four integer args (and one pointer deref of each) for the marker text "CNDRPRB".
-// The first hits per function are written to vpcore.log, so a message containing the
+// The first hits per function are written to cindercore.log, so a message containing the
 // marker shows which functions handle message text on its way to the screen.
 #ifdef CINDER_PROBES
 #include "core/probe.h"
