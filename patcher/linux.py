@@ -980,7 +980,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
     old = st["crashes"].get(key, {}).get("count", 0)
     trial = st.pop("trial", {})
     trial = trial if trial.get("key") == key else {}
-    ours = bool(trial) and trial.get("since", 0) <= time.time() - secs   # (a map can come in while Discord runs)
+    now, since = time.time(), trial.get("since", 0)
+    ours = bool(trial) and not now - secs < since <= now   # (a map can come in while Discord runs)
     act, n = linux_crash.decide(kind, old, safe=safe, trial=ours)
     st["crashes"] = {key: {"count": n, **({"at": int(time.time())} if kind == "crash" else {})}} if n else {}
     st["failed"] = {}   # Discord started with Cinder for key: its scan worked
@@ -1002,14 +1003,19 @@ def exited(root, key, rc, secs, tell=None, safe=False):
     why = f"Discord closed {n} times right after starting with Cinder"
     tell = tell or notify
     if act == linux_crash.UNDO:
-        me = sys.modules[__name__]
-        if "map" in trial:
-            import linux_maps
-            log(f"{why}, and its patch map is new: scanning Discord instead")
-            back = linux_maps.drop(me, root, trial["map"])
-        else:
-            import linux_update
-            back = linux_update.take_back(root, me, trial, f"Discord closed {n} times right after starting with it", tell=tell)
+        me, back = sys.modules[__name__], None
+        try:
+            if "map" in trial:
+                import linux_maps
+                log(f"{why}, and its patch map is new: scanning Discord instead")
+                tell("Cinder is getting ready", "Discord closed right after starting, so Cinder checks your version of Discord again. "
+                     "Discord opens in a moment.")
+                back = linux_maps.drop(me, root, trial["map"])
+            else:
+                import linux_update
+                back = linux_update.take_back(root, me, trial, f"Discord closed {n} times right after starting with it", tell=tell)
+        except (Exception, SystemExit) as e:   # (a release half back: the next start finishes it, linux_update.finish_interrupted)
+            log(f"what came in last could not be undone ({type(e).__name__}: {e})")
         if back:
             save_state(root, {})
             return EXIT_RELAUNCH
@@ -1123,7 +1129,11 @@ fi
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
-   --retry) shift; rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json" ;;
+   # (Not while a release is on trial: a crash more still has to bring the one before it back, linux_crash.py.)
+   --retry)
+      shift
+      rm -f "$rt/stock" "$rt/told"
+      grep -q '"trial"' "$data/launcher-state.json" 2>/dev/null || rm -f "$data/launcher-state.json" ;;
    # Plugins and themes off for this one start (CINDER_SAFE_MODE: runtime/core/safe_mode.h). CINDERLAUNCH_SAFE stays
    # over this script's own exec, until unlock. The crashes counted so far stay: another one now means without Cinder.
    --safe)
@@ -1256,8 +1266,8 @@ if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! 
 fi
 unlock
 # The symbols come from a signed map: look for a newer one now and then, in the background, for the next start
-# (linux_maps.py).
-if [ -n "$(find "$rt/map-refresh" -mmin +360 2>/dev/null)" ]; then
+# (linux_maps.py). A time in the future means that the clock was set back.
+if [ -n "$(find "$rt/map-refresh" \\( -mmin +360 -o -mmin -0 \\) 2>/dev/null)" ]; then
    ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
 fi
 # A runtime built with CINDER_SANITIZE=address: libasan goes first in LD_PRELOAD (write_preload; read after

@@ -449,13 +449,13 @@ def test_the_launcher_looks_again_after_six_hours():
     if sys.platform != "linux":
         raise unittest.SkipTest("Linux: the shell launcher")
     line = next(x for x in linux.LAUNCHER.splitlines() if "map-refresh" in x and "find" in x)
-    test = line.replace("{{", "{").replace("}}", "}") + "\n echo look\nfi\n"
+    test = line + "\n echo look\nfi\n"
     with tempfile.TemporaryDirectory() as rt:
         mark = os.path.join(rt, linux.MAP_REFRESH)
         ask = lambda: subprocess.run(["sh", "-c", test], env={**os.environ, "rt": rt}, capture_output=True, text=True).stdout.strip()   # noqa: E731
         assert ask() == ""   # no signed map in use
         open(mark, "w").close()
-        for age, want in ((0, ""), (5 * 3600, ""), (7 * 3600, "look")):
+        for age, want in ((1, ""), (5 * 3600, ""), (7 * 3600, "look"), (-86400, "look")):   # (last: the clock was set back)
             os.utime(mark, (time.time() - age,) * 2)
             assert ask() == want, age
 

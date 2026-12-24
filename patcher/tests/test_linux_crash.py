@@ -157,6 +157,12 @@ def test_a_release_that_cannot_be_taken_back_goes_on_with_plugins_off():
             assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_SAFE
             assert asked == [(TRIAL, "Discord closed 2 times right after starting with it")]
             assert linux.exited(h.root, KEY, 139, 1, told()[1], safe=True) == linux.EXIT_STOCK and len(asked) == 2
+            def fails(*a, **k):
+                raise PermissionError("app.prev")
+            on_trial(h.root)
+            linux.exited(h.root, KEY, 139, 1, told()[1])
+            linux_update.take_back = fails
+            assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_SAFE   # still a Discord that opens
             linux_update.take_back = lambda *a, **k: "1.0.0+abc"
             assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_RELAUNCH and state(h.root) is None
         finally:
@@ -176,6 +182,9 @@ def test_a_map_that_came_in_while_discord_ran_is_not_blamed_for_that_start():
             linux.save_state(h.root, {"trial": new})
             linux.exited(h.root, KEY, 0, 5000, told()[1])
             assert state(h.root)["trial"] == new                              # nor does that start prove it good
+            linux.save_state(h.root, {"trial": {**new, "since": now + 10**6}})   # the clock was set back: it isn't kept for ever
+            linux.exited(h.root, KEY, 0, 5000, told()[1])
+            assert state(h.root) is None
             linux.save_state(h.root, {"trial": {**new, "since": now - 60}, "crashes": {KEY: {"count": 1}}})
             assert linux.exited(h.root, KEY, 139, 5, told()[1]) == linux.EXIT_RELAUNCH and dropped == ["ab" * 32]
         finally:
@@ -334,7 +343,9 @@ def test_launcher_text():
     with tempfile.TemporaryDirectory() as t:
         conf["launcher"] = os.path.join(t, "cinder")
         text = open(linux.write_launcher(conf, t)).read()
-    assert "--retry) shift; rm -f \"$rt/stock\" \"$rt/told\" \"$data/launcher-state.json\" ;;" in text
+    retry = " ".join(text[text.index("   --retry)"):text.index("   # Plugins and themes off for this one start")].split())
+    assert retry == ("--retry) shift rm -f \"$rt/stock\" \"$rt/told\" "
+                     "grep -q '\"trial\"' \"$data/launcher-state.json\" 2>/dev/null || rm -f \"$data/launcher-state.json\" ;;"), retry
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
     # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
     exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
@@ -567,6 +578,16 @@ def test_shell_a_release_whose_library_aborts_is_taken_back():
         rc, runs = start(s, "segv")
         assert rc == 0 and len(runs) == 3 and "safe=crashed" in runs[1] and "preload=none" in runs[2], runs
         assert read("app", "VERSION") == "1.0.0+abc\n"
+
+
+def test_shell_trying_again_does_not_end_the_trial():
+    """Discord vanishes once after an update, and the person takes "Try again with Cinder" in the app menu."""
+    with tempfile.TemporaryDirectory() as t:
+        s = release_home(t)
+        assert start(s, "ok")[0] == 128 + signal.SIGABRT
+        rc, runs = start(s, "ok", "--retry")
+        assert rc == 0 and len(runs) == 2 and "preload=none" not in runs[1], runs
+        assert open(os.path.join(s.root, "app", "VERSION")).read() == "1.0.0+abc\n"
 
 
 def test_shell_a_good_release_stays():

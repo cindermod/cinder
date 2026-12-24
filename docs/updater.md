@@ -541,7 +541,7 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   next start the same way.
 - take back: a release that goes in over one that ran is on trial. If Discord then crashes twice in a
   row, the release before it comes back the same way (`app.prev`, `linux.json`, launcher and menu
-  entries, the saved `install.sh`), and Discord starts with it at once. `update.json` `last` is
+  entries; the saved `install.sh` stays the newer one), and Discord starts with it at once. `update.json` `last` is
   `"rolled-back"` with `"crashed": true`, and the release is given up until a newer one or another
   Discord build comes. `cinder --status`, a notification and the Updater page say so. An update installed by a Cinder
   that doesn't have this yet can't be taken back: it leaves no trial.
