@@ -1,6 +1,6 @@
 // Offline test: feed synthetic gateway frames to the message logger and check what Phoenix gets,
 // the history kept for drawing, the outgoing guard and the settings' defaults.
-#include "core/session_marker.h"
+#include "core/word_mark.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
 #include "core/deferred.h"
@@ -216,20 +216,18 @@ int main() {
     // ---- Paint hook live (Windows): red markers for deleted, history still drawn -----------------
     settings("");
     msglog_set_styled(true);
-    const auto& M = session_marker::tag(session_marker::Edited);
-    const auto& D = session_marker::tag(session_marker::Deleted);
-    const std::string legacy = "(edited)\xe2\x80\x8c\xef\xb8\x8e";
-    check(!session_marker::matches((const uint8_t*)legacy.data(), legacy.size(), 8, session_marker::Edited),
-          "ordinary Unicode cannot request history styling");
-    check(session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Edited) &&
-          !session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Deleted) &&
-          !session_marker::matches((const uint8_t*)M.data(), M.size()-1, 0, session_marker::Edited),
-          "only complete, matching session tags are accepted");
+    const auto& M = word_mark::mark(word_mark::Edited);
+    const auto& D = word_mark::mark(word_mark::Deleted);
+    // Phoenix keeps only the first of several invisible characters in a row, so a mark is one.
+    check(M.size() == word_mark::size && D.size() == word_mark::size && M != D, "one character marks a word");
     const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
     create("120", "45", "line one\nline two");
     check(edit("120", "45", "new").empty(), "styled: edit passes through");
     check(entry("900", "120")["edits"][0]["content"] == "line one\nline two", "styled: history drawn");
-    check(content_of(del("120")) == "new" + D, "styled delete: red markers, no history in the content");
+    const std::string red = content_of(del("120"));
+    check(red == "new" + D, "styled delete: red markers, no history in the content");
+    check(word_mark::at((const uint8_t*)red.data(), red.size(), 3, word_mark::Deleted) &&
+          !word_mark::at((const uint8_t*)red.data(), red.size(), 3, word_mark::Edited), "styled delete: the paint hook knows the word");
     check(entry("900", "120")["label"] == false, "styled delete: no label (the red is painted)");
     check(content_of(msglog_toggle_highlight("120")) == "new", "styled toggle: markers off");
     check(content_of(msglog_toggle_highlight("120")) == "new" + D, "styled toggle: markers on");
@@ -260,6 +258,19 @@ int main() {
     create("123", "45", "**bold** ~~x~~ **");
     check(content_of(del("123")) == "**bold" + D + "** ~~x" + D + "~~ **", "marker inside closing delimiters");
 
+    // A message with no word that takes a mark keeps the label, also after the highlight went off and on
+    struct { const char *id, *text, *what; } bare[] = {{"150", "https://x.y/z", "a link"}, {"151", "\xF0\x9F\x98\x80", "an emoji"},
+        {"152", "<:wave:100000000000000001>", "a custom emoji"}, {"153", "<@100000000000000002>", "a mention"},
+        {"154", "", "no text"}};
+    for (const auto& b : bare) {
+        create(b.id, "45", b.text);
+        check(content_of(del(b.id)) == b.text && entry("900", b.id)["label"] == true, (std::string("styled delete, only ") + b.what + ": label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == false, (std::string("styled toggle, only ") + b.what + ": no label").c_str());
+        check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == true, (std::string("styled toggle back, only ") + b.what + ": label").c_str());
+    }
+    create("155", "45", "see https://x.y/z");
+    check(content_of(del("155")) == "see" + D + " https://x.y/z" && entry("900", "155")["label"] == false, "styled delete, a word and a link: no label");
+
     // ---- Vencord's ignore lists -------------------------------------------------------------------
     settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
     create("140", "46", "x");
@@ -271,8 +282,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 19 && s.deletes_logged == 12 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
-          s.frames_rewritten == 12 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 25 && s.deletes_logged == 18 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
+          s.frames_rewritten == 18 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
