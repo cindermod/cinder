@@ -140,6 +140,7 @@ void install_hooks() {
     uint8_t* exe = cinder_exe_base();
     if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return; }
     vp_log("cinder: Phoenix %s, image %p", *cinder_build() ? cinder_build() : "(unknown version)", (void*)exe);
+    if (*cinder_own_map()) vp_log("cinder: symbols from the user's own patch map (experimental, not signed), sha256 %s", cinder_own_map());
     gateway_mac_install();
     http_mac_install();
     rest_mac_install();

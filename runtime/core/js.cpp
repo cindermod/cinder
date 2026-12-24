@@ -49,6 +49,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/updater_native.h"
 #include "core/flux_slices.h"
 #include "core/health.h"
+#include "core/symbols.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
@@ -850,7 +851,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. Nothing about the account or the user is in it.
+// before hostInfo. "ownMap": the SHA-256 of the user's own patch map, when one is in use. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -875,7 +876,8 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #else
     const char* arch = "unknown";
 #endif
-    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"}";
+    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\""
+        + (*cinder_own_map() ? std::string(", \"ownMap\": \"") + cinder_own_map() + "\"" : "") + "}";
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
 

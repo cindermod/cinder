@@ -31,6 +31,7 @@ Details go to ~/Library/Application Support/Cinder/launcher.log.
 Usage:
   python3 launcher/cinder_mac.py [--source DIR] [--out DIR] [--force] [--build-only] [--stock]
                                  [discord://URL..] [-- discord args]
+  python3 launcher/cinder_mac.py --build-only --map-file FILE | --no-map-file     (own_map.py)
   python3 launcher/cinder_mac.py --doctor [--share]
   python3 launcher/cinder_mac.py --takeover on|off|status [--app CINDER.app]
   python3 launcher/cinder_mac.py --redirect-watch [--app CINDER.app] [--source DIR]
@@ -50,12 +51,14 @@ import buildinfo  # noqa: E402  (light: no numpy)
 import cinder_symbols  # noqa: E402  (plain data)
 import progress_text  # noqa: E402  (plain data: what the progress window says)
 import mac_takeover as takeover  # noqa: E402  (Open Cinder when Discord opens)
+import own_map  # noqa: E402  (a patch map the user chose from a file)
 
 HOME = os.path.expanduser("~")
 DEFAULT_SOURCE = os.path.join(HOME, "Library", "Application Support", "discord")
 STOCK_HOSTS = ("/Applications/Discord.app", os.path.join(HOME, "Applications", "Discord.app"))
 CINDER_HOME = os.path.join(HOME, "Library", "Application Support", "Cinder")
 DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
+OWN_MAP_PATH = os.path.join(CINDER_HOME, "own-map.json")   # own_map.save; the installer reads it too
 MAPS_DIR = os.path.join(CINDER_HOME, "maps")   # signed patch maps from the server, kept for the next build
 LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
 REDIRECT_LOG = os.path.join(CINDER_HOME, "redirect.log")   # the redirect watcher (LaunchAgent)
@@ -226,8 +229,9 @@ def map_hash(root=PATCHER_DIR):
     return h.hexdigest()
 
 
-def check_build(build_dir, src_app, *, runtime, patcher_hash):
-    """None if build_dir is a usable, current build of src_app; else why it must be rebuilt."""
+def check_build(build_dir, src_app, *, runtime, patcher_hash, own_sha=None):
+    """None if build_dir is a usable, current build of src_app; else why it must be rebuilt.
+    own_sha: the SHA-256 of the user's own patch map it must come from, None for a normal build."""
     manifest = os.path.join(build_dir, "build.json")
     if not os.path.isfile(manifest):
         return "not built yet"
@@ -247,7 +251,9 @@ def check_build(build_dir, src_app, *, runtime, patcher_hash):
             return f"{f} missing from build"
     if info.get("patcher_sha256") != patcher_hash:
         return "symbol finders changed"
-    if info.get("patch_map") and info.get("map_rules_sha256") != rules_hash():
+    if info.get("own_map") != own_sha:
+        return "another patch map is to be used"
+    if (info.get("patch_map") or own_sha) and info.get("map_rules_sha256") != rules_hash():
         return "what Cinder accepts as a patch map changed"
     if os.path.isfile(runtime) and info.get("runtime_sha256") != buildinfo.sha256_file(runtime):
         return "libcinder.dylib changed"
@@ -593,8 +599,60 @@ def map_symbols(m, where, sha):
     return mapapply.symbol_map(m, version), {"patch_map": {**record, "sha256": sha}, "map_rules_sha256": rules_hash()}
 
 
-def build(name, src_app, out, runtime, phash):
-    """Builds out/<name> atomically. Returns (ok, short reason). Never raises."""
+def own_symbols(own):
+    """map_symbols for the user's own map. The runtime puts "own_map" into its log and the settings."""
+    import mapapply
+    return ({**mapapply.symbol_map(own.m, "mac-" + own.version), "own_map": own.sha256},
+            {"own_map": own.sha256, "map_rules_sha256": rules_hash()})
+
+
+def drop_own_map():
+    """Takes the kept patch map of the user's own out. Returns whether it is gone; a fault never stops a start."""
+    try:
+        os.remove(OWN_MAP_PATH)
+        log.info("your own patch map was taken out")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.error("%s can't be removed: %s", OWN_MAP_PATH, e)
+        return False
+    return True
+
+
+def choose_own_map(a, name, src_app):
+    """(the user's own patch map to use, or None for normal; whether the kept one is to go). --map-file: the
+    chosen file, which raises own_map.Refused when it can't be used. Otherwise the one that was kept."""
+    version, program = name.split("-", 1)[1], os.path.join(src_app, BINARY)
+    if a.map_file:
+        report_progress(1, "Checking your patch map")
+        own = own_map.check(own_map.same(own_map.read(a.map_file), a.map_sha256), version, buildinfo.sha256_file(program), program, REQUIRED)
+        log.info("your own patch map fits: %s, sha256 %s (experimental, not signed)", a.map_file, own.sha256)
+        _, where, sha = signed_map(name, own.program_sha256)
+        if where:
+            log.info("it is used instead of the signed patch map %s, sha256 %s", where, sha)
+        return own._replace(replaces=where), False
+    try:
+        return own_map.kept(OWN_MAP_PATH, version, lambda: buildinfo.sha256_file(program)), False
+    except own_map.Refused as e:
+        log.warning("your own patch map isn't used any more, Cinder goes back to normal: %s", e)
+        return None, True
+
+
+def symbols_from(build_dir):
+    """For the log: where the symbols of this build come from."""
+    with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+        with open(os.path.join(build_dir, "build.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        if info.get("own_map"):
+            return f"your own patch map (experimental, not signed), sha256 {info['own_map']}"
+        if info.get("patch_map"):
+            return f"the signed patch map {info['patch_map']['from']}, sha256 {info['patch_map']['sha256']}"
+    return "Cinder's own scan"
+
+
+def build(name, src_app, out, runtime, phash, own=None):
+    """Builds out/<name> atomically. Returns (ok, short reason). Never raises.
+    own: the user's own patch map (own_map.check has passed it): then there is no signed map and no scan."""
     final = os.path.join(out, name)
     partial = final + ".partial"
     try:
@@ -625,9 +683,16 @@ def build(name, src_app, out, runtime, phash):
         r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app])
         if r.returncode != 0:
             return False, f"codesign failed: {(r.stderr or r.stdout).strip()[:300]}"
-        report_progress(40, "Looking for a signed patch map for this Discord")
-        pm, where, sha = signed_map(name, exe_sha)
-        if pm is not None:
+        if own and own.program_sha256 != exe_sha:
+            return False, "Discord changed while Cinder was working. Try again"
+        report_progress(40, "Reading your patch map" if own else "Looking for a signed patch map for this Discord")
+        pm, where, sha = (None, None, None) if own else signed_map(name, exe_sha)
+        if own:
+            m, record = own_symbols(own)
+            problems, scan = [f"{n}: not in the patch map" for n in own.m["missing"]], None
+            progress_text.ScanReport(DETAIL_PATH)
+            log.info("symbols: from your own patch map (experimental, not signed), sha256 %s; no scan", own.sha256)
+        elif pm is not None:
             m, record = map_symbols(pm, where, sha)
             problems, scan = [f"{n}: not in the patch map" for n in pm.get("missing") or []], None
             progress_text.ScanReport(DETAIL_PATH)      # (empties the last scan's list)
@@ -771,6 +836,10 @@ def wait_blocked(a, argv):
 
 def launch_checked(a):
     gui = not a.build_only
+    # Before everything that can end this early or fail: whatever comes of the build, the map is out.
+    if a.no_map_file and not drop_own_map():
+        report_result("mapfile", f"{OWN_MAP_PATH} can't be removed, so your own patch map stays in use")
+        return 1
     if gui and (a.stock or takeover.option_key_held()):
         log.info("stock Discord asked for (%s)", "--stock" if a.stock else "Option key held")
         start_stock(a.urls)
@@ -790,8 +859,11 @@ def launch_checked(a):
                 ask(msg, error=True)
         return 1
     dst = os.path.join(a.out, name)
-    if not os.path.isdir(dst) and not is_paused(name):
+    if not os.path.isdir(dst) and not is_paused(name) and not a.map_file:
         check_update()   # a Discord build Cinder has not seen: is there a Cinder release for it?
+    if is_paused(name) and a.map_file:
+        report_result("mapfile", "Cinder is paused for this Discord version until a release supports it")
+        return 1
     if is_paused(name):
         log.info("Cinder is paused for %s until a release supports it: starting stock Discord", name)
         report_result("paused", name)
@@ -799,8 +871,22 @@ def launch_checked(a):
             start_stock(a.urls)
         return 0
     phash = map_hash()
+    current = lambda: check_build(dst, src_app, runtime=a.runtime, patcher_hash=phash, own_sha=own and own.sha256)
     try:
-        reason = "--force" if a.force else check_build(dst, src_app, runtime=a.runtime, patcher_hash=phash)
+        own, forget = choose_own_map(a, name, src_app)
+        reason = "--force" if a.force else current()
+        if reason and own and not own.m:      # kept from before: this Cinder may see it differently
+            try:
+                own = own_map.check(own.raw, own.version, own.program_sha256, os.path.join(src_app, BINARY),
+                                    REQUIRED)._replace(replaces=own.replaces)
+            except own_map.Refused as e:
+                log.warning("your own patch map isn't used any more, Cinder goes back to normal: %s", e)
+                own, forget = None, True
+                reason = current()
+    except own_map.Refused as e:
+        log.error("your patch map isn't used: %s. Nothing was changed", e)
+        report_result("mapfile", str(e))
+        return 1
     except PermissionError as e:
         raise Blocked(str(e))
     log.info("current Phoenix: %s (%s); build %s: %s; finders: %s", name, src_app, dst, reason or "up to date",
@@ -808,11 +894,11 @@ def launch_checked(a):
 
     if reason:
         ver = name[len("phoenix-"):]
-        job = lambda: build(name, src_app, a.out, a.runtime, phash)
+        job = lambda: build(name, src_app, a.out, a.runtime, phash, own)
         res = with_progress(f"Preparing Discord {ver} for Cinder", job) if gui else job()
         ok, why = res or (False, "the build did not finish")
         if ok:   # re-check with the same rules: never start something the checker would reject
-            why = check_build(dst, src_app, runtime=a.runtime, patcher_hash=phash)
+            why = current()
             ok = why is None
             why = why and f"the new build is not usable: {why}"
         if not ok:
@@ -825,6 +911,12 @@ def launch_checked(a):
             return 1
         prune(a.out, a.keep, protect=(name,))
 
+    # Only now that the build is there: a choice that didn't work out changes nothing.
+    if a.map_file:
+        own_map.save(OWN_MAP_PATH, own)
+    elif forget:
+        drop_own_map()       # when that fails, the next start refuses it again
+    log.info("symbols in use: from %s", symbols_from(dst))
     report_result("ok", name)
     if a.build_only:
         return 0
@@ -904,6 +996,10 @@ def parse_args(argv):
     ap.add_argument("--keep", type=int, default=KEEP, help="builds to keep (default 2)")
     ap.add_argument("--force", action="store_true", help="rebuild even if the build looks current")
     ap.add_argument("--build-only", action="store_true", help="build if needed, do not start Discord, no dialogs")
+    ap.add_argument("--map-file", metavar="FILE", help="with --build-only: use this patch map for this Discord version "
+                    "(experimental, not signed: only one from somebody you trust)")
+    ap.add_argument("--map-sha256", metavar="HEX", help="with --map-file: refuse the file when it has another SHA-256")
+    ap.add_argument("--no-map-file", action="store_true", help="with --build-only: use the normal patch map again")
     ap.add_argument("--stock", action="store_true", help="start stock Discord (also: hold Option while starting Cinder)")
     ap.add_argument("--takeover", choices=("on", "off", "status"),
                     help="Open Cinder when Discord opens: switch on / off, or show what is set")
@@ -915,6 +1011,12 @@ def parse_args(argv):
             raise argparse.ArgumentError(None, "invalid diagnostic arguments")
     else:
         a = ap.parse_args(argv)
+        # Only the installer's window and tests choose a map. A start by a link, the Dock or the login item is
+        # never --build-only, so nothing that comes with one can.
+        if a.map_sha256 is not None and not a.map_file:
+            ap.error("--map-sha256 goes with --map-file")
+        if (a.map_file or a.no_map_file) and (not a.build_only or urls or extra or a.map_file and a.no_map_file):
+            ap.error("--map-file and --no-map-file go with --build-only, one at a time, and not with a link")
         a.doctor = a.share = False
     a.discord_args = extra
     a.urls = urls

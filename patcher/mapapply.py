@@ -244,6 +244,12 @@ def check_map(m, expect, pubkey=None):
         raise MapError("no public key to check the map's signature with")
     if not check_signature(m, pub):
         raise MapError("the signature doesn't verify")
+    check_content(m, expect)
+
+
+def check_content(m, expect):
+    """What check_map checks besides the signature. Never enough on its own: launcher/own_map.py, for the file
+    a user chose in the installer, is the only other caller (patcher/tests/test_mapapply.py)."""
     if m.get("status") not in ("verified-static", "verified", "supported"):
         raise MapError("unapproved map status")
     if _version(m.get("cinder_min")) > _client_version():

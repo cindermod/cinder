@@ -94,7 +94,11 @@ def parts(v, keys, what):
 
 @functools.lru_cache(maxsize=1)
 def runtime_names():
-    """Every plain name in quotes in Cinder's own code. A field nobody reads there has no business in a map."""
+    """Every plain name in quotes in Cinder's own code. A field nobody reads there has no business in a map.
+    An app has no source: installer/mac/build.sh puts this list into it."""
+    if getattr(sys, "frozen", False):
+        with open(os.path.join(sys._MEIPASS, "patcher", "map-names.txt"), encoding="utf-8") as f:
+            return set(f.read().split())
     out = set()
     for folder, folders, files in os.walk(os.path.join(REPO, "runtime")):
         folders[:] = [d for d in folders if d not in ("third_party", "node_modules", "test", "js") and not d.startswith(".")]

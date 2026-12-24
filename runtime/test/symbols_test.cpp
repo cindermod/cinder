@@ -127,6 +127,7 @@ int main(int argc, char** argv) {
                     "zero": {"rva": 0, "head": "55"},
                     "odd": {"rva": 16, "head": "554"}}})", g_image);
     CHECK(std::string(cinder_build()) == "phoenix-2.0.999");
+    CHECK(!*cinder_own_map());
     CHECK(cinder_symbol("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol_opt("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol("moved") == nullptr);               // bytes differ on this build
@@ -174,6 +175,14 @@ int main(int argc, char** argv) {
     // The baseline build: a field the map lacks is the caller's baseline value.
     CHECK(cinder_is_baseline());
     CHECK(cinder_field("absent", 42) == 42);
+    // A user's own patch map: its SHA-256, and nothing else, as it goes into JSON.
+    const std::string own(64, 'a');
+    cinder_symbols_load(R"({"symbols": {}, "own_map": ")" + own + "\"}", g_image);
+    CHECK(cinder_own_map() == own);
+    for (const char* bad : {"", "aa", R"(\", \"x\": \")"}) {
+        cinder_symbols_load(std::string(R"({"symbols": {}, "own_map": ")") + bad + "\"}", g_image);
+        CHECK(!*cinder_own_map());
+    }
     // Not JSON: no symbols, no crash.
     cinder_symbols_load("{\"symbols\": {\"a\": ", g_image);
     CHECK(cinder_symbol_opt("a") == nullptr);

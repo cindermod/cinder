@@ -19,7 +19,8 @@ grep -q '^func removeNamed' "$tmp/main.swift" && grep -q '^let dataNames' "$tmp/
 swiftc -swift-version 5 -o "$tmp/names" "$tmp/main.swift"
 
 ours='.log.aB3xY9 .log.000000 progress.txt progress.txt.tmp progress-detail.txt stock-allowed takeover.json takeover.json.tmp
-takeover.json.broken takeover.json.broken-1 takeover.json.broken-10 takeover.json.broken-99 build-result.txt wait-cancel launcher.lock'
+takeover.json.broken takeover.json.broken-1 takeover.json.broken-10 takeover.json.broken-99 build-result.txt wait-cancel launcher.lock
+own-map.json chosen-map.json'
 data='settings.json settings.json.tmp datastore.json datastore.json.tmp datastore.json.bad-1700000000 msglog.jsonl
 notification-log.json notification-log.json.tmp health.json health.json.tmp errors.json vpcore.log vpcore.log.1 launcher.log
 launcher.log.1 install.log install.log.1 cinder.log cinder.log.1 redirect.log redirect.log.1'
