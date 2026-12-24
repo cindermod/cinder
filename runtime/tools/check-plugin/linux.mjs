@@ -41,7 +41,7 @@ export const FEATURE_SYMBOLS = {
     "text.memberRow": ["member_row_a"],
     "text.dmRow": ["dm_row_render"],
     "text.channelRow": ["channel_list_item"],
-    "text.typing": ["smolstr_new"],
+    "text.typing": ["smol_str_new"],
     "color.user": ["paint_line"],
     "spoilers.reveal": ["spoiler_is_open"],
     "loading.quotes": ["loading_tip_text"],

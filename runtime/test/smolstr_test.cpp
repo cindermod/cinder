@@ -41,6 +41,7 @@ int main(int, char** argv) {
     check("with smolstr_new when it is there, else smol_str_new", g_used == (g_main ? 'm' : g_alt ? 'a' : 0));
     check("gives it the text's length", !made || s[0] == 6);
     bool filter = cinder_smolstr_filter([](const char*, size_t, std::string&) { return false; });
-    check("filters hook smolstr_new only", filter == g_main && g_hooks == (g_main ? 1 : 0));
+    check("filters hook the same function, once", filter == made && g_hooks == (made ? 1 : 0));
+    check("so does a second one", cinder_smolstr_filter([](const char*, size_t, std::string&) { return false; }) == made && g_hooks == (made ? 1 : 0));
     return g_fail ? 1 : 0;
 }
