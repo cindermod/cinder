@@ -519,10 +519,18 @@ JSValue n_plugin_enabled(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 }
 // VencordNative.pluginHelpers: nativeHelpers(plugin) lists a plugin's native.cpp helpers (JSON
 // array of names); nativeCall(plugin, name, argsJson) runs one and returns its result as JSON.
+// Windows ARM64 lists none: none of them runs there yet (nativeCall refuses them), so a plugin sees
+// what it sees where its native side isn't built (macOS), as plugins expect. Listed, CustomIdle's
+// timerFound() at load threw "native helpers are not available on Windows ARM64 yet", and the
+// plugin did not load.
 JSValue n_native_helpers(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_UNDEFINED;
+#if defined(_M_ARM64)
+    return JS_NewString(ctx, "[]");
+#else
     std::string s = json(cinder_native_helper_names(arg_str(ctx, argv[0]))).dump();
     return JS_NewStringLen(ctx, s.data(), s.size());
+#endif
 }
 JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_UNDEFINED;
