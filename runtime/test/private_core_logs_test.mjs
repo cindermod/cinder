@@ -53,7 +53,8 @@ const KNOWN = {
         "c.id.c_str()", "c.plugin.c_str()",
         '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
-    "ui/themes.cpp": ["plugin.c_str()"],
+    // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
+    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
     "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
     "platform/linux/os.cpp": ["strerror(rc)", "n", "launcher.c_str()"],
@@ -73,7 +74,8 @@ const KNOWN = {
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
     "plugins/messageLogger/logger.cpp": ["method.c_str()", "ignore_setting"],   // key: the name of one of its settings
-    "plugins/messageLogger/render.cpp": ["name"],
+    // tokens: themes_header_color(), the same names of colours or one of its fixed texts
+    "plugins/messageLogger/render.cpp": ["name", "tokens.c_str()"],
     "plugins/noSystemBadge/native.cpp": ["base"],
     "plugins/noUnblockToJump/native.cpp": ["text"],
     "plugins/showAllMessageButtons/native.cpp": ["r.c_str()"],
