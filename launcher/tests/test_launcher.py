@@ -903,6 +903,7 @@ def _launch_without_log(e):
             mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()), \
             mock.patch.object(cinder, "retry_shortcut"), mock.patch.object(cinder, "refresh_map"), \
             mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or e.answer), \
+            mock.patch.object(cinder, "CONFIRM_SECS", 0), \
             mock.patch.object(cinder, "start_detached", return_value=None) as start:
         rc = cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime, "--", *args])
         assert os.path.join(home, "launcher.lock") in [c.args[0] for c in lock.call_args_list]
@@ -934,7 +935,7 @@ def test_a_log_that_is_really_refused_is_named_nowhere(tmp_path):
                     mock.patch.object(cinder, "CINDER_HOME", home), mock.patch.object(cinder, "STATE_PATH", e.state), \
                     mock.patch.object(cinder, "LOG_PATH", path), mock.patch.object(cinder, "LOCAL", home), \
                     mock.patch.object(cinder, "installing_now", return_value=False), \
-                    mock.patch.object(cinder, "launch", wraps=cinder.launch) as launch, \
+                    mock.patch.object(cinder, "CONFIRM_SECS", 0), mock.patch.object(cinder, "launch", wraps=cinder.launch) as launch, \
                     mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or 7), \
                     mock.patch.object(cinder, "start_detached", lambda exe, args=(): starts.append(exe)), \
                     contextlib.redirect_stderr(io.StringIO()) as said:
