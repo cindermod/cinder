@@ -343,16 +343,16 @@ int main() {
         check("notes: what is no text is left out, the rest stays", notes_of(odd, "privacy") == List{"Kept."} && notes_of(odd, "security").empty());
         json many = {{"privacy", json::array()}, {"security", json::array()}};
         for (int i = 0; i < 1000; i++) many["security"].push_back("Checked by Cinder " + std::to_string(i));
-        check("notes: five of Cinder's, one less after its own line", read(many, false).security.size() == 5 && read(many, true).security.size() == 4);
+        check("notes: five of Cinder's, one less after its own line", plugin_notes::read(many, false).security.size() == 5 && plugin_notes::read(many, true).security.size() == 4);
         many["security"] = json::array({std::string(100000, 'x')});
-        check("notes: a long one is cut", read(many, false).security[0].size() == 143);
-        check("a user plugin: the core says it itself, also when the list lacks it", read(many, true).unchecked && read(json::object(), true).unchecked);
+        check("notes: a long one is cut", plugin_notes::read(many, false).security[0].size() == 143);
+        check("a user plugin: the core says it itself, also when the list lacks it", plugin_notes::read(many, true).unchecked && plugin_notes::read(json::object(), true).unchecked);
         const json twice = {{"security", {"Mine.", kUnchecked, kUnchecked}}, {"privacy", json::array()}};
-        check("... and only once", read(twice, true).security == List{"Mine."});
-        check("an empty list says that there is nothing to say", read(twice, true).privacy.empty());
-        check("no list, or no text in it, says nothing", read(json::object(), true).privacy == List{kSilent} &&
-              read(json::parse(R"({"privacy": [5]})"), true).privacy == List{kSilent} && read(json::parse(R"({"privacy": "x"})"), true).privacy == List{kSilent});
-        check("one of Cinder's own gets neither", !read(json::object(), false).unchecked && read(json::object(), false).privacy.empty());
+        check("... and only once", plugin_notes::read(twice, true).security == List{"Mine."});
+        check("an empty list says that there is nothing to say", plugin_notes::read(twice, true).privacy.empty());
+        check("no list, or no text in it, says nothing", plugin_notes::read(json::object(), true).privacy == List{kSilent} &&
+              plugin_notes::read(json::parse(R"({"privacy": [5]})"), true).privacy == List{kSilent} && plugin_notes::read(json::parse(R"({"privacy": "x"})"), true).privacy == List{kSilent});
+        check("one of Cinder's own gets neither", !plugin_notes::read(json::object(), false).unchecked && plugin_notes::read(json::object(), false).privacy.empty());
         check("text: a short one stays", short_text("One\ntwo", 300, 4) == "One\ntwo" && short_text("", 300, 4).empty() && short_text("abc\n\n", 3, 1) == "abc");
         check("text: too many lines", short_text("a\n\n\n\n\nb", 300, 4) == "a...");
         check("text: too many characters, never half of one", short_text("\xc3\xb6\xc3\xb6\xc3\xb6", 2, 1) == "\xc3\xb6\xc3\xb6...");
