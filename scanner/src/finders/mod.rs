@@ -13,6 +13,7 @@ pub mod modal;
 pub mod native;
 pub mod navmenus;
 pub mod net;
+pub mod pictures;
 pub mod rest;
 pub mod settings;
 pub mod sites;
@@ -156,6 +157,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
     ("tokio_enter", "net", rest::symbol),
+    ("paint_image", "native", pictures::symbol),
+    ("div_element_paint", "native", pictures::symbol),
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
@@ -530,11 +533,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_125() {
+    fn symbols_are_unique_and_127() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 125);
+        assert_eq!(n.len(), 127);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 125);
+        assert_eq!(n.len(), 127);
     }
 }

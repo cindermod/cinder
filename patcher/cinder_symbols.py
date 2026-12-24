@@ -205,7 +205,8 @@ GROUPS = [
         ("paint_svg", "wlm", ""),
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
-        ("paint_image", "wm", ""),
+        ("paint_image", "wlm", ""),
+        ("div_element_paint", "l", ""),               # Linux: grey pictures (platform/linux/grey_images.cpp)
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
         ("display_name_paint_40", "w", ""),          # the same where its glyphs are 0x40 bytes (2.0.101989)
         ("display_name_glyphs", "w", ""),
@@ -381,6 +382,8 @@ LINUX_RUST_ONLY = (
     "click_msg_reply_handler",
     "chat_pane_type_id",
     "tokio_enter",
+    "paint_image",
+    "div_element_paint",
     "clipboard_write",
     "clipboard_item_new",
     "open_url",

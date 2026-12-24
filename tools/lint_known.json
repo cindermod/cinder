@@ -707,7 +707,6 @@
    "TS2724": 1
   },
   "runtime/plugins/betterRoleContext/index.tsx": {
-   "TS2322": 2,
    "TS2347": 1
   },
   "runtime/plugins/biggerStreamPreview/index.tsx": {
@@ -716,9 +715,6 @@
   "runtime/plugins/clearURLs/index.ts": {
    "TS2305": 1
   },
-  "runtime/plugins/clientTheme/index.tsx": {
-   "TS2322": 2
-  },
   "runtime/plugins/copyUserMention/index.tsx": {
    "TS2305": 2
   },
@@ -726,11 +722,11 @@
    "TS2305": 3
   },
   "runtime/plugins/customCommands/index.tsx": {
-   "TS2322": 31,
+   "TS2322": 9,
    "TS2554": 1
   },
   "runtime/plugins/customRPC/RpcSettings.tsx": {
-   "TS2322": 37,
+   "TS2322": 12,
    "TS2347": 1
   },
   "runtime/plugins/customRPC/index.tsx": {
@@ -742,15 +738,15 @@
    "TS2347": 1
   },
   "runtime/plugins/editUsers/modal.tsx": {
-   "TS2322": 7,
+   "TS2322": 3,
    "TS2347": 1
   },
   "runtime/plugins/expressionManager/index.tsx": {
-   "TS2322": 4,
+   "TS2322": 2,
    "TS2347": 3
   },
   "runtime/plugins/fakeProfileThemes/index.tsx": {
-   "TS2322": 7
+   "TS2322": 1
   },
   "runtime/plugins/gifProviderSwitcher/command.tsx": {
    "TS2322": 1
@@ -759,7 +755,6 @@
    "TS2347": 1
   },
   "runtime/plugins/implicitRelationships/index.tsx": {
-   "TS2322": 4,
    "TS2347": 1
   },
   "runtime/plugins/jumpToTop/index.tsx": {
@@ -776,15 +771,12 @@
   "runtime/plugins/messageLatency/index.tsx": {
    "TS2322": 1
   },
-  "runtime/plugins/messageLinkEmbeds/index.tsx": {
-   "TS2322": 1
-  },
   "runtime/plugins/messageLogger/index.tsx": {
    "TS2305": 1,
    "TS2322": 3
   },
   "runtime/plugins/musicRichPresence/index.tsx": {
-   "TS2322": 11,
+   "TS2322": 3,
    "TS2345": 1
   },
   "runtime/plugins/noReplyMention/index.tsx": {
@@ -796,17 +788,11 @@
   "runtime/plugins/pauseInvitesForever/index.tsx": {
    "TS2322": 1
   },
-  "runtime/plugins/permissionsViewer/components/RolesAndUsersPermissions.tsx": {
-   "TS2322": 2
-  },
   "runtime/plugins/petpet/index.ts": {
    "TS2749": 1
   },
-  "runtime/plugins/pictureInPicture/index.tsx": {
-   "TS2322": 1
-  },
   "runtime/plugins/pinDms/components/CreateCategoryModal.tsx": {
-   "TS2322": 4
+   "TS2322": 2
   },
   "runtime/plugins/pinDms/components/contextMenu.tsx": {
    "TS2305": 1
@@ -843,7 +829,7 @@
   },
   "runtime/plugins/reviewDB/index.tsx": {
    "TS2305": 1,
-   "TS2322": 16,
+   "TS2322": 1,
    "TS2347": 4,
    "TS2558": 1
   },
@@ -853,7 +839,7 @@
    "TS2724": 1
   },
   "runtime/plugins/serverInfo/GuildInfoModal.tsx": {
-   "TS2322": 5,
+   "TS2322": 4,
    "TS2339": 1,
    "TS2347": 3
   },
@@ -877,24 +863,24 @@
    "TS2554": 1
   },
   "runtime/plugins/textReplace/index.tsx": {
-   "TS2322": 21
+   "TS2322": 5
   },
   "runtime/plugins/translate/index.tsx": {
-   "TS2322": 6,
+   "TS2322": 4,
    "TS2724": 1
   },
   "runtime/plugins/unindent/index.ts": {
    "TS2305": 1
   },
   "runtime/plugins/updater/index.tsx": {
-   "TS2322": 17
+   "TS2322": 4
   },
   "runtime/plugins/userVoiceShow/index.tsx": {
    "TS2322": 1,
    "TS2339": 1
   },
   "runtime/plugins/vcNarrator/index.tsx": {
-   "TS2322": 8
+   "TS2322": 5
   },
   "runtime/plugins/viewIcons/index.tsx": {
    "TS2305": 4
@@ -913,9 +899,6 @@
   },
   "runtime/plugins/whoReacted/index.tsx": {
    "TS2339": 6
-  },
-  "runtime/plugins/xsOverlay/index.tsx": {
-   "TS2322": 1
   }
  }
 }
