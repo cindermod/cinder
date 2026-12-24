@@ -419,9 +419,9 @@ bool wanted() {
     ULONGLONG now = GetTickCount64();
     if (now - last > 1000) {
         last = now;
-        // QuickReply's Reply / Edit run from a message row's listener too (key_move).
+        // QuickReply's Reply / Edit run from a message row's listener too (key_move), and so do FullSearchContext's.
 #ifndef __linux__   // no plugin keybinds there yet (click_actions_run_later)
-        g_key_rows = cinder_plugin_enabled("QuickReply", false);
+        g_key_rows = cinder_plugin_enabled("QuickReply", false) || cinder_plugin_enabled("FullSearchContext", false);
 #endif
         g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
         on = g_key_rows || g_ctrl_clicks || cinder_plugin_enabled("MessageClickActions", false);
