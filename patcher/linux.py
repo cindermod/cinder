@@ -697,7 +697,7 @@ def refresh_map(phoenix, runtime, root):
     if m is None or not mapapply.supersedes(m, hit.get("made", 0), hit["not_looked_for"]):
         log("no refreshed patch map yet")
         return
-    del cache[exe_sha]      # prepare() takes the new map: signed_map has cached it in <root>/maps
+    cache[exe_sha] = {**hit, "modules": None}   # prepare() takes the new map: signed_map has cached it in <root>/maps
     with open(cache_path + ".new", "w") as f:
         json.dump(cache, f)
     os.replace(cache_path + ".new", cache_path)
@@ -741,7 +741,7 @@ def map_line(hit, runnable, how):
     line, n = f"Cinder used the signed patch map for this Discord build ({how})", len(hit.get("not_looked_for") or ())
     if not n:
         return line
-    why = "CINDER_MAP_URL names the map to use" if hit.get("chosen") else \
+    why = "CINDER_MAP_URL named the map to use" if hit.get("chosen") else \
         runnable and (hit.get("scan_failed") or {}).get("why") or f"{SCANNER} is missing or cannot run"
     return f"{line}. {STALE_USED} and lacks {n} functions, so some features are off. No scan was used instead: {why}"
 
@@ -832,6 +832,8 @@ def symbol_map(phoenix, cache_path, rescan=False):
     if entry is None:
         signed = signed_map(phoenix, exe_sha, os.path.dirname(os.path.abspath(cache_path)))
         entry = map_entry(signed, exe_sha) if signed is not None else None
+        if entry and not rescan and hit and hit.get("scan_failed"):   # another map does not make this scanner work
+            entry["scan_failed"] = hit["scan_failed"]
         if entry and not scan_due(entry, runnable):
             save_entry(cache_path, cache, exe_sha, entry)
             PATCH_SOURCE[:] = [map_line(entry, runnable, entry["status"])]

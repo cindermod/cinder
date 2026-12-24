@@ -272,7 +272,7 @@ def test_an_update_with_new_finders_makes_the_map_stale(folder, monkeypatch):
 def test_a_map_the_user_names_is_used_as_it_is(folder):
     d = Discord(folder)
     os.environ["CINDER_MAP_URL"] = d.path("maps", "stable-linux-x64-2.0.101989.json")
-    assert d.start() == MAP and runs(folder) == 0 and "CINDER_MAP_URL names the map to use" in source(d.root)
+    assert d.start() == MAP and runs(folder) == 0 and "CINDER_MAP_URL named the map to use" in source(d.root)
     os.environ["CINDER_MAP_URL"] = "off"
     os.remove(d.path("runtime", "stamp"))
     assert d.start() == MAP and runs(folder) == 0
@@ -303,6 +303,22 @@ def test_the_server_is_asked_once(folder):
             d.refresh()
             assert d.symbols() == MAP and runs(folder) == 2 and source(d.root) == MAP_SOURCE + " (supported)"
             assert not os.path.exists(d.path("runtime", linux.MAP_REFRESH))
+
+
+def test_a_newer_map_that_is_stale_too_does_not_bring_the_failing_scan_back(folder):
+    with tempfile.TemporaryDirectory() as srv:
+        d = Discord(folder, fail=True)
+        d.start()
+        assert d.start() == MAP and runs(folder) == 2
+        tree(srv, [stale_map(d.phoenix, made=2000, symbols={"m3": {"rva": "0x2020", "head": "55"}})])
+        with serve(srv) as (base, _):
+            os.environ["CINDER_MAP_URL"] = base
+            d.refresh()
+        assert d.symbols() == {"m3"} and runs(folder) == 2 and os.path.exists(d.path("runtime", "stamp"))
+        assert "exited with 3" in source(d.root) and "is to take its place" not in d.status()
+        d.scanner()   # another scanner does
+        os.remove(d.path("runtime", "stamp"))
+        assert d.start() == SCAN and runs(folder) == 3
 
 
 @pytest.mark.parametrize("answer", ["none", "slow"])
