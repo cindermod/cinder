@@ -29,6 +29,8 @@ inline void arm64_call_sret(void* fn, void* out, A... a) {
 // A function pointer of the Windows shape fn(out, a0..a6) that calls target with out in x8 and
 // a0..a6 in x0..x6. nullptr when all 64 slots are used.
 void* arm64_sret_thunk(void* target);
+// How many of the 64 are still free (to check that all a part needs are there before it takes one).
+int arm64_sret_thunks_left();
 // The address to hook a function returning through x8 with: it enters c_fn(out, x0..x6). nullptr
 // when all 16 slots are used. A hook's original (the trampoline) is then called through
 // arm64_sret_thunk(trampoline) or cinder_call_sret.

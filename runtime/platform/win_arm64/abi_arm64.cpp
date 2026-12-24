@@ -55,6 +55,11 @@ const void* decode_static_vtable() {
 
 }  // namespace
 
+int arm64_sret_thunks_left() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return kSretThunks - g_sret_used;
+}
+
 void* arm64_sret_thunk(void* target) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!target || g_sret_used >= kSretThunks) return nullptr;
