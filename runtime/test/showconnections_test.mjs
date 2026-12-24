@@ -14,6 +14,7 @@ const C = bootCinder({
 });
 const { default: Plugin } = await bundle("plugins/showConnections");
 C.sync();
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "u1" }, guilds: [] } }));
 
 const accounts = [
     { type: "twitch", id: "t1", name: "some streamer" },
@@ -105,5 +106,34 @@ own = load();
 answer(own);
 await settle();
 check("without a switch: kept and shown", [shown(), notes], [["GitHub: own"], ["GitHub: own"]]);
+
+// Somebody signs in, the READY isn't there yet.
+const signIn = () => C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "t" } }));
+notes.length = 0;
+login("1");
+signIn();
+phoenixAsks();
+phoenixGets("two");
+check("a profile that comes while another account signs in isn't kept", shown(), LOAD);
+const before = rest.length;
+load();
+await settle();
+check("the plugin asks for none then, and says so", [rest.length - before, notes], [0, ["Could not load this user's profile"]]);
+phoenixAsks();
+login("1");
+phoenixGets("two");
+check("one asked for then and answered after the login: not kept", shown(), LOAD);
+
+// An answer that never comes, while the next account goes on asking.
+phoenixAsks();
+login("2");
+const kept = [];
+for (let i = 0; i < 4; i++) {
+    now += 50_000;
+    phoenixAsks();
+    phoenixGets("two");
+    kept.push(shown()[0] !== LOAD[0]);
+}
+check("a lost answer holds a path up for 2 minutes, also when requests keep coming", kept, [false, false, true, true]);
 
 done();
