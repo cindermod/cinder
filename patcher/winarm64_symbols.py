@@ -715,12 +715,241 @@ SETTINGS_LOCATORS = {
 }
 
 
+# --- native pages (ui_*)
+#
+# Windows ARM64's gpui is the Windows layout (the sizes differ from the mac's) and inlines a few
+# helpers the mac finders anchor on. _ui_sizes() reads every size off this exe's own code and puts
+# it in c.memo["sizes"], where the mac finders look first; the shapes that differ get their own
+# locators below, put where the mac finders look them up (their memo key), so the mac finders that
+# hang off them run unchanged. A size or shape that isn't proven gives nothing.
+
+# AnyElement::new::<T> names T (its type_name) and moves the T in: the type's size.
+UI_TYPES = {"switch": "leyline::hosted::Switch", "button": "mana_gpui::components::button::Button",
+            "select": "leyline::hosted::select::Select", "text_input": "leyline::hosted::text_input::TextInput"}
+UI_INTO_ANY_MAX = 0xa0                  # AnyElement::new::<T>: 0x84-0x88 bytes on 2.0.102170
+_MOVW = re.compile(r"^w(\d+), #(0x[0-9a-f]+|\d+)$")
+
+
+def _moves(ops):
+    """Sizes moved by memcpy: `mov w2, #size` with a bl in the next 3 instructions (the mac's
+    memcpy_sizes wants it right before the bl; here x0 is often set in between)."""
+    return {_imm_of(o) for k, (m, o) in enumerate(ops) if m == "mov" and o.startswith("w2, #")
+            and any(x == "bl" for x, _ in ops[k + 1:k + 4])}
+
+
+def _type_into_any(c, key):
+    """(into_any, size): the one short function naming UI_TYPES[key] that memcpy's one size
+    (`mov w2, #size; bl memcpy`). Two such functions (another type whose name starts the same) or a
+    size that isn't a struct's: MachOError."""
+    name = UI_TYPES[key]
+    found = set()
+    for f in c.funcs_ref(name):
+        if c.size(f) > UI_INTO_ANY_MAX:
+            continue
+        sizes = _moves(c.ops(f))
+        if len(sizes) == 1:
+            found.add((f, sizes.pop()))
+    if len(found) != 1:
+        raise M.MachOError(f"ui sizes: expected 1 short into_any naming {name}, found {len(found)}")
+    f, size = found.pop()
+    if not 0x100 <= size <= 0x1000 or size % 8:
+        raise M.MachOError(f"ui sizes: {name} moves {size:#x} bytes, not a size it can have")
+    return f, size
+
+
+def _interactivity(c):
+    """(Div::new, size of its boxed Interactivity): the most called function (over 5000 calls, 3x the
+    next) that allocates `mov w0, #S; mov w1, #8; bl` and moves the same S in (`mov w2, #S; bl`)."""
+    w = c.img.text
+    at = np.nonzero((w & np.uint32(0xFFE0001F)) == np.uint32(0x52800000))[0]   # movz w0, #imm
+    imms = (w[at] >> 5) & 0xFFFF
+    keep = (imms >= 0x400) & (imms <= 0x800) & (imms % 8 == 0)
+    fs = set()
+    for i, imm in zip(at[keep].tolist(), imms[keep].tolist()):
+        try:
+            b, e = c.img.func_of(c.img.text_rva + 4 * i)
+        except M.MachOError:
+            continue
+        if e - b <= 0x200:
+            fs.add((b, int(imm)))
+    scored = []
+    for f, imm in fs:
+        ops = c.ops(f)
+        alloc = any(ops[k] == ("mov", f"w0, #{imm:#x}") and ops[k + 1] == ("mov", "w1, #8")
+                    for k in range(len(ops) - 1))
+        if alloc and imm in _moves(ops):
+            scored.append((c.ncallers(f), (f, imm)))
+    return U._top(scored, "ui sizes: Div::new", ratio=3, floor=5000)
+
+
+def ui_style_mut(c):
+    """fn(div: x0) -> &mut StyleRefinement: the mac's accessor (`ldr x8, [x0]; cbz; ...; ldr x8,
+    [x0, #8]; ldr x0, [x8, #BOX]; ...; ret`) with a frame here (0x44 bytes, over the mac finder's
+    0x40). The most called <= 0x60-byte function with that pair and over 100 calls, 2x the next
+    accessor; BOX is the style box. Put where the mac finders look it up (gap, items_center)."""
+    key = "fn:ui_style_mut"
+    if "win:style_box" not in c.memo:   # (not a mac finder's result: that one had the mac's limits)
+        scored = {}
+        for f in c.scan(0xFFC003FF, 0xF9400100, maxsize=0x60):   # ldr x0, [x8, #imm]
+            ops = c.ops(f)
+            if ops[:4] and ("ldr", "x8, [x0]") not in ops[:4]:
+                continue
+            for k in range(1, len(ops)):
+                m = re.match(r"^x0, \[x8, #(0x[0-9a-f]+)\]$", ops[k][1]) if ops[k][0] == "ldr" else None
+                if m and ops[k - 1] == ("ldr", "x8, [x0, #8]") and ("ret", "") in ops[k + 1:k + 3]:
+                    scored[f] = (c.ncallers(f), int(m.group(1), 16))
+        f = U._top([(n, f) for f, (n, _) in scored.items()], "ui_style_mut", ratio=2, floor=100)
+        c.memo[key] = f
+        c.memo["win:style_box"] = scored[f][1]
+    return c.memo[key]
+
+
+def _ui_sizes(c):
+    """The sizes the mac finders anchor on, from this exe (and set where they look): interactivity
+    from Div::new; style_box from the style accessor (ui_style_mut; Div::flex, which reads it inline,
+    is then found with it by the mac finder); switch, button, select and text_input from their
+    AnyElement::new."""
+    key = "win:ui_sizes"
+    if key not in c.memo:
+        out = {}
+        out["div"], out["interactivity"] = _interactivity(c)
+        ui_style_mut(c)
+        box = c.memo["win:style_box"]
+        if not 0x100 <= box < out["interactivity"] or box % 8:
+            raise M.MachOError(f"ui sizes: style box {box:#x} doesn't fit a {out['interactivity']:#x}-byte Interactivity")
+        out["style_box"] = box
+        for k in UI_TYPES:
+            out[k + "_into_any"], out[k] = _type_into_any(c, k)
+        c.memo[key] = out
+        sizes = dict(c.memo.get("sizes", {}))
+        sizes.update({k: out[k] for k in ("interactivity", "style_box", "switch", "button", "select")})
+        c.memo["sizes"] = sizes
+        for name in UI_SIZE_CACHED:   # a mac finder that ran before with the mac's sizes
+            c.memo.pop("fn:" + name, None)
+    return c.memo[key]
+
+
+# The mac finders' cached results that depend on the sizes (dropped when the sizes are set).
+UI_SIZE_CACHED = ("ui_div", "ui_switch_row", "_row_child", "_push", "_children", "ui_div_into_any")
+
+
+def _is_spacing(c, f):
+    """The spacing scale: `and wA, w0, #0xff; ...; ucvtf s0, wA; ...; fmul s0` in its first 10
+    instructions (the rem size from TLS, through x18 here)."""
+    ops = c.ops(f)[:10]
+    for m, o in ops:
+        mm = re.match(r"^w(\d+), w0, #0xff$", o) if m == "and" else None
+        if mm and ("ucvtf", f"s0, w{mm.group(1)}") in ops and any(x == "fmul" for x, _ in ops):
+            return True
+    return False
+
+
+def ui_switch_row(c):
+    """The mac's ui_switch_row (a <= 0x200-byte caller of Div::new, Location in forms.rs, the
+    spacing scale as its 4th call, memcpy of the Switch) with this build's path (backslashes) and
+    spacing shape. Put where the mac finders look it up."""
+    key = "fn:ui_switch_row"
+    if key in c.memo:
+        return c.memo[key]
+    sz = _ui_sizes(c)
+    div = sz["div"]
+    hits = set()
+    for f in c.caller_funcs(div):
+        if c.size(f) > 0x200:
+            continue
+        cs = c.calls(f)
+        if len(cs) < 5 or cs[0] != div or sz["switch"] not in c.memcpy_sizes(f) or not _is_spacing(c, cs[3]):
+            continue
+        locs = [c.location_path(a) for _, a in c.adr_pairs(f, "x0")]
+        if any(p and p.replace("\\", "/").endswith(U.FORMS_RS) for p in locs):
+            hits.add(f)
+    if len(hits) > 1:   # identical copies: the most called
+        shapes = {tuple(m for m, _ in c.ops(f)) for f in hits}
+        if len(shapes) == 1:
+            hits = {max(hits, key=c.ncallers)}
+    c.memo[key] = _one(hits, "ui_switch_row")
+    return c.memo[key]
+
+
+def _child_typed(key):
+    """Div::child::<T> for a T found by its type name (UI_TYPES): the most called Div::child copy
+    (the mac's _children: into_any, push, the Div moved) whose into_any is T's AnyElement::new."""
+    def run(c):
+        into_any = _ui_sizes(c)[key + "_into_any"]
+        ui_switch_row(c)
+        copies = U._children(c).get(into_any)
+        if not copies:
+            raise M.MachOError(f"ui_child_{key}: no Div::child copy calls {into_any:#x}")
+        return max(copies, key=c.ncallers)
+    run.__name__ = f"ui_child_{key}"
+    return run
+
+
+def _ui(fn):
+    """A mac finder run once the sizes and the Windows shapes are where it looks."""
+    def run(c):
+        _ui_sizes(c)
+        ui_switch_row(c)
+        return fn(c)
+    run.__name__ = fn.__name__
+    return run
+
+
+def _ui_soft(fn):
+    """As _ui, but the switch row is only tried (finders that don't hang off it)."""
+    def run(c):
+        _ui_sizes(c)
+        try:
+            ui_switch_row(c)
+        except M.MachOError:
+            pass
+        return fn(c)
+    run.__name__ = fn.__name__
+    return run
+
+
+UI_LOCATORS = {
+    "ui_div": lambda c: _ui_sizes(c)["div"],
+    "ui_style_mut": lambda c: (_ui_sizes(c), ui_style_mut(c))[1],
+    "ui_flex": _ui_soft(U.ui_flex),
+    "ui_flex_col": _ui_soft(U.ui_flex_col),
+    "ui_items_center": _ui_soft(U.ui_items_center),
+    "ui_gap": _ui_soft(U.ui_gap),
+    "ui_switch_row": ui_switch_row,
+    "ui_spacing": _ui(U.ui_spacing),
+    "ui_div_into_any": _ui(U.ui_div_into_any),
+    "ui_child_div": _ui(U.ui_child_div),
+    "ui_child_str": _ui(U.ui_child_str),
+    "ui_child_any": _ui(U.ui_child_any),
+    "ui_child_button": _child_typed("button"),
+    "ui_child_text_input": _child_typed("text_input"),
+    "ui_child_switch": _child_typed("switch"),
+    "ui_select_into_any": lambda c: _ui_sizes(c)["select_into_any"],
+    "ui_deferred_into_any": _ui(U.ui_deferred_into_any),
+    "ui_switch_new": _ui_soft(U.ui_switch_new),
+    "ui_switch_inner_label": _ui_soft(U.ui_switch_inner_label),
+    "ui_switch_inner_description": _ui_soft(U.ui_switch_inner_description),
+    "ui_button_new": _ui_soft(U.ui_button_new),
+    "ui_select_new": _ui_soft(U.ui_select_new),
+    "ui_select_label": _ui_soft(U.ui_select_label),
+    "ui_select_value": _ui_soft(U.ui_select_value),
+    "ui_select_options": _ui_soft(U.ui_select_options),
+    "ui_select_option_new": _ui_soft(U.ui_select_option_new),
+    "ui_field_state_new": _ui_soft(U.ui_field_state_new),
+    "ui_field_state_text": _ui_soft(U.ui_field_state_text),
+    "ui_entity_map_get": _ui_soft(U.ui_entity_map_get),
+    "ui_update_entity": _ui_soft(U.ui_update_entity),
+    "ui_field_set_value_call": _ui_soft(U.ui_field_set_value_call),
+}
+
+
 LOCATORS = {
     "tokio_enter": tokio_enter, "tokio_try_current": tokio_try_current,
     "text_paint": text_paint, "wrapped_line_paint": wrapped_line_paint, "shaped_line_paint": shaped_line_paint,
     "shaped_line_paint_runs": shaped_line_paint_runs, "rich_text_glyph_runs": rich_text_glyph_runs,
     "gateway_ws_next": gateway_ws_next, "ws_buffer_frame_a": ws_buffer_frame_a, "ws_buffer_frame_b": ws_buffer_frame_b,
     **SETTINGS_LOCATORS,
+    **UI_LOCATORS,
 }
 
 
