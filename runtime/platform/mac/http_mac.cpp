@@ -13,6 +13,7 @@
 // signatures. Pointer reads of Phoenix's memory on its threads go through mac_safe_read.
 #include "core/js.h"
 #include "core/symbols.h"
+#include "core/token_guard.h"
 #include "platform/mac/guard_mac.h"
 #include <atomic>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include <unordered_map>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 void rest_capture(const uint8_t* future);   // platform/mac/rest_mac.cpp
 
 extern "C" {
@@ -132,8 +134,8 @@ void log_route(const char* what, const std::string& route, int status) {
     if (g_logged.load() >= kLogLines) return;
     int n = ++g_logged;
     if (n > kLogLines) return;
-    if (status) vp_log("http: %s %s -> %d%s", what, route.c_str(), status, n == kLogLines ? " (route log ends here)" : "");
-    else vp_log("http: %s %s%s", what, route.c_str(), n == kLogLines ? " (route log ends here)" : "");
+    if (status) vp_log("http: %s %s -> %d%s", what, cinder_log_route(route).c_str(), status, n == kLogLines ? " (route log ends here)" : "");
+    else vp_log("http: %s %s%s", what, cinder_log_route(route).c_str(), n == kLogLines ? " (route log ends here)" : "");
 }
 
 void hook_poll(int64_t* out, uint8_t* self, void* cx) {
@@ -172,7 +174,7 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
         int status = *(uint16_t*)((uint8_t*)out + 0x60);
         log_route("response", req->route, status);
         std::string key = "res:" + req->route;
-        if (cinder_js_wants(key) && status >= 100 && status <= 599) {
+        if (cinder_js_wants(key) && !token_guard::key_is_private(key, req->path) && status >= 100 && status <= 599) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             std::string text;
             if (copy_bytes(body, &text)) {
@@ -199,7 +201,9 @@ void hook_encode(int64_t* out, void* json, void* opts) {
     if (!req || out[0] != -1) return;
     std::string key = "req:" + req->route;
     if (!cinder_js_wants(key)) return;
-    if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
+    const bool logout = token_guard::key_is_logout(key, req->path);   // told, without its body
+    if (!logout && token_guard::key_is_private(key, req->path)) return;   // (its body isn't even copied)
+    if ((uint8_t)out[1] != 1 || logout) {   // no body (or a stream): handlers only observe the request
         cinder_js_http(key, req->path, 0, std::string());
         return;
     }

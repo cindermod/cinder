@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // BetterGifPicker: the GIF picker opens on Favorites, as if its Favorites tile had been clicked.
 //
 // Phoenix (2.0.101989): GifPicker::new (0x2f2e4f7)(out, _, init, window, cx) builds the picker
@@ -50,6 +53,7 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -174,7 +178,7 @@ void start_tab(uint8_t* exe) {
     g_tab_load = (tab_load_t)load;
     if (!read_tab_view(store, &g_tab_view)) { vp_log("BetterGifPicker: GIF tab view not recognised on this build"); return; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&tab_new_hook, (void**)&g_tab_orig);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("BetterGifPicker: GIF tab hook @ +%#llx (view +%#x): %s", (unsigned long long)(fn - exe), g_tab_view,
            MH_StatusToString(st));
 }
@@ -202,7 +206,7 @@ void start() {
     if (!fn || !store) { vp_log("BetterGifPicker: GIF picker not found on this build"); return; }
     if (!read_view(store, &g_view)) { vp_log("BetterGifPicker: GIF picker view not recognised on this build"); return; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&new_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("BetterGifPicker: GIF picker hook @ +%#llx (view +%#x): %s", (unsigned long long)(fn - exe), g_view,
            MH_StatusToString(st));
 }

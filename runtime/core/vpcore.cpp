@@ -1,4 +1,4 @@
-// vpcore.dll - Vencord Phoenix runtime.
+// cindercore.dll - Vencord Phoenix runtime.
 // Windows: loaded by a stub the patcher adds to Discord.exe's startup code (LoadLibraryExW from the
 // app folder). Linux: libcinder.so, preloaded into Phoenix by the launcher (LD_PRELOAD).
 // Reads vp-symbols.json, verifies each symbol's first bytes against this build, then installs
@@ -6,6 +6,8 @@
 #include <windows.h>
 #include "core/seh.h"
 #include "core/log.h"
+#include "core/log_file.h"
+#include "core/wpath.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
@@ -17,8 +19,10 @@
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include "core/platform.h"
 #endif
+#include "core/platform.h"
+#include "core/data_dir.h"
+#include "core/health.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -35,23 +39,72 @@
 #include "plugins/messageLogger/render.h"
 #include "core/settings.h"
 #include "ui/settings_ui.h"
+#ifdef CINDER_PROBES
 #include "core/probe.h"
+#endif
 #include "core/gateway.h"
 #include "core/context_menu.h"
 #include "core/plugins.h"
 #include "core/js.h"
+#include "core/js_bundle.h"
+#include "core/broken.h"
 #include "core/symbols.h"
 #include "core/gateway_events.h"
+#include "core/hook_batch.h"
 
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
 
+static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
+
+// Something else is where vpcore.log should be (core/log_file.h): the log viewer says so.
+static bool g_log_refused = false;
+bool cinder_log_refused() { return g_log_refused; }
+
+// The first line of every start, before the first hook: "start: Cinder 0.94.2 (1a2b3c4d), 2026-12-23". The lines
+// themselves only have the time, and the hooks are logged long before "vpcore loaded". The version is the one the
+// bundled JS has (tools/embed_js.py). A tool that reads the log finds a start by "start: Cinder ".
+static void log_start() {
+    auto text = [](std::string_view js, std::string_view name) -> std::string {
+        size_t at = js.find(std::string(name) + " = \"");
+        if (at == js.npos) return "";
+        at += name.size() + 4;
+        return std::string(js.substr(at, js.find('"', at) - at));
+    };
+    std::string version, hash;
+    for (const EmbeddedJs* f = cinder_js_files; f->path; f++)
+        if (strcmp(f->path, "js/cinder/version.js") == 0) {
+            version = text({f->data, f->size}, "version");
+            hash = text({f->data, f->size}, "gitHash");
+        }
+    char date[16] = "";
+    const time_t now = time(nullptr);
+    if (const tm* t = localtime(&now)) strftime(date, sizeof date, "%Y-%m-%d", t);
+    vp_log("start: Cinder %s%s%s%s, %s", version.empty() ? "(unknown version)" : version.c_str(), hash.empty() ? "" : " (",
+           hash.c_str(), hash.empty() ? "" : ")", date);
+}
+
+// After the check that this is the only Cinder here: a second one would start the log again, and say what is in it for the
+// first one, which goes on writing.
+static void open_log(const std::wstring& dir, CinderLogUse use) {
+    if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
+    std::vector<std::string> refused;
+    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
+    g_log_refused = !g_log;
+    log_start();
+    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
+}
+
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
     std::lock_guard<std::mutex> lk(g_log_mu);
+    static char line[16384];   // not on the stack: a crash is logged with what is left of it
+    va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
+    if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
+    size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
     SYSTEMTIME t; GetLocalTime(&t);
     fprintf(g_log, "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fwrite(line, 1, len, g_log);
     fputc('\n', g_log); fflush(g_log);
 }
 
@@ -77,7 +130,10 @@ using gateway_parse_t = void*(__fastcall*)(void* out, const uint8_t* ptr, size_t
 static gateway_parse_t g_parse_a_orig = nullptr, g_parse_b_orig = nullptr;
 // SEH wrapper kept free of C++ objects (C2712); a fault in our code must never take Phoenix down.
 static const std::string* on_gateway_message_safe(const uint8_t* ptr, size_t len) {
-    SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        cinder_js_after_fault();   // without it the JS lock stays taken, and the next click waits for it for good
+        return nullptr;
+    }
 }
 
 // CINDER_DIAG=1: count how often each gateway hook runs (logged every 20 s) and, on Linux, log
@@ -165,7 +221,8 @@ static void utf8_install(uint8_t* exe) {
 // decodes one uncompressed text frame into the transport's event queue. Queued frames are decoded
 // inside gateway_on_message with that call's transport and trailing arguments; ws_next_hook below
 // makes that happen right away instead of with the next real message.
-using on_message_t = void*(__fastcall*)(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6);
+// It takes 6 arguments; a7 and a8 are passed on in case a new Discord adds some.
+using on_message_t = void*(__fastcall*)(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8);
 using decode_text_t = void*(__fastcall*)(void* out, void* transport, const uint8_t* p, size_t n, uint64_t a5, uint64_t a6);
 static on_message_t g_on_message_orig = nullptr;
 static decode_text_t g_decode_text = nullptr;
@@ -295,7 +352,7 @@ static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
 }
 
 
-static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6) {
+static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8) {
     g_n_on_message.fetch_add(1, std::memory_order_relaxed);
     if (inject_pending() && g_decode_text) drain_injected(transport, a5, a6);
     if (r8 == (void*)kEmptyMessage) {   // ours (see ws_next_hook): nothing of its own to decode
@@ -303,7 +360,7 @@ static void* __fastcall on_message_hook(void* out, void* transport, void* r8, si
         *(int64_t*)out = -1;            // None
         return out;
     }
-    return g_on_message_orig(out, transport, r8, nbytes, a5, a6);
+    return g_on_message_orig(out, transport, r8, nbytes, a5, a6, a7, a8);
 }
 
 
@@ -364,6 +421,76 @@ static void load_map_early() {
 }
 #endif
 
+static uint64_t g_started_ms = 0;   // vp_main's start, for the log's timings
+
+// The hooks through which Discord's session passes go in first, before anything else is looked up
+// or hooked. Batch "gateway": inbound events (parse_a/parse_b, Linux: from_utf8), outgoing commands
+// (ws_buffer_frame_a/b: IDENTIFY and presence) and injection (on_message, ws_next). Phoenix
+// identifies about a second after Cinder's start on a slow machine: an IDENTIFY that leaves before
+// ws_buffer_frame is in keeps the client's cached versions (the hook makes it ask for everything:
+// core/identify_state.h identify_full), and Discord answers with a READY without most channels; a READY handled before parse_a/_b is lost to the
+// plugins until the next session (core/gateway_events.cpp says which). Then batch "rest": the REST
+// client (typing, read receipts), whose lookups take longer. Once.
+static bool g_gateway_hooked = false;
+static void gateway_hooks(uint8_t* exe) {
+    if (g_gateway_hooked) return;
+    g_gateway_hooked = true;
+    const uint64_t t0 = plat::now_ms();
+    cinder_hooks_begin("gateway");
+    // The gateway parsers take (out, text, len): plugins see and rewrite events as JSON, whatever
+    // the build's structs look like.
+#ifdef _WIN32
+    {
+        HookUnit unit;   // each event passes one or the other: both or neither
+        cinder_hook("gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
+        cinder_hook("gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+    }
+#else
+    // Linux: the from_utf8 hook sees parse_a's frames too (its ret_a site is inside parse_a), so
+    // hooking parse_a as well would hand every ordinary frame to the plugins twice.
+    utf8_install(exe);
+#endif
+    // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
+    // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
+    gateway_out_install();
+    // Injection: Phoenix's own decode_text turns our frame into an event; the websocket result tags
+    // (Pending -2, Binary 3) and on_message's None are the same on 2.0.101321, 2.0.101652 and
+    // 2.0.101989 (only the transport's own fields moved, which we pass through untouched); the
+    // Message tag comes from the map (26, 27 on 2.0.101989).
+    {
+        if (uint8_t* decode_text = cinder_symbol_opt("gateway_decode_text")) {
+            if (cinder_hook("gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig)) {
+                g_decode_text = (decode_text_t)decode_text;
+                // queued and then not written: injection off again, or injected events would pile up
+                cinder_hooks_when_out(cinder_symbol("gateway_on_message"), [] { g_decode_text = nullptr; });
+            }
+            {
+                g_exe_lo = exe; g_exe_hi = cinder_exe_end();
+                g_gw_poll = cinder_symbol("gateway_poll");
+                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
+                int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
+                if (tag != kNoField) g_ws_message = tag;
+                if (tag == kNoField ||
+                    !cinder_hook("gateway_ws_next", (void*)&ws_next_hook, (void**)&g_ws_next_orig))
+                    vp_log("inject: no instant delivery, injected events wait for the next gateway message");
+            }
+        } else vp_log("inject: gateway_decode_text missing or changed, injection off");
+    }
+    int in = cinder_hooks_apply();
+    const uint64_t t1 = plat::now_ms();
+    cinder_gateway_hooks_in(t1);
+    vp_log("hooks: gateway hooks in (%d), %llu ms after Cinder started, %llu ms for this step", in,
+           (unsigned long long)(t1 - g_started_ms), (unsigned long long)(t1 - t0));
+    // Phoenix's REST client: the request side (rest_request's arguments, the future's path and
+    // state fields, RequestOpts) is decoded or compared per build; response reads are guarded.
+    cinder_hooks_begin("rest");
+    http_install();
+    { extern void rest_install(); rest_install(); }
+    in = cinder_hooks_apply();
+    vp_log("hooks: REST hooks in (%d), %llu ms after Cinder started, %llu ms for this step", in,
+           (unsigned long long)(plat::now_ms() - g_started_ms), (unsigned long long)(plat::now_ms() - t1));
+}
+
 // Set when early_hooks (Windows) already loaded the map / started MinHook.
 [[maybe_unused]] static bool g_map_loaded = false;
 static bool g_mh_ready = false;
@@ -381,84 +508,119 @@ static bool read_map(const std::wstring& path, std::string* json) {
 // Before the plugins start: the symbol map, MinHook, and the hooks that must be in before
 // Phoenix's first frames (the connecting screen's tips). What it cannot do, vp_main does later.
 static void early_hooks(HMODULE self, uint8_t* exe) {
+    const uint64_t t0 = plat::now_ms();
     std::string json;
     if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
     cinder_symbols_load(std::move(json), exe);
+    cinder_broken_apply(g_dir);
     g_map_loaded = true;
     if (MH_Initialize() != MH_OK) return;
     g_mh_ready = true;
+    vp_log("vpcore: symbol map read and MinHook up in %llu ms (%llu ms after Cinder started)",
+           (unsigned long long)(plat::now_ms() - t0), (unsigned long long)(plat::now_ms() - g_started_ms));
+#if !defined(_M_ARM64)   // x64 hooks (see vp_main)
+    gateway_hooks(exe);
+    cinder_hooks_begin("first frame");
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
+    cinder_hooks_apply();
+#endif
+}
+#endif
+
+#ifndef _WIN32
+// Asked once, before anything else runs: with a second answer Cinder could run in a folder it holds no lock for.
+// (In a function: the constructor below runs before this file's own objects are made.)
+static const std::filesystem::path& linux_data_dir() {
+    static const std::filesystem::path dir = plat::data_dir();
+    return dir;
 }
 #endif
 
 static DWORD WINAPI vp_main(LPVOID self) {
+    g_started_ms = plat::now_ms();
 #ifdef _WIN32
-    wchar_t* local = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        std::wstring dir = std::wstring(local) + L"\\Cinder";
-        CoTaskMemFree(local);
-        CreateDirectoryW(dir.c_str(), nullptr);
+    // %LOCALAPPDATA%\Cinder, or CINDER_DATA_DIR (plat::data_dir)
+    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty()) {
         g_dir = dir;
-        g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
     }
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
     // hands its arguments to the running client and exits. Only the first process gets Cinder.
     // Per app: PTB (DiscordPTB.exe) and canary run beside stable, each with its own Cinder.
-    std::wstring core_name = L"Local\\CinderCore";
+    const wchar_t* const kCores[] = {L"Local\\CinderCore", L"Local\\CinderCore-ptb", L"Local\\CinderCore-canary"};
+    int core = 0;
     {
         wchar_t path[MAX_PATH];
         DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
         std::wstring base = (n && n < MAX_PATH) ? std::wstring(path, n) : std::wstring();
         size_t slash = base.find_last_of(L"\\/");
         if (slash != std::wstring::npos) base = base.substr(slash + 1);
-        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core_name += L"-ptb";
-        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core_name += L"-canary";
+        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core = 1;
+        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core = 2;
     }
-    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, core_name.c_str());
+    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, kCores[core]);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
         // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch
         // Discord" ends it) must not make the next Discord.exe think Cinder already runs.
         if (core_mutex) CloseHandle(core_mutex);
         return 0;
     }
+    if (!g_dir.empty()) {
+        CinderLogUse use = core_mutex ? CinderLogUse::alone : CinderLogUse::unknown;   // the channels share one log
+        for (int i = 0; i < 3; i++)
+            if (i != core) use = cinder_log_look(use, kCores[i]);
+        open_log(g_dir, use);
+    }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
-    g_dir = plat::data_dir().wstring();
-    if (!g_dir.empty() && !g_log) g_log = _wfsopen((g_dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
+    g_dir = linux_data_dir().wstring();
     uint8_t* exe = cinder_exe_lo();
-    // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
-    // arguments to the running client and exits. The lock goes with the process.
-    {
-        int fd = g_dir.empty() ? -1 : open((plat::data_dir() / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            vp_log("vpcore: second Phoenix process (pid=%u), staying inactive", GetCurrentProcessId());
-            close(fd);
-            return 0;
-        }
-    }
 #endif
-    if (!g_dir.empty()) {
+    // Without its folder Cinder stays off: a path built on an empty one lands in the working directory
+    // or at the root of the drive.
+    if (g_dir.empty()) {
+        vp_log("vpcore: no data folder, Discord runs without Cinder");
+#ifdef _WIN32
+        if (const std::wstring set = plat::data_dir_setting(); !set.empty())
+            MessageBoxW(nullptr, (std::wstring(L"Cinder cannot use the folder that CINDER_DATA_DIR names:\n\n") + set +
+                                  L"\n\nIt has to be the full path of a folder that Cinder can write to, and not a whole drive. Discord runs without Cinder.").c_str(),
+                        L"Cinder", MB_OK | MB_ICONWARNING);
+#endif
+        return 0;
+    }
+    {
         const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
+        {
+            // Before the first hook, so that a crash in one at start leaves its trace (one handler: microseconds).
+            const uint64_t c0 = plat::now_ms();
+            extern void crashlog_install();
+            crashlog_install();
+            vp_log("vpcore: crash log on in %llu ms", (unsigned long long)(plat::now_ms() - c0));
+        }
+        cinder_js_expect();   // a READY that comes before the plugins have started waits for them
 #ifdef _WIN32
-        // The connecting screen shows its first tip while the plugins below still start: its hook
-        // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
+        // The gateway hooks go in first, then the connecting screen's tip, while JS and the plugins
+        // below still start: the tip shows the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
+#else
+        cinder_broken_apply(dir);   // (the constructor loaded the map)
+#ifndef __APPLE__
+        // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
+        if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
+#endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
     }
-    { extern void crashlog_install(); crashlog_install(); }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
     vp_log("vpcore loaded: pid=%lu exe_base=%p", (unsigned long)GetCurrentProcessId(), (void*)exe);
 
 #if !defined(_WIN32) && !defined(__APPLE__)
     // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
-    if (!g_map_early) { vp_log("no symbol map at %ls", (module_dir(nullptr) + L"/vp-symbols.json").c_str()); return 0; }
+    if (!g_map_early) { vp_log("no symbol map beside libcinder.so"); return 0; }
     vp_log("cinder: crash reports %s", g_crash_off ? "off (gate patched)" : "NOT turned off");
     // A fault in a hooked function would be reported with Cinder in it: no hooks unless the
     // reporter is off (as on Windows and macOS).
@@ -467,33 +629,36 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (!g_map_loaded) {
         std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
         std::string json;
-        if (!read_map(map, &json)) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
+        if (!read_map(map, &json)) { vp_log("no symbol map beside cindercore.dll"); return 0; }
         cinder_symbols_load(std::move(json), exe);
+        cinder_broken_apply(g_dir);
     }
 #endif
     if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
-           cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+           cinder_is_baseline() ? "" : ", not the version Cinder was first written for: every part checks what it needs before it starts");
+#if defined(_M_ARM64)
+    // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
+    // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
+    // ported (platform/mac/*_mac.cpp has the arm64 versions to start from). The symbol map is
+    // loaded and the hook library is up; settings, the settings window and the crash log run.
+    // JS plugins run: every native that reaches Phoenix waits for its part's install and answers
+    // "not available" until then. Plugins' native.cpp (patches and helpers) stays off entirely.
+    vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet; settings, the settings window and JS plugins start");
+    cinder_log_native_patches_skipped("not ported to Windows ARM64 yet");
+    cinder_js_start();
+    return 0;
+#endif
+    gateway_hooks(exe);   // first (Windows: in early_hooks already)
+    // Everything else in one batch (core/hook_batch.h), written before the plugins start.
+    const uint64_t t_rest = plat::now_ms();
+    cinder_hooks_begin("Cinder");
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
-    // build; what comes after the check still uses fixed ones.
+    // build; what still uses fixed ones checks for the baseline itself, further down.
     context_menu_install();
     // The settings entry decodes its offsets from the code it hooks; its native pages use only
     // GPUI builders found per build and fall back part by part (native_page_init).
     { extern void settings_entry_install(); settings_entry_install(); }
-    // The gateway parsers take (out, text, len): plugins see and rewrite events as JSON, whatever
-    // the build's structs look like.
-#ifdef _WIN32
-    cinder_hook("gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
-    cinder_hook("gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
-#else
-    // Linux: the from_utf8 hook sees parse_a's frames too (its ret_a site is inside parse_a), so
-    // hooking parse_a as well would hand every ordinary frame to the plugins twice.
-    utf8_install(exe);
-#endif
-    // Phoenix's REST client: the request side (rest_request's arguments, the future's path and
-    // state fields, RequestOpts) is decoded or compared per build; response reads are guarded.
-    http_install();
-    { extern void rest_install(); rest_install(); }
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') {
         g_diag = true;
         cinder_gateway_diag(true);
@@ -506,32 +671,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
             }
         }).detach();
     }
-    // Injection: Phoenix's own decode_text turns our frame into an event; the websocket result tags
-    // (Pending -2, Binary 3) and on_message's None are the same on 2.0.101321, 2.0.101652 and
-    // 2.0.101989 (only the transport's own fields moved, which we pass through untouched); the
-    // Message tag comes from the map (26, 27 on 2.0.101989).
-    {
-        if (uint8_t* decode_text = cinder_symbol_opt("gateway_decode_text")) {
-            if (cinder_hook("gateway_on_message", (void*)&on_message_hook, (void**)&g_on_message_orig))
-                g_decode_text = (decode_text_t)decode_text;
-            {
-                g_exe_lo = exe; g_exe_hi = cinder_exe_end();
-                g_gw_poll = cinder_symbol("gateway_poll");
-                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
-                int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
-                if (tag != kNoField) g_ws_message = tag;
-                if (tag == kNoField ||
-                    !cinder_hook("gateway_ws_next", (void*)&ws_next_hook, (void**)&g_ws_next_orig))
-                    vp_log("inject: no instant delivery, injected events wait for the next gateway message");
-            }
-        } else vp_log("inject: gateway_decode_text missing or changed, injection off");
-    }
-    // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
-    // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
-    gateway_out_install();
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
-    // Themes: theme_resolve, theme_rebuild_derived, app_refresh_windows and theme_builtin's
-    // ThemeDef indexing (0xc28 bytes, table +0x60) are the same on both builds.
+    // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
+    // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
@@ -553,6 +695,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); channel_list_install(); }
+    // Opened spoilers: only on the builds it lists itself.
+    { extern bool spoilers_install(); spoilers_install(); }
+    // Clicks on channel rows: only on the builds it lists itself.
+    { extern bool channel_click_install(); channel_click_install(); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
     { extern bool composer_install(); composer_install(); }
@@ -565,6 +711,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Paint-time hooks: text_paint, the shaped/wrapped line paints, rich_text_glyph_runs and
     // Window::paint_svg are gpui functions, identical on 2.0.101321 and 2.0.101652 but for
     // register allocation (same struct offsets; the patcher checks the 0x38/0x5c strides).
+#ifndef __linux__   // Linux has none of them as functions of their own: paint_line, below
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
         // other two cover plain text blocks and single shaped lines.
@@ -582,7 +729,13 @@ static DWORD WINAPI vp_main(LPVOID self) {
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
         (void)any;
     }
+#endif
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+#ifdef __linux__
+    // The recolour runs where every line is painted (core/inline_icons.cpp's paint_line hook).
+    { extern bool inline_line_colours(); if (inline_line_colours()) msglog_set_styled(true);
+      else vp_log("render: message body paint hook missing, MessageLogger stays text-only"); }
+#endif
     // Styled display names paint their glyphs in a canvas while their effect runs (a hovered DM
     // row), past text_paint: their icons are drawn from the canvas's glyphs (ui/display_name.cpp).
     // Painter and glyph loop found per build by the patcher; without them the feature stays off.
@@ -608,26 +761,28 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp).
     { extern bool nav_menus_install(); nav_menus_install(); }
 #endif
-    // Past here: what still reads fixed offsets of the baseline build. Every subsystem above starts
-    // part by part on any build; below wait the plugins' native sides that are not portable yet
-    // (cinder_install_native_patches(true) names them) and the debug probes.
-    if (!cinder_offsets_checked("native plugin hooks and probes")) goto checked_only;
+    cinder_hooks_apply();
+    vp_log("hooks: Cinder's own hooks looked up and in after %llu ms", (unsigned long long)(plat::now_ms() - t_rest));
+    cinder_hooks_begin("plugins");   // the plugins' own native hooks at start; later ones go in at once
 #ifndef _WIN32
-    { extern bool nav_menus_install(); nav_menus_install(); }
+    // Past the baseline these are proved on Windows only (above).
+    { extern bool nav_menus_install(); if (cinder_offsets_checked("plugin items in Phoenix's own menus")) nav_menus_install(); }
 #endif
-    for (const PluginDef& p : cinder_plugins())
-        if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
-    cinder_install_native_patches();   // TSX plugins' native.cpp (same: each checks its flag)
-    cinder_js_start();
-    if (!g_dir.empty()) probes_install(g_dir + L"/probes.txt", exe);
-    return 0;
-checked_only:
     // JS plugins start on every build: what they reach natively is gated part by part (REST, inject,
-    // toasts, drafts and native helpers answer "not available" until their part is installed), and
-    // their message menu items need only the menu hooks installed above. TSX plugins' native sides
-    // that need no struct offsets (NativePatch portable) start here too.
-    cinder_install_native_patches(true);
+    // toasts, drafts and native helpers answer "not available" until their part is installed). So do the
+    // plugins' native sides that are portable (core/plugins.h), which all of Cinder's own are; each checks
+    // its plugin's switch. One that isn't waits for the baseline build, and only then is there something to report.
+    const bool baseline = cinder_is_baseline();
+    if (baseline)
+        for (const PluginDef& p : cinder_plugins())
+            if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
+    if (const std::string waiting = cinder_install_native_patches(!baseline); !waiting.empty())
+        cinder_health("offsets", ("native plugin hooks: " + waiting).c_str(), false, std::string("struct offsets checked on ") + kCinderBaseline + " only");
+    cinder_hooks_apply();
     cinder_js_start();
+#ifdef CINDER_PROBES
+    if (!g_dir.empty()) probes_install(g_dir + L"/probes.txt", exe);
+#endif
     return 0;
 }
 
@@ -689,10 +844,17 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
-    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty())
-        g_log = _wfsopen((dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
-    load_map_early();
+    bool second = false;
+    if (const std::filesystem::path& dir = linux_data_dir(); !dir.empty()) {
+        // Single instance, as on Windows. Without the lock nobody knows whether this one is alone: Cinder runs, but the log
+        // is left as it is.
+        const CinderLock lock = cinder_take_lock(dir / "core.lock");
+        second = lock == CinderLock::others;
+        if (!second) open_log(dir.wstring(), lock == CinderLock::mine ? CinderLogUse::alone : CinderLogUse::unknown);
+    }
+    load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
+    if (second) return;
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }

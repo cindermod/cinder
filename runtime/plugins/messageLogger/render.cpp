@@ -1,7 +1,10 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // MessageLogger look, Vencord-style: recolor deleted message lines red and fade old
 // edit versions, at paint time.
 //
-// The gateway rewrite uses an invisible per-process tag on each marked word.
+// The gateway rewrite puts an invisible mark after each marked word (core/word_mark.h).
 // Phoenix lays message text out with gpui's TextLayout; its paint function
 // (symbol "text_paint") walks the hard lines of a text block. Each line carries
 // its own text and its own decoration runs (the colors actually drawn), so on
@@ -11,24 +14,36 @@
 //   state+0x30  usize  line count when inline (<2), else SmallVec capacity
 //   state+0x38  inline line (count < 2) | heap ptr to lines
 //   state+0x40  heap line count
-//   line (0x38 bytes): +0x08 runs ptr, +0x10 runs len, +0x18 text (SmolStr, 24 B), +0x30 Arc layout
+//   line (0x38 bytes): +0x00 runs capacity, +0x08 runs ptr, +0x10 runs len, +0x18 text (SmolStr, 24 B), +0x30 Arc layout
 //   run  (0x5c bytes): +0x48 u32 len, +0x4c Hsla {h, s, l, a} as f32
 // The patcher only resolves text_paint when the 0x38/0x5c strides are present.
-#include "core/session_marker.h"
+//
+// Linux has no such hook (gpui inlines the paints into their callers). There core/inline_icons.cpp's
+// paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
+// runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them.
+#include "core/word_mark.h"
 #include <windows.h>
 #include "core/seh.h"
 #include <cstdint>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 #include "plugins/messageLogger/render.h"
 #include "core/prehook.h"
+#include "core/js.h"
 #include "core/inline_icons.h"
 #include "core/settings.h"
+#include "core/symbols.h"
+#include "core/typing_runs.h"
 #include "MinHook.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
+bool role_colors_names();                              // the same: whether any plugin colours names
+void* native_alloc(size_t align, size_t size);         // ui/native_page.cpp: Phoenix's allocator
+bool typing_several_names(std::string_view text, typing_runs::Names* out);   // plugins/typingTweaks/native.cpp
 bool shiki_active();                                   // plugins/shikiCodeblocks/native.cpp
 bool shiki_code_color(const float* c, float* out);
 
@@ -37,6 +52,7 @@ namespace {
 constexpr size_t kLineSize = 0x38, kRunSize = 0x5c;
 constexpr size_t kLineRuns = 0x08, kLineRunsLen = 0x10, kLineText = 0x18;
 constexpr size_t kRunColor = 0x4c, kRunLen = 0x48;
+constexpr size_t kTypingMax = 1000;   // bytes of a typing text: three names, and 125 for the mark of each avatar
 
 volatile LONG g_recolored = 0, g_faults = 0, g_odd_tags = 0, g_calls = 0, g_lines = 0;
 bool g_ok = false;
@@ -80,12 +96,12 @@ void rgb_to_hsl(int32_t rgb, float* h, float* s, float* l) {
     *h /= 6;
 }
 volatile LONG g_mentions = 0;
-void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
-    if (!runs || nruns == 0 || nruns > 4) return;
+bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+    if (!runs || nruns == 0 || nruns > 4) return false;
     float* first = (float*)(runs + kRunColor);
-    if (!is_mention_color(first)) return;
+    if (!is_mention_color(first)) return false;
     int32_t rgb = role_colors_name("mention", (const char*)t + 1, n - 1);
-    if (rgb <= 0) return;
+    if (rgb <= 0) return false;
     float h, sat, l;
     rgb_to_hsl(rgb, &h, &sat, &l);
     for (size_t i = 0; i < nruns; i++) {
@@ -100,57 +116,66 @@ void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
         }
     }
     if (InterlockedIncrement(&g_mentions) <= 2) vp_log("render: mention coloured (%06x)", rgb);
+    return true;
 }
 
 // RoleColorEverywhere's member list role headers: Phoenix paints a group header's name in a grey.
 // Grey text that names a hoisted role gets the colour plugins give it.
 // TypingTweaks' role colours: Phoenix paints "Name is typing..." as one text whose name is its own
 // run, brighter than the rest (read live: name l 0.94, text l 0.68). Each such run gets the colour
-// plugins give the name. Only the one-user case was seen live; several names are assumed to be
-// runs of their own too.
+// plugins give the name. Only the one-user case was seen live; two or three names are assumed to be
+// runs of their own too; for more, see split_typing.
 volatile LONG g_typing = 0;
-void recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
-    if (!runs || nruns < 2 || nruns > 16) return;
+void color_run(uint8_t* run, int32_t rgb) {   // every copy of its colour (underline etc.)
+    float h, sat, l, orig[4];
+    rgb_to_hsl(rgb, &h, &sat, &l);
+    memcpy(orig, run + kRunColor, sizeof orig);
+    for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
+        float* c = (float*)(run + o);
+        if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
+        c[0] = h; c[1] = sat; c[2] = l;
+    }
+}
+bool several_typing(const uint8_t* t, size_t n) { return n > 21 && !memcmp(t + n - 21, " others are typing...", 21); }
+bool recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+    if (!runs || nruns < 2 || nruns > 16) return false;
+    // Cut by split_typing, which knows who is who: a name without a colour there isn't looked up here.
+    if (nruns == typing_runs::kParts && several_typing(t, n)) return false;
     const float* last = (const float*)(runs + (nruns - 1) * kRunSize + kRunColor);
     size_t off = 0;
+    bool changed = false;
     for (size_t i = 0; i + 1 < nruns; i++) {
         uint8_t* run = runs + i * kRunSize;
         uint32_t len = *(const uint32_t*)(run + kRunLen);
-        if (len == 0 || off + len > n) return;
+        if (len == 0 || off + len > n) return changed;
         float* c = (float*)(run + kRunColor);
         if (c[1] < 0.2f && c[2] > last[2] + 0.1f) {   // a bright, grey name run
             int32_t rgb = role_colors_name("typing", (const char*)t + off, len);
             if (rgb > 0) {
-                float h, sat, l;
-                rgb_to_hsl(rgb, &h, &sat, &l);
-                float orig[4];
-                memcpy(orig, c, sizeof orig);
-                for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
-                    float* cc = (float*)(run + o);
-                    if (o != kRunColor && memcmp(cc, orig, sizeof orig)) continue;
-                    cc[0] = h; cc[1] = sat; cc[2] = l;
-                }
+                changed = true;
+                color_run(run, rgb);
                 if (InterlockedIncrement(&g_typing) <= 2) vp_log("render: typing name coloured (%06x)", rgb);
             }
         }
         off += len;
     }
+    return changed;
 }
 
 volatile LONG g_headers = 0;
-void recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
-    if (!runs || nruns == 0 || nruns > 4) return;
+bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+    if (!runs || nruns == 0 || nruns > 4) return false;
     // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
     // matched too. JS only answers for names of the open server's hoisted roles.
     size_t dash = n;
     for (size_t i = 1; i + 5 <= n; i++)
         if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
-    if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return;   // "Name — 12"
-    if (t[0] == ' ' || memchr(t, '\n', dash)) return;
+    if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return false;   // "Name — 12"
+    if (t[0] == ' ' || memchr(t, '\n', dash)) return false;
     float* first = (float*)(runs + kRunColor);
-    if (first[1] > 0.15f) return;   // Phoenix's header grey only
+    if (first[1] > 0.15f) return false;   // Phoenix's header grey only
     int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
-    if (rgb <= 0) return;
+    if (rgb <= 0) return false;
     float h, sat, l;
     rgb_to_hsl(rgb, &h, &sat, &l);
     for (size_t i = 0; i < nruns; i++) {
@@ -164,38 +189,41 @@ void recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
         }
     }
     if (InterlockedIncrement(&g_headers) <= 2) vp_log("render: role header coloured (%06x)", rgb);
+    return true;
 }
 
-void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
-    const uint8_t* t; size_t n;
-    if (!line_text(text, &t, &n) || n > (1u << 20)) return;
-    if (n >= 12 && n <= 400 && !memcmp(t + n - 9, "typing...", 9)) recolor_typing(t, n, runs, nruns);
-    else if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
-    else if (n >= 1 && n <= 100) recolor_header(t, n, runs, nruns);
+// Rewrites the colours of the runs of one painted text; true if any run changed.
+bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
+    if (!runs || !nruns || nruns > 4096 || n > (1u << 20)) return false;
+    bool changed = false;
+    if (n >= 12 && n <= kTypingMax && !memcmp(t + n - 9, "typing...", 9)) changed = role_colors_names() && recolor_typing(t, n, runs, nruns);
+    else if (n >= 2 && n <= 100 && t[0] == '@') changed = role_colors_names() && recolor_mention(t, n, runs, nruns);
+    else if (n >= 1 && n <= 100) changed = role_colors_names() && recolor_header(t, n, runs, nruns);
     // ShikiCodeblocks: code block tokens in the theme's colours (plugins/shikiCodeblocks/native.cpp).
-    if (runs && nruns <= 4096 && shiki_active()) {
+    if (shiki_active()) {
         for (size_t i = 0; i < nruns; i++) {
             uint8_t* run = runs + i * kRunSize;
             float orig[4], to[4];
             memcpy(orig, run + kRunColor, sizeof orig);
             if (!shiki_code_color(orig, to)) continue;
+            changed = true;
             for (size_t o = 0; o + 16 <= kRunSize; o += 4) {   // the colour and its underline/strikethrough copies
                 float* c = (float*)(run + o);
                 if (o == kRunColor || !memcmp(c, orig, sizeof orig)) memcpy(c, to, sizeof to);
             }
         }
     }
-    if (n <= session_marker::tag(session_marker::Edited).size() ||
-        !cinder_plugin_enabled("MessageLogger", true)) return;
+    if (n <= word_mark::size) return changed;
     bool del = false, old = false;
     for (size_t i = 1; i < n && !del; ++i) {
-        if (t[i] != static_cast<uint8_t>(session_marker::separator[0])) continue;
-        del = session_marker::matches(t, n, i, session_marker::Deleted);
-        old |= session_marker::matches(t, n, i, session_marker::Edited);
+        const void* at = memchr(t + i, static_cast<uint8_t>(word_mark::mark(word_mark::Deleted)[0]), n - i);
+        if (!at) break;
+        i = (size_t)((const uint8_t*)at - t);
+        del = word_mark::at(t, n, i, word_mark::Deleted);
+        old |= word_mark::at(t, n, i, word_mark::Edited);
     }
     if (del) old = false;
-    if (!del && !old) return;
-    if (!runs || nruns > 4096) return;
+    if ((!del && !old) || !cinder_plugin_enabled("MessageLogger", false)) return changed;
     for (size_t i = 0; i < nruns; i++) {
         uint8_t* run = runs + i * kRunSize;
         float orig[4];
@@ -215,10 +243,36 @@ void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
     if (InterlockedIncrement(&g_recolored) <= 4)
         vp_log("render: recolor %s line n=%zu runs=%zu first color=(%.3f %.3f %.3f %.3f)", del ? "deleted" : "old", n, nruns,
                ((float*)(runs + kRunColor))[0], ((float*)(runs + kRunColor))[1], ((float*)(runs + kRunColor))[2], ((float*)(runs + kRunColor))[3]);
+    return true;
+}
+
+void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
+    const uint8_t* t; size_t n;
+    if (line_text(text, &t, &n)) recolor_text(t, n, runs, nruns);
+}
+
+// TypingTweaks' "A, B, and N others are typing...": each name becomes a run of its own in its role colour
+// (core/typing_runs.h). The runs are the line's own Vec at its start.
+volatile LONG g_typing_split = 0;
+void split_typing(uint8_t* line) {
+    const uint8_t* t; size_t n;
+    if (*(const size_t*)(line + kLineRunsLen) != 2 || !line_text(line + kLineText, &t, &n)) return;
+    if (n > kTypingMax || !several_typing(t, n)) return;
+    using Dealloc = void (*)(void* ptr, size_t size, size_t align);
+    static const Dealloc dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
+    if (!dealloc || !cinder_plugin_enabled("TypingTweaks", false) || !cinder_setting_bool("TypingTweaks", "showRoleColors", true)) return;
+    typing_runs::Names names;
+    if (!typing_several_names({(const char*)t, n}, &names) || (names.first_rgb <= 0 && names.second_rgb <= 0)) return;
+    auto& runs = *(typing_runs::Vec*)line;
+    if (!typing_runs::split({(const char*)t, n}, runs, names, native_alloc, dealloc)) return;
+    if (names.first_rgb > 0) color_run(runs.ptr, names.first_rgb);
+    if (names.second_rgb > 0) color_run(runs.ptr + 2 * kRunSize, names.second_rgb);
+    if (InterlockedIncrement(&g_typing_split) <= 2) vp_log("render: the names of several people typing are runs of their own");
 }
 
 // Keep the cached line layout immutable. Repainting an edit label must not rescale it.
 void recolor_line(uint8_t* line) {
+    split_typing(line);
     recolor(line + kLineText, *(uint8_t**)(line + kLineRuns), *(size_t*)(line + kLineRunsLen));
 }
 
@@ -269,6 +323,7 @@ void on_text_paint_inner(uintptr_t ctx, uintptr_t state, uintptr_t entry_rsp) {
         for (size_t i = 0; i < n; i++) recolor_line(lines + i * kLineSize);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (InterlockedIncrement(&g_faults) <= 3) vp_log("render: fault reading a text layout (ignored)");
+        cinder_js_after_fault();   // (a plugin may have been asked for a colour: else its lock stays taken)
     }
 }
 
@@ -284,7 +339,7 @@ bool render_install(int kind, const char* name, uint8_t* target) {
         return false;
     }
     MH_STATUS st = MH_CreateHook(target, stub, &g_tramps[kind]);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     if (st != MH_OK) return false;
     bool first = !g_ok;
@@ -293,7 +348,14 @@ bool render_install(int kind, const char* name, uint8_t* target) {
     return g_ok;
 }
 
-bool render_active() { return g_ok; }
+#ifdef __linux__
+const uint8_t* render_line_runs(const uint8_t* t, size_t n, const uint8_t* runs, size_t nruns) {
+    if (!t || !n || !runs || !nruns || nruns > 4096) return nullptr;
+    static std::vector<uint8_t> copy;   // UI thread only; paint_line reads it before the next line
+    copy.assign(runs, runs + nruns * kRunSize);
+    return recolor_text(t, n, copy.data(), nruns) ? copy.data() : nullptr;
+}
+#endif
 
 void render_report() {
     static LONG last = -1;

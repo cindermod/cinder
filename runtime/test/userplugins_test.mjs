@@ -1,0 +1,263 @@
+// Node test: plugins from the user plugins folder. The question before one runs
+// (js/cinder/userplugins.js), and that such a plugin is only on when the user switched it on.
+// Which files are asked about: test/user_plugins_test.cpp.
+// Run: node runtime/test/userplugins_test.mjs (needs npm install in runtime/tools).
+import fs from "node:fs";
+import path from "node:path";
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.mjs";
+
+const settings = new Map([["Cinder.welcomeSeen", "true"]]);
+let clock = 1000;
+async function session(questions, { modal = true, bar = true, saves = true, missed = () => false, errors } = {}) {
+    const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [];
+    const C = bootCinder({
+        now: () => clock,
+        settingGet: (p, k) => settings.get(p + "." + k),
+        settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
+        pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
+        modalOpen: key => { const ok = typeof modal === "function" ? modal() : modal; if (ok) dialogs.push(key); return ok; },
+        modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
+        uiSet: (slot, json) => slots.set(slot, json),
+        noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
+        notify: (title, body, id) => { notifications.push({ title, body, id }); return true; },
+        toast: text => { toasts.push(text); return true; },
+        readyMissed: () => missed(),
+        userPluginQuestions: () => JSON.stringify(questions),
+        userPluginAnswer: (key, sha, yes) => {
+            if (!questions.some(q => q.key === key)) return false;   // as core/js.cpp: no such question any more
+            answers.push([key, sha, yes]);
+            questions = questions.filter(q => q.key !== key);
+            return saves;
+        },
+    }, { allowErrors: errors });
+    await bundle("@api/Notices", { imports: BOOT_IMPORTS });
+    const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
+    const tree = () => JSON.parse(slots.get("modal:cinder-user-plugin") || "null");
+    const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
+    const long = async () => { for (const ms of [100, 1600, 100]) await wait(ms); };   // the window is drawn, may be answered, is drawn again
+    const pass = async ms => { for (const end = clock + ms; clock < end;) await wait(50); };   // time passes in steps
+    return { long, pass, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
+}
+const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
+const text = t => nodes(t).map(x => x.s ?? "").join(" ");
+const click = (s, label, times = 1) => {
+    const button = nodes(s.tree()).find(x => x.click && text(x).trim() === label);
+    ok("button: " + label, !!button);
+    if (button) for (let i = 0; i < times; i++) s.C.uiClick(button.click, 0);
+};
+const fresh = { key: "foo.js", sha256: "11", file: "foo.js", name: "foo.js", changed: false, count: 1, problem: "" };
+const changed = { key: "bar/index.js", sha256: "22", file: "bar", name: "BarPlugin", changed: true, count: 1, problem: "" };
+
+// ---- the question
+let s = await session([fresh, changed]);
+check("nothing is asked before Discord is connected", s.dialogs, []);
+s.ready();
+check("one question at a time", s.dialogs, ["cinder-user-plugin"]);
+ok("new: which file, and what a plugin can do",
+    ["Run foo.js?", "read your messages", "in your name", "anybody on the internet", "trust the person"].every(x => text(s.tree()).includes(x)), text(s.tree()));
+// A bare "button" element is drawn as plain text: padding, round corners and a background come from @components/Button.
+const buttonShape = label => {
+    const st = nodes(s.tree()).find(x => x.click && text(x).trim() === label)?.st ?? {};
+    ok("looks like a button: " + label, st.p?.every(v => v > 0) && st.radius > 0 && !!st.bg && !!st.color, JSON.stringify(st));
+};
+buttonShape("Allow (in a moment)");
+buttonShape("Keep it off");
+check("showing it is no answer", s.answers, []);
+click(s, "Allow (in a moment)");
+check("a click in the first moment is no yes, the question stays", [s.answers, text(s.tree()).includes("Run foo.js?")], [[], true]);
+await s.long();
+click(s, "Allow");
+check("Allow: yes for exactly these files", s.answers, [["foo.js", "11", true]]);
+ok("Allow: says when it starts", s.toasts.at(-1)?.includes("next time you open Discord"));
+await s.wait(500);
+ok("then the next one: changed, by the plugin's name", text(s.tree()).includes("BarPlugin has changed"), text(s.tree()));
+click(s, "Keep it off");
+check("Keep it off: no", s.answers.at(-1), ["bar/index.js", "22", false]);
+await s.wait(500);
+check("no more questions", s.dialogs.length, 2);
+
+s = await session([fresh]);
+s.ready();
+globalThis.__native.modalClose("cinder-user-plugin");
+await s.wait(500);
+s.ready();
+check("closed without an answer: nothing saved, not asked again by itself", [s.answers, s.dialogs.length], [[], 1]);
+s.ask({ ...fresh, count: 2 });
+check("... but when it is switched on", [s.dialogs.length, text(s.tree()).includes("Run foo.js?")], [2, true]);
+click(s, "Keep it off");
+await s.wait(500);
+s.ask({ ...fresh, count: 3 });
+check("refused and switched on: asked again", [s.dialogs.length, text(s.tree()).includes("Run foo.js?")], [3, true]);
+await s.long();
+click(s, "Allow", 2);
+check("a double click on Allow is one yes, and no error", [s.answers.at(-1), s.answers.length, s.toasts.filter(x => x.includes("could not")).length], [["foo.js", "11", true], 2, 0]);
+await s.wait(500);
+s.ask(changed);
+check("one switched on later is asked about", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [4, true]);
+
+s = await session([fresh], { saves: false });
+s.ready();
+await s.long();
+click(s, "Allow");
+ok("an answer that can't be saved: says that it stays off", s.toasts.at(-1)?.includes("stays off"), JSON.stringify(s.toasts));
+
+// ---- why nothing runs
+s = await session([{ ...fresh, sha256: "", problem: "big" }, changed]);
+s.ready();
+await s.wait(500);
+check("too big: says so, and goes on with the next one", [s.notices[0]?.message.includes("foo.js is too big"), s.dialogs.length], [true, 1]);
+
+s = await session([]);
+s.ready();
+check("nothing to ask", [s.dialogs, s.notices], [[], []]);
+
+// ---- without windows: the notice bar, then a notification
+s = await session([fresh], { modal: false });
+s.ready();
+check("not at once: windows may only be late", s.notices, []);
+await s.pass(11000);
+ok("the notice bar asks", s.notices[0]?.message.includes("Run foo.js?") && s.notices[0].message.includes("read your messages"), JSON.stringify(s.notices));
+s.C.noticeEvent(s.notices[0].id, "dismiss");
+check("Dismiss is no answer", s.answers, []);
+s = await session([fresh], { modal: false });
+s.ready();
+await s.pass(20000);
+check("nothing but a click is an answer, however long it waits", [s.notices.length, s.answers], [1, []]);
+s.C.noticeEvent(s.notices[0].id, "button");
+s.C.noticeEvent(s.notices[0].id, "button");
+await s.wait(0);
+check("its button is no yes yet, whenever it came on the screen: it asks once more", [s.answers, s.notices.length, s.notices[1]?.message.startsWith("Allow foo.js?"), s.notices[1]?.button], [[], 2, true, "Allow"]);
+s.C.noticeEvent(s.notices[1].id, "button");
+check("the second half of a double click: nothing", s.answers, []);
+await s.long();
+s.C.noticeEvent(s.notices[1].id, "button");
+check("Allow: yes", s.answers, [["foo.js", "11", true]]);
+s = await session([fresh], { modal: false });
+s.ready();
+await s.pass(11000);
+s.C.noticeEvent(s.notices[0].id, "button");
+await s.pass(2000);
+s.C.noticeEvent(s.notices[1].id, "close");
+await s.wait(2000);
+check("the second one closed: no answer", [s.answers, s.notices.length], [[], 2]);
+s = await session([fresh, { ...fresh, key: "two.js", sha256: "33", file: "two.js", name: "two.js" }], { modal: false });
+s.ready();
+await s.pass(14000);
+s.C.noticeEvent(s.notices.at(-1).id, "button");
+await s.pass(2000);
+ok("its second step comes before the other question", s.notices.length === 2 && s.notices[1].message.includes("Allow foo.js?"), JSON.stringify(s.notices));
+s.C.noticeEvent(s.notices[1].id, "button");
+await s.wait(150);
+ok("the bar's next question comes right after the first answer", s.notices.length === 3 && s.notices[2].message.includes("Run two.js?"), JSON.stringify(s.notices));
+s.C.noticeEvent(s.notices[2].id, "button");
+await s.wait(0);
+check("the second half of a double click is no yes to that one, however long it has waited", s.answers, [["foo.js", "11", true]]);
+await s.long();
+s.C.noticeEvent(s.notices[3].id, "button");
+check("a click after it was shown long enough: yes", s.answers.at(-1), ["two.js", "33", true]);
+s = await session([fresh], { modal: false, bar: false });
+s.ready();
+await s.pass(11000);
+check("neither window nor bar: a notification that says what a click does", [s.notifications.length, s.notifications[0]?.body.endsWith("(click: Decide)")], [1, true]);
+s.C.notificationClick(s.notifications[0].id);
+check("a click on it is no yes, but brings the question", [s.answers, s.notifications.length, s.notifications[1]?.title, s.notifications[1]?.body.startsWith("Click here to allow it.")], [[], 2, "Allow foo.js?", true]);
+s.C.notificationClick(s.notifications[1].id);
+check("the second half of a double click: no yes, it is shown again", [s.answers, s.notifications.length, s.notifications[2]?.title], [[], 3, "Allow foo.js?"]);
+await s.long();
+s.C.notificationClick(s.notifications[1].id);
+check("the old one does nothing any more", s.answers, []);
+s.C.notificationClick(s.notifications[2].id);
+s.C.notificationClick(s.notifications[2].id);
+check("a click on that one: yes, once", s.answers, [["foo.js", "11", true]]);
+
+// ---- Discord takes no window yet when it is connected
+let windows = false;
+s = await session([fresh, changed], { modal: () => windows });
+s.ready();
+await s.pass(300);
+s.ready();   // a reconnect, or another account
+await s.pass(400);
+check("windows not ready: nothing is asked another way, nothing answered", [s.dialogs, s.notices, s.notifications, s.answers], [[], [], [], []]);
+windows = true;
+await s.pass(300);
+check("ready 0.7 s later: the first question, once", [s.dialogs.length, s.notices.length, text(s.tree()).includes("Run foo.js?")], [1, 0, true]);
+click(s, "Allow (in a moment)");
+check("the time before a yes starts when the window is open", s.answers, []);
+await s.long();
+click(s, "Allow");
+await s.pass(500);
+check("then the next one", [s.answers, s.dialogs.length, text(s.tree()).includes("BarPlugin")], [[["foo.js", "11", true]], 2, true]);
+s.ready();
+await s.pass(15000);
+check("a reconnect asks nothing twice", [s.dialogs.length, s.notices.length, s.answers.length], [2, 0, 1]);
+
+// The welcome waits for a window as well: it comes first, and the question after it
+settings.delete("Cinder.welcomeSeen");
+windows = false;
+s = await session([fresh], { modal: () => windows });
+s.ready();
+await s.pass(1200);
+windows = true;
+await s.pass(2500);
+check("only the welcome", s.dialogs, ["cinder-welcome"]);
+globalThis.__native.modalClose("cinder-welcome");
+await s.pass(1500);
+check("then the question", s.dialogs, ["cinder-welcome", "cinder-user-plugin"]);
+settings.set("Cinder.welcomeSeen", "true");
+
+// ---- READY came before Cinder's hooks: no CONNECTION_OPEN
+let missed = false;
+s = await session([fresh], { missed: () => missed });
+s.C.userPluginsChanged();
+await s.wait(2500);
+check("signed out: not asked", s.dialogs, []);
+missed = true;
+await s.wait(2500);
+check("a missed READY: asked all the same", s.dialogs, ["cinder-user-plugin"]);
+s.ready();
+await s.wait(2500);
+check("... and once", s.dialogs.length, 1);
+s = await session([fresh]);
+s.C.userPluginsChanged();
+s.ready();
+await s.wait(2500);
+check("an ordinary start: once", s.dialogs.length, 1);
+
+// ---- what a user plugin says about itself
+s = await session([]);
+s.C.definePlugin({ name: "BuiltIn", required: true, authors: [] });
+s.C.beginUser();
+const started = [];
+s.C.definePlugin({ name: "Pushy", required: true, hidden: true, enabledByDefault: true, authors: [], start() { started.push("Pushy"); }, flux: { READY() { } } });
+let caught = "";
+try { s.C.definePlugin({ name: "BuiltIn", authors: [] }); } catch (e) { caught = e.message; }
+const about = JSON.parse(s.C.endUser());
+ok("a built-in plugin's name can't be taken", caught.includes("duplicate"), caught);
+check("endUser: only what the file defined", about.map(p => [p.name, p.flux]), [["Pushy", ["READY"]]]);
+check("not required, not on by default, not hidden", [about[0].required, about[0].enabledByDefault, about[0].hidden], [false, false, false]);
+check("a built-in one keeps all of that", JSON.parse(s.C.describe()).filter(p => p.name === "BuiltIn").map(p => [p.required, p.enabledByDefault]), [[true, true]]);
+s.C.sync();
+check("off until the user switches it on", started, []);
+check("... and not counted as one that the user has on", s.C.host.offWanted().map(p => p.name), []);
+settings.set("Pushy.enabled", true);
+s.C.sync();
+check("switched on", started, ["Pushy"]);
+s.C.definePlugin({ name: "Late", enabledByDefault: true, authors: [], start() { started.push("Late"); } });
+s.C.sync();
+check("one defined later, from a timer, is a user's as well", started, ["Pushy"]);
+
+// One that can't be described (its options throw when they are read) gets a line on the Plugins page all the same.
+s = await session([], { errors: /Broken/ });
+s.C.beginUser();
+s.C.definePlugin({ name: "Broken", required: true, enabledByDefault: true, get description() { throw new Error("no"); } });
+check("one that can't be described isn't on by itself either", JSON.parse(s.C.endUser()).map(p => [p.name, p.required, p.enabledByDefault]), [["Broken", false, false]]);
+
+// ---- core/js.cpp: a user plugin's code comes from what the user allowed, and the engine never gets its path
+const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n");
+const body = start => { const from = core.indexOf(start); return from < 0 ? "" : core.slice(from, core.indexOf("\n}\n", from)); };
+const loader = body("JSModuleDef* module_loader("), run = body("userplugins::Host user_plugin_host()");
+check("an import is looked up in the allowed files, never on the disk", [loader.includes("g_user_files.find("), /read_file|upath/.test(loader)], [true, false]);
+check("the code that runs is the code that was checked, under its number", run.includes("eval_entry(g_user_modules.name(p.entry), p.files.at(p.entry))"), true);
+check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
+    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
+done();

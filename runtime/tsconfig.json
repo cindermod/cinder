@@ -1,0 +1,22 @@
+{
+    // Only for the type check (tools/checks.py): the plugins are bundled by esbuild, which reads no types.
+    "compilerOptions": {
+        "noEmit": true,
+        "target": "ES2023",
+        "lib": ["ES2023"],
+        "types": [],
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "allowJs": true,
+        "checkJs": false,
+        "strict": false,
+        "noImplicitAny": false,
+        "skipLibCheck": true,
+        "jsx": "react",
+        "jsxFactory": "__cinder.h",
+        "jsxFragmentFactory": "__cinder.Fragment",
+        "paths": { "cinder/*": ["./js/cinder/*"], "@api/*": ["./js/@api/*"], "@components/*": ["./js/@components/*"], "@utils/*": ["./js/@utils/*"], "@vencord/discord-types": ["./js/@vencord/discord-types/enums"], "@vencord/discord-types/enums": ["./js/@vencord/discord-types/enums"], "@webpack": ["./js/@webpack.js"], "@webpack/*": ["./js/@webpack/*"] }
+    },
+    "include": ["plugins/**/*.ts", "plugins/**/*.tsx", "types/*.d.ts"],
+    "exclude": ["out", "tools/node_modules"]
+}

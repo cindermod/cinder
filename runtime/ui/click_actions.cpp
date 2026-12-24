@@ -1,12 +1,13 @@
 // Clicks on messages, for MessageClickActions (Vencord: double-click to edit or reply, Backspace +
-// click to delete). See docs/click-actions-research.md for where every address comes from.
+// click to delete) and RevealAllSpoilers (Ctrl + click). See docs/click-actions-research.md for where every address comes from.
 //
 // How it works (Discord Phoenix 2.0.101321):
 //   - Phoenix's message row render is hooked. While a plugin wants message clicks, the row it
 //     returns is wrapped in a div carrying a mouse-down listener (gpui's on_mouse_down list), whose
 //     closure data is the message id itself (a zero-sized closure, so gpui never frees it).
 //   - The listener runs inside Phoenix's own event dispatch, where `app` and `window` are lent to it
-//     exactly as to Phoenix's listeners. On a double-click, or a click with Backspace held, it asks
+//     exactly as to Phoenix's listeners. On a double-click, or a click with Backspace held (or Ctrl,
+//     while RevealAllSpoilers is on), it asks
 //     the JS plugins (onMessageClick) synchronously; commands they queue (edit, reply) run right
 //     there through Phoenix's own Edit/Reply handlers, which need the chat pane's handle.
 //   - The pane handle (WeakEntity<ChatPaneView>, 0x20 bytes) comes from the message menu (it gets
@@ -26,6 +27,7 @@
 #include <string>
 #include <thread>
 #include "MinHook.h"
+#include "core/json_get.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "json.hpp"
@@ -34,6 +36,8 @@
 #include "ui/ui_inject.h"
 
 #include "core/log.h"
+#include "core/log_clean.h"
+#include "core/hook_batch.h"
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
 
 namespace {
@@ -52,7 +56,7 @@ constexpr size_t kShiftBaseline = 0x4140;          // Window: the Shift modifier
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
 constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
-constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0, kPhaseCapture = 1;
+constexpr uint8_t kButtonLeft = 2, kButtonRight = 3, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 // The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
 // constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known (Linux has no
@@ -140,17 +144,23 @@ void note_pane(const uint8_t h[0x20], const char* from) {
 }
 
 // ---- running a command (Phoenix's own Edit / Reply), inside the listener
-uintptr_t run_cmd_guarded(cmd_t f, const uint8_t* pane, void** app, const uint64_t* id, void* window, uint8_t* shift, int shift_val) {
+uintptr_t run_cmd_guarded(cmd_t f, const uint8_t* pane, void** app, const uint64_t* id, void* window) {
     SEH_TRY {
-        uint8_t saved = 0;
-        if (shift && shift_val >= 0) { saved = *shift; *shift = (uint8_t)shift_val; }
-        uintptr_t r = f(pane, app, id, window);
-        if (shift && shift_val >= 0) *shift = saved;
-        return r;
+        return f(pane, app, id, window);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         g_failed = true;
         return (uintptr_t)-2;
     }
+}
+// Sets the window's Shift byte and returns what it was; -1, with nothing written, when it can't be
+// read or isn't a yes/no byte (then it is something else on this build).
+int swap_shift(uint8_t* shift, uint8_t to) {
+    SEH_TRY {
+        uint8_t was = *shift;
+        if (was > 1) return -1;
+        *shift = to;
+        return was;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
 // `any_row`: the commands came from a plugin keybind (click_actions_run_later), not a click on row
@@ -161,21 +171,28 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
     uint8_t pane[0x20];
     bool have;
     { std::lock_guard<std::mutex> lk(g_pane_mu); have = g_have_pane; memcpy(pane, g_pane, 0x20); }
-    for (const json& c : r.value("cmds", json::array())) {
+    const auto cmds = r.find("cmds");
+    if (cmds == r.end() || !cmds->is_array()) return;
+    for (const json& c : *cmds) {
         if (!c.is_object()) continue;
-        std::string cmd = c.value("cmd", "");
-        std::string cid = c.value("id", "");
+        std::string cmd = json_str(c, "cmd");
+        std::string cid = json_str(c, "id");   // as the plugin gave it: it may not be a string
         uint64_t mid = strtoull(cid.c_str(), nullptr, 10);
+        if (!mid) { vp_log("clicks: %s without a message id ignored", cmd.c_str()); continue; }
         if (!any_row && mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
         if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
         uintptr_t rc;
         if (cmd == "edit") {
-            rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window, nullptr, -1);
+            rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window);
         } else if (cmd == "reply") {
             // Phoenix reads Shift to decide the mention: Shift held = no mention.
-            bool mention = c.value("mention", true);
-            rc = run_cmd_guarded((cmd_t)g_fn[S_REPLY], pane, &app, &mid, window,
-                                 g_shift_off ? (uint8_t*)window + g_shift_off : nullptr, mention ? 0 : 1);
+            bool mention = json_bool(c, "mention", true);
+            uint8_t* shift = g_shift_off ? (uint8_t*)window + g_shift_off : nullptr;
+            int was = shift ? swap_shift(shift, mention ? 0 : 1) : -1;
+            if (shift && was < 0) vp_log("clicks: the window's Shift byte is not where it is expected, the reply uses your own Shift key");
+            rc = run_cmd_guarded((cmd_t)g_fn[S_REPLY], pane, &app, &mid, window);
+            // Also after a fault, or Phoenix goes on thinking that Shift is held (or isn't).
+            if (was >= 0) swap_shift(shift, (uint8_t)was);
         } else {
             continue;
         }
@@ -187,6 +204,8 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
 bool stop_guarded(void* app) {
     SEH_TRY { *((uint8_t*)app + g_app_propagate) = 0; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+
+bool g_ctrl_clicks = false;   // a single click with Ctrl held is reported too (wanted())
 
 struct Press { uint64_t clicks; uint8_t button; bool hovered; bool ok; };
 Press read_press(const uint8_t* ev, const void* hitbox, void* window) {
@@ -213,15 +232,17 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
         vp_log("clicks: press id %llu clicks %llu phase %u back %d", (unsigned long long)(uintptr_t)data,
                (unsigned long long)p.clicks, phase, back);
     }
-    if (phase != kPhaseBubble || (p.clicks < 2 && !back)) return;
+    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (phase != kPhaseBubble || (p.clicks < 2 && !back && !(ctrl && g_ctrl_clicks))) return;
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
-                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
+                 {"ctrl", ctrl}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
+                 {"meta", ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0}};   // JS's metaKey
     uint64_t id = (uint64_t)(uintptr_t)data;
     std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
     if (res.empty()) return;
     run_commands(res, id, window, app);
     json r = json::parse(res, nullptr, false);
-    if (r.is_object() && r.value("prevented", false)) stop_guarded(app);
+    if (json_bool(r, "prevented")) stop_guarded(app);
 }
 
 // Box<dyn Fn> vtable for a zero-sized closure: {drop, size, align, call_once, call_mut, call}.
@@ -297,7 +318,7 @@ const void* const kUiPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (v
 void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (!g_ui_press || phase != kPhaseBubble) return;
     Press p = read_press(ev, hitbox, window);
-    if (!p.ok || !p.hovered || p.button == kButtonLeft) return;
+    if (!p.ok || !p.hovered || p.button != kButtonRight) return;
     SEH_TRY { g_last_press = *(const uint64_t*)(ev + kEvPosition); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     g_ui_press((uint64_t)(uintptr_t)data, 2, p.clicks);
     stop_guarded(app);
@@ -331,7 +352,8 @@ bool wanted() {
         last = now;
         // QuickReply's Reply / Edit run from a message row's listener too (key_move).
         g_key_rows = cinder_plugin_enabled("QuickReply", false);
-        on = g_key_rows || cinder_plugin_enabled("MessageClickActions", false);
+        g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
+        on = g_key_rows || g_ctrl_clicks || cinder_plugin_enabled("MessageClickActions", false);
     }
     return on;
 }
@@ -488,7 +510,7 @@ bool click_actions_install() {
     if (row_id < 0) { vp_log("clicks: the row's message id offset is unknown on this build, message clicks off"); return false; }
     g_row_id = (size_t)row_id;
     MH_STATUS st = MH_CreateHook(g_fn[S_ROW], (void*)&row_render_hook, (void**)&g_row_orig);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[S_ROW]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[S_ROW]);
     vp_log("clicks: row render hook @ +%#llx: %s (shift at window+%#zx, message id at row+%#zx)",
            (unsigned long long)(g_fn[S_ROW] - exe), MH_StatusToString(st), g_shift_off, g_row_id);
     g_on = st == MH_OK;
@@ -549,7 +571,7 @@ void click_actions_run_later(const std::string& res) {
     } catch (const std::exception& e) {
         // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
         static std::atomic<bool> told{false};
-        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", e.what());
+        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", cinder_error_kind(e).c_str());
     }
 #else
     (void)post_in; (void)at;
@@ -629,6 +651,18 @@ bool click_actions_last_press(float* x, float* y) {
     memcpy(x, &v, 4);
     memcpy(y, (const uint8_t*)&v + 4, 4);
     return true;
+}
+
+// A right-click on the bottom `height` px of a Div of Phoenix's is reported as click id `id`, button 2.
+// Nothing in the Div moves, and every other press goes on to what is there.
+bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
+    if (!g_push || !g_fn[S_HOVERED]) return false;
+    g_ui_press = handler;
+    SEH_TRY {
+        return native_div_overlay_bottom(div, height, &add_ctx_listener, &id);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 // Wraps Phoenix's absolutely positioned element in sret (`height` tall, at the bottom of its parent)

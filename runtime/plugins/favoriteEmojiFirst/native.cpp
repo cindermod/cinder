@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // FavoriteEmojiFirst: your favourite emoji first in the ":" emoji autocomplete, as Vencord's.
 //
 // Phoenix (2.0.101321): the autocomplete asks emoji_query (0xe4b590e, expressions/autocomplete.rs)
@@ -22,6 +25,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_favorite_emojis(std::string& out);
 
 namespace {
@@ -116,7 +120,7 @@ void start() {
     uint8_t* p = cinder_symbol_opt("emoji_query");
     if (!p) { vp_log("FavoriteEmojiFirst: emoji autocomplete not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("FavoriteEmojiFirst: hook %s", MH_StatusToString(st));
 }
 

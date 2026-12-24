@@ -309,8 +309,9 @@ should hold for grouped messages too (not checked which branch is which).
   vtable is `{drop, size, align, call_once, call_mut, call}` and the body is
   `AnyElement* body(out, &env, window, cx)` (`0x6c537d0`, `0x7087700` on 2.0.101652), returning an element made
   by the same `into_any` family as `ui_div_into_any`.
-- Sizes differ per build: the block is 0xe0 / 0xf8 bytes, the element 0x148 / 0x160 (the runtime uses zeroed
-  0x200 / 0x400 buffers and writes only `{5, box}`). Tag 5 takes the box and frees it with (8, 8) on both builds
+- Sizes differ per build: the block is 0xe0 / 0xf8 bytes, the element 0x148 / 0x160. On 2.0.101989, 2.0.102086
+  and 2.0.102113 they are 0x100 and 0x168. The runtime uses zeroed 0x200 / 0x400 buffers and writes only
+  `{5, box}`; the patcher reads both sizes and leaves the node API out when they do not fit (`_node_sizes`). Tag 5 takes the box and frees it with (8, 8) on both builds
   (`0x819c827`, `0x8ce730d`).
 
 Cinder's closure (`{u64 message id}`, RcBox 0x18 bytes from Phoenix's allocator, a no-op drop) builds the slot
@@ -323,6 +324,12 @@ an accessory has `{ top: true }`) and for a message whose slot is set or that Me
 comes from the JS thread a moment later). The JS side keeps such accessories under the message until the
 closure has drawn once (`__native.messageTopSlot()`); a fault (building the tree, adding the element, or 64 ids
 that are not snowflakes with no good one) turns it off and back to under-the-message.
+
+**On 2.0.101989 and later** the text builder is no longer called by the function with "age-verification-retry".
+It is found by itself (`_message_text`): `0x7e68cfc` on 2.0.101989, `0x7f260ea` on 2.0.102086, `0x7e59163` on
+2.0.102113. It still takes four arguments and nothing from the stack, and the message id is still at props+0x1f8.
+Its env is two words longer and is copied with `rep movsq` instead of 16 bytes at a time; env+8 is the props as
+before. Not yet seen live on Windows.
 
 **Locators** (`patcher/phxpatch.py`, optional symbols; each is one hit on 2.0.101321 and 2.0.101652):
 

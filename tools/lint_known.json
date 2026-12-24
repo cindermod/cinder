@@ -1,0 +1,921 @@
+{
+ "eslint": {
+  "runtime/js/@api/MessageEvents.js": {
+   "no-unused-vars": 1
+  },
+  "runtime/js/@components/ConfirmModal.js": {
+   "no-unused-vars": 1
+  },
+  "runtime/js/cinder.js": {
+   "no-unused-vars": 3,
+   "no-useless-assignment": 1
+  },
+  "runtime/js/cinder/stores.js": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/calltimer_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/cancel_test.mjs": {
+   "no-unused-vars": 3
+  },
+  "runtime/test/customcommands_test.mjs": {
+   "no-useless-assignment": 1
+  },
+  "runtime/test/cutoff_test.mjs": {
+   "no-undef": 47
+  },
+  "runtime/test/deadsettings_test.mjs": {
+   "no-unused-vars": 2
+  },
+  "runtime/test/desktopcancel_test.mjs": {
+   "no-undef": 44
+  },
+  "runtime/test/fakeprofilethemes_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/fetch_js_test.mjs": {
+   "no-undef": 1
+  },
+  "runtime/test/flux_steps_test.mjs": {
+   "no-useless-assignment": 2
+  },
+  "runtime/test/gateway_failure_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/gifproviderswitcher_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/harness.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/host_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/ilovespam_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/initialguild_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/notrack_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/notrackfail_test.mjs": {
+   "no-undef": 7
+  },
+  "runtime/test/pindms_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/privacy_test.mjs": {
+   "no-undef": 6,
+   "no-unused-vars": 6
+  },
+  "runtime/test/private_logs_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/protectthreads_test.mjs": {
+   "no-undef": 19
+  },
+  "runtime/test/showconnections_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/voicestatestore_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "runtime/test/volumebooster_test.mjs": {
+   "no-unused-vars": 1
+  },
+  "tools/commit-title.mjs": {
+   "no-useless-assignment": 1
+  },
+  "website/tests/admin.test.mjs": {
+   "no-unused-vars": 7
+  }
+ },
+ "pyright": {
+  "install/dl_page.py": {
+   "reportOptionalMemberAccess": 1
+  },
+  "install/linux-pkg/make_deb.py": {
+   "reportOptionalMemberAccess": 1
+  },
+  "install/make_manifest.py": {
+   "reportArgumentType": 4,
+   "reportOptionalMemberAccess": 1
+  },
+  "install/sign_release.py": {
+   "reportOptionalMemberAccess": 2
+  },
+  "install/tests/make_fixtures.py": {
+   "reportArgumentType": 6,
+   "reportCallIssue": 5
+  },
+  "install/tests/record.py": {
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalMemberAccess": 1
+  },
+  "install/tests/test_https_only.py": {
+   "reportAttributeAccessIssue": 1,
+   "reportIndexIssue": 1,
+   "reportOptionalMemberAccess": 6
+  },
+  "install/tests/test_licenses.py": {
+   "reportOptionalMemberAccess": 1
+  },
+  "install/tests/test_real_wget.py": {
+   "reportOptionalMemberAccess": 3
+  },
+  "install/tests/test_update_channel.py": {
+   "reportArgumentType": 14
+  },
+  "installer/build.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "launcher/cinder.py": {
+   "reportArgumentType": 2,
+   "reportAttributeAccessIssue": 21,
+   "reportCallIssue": 1,
+   "reportOptionalCall": 1,
+   "reportOptionalMemberAccess": 1,
+   "reportOptionalOperand": 2,
+   "reportOptionalSubscript": 1
+  },
+  "launcher/cinder_mac.py": {
+   "reportArgumentType": 1,
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalCall": 2
+  },
+  "launcher/mac_takeover.py": {
+   "reportOptionalMemberAccess": 6
+  },
+  "launcher/tests/test_app_swap.py": {
+   "reportAttributeAccessIssue": 2
+  },
+  "launcher/tests/test_cinder_mac.py": {
+   "reportArgumentType": 13,
+   "reportAttributeAccessIssue": 7,
+   "reportOperatorIssue": 1,
+   "reportOptionalCall": 3
+  },
+  "launcher/tests/test_cinder_not_started.py": {
+   "reportArgumentType": 1,
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalSubscript": 1
+  },
+  "launcher/tests/test_installer_signature.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1,
+   "reportOptionalMemberAccess": 1
+  },
+  "launcher/tests/test_installer_swap.py": {
+   "reportOptionalSubscript": 1
+  },
+  "launcher/tests/test_launcher.py": {
+   "reportArgumentType": 89,
+   "reportAttributeAccessIssue": 21,
+   "reportCallIssue": 3,
+   "reportOperatorIssue": 2,
+   "reportOptionalMemberAccess": 4,
+   "reportOptionalSubscript": 6
+  },
+  "launcher/tests/test_mac_takeover.py": {
+   "reportArgumentType": 1,
+   "reportAttributeAccessIssue": 4,
+   "reportOptionalSubscript": 3
+  },
+  "launcher/tests/test_newest.py": {
+   "reportArgumentType": 2,
+   "reportGeneralTypeIssues": 1
+  },
+  "launcher/tests/test_release_signing.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "launcher/tests/test_runtime_name.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "launcher/tests/test_second_start.py": {
+   "reportArgumentType": 6,
+   "reportOptionalMemberAccess": 1
+  },
+  "launcher/tests/test_uninstall_last.py": {
+   "reportAttributeAccessIssue": 4,
+   "reportOptionalMemberAccess": 2
+  },
+  "launcher/tests/test_uninstall_lists.py": {
+   "reportOptionalSubscript": 9
+  },
+  "launcher/tests/test_uninstall_matching.py": {
+   "reportOptionalSubscript": 1
+  },
+  "launcher/tests/test_updater.py": {
+   "reportArgumentType": 45,
+   "reportAttributeAccessIssue": 1,
+   "reportOperatorIssue": 2,
+   "reportOptionalSubscript": 6
+  },
+  "launcher/tests/test_updater_stage.py": {
+   "reportArgumentType": 6,
+   "reportOperatorIssue": 3,
+   "reportOptionalSubscript": 4
+  },
+  "launcher/tests/test_updater_steps.py": {
+   "reportArgumentType": 1
+  },
+  "launcher/tests/test_way_back.py": {
+   "reportArgumentType": 9,
+   "reportOptionalMemberAccess": 1
+  },
+  "launcher/updater.py": {
+   "reportArgumentType": 33,
+   "reportAttributeAccessIssue": 27,
+   "reportGeneralTypeIssues": 1,
+   "reportIndexIssue": 1,
+   "reportOperatorIssue": 2,
+   "reportOptionalMemberAccess": 4,
+   "reportOptionalOperand": 3
+  },
+  "patcher/buildinfo.py": {
+   "reportAttributeAccessIssue": 8,
+   "reportOptionalSubscript": 1
+  },
+  "patcher/check.py": {
+   "reportAttributeAccessIssue": 3,
+   "reportOptionalMemberAccess": 1
+  },
+  "patcher/ed25519.py": {
+   "reportOptionalOperand": 1
+  },
+  "patcher/elf_arm64.py": {
+   "reportArgumentType": 1
+  },
+  "patcher/gen_native_patterns.py": {
+   "reportArgumentType": 3,
+   "reportAttributeAccessIssue": 2,
+   "reportCallIssue": 2
+  },
+  "patcher/linux.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1,
+   "reportOperatorIssue": 1,
+   "reportOptionalIterable": 1,
+   "reportOptionalMemberAccess": 6,
+   "reportOptionalSubscript": 5
+  },
+  "patcher/linux_update.py": {
+   "reportArgumentType": 12,
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalOperand": 2
+  },
+  "patcher/mac_symbols.py": {
+   "reportOperatorIssue": 1,
+   "reportOptionalCall": 1,
+   "reportOptionalIterable": 1
+  },
+  "patcher/mac_ui_symbols.py": {
+   "reportArgumentType": 8,
+   "reportGeneralTypeIssues": 1,
+   "reportOperatorIssue": 7,
+   "reportOptionalOperand": 1
+  },
+  "patcher/macho.py": {
+   "reportGeneralTypeIssues": 2
+  },
+  "patcher/mapapply.py": {
+   "reportArgumentType": 2
+  },
+  "patcher/pe_arm64.py": {
+   "reportGeneralTypeIssues": 1
+  },
+  "patcher/phxpatch.py": {
+   "reportArgumentType": 9,
+   "reportAttributeAccessIssue": 2,
+   "reportGeneralTypeIssues": 9,
+   "reportOperatorIssue": 2,
+   "reportOptionalIterable": 3,
+   "reportOptionalMemberAccess": 8,
+   "reportOptionalOperand": 6,
+   "reportOptionalSubscript": 16
+  },
+  "patcher/port_symbols.py": {
+   "reportOptionalSubscript": 1
+  },
+  "patcher/tests/test_always_trust.py": {
+   "reportOperatorIssue": 33
+  },
+  "patcher/tests/test_app_access.py": {
+   "reportArgumentType": 1,
+   "reportAttributeAccessIssue": 1,
+   "reportOperatorIssue": 16
+  },
+  "patcher/tests/test_asset_embedded_get.py": {
+   "reportOperatorIssue": 4
+  },
+  "patcher/tests/test_canary_102180.py": {
+   "reportAttributeAccessIssue": 2
+  },
+  "patcher/tests/test_canary_drift.py": {
+   "reportAttributeAccessIssue": 2
+  },
+  "patcher/tests/test_emoji_menu_build.py": {
+   "reportAttributeAccessIssue": 9,
+   "reportOptionalMemberAccess": 5
+  },
+  "patcher/tests/test_emoji_search.py": {
+   "reportArgumentType": 1,
+   "reportOperatorIssue": 14
+  },
+  "patcher/tests/test_entry_loader_record.py": {
+   "reportArgumentType": 2,
+   "reportCallIssue": 1
+  },
+  "patcher/tests/test_experiment_overrides.py": {
+   "reportOperatorIssue": 4
+  },
+  "patcher/tests/test_gif_paste.py": {
+   "reportArgumentType": 3,
+   "reportOperatorIssue": 13
+  },
+  "patcher/tests/test_gif_picker.py": {
+   "reportOperatorIssue": 11
+  },
+  "patcher/tests/test_gif_tab.py": {
+   "reportOperatorIssue": 19
+  },
+  "patcher/tests/test_hook_args.py": {
+   "reportOptionalSubscript": 3
+  },
+  "patcher/tests/test_hosted_maps.py": {
+   "reportOptionalSubscript": 1
+  },
+  "patcher/tests/test_idle_timer.py": {
+   "reportOperatorIssue": 9
+  },
+  "patcher/tests/test_image_link.py": {
+   "reportOperatorIssue": 13
+  },
+  "patcher/tests/test_linux_bundle.py": {
+   "reportArgumentType": 1
+  },
+  "patcher/tests/test_linux_crash.py": {
+   "reportAttributeAccessIssue": 1,
+   "reportGeneralTypeIssues": 2,
+   "reportOperatorIssue": 1,
+   "reportOptionalMemberAccess": 1,
+   "reportOptionalSubscript": 11
+  },
+  "patcher/tests/test_linux_install.py": {
+   "reportArgumentType": 4,
+   "reportAttributeAccessIssue": 3,
+   "reportCallIssue": 2,
+   "reportGeneralTypeIssues": 2,
+   "reportIndexIssue": 5,
+   "reportOperatorIssue": 2
+  },
+  "patcher/tests/test_linux_integrity.py": {
+   "reportOptionalSubscript": 1
+  },
+  "patcher/tests/test_linux_sync.py": {
+   "reportArgumentType": 3
+  },
+  "patcher/tests/test_linux_update.py": {
+   "reportArgumentType": 15,
+   "reportAttributeAccessIssue": 9,
+   "reportOptionalMemberAccess": 1
+  },
+  "patcher/tests/test_loading_tip.py": {
+   "reportOperatorIssue": 7
+  },
+  "patcher/tests/test_mapapply.py": {
+   "reportAttributeAccessIssue": 4,
+   "reportOptionalMemberAccess": 1
+  },
+  "patcher/tests/test_masked_link_paste.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1,
+   "reportOperatorIssue": 10
+  },
+  "patcher/tests/test_member_rows.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "patcher/tests/test_menu_ids.py": {
+   "reportAttributeAccessIssue": 3
+  },
+  "patcher/tests/test_net.py": {
+   "reportArgumentType": 1,
+   "reportOptionalMemberAccess": 1
+  },
+  "patcher/tests/test_no_unblock_to_jump.py": {
+   "reportOperatorIssue": 12
+  },
+  "patcher/tests/test_pkg_hints.py": {
+   "reportOptionalMemberAccess": 1,
+   "reportOptionalSubscript": 1
+  },
+  "patcher/tests/test_profile_request.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "patcher/tests/test_render_image.py": {
+   "reportAttributeAccessIssue": 2
+  },
+  "patcher/tests/test_required_finders.py": {
+   "reportAttributeAccessIssue": 1,
+   "reportIndexIssue": 1
+  },
+  "patcher/tests/test_ringtone_secret_roll.py": {
+   "reportAttributeAccessIssue": 2,
+   "reportGeneralTypeIssues": 1
+  },
+  "patcher/tests/test_stale_maps.py": {
+   "reportArgumentType": 4
+  },
+  "patcher/tests/test_symbol_decls.py": {
+   "reportArgumentType": 1,
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalMemberAccess": 2
+  },
+  "patcher/tests/test_tray_icon_load.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1,
+   "reportOperatorIssue": 15
+  },
+  "patcher/tests/test_typing_dots.py": {
+   "reportOperatorIssue": 9
+  },
+  "patcher/tests/test_voice_names.py": {
+   "reportAttributeAccessIssue": 4
+  },
+  "patcher/tests/test_win_redraw.py": {
+   "reportOperatorIssue": 2
+  },
+  "patcher/tests/test_win_text_input.py": {
+   "reportOperatorIssue": 10
+  },
+  "patcher/tests/test_win_themes.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "patcher/tests/test_winarm64_patch.py": {
+   "reportOptionalMemberAccess": 3
+  },
+  "runtime/test/run_all.py": {
+   "reportAttributeAccessIssue": 6,
+   "reportOperatorIssue": 3
+  },
+  "runtime/tools/cl_build.py": {
+   "reportAttributeAccessIssue": 2,
+   "reportOptionalMemberAccess": 1
+  },
+  "runtime/tools/qjs_stamp.py": {
+   "reportOptionalMemberAccess": 1,
+   "reportOptionalOperand": 1
+  },
+  "scanner/tests/bench_scan.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1,
+   "reportOperatorIssue": 2
+  },
+  "scanner/tests/dump_index.py": {
+   "reportAttributeAccessIssue": 1,
+   "reportGeneralTypeIssues": 2,
+   "reportOptionalCall": 2
+  },
+  "scanner/tests/oracle.py": {
+   "reportOptionalSubscript": 2
+  },
+  "tools/allmaps.py": {
+   "reportArgumentType": 2,
+   "reportAssignmentType": 1,
+   "reportAttributeAccessIssue": 16,
+   "reportCallIssue": 1,
+   "reportOptionalMemberAccess": 12,
+   "reportOptionalSubscript": 10
+  },
+  "tools/discord_manifests.py": {
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/fetch_phoenix.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1,
+   "reportOptionalMemberAccess": 2
+  },
+  "tools/hostinfo.py": {
+   "reportAttributeAccessIssue": 5,
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/installer_runtime.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "tools/mapai.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "tools/mapfix.py": {
+   "reportArgumentType": 1,
+   "reportAttributeAccessIssue": 5,
+   "reportCallIssue": 1
+  },
+  "tools/mapimpact.py": {
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/mapjob.py": {
+   "reportArgumentType": 5,
+   "reportAttributeAccessIssue": 2,
+   "reportCallIssue": 3,
+   "reportIndexIssue": 1,
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/mapkey.py": {
+   "reportAttributeAccessIssue": 5
+  },
+  "tools/maplook.py": {
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/mapneeds.py": {
+   "reportOperatorIssue": 1
+  },
+  "tools/mappipeline.py": {
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/mapplatforms.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "tools/mapsetup.py": {
+   "reportAttributeAccessIssue": 8,
+   "reportOptionalOperand": 2,
+   "reportOptionalSubscript": 1
+  },
+  "tools/mapsign.py": {
+   "reportArgumentType": 1,
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/mapverify.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1
+  },
+  "tools/ownfolder.py": {
+   "reportAttributeAccessIssue": 4
+  },
+  "tools/patchmap.py": {
+   "reportOptionalMemberAccess": 2
+  },
+  "tools/release.py": {
+   "reportAttributeAccessIssue": 1,
+   "reportOptionalContextManager": 1,
+   "reportOptionalMemberAccess": 7
+  },
+  "tools/test_allmaps.py": {
+   "reportAttributeAccessIssue": 13,
+   "reportOperatorIssue": 3,
+   "reportOptionalOperand": 4,
+   "reportOptionalSubscript": 2
+  },
+  "tools/test_discord_manifests.py": {
+   "reportArgumentType": 3,
+   "reportAttributeAccessIssue": 1
+  },
+  "tools/test_dl_page.py": {
+   "reportArgumentType": 2,
+   "reportCallIssue": 2,
+   "reportOptionalSubscript": 1
+  },
+  "tools/test_mapai.py": {
+   "reportArgumentType": 6,
+   "reportAttributeAccessIssue": 12,
+   "reportOperatorIssue": 2,
+   "reportOptionalCall": 2,
+   "reportOptionalSubscript": 17
+  },
+  "tools/test_mapjob.py": {
+   "reportArgumentType": 21,
+   "reportCallIssue": 10,
+   "reportGeneralTypeIssues": 1,
+   "reportIndexIssue": 2
+  },
+  "tools/test_maplinux.py": {
+   "reportArgumentType": 3,
+   "reportAttributeAccessIssue": 52,
+   "reportOptionalMemberAccess": 3
+  },
+  "tools/test_mapneeds.py": {
+   "reportArgumentType": 1,
+   "reportOperatorIssue": 9,
+   "reportOptionalMemberAccess": 7,
+   "reportOptionalSubscript": 6
+  },
+  "tools/test_mappipeline.py": {
+   "reportAttributeAccessIssue": 25,
+   "reportOptionalOperand": 1
+  },
+  "tools/test_mapsetup.py": {
+   "reportOptionalMemberAccess": 2
+  },
+  "tools/test_mapshape.py": {
+   "reportOperatorIssue": 18
+  },
+  "tools/test_mapsign.py": {
+   "reportAttributeAccessIssue": 1
+  },
+  "tools/test_mapverify.py": {
+   "reportOptionalMemberAccess": 1
+  },
+  "tools/test_ownfolder.py": {
+   "reportArgumentType": 1,
+   "reportOptionalMemberAccess": 2
+  },
+  "tools/test_package_address.py": {
+   "reportArgumentType": 1,
+   "reportCallIssue": 1,
+   "reportOptionalSubscript": 3
+  },
+  "tools/test_release.py": {
+   "reportArgumentType": 4,
+   "reportAttributeAccessIssue": 5,
+   "reportOperatorIssue": 3,
+   "reportOptionalMemberAccess": 1,
+   "reportOptionalSubscript": 8
+  },
+  "tools/test_testguard.py": {
+   "reportAttributeAccessIssue": 4
+  },
+  "tools/testguard.py": {
+   "reportArgumentType": 1
+  },
+  "tools/xref.py": {
+   "reportArgumentType": 2
+  },
+  "website/build.py": {
+   "reportOptionalMemberAccess": 1,
+   "reportOptionalSubscript": 1
+  }
+ },
+ "ruff": {
+  "launcher/tests/test_launcher.py": {
+   "B006": 1,
+   "F401": 1
+  },
+  "launcher/tests/test_mac_takeover.py": {
+   "F841": 1
+  },
+  "launcher/updater.py": {
+   "F401": 1,
+   "F811": 1
+  },
+  "patcher/linux.py": {
+   "F541": 1
+  },
+  "patcher/linux_update.py": {
+   "F821": 1
+  },
+  "patcher/mac_ui_symbols.py": {
+   "B020": 1
+  },
+  "patcher/macho.py": {
+   "B020": 1
+  },
+  "patcher/phxpatch.py": {
+   "B020": 1,
+   "F541": 1
+  },
+  "patcher/tests/test_canary_102180.py": {
+   "B006": 1
+  },
+  "patcher/tests/test_channel_list_click.py": {
+   "B006": 2
+  },
+  "patcher/tests/test_linux_crash.py": {
+   "F841": 1
+  },
+  "patcher/tests/test_mapapply.py": {
+   "F401": 1
+  },
+  "patcher/tests/test_member_rows.py": {
+   "B006": 1
+  },
+  "patcher/tests/test_spoiler_is_open.py": {
+   "B006": 1
+  },
+  "patcher/winarm64_patch.py": {
+   "F401": 1
+  },
+  "tools/mapbehind.py": {
+   "F401": 1
+  }
+ },
+ "tsc": {
+  "runtime/plugins/betterFormatting/index.tsx": {
+   "TS2322": 1,
+   "TS2724": 1
+  },
+  "runtime/plugins/betterRoleContext/index.tsx": {
+   "TS2322": 2,
+   "TS2347": 1
+  },
+  "runtime/plugins/biggerStreamPreview/index.tsx": {
+   "TS2305": 1
+  },
+  "runtime/plugins/clearURLs/index.ts": {
+   "TS2305": 1
+  },
+  "runtime/plugins/clientTheme/index.tsx": {
+   "TS2322": 2
+  },
+  "runtime/plugins/copyUserMention/index.tsx": {
+   "TS2305": 2
+  },
+  "runtime/plugins/copyUserURLs/index.tsx": {
+   "TS2305": 3
+  },
+  "runtime/plugins/customCommands/index.tsx": {
+   "TS2322": 31,
+   "TS2554": 1
+  },
+  "runtime/plugins/customRPC/RpcSettings.tsx": {
+   "TS2322": 37,
+   "TS2347": 1
+  },
+  "runtime/plugins/customRPC/index.tsx": {
+   "TS2345": 1,
+   "TS2347": 1,
+   "TS2749": 1
+  },
+  "runtime/plugins/editUsers/data.ts": {
+   "TS2347": 1
+  },
+  "runtime/plugins/editUsers/modal.tsx": {
+   "TS2322": 7,
+   "TS2347": 1
+  },
+  "runtime/plugins/expressionManager/index.tsx": {
+   "TS2322": 4,
+   "TS2347": 3
+  },
+  "runtime/plugins/fakeProfileThemes/index.tsx": {
+   "TS2322": 7
+  },
+  "runtime/plugins/gifProviderSwitcher/command.tsx": {
+   "TS2322": 1
+  },
+  "runtime/plugins/greetStickerPicker/index.tsx": {
+   "TS2347": 1
+  },
+  "runtime/plugins/implicitRelationships/index.tsx": {
+   "TS2322": 4,
+   "TS2347": 1
+  },
+  "runtime/plugins/jumpToTop/index.tsx": {
+   "TS2322": 1,
+   "TS2353": 1,
+   "TS2724": 1
+  },
+  "runtime/plugins/keepCurrentChannel/index.ts": {
+   "TS2558": 1
+  },
+  "runtime/plugins/messageClickActions/index.ts": {
+   "TS2339": 1
+  },
+  "runtime/plugins/messageLatency/index.tsx": {
+   "TS2322": 1
+  },
+  "runtime/plugins/messageLinkEmbeds/index.tsx": {
+   "TS2322": 1
+  },
+  "runtime/plugins/messageLogger/index.tsx": {
+   "TS2305": 1,
+   "TS2322": 3
+  },
+  "runtime/plugins/musicRichPresence/index.tsx": {
+   "TS2322": 11,
+   "TS2345": 1
+  },
+  "runtime/plugins/noReplyMention/index.tsx": {
+   "TS2305": 1
+  },
+  "runtime/plugins/openInApp/index.ts": {
+   "TS2614": 1
+  },
+  "runtime/plugins/pauseInvitesForever/index.tsx": {
+   "TS2322": 1
+  },
+  "runtime/plugins/permissionsViewer/components/RolesAndUsersPermissions.tsx": {
+   "TS2322": 2
+  },
+  "runtime/plugins/petpet/index.ts": {
+   "TS2749": 1
+  },
+  "runtime/plugins/pictureInPicture/index.tsx": {
+   "TS2322": 1
+  },
+  "runtime/plugins/pinDms/components/CreateCategoryModal.tsx": {
+   "TS2322": 4
+  },
+  "runtime/plugins/pinDms/components/contextMenu.tsx": {
+   "TS2305": 1
+  },
+  "runtime/plugins/platformIndicators/index.tsx": {
+   "TS2305": 1,
+   "TS2322": 1,
+   "TS2554": 2,
+   "TS2724": 1
+  },
+  "runtime/plugins/previewMessage/index.tsx": {
+   "TS2322": 1,
+   "TS2554": 1,
+   "TS2724": 1
+  },
+  "runtime/plugins/quickReply/index.ts": {
+   "TS2305": 1,
+   "TS2339": 2,
+   "TS2353": 1,
+   "TS2554": 1
+  },
+  "runtime/plugins/relationshipNotifier/types.ts": {
+   "TS2305": 1
+  },
+  "runtime/plugins/relationshipNotifier/utils.ts": {
+   "TS2305": 1,
+   "TS2339": 2
+  },
+  "runtime/plugins/replaceGoogleSearch/index.tsx": {
+   "TS2554": 1
+  },
+  "runtime/plugins/reverseImageSearch/index.tsx": {
+   "TS2554": 1
+  },
+  "runtime/plugins/reviewDB/index.tsx": {
+   "TS2305": 1,
+   "TS2322": 16,
+   "TS2347": 4,
+   "TS2558": 1
+  },
+  "runtime/plugins/sendTimestamps/index.tsx": {
+   "TS2322": 5,
+   "TS2347": 2,
+   "TS2724": 1
+  },
+  "runtime/plugins/serverInfo/GuildInfoModal.tsx": {
+   "TS2322": 5,
+   "TS2339": 1,
+   "TS2347": 3
+  },
+  "runtime/plugins/showHiddenThings/index.tsx": {
+   "TS2614": 1
+  },
+  "runtime/plugins/silentMessageToggle/index.tsx": {
+   "TS2322": 1,
+   "TS2614": 1,
+   "TS2724": 1
+  },
+  "runtime/plugins/silentTyping/index.tsx": {
+   "TS2322": 1,
+   "TS2614": 1,
+   "TS2724": 1
+  },
+  "runtime/plugins/spotifyControls/PlayerComponent.tsx": {
+   "TS2322": 5
+  },
+  "runtime/plugins/spotifyShareCommands/index.ts": {
+   "TS2554": 1
+  },
+  "runtime/plugins/textReplace/index.tsx": {
+   "TS2322": 21
+  },
+  "runtime/plugins/translate/index.tsx": {
+   "TS2322": 6,
+   "TS2724": 1
+  },
+  "runtime/plugins/unindent/index.ts": {
+   "TS2305": 1
+  },
+  "runtime/plugins/updater/index.tsx": {
+   "TS2322": 17
+  },
+  "runtime/plugins/userVoiceShow/index.tsx": {
+   "TS2322": 1,
+   "TS2339": 1
+  },
+  "runtime/plugins/vcNarrator/index.tsx": {
+   "TS2322": 8
+  },
+  "runtime/plugins/viewIcons/index.tsx": {
+   "TS2305": 4
+  },
+  "runtime/plugins/viewRaw/index.tsx": {
+   "TS2322": 4
+  },
+  "runtime/plugins/voiceDownload/index.tsx": {
+   "TS2554": 1
+  },
+  "runtime/plugins/voiceMessages/index.ts": {
+   "TS2554": 1
+  },
+  "runtime/plugins/voiceMessages/opusLevels.ts": {
+   "TS2322": 1
+  },
+  "runtime/plugins/whoReacted/index.tsx": {
+   "TS2339": 6
+  },
+  "runtime/plugins/xsOverlay/index.tsx": {
+   "TS2322": 1
+  }
+ }
+}

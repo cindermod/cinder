@@ -1,114 +1,67 @@
-"""Which of Discord's constructors of a Select option Cinder may call (phxpatch._select_option_takes_label):
-the one that moves the label it gets by pointer into the option as it is. The code is 2.0.101989's, up
-to where the constructors stop differing. The real builds are checked by test_build_scans.py.
+"""The Linux finder of SelectOption::new (ui_select_option_new_str): the function Cinder calls with the
+label as text, not its twin that takes a pointer to a string object. Made-up code, no Discord files.
+The same cases as in scanner/src/finders/native.rs.  python -m pytest patcher/tests/test_select_option.py"""
+import os
+import sys
+from types import SimpleNamespace
 
-Run with `python -m pytest patcher/tests` or `python patcher/tests/test_select_option.py`.
-"""
-import os, sys
-from collections import namedtuple
+import pytest
 
-PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PATCHER)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import phxpatch  # noqa: E402
 
-I = namedtuple("I", "mnemonic op_str")
+STRS = """10 push rbx
+14 mov r14, r8
+18 mov r15, rcx
+1c mov rbx, rdi
+20 call 0x900
+24 mov rsi, r15
+28 mov rdx, r14
+2c call 0x900
+30 lea rax, [rip + 0x500]
+34 je 0x3c
+38 mov rax, rbx
+3c ret"""
+TWIN = """50 push rbx
+54 mov r14, rcx
+58 mov rbx, rdi
+5c call 0x900
+60 mov rax, qword ptr [r14 + 0x10]
+64 ret"""
 
 
-def takes(code):
-    return phxpatch._select_option_takes_label([I(*line.strip().partition(" ")[::2]) for line in code.strip().splitlines()])
+def code(lines):
+    out = []
+    for line in lines.splitlines():
+        address, mnemonic, *ops = line.split(" ", 2)
+        out.append(SimpleNamespace(address=int(address, 16), mnemonic=mnemonic, op_str=ops[0] if ops else ""))
+    return out
 
 
-# 0x8de7399, new(out, value, len, &label): 54 calls
-RIGHT = """
-    mov qword ptr [rbp - 8], r9
-    mov rsi, rcx
-    lea rcx, [rbp - 0x20]
-    call 0xdce5663
-    nop
-    mov rcx, qword ptr [rbp - 8]
-    mov rax, qword ptr [rcx + 0x10]
-    mov qword ptr [rsi + 0x50], rax
-    movups xmm0, xmmword ptr [rcx]
-    movups xmmword ptr [rsi + 0x40], xmm0
-    movups xmm0, xmmword ptr [rbp - 0x20]
-    movups xmmword ptr [rsi + 0x28], xmm0
-    mov word ptr [rsi + 0x130], 0xffff
-    ret
-"""
-# 0xe08ddf7, new(out, value, len, label, label_len): 58 calls, the most of all
-LABEL_AS_STR = """
-    mov rdi, r9
-    mov rsi, rcx
-    mov rbx, qword ptr [rbp + 0x50]
-    lea rcx, [rbp - 0x18]
-    call 0xdce5663
-    lea rcx, [rbp - 0x30]
-    mov rdx, rdi
-    mov r8, rbx
-    call 0xdce5663
-    movups xmm0, xmmword ptr [rbp - 0x18]
-    movups xmmword ptr [rsi + 0x28], xmm0
-    movups xmm0, xmmword ptr [rbp - 0x30]
-    movups xmmword ptr [rsi + 0x40], xmm0
-    mov rax, qword ptr [rbp - 0x20]
-    mov qword ptr [rsi + 0x50], rax
-    ret
-"""
-# 0x8de7482, new(out, value, len, String): the label is an owned String it converts
-LABEL_AS_STRING = """
-    mov qword ptr [rbp + 0x10], r9
-    mov rsi, rcx
-    lea rcx, [rbp - 8]
-    call 0xdce5663
-    mov rax, qword ptr [rbp + 0x10]
-    mov r8, qword ptr [rax + 0x10]
-    movups xmm0, xmmword ptr [rax]
-    movaps xmmword ptr [rbp - 0x20], xmm0
-    mov rdx, qword ptr [rbp - 0x18]
-    lea rcx, [rbp - 0x58]
-    call 0xdce5663
-    movaps xmm0, xmmword ptr [rbp - 0x40]
-    movups xmmword ptr [rsi + 0x40], xmm0
-    mov qword ptr [rsi + 0x50], rax
-    ret
-"""
+def test_it_takes_the_label_as_text():
+    assert phxpatch._lx_takes_two_strs(code(STRS))
+    assert not phxpatch._lx_takes_two_strs(code(TWIN))
+    assert not phxpatch._lx_takes_two_strs(code("10 mov r14, r8\n14 mov qword ptr [rbx], r14\n18 ret"))   # kept, but no &str's length
+    assert not phxpatch._lx_takes_two_strs([])
 
 
-def test_only_the_label_moved_over_as_it_is():
-    assert takes(RIGHT)
-    assert not takes(LABEL_AS_STR)
-    # the old check, the exact slot of r9, would have taken this one in this frame
-    assert not takes(LABEL_AS_STRING)
-    assert not takes(LABEL_AS_STRING.replace("rbp + 0x10", "rbp - 8"))
+def test_copies_of_one_function_are_one_and_two_kinds_are_none():
+    one = phxpatch._lx_code(code(STRS))
+    copy = phxpatch._lx_code(code(STRS.replace("10 push", "110 push").replace("je 0x3c", "je 0x13c").replace("0x500", "0x400")))
+    other = phxpatch._lx_code(code(STRS.replace("28 mov rdx, r14\n2c call 0x900", "28 mov rdx, r14\n2c call 0x908")))
+    assert one == copy != other
+    pick = phxpatch._lx_one_function
+    assert pick([(0x10, one, 18), (0x110, copy, 43)], "x") == 0x110 and pick([(0x10, one, 1)], "x") == 0x10
+    assert pick([(0x110, copy, 7), (0x10, one, 7)], "x") == 0x10                  # the lowest on a tie, as in cinder-scan
+    with pytest.raises(phxpatch.PatchError, match="2 different functions fit"):    # the most called one is no answer
+        pick([(0x10, one, 1), (0x110, copy, 2), (0x210, other, 500)], "x")
+    with pytest.raises(phxpatch.PatchError, match="not found"):
+        pick([], "x")
 
 
-def test_any_register_or_slot_will_do():
-    for where in ("qword ptr [rbp + 0x48]", "qword ptr [rsp + 0x28]", "rdi", "r14"):
-        assert takes(RIGHT.replace("qword ptr [rbp - 8]", where)), where
-    # kept in a register and read through it directly
-    kept = RIGHT.replace("mov qword ptr [rbp - 8], r9", "mov rdi, r9").replace("    mov rcx, qword ptr [rbp - 8]\n", "") \
-        .replace("[rcx + 0x10]", "[rdi + 0x10]").replace("xmmword ptr [rcx]", "xmmword ptr [rdi]")
-    assert takes(kept)
-    # but not in one the call may change
-    assert not takes(kept.replace("rdi", "r10"))
-
-
-def test_what_differs_is_refused():
-    def without(line):
-        assert line in RIGHT
-        return RIGHT.replace(line, "nop")
-    for line in ("mov qword ptr [rsi + 0x50], rax", "movups xmmword ptr [rsi + 0x40], xmm0", "mov rsi, rcx",
-                 "mov rcx, qword ptr [rbp - 8]", "call 0xdce5663"):
-        assert not takes(without(line)), line
-    assert not takes(RIGHT.replace("[rsi + 0x40]", "[rsi + 0x58]")), "the label somewhere else"
-    assert not takes(RIGHT.replace("[rcx + 0x10]", "[rcx + 8]")), "another part of it"
-    assert not takes(RIGHT.replace("    lea rcx, [rbp - 0x20]", "    mov rdx, qword ptr [rdx + 8]\n    lea rcx, [rbp - 0x20]")), "the value by pointer"
-    assert not takes(RIGHT.replace("    mov qword ptr [rsi + 0x50], rax", "    xor eax, eax\n    mov qword ptr [rsi + 0x50], rax")), "overwritten on the way"
-    assert not takes(RIGHT.replace("    ret", "    call 0x1160\n    ret")), "a second call: it converts or drops something"
-
-
-if __name__ == "__main__":
-    for k, v in list(globals().items()):
-        if k.startswith("test_"):
-            v()
-    print("ok")
+def test_a_miss_is_only_this_symbols(monkeypatch):
+    found = {"ui_select_new": 1, "ui_app_notify": 2, "_option_error": "ui_select_option_new_str: 2 different functions fit"}
+    monkeypatch.setattr(phxpatch, "_linux_native", lambda img: found)
+    assert phxpatch._lxn("ui_select_new")(None) == 1 and phxpatch._lxn("ui_app_notify")(None) == 2
+    with pytest.raises(phxpatch.PatchError, match="2 different functions fit"):
+        phxpatch._lxn("ui_select_option_new_str")(None)

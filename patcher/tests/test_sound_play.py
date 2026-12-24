@@ -5,6 +5,7 @@ test_build_scans.py; these are the cases a build could bring.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_sound_play.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, sys
 from collections import namedtuple
 
@@ -173,6 +174,15 @@ def test_the_rings_command():
     assert not ok(RING + [I("lea", "rcx, [rbp + 0x20]")])                       # rcx is something else by the call
     assert not ok(swap(RING, 5, I("mov", "qword ptr [rcx + 8], rax")))          # the tag elsewhere
     assert not ok(RING[:5] + [I("xor", "eax, eax")] + RING[5:])                 # rax is not the tag any more
+
+
+def test_the_rings_command_on_102180():
+    ok = phxpatch._ring_command
+    new = RING[:4] + [I("mov", "qword ptr [rcx], 2")]
+    assert ok(RING) == 0x8000000000000000 and ok(new) == 2
+    for tag in ("3", "0", "0x20"):
+        assert ok(RING[:4] + [I("mov", f"qword ptr [rcx], {tag}")]) is None
+    assert ok(swap(new, 4, I("mov", "dword ptr [rcx], 2"))) is None      # half of it may be anything
 
 
 def test_a_voice_sounds_volume():

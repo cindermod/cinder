@@ -1,7 +1,7 @@
 // NotificationVolume's native side (plugins/notificationVolume/native.cpp) with core/plugins.cpp,
 // without Phoenix: when Cinder starts it (the startup gate), the hooks it makes and undoes, the
 // volume it passes on, and that every other argument reaches Phoenix's player unchanged. For the
-// ring and the call sounds, that only the one float changes in the command or the caller's stack.
+// ring, that only the one float changes in its command. That no sound is scaled twice or by halves.
 // Settings, symbols, MinHook and the pre-hook stub are stubbed below; Phoenix's player is a fake
 // that records its arguments.
 //   sh test/notificationvolume_native_test.sh   (from runtime/; Linux)
@@ -18,6 +18,7 @@
 #include "core/plugins.h"
 #include "core/prehook.h"
 #include "json.hpp"
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -40,11 +41,16 @@ void vp_log(const char* fmt, ...) {
 }
 const char* cinder_build() { return g_build.c_str(); }
 uint8_t* cinder_symbol_opt(const char* name) { auto it = g_symbols.find(name); return it == g_symbols.end() ? nullptr : it->second; }
-bool cinder_plugin_enabled(const char* plugin, bool) { return strcmp(plugin, "NotificationVolume") == 0 && g_enabled; }
+static int g_reads = 0;                    // of the settings, the generation aside
+static void (*g_during_read)() = nullptr;  // what "another thread" does while the volume is read
+bool cinder_plugin_enabled(const char* plugin, bool) { g_reads++; return strcmp(plugin, "NotificationVolume") == 0 && g_enabled; }
 unsigned cinder_settings_generation() { return g_gen; }
 nlohmann::json cinder_setting(const char* plugin, const char* key) {
+    g_reads++;
     if (strcmp(plugin, "NotificationVolume") != 0 || !g_settings.contains(key)) return nullptr;
-    return g_settings[key];
+    nlohmann::json v = g_settings[key];
+    if (auto other = g_during_read) { g_during_read = nullptr; other(); }
+    return v;
 }
 
 // Phoenix's player: records every argument, returns a marker.
@@ -62,6 +68,7 @@ struct Hook { void* detour; bool enabled; };
 static std::map<void*, Hook> g_hooks;
 static int g_calls = 0, g_fail_at = 0;
 static bool fails() { return ++g_calls == g_fail_at; }
+// (g_shot_fn, g_loop_fn: the audio thread's own play and loop, in the map but never to be hooked)
 static uint8_t g_play_fn[16], g_send_fn[16], g_shot_fn[16], g_loop_fn[16];
 // The trampoline MinHook makes for a pre-hooked function: one of its own for each.
 static void* trampoline(void* target) { return (uint8_t*)target + 8; }
@@ -109,23 +116,24 @@ static bool logged(const char* what) {
 }
 static bool on(void* fn) { return g_hooks.count(fn) && g_hooks[fn].enabled; }
 static bool only_play() { return g_hooks.size() == 1 && on(g_play_fn); }
-static bool hooked() { return g_hooks.size() == 4 && on(g_play_fn) && on(g_send_fn) && on(g_shot_fn) && on(g_loop_fn); }
-// Runs fn's pre-hook as its stub would, on a copy of `mem` (64-bit words: a command, or the stack
-// from the return address up); true when only the float at byte `at` changed (at < 0: nothing).
-static bool prehook(void* fn, bool stack, const std::vector<uint64_t>& mem, int at, float* got) {
-    size_t i = 0;
-    while (i < g_stubs.size() && g_hooks[fn].detour != g_stub_code[i]) i++;
-    if (i == g_stubs.size()) return false;
-    std::vector<uint64_t> m = mem, other(16, 0x5a5a5a5a5a5a5a5aull), other0 = other;
-    uintptr_t p = (uintptr_t)m.data(), o = (uintptr_t)other.data();
-    g_stubs[i].cb(g_stubs[i].ctx, stack ? o : p, o, o, o, stack ? p : o);
+static bool hooked() { return g_hooks.size() == 2 && on(g_play_fn) && on(g_send_fn); }
+// Runs the pre-hook of sound_send as its stub would, on a copy of the command `cmd`; true when only
+// the float at byte `at` changed (at < 0: nothing).
+static bool sent(const std::vector<uint64_t>& cmd, int at, float* got) {
+    if (g_stubs.size() != 1 || g_hooks[g_send_fn].detour != g_stub_code[0]) return false;
+    std::vector<uint64_t> m = cmd, other(16, 0x5a5a5a5a5a5a5a5aull), other0 = other;
+    uintptr_t o = (uintptr_t)other.data();
+    g_stubs[0].cb(g_stubs[0].ctx, (uintptr_t)m.data(), o, o, o, o);
     if (at >= 0) {
         memcpy(got, (uint8_t*)m.data() + at, 4);
-        memcpy((uint8_t*)m.data() + at, (const uint8_t*)mem.data() + at, 4);
+        memcpy((uint8_t*)m.data() + at, (const uint8_t*)cmd.data() + at, 4);
     }
-    return m == mem && other == other0;
+    return m == cmd && other == other0;
 }
 static void settings(nlohmann::json s) { g_settings = std::move(s); g_gen++; }
+static void enable(bool on) { g_enabled = on; g_gen++; }
+// Phoenix multiplies the samples by the volume once: `got` is `share` of the amplitude of `vol`.
+static bool leaves(float got, float vol, float share) { return got >= 0 && std::fabs(got - vol * share) < 1e-6f; }
 static uint32_t bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 
 // Calls the hook with distinct patterns in every argument; true when Phoenix's player got each
@@ -141,6 +149,8 @@ static bool forwards(play p, float vol, float* got) {
     return r == 0x0123456789abcdefull;
 }
 
+static play g_play_hook;
+
 int main() {
     // Startup: off the baseline build, vpcore.cpp runs cinder_install_native_patches(true), so on
     // 2.0.101989 only portable native patches install. This one must.
@@ -153,12 +163,9 @@ int main() {
         return 1;
     }
     play p = (play)g_hooks[g_play_fn].detour;
-    CHECK(logged("ring and call sound hooks MH_OK"));
-    // Each stub jumps through the slot MinHook put that function's trampoline in.
-    CHECK(g_stubs.size() == 3);
-    for (void* fn : {g_send_fn, g_shot_fn, g_loop_fn})
-        for (size_t i = 0; i < g_stubs.size(); i++)
-            if (g_hooks[fn].detour == g_stub_code[i]) CHECK(*g_stubs[i].tramp == trampoline(fn));
+    CHECK(logged("NotificationVolume: ring hook MH_OK"));
+    // The stub jumps through the slot MinHook put sound_send's trampoline in.
+    CHECK(g_stubs.size() == 1 && g_hooks[g_send_fn].detour == g_stub_code[0] && *g_stubs[0].tramp == trampoline(g_send_fn));
     const std::map<void*, Hook> installed = g_hooks;
     const std::vector<Stub> stubs = g_stubs;
 
@@ -172,6 +179,9 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NotificationVolume: off, the sound player was not compared on"));
     }
+    reset("phoenix-2.0.102170");   // compared as well
+    cinder_install_native_patches(true);
+    CHECK(hooked() && logged("NotificationVolume: ring hook MH_OK"));
 
     // 2.0.101989 without the symbol: nothing hooked.
     reset("phoenix-2.0.101989", false);
@@ -179,27 +189,31 @@ int main() {
     CHECK(g_hooks.empty());
     CHECK(logged("sound player not found"));
 
-    // A map from before the ring and call sounds were found, or no pre-hook stubs: the player alone.
-    for (const char* missing : {"sound_send", "voice_sound_play", "voice_sound_loop"}) {
-        reset("phoenix-2.0.101989");
-        g_symbols.erase(missing);
+    // Without sound_send, or no pre-hook stub, or its MinHook calls failing: the player alone, which
+    // still leaves the whole share (below); the ring keeps Phoenix's volume.
+    auto player_alone = [](const char* why) {
         cinder_install_native_patches(true);
-        CHECK(only_play());
-        CHECK(logged((std::string(missing) + " not found on this build, the ring and call sounds keep").c_str()));
-    }
-    for (int n = 1; n <= 3; n++) {
-        reset("phoenix-2.0.101989");
-        g_no_stub = n;
-        cinder_install_native_patches(true);
-        CHECK(only_play() && logged("no pre-hook stub"));
-    }
-    // One of their six MinHook calls failing: none of the three, and the player's hook stays.
-    for (int at = 3; at <= 8; at++) {
+        CHECK(only_play() && logged("NotificationVolume: hook MH_OK") && logged(why));
+        settings({{"notificationVolume", 50}});
+        float v = -1;
+        CHECK(forwards((play)g_hooks[g_play_fn].detour, 0.8f, &v) && v == 0.4f);
+    };
+    reset("phoenix-2.0.101989");
+    g_symbols.erase("sound_send");
+    player_alone("sound_send not found on this build, the ring keeps its volume");
+    reset("phoenix-2.0.101989");
+    g_no_stub = 1;
+    player_alone("no pre-hook stub, the ring keeps its volume");
+    for (int at = 3; at <= 4; at++) {
         reset("phoenix-2.0.101989", true, at);
-        cinder_install_native_patches(true);
-        CHECK(only_play());
-        CHECK(logged("NotificationVolume: hook MH_OK") && logged("ring and call sound hooks failed"));
+        player_alone("ring hook failed");
     }
+    // The audio thread's own functions are not needed: a map without them changes nothing.
+    reset("phoenix-2.0.101989");
+    g_symbols.erase("voice_sound_play");
+    g_symbols.erase("voice_sound_loop");
+    cinder_install_native_patches(true);
+    CHECK(hooked());
 
     // The player's MinHook calls failing: nothing left behind, and the others not tried.
     for (int at = 1; at <= 2; at++) {
@@ -211,7 +225,7 @@ int main() {
 
     // The volume (detour from the first install), and every other argument as it came.
     float got = -1;
-    g_enabled = true;
+    enable(true);
     settings(nlohmann::json::object());
     CHECK(forwards(p, 0.8f, &got) && bits(got) == bits(0.8f));          // unset: 100, unchanged
     settings({{"notificationVolume", 100}});
@@ -219,10 +233,20 @@ int main() {
     CHECK(forwards(p, odd, &got) && bits(got) == bits(odd));            // 100: bit for bit Phoenix's
     CHECK(forwards(p, 1.7f, &got) && bits(got) == bits(1.7f));          // (not clamped either)
     settings({{"notificationVolume", 50}});
-    CHECK(forwards(p, 0.8f, &got) && got == 0.4f);
+    CHECK(forwards(p, 1.0f, &got) && got == 0.5f);
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f));
     CHECK(forwards(p, 0.0f, &got) && got == 0.0f);
+    settings({{"notificationVolume", 25}});
+    CHECK(forwards(p, 1.0f, &got) && got == 0.25f);
     settings({{"notificationVolume", 25.5}});
-    CHECK(forwards(p, 1.0f, &got) && std::fabs(got - 0.255f) < 1e-6f); // the slider is not whole
+    CHECK(forwards(p, 1.0f, &got) && leaves(got, 1.0f, 0.255f));       // the slider is not whole
+    // Whatever Phoenix's own volume is (up to 1), the share is the setting's: the limit of 1 is not
+    // in the way, and it is never louder than Phoenix's.
+    for (int pct = 1; pct < 100; pct++) {
+        settings({{"notificationVolume", pct}});
+        for (float vol : {0.05f, 0.3f, 0.8f, 1.0f})
+            CHECK(forwards(p, vol, &got) && leaves(got, vol, pct / 100.0f) && got < vol);
+    }
     settings({{"notificationVolume", 0}});
     CHECK(forwards(p, 0.8f, &got) && got == 0.0f);
     settings({{"notificationVolume", 90}});
@@ -242,48 +266,82 @@ int main() {
 
     // Read again only when the settings change.
     settings({{"notificationVolume", 50}});
-    CHECK(forwards(p, 0.8f, &got) && got == 0.4f);
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f));
     g_settings = {{"notificationVolume", 25}};
-    CHECK(forwards(p, 0.8f, &got) && got == 0.4f);
+    g_reads = 0;
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f) && g_reads == 0);
     g_gen++;
+    CHECK(forwards(p, 0.8f, &got) && got == 0.2f && g_reads == 2);
+    enable(false);
+    CHECK(forwards(p, 0.8f, &got) && bits(got) == bits(0.8f));
+    g_reads = 0;
+    CHECK(forwards(p, 0.8f, &got) && bits(got) == bits(0.8f) && g_reads == 0);   // off is cached too
+    enable(true);
     CHECK(forwards(p, 0.8f, &got) && got == 0.2f);
 
-    // The ring's command and the call sounds' stacks, with every other byte set to something.
+    // The setting changes while one sound reads it, and another sound plays with the new one: the
+    // first one's late, old answer is not kept.
+    g_play_hook = p;
+    settings({{"notificationVolume", 50}});
+    g_during_read = [] {
+        settings({{"notificationVolume", 25}});
+        float other = -1;
+        CHECK(forwards(g_play_hook, 0.8f, &other) && other == 0.2f);
+    };
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f) && !g_during_read);
+    CHECK(forwards(p, 0.8f, &got) && got == 0.2f);
+
+    // The ring's command, with every other byte set to something.
     g_hooks = installed;
     g_stubs = stubs;
     auto with = [](std::vector<uint64_t> m, size_t at, float v) { memcpy((uint8_t*)m.data() + at, &v, 4); return m; };
-    std::vector<uint64_t> words;
-    for (uint64_t i = 0; i < 16; i++) words.push_back(0xc1c2c3c4c5c6c700ull + i);
-    std::vector<uint64_t> ring = words;
+    std::vector<uint64_t> ring;
+    for (uint64_t i = 0; i < 16; i++) ring.push_back(0xc1c2c3c4c5c6c700ull + i);
     ring[0] = 0x8000000000000000ull;
-    struct { void* fn; bool stack; std::vector<uint64_t> mem; int at; } sounds[] = {
-        {g_send_fn, false, ring, 0x18}, {g_shot_fn, true, words, 0x48}, {g_loop_fn, true, words, 0x28}};
     const float nan = std::numeric_limits<float>::quiet_NaN();
-    for (auto& s : sounds) {
-        settings({{"notificationVolume", 50}});
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.8f), s.at, &got) && got == 0.4f);
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.0f), s.at, &got) && got == 0.0f);   // the silent loop
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 3.0f), s.at, &got) && got == 1.5f);   // half of Phoenix's, not capped
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, -0.5f), s.at, &got) && got == 0.0f);
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, nan), s.at, &got) && got == 0.0f);
-        settings({{"notificationVolume", 0}});
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.8f), s.at, &got) && got == 0.0f);
-        settings({{"notificationVolume", 100}});
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 1.7f), -1, nullptr));                 // as it came
-        settings({{"notificationVolume", 50}});
-        g_enabled = false;
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.8f), -1, nullptr));
-        g_enabled = true;
+    settings({{"notificationVolume", 50}});
+    CHECK(sent(with(ring, 0x18, 0.8f), 0x18, &got) && got == 0.4f);
+    CHECK(sent(with(ring, 0x18, 1.0f), 0x18, &got) && got == 0.5f);
+    CHECK(sent(with(ring, 0x18, 0.0f), 0x18, &got) && got == 0.0f);
+    CHECK(sent(with(ring, 0x18, 3.0f), 0x18, &got) && got == 1.5f);     // half of Phoenix's, not capped
+    CHECK(sent(with(ring, 0x18, -0.5f), 0x18, &got) && got == 0.0f);
+    CHECK(sent(with(ring, 0x18, nan), 0x18, &got) && got == 0.0f);
+    settings({{"notificationVolume", 100}});
+    CHECK(sent(with(ring, 0x18, 1.7f), -1, nullptr));                   // as it came
+    settings({{"notificationVolume", 50}});
+    enable(false);
+    CHECK(sent(with(ring, 0x18, 0.8f), -1, nullptr));
+    enable(true);
+
+    // Each way a sound takes, from where it starts to the audio thread: scaled once. A sound of the
+    // player's goes through both hooks, as its command (tag 1, volume at +0x48) is sent by sound_send.
+    // What the audio thread calls then has no hook (hooked() above).
+    for (int pct : {100, 50, 25, 0}) {
+        settings({{"notificationVolume", pct}});
+        const float share = pct / 100.0f;
+        CHECK(forwards(p, 0.8f, &got) && got == 0.8f * share);
+        std::vector<uint64_t> cmd = with(ring, 0x48, got);
+        cmd[0] = 0x8000000000000001ull;
+        CHECK(sent(cmd, -1, nullptr));
+        CHECK(sent(with(ring, 0x18, 0.8f), pct == 100 ? -1 : 0x18, &got) && (pct == 100 || got == 0.8f * share));
+        // Every other command goes as it came: previews (3), soundboard sounds (4 to 7), the stage's
+        // waiting music (12), and the rest.
+        for (uint64_t tag = 2; tag <= 17; tag++) {
+            std::vector<uint64_t> c = ring;
+            for (size_t at = 8; at < 0x80; at += 4) c = with(c, at, 0.8f);
+            c[0] = 0x8000000000000000ull | tag;
+            CHECK(sent(c, -1, nullptr));
+        }
+        for (uint64_t tag : {0ull, 7ull}) {
+            std::vector<uint64_t> c = with(ring, 0x18, 0.8f);
+            c[0] = tag;
+            CHECK(sent(c, -1, nullptr));
+        }
     }
-    // Every other command goes as it came, sound_play's Play (tag 1, scaled before) included.
-    for (uint64_t tag : {0x8000000000000001ull, 0x8000000000000002ull, 0x800000000000000full, 0ull, 7ull}) {
-        std::vector<uint64_t> cmd = with(ring, 0x18, 0.8f);
-        cmd[0] = tag;
-        CHECK(prehook(g_send_fn, false, cmd, -1, nullptr));
-    }
+    settings({{"notificationVolume", 50}});
 
     // Off: Phoenix's call as it came, once.
-    g_enabled = false;
+    enable(false);
     g_play_calls = 0;
     CHECK(forwards(p, 0.8f, &got) && bits(got) == bits(0.8f) && g_play_calls == 1);
 

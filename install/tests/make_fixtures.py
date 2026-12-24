@@ -1,6 +1,9 @@
 """Fake release, fake Discord packages and a fake Discord API for the installers' --dry-run tests.
 
-  python install/tests/make_fixtures.py OUT
+  python install/tests/make_fixtures.py [OUT]
+
+OUT must be new or empty: nothing is ever deleted here, so a folder with anything in it is refused.
+Without OUT a new temporary folder is made; the last line says where.
 
 OUT/release        a release made by make_manifest.py from fake assets (CINDER_BASE_URL for the test)
 OUT/fixtures       stand-ins for Discord's servers (CINDER_FIXTURES): <host>/<path> per URL, and
@@ -13,13 +16,13 @@ OUT/scan-detail*.txt  a scan's records (CINDER_TEST_SCAN), written by the patche
 
 The fake Phoenix packages are real .distro files (a brotli-compressed tar with files/...), so the
 installers' download, SHA-256 check and unpacking run for real; only the install steps are dry.
-Needs the pip brotli module, the brotli command (Git Bash has it) or PowerShell 7 to compress them.
+Needs the pip brotli module, the brotli command (Git Bash has it), node or PowerShell 7 to compress them.
 
 On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with .NET Framework's
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import io, json, os, shutil, subprocess, sys, tarfile, zipfile
+import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -33,22 +36,34 @@ SUPPORTED = "2.0.101680"   # Windows: newer than the pin, supported, not pinned 
 PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), "windows-x86_64": ("win", "x64")}
 
 
+@functools.lru_cache(maxsize=None)
+def starts(ps):
+    """Does this PowerShell start? A pwsh from the Store can be on the PATH and still be refused (access denied) or hang.
+    Each is tried once."""
+    quiet = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
+    try:
+        return bool(ps) and subprocess.run([ps, "-NoProfile", "-Command", "exit 7"], timeout=60, **quiet).returncode == 7
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def brotli(raw):
     try:
         import brotli as mod
         return mod.compress(raw, quality=5)
     except ImportError:
         pass
-    for cmd in (["brotli", "-c", "-q", "5"],):
+    for cmd in (["brotli", "-c", "-q", "5"],
+                ["node", "-e", "process.stdout.write(require('zlib').brotliCompressSync(require('fs').readFileSync(0)))"]):
         if shutil.which(cmd[0]):
             return subprocess.run(cmd, input=raw, capture_output=True, check=True).stdout
     ps = shutil.which("pwsh")
-    if ps:
+    if starts(ps):
         script = ("$i=[Console]::OpenStandardInput();$m=New-Object IO.MemoryStream;$i.CopyTo($m);$o=[Console]::OpenStandardOutput();"
                   "$b=New-Object IO.Compression.BrotliStream($o,[IO.Compression.CompressionLevel]::Fastest);"
                   "$b.Write($m.ToArray(),0,$m.Length);$b.Dispose()")
         return subprocess.run([ps, "-NoProfile", "-Command", script], input=raw, capture_output=True, check=True).stdout
-    sys.exit("needs the brotli command or pwsh to make the fake Discord packages")
+    sys.exit("needs the brotli command, node or a pwsh that starts to make the fake Discord packages")
 
 
 def tar_bytes(files):
@@ -95,9 +110,22 @@ def write(path, data, mode=None):
     return path
 
 
-def main(out):
+def new_folder(out=None):
+    """The folder to fill: OUT, made here or empty, or a new temporary one."""
+    if out is None:
+        return tempfile.mkdtemp(prefix="cinder-fixtures-")
     out = os.path.abspath(out)
-    shutil.rmtree(out, ignore_errors=True)
+    if os.path.lexists(out):
+        if not os.path.isdir(out):
+            sys.exit(f"{out} is not a folder. Name a new or an empty one.")
+        if os.listdir(out):
+            sys.exit(f"{out} is not empty, and this script deletes nothing. Name a new or an empty folder.")
+    os.makedirs(out, exist_ok=True)
+    return out
+
+
+def main(out=None):
+    out = new_folder(out)
     fix, dist = os.path.join(out, "fixtures"), os.path.join(out, "dist")
     compat = {"_doc": ["fake compat for the dry-run tests"]}
     for osarch, (plat, cdn) in PLATFORMS.items():
@@ -116,6 +144,7 @@ def main(out):
             PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
                      "gate": False, "url": url, "sha256": sha, "size": size}}}
         if osarch.startswith("windows"):
+            del compat[osarch]["builds"][PINNED]["gate"]   # not known, as in install/compat.json
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
             files = phoenix_files(osarch, SUPPORTED)
             pkg = brotli(tar_bytes(files))
@@ -127,6 +156,11 @@ def main(out):
             compat[osarch]["builds"][PAUSED_BUILD] = {"status": "ok", "cinder": "0.8.0", "gate": False}
         for ch in ("stable", "ptb", "canary"):
             lurl, lsha, _ = pins[LATEST]
+            if ch != "stable" and osarch.startswith("windows"):   # as at Discord: a channel's packages have its name in their address
+                latest = os.path.join(fix, lurl[len("https://"):])
+                lurl = lurl.replace("stable", ch)
+                with open(latest, "rb") as f:
+                    write(os.path.join(fix, lurl[len("https://"):]), f.read())
             v = [int(x) for x in LATEST.split(".")]
             api = {"modules": {}, "full": {"host_version": v, "package_sha256": lsha, "url": lurl}, "deltas": []}
             q = f"channel={ch}&platform={plat}&arch={cdn}"
@@ -138,8 +172,9 @@ def main(out):
     with zipfile.ZipFile(z, "w") as zf:
         zf.writestr("Cinder.exe", cinder_stub(out) if os.name == "nt" else b"MZ fake Cinder launcher")
         zf.writestr("_internal/base_library.zip", b"fake")
+        zf.writestr(make_manifest.APP_LIST, make_manifest.app_list(["Cinder.exe", "_internal/base_library.zip"]))
     write(os.path.join(dist, "cinder-windows-x86_64.zip"), z.getvalue())
-    write(os.path.join(dist, "vpcore-windows-x86_64.dll"), b"MZ fake vpcore")
+    write(os.path.join(dist, "cindercore-windows-x86_64.dll"), b"MZ fake vpcore")
     t = io.BytesIO()
     with tarfile.open(fileobj=t, mode="w:gz") as tf:
         for name, data in (("libcinder.so", ELF_X64), ("cinder-scan", ELF_X64),
@@ -344,8 +379,9 @@ def installed_homes(out):
     exe = os.path.join(local, "Discord", "Discord.exe")
     write(exe, b"MZ stock host")
     lnks = [os.path.join(progs, "Discord.lnk"), os.path.join(progs, "Discord Inc", "Discord.lnk"), os.path.join(h, "Desktop", "Discord.lnk")]
-    ps = shutil.which("pwsh") or shutil.which("powershell")
-    if ps and os.name == "nt":
+    if os.name == "nt":
+        ps = next((p for p in map(shutil.which, ("pwsh", "powershell")) if starts(p)), None)
+        assert ps, "no PowerShell starts here"
         script = "$w=New-Object -ComObject WScript.Shell;" + "".join(
             f"$s=$w.CreateShortcut('{l}');$s.TargetPath='{exe}';$s.Save();" for l in lnks)
         subprocess.run([ps, "-NoProfile", "-Command", script], check=True)
@@ -371,7 +407,10 @@ def installed_homes(out):
                      {"kind": "protocol", "key": "HKCU:\\Software\\Classes\\discord\\shell\\open\\command",
                       "old": '"C:\\stock\\Discord.exe" --url -- "%1"', "created": False,
                       "value": f'"{home}\\app\\Cinder.exe" -- "%1"'}]}, indent=2))
-    write(os.path.join(home, "takeover", "shortcut-1.lnk"), b"backup")
+    # Use a real Windows shortcut. A text placeholder is a damaged backup.
+    if os.path.isfile(lnks[0]):
+        os.makedirs(os.path.join(home, "takeover"), exist_ok=True)
+        shutil.copyfile(lnks[0], os.path.join(home, "takeover", "shortcut-1.lnk"))
     os.makedirs(os.path.join(h, "AppData", "Roaming"), exist_ok=True)
     # Cinder's build started since: Discord registered discord:// (command and icon) to that exe
     build_exe = os.path.join(home, "builds", f"phoenix-{PINNED}", "Discord.exe")
@@ -382,4 +421,4 @@ def installed_homes(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("TMPDIR", "/tmp"), "cinder-fixtures"))
+    main(sys.argv[1] if len(sys.argv) > 1 else None)

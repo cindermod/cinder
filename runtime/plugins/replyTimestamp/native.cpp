@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // ReplyTimestamp: the replied-to message's time on reply previews, "Name [6:39 PM]", as Vencord's.
 //
 // Phoenix (2.0.101321) builds a message's reply preview in reply_quote (0xad3f4b3)(out, props, ...):
@@ -29,6 +32,7 @@
 #include "ui/native_page.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 int cinder_clock_hours();   // ui/message_header.cpp
 
 namespace {
@@ -131,7 +135,7 @@ u64 __fastcall hook(ARGS12) {
     *(u64*)(a1 + g_name + 8) = text.size();
     if (InterlockedDecrement64((volatile LONG64*)name.arc) == 0 && InterlockedDecrement64((volatile LONG64*)(name.arc + 8)) == 0)
         g_dealloc((void*)name.arc, (16 + name.len + 7) & ~7ull, 8);
-    if (g_logged.fetch_add(1) < 3) vp_log("ReplyTimestamp: reply to %llu shows \"%s\"", (unsigned long long)ref, text.c_str());
+    if (g_logged.fetch_add(1) < 3) vp_log("ReplyTimestamp: a reply shows the time");
     return r;
 }
 
@@ -146,7 +150,7 @@ void start() {
     g_ref_id = ref;
     g_name = len - 8;
     MH_STATUS st = MH_CreateHook(p, (void*)&hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
 }
 

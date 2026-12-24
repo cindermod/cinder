@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // DontRoundMyTimestamps: relative timestamps round down, so 7.6 years shows "7 years", as Vencord's
 // moment.relativeTimeRounding(Math.floor).
 //
@@ -16,6 +19,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -61,7 +65,7 @@ void start() {
     uint8_t* p = cinder_symbol_opt("relative_time_bucket");
     if (!p) { vp_log("DontRoundMyTimestamps: relative time not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(p, (void*)&bucket_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("DontRoundMyTimestamps: hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
 }
 
