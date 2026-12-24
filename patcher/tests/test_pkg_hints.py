@@ -36,7 +36,7 @@ def install_sh(path, script):
         raise AssertionError("install.sh must end with the call of main")
     # The installer can exceed Linux's limit for a single argument to sh -c.
     return subprocess.run(["/bin/sh", "-s"], input=lib + "\n" + script + "\n", capture_output=True, text=True,
-                          env={"PATH": path}).stdout
+                          env={"HOME": os.environ["HOME"], "PATH": path}).stdout
 
 
 def install_linux_sh(path):
@@ -44,7 +44,7 @@ def install_linux_sh(path):
     with open(os.path.join(REPO, "install-linux.sh"), encoding="utf-8") as f:
         fn = re.search(r"^pkgs_for\(\) \{.*?^\}", f.read(), re.M | re.S).group(0)
     return subprocess.run(["/bin/sh", "-c", fn + "\npkgs_for"], capture_output=True, text=True,
-                          env={"PATH": path}).stdout.strip()
+                          env={"HOME": os.environ["HOME"], "PATH": path}).stdout.strip()
 
 
 def test_package_hints_agree():

@@ -167,9 +167,9 @@ uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash
 
 A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
 seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the
-same build fail, Cinder stays off until an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
-reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
-update Phoenix first. The next launch checks the new build.
+same build fail, Cinder stays off until an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. A Phoenix build outside
+Discord's own install stops connecting 14 days after it was made. `cinder --status` shows when, and
+Cinder renews a copy its installer downloaded ([details](updater.md#a-new-discord)). Update any other copy yourself.
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
 before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).

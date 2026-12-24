@@ -1,4 +1,4 @@
-"""The live launch gate for patch maps (docs/patch-maps.md, "The live launch gate").
+"""The live launch gate for patch maps (docs/maintaining.md, "The live launch gate").
 
 A map the static gate passed is "verified-static": its bytes and heads match the stock build, but
 nothing has run it. It becomes "verified" only with a recorded live launch: Discord built from that
@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "patcher"))
 from mapapply import canonical_json, check_plain, map_name  # noqa: E402
 
 KIND = "cinder-live-launch"
-# what the live check has to have seen, each "pass" (docs/patch-maps.md):
+# what the live check has to have seen, each "pass" (docs/maintaining.md):
 LIVE_CHECKS = {
     "launch": "Discord started from the build made with this map, and its window came up",
     "runtime": "Cinder's runtime loaded (cindercore.dll / libcinder.so) and said so in its log",
