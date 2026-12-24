@@ -236,7 +236,7 @@ def test_away_from_github_nothing_that_deletes(monkeypatch):
 @pytest.mark.skipif(not shutil.which("node") or not os.path.isdir(os.path.join(checks.REPO, "runtime/tools/node_modules/esbuild")), reason="no node, or no npm ci in runtime/tools")
 def test_a_js_test_without_a_check_is_not_passed():
     env = {k: v for k, v in os.environ.items() if k != "CI"} | {"PATH": "/nothing"}   # no clang++ there
-    r = subprocess.run([shutil.which("node"), "runtime/test/run_all.mjs", "sehlint"], cwd=checks.REPO, env=env, capture_output=True, text=True)
+    r = subprocess.run([shutil.which("node") or "node", "runtime/test/run_all.mjs", "sehlint"], cwd=checks.REPO, env=env, capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.startswith("SKIP  sehlint_test.mjs"), r.stdout + r.stderr
     assert "0/1 test files passed, 1 skipped: sehlint_test.mjs (sehlint: clang++ not found)" in r.stdout
 

@@ -121,7 +121,7 @@ def test_files_of_another_build_dont_go_in():
                 f.write(b"source")
         assert "cinder-scan was built from other source" in refused(t)
         with open(os.path.join(t, "scanner/out/cinder-scan"), "wb") as f:
-            f.write(elf() + mapplatforms.SOURCE_MARK + mapplatforms.scanner_source(t).encode())
+            f.write(elf() + mapplatforms.SOURCE_MARK + (mapplatforms.scanner_source(t) or "").encode())
         collect(t)
 
 

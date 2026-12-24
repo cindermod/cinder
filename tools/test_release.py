@@ -27,7 +27,7 @@ BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this rele
 linux_elf = make_fixtures.linux_elf
 DEBUG = make_manifest.DEBUG_FILE
 EXPORTS = sorted(release.check_linux_abi.EXPORTS)
-SCANNER = linux_elf(make_fixtures.ELF_X64 + release.mapplatforms.SOURCE_MARK + release.mapplatforms.scanner_source(REPO).encode())
+SCANNER = linux_elf(make_fixtures.ELF_X64 + release.mapplatforms.SOURCE_MARK + (release.mapplatforms.scanner_source(REPO) or "").encode())
 
 
 def linux_extras():
@@ -644,7 +644,7 @@ def test_the_programs_in_the_linux_bundle_are_from_this_commit(tmp_path):
     assert release.linux_program_warnings({}, VERSION, HEAD) == []
     # the text is the one that a build has: embed_js.py writes it
     with open(os.path.join(REPO, "runtime", "tools", "embed_js.py"), encoding="utf-8") as f:
-        made = re.search(r"f'(export const version = .*?)'\.encode", f.read())[1]
+        [made] = re.findall(r"f'(export const version = .*?)'\.encode", f.read())
     made = made.replace("{_v.version()}", VERSION).replace("{_hash}", HEAD[:7]).replace("\\n", "\n")
     assert release.check_linux_abi.built_as(made.encode()) == BUILT
 

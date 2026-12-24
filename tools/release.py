@@ -35,7 +35,7 @@ another address or a folder. It says what would stop a draft, and still ends wit
 
 Standard library only.
 """
-import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
+import argparse, hashlib, http.client, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
 from pathlib import Path
 import stat, tempfile, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 from xml.parsers.expat import ExpatError
@@ -225,8 +225,8 @@ def linux_program_warnings(found, version, head):
         return []
     try:
         with tarfile.open(found[name], "r:gz") as t:
-            library, scanner = (t.extractfile(n).read() for n in ("libcinder.so", "cinder-scan"))
-    except (OSError, EOFError, KeyError, AttributeError, tarfile.TarError, zlib.error) as e:
+            library, scanner = ((t.extractfile(n) or io.BytesIO()).read() for n in ("libcinder.so", "cinder-scan"))
+    except (OSError, EOFError, KeyError, tarfile.TarError, zlib.error) as e:
         return [f"{name}: could not read its programs ({e.__class__.__name__}: {e})"]
     out = [version_problem(f"{name} libcinder.so", check_linux_abi.built_as(library), version, head)]
     source = mapplatforms.scanner_source(REPO)

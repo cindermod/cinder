@@ -109,7 +109,7 @@ def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, need
     struct.pack_into("<Q", data, 32, 64)
     struct.pack_into("<HHH", data, 52, 64, 56, count)
     data += bytes(56)  # executable PT_LOAD, filled after the final size is known
-    base = 0x400000
+    base, table, strings = 0x400000, b"", b""
     if dynamic:
         offset = 64 + count * 56
         strings = b"\0" + versions + b"\0" + b"".join(n.encode() + b"\0" for n in needed)
@@ -120,8 +120,7 @@ def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, need
         data += struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 1, 1, 1)
     if library:
         data += struct.pack("<IIQQQQQQ", 0x6474E551, stack, 0, 0, 0, 0, 0, 16)
-    if dynamic:
-        data += table + strings
+    data += table + strings
     if library:
         note = struct.pack("<III", 4, 20, 3) + b"GNU\0" + hashlib.sha1(build).digest()
         names = b"\0" + b"".join(n.encode() + b"\0" for n in ("malloc", "_ZWeak", *exports))
