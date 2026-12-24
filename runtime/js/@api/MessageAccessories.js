@@ -54,11 +54,11 @@ const provide = C.unowned(() => C.withHooks(HOOKS, () => {
     if (!channelId || !accessories.size) return out;
     const channel = ChannelStore.getChannel(channelId);
     const list = MessageStore.getMessages(channelId).toArray().slice(-MESSAGES);
-    const topSlot = !!N?.messageTopSlot?.();
+    const topSlot = !!N?.messageTopSlot?.(), all = sorted();   // (once: this runs every second, for each message)
     for (const message of list) {
         const props = { message, channel, compact: false };
         const items = [], top = [];
-        for (const [key, accessory] of sorted()) {
+        for (const [key, accessory] of all) {
             try {
                 // (as in Vencord, where it is a component: its own hooks keep their state, for each message)
                 const el = C.hookPart(`${message.id}/${key}`, () => C.callOwned(accessory.render, undefined, props));
