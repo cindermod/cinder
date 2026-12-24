@@ -15,6 +15,7 @@ NAME = "dev.inimi.Cinder"
 HANDLER = NAME + ".url-handler.desktop"   # alongside mode; linux.py's own is <desktop id>.url-handler.desktop
 WINDOW = "com.discord.libdiscord"         # the id of Discord's window (its app id)
 SCHEME = "x-scheme-handler/discord"
+DATA_DIRS = "/usr/local/share:/usr/share"  # where XDG_DATA_DIRS isn't set
 MARK = "An ember: Cinder's mark"          # in the icon: only a file with it is Cinder's
 # install/linux-pkg/dev.inimi.Cinder.svg, which a release's bundle does not hold (test_linux_desktop.py compares them)
 ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
@@ -70,7 +71,7 @@ def ours(path):
 def has_icon(name):
     """Does an icon theme on this system have an icon of this name?"""
     dirs = [os.path.join(data_home(), "icons"), os.path.expanduser("~/.icons")]
-    dirs += [os.path.join(d, "icons") for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
+    dirs += [os.path.join(d, "icons") for d in (os.environ.get("XDG_DATA_DIRS") or DATA_DIRS).split(":") if d]
     return any(glob.glob(os.path.join(glob.escape(d), *between, glob.escape(name) + ".*"))
                for d in dirs for between in (("*", "*", "apps"), ("*", "apps", "*")))
 
@@ -193,7 +194,8 @@ def give_back(conf, name, apps, put_file):
     """After Cinder's handler called name is gone (or the user's own of that name is back) from the menu folder
     apps: discord:// links go to who had them before. Another choice made since stays."""
     before = conf.pop("links_before", "")
-    if os.path.lexists(os.path.join(apps, name)) and before in ("", name):
-        return   # (the user's own handler has the name again)
+    places = [apps] + [os.path.join(d, "applications") for d in (os.environ.get("XDG_DATA_DIRS") or DATA_DIRS).split(":") if d]
+    if before == name or (not before and any(os.path.lexists(os.path.join(d, name)) for d in places)):
+        return   # (another handler, the user's or a package's, has the name again)
     if drop(name, put_file) and before and before != name and default_handler() != before:
         set_default(before)

@@ -269,6 +269,16 @@ def test_the_users_own_handler_comes_back(h):
     assert open(own).read() == "[Desktop Entry]\nName=mine\n" and ld.default_handler() == f"{DISCORD}.url-handler.desktop"
 
 
+@pytest.mark.parametrize("desktop_id", ["none", DISCORD])
+def test_a_handler_from_a_package_keeps_the_links(h, desktop_id):
+    """A system-wide one can have the name Cinder uses in Discord's place: the user's choice of it stays."""
+    t.write(os.path.join(h.home, "usr", "share", "applications", f"{DISCORD}.url-handler.desktop"), "[Desktop Entry]\nName=packaged\n")
+    was = mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={DISCORD}.url-handler.desktop\n")
+    install(h, desktop_id)
+    uninstall(h)
+    assert mimeapps(h) == was
+
+
 def links(h, on, capsys):
     capsys.readouterr()
     rc = linux.set_links(h.root, on)
@@ -283,6 +293,18 @@ def test_cinder_links_on_and_off(h, capsys):
     rc, said = links(h, False, capsys)
     assert rc == 0 and f"They open with {OTHER}." in said and apps(h) == [] and ld.default_handler() == OTHER
     assert "links_before" not in linux.load_conf(h.root)
+
+
+def test_links_off_that_was_cut_off_is_finished_by_the_next(h, capsys, monkeypatch):
+    mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n")
+    install(h, "none", links="on")
+    with monkeypatch.context() as m:
+        m.setattr(linux, "give_links_back", lambda *a: sys.exit("stopped"))
+        with pytest.raises(SystemExit):
+            linux.set_links(h.root, False)
+    assert apps(h) == [] and ld.HANDLER in mimeapps(h)
+    assert links(h, False, capsys)[0] == 0
+    assert ld.default_handler() == OTHER and "links_before" not in linux.load_conf(h.root)
 
 
 def test_links_off_in_discords_place(h, capsys):

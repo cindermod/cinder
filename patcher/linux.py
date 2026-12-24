@@ -1587,12 +1587,12 @@ def set_links(root, on):
         sys.exit("cinder: Cinder is not installed, so there is nothing to open links with.")
     if on and not shutil.which("xdg-mime"):
         sys.exit("cinder: this needs xdg-mime (xdg-utils). Install it with " + (install_hint(["open"]) or "your distribution's package manager"))
-    old = desktop_files(conf)
+    handler = links_handler({**conf, "links": True})
     if on:
         linux_desktop.note_default(conf, is_cinders_handler)
     conf["links"] = on
     save_conf(root, conf)
-    gone = [n for n in old if n not in desktop_files(conf)]
+    gone = [] if on else [handler]   # (also when they are off already: a try that was cut off is finished)
     left = remove_desktop(root, gone)
     try:
         write_desktop(root, write_launcher(conf, root), conf)
