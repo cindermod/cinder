@@ -5,7 +5,7 @@ import { FluxDispatcher } from "@webpack/common";
 import { NoticeColors, showNotice } from "@api/Notices";
 
 const N = globalThis.__native;
-const host = globalThis.__cinder.host;
+const { host, shownName } = globalThis.__cinder;
 
 function told() {
     try {
@@ -20,8 +20,8 @@ const list = names => names.length < 2 ? names.join("") : `${names.slice(0, -1).
 // The notice's text for these plugins ([{ name, protects }]).
 export function offText(off) {
     const one = off.length === 1;
-    const names = off.length > 5 ? [...off.slice(0, 4).map(p => p.name), `${off.length - 4} more plugins`] : off.map(p => p.name);
-    const open = off.filter(p => p.protects).map(p => `${p.protects} (${p.name})`);
+    const names = off.length > 5 ? [...off.slice(0, 4).map(p => shownName(p.name)), `${off.length - 4} more plugins`] : off.map(p => shownName(p.name));
+    const open = off.filter(p => p.protects).map(p => `${p.protects} (${shownName(p.name)})`);
     return `This version of Discord broke ${list(names)}, so ${one ? "it is" : "they are"} off for now and ${one ? "comes" : "come"} back by ${one ? "itself" : "themselves"}.`
         + (open.length ? ` Not protected until then: ${list(open)}.` : "");
 }
