@@ -19,6 +19,18 @@ function SetupHeading({ system }: { system: string }) {
   );
 }
 
+// The options go behind this form. The short command can't take any.
+const withOptions = '& ([scriptblock]::Create((' + release.powershell.split(' |')[0] + ')))';
+
+function Option({ text, children }: { text: string; children: React.ReactNode }) {
+  return (
+    <div className="option">
+      <p>{children}</p>
+      <Copy text={text} label={'Copy ' + text} />
+    </div>
+  );
+}
+
 export default function Install() {
   return (
     <>
@@ -75,6 +87,12 @@ export default function Install() {
               <div className="method-main">
                 <ol>
                   <li>
+                    <h3>Open Discord’s new app once</h3>
+                    <p>
+                      Have it installed and opened once before. The installer finds the Discord apps on your PC.
+                    </p>
+                  </li>
+                  <li>
                     <h3>Open the installer</h3>
                     <p>
                       {windows ? (
@@ -86,8 +104,11 @@ export default function Install() {
                           Once the release is available, open <code>CinderInstaller.exe</code>.
                         </>
                       )}{' '}
-                      Have Discord’s new app installed and opened once before. The installer finds the
-                      Discord apps on your PC. You won’t need administrator rights.
+                      You won’t need administrator rights.
+                    </p>
+                    <p className="note">
+                      <strong>Windows may say “Unknown publisher”.</strong> The installer has no Windows
+                      certificate. <a href="/security#downloads">Review the download checks</a>.
                     </p>
                   </li>
                   <li>
@@ -101,55 +122,78 @@ export default function Install() {
                     <h3>Install and launch</h3>
                     <p>
                       Select <strong>Install</strong> and wait for Cinder to prepare its own copy of
-                      Discord. This installer adds a separate Cinder shortcut to the Start menu.
-                      Use your existing Discord shortcut for regular Discord.
+                      Discord. Then open Cinder from the Start menu.
+                    </p>
+                    <p className="note">
+                      <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
+                      its own copy of Discord. Untick it first if you don’t want that.{' '}
+                      <a href="/#access">What that means</a>.
                     </p>
                   </li>
                 </ol>
+                <details>
+                  <summary>Want to keep regular Discord too?</summary>
+                  <p>
+                    You can. This installer adds a separate Cinder shortcut to the Start menu. Use your existing
+                    Discord shortcut for regular Discord.
+                  </p>
+                </details>
               </div>
               <div className="method-alt">
                 <ol>
                   <li>
-                    <h3>Open PowerShell</h3>
-                    <p>
-                      Use PowerShell 5.1 or 7.{' '}
-                      {windows ? (
-                        'Paste the command below to start the installer.'
-                      ) : (
-                        <>
+                    {windows ? (
+                      <>
+                        <h3>Paste this into PowerShell</h3>
+                        <Copy text={release.powershell} label="Copy the PowerShell command" />
+                      </>
+                    ) : (
+                      <>
+                        <h3>Open PowerShell</h3>
+                        <p>
                           Once it’s available, start the official <code>install.ps1</code> installer.
-                        </>
-                      )}{' '}
-                      It checks for Discord and can offer Phoenix if
-                      it’s missing.
-                    </p>
-                    {windows && <Copy text={release.powershell} label="Copy the PowerShell command" />}
+                        </p>
+                      </>
+                    )}
                   </li>
                   <li>
-                    <h3>Choose a channel</h3>
-                    <p>
-                      Keep Stable for regular Discord. For a test client, use <code>-Channel ptb</code>{' '}
-                      or <code>-Channel canary</code>. Channels share settings and plugins.
+                    <h3>Answer the questions</h3>
+                    <p>The installer checks for Discord and can offer Phoenix if it’s missing.</p>
+                    <p className="note">
+                      <strong>It also asks about “No Access”.</strong> If you agree, Cinder changes that check in its
+                      own copy of Discord. Answer no if you don’t want that.{' '}
+                      <a href="/#access">What that means</a>.
                     </p>
                   </li>
                   <li>
-                    <h3>Choose a shortcut</h3>
-                    <p>
-                      A first Stable install uses <code>-Mode Replace</code> by default. Your Discord
-                      shortcut opens Cinder. Choose <code>-Mode Alongside</code> to keep the shortcuts
-                      separate. PTB and Canary always install alongside Stable.
-                    </p>
+                    <h3>Open Discord</h3>
+                    <p>After a first Stable install, your Discord shortcut opens Cinder.</p>
                   </li>
                 </ol>
+                <details>
+                  <summary>For PTB, Canary or separate shortcuts</summary>
+                  <p>
+                    Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
+                  </p>
+                  {windows && <Option text={withOptions}>Start with this longer command. Put the options behind it.</Option>}
+                  <Option text="-Channel ptb">For Discord PTB. It always installs alongside Stable.</Option>
+                  <Option text="-Channel canary">For Discord Canary. It always installs alongside Stable, too.</Option>
+                  <Option text="-Mode Alongside">To keep the shortcuts of Discord and Cinder separate.</Option>
+                  <Option text="-Mode Replace">
+                    To open Cinder from your Discord shortcut. A first Stable install does this by default.
+                  </Option>
+                </details>
               </div>
             </fieldset>
           </div>
           <aside>
             <h3>Is my PC supported?</h3>
-            <p>
-              Open <strong>Settings → System → About</strong>. Under System type, look for an x64-based
-              processor.
-            </p>
+            <ol>
+              <li>
+                Open <strong>Settings → System → About</strong>.
+              </li>
+              <li>Under System type, look for an x64-based processor.</li>
+            </ol>
             <p>Windows on ARM isn’t supported yet.</p>
             <a className="textlink" href="/builds">
               Check Discord builds →
@@ -201,12 +245,17 @@ export default function Install() {
                   <li>
                     <h3>Choose how Discord opens</h3>
                     <p>
-                      Leave <strong>Open Cinder when Discord opens</strong> checked to use your
-                      usual Dock icon and Discord links. Uncheck it for a separate launcher. Click{' '}
-                      <strong>Install</strong>.
+                      Leave <strong>Open Cinder when Discord opens</strong> checked to use your usual Dock icon and
+                      Discord links. Click <strong>Install</strong>.
                     </p>
                   </li>
                 </ol>
+                <details>
+                  <summary>For a separate launcher</summary>
+                  <p>
+                    Uncheck <strong>Open Cinder when Discord opens</strong> before you click Install.
+                  </p>
+                </details>
               </div>
               <div className="method-alt">
                 <ol>
@@ -225,14 +274,15 @@ export default function Install() {
                     </p>
                   </li>
                   <li>
-                    <h3>Choose how to launch</h3>
-                    <p>
-                      Choose <code>--mode alongside</code> for separate apps or{' '}
-                      <code>--mode replace</code> to use your usual Discord icon. Confirm the install and
-                      open Cinder.
-                    </p>
+                    <h3>Install and open Cinder</h3>
+                    <p>Confirm the install and open Cinder.</p>
                   </li>
                 </ol>
+                <details>
+                  <summary>For a separate launcher</summary>
+                  <Option text="--mode alongside">For separate apps.</Option>
+                  <Option text="--mode replace">To use your usual Discord icon.</Option>
+                </details>
               </div>
             </fieldset>
             <details>
@@ -248,10 +298,13 @@ export default function Install() {
           </div>
           <aside>
             <h3>Is my Mac supported?</h3>
-            <p>
-              Open the <strong>Apple menu → About This Mac</strong>. Look for an Apple M-series chip.
-              Intel Macs aren’t supported.
-            </p>
+            <ol>
+              <li>
+                Open the <strong>Apple menu → About This Mac</strong>.
+              </li>
+              <li>Look for an Apple M-series chip.</li>
+            </ol>
+            <p>Intel Macs aren’t supported.</p>
             <p>Some plugins are still in development for Mac. Themes aren’t available yet.</p>
             <a className="textlink" href="/builds">
               Check Discord builds →
@@ -295,44 +348,40 @@ export default function Install() {
                     </p>
                   </li>
                   <li>
-                    <h3>Choose your launcher</h3>
-                    <p>
-                      The installer picks a mode based on the Discord app it finds. To choose
-                      yourself, use <code>--mode alongside</code> for a separate launcher or{' '}
-                      <code>--mode replace</code> to open Cinder from Discord’s usual shortcut.
-                    </p>
-                  </li>
-                  <li>
                     <h3>Confirm and launch</h3>
                     <p>
-                      Review the install location and Discord version. Confirm setup, then open
-                      the app named in the final step. Your original Discord files stay in place.
+                      Review the install location and Discord version, then confirm. Open the app named in the final
+                      step. Your original Discord files stay in place.
                     </p>
                   </li>
                 </ol>
+                <details>
+                  <summary>For a separate launcher</summary>
+                  <p>The installer picks a mode based on the Discord app it finds. You can choose yourself:</p>
+                  <Option text="--mode alongside">For a separate launcher.</Option>
+                  <Option text="--mode replace">To open Cinder from Discord’s usual shortcut.</Option>
+                </details>
               </div>
               <div className="method-alt">
                 <ol>
                   <li>
                     <h3>Open the Debian package</h3>
                     <p>
-                      Once released, open <code>cinder-setup_&lt;version&gt;_all.deb</code> in your
-                      software app. Choose Install. Your package manager may ask for an administrator
-                      password.
+                      Once released, open <code>cinder-setup_&lt;version&gt;_all.deb</code> in your software app and
+                      choose Install.
                     </p>
+                    <p className="note">Your package manager may ask for an administrator password.</p>
                   </li>
                   <li>
                     <h3>Open Cinder from the app menu</h3>
-                    <p>
-                      The package adds the setup tool and its dependencies. The first time you open
-                      Cinder it installs the app for your user.
-                    </p>
+                    <p>The first time you open Cinder, it installs the app for your user.</p>
+                    <p className="note">The package adds the setup tool and its dependencies.</p>
                   </li>
                   <li>
                     <h3>Confirm and launch</h3>
                     <p>
-                      Check the Discord version in the setup window, confirm the install and wait for it
-                      to finish. Choose Open Discord or Open Cinder.
+                      Check the Discord version in the setup window and confirm the install. When it’s finished,
+                      choose Open Discord or Open Cinder.
                     </p>
                   </li>
                 </ol>
@@ -341,9 +390,10 @@ export default function Install() {
           </div>
           <aside>
             <h3>Is my system supported?</h3>
+            <p>Run this in Terminal:</p>
+            <Copy text="uname -m" label="Copy the terminal command" />
             <p>
-              In Terminal, run <code>uname -m</code>. Look for <code>x86_64</code>. The installer also
-              checks for Python 3.9 or later.
+              Look for <code>x86_64</code>. The installer also checks for Python 3.9 or later.
             </p>
             <p>
               If Phoenix says “No Access”, Discord hasn’t enabled the native app for your account yet.
@@ -358,118 +408,229 @@ export default function Install() {
           <h2 id="troubleshooting" tabIndex={-1}>Troubleshooting</h2>
           <details id="updates">
             <summary>Check for updates or install one</summary>
-            <p data-system="windows">
-              <strong>Windows</strong> · Open <strong>Plugins → Updater</strong>. In the default
-              notification mode, <strong>Check for Updates</strong> looks for a release. Choose{' '}
-              <strong>Update now</strong> to download it. Close Discord to finish or choose{' '}
-              <strong>Restart</strong> when it’s ready.
-            </p>
-            <p data-system="windows">
-              While Cinder is paused, a separate window may ask <strong>Install Cinder [version]
-              now?</strong> In the default mode, <strong>Yes</strong> approves only the Cinder release
-              and Discord build shown. <strong>No</strong> leaves Cinder paused. Run the installer to
-              update later.
-            </p>
-            <p data-system="windows">
-              Cinder checks about every six hours. Turn on <strong>Automatically update</strong> to
-              download releases in the background and install when Discord closes. To stop automatic
-              checks, set <code>"updates": "off"</code> in <code>launcher.json</code>.
-            </p>
-            <p data-system="mac">
-              <strong>macOS</strong> · To install a newer release, open the latest Cinder Installer
-              and choose <strong>Repair / Update</strong>. This rebuilds Cinder’s copy of Discord.
-            </p>
-            <p data-system="linux">
-              <strong>Linux</strong> · For a release install, <code>cinder --update</code> runs the
-              saved installer and installs the newest release.
-            </p>
-            <p data-system="mac linux">
-              In the shell installer, <code>--update</code> installs the latest release.{' '}
-              <code>--check-update</code> checks Discord compatibility. If you see an update
-              question, choose <strong>Update</strong> to install or <strong>Not now</strong> to wait.
-              Press Enter in a terminal to wait. If Discord needs that release, Cinder stays paused
-              until you update.
-            </p>
+            <div data-system="windows">
+              <h3>Windows</h3>
+              <ol>
+                <li>
+                  Open <strong>Plugins → Updater</strong>.
+                </li>
+                <li>
+                  Choose <strong>Check for Updates</strong>.
+                </li>
+                <li>
+                  Choose <strong>Update now</strong> to download the release.
+                </li>
+                <li>
+                  Close Discord to finish, or choose <strong>Restart</strong> when it’s ready.
+                </li>
+              </ol>
+              <details>
+                <summary>If a window asks about an update</summary>
+                <p>
+                  While Cinder is paused, a separate window may ask <strong>Install Cinder [version] now?</strong>
+                </p>
+                <ul>
+                  <li>
+                    <strong>Yes</strong> approves only the Cinder release and Discord build shown, in the default
+                    mode.
+                  </li>
+                  <li>
+                    <strong>No</strong> leaves Cinder paused. Run the installer to update later.
+                  </li>
+                </ul>
+              </details>
+              <details>
+                <summary>To update by itself, or never</summary>
+                <p>
+                  Cinder checks about every six hours. In the default notification mode, it tells you about a release
+                  and waits for you.
+                </p>
+                <ul>
+                  <li>
+                    <strong>By itself:</strong> turn on <strong>Automatically update</strong>. Cinder downloads
+                    releases in the background and installs them when Discord closes.
+                  </li>
+                  <li>
+                    <strong>Never:</strong> to stop automatic checks, set this in <code>launcher.json</code>:
+                  </li>
+                </ul>
+                <Copy text={'"updates": "off"'} label="Copy the setting" />
+              </details>
+            </div>
+            <div data-system="mac">
+              <h3>macOS</h3>
+              <ol>
+                <li>Open the latest Cinder Installer.</li>
+                <li>
+                  Choose <strong>Repair / Update</strong>. This rebuilds Cinder’s copy of Discord.
+                </li>
+              </ol>
+            </div>
+            <div data-system="linux">
+              <h3>Linux</h3>
+              <Option text="cinder --update">
+                For a release install, this runs the saved installer and installs the newest release.
+              </Option>
+            </div>
+            <details data-system="mac linux">
+              <summary>For the shell installer on Mac or Linux</summary>
+              <Option text="--update">Installs the latest release.</Option>
+              <Option text="--check-update">Checks Discord compatibility.</Option>
+              <p>
+                If you see an update question, choose <strong>Update</strong> to install or <strong>Not now</strong>{' '}
+                to wait. In a terminal, press Enter to wait. If Discord needs that release, Cinder stays paused until
+                you update.
+              </p>
+            </details>
           </details>
           <details id="repair">
             <summary>Repair a broken installation</summary>
-            <p data-system="windows">
-              <strong>Windows</strong> · Choose your Discord channel and select <strong>Repair</strong>
-              {' '}in Cinder Installer. In PowerShell, use <code>-Repair</code> for the current
-              release or <code>-Update</code> for the newest one.
-            </p>
-            <p data-system="mac">
-              <strong>macOS</strong> · Quit Discord and choose <strong>Repair / Update</strong> in
-              Cinder Installer. Use Discord Stable on an Apple silicon Mac.
-            </p>
-            <p data-system="mac linux">
-              <strong>Linux and macOS</strong> · For a shell install, run the saved <code>install.sh</code> with <code>--repair</code>
-              {' '}to reinstall the current release.
-            </p>
+            <div data-system="windows">
+              <h3>Windows</h3>
+              <ol>
+                <li>Open Cinder Installer and choose your Discord channel.</li>
+                <li>
+                  Select <strong>Repair</strong>.
+                </li>
+              </ol>
+              <details>
+                <summary>With PowerShell</summary>
+                {windows && <Option text={withOptions}>Start with this command. Put one of the options behind it.</Option>}
+                <Option text="-Repair">Reinstalls the current release.</Option>
+                <Option text="-Update">Installs the newest one.</Option>
+              </details>
+            </div>
+            <div data-system="mac">
+              <h3>macOS</h3>
+              <ol>
+                <li>Quit Discord.</li>
+                <li>
+                  Choose <strong>Repair / Update</strong> in Cinder Installer.
+                </li>
+              </ol>
+              <p>Use Discord Stable on an Apple silicon Mac.</p>
+            </div>
+            <div data-system="mac linux">
+              <h3>Shell install on Mac or Linux</h3>
+              <Option text="--repair">
+                Run the saved <code>install.sh</code> with this option. It reinstalls the current release.
+              </Option>
+            </div>
           </details>
           <details id="backup">
             <summary>Back up or restore settings</summary>
+            <h3>Back up</h3>
+            <ol>
+              <li>
+                Open <strong>Backup &amp; Restore</strong> in Cinder settings.
+              </li>
+              <li>
+                Choose <strong>Export Settings</strong>.
+              </li>
+              <li>Save the JSON file outside the Cinder folder. Keep it private.</li>
+            </ol>
+            <h3>Restore</h3>
             <p>
-              Open <strong>Backup &amp; Restore</strong> in Cinder settings. Choose{' '}
-              <strong>Export Settings</strong> and save the JSON file outside the Cinder folder.
-              Keep it private.
+              <strong>Importing replaces your current settings.</strong>
             </p>
-            <p>
-              To restore a Cinder backup, choose <strong>Import Settings</strong> and select the file.
-              Importing replaces your current settings, so export a copy first.
-            </p>
+            <ol>
+              <li>Export a copy of your current settings first.</li>
+              <li>
+                Choose <strong>Import Settings</strong> and select the file of your Cinder backup.
+              </li>
+            </ol>
           </details>
           <details id="discord">
             <summary>What if Discord updates first?</summary>
-            <p data-system="windows linux">
-              Windows and Linux can use a <a href="/security#maps">signed patch map</a> that matches
-              your Discord files. If no map fits, Cinder can scan the new build on your computer.
-              This can take longer. You don’t need to download a map yourself.
-            </p>
-            <p data-system="mac">
-              The Mac launcher checks each new Discord build locally, even if a map is listed on
-              the <a href="/builds">Builds page</a>. Allow extra time on the first launch.
-            </p>
-            <p>If the installer says the Discord build is unsupported, you may see three choices.</p>
-            <p>
-              <strong>Pause Cinder</strong> opens regular Discord while you wait for support.
-            </p>
-            <p>
-              <strong>Skip update</strong> can keep an installer-managed copy on its current build.
-              Discord can still update its own installation.
-            </p>
-            <p>
-              <strong>Uninstall Cinder</strong> removes Cinder. Choose this if you want to return
-              to regular Discord permanently.
-            </p>
+            <p>Usually there’s nothing to do. The first start can take longer.</p>
+            <p>If the installer says the Discord build is unsupported, you may see three choices:</p>
+            <ul>
+              <li>
+                <strong>Pause Cinder</strong> opens regular Discord while you wait for support.
+              </li>
+              <li>
+                <strong>Skip update</strong> can keep an installer-managed copy on its current build. Discord can
+                still update its own installation.
+              </li>
+              <li>
+                <strong>Uninstall Cinder</strong> removes Cinder. Choose this if you want to return to regular
+                Discord permanently.
+              </li>
+            </ul>
+            <details>
+              <summary>How Cinder checks a new version</summary>
+              <p data-system="windows linux">
+                Windows and Linux can use a <a href="/security#maps">signed patch map</a> that matches your Discord
+                files. If no map fits, Cinder can scan the new build on your computer, which can take longer. You
+                don’t need to download a map yourself.
+              </p>
+              <p data-system="mac">
+                The Mac launcher checks each new Discord build locally, even if a map is listed on
+                the <a href="/builds">Builds page</a>. Allow extra time on the first launch.
+              </p>
+            </details>
           </details>
           <details id="remove">
             <summary>Return to regular Discord or uninstall Cinder</summary>
             <p>
-              If you installed alongside Discord, quit Cinder and open Discord from its original
-              shortcut. If Cinder took over your shortcuts, uninstall it to restore them.
+              If you installed alongside Discord, you can quit Cinder and open Discord from its original shortcut. If
+              Cinder took over your shortcuts, uninstall it to restore them.
             </p>
             <p>
-              Export a backup from Cinder settings first. Uninstalling normally keeps your settings.
-              Choose to delete them only if you want to erase that data.
+              <strong>Uninstalling normally keeps your settings.</strong> Choose to delete them only if you want to
+              erase that data.
             </p>
+            <div data-system="windows">
+              <h3>Uninstall on Windows</h3>
+              <ol>
+                <li>Export a backup from Cinder settings.</li>
+                <li>Use Installed apps, or select Uninstall in the installer for your channel.</li>
+              </ol>
+            </div>
+            <div data-system="mac">
+              <h3>Uninstall on macOS</h3>
+              <ol>
+                <li>Export a backup from Cinder settings.</li>
+                <li>Choose Uninstall in Cinder Installer.</li>
+              </ol>
+              <p>It restores the launch entries it changed and removes Cinder and its copies of Discord.</p>
+            </div>
+            <div data-system="linux">
+              <h3>Uninstall on Linux</h3>
+              <ol>
+                <li>Export a backup from Cinder settings.</li>
+                <li>Run this in a terminal:</li>
+              </ol>
+              <Copy text="cinder --uninstall" label="Copy the terminal command" />
+              <p>Removing the Debian package alone leaves the per-user install in place.</p>
+            </div>
             <p data-system="windows">
-              <strong>Windows</strong> · Use Installed apps or select Uninstall in the installer for your
-              channel. PowerShell accepts <code>-Uninstall</code> and <code>-KeepPhoenix</code>. The{' '}
-              <code>-Purge</code> option deletes settings for all channels.
-            </p>
-            <p data-system="mac">
-              <strong>macOS</strong> · Choose Uninstall in Cinder Installer. It restores the launch
-              entries it changed and removes Cinder and its copies of Discord.
-            </p>
-            <p data-system="linux">
-              <strong>Linux</strong> · Run <code>cinder --uninstall</code>. Removing the Debian package
-              alone leaves the per-user install in place.
+              <strong>
+                <code>-Purge</code> deletes the settings of all channels.
+              </strong>
             </p>
             <p data-system="mac linux">
-              The shell installer accepts <code>--uninstall</code>. Add <code>--keep-phoenix</code> to
-              keep a downloaded copy of Phoenix. <code>--purge</code> deletes your settings.
+              <strong>
+                <code>--purge</code> deletes your settings.
+              </strong>
             </p>
+            <details data-system="windows">
+              <summary>With PowerShell: also delete settings, or keep Phoenix</summary>
+              {windows && <Option text={withOptions}>Start with this command. Put the options behind it.</Option>}
+              <Option text="-Uninstall">Removes Cinder.</Option>
+              <Option text="-KeepPhoenix">Together with it: keeps a downloaded copy of Phoenix.</Option>
+              <Option text="-Purge">
+                Together with it: <strong>deletes the settings of all channels</strong>.
+              </Option>
+            </details>
+            <details data-system="mac linux">
+              <summary>With the shell installer: also delete settings, or keep Phoenix</summary>
+              <Option text="--uninstall">Removes Cinder.</Option>
+              <Option text="--keep-phoenix">Together with it: keeps a downloaded copy of Phoenix.</Option>
+              <Option text="--purge">
+                Together with it: <strong>deletes your settings</strong>.
+              </Option>
+            </details>
           </details>
           <p className="ask">
             Still stuck? <a href={links.discord}>Ask in our Discord server</a>. Tell us your operating
