@@ -13,7 +13,7 @@
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
 #include "core/token_guard.h"
-#include "core/session_marker.h"
+#include "core/word_mark.h"
 #include "core/deferred.h"
 #include <memory>
 #include "plugins/messageLogger/logger.h"
@@ -270,7 +270,7 @@ std::string one_line(std::string s, size_t max) {
 // span by span (often word by word), so every word of a marked line carries its own marker, right
 // after the word. Both survive Phoenix's text pipeline with zero width (U+200B/U+2060/U+034F/U+FEFF
 // are dropped, U+200D gets a visible advance, a marker in front of a word is split off).
-// Process-local tags come from core/session_marker.h.
+// The marks are core/word_mark.h's: one invisible character, which Phoenix leaves in the text.
 enum Mark { kMarkOld, kMarkDeleted };
 bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
 
@@ -306,7 +306,22 @@ bool markable(const std::string& w) {
 // Appends the marker for one word (no spaces) to out.
 void mark_word(std::string& out, const std::string& w, Mark mark) {
     if (w.empty() || !markable(w) || w[0] == '<') { out += w; return; }   // <@mention>, <:emoji:id>, <t:...>
-    out += w + session_marker::tag(mark == kMarkDeleted ? session_marker::Deleted : session_marker::Edited);
+    out += word_mark::marked(w, mark == kMarkDeleted ? word_mark::Deleted : word_mark::Edited);
+}
+
+// The same for a word with a style that ends inside it, as **no**!: Phoenix may paint its parts one by one, so each
+// gets a marker, in front of the markdown after it. Not after an opening bracket or quote, where a style can only
+// begin (a marker there could keep it from being one), not between a backslash and what it escapes, and not at a _,
+// which means nothing in the middle of a word like snake_case.
+void mark_parts(std::string& out, const std::string& w, Mark mark) {
+    size_t from = 0;
+    for (size_t i = 1; i < w.size() && w[0] != '<'; i++) {
+        if (!strchr("*~|`", w[i]) || strchr("*_~|`\\([{<\"'", w[i - 1])) continue;
+        mark_word(out, w.substr(from, i - from), mark);
+        from = i;
+    }
+    if (from && w.find_first_not_of("*_~|`", from) == std::string::npos) out += w.substr(from);   // only what closes the last
+    else mark_word(out, w.substr(from), mark);
 }
 
 bool is_fence(const std::string& line) {
@@ -320,37 +335,44 @@ bool is_fence(const std::string& line) {
 std::string mark_line(const std::string& line, Mark mark) {
     std::string out, unit;
     bool line_start = true;
+    size_t span = 0;   // the code span the unit begins with
     auto flush = [&]() {
         if (unit.empty()) return;
-        bool code = unit.size() >= 2 && unit.front() == '`' && unit.back() == '`';
         if (line_start && md_syntax(unit)) out += unit;
         else if (unit.find("://") != std::string::npos) out += unit;
-        else if (code) {   // Phoenix paints the span word by word: mark each word inside it
-            size_t open = unit.find_first_not_of('`'), close = unit.find_last_not_of('`') + 1;
-            if (open == std::string::npos || open >= close) { out += unit; }
-            else {
-                out += unit.substr(0, open);
-                std::string w;
-                for (size_t k = open; k <= close; k++) {
-                    if (k == close || unit[k] == ' ') {
-                        mark_word(out, w, mark);
-                        w.clear();
-                        if (k < close) out += ' ';
-                    } else w += unit[k];
+        else {
+            if (span) {   // Phoenix paints the span word by word: mark each word inside it
+                size_t open = unit.find_first_not_of('`'), close = unit.find_last_not_of('`', span - 1) + 1;
+                if (open == std::string::npos || open >= close) out += unit.substr(0, span);
+                else {
+                    out += unit.substr(0, open);
+                    std::string w;
+                    for (size_t k = open; k <= close; k++) {
+                        if (k == close || unit[k] == ' ') {
+                            mark_word(out, w, mark);
+                            w.clear();
+                            if (k < close) out += ' ';
+                        } else w += unit[k];
+                    }
+                    out += unit.substr(close, span - close);
                 }
-                out += unit.substr(close);
+                unit.erase(0, span);
             }
-        } else {
             // The marker goes before closing markdown delimiters (**bold**, ~~x~~, ||x||) so it
             // stays inside the styled text it belongs to.
             size_t body = unit.find_last_not_of("*_~|");
             if (body == std::string::npos) out += unit;
             else {
-                mark_word(out, unit.substr(0, body + 1), mark);
-                out += unit.substr(body + 1);
+                size_t end = body + 1;
+                size_t text = unit.find_last_not_of('\\', body);   // what comes before the backslashes at the end
+                size_t slashes = text == std::string::npos ? end : body - text;
+                if (slashes % 2 && end < unit.size()) end++;   // an escaped sign is text: \*sighs\*
+                mark_parts(out, unit.substr(0, end), mark);
+                out += unit.substr(end);
             }
         }
         unit.clear();
+        span = 0;
         line_start = false;
     };
     for (size_t i = 0; i < line.size(); i++) {
@@ -361,6 +383,7 @@ std::string mark_line(const std::string& line, Mark mark) {
             size_t end = line.find(std::string(ticks, '`'), i + ticks);
             if (end != std::string::npos) {
                 unit = line.substr(i, end + ticks - i);
+                span = unit.size();
                 i = end + ticks - 1;
                 continue;
             }
@@ -450,7 +473,9 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
     g_with_history.insert(id);
-    c->full["_cinder_marked"] = g_styled;   // the red is in the content (else: index.tsx's label)
+    // Whether the red is in the content; else index.tsx draws its label. A message of only links, emoji
+    // and mentions has no word that takes a mark.
+    c->full["_cinder_marked"] = g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
     json d = clean(c->full);
     d["content"] = content_for(id, c, true);
     json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
@@ -898,8 +923,7 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
     std::string out = without_history(method, path, body);
     // A part of a marked message, copied into the box: its words still carry the invisible marks.
     std::string text = out.empty() ? body : out;
-    bool deleted = session_marker::strip(text, session_marker::Deleted), edited = session_marker::strip(text, session_marker::Edited);
-    if (!deleted && !edited) return out;
+    if (!word_mark::strip(text)) return out;
     vp_log("MessageLogger: took Cinder's invisible marks out of an outgoing message");
     return text;
 }

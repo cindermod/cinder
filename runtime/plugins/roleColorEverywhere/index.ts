@@ -102,6 +102,8 @@ function colorOf(which: "mention" | "roleHeader", name: string) {
     const names = which === "mention" ? mentions : headers;
     return names?.guildId === guildId ? names.colors.get(name) : null;
 }
+const guildRoles = (guildId: string) =>
+    Object.values<any>(GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {});
 
 const settings = definePluginSettings({
     chatMentions: {
@@ -175,5 +177,10 @@ export default definePlugin({
         if (kind === "mention" && settings.store.chatMentions && userId) return this.getColorInt(userId, guildId) || undefined;
         if (kind === "mention" && settings.store.chatMentions && name) return colorOf(kind, name);
         if (kind === "roleHeader" && settings.store.memberList && name) return colorOf(kind, name);
+    },
+    // The only headers it colours, so Cinder asks about no other text.
+    roleHeaderNames() {
+        const guildId = SelectedGuildStore.getGuildId();
+        return settings.store.memberList && guildId ? guildRoles(guildId).filter(r => r.hoist && r.color).map(r => r.name) : [];
     },
 });
