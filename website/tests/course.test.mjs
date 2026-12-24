@@ -4,7 +4,8 @@ import test, { after } from 'node:test';
 import { fromOtherTab } from '../components/courseProgress.mjs';
 import { buildEngine } from '../course/build.mjs';
 import { checkStep, explain, isCloser, levels, newLines, shownCode, startCode, stepAt, troubleText, words } from '../course/course.mjs';
-import { addAfter, addAtEnd, getText, setText } from '../course/edit.mjs';
+import { addAfter, addAtEnd, getText, ownIn, putBlock, setText, withOwn } from '../course/edit.mjs';
+import { about, wordsOf } from '../course/explain.mjs';
 import { createRunner } from '../course/node-runner.mjs';
 import { places } from '../course/source.mjs';
 
@@ -174,6 +175,83 @@ test('the code of the reader goes on from step to step', () => {
   assert.match(startCode('first', at('break'), { setting: mine }), /LoudVoice/);
   // One small mistake is kept: the next step still finds its places.
   assert.match(startCode('first', at('if'), { setting: mine.replace('👋', '') }), /default: ""/);
+});
+
+// Steps in the new form: the reader writes the line, and the check looks at what the plugin does.
+const written = Object.entries(levels).flatMap(([level, { steps }]) => steps.flatMap((step, i) => (step.blocks ? [{ level, i, step }] : [])));
+
+test('their own line counts if it does the right thing', async () => {
+  const { step, i } = written.find(({ step }) => step.id === 'send');
+  const start = startCode('first', i);
+  const words = { from: 'brb "now"', to: 'back in $& 5 🙂' };
+  const [from, to] = [JSON.stringify(words.from), JSON.stringify(words.to)];
+  const say = async (line) => checkStep(step, runner, start.replace(step.gap, () => line), { start, words });
+  for (const line of [
+    `message.content = message.content.split(${from}).join(${to});`,
+    `message.content = message.content.replace(/brb "now"/g, () => ${to})`,
+    `const text = message.content; if (text.includes(${from})) message.content = text.split(${from}).join(${to});`,
+  ])
+    assert.ok((await say(line)).ok, line);
+  for (const [line, wanted] of [
+    [`message.content.replaceAll(${from}, ${to});`, /put the new text back/],
+    [`message.content = message.content.replace(${from}, () => ${to});`, /stops after one/],
+    [`message.content = ${to};`, /but it should be/],
+    [`message.content = message.content.split(${from}).join(${to}) + "";  message.content = message.content.replace("good", "bad");`, /should stay as it is/],
+    [step.gap, /still empty/],
+  ]) {
+    const { ok, say: said, number } = await say(line);
+    assert.ok(!ok && wanted.test(said), `${line}: ${said}`);
+    assert.equal(number, start.split('\n').findIndex((one) => one.includes(step.gap)) + 1, 'their line');
+  }
+  assert.match((await checkStep(step, runner, start, { words: { from: 'a', to: ' ' } })).say, /fields is still empty/);
+});
+
+test('the building blocks make a right line', async () => {
+  for (const { level, i, step } of written) {
+    const start = startCode(level, i);
+    const [text, is, change] = step.blocks(step.words.start).map(([code]) => code);
+    let now = { code: start, at: null };
+    for (const block of [text, is, text, change]) now = putBlock(now.code, step.gap, now.at, block);
+    assert.ok((await checkStep(step, runner, now.code, { start })).ok, now.code);
+    assert.equal(putBlock('nothing', step.gap, null, 'x'), null);
+    assert.ok(now.code.includes(step.begin[0]));
+  }
+});
+
+test('a line of the reader is explained truly or not at all', () => {
+  const step = levels.first.steps.find(({ id }) => id === 'send');
+  const say = (line) => about('first', step, [line], 0);
+  assert.match(say('        message.content = message.content.replaceAll("x", "y");').text, /puts the second one there/);
+  const mine = say('        message.content = message.content.toUpperCase();');
+  assert.ok(mine.own && /all letters big/.test(mine.text) && !/looks for/.test(mine.text), mine.text);
+  assert.match(say('foo(bar);').text, /don’t want to guess/);
+  assert.match(say('// if this').text, /note for people/);
+  assert.deepEqual(wordsOf('"if replaceAll"'), []);
+  assert.match(about('first', step, ['a {', '    b {', '    }', '}'], 2).text, /line 2/);
+});
+
+test('name, sentence and author are the same in all steps and levels', () => {
+  const own = { name: 'Ä "b" 🙂', description: 'x'.repeat(200), author: 'Li\\n' };
+  for (const [level, { steps }] of Object.entries(levels))
+    for (const [i, step] of steps.entries()) {
+      if (step.aside) continue;
+      const code = withOwn(startCode(level, i), own);
+      for (const name of ['name', 'description', 'author']) if (getText(code, name) !== null) assert.equal(getText(code, name), own[name], `${level} ${step.id}`);
+      if (step.id !== 'name') assert.equal(getText(code, 'author'), own.author, `${level} ${step.id}`);
+    }
+  const ours = startCode('some', 0);
+  assert.deepEqual(ownIn(ours, ours, {}), {}, 'our own examples are not theirs');
+  const theirs = setText(ours, 'name', 'Mine');
+  assert.deepEqual(ownIn(theirs, ours, {}), { name: 'Mine' });
+  assert.equal(ownIn(ours, ours, { name: 'Mine' }).name, getText(ours, 'name'), 'and back again');
+});
+
+test('the texts of the new steps are short', () => {
+  for (const { level, step } of written)
+    for (const text of [step.what, step.why, step.about, step.task, step.hint, step.show.text, step.begin[1], ...step.lines.map(([, text]) => text), ...step.blocks(step.words.start).map(([, text]) => text)]) {
+      assert.ok(text.split(/\s+/).length <= 45, `${level} ${step.id}: ${text}`);
+      assert.ok(text.split(/[.!?:](?=\s|$)/).filter((part) => part.trim()).length <= 4, `${level} ${step.id}: ${text}`);
+    }
 });
 
 test('an address is a step or nothing', () => {

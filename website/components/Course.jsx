@@ -1,19 +1,24 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { address, explain, isCloser, levels, newLines, startCode, stepAt } from '../course/course.mjs';
+import { address, levels, startCode, stepAt } from '../course/course.mjs';
+import { ownIn, withOwn } from '../course/edit.mjs';
 import CourseBench from './CourseBench';
-import { Listing, Text, Words } from './CourseText';
-import { fromOtherTab, progressOf, readProgress, saveProgress } from './courseProgress.mjs';
+import CoursePlace from './CoursePlace';
+import { ReadOnly } from './CourseEditor';
+import { Text, Words } from './CourseText';
+import { canSave, fromOtherTab, ownOf, progressOf, readProgress, saveProgress } from './courseProgress.mjs';
 
 // Every step is in the page, so it can be read without JavaScript. night.css shows the one that the address names.
 export default function Course() {
   const [now, setNow] = useState(null); // { level, i }, or null for the question
   const [saved, setSaved] = useState(null);
   const [round, setRound] = useState(0); // a new one after starting over, so that the old code goes
+  const [keeps, setKeeps] = useState(true); // if the browser saves anything
   const [other, setOther] = useState(null); // what another tab wrote into this step
 
   useEffect(() => {
     setSaved(readProgress());
+    setKeeps(canSave());
     function go(event) {
       const step = stepAt(location.hash);
       const { level } = readProgress();
@@ -43,9 +48,9 @@ export default function Course() {
   }, [now]);
 
   function startOver(level) {
-    if (!window.confirm('Start this course over? Your code and your ticks for it will be gone.')) return;
+    if (!window.confirm('Start this course over? Your code and your ticks for it will be gone, and also the name, the sentence and the author of your plugin.')) return;
     const { id } = levels[level].steps[0];
-    setSaved(saveProgress(level, { at: id, done: [], code: {} }));
+    setSaved(saveProgress(level, { at: id, done: [], code: {} }, {}));
     // On the first step the address stays the same, and nobody would tell us.
     setNow({ level, i: 0 });
     setRound(round + 1);
@@ -63,8 +68,9 @@ export default function Course() {
             {...{ level, i, step }}
             live={saved && now?.level === level && now.i === i}
             progress={progressOf(saved ?? {}, level)}
-            {...{ round, other, setOther }}
-            save={(change) => setSaved(saveProgress(level, change))}
+            own={ownOf(saved ?? {})}
+            {...{ round, other, setOther, keeps }}
+            save={(change, own) => setSaved(saveProgress(level, change, own))}
             startOver={() => startOver(level)}
           />
         )),
@@ -106,12 +112,12 @@ function Question({ saved }) {
   );
 }
 
-function Step({ level, i, step, live, round, other, setOther, progress, save, startOver }) {
+function Step({ level, i, step, live, own, round, other, setOther, keeps, progress, save, startOver }) {
   const { steps } = levels[level];
-  const start = startCode(level, i, progress.code);
+  const first = startCode(level, i, progress.code);
+  const mine = (code) => (step.aside || code === undefined ? code : withOwn(code, own));
+  const start = mine(first);
   const next = steps[i + 1];
-  const isNew = newLines(step, start);
-  const news = start.split('\n').filter((line, n) => isNew[n] && (!isCloser(line) || line === '});'));
   return (
     <section className="step" id={address(level, step.id)}>
       <div className="step-bar">
@@ -146,21 +152,6 @@ function Step({ level, i, step, live, round, other, setOther, progress, save, st
           <p>
             <Text>{step.about}</Text>
           </p>
-          {news.length > 0 && (
-            <details open={!live}>
-              <summary>{news.length === 1 ? 'What the new line does' : 'What each new line does'}</summary>
-              <dl className="line-list">
-                {news.map((line, n) => (
-                  <div key={n}>
-                    <dt>
-                      <code>{line.trim()}</code>
-                    </dt>
-                    <dd>{explain(step, line)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
-          )}
           {step.more?.map(([title, text]) => (
             <details key={title}>
               <summary>{title}</summary>
@@ -178,19 +169,18 @@ function Step({ level, i, step, live, round, other, setOther, progress, save, st
               i={i}
               step={step}
               start={start}
-              saved={progress.code[step.id]}
+              saved={mine(progress.code[step.id])}
+              keeps={keeps}
+              words={{ from: own.from ?? step.words?.start.from, to: own.to ?? step.words?.start.to }}
+              onWords={(words) => save({}, { ...own, ...words })}
               other={other}
               onOther={() => setOther(null)}
-              onCode={(text) => save(({ code }) => ({ code: { ...code, [step.id]: text } }))}
+              onCode={(text) => save(({ code }) => ({ code: { ...code, [step.id]: text } }), step.aside ? undefined : ownIn(text, first, own))}
               onDone={() => save(({ done }) => ({ done: [...new Set([...done, step.id])] }))}
             />
           ) : (
             <>
-              <div className="course-editor">
-                <pre>
-                  <Listing code={start} step={step} />
-                </pre>
-              </div>
+              <ReadOnly level={level} step={step} code={start} />
               <div className="turn">
                 <h2>Your turn</h2>
                 <p>
@@ -204,6 +194,7 @@ function Step({ level, i, step, live, round, other, setOther, progress, save, st
           )}
         </div>
       </div>
+      {step.place && <CoursePlace code={mine(progress.code[step.id]) ?? start} id={level} />}
       <div className="learned">
         <h2>You just learned</h2>
         <p>{step.learned}</p>

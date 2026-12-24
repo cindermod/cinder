@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildEngine } from '../course/build.mjs';
-import { address, explain, levels, shownCode, startCode } from '../course/course.mjs';
+import { address, explain, leavesRoom, levels, shownCode, startCode } from '../course/course.mjs';
 import { browserPath, openBrowser, serve } from './browser.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -79,66 +79,153 @@ async function key(name, code) {
 }
 const inStep = (id, rest) => `[...document.getElementById('${id}').querySelectorAll('${rest}')]`;
 
-const LINES = '.code-box .line';
+const LINES = '.bench-live .line';
+
+async function pressOn(what, touch) {
+  const { x, y } = await browser.run(`(() => {
+    const what = ${what};
+    what.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const { left, right, top, height } = what.getBoundingClientRect(); // on a phone a line is wider than the screen
+    return { x: (Math.max(left, 0) + Math.min(right, innerWidth)) / 2, y: top + height / 2 };
+  })()`);
+  await press(x, y, touch);
+}
+const button = (id, text) => `${inStep(id, '.bench-live button')}.find((button) => button.textContent.includes(${JSON.stringify(text)}))`;
+async function use(width) {
+  await size(width);
+  await browser.call('Emulation.setTouchEmulationEnabled', { enabled: width === 390 });
+}
 
 for (const [level, { steps }] of Object.entries(levels))
   for (const step of [steps[0], steps[4]])
     test(`pressing a line explains it, and it can be changed: ${level}, ${step.id}`, { skip, timeout: 150000 }, async () => {
       const id = address(level, step.id);
       for (const width of [1366, 390]) {
-        await size(width);
-        await browser.call('Emulation.setTouchEmulationEnabled', { enabled: width === 390 });
+        const touch = width === 390;
+        await use(width);
         await open(id);
         assert.equal(await browser.run('innerWidth'), width);
+        assert.ok(await browser.run(`!!${inStep(id, LINES)}.find((line) => line.matches('.new.chosen'))`), 'the first new line is chosen');
         const chosen = (n) => browser.until(`${inStep(id, LINES)}[${n}].classList.contains('chosen')`, 4000);
-        const { x, y } = await browser.run(`(() => {
-          const line = ${inStep(id, LINES)}[0];
-          line.scrollIntoView({ block: 'center', behavior: 'instant' });
-          const { top, height } = line.getBoundingClientRect(), box = line.closest('.code-box').getBoundingClientRect();
-          return { x: box.left + box.width / 2, y: top + height / 2 }; // on a phone the line is wider than the screen
-        })()`);
-        await press(x, y, width === 390);
+        await pressOn(`${inStep(id, LINES)}[0]`, touch);
         await chosen(0);
-        assert.equal(await browser.run('document.activeElement.tagName'), 'TEXTAREA', 'the field has the cursor');
         const text = await browser.run(`${inStep(id, LINES)}[0].textContent`);
-        assert.ok((await browser.run(`${inStep(id, '.line-note')}[0].textContent`)).includes(explain(step, text)), 'its own explanation');
+        assert.ok((await browser.run(`${inStep(id, '.bench-live .line-note')}[0].textContent`)).includes(explain(step, text)), 'its own explanation');
+        if (touch) {
+          // The explanation is right below its line, and one more press opens the field.
+          assert.ok(await browser.run(`(() => {
+            const line = ${inStep(id, LINES)}[0].getBoundingClientRect(), note = ${inStep(id, '.bench-live .line-note')}[0].getBoundingClientRect();
+            return note.top - line.bottom < 20 && note.left >= 0 && note.right <= innerWidth && document.documentElement.scrollWidth === innerWidth;
+          })()`));
+          await pressOn(button(id, 'Change this line'), touch);
+          await browser.until("document.activeElement.tagName === 'TEXTAREA'", 4000);
+        }
+        assert.equal(await browser.run('document.activeElement.tagName'), 'TEXTAREA', 'the field has the cursor');
         await key('ArrowDown', 40);
         await chosen(1);
         // What is typed goes where the cursor is, and the check looks at it.
         await key('End', 35);
         await browser.call('Input.insertText', { text: '§' });
         await browser.until(`${inStep(id, 'textarea')}[0].value.split('\\n')[1].endsWith('§')`, 4000);
-        await browser.run(`${inStep(id, '.turn-buttons button')}.find((button) => button.textContent === 'Check').click()`);
+        await browser.run(`${button(id, 'Check')}.click()`);
         await browser.until(`!!${inStep(id, '.answer:not(.good)')}[0]?.textContent`, 45000);
       }
     });
 
+test('a plugin of their own, with help in stages and values that stay', { skip, timeout: 150000 }, async () => {
+  const id = 'first-send';
+  for (const width of [1366, 390]) {
+    const touch = width === 390;
+    await use(width);
+    await browser.run('localStorage.clear()').catch(() => {});
+    await open(id);
+    const code = () => browser.run(`${inStep(id, LINES)}.map((line) => line.textContent.replace(/\\n$/, '')).join('\\n')`);
+    const type = async (what, text) => {
+      await pressOn(what, touch);
+      await browser.run('document.activeElement.select()');
+      await browser.call('Input.insertText', { text });
+    };
+    assert.match(await code(), /your line goes here/);
+    // The next stage only comes when it is asked for.
+    assert.equal(await browser.run(`${inStep(id, '.block-row button')}.length`), 0);
+    await type(`${inStep(id, '.wanted input')}[0]`, 'grüß "dich"');
+    await type(`${inStep(id, '.wanted input')}[1]`, 'moin $& 👋🏽');
+    await pressOn(button(id, 'Check'), touch);
+    await browser.until(`${inStep(id, '.answer:not(.good)')}[0]?.textContent.includes('still empty')`, 45000);
+    await pressOn(button(id, 'Help me'), touch);
+    await pressOn(button(id, 'Show me the building blocks'), touch);
+    for (const n of [0, 1, 0, 2]) {
+      await pressOn(`${inStep(id, '.block-row button')}[${n}]`, touch);
+      await browser.until(`${inStep(id, '.block-row button')}[${n}].getAttribute('aria-pressed') === 'true'`, 4000);
+      const before = (await code()).length;
+      await pressOn(button(id, 'Put it in'), touch);
+      await browser.until(`${inStep(id, LINES)}.map((line) => line.textContent.replace(/\\n$/, '')).join('\\n').length !== ${before}`, 4000);
+    }
+    assert.ok((await code()).includes('message.content = message.content.replaceAll("grüß \\"dich\\"", "moin $& 👋🏽");'), await code());
+    await browser.until(`${button(id, 'Check')}.disabled === false`, 20000);
+    await pressOn(button(id, 'Check'), touch);
+    await browser.until(`!!${inStep(id, '.answer.good')}[0]`, 45000);
+    // Their line gets a true explanation as well, and the wish is still there after a reload.
+    await open(id);
+    assert.equal(await browser.run(`${inStep(id, '.wanted input')}[1].value`), 'moin $& 👋🏽');
+    assert.match(await code(), /moin/);
+  }
+});
+
+test('the name goes through all steps and levels', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await browser.run('localStorage.clear()');
+  await open('first-name');
+  const name = 'Ä "quoted" 🙂 ' + 'long '.repeat(18);
+  await pressOn(`${inStep('first-name', '.course-fields input')}[0]`);
+  await browser.run('document.activeElement.select()');
+  await browser.call('Input.insertText', { text: name });
+  for (const id of ['first-send', 'first-take', 'some-send', 'often-test']) {
+    await browser.run(`location.hash = '#${id}'`);
+    await browser.until(`!!document.getElementById('${id}').querySelector('.bench-live')`, 4000);
+    const text = await browser.run(`${inStep(id, 'textarea')}[0].value`);
+    assert.equal(text.includes(JSON.stringify(name)), !levels[id.split('-')[0]].steps.find((step) => id.endsWith(`-${step.id}`)).aside, id);
+  }
+});
+
 test('no line of ours is wider than the box', { skip, timeout: 150000 }, async () => {
-  const lines = Object.entries(levels).flatMap(([level, { steps }]) => {
+  // The longest line of the steps with the explanation beside the code, and of those with it below.
+  const longest = {};
+  for (const [level, { steps }] of Object.entries(levels)) {
     const own = {};
-    return steps.flatMap((step, i) => {
+    for (const [i, step] of steps.entries()) {
       const start = startCode(level, i, own);
       const shown = step.show?.code ? shownCode(level, i, start) : start;
       if (!step.aside) own[step.id] = shown;
-      return `${start}\n${shown}`.split('\n');
-    });
-  });
-  const longest = lines.reduce((one, two) => (two.length > one.length ? two : one));
+      const place = leavesRoom(`${start}\n${shown}`) ? 'beside' : 'below';
+      for (const { length } of `${start}\n${shown}`.split('\n')) if (length > (longest[place]?.length ?? 0)) longest[place] = { length, id: address(level, step.id) };
+    }
+  }
+  assert.ok(longest.beside && longest.below);
   for (const width of [1280, 1366, 1920]) {
-    await size(width);
-    await open('first-start');
-    const { room, letter } = await browser.run(`(() => {
-      const box = ${inStep('first-start', '.code-box')}[0], number = getComputedStyle(box.querySelector('.line'), '::before').width;
-      return { room: box.clientWidth - parseFloat(number) - 14, letter: parseFloat(getComputedStyle(box.querySelector('pre')).fontSize) * 0.62 };
-    })()`);
-    // The letters of the widest fallback font (Menlo, SF Mono) are a bit over 0.6 of their height wide.
-    assert.ok(longest.length * letter <= room, `${width}: ${longest.length} letters need ${longest.length * letter} of ${room}: ${longest}`);
+    await use(width);
+    for (const [place, { length, id }] of Object.entries(longest)) {
+      await open(id);
+      const { room, letter, beside } = await browser.run(`(() => {
+        const box = ${inStep(id, '.bench-live .code-box')}[0], number = getComputedStyle(box.querySelector('.line'), '::before').width;
+        const note = ${inStep(id, '.bench-live .line-note')}[0].getBoundingClientRect();
+        return {
+          room: box.clientWidth - parseFloat(number) - 14, letter: parseFloat(getComputedStyle(box.querySelector('pre')).fontSize) * 0.62,
+          beside: note.left >= box.getBoundingClientRect().right,
+        };
+      })()`);
+      assert.equal(beside, place === 'beside', `${width} ${id}`);
+      // The letters of the widest fallback font (Menlo, SF Mono) are a bit over 0.6 of their height wide.
+      assert.ok(length * letter <= room, `${width}, ${id}: ${length} letters need ${length * letter} of ${room}`);
+    }
   }
 });
 
 test('on a phone only the box scrolls, and the field and its copy stay together', { skip, timeout: 150000 }, async () => {
-  await size(390);
+  await use(390);
   await open('first-start');
+  await pressOn(button('first-start', 'Change this line'), true);
+  await browser.until("document.activeElement.tagName === 'TEXTAREA'", 4000);
   const look = () =>
     browser.run(`(() => {
       const box = ${inStep('first-start', '.code-box')}[0], field = box.querySelector('textarea'), line = box.querySelector('.line');

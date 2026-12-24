@@ -63,7 +63,7 @@ export function Words() {
 
 const TOKEN = /("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`[^`]*`?)|(\/\/.*)|\b(import|from|const|export|default|if|else|return|function|let|await|async|true|false|for|of|new)\b/g;
 
-function Coloured({ line }) {
+export function Coloured({ line }) {
   const out = [];
   let last = 0;
   for (const match of line.matchAll(TOKEN)) {
@@ -80,12 +80,12 @@ function Coloured({ line }) {
 }
 
 // The code in colours, each line a block of its own: marked if it is new, chosen or the one to look at.
-export function Listing({ code, step, chosen, wrong }) {
+export function Listing({ code, step, chosen, opens, over, wrong }) {
   const news = newLines(step, code);
   return code.split('\n').map((line, i) => (
     <span
       key={i}
-      className={['line', news[i] && 'new', i === chosen && 'chosen', i + 1 === wrong && 'wrong']
+      className={['line', news[i] && 'new', i === chosen && 'chosen', i === opens && 'opens', i === over && 'over', i + 1 === wrong && 'wrong']
         .filter(Boolean)
         .join(' ')}
     >

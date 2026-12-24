@@ -9,10 +9,6 @@ async function check({ plugin, saved }) {
   if (!saved) return { say: `${plugin.name} is ready. Press “Download” to get the file.` };
   return { ok: true, say: `You have ${plugin.name} on your computer. It is yours: keep it, change it, share it.` };
 }
-const PLACES =
-  'Cinder has a folder for plugins of your own, called `userplugins`. Windows: press the Windows key and R together, type `%LOCALAPPDATA%\\Cinder` and press Enter. macOS: in the Finder choose Go, then Go to Folder, and type `~/Library/Application Support/Cinder`. Linux: `~/.local/share/cinder`. If you use Discord PTB or Canary, open the folder `ptb` or `canary` in there first. If there is no folder called `userplugins` in it, make one. Put your file in there.';
-const ASKS =
-  'Close Discord completely and open it again. Cinder has found a new file, and it asks if it may run it: “Run MyPlugin.js?”, with the name of your file. It asks because a plugin can read your messages and write in your name, and anybody could have put a file there. This one is yours, so choose Allow. The other button, “Keep it off”, leaves it off. On a Mac the question can come as a bar at the top or as a notification: press Decide there, and then Allow. After one more restart it runs. You find it on Cinder’s Plugins page in Discord’s settings, with its switch and its settings. If you change the file later, Cinder asks again.';
 const DISCORD =
   'On [our Discord server](discord) there is a channel called #share-plugins. Post your file there with a sentence about what it does. You get answers from people who tried it, and you can ask when something doesn’t work.';
 const HONEST =
@@ -27,15 +23,14 @@ export default {
       why: 'Until now it lived in this page. As a file it is yours: it works without us, you can change it whenever you want, and you can give it to somebody else.',
       about: 'This is your whole plugin. Read it from top to bottom once more. A while ago these were strange signs, and now you can say what each line is for.',
       code: (last) => last,
-      task: 'Press “Download” and save the file. Then open the numbered parts of the text one after the other: they say where the file goes and what happens next.',
+      task: 'Press “Download” and save the file. Then follow the numbered steps below: they say where the file goes.',
       hint: 'The button is below the code. The file has the name of your plugin and ends with .js.',
       take: true,
+      place: true,
       more: [
-        ['1. Do I need anything first?', 'You need Cinder in your Discord. [Here is how to install it](/install).'],
-        ['2. Where does the file go?', PLACES],
-        ['3. How do I switch it on?', ASKS],
-        ['4. Show it to others', DISCORD],
-        ['5. Make it a part of Cinder', 'If many people would like it, you can propose it for Cinder itself. That is called a [[pull request]]: you put your code beside ours on GitHub, and somebody reads it, tries it and tells you what is missing. They look at whether it does what it says, tidies up after itself and names everybody who worked on it. When it is accepted, everybody gets it with the next version, with your name on it, and you get the role Contributor on our server. Ask on Discord first if you like: somebody will help you with the way there.'],
+        ['Show it to others', DISCORD],
+        ['Make it a part of Cinder', 'You can propose your plugin for Cinder itself. That is called a [[pull request]]: you put your code beside ours on GitHub, and somebody tries it and tells you what is missing. Ask on [our Discord server](discord) first, and somebody will help you with the way there.'],
+        ['What happens when it is accepted?', 'Everybody gets your plugin with the next version of Cinder, with your name on it. On our Discord server you get the role Contributor.'],
         ['Does it do something people should know?', HONEST],
       ],
       check,
@@ -47,16 +42,15 @@ export default {
       why: 'A made-up Discord shows that your logic is right. Whether it feels right, you only find out in the real one.',
       about: 'A plugin of your own is one plain JavaScript file. Cinder loads it as it is, without a [[compiler]].',
       code: (last) => last,
-      task: 'Check that the name in `authors` is yours, press “Download”, and follow the numbered parts of the text.',
+      task: 'Check that the name in `authors` is yours, press “Download”, and follow the numbered steps below.',
       hint: 'The button is below the code. If something is still missing, the check names the line.',
       fuller: 'The check wants two things: a name in `authors` that isn’t one of our examples, and that you have downloaded the file as it is now. If you change the code after that, download it again.',
       take: true,
+      place: true,
       more: [
-        ['1. Put it into Cinder', `You need [Cinder](/install). ${PLACES}`],
-        ['2. Switch it on', ASKS],
-        ['3. When it doesn’t work', 'Look into Cinder’s log: `cindercore.log` in the same Cinder folder, on a Mac `cinder.log`. Your plugin stands there as “user plugin” with a number, the kind of error and the line. Read the file before you share it with anybody.'],
-        ['4. Share it on Discord', DISCORD],
-        ['5. Propose it for Cinder', 'Cinder’s own plugins are TypeScript files in its [[repository]], each with a test. `node runtime/tools/new-plugin.mjs MyPlugin` makes both, and you move your code in. Then open a [[pull request]] against the branch `develop`. A reviewer looks at whether it does what it says, stops cleanly, has a test and credits everybody. [Contributing](https://github.com/cindermod/cinder/blob/main/CONTRIBUTING.md) has the details. When it is accepted, you get the role Contributor on our server.'],
+        ['When it doesn’t work', 'Look into Cinder’s log: `cindercore.log` in the same Cinder folder, on a Mac `cinder.log`. Your plugin stands there as “user plugin” with a number, the kind of error and the line. Read the file before you share it with anybody.'],
+        ['Share it on Discord', DISCORD],
+        ['Propose it for Cinder', 'Cinder’s own plugins are TypeScript files in its [[repository]], each with a test. `node runtime/tools/new-plugin.mjs MyPlugin` makes both, and you move your code in. Then open a [[pull request]] against the branch `develop`. A reviewer looks at whether it does what it says, stops cleanly, has a test and credits everybody. [Contributing](https://github.com/cindermod/cinder/blob/main/CONTRIBUTING.md) has the details. When it is accepted, you get the role Contributor on our server.'],
         ['Does it do something people should know?', HONEST],
       ],
       check,
@@ -72,8 +66,8 @@ export default {
       hint: 'If the check still finds something, it names the line. After a change, download again.',
       fuller: 'The check wants an author who isn’t one of our examples, a description, and a download of the code as it is now. Everything else on this page is for reading.',
       take: true,
+      place: true,
       more: [
-        ['A file of your own', `${PLACES} ${ASKS}`],
         ['Set up the repository', 'Clone [Cinder](https://github.com/cindermod/cinder) and start a branch from `develop`. `npm ci --prefix runtime/tools` fetches the tools, and `node runtime/tools/new-plugin.mjs DraftGuard --author Ada` makes the plugin and its test. `node runtime/test/draftGuard_test.mjs` runs it. To see it in Discord you build Cinder: [the guide](https://github.com/cindermod/cinder/blob/main/docs/building.md) says how.'],
         ['Before you open a pull request', 'The title is `plugin(DraftGuard): hold back unfinished messages`. Say what it does, what you tested and what you didn’t, and which outside services it contacts. Nothing private in code, tests or pictures: made-up names and IDs only. The [[pull request]] goes against `develop`.'],
         ['What a reviewer looks at', 'Does it do what the description says? Is everything gone after it is switched off? Is there a test for the odd case, too? Is everybody credited, with the licence kept? Does it log nothing that people wrote? When it is accepted, you get the role Contributor on our server.'],

@@ -2,8 +2,9 @@ import { addAtEnd } from '../edit.mjs';
 import { creditProblem } from './credit.mjs';
 import { ends, opening } from './lines.mjs';
 
-const WAVE = `    onBeforeMessageSend(channelId, message) {
-        message.content = message.content.replaceAll("o/", "👋");
+const GAP = '// your line goes here';
+const EMPTY = `    onBeforeMessageSend(channelId, message) {
+        ${GAP}
     },`;
 
 const helper = (rest) => `import definePlugin from "@utils/types";
@@ -37,37 +38,64 @@ export default {
     first: {
       title: 'Change a message',
       what: 'Your plugin gets its first ability: it changes a message right before it is sent.',
-      why: 'So far Cinder knows your plugin, but the plugin does nothing. It needs to say when it wants to be asked, and what to do then. If the message were already sent, it would be too late to change it. So the right moment is before.',
-      about: 'The new lines are a [[function]]: a set of instructions with a name. The name is not free to choose here. Cinder looks for exactly `onBeforeMessageSend` and calls it for every message. Such a place is called a [[hook]].',
-      code: (last) => (last.includes(hook) ? last : addAtEnd(last, WAVE)),
-      isNew: (line) => line.startsWith(hook) || line.startsWith('message.content ='),
+      why: 'Once a message is out, it is too late to change it. So your plugin has to be asked before.',
+      about: 'Cinder looks for a [[function]] called exactly `onBeforeMessageSend`, and calls it for every message you send. Such a place is called a [[hook]]. The hook is there already. What it does is up to you.',
+      code: (last) => (last.includes(hook) ? last : addAtEnd(last, EMPTY)),
+      isNew: (line) => line === GAP || line.startsWith(hook) || line.startsWith('message.content ='),
       lines: [
         ...opening,
         ['name:', 'The name of your plugin.'],
         ['description:', 'Your sentence about it.'],
         ['authors:', 'You. The comma at the end is there because the plugin goes on.'],
-        [hook, 'Cinder calls this before each message. It hands over two things: channelId says where the message goes, and message is the message itself. We only need the second one.'],
+        [hook, 'Cinder calls this before each message. It hands over two things: channelId says where the message goes, and message is the message itself. You only need the second one.'],
+        [GAP, 'The empty place. Your line replaces this one. The two slashes say that it is a note for people: the computer skips it.'],
         ['message.content =', 'message.content is the text of the message. replaceAll looks for the first text in the brackets and puts the second one there instead, everywhere. The = puts the result back into the message.'],
         ...ends,
       ],
-      task: 'Send `hi o/` in the chat first: it works already. Then teach your plugin one more thing: `:)` should become `🙂`. Add a second line like the one with replaceAll, right below it.',
-      hint: 'Copy the whole line that starts with message.content and paste it below. Then change what is in the two pairs of quotation marks: first what to look for, then what to put there.',
-      show: {
-        code: (code) => code.replace(/^(\s*message\.content = .*"o\/".*)$/m, '$1\n        message.content = message.content.replaceAll(":)", "🙂");'),
-        text: 'The second line does the same as the first with other texts. They run from top to bottom, so the second one gets what the first one left.',
+      gap: GAP,
+      words: {
+        ask: 'What should your plugin change?',
+        from: 'When I write',
+        to: 'it should become',
+        start: { from: 'o/', to: '👋' },
+        ideas: [
+          { from: 'o/', to: '👋' },
+          { from: 'brb', to: 'be right back' },
+          { from: ':)', to: '🙂' },
+        ],
       },
-      async check({ send }) {
-        const smile = await send('fine :)');
-        const wave = await send('hi o/');
-        const calm = await send('good morning');
-        if (calm.text !== 'good morning') return { say: `I sent “good morning”, and “${calm.text}” arrived. A message without a sign should stay as it is.`, line: 'message.content =' };
-        if (smile.text === 'fine :)')
-          return { say: 'I sent “fine :)”, and it arrived unchanged. Your plugin needs a line that looks for :) and puts 🙂 there.', line: 'message.content =' };
-        if (smile.text !== 'fine 🙂') return { say: `I sent “fine :)” and hoped for “fine 🙂”. What arrived was “${smile.text}”. Look at the second pair of quotation marks.`, line: 'message.content =' };
-        if (wave.text === 'hi o/') return { say: 'The smile works! But now o/ stays as it is. Keep the first line and add the new one below it.', line: 'message.content =' };
-        const twice = await send(':) :)');
-        if (twice.text !== '🙂 🙂') return { say: 'One smile works, but I sent two and only the first one changed. replace stops after the first one, replaceAll doesn’t.', line: 'message.content =' };
-        return { ok: true, say: 'I sent “fine :)” and “fine 🙂” arrived. Your plugin does two things now.' };
+      task: 'Write the one line that is missing, so that the change above happens. It goes where “your line goes here” stands. There is more than one right way: we try your plugin out and look at what arrives.',
+      hint: 'Say it in words first: the text of the message should be the text of the message, with one thing replaced by another. In code, the place where it ends up comes first, then a =, then what goes in there.',
+      blocks: ({ from, to }) => [
+        ['message.content', 'The text of the message, as you typed it. You need it twice: once to read it, once to change it.'],
+        [' = ', 'Puts what is on the right into what is on the left.'],
+        [`.replaceAll(${JSON.stringify(from)}, ${JSON.stringify(to)});`, 'Belongs right behind a text. It looks for the first thing in the brackets and puts the second one there, everywhere.'],
+      ],
+      begin: ['message.content = ', 'This says: the new text of the message is … What is missing is the old text, with your change in it.'],
+      show: {
+        code: (code, { from, to }) =>
+          code.includes(GAP) ? code.replace(GAP, () => `message.content = message.content.replaceAll(${JSON.stringify(from)}, ${JSON.stringify(to)});`) : code,
+        text: 'This is one way to do it. Press the new line to read what each part is for, or “Bring my code back” to go on with yours.',
+      },
+      async check({ send, words: { from, to }, code }) {
+        if (!from.trim() || !to.trim()) return { say: 'First say above what should turn into what. One of the two fields is still empty.' };
+        if (from === to) return { say: `You want “${from}” to become “${to}”. That is the same, so nobody could see a difference.` };
+        const lines = code.split('\n');
+        const inHook = lines.findIndex((line) => line.trim().startsWith(hook)) + 1;
+        if (!inHook) return { say: 'I can’t find onBeforeMessageSend any more. Without it Cinder doesn’t know when to ask your plugin.' };
+        if (code.includes(GAP)) return { say: 'The empty place is still empty. If you don’t know how to begin, press “Help me”.', line: GAP };
+        const number = inHook + 1;
+        for (const typed of [`hi ${from}`, `${from} and ${from}`]) {
+          const { text, stopped } = await send(typed);
+          const wanted = typed.replaceAll(from, () => to);
+          if (stopped) return { say: `I sent “${typed}”, and your plugin stopped the message. “${wanted}” should arrive.`, number };
+          if (text === typed) return { say: `I sent “${typed}”. It arrived unchanged, but “${wanted}” should arrive. Does your line put the new text back into message.content?`, number };
+          if (text !== wanted) return { say: `I sent “${typed}”. “${text}” arrived, but it should be “${wanted}”.${typed.startsWith('hi') ? '' : ' The first one worked. replace stops after one, replaceAll doesn’t.'}`, number };
+        }
+        const calm = ['good morning', '12 47', 'xyz'].find((text) => !text.includes(from)) ?? '';
+        const { text } = await send(calm);
+        if (text !== calm) return { say: `I sent “${calm}”, and “${text}” arrived. A message without “${from}” should stay as it is.`, number };
+        return { ok: true, say: `I sent “hi ${from}”, and “hi ${to}” arrived. Other messages stay as they are. That line is yours.` };
       },
       learned: 'A hook is a moment at which Cinder asks your plugin. What you change in message is what gets sent.',
     },

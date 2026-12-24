@@ -61,8 +61,21 @@ export function newLines(step, code) {
   });
 }
 
+// If a line is one of ours, whatever stands in its quotation marks. Only then our sentence about it is true.
+const shape = (line) => line.trim().replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\b\d+n\b/g, '0n').replace(/,$/, '');
+const shapes = {};
+export function given(level, line) {
+  shapes[level] ??= new Set(
+    levels[level].steps.flatMap((step, i) => {
+      const code = step.aside ? step.code() : step.code(ours(level, i));
+      return `${code}\n${step.show?.code ? shownCode(level, i, code) : ''}`.split('\n').map(shape);
+    }),
+  );
+  return shapes[level].has(shape(line));
+}
+
 // Our own answer to a step. It is written for the code we expect, so it may not fit the reader's.
-const answered = (step, code) => step.show.code?.(code) ?? code;
+const answered = (step, code) => step.show.code?.(code, step.words?.start) ?? code;
 function ours(level, i) {
   let code;
   for (const step of levels[level].steps.slice(0, i)) if (!step.aside) code = answered(step, step.code(code));
@@ -85,11 +98,15 @@ export function startCode(level, i, own = {}) {
   return step.code(ours(level, i));
 }
 
+// If an explanation of 330 pixels has its place beside the code on a screen of 1280.
+export const leavesRoom = (code) => code.split('\n').every((line) => line.length <= 84);
+
 // What "Show me" puts into the editor.
-export function shownCode(level, i, start) {
+export function shownCode(level, i, start, words) {
   const step = levels[level].steps[i];
-  const code = step.show.code(start);
-  return code && code !== start ? code : step.show.code(step.code(ours(level, i)));
+  const wanted = words ?? step.words?.start;
+  const code = step.show.code(start, wanted);
+  return code && code !== start ? code : step.show.code(step.code(ours(level, i)), wanted);
 }
 
 const SYNTAX = [
@@ -115,7 +132,7 @@ export function troubleText({ kind, text = '', line }) {
 }
 
 // Runs the check of a step. `runner` runs code, `more` is what the reader did so far: the chat, and if the file was saved.
-export async function checkStep(step, runner, code, { chat = [], saved = false, start = '' } = {}) {
+export async function checkStep(step, runner, code, { chat = [], saved = false, start = '', words } = {}) {
   const loaded = await runner.load(code);
   if (loaded.error) return { say: troubleText(loaded.error), number: loaded.error.line };
   let trouble = null;
@@ -130,8 +147,8 @@ export async function checkStep(step, runner, code, { chat = [], saved = false, 
       },
     ]),
   );
-  const result = await step.check({ ...asks, plugin: loaded.plugin, code, start, chat, saved });
+  const result = await step.check({ ...asks, plugin: loaded.plugin, code, start, chat, saved, words: words ?? step.words?.start });
   if (trouble) return { say: troubleText(trouble), number: trouble.line };
   const at = result.line ? code.split('\n').findIndex((line) => line.trim().startsWith(result.line)) : -1;
-  return { ...result, number: at < 0 ? null : at + 1 };
+  return { ...result, number: at < 0 ? (result.number ?? null) : at + 1 };
 }

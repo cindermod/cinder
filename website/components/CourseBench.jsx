@@ -1,10 +1,12 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
-import { checkStep, shownCode, troubleText } from '../course/course.mjs';
-import { getText, setText } from '../course/edit.mjs';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { checkStep, leavesRoom, shownCode, startCode, troubleText } from '../course/course.mjs';
+import { getText, putBlock, setText } from '../course/edit.mjs';
 import engine from '../generated/course.json';
 import CourseDiscord from './CourseDiscord';
 import CourseEditor from './CourseEditor';
+import { fileNameOf } from './CoursePlace';
+import { Help, Wanted } from './CourseHelp';
 import { Text } from './CourseText';
 
 let runner = null;
@@ -22,7 +24,7 @@ function getRunner() {
   return loading;
 }
 
-export default function CourseBench({ level, i, step, start, saved, other, onOther, onCode, onDone }) {
+export default function CourseBench({ level, i, step, start, saved, keeps, words, onWords, other, onOther, onCode, onDone }) {
   const [code, setCode] = useState(saved ?? start);
   const [mine, keepMine] = useState(null); // the reader's code while "Show me" is in the editor
   const [state, setState] = useState('waiting');
@@ -38,6 +40,9 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
   const [result, setResult] = useState(null);
   const [misses, setMisses] = useState(0);
   const [help, setHelp] = useState({});
+  const [stage, setStage] = useState(0); // how much help is open
+  const [spot, setSpot] = useState(null); // the line that is being built from blocks, until something is typed
+  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const box = useRef(null);
   const loaded = useRef(null);
@@ -96,10 +101,29 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
     return () => clearTimeout(timer);
   }, [state, code, busy]);
 
-  function change(text) {
+  function change(text, at = null) {
     setCode(text);
+    setSpot(at);
+    setCopied(false);
     setResult(null);
     onCode(text);
+  }
+
+  // Our words go into the line, so new ones change what we put there. A line that the reader wrote stays as it is.
+  function want(next) {
+    onWords(next);
+    setResult(null);
+  }
+  function put(block) {
+    const next = putBlock(code, step.gap, spot, block) ?? putBlock(...freshLine(), block);
+    change(next.code, next.at);
+  }
+  // No empty place left: a new line right below the first line of what is new.
+  function freshLine() {
+    const lines = code.split('\n');
+    const at = lines.findIndex((line) => step.isNew(line.trim())) + 1;
+    lines.splice(at, 0, `        ${step.gap}`);
+    return [lines.join('\n'), step.gap, at];
   }
 
   // One question to the plugin, with the code as it is now.
@@ -154,7 +178,7 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
 
   async function check(withChat = chat, text = code, kept = file) {
     setBusy(true);
-    const answer = await checkStep(step, runner, text, { chat: withChat, start, saved: kept === text });
+    const answer = await checkStep(step, runner, text, { chat: withChat, start, saved: kept === text, words: step.words && words });
     if (!active.current) return;
     setResult(answer);
     if (answer.ok) onDone();
@@ -167,15 +191,26 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
     setHelp({ ...help, shown: true });
     if (step.show.sends) return check(await send(step.show.sends));
     keepMine(mine ?? code);
-    const answer = shownCode(level, i, start);
+    const answer = shownCode(level, i, start, step.words && words);
     change(answer);
     await check(chat, answer);
   }
 
-  const fileName = `${getText(code, 'name')?.replace(/[^\w-]/g, '') || 'my-plugin'}.js`;
+  // The explanations stand beside the code if our own lines leave room for them. A long line of the reader's scrolls.
+  const beside = useMemo(() => {
+    const ours = startCode(level, i);
+    return leavesRoom(`${ours}\n${step.show?.code ? shownCode(level, i, ours) : ''}`);
+  }, [level, i, step]);
+  const fileName = fileNameOf(code);
   const ready = state === 'ready' && !busy;
   return (
     <div className="bench-live" ref={box}>
+      {!keeps && (
+        <p className="help">
+          Your browser saves nothing for this page. Your code lasts until you close it, so copy it before you go.
+        </p>
+      )}
+      {step.words && <Wanted wanted={step.words} words={words} onWords={want} />}
       {step.fields && (
         <div className="course-fields">
           {step.fields.map(([name, label]) => {
@@ -206,7 +241,12 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
           </button>
         </div>
       )}
-      <CourseEditor step={step} code={code} wrong={trouble?.number ?? result?.number} trouble={trouble?.say} onChange={change} />
+      <CourseEditor
+        {...{ level, step, beside, code }}
+        wrong={spot === null ? (trouble?.number ?? result?.number) : null}
+        trouble={spot === null ? trouble?.say : null}
+        onChange={(text) => change(text)}
+      />
       <section className="turn">
         <h2>Your turn</h2>
         <p>
@@ -221,10 +261,12 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
           <button type="button" className={step.take ? undefined : 'main'} disabled={!ready} onClick={() => check()}>
             {state === 'loading' ? 'Getting ready…' : 'Check'}
           </button>
-          <button type="button" aria-expanded={!!help.hint} onClick={() => setHelp({ ...help, hint: !help.hint })}>
-            Hint
-          </button>
-          {step.show && (
+          {!step.blocks && (
+            <button type="button" aria-expanded={!!help.hint} onClick={() => setHelp({ ...help, hint: !help.hint })}>
+              Hint
+            </button>
+          )}
+          {step.show && !step.blocks && (
             <button type="button" disabled={!ready} onClick={show}>
               Show me
             </button>
@@ -234,6 +276,9 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
               Undo my changes
             </button>
           )}
+          <button type="button" className="quiet" onClick={() => navigator.clipboard?.writeText(code).then(() => setCopied(true), () => {})}>
+            {copied ? 'Copied' : 'Copy the whole file'}
+          </button>
         </div>
         <div role="status">
           {state === 'failed' && (
@@ -251,12 +296,22 @@ export default function CourseBench({ level, i, step, start, saved, other, onOth
             </p>
           )}
         </div>
+        {step.blocks && (
+          <Help
+            {...{ step, words, stage, ready }}
+            onStage={setStage}
+            onBlock={put}
+            onBegin={(begin) => code.includes(step.gap) && put(begin)}
+            onShow={show}
+            onBack={mine === null ? null : () => (change(mine), keepMine(null))}
+          />
+        )}
         {help.hint && (
           <p className="help">
             <strong>Hint</strong> <Text>{step.hint}</Text>
           </p>
         )}
-        {help.shown && (
+        {help.shown && !step.blocks && (
           <p className="help">
             <strong>What we did</strong> <Text>{step.show.text}</Text>{' '}
             {mine !== null && (

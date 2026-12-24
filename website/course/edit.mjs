@@ -52,7 +52,10 @@ export function addImport(code, module, name) {
 // Does one change after the other. A change that finds no place gives null, and then all of it does.
 export const change = (code, ...steps) => steps.reduce((now, [how, ...rest]) => now && how(now, ...rest), code ?? null);
 
-const VALUE = (name) => new RegExp(`^(\\s*${name}:\\s*)("(?:[^"\\\\\\n]|\\\\.)*")`, 'm');
+const TEXT = String.raw`("(?:[^"\\\n]|\\.)*")`;
+// Where a value stands. The author is the first name in the list of authors.
+const VALUE = (name) =>
+  new RegExp(name === 'author' ? String.raw`^(\s*authors:\s*\[\s*\{\s*name:\s*)${TEXT}` : String.raw`^(\s*${name}:\s*)${TEXT}`, 'm');
 
 export function getText(code, name) {
   try {
@@ -65,4 +68,32 @@ export function getText(code, name) {
 export function setText(code, name, value) {
   if (getText(code, name) === null) return null;
   return code.replace(VALUE(name), (_, before) => before + JSON.stringify(value));
+}
+
+// What belongs to the plugin and not to one step. A step whose code has no place for a value stays as it is.
+export const OWN = ['name', 'description', 'author'];
+export const withOwn = (code, own) =>
+  OWN.reduce((now, name) => (typeof own[name] === 'string' ? (setText(now, name, own[name]) ?? now) : now), code);
+
+// The values in the reader's code, once they have changed something in it. `first` is the code from us.
+export function ownIn(code, first, own) {
+  const next = { ...own };
+  for (const name of OWN) {
+    const value = getText(code, name);
+    if (value !== null && (name in own || value !== getText(first, name))) next[name] = value;
+  }
+  return next;
+}
+
+// Puts a building block into the empty place, or behind what was built there before. `at` is that line, if there is one.
+export function putBlock(code, gap, at, block) {
+  const lines = code.split('\n');
+  const empty = lines.findIndex((line) => line.trim() === gap);
+  if (empty >= 0) {
+    lines[empty] = lines[empty].slice(0, lines[empty].indexOf(gap)) + block.trimStart();
+    return { code: lines.join('\n'), at: empty };
+  }
+  if (at === null || lines[at] === undefined) return null;
+  lines[at] = lines[at].trim() ? lines[at] + block : lines[at] + block.trimStart();
+  return { code: lines.join('\n'), at };
 }
