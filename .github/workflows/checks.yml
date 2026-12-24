@@ -11,7 +11,7 @@ on:
     branches: [main, develop]
     types: [opened, synchronize, reopened, edited]   # edited: another base branch or title needs a new answer
   push:
-    branches: [develop]  # the merge itself: two changes that were fine alone can break each other
+    branches: [main, develop]  # the merge itself: two changes that were fine alone can break each other
 
 permissions:
   contents: read

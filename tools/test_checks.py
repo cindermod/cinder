@@ -126,6 +126,8 @@ def test_every_test_file_has_a_kind():
     looks = [f for f in checks.files() if not f.startswith("docs/") and re.search(r"(^|/)(test_\w+\.(py|ps1|sh)|\w+_test\.(mjs|cmd|sh|ps1))$", f)]
     assert len(looks) > 300
     assert [f for f in looks if checks.kind_of(f) is None] == []
+    for f in ("installer/mac/tests/uninstall_keeps.sh", "installer/mac/tests/uninstall_names.sh"):
+        assert f in picked("installer/mac/CinderInstaller.swift") and "by hand" in (checks.why_not(f, "sh") or "")
 
 
 def test_away_from_github_nothing_that_deletes(monkeypatch):

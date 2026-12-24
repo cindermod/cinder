@@ -1,5 +1,5 @@
-# Every night on develop: every test that a GitHub runner can run, on Windows x64, Windows on ARM, Linux and a Mac.
-# GitHub starts schedules only for the default branch. What can't run here (Discord's own files, a signed-in Discord, power
+# Every night on the default branch: every test that a GitHub runner can run, on Windows x64, Windows on ARM, Linux and a Mac.
+# GitHub starts schedules nowhere else; by hand it runs on any branch. What can't run here (Discord's own files, a signed-in Discord, power
 # cuts) is printed as "not run"; docs/building.md says where those are tested. The same rules as in checks.yml: no secrets.
 name: nightly
 

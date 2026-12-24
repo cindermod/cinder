@@ -625,7 +625,7 @@ the draft and the `/dl` upload are published by hand.
      floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
      Gives `cinder-linux-x86_64.tar.gz`. GitHub's `before-release` workflow does the same when it is started by hand
-     on main (Actions, before-release, Run workflow) and keeps the file for 7 days:
+     on main (Actions, before-release, Run workflow) and keeps the file for one day:
      `gh run download <run id> -n unsigned-linux` (the run of the commit the other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:

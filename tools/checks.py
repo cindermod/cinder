@@ -51,7 +51,8 @@ DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
              "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
-             "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person"}
+             "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person",
+             **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Python files that are only for one system as a whole. Any other one in which every test is skipped is red.
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
@@ -113,6 +114,8 @@ def kind_of(path):
     if re.fullmatch(r"test_\w+\.py", base):
         return "py"
     if path.startswith(("runtime/test/", "runtime/plugins/", "install/tests/")) and re.search(r"(_test|/run_sh|/qjs_smoke|/test_\w+)\.sh$", path):
+        return "sh"
+    if re.fullmatch(r"installer/mac/tests/\w+\.sh", path):
         return "sh"
     if re.fullmatch(r"(runtime|installer)/.*(_test|/qjs_smoke|messageLogger/test/build)\.cmd", path):
         return "native"

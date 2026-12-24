@@ -24,9 +24,10 @@ try {
     Update-MpSignature
     'As it is for this scan:'; Show-Defender
     $status = Get-MpComputerStatus
-    $left = (Get-MpPreference).ExclusionPath
+    $now = Get-MpPreference
 } catch { Exit-NotRun "Defender can't be set here: $($_.Exception.Message)" }
-if ($status.AMRunningMode -ne 'Normal' -or -not $status.RealTimeProtectionEnabled -or $left) { Exit-NotRun 'Defender is not on its normal settings' }
+if ($status.AMRunningMode -ne 'Normal' -or -not $status.RealTimeProtectionEnabled -or $now.ExclusionPath) { Exit-NotRun 'Defender is not on its normal settings' }
+if ($now.MAPSReporting -ne 0 -or $now.SubmitSamplesConsent -ne 2) { Exit-NotRun 'the cloud part of Defender is not off, so it could send the files to Microsoft' }
 
 $engine = Get-ChildItem -Path "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
 if (-not $engine) { $engine = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }

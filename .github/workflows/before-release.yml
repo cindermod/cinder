@@ -1,6 +1,7 @@
+# Only started when Inimi says so, or whoever coordinates the release for him.
 # Started by hand before a beta (on develop) or a release (on main): builds the files from this commit, installs, updates and
 # uninstalls on a fresh Windows, and scans the final files with Windows Defender. It signs and publishes nothing, and there is
-# no key and no login here. The files are kept for a few days, so that the ones that were tested are the ones that get signed.
+# no key and no login here. The files are unsigned and anybody can download them, so they are kept for one day only.
 # Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/building.md).
 # Discord itself is never downloaded here: the installer works with stand-ins. A real Discord is tested in our own machine.
 name: before-release
@@ -52,7 +53,7 @@ jobs:
           name: unsigned-windows
           path: dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   build-linux:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
@@ -79,7 +80,7 @@ jobs:
           name: unsigned-linux
           path: dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   windows:
     needs: build-windows
@@ -104,7 +105,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: The runtime builds   # qjs_smoke links what it made
+        shell: cmd
+        run: runtime\build.cmd
       - name: Install, update, repair and uninstall with stand-ins for Discord
         run: |
           $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
