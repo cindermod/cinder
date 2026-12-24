@@ -18,8 +18,11 @@ permissions:
 
 # When only the description of a pull request changed, nothing is checked again. That run must not stop one that is going on (so it has
 # a group of its own), and it must not answer for it: its last job isn't called "checks". test_checks.py wants the same condition everywhere.
+# A new push stops the run before it, on a pull request and on a branch: only the newest state is tested to the end. After a push to a
+# branch the tests are picked for what that push changed, not for what a stopped run had left: a change was tested in its pull request,
+# with its commit titles and private details (never here), and every night all tests run.
 concurrency:
-  group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.sha }}
+  group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
