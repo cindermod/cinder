@@ -27,6 +27,33 @@ export function onAccountsChange(fn) {
     return () => listeners.delete(fn);
 }
 
+// Whose answers a plugin sees: Phoenix's request can go out before an account switch and be answered after it.
+// sent(path) goes into the httpRequest handler; answered(path), in the httpResponse one, is false when the answer
+// may be for an account that isn't the one now, or was asked for while somebody signed in or two were connected. The answers don't say, so once
+// requests of two accounts wait for the same path, none of their answers counts until all are answered, or until
+// 2 minutes after the other account's last request (it gets no answer any more). An answer without a request
+// seen (sent before the plugin was on) counts.
+const ANSWER_MS = 120_000;
+export function requestTracker() {
+    const open = new Map();   // path -> { sent: [{ gen, at }], mixedUntil }; gen: null while it isn't certain whose it is
+    return {
+        sent(path) {
+            for (const [p, o] of open) if (!o.sent.some(r => N.now() - r.at < ANSWER_MS)) open.delete(p);
+            if (!open.has(path)) open.set(path, { sent: [], mixedUntil: -Infinity });
+            open.get(path).sent.push({ gen: C.accountCertain() ? C.accountGeneration() : null, at: N.now() });
+        },
+        answered(path) {
+            const o = open.get(path);
+            if (!o) return true;
+            o.sent = o.sent.filter(r => N.now() - r.at < ANSWER_MS);
+            for (const r of o.sent) if (r.gen !== C.accountGeneration()) o.mixedUntil = Math.max(o.mixedUntil, r.at + ANSWER_MS);
+            o.sent.shift();   // (which one was answered isn't known)
+            if (!o.sent.length) open.delete(path);
+            return N.now() >= o.mixedUntil;
+        },
+    };
+}
+
 // Says that plugin `who` (null: not known) couldn't do something. text: in its own words, else a general one.
 // In the notice bar, or as a toast where there is none, or while another notice is in it.
 export function tellRefused(who, text) {
