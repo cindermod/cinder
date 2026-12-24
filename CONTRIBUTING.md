@@ -1,5 +1,8 @@
 # Contributing
 
+Questions before you start? Ask in our [Discord server](https://discord.gg/qjFwxh7JRA) or write to
+[contact@inimi.dev](mailto:contact@inimi.dev). For a security problem, follow [SECURITY.md](SECURITY.md) instead.
+
 ## Commit and PR titles
 
 Titles follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject`.
