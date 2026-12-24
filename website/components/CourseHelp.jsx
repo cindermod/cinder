@@ -1,17 +1,18 @@
 'use client';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { told } from '../course/course.mjs';
 import { wants } from '../course/wants.mjs';
 import { Copy, Text } from './CourseText';
 
 // The first step: what the plugin should do. Without `onPick` it can only be read.
 export function Choices({ own, onPick }) {
+  const group = useId(); // the first step of each level has its own
   return (
     <fieldset className="choices" disabled={!onPick}>
       <legend>What do you want to make?</legend>
       {Object.entries(wants).map(([want, { title, text }]) => (
         <label key={want}>
-          <input type="radio" name="want" value={want} checked={own.want === want} onChange={() => onPick?.(want)} />
+          <input type="radio" name={group} value={want} checked={own.want === want} onChange={() => onPick?.(want)} />
           <span>
             <strong>{title}</strong> {text}
           </span>

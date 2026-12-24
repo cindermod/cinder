@@ -62,13 +62,21 @@ export function addImport(code, module, name) {
 export const change = (code, ...steps) => steps.reduce((now, [how, ...rest]) => now && how(now, ...rest), code ?? null);
 
 const TEXT = String.raw`("(?:[^"\\\n]|\\.)*")`;
-// Where a value stands. The author is the first name in the list of authors.
-const VALUE = (name) =>
-  new RegExp(name === 'author' ? String.raw`^(\s*authors:\s*\[\s*\{\s*name:\s*)${TEXT}` : String.raw`^(\s*${name}:\s*)${TEXT}`, 'm');
+// Where a value of the plugin stands: a line right inside of definePlugin({ ... }). A setting or a menu entry can have a
+// name and a description too, and those are not the plugin's. The author is the first name in the list of authors.
+function valueAt(code, name) {
+  const from = code.search(/\bdefinePlugin\s*\(/);
+  if (from < 0) return null;
+  const inside = code.slice(from);
+  const by = inside.match(/^[^\n]*\{[^\S\n]*\r?\n(?:[^\S\n]*\r?\n)*([ \t]*)\S/)?.[1] ?? String.raw`[ \t]*`;
+  const key = name === 'author' ? String.raw`authors:\s*\[\s*\{\s*name:\s*` : String.raw`${name}:\s*`;
+  const found = inside.match(new RegExp(`^(${by}${key})${TEXT}`, 'm'));
+  return found && { at: from + found.index + found[1].length, text: found[2] };
+}
 
 export function getText(code, name) {
   try {
-    return JSON.parse(code.match(VALUE(name))[2]);
+    return JSON.parse(valueAt(code, name).text);
   } catch {
     return null;
   }
@@ -76,7 +84,8 @@ export function getText(code, name) {
 
 export function setText(code, name, value) {
   if (getText(code, name) === null) return null;
-  return code.replace(VALUE(name), (_, before) => before + JSON.stringify(value));
+  const { at, text } = valueAt(code, name);
+  return code.slice(0, at) + JSON.stringify(value) + code.slice(at + text.length);
 }
 
 // What belongs to the plugin and not to one step. A step whose code has no place for a value stays as it is.

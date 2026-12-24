@@ -89,6 +89,7 @@ test('every step works with other names and texts, to the end', { timeout: 30000
       const mine = own[n % own.length];
       const code = await walk(level, { own: mine, words });
       for (const name of ['name', 'description', 'author']) assert.equal(getText(code, name), mine[name], `${level} ${name}`);
+      assert.equal(code.split(JSON.stringify(mine.description)).length, 2, `${level}: only the plugin has this sentence`);
     }
 });
 
@@ -208,7 +209,7 @@ test('new lines go into the code of the reader', () => {
   assert.equal(addAfter('x', 'a:', 'c'), null);
   assert.equal(addAtEnd('f({\n    a: 1\n});\n', '    b'), 'f({\n    a: 1,\n\n    b\n});\n');
   assert.equal(addAtEnd('f(', 'b'), null);
-  const code = '  name: "a \\"b\\"",\n  description: "",';
+  const code = 'definePlugin({\n  name: "a \\"b\\"",\n  description: "",';
   assert.equal(getText(code, 'name'), 'a "b"');
   assert.equal(getText(setText(code, 'name', 'c$& "d"\\'), 'name'), 'c$& "d"\\');
   assert.equal(setText('name: x', 'name', 'y'), null);
@@ -428,6 +429,14 @@ test('every new line of a step has an explanation of its own', () => {
       }
     }
   assert.ok(counted > 120, `${counted} lines`);
+});
+
+test('a name or a description inside of the plugin is not the one of the plugin', () => {
+  const code = 'const s = f({\n    a: {\n        description: "setting",\n    },\n});\nexport default definePlugin({\n\n  name: "P",\n  commands: [{\n    name: "c",\n    description: "command",\n  }],\n});';
+  assert.equal(getText(code, 'name'), 'P');
+  assert.equal(getText(code, 'description'), null);
+  assert.equal(withOwn(code, { description: 'mine' }), code);
+  assert.equal(setText(code, 'name', 'Q'), code.replace('"P"', '"Q"'));
 });
 
 test('a made-up ID is called so where it stands', () => {

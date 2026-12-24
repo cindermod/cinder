@@ -249,6 +249,7 @@ test('the first step gives the plugin its name, and all levels know it', { skip,
   await pressOn(`${inStep('first-plan', '.choices input[value=button]')}[0]`);
   await answer('first-plan', true);
   assert.match(await browser.run(`${inStep('first-plan', '.bench-live')}[0].textContent`), /main part comes in step 8/);
+  assert.ok(await browser.run(`${inStep('first-plan', '.choices input[value=button]')}[0].checked`), 'the choice stays marked');
   await go('first-name');
   assert.match(await browser.run(`${view('first-name')}.text`), /name: "HandyCopy"/);
   // A name that Cinder has already is said at once.
@@ -295,6 +296,15 @@ test('a change in an earlier step reaches the later ones, and nothing is lost on
   // And the other way round: ours is kept as well.
   await pressOn(button('first-event', 'Bring my code back'));
   await browser.until(`${view('first-event')}.text !== ${JSON.stringify(theirs)}`, 4000);
+});
+
+test('the plugin of somebody else keeps its author, also in our solution', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await fresh('often-port', { level: 'often', own: { name: 'Mine', author: 'Lin' } });
+  const { blocks, begin, fuller } = levels.often.steps.find(({ id }) => id === 'port');
+  for (const name of ['Help me', blocks && 'Show me the building blocks', begin && 'Write the beginning', fuller && 'Explain it in more detail', 'Show me a solution']) if (name) await pressOn(button('often-port', name));
+  await answer('often-port', true);
+  assert.match(await browser.run(`${view('often-port')}.text`), /"Grace"/);
 });
 
 test('code without a place for the new lines: the reader decides, and theirs is kept', { skip, timeout: 90000 }, async () => {

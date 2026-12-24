@@ -981,6 +981,9 @@ li[aria-selected] > .code-said { color:white }
 .choices label:has(:focus-visible) { outline:3px solid #ffdc87; outline-offset:2px }
 .choices input { flex:none; width:18px; min-width:0; min-height:0; height:18px; margin:0; accent-color:var(--peach) }
 .choices strong { display:block; color:var(--text); font-size:1.06rem }
+.main-part { margin:0 0 20px }
+.wanted h2 { margin-top:0 }
+.wanted .ideas + p { margin-bottom:0 }
 .picked { margin:-4px 0 20px; color:#99eed5 }
 .todo { margin:12px 0; padding-left:26px }
 .todo li { padding:3px 0 5px 4px; line-height:1.6 }

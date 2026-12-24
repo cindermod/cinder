@@ -34,6 +34,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
   const raw = { ...levels[level].words, ...own }; // what stands in the two fields, also if it isn't complete
   const words = step.words ? { from: raw.from, to: raw.to } : wordsFor(level, own);
   const usable = wordsFor(level, own);
+  const theirs = (text) => (step.aside ? text : withOwn(text, own)); // a plugin of somebody else keeps its own name and author
   const [idea, setIdea] = useState(null); // which one of our ideas is being built
   const [noPlace, setNoPlace] = useState(null); // the block that didn't find its place
   const kit = step.ideas ? { ...step, ...(idea === null ? { show: null } : step.ideas[idea]) } : step;
@@ -233,7 +234,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
 
   async function show() {
     if (step.show?.sends) return check(await send(step.show.sends, true));
-    const fresh = (text) => withOwn(shownCode(level, i, text, words, step.ideas?.[idea]), own);
+    const fresh = (text) => theirs(shownCode(level, i, text, words, step.ideas?.[idea]));
     let answer = fresh([code, roomy.current, before]);
     setBusy(true);
     // In the reader's code our line may not be enough. Then all of it is ours.
@@ -256,7 +257,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     <>
       <Choices own={own} onPick={pick} />
       {main && (
-        <p>
+        <p className="main-part">
           Its main part comes in step {levels[level].steps.findIndex(({ id }) => id === main) + 1}. On the way you build the other parts too.
         </p>
       )}
@@ -266,7 +267,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     return (
       <div className="bench-live" ref={box}>
         {choices}
-        <div role="status">
+        <div className="turn" role="status">
           {result && (
             <p className="answer good">
               <strong>That’s it.</strong> {result.say}
@@ -323,7 +324,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
           </button>
         </div>
       )}
-      {lost && !fits(step, code, words) && <Lost part={newPart(level, i, words)} onOurs={() => replace(withOwn(ours(level, i, words), own))} />}
+      {lost && !fits(step, code, words) && <Lost part={newPart(level, i, words)} onOurs={() => replace(theirs(ours(level, i, words)))} />}
       <CourseEditor
         {...{ level, step, beside, code }}
         wrong={spot === null ? (trouble?.number ?? result?.number) : null}
@@ -367,8 +368,8 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
               Undo my changes
             </button>
           )}
-          {!lost && !step.aside && code !== withOwn(ours(level, i, words), own) && (
-            <button type="button" className="quiet" onClick={() => replace(withOwn(ours(level, i, words), own))}>
+          {!lost && !step.aside && code !== theirs(ours(level, i, words)) && (
+            <button type="button" className="quiet" onClick={() => replace(theirs(ours(level, i, words)))}>
               Start this step from our version
             </button>
           )}
