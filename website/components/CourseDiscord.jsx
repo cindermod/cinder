@@ -17,7 +17,7 @@ const PLACES = {
 const MINUTE = 60000;
 // What was said before the reader came. The numbers are minutes ago.
 const BEFORE = [
-  ['general', 'Ada', 34, 'Morning! Did somebody water the plants?'],
+  ['general', 'Ada', 34, 'Hi all! Did somebody water the plants?'],
   ['general', 'Sam', 33, 'I did. The big one has a new leaf 🌱'],
   ['general', 'Sam', 33, 'It also got a name now: `Fern`'],
   ['general', 'Ada', 31, 'That is the *best* news today'],

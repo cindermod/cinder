@@ -179,6 +179,7 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
               other={other}
               onOther={() => setOther(null)}
               onCode={(text) => save(({ code }) => ({ code: { ...code, [step.id]: text } }), step.aside ? undefined : ownIn(text, first, own))}
+              done={progress.done.includes(step.id)}
               onDone={() => save(({ done }) => ({ done: [...new Set([...done, step.id])] }))}
             />
           ) : (

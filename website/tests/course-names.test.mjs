@@ -21,6 +21,11 @@ test('every field and every kind of setting in the source has a sentence', () =>
   assert.deepEqual(Object.keys(from.fields).filter((name) => !said.fields[name]), []);
   assert.deepEqual([...from.types].filter((name) => !said.types[name]), []);
 });
+test('behind a dot with nothing after it, the word before the dot is explained', () => {
+  const code = 'definePlugin({ onBeforeMessageSend(channelId, message) {\n  message.';
+  assert.equal(meaning(code, code.length, names).text, 'What onBeforeMessageSend hands you.');
+  assert.equal(meaning('x..', 3, names), null);
+});
 test('what stands behind a dot is really there', async () => {
   const owners = Object.keys(said.members).filter((owner) => !owner.startsWith('message'));
   const code = `import definePlugin from "@utils/types";

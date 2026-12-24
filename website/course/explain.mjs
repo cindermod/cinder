@@ -87,11 +87,8 @@ export function about(level, step, lines, i) {
   if (ours) return { text: ours, opens };
   if (/^\s*\/\//.test(line)) return { text: 'A note for people. The computer skips everything after the two slashes.', own: true, opens };
   const known = wordsOf(line);
-  return {
-    text: known.length ? known.join(' ') : 'There is no word in it that we know, and we don’t want to guess. Press Check to see what your plugin does.',
-    own: true,
-    opens,
-  };
+  const text = /[\w$.(,=+&|!<>]\s*$/.test(line) ? 'This line isn’t finished yet.' : 'There is no word in it that we know, and we don’t want to guess. Press Check to see what your plugin does.';
+  return { text: known.length ? known.join(' ') : text, own: true, opens };
 }
 
 // The lines that “Next line” goes through: what is new, without the closing brackets inside of it.

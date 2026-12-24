@@ -24,7 +24,7 @@ function getRunner() {
   return loading;
 }
 
-export default function CourseBench({ level, i, step, start, saved, keeps, words, onWords, other, onOther, onCode, onDone }) {
+export default function CourseBench({ level, i, step, start, saved, keeps, words, onWords, other, onOther, onCode, done, onDone }) {
   const [code, setCode] = useState(saved ?? start);
   const [mine, keepMine] = useState(null); // the reader's code while "Show me" is in the editor
   const [state, setState] = useState('waiting');
@@ -256,9 +256,21 @@ export default function CourseBench({ level, i, step, start, saved, keeps, words
       />
       <section className="turn">
         <h2>Your turn</h2>
-        <p>
-          <Text>{step.task}</Text>
-        </p>
+        {done && !code.includes(step.gap ?? null) ? (
+          <>
+            <p>This step is done. You can still change your code and press Check again.</p>
+            <details>
+              <summary>What was there to do?</summary>
+              <p>
+                <Text>{step.task}</Text>
+              </p>
+            </details>
+          </>
+        ) : (
+          <p>
+            <Text>{step.task}</Text>
+          </p>
+        )}
         <div className="turn-buttons">
           {step.take && (
             <button type="button" className="main" disabled={!ready} onClick={download}>

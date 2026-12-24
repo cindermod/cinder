@@ -231,6 +231,7 @@ test('a line of the reader is explained truly or not at all', () => {
   const mine = say('        message.content = message.content.toUpperCase();');
   assert.ok(mine.own && /all letters big/.test(mine.text) && !/looks for/.test(mine.text), mine.text);
   assert.match(say('foo(bar);').text, /don’t want to guess/);
+  assert.match(say('message.').text, /isn’t finished/);
   assert.match(say('// if this').text, /note for people/);
   assert.deepEqual(wordsOf('"if replaceAll"'), []);
   assert.match(about('first', step, ['a {', '    b {', '    }', '}'], 2).text, /line 2/);

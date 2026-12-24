@@ -155,6 +155,7 @@ export function meaning(code, at, names) {
   while (to < code.length && WORD.test(code[to])) to++;
   const name = code.slice(from, to);
   const { open, kind } = inside(code, from);
+  if (!name && code[from - 1] === '.') return meaning(code, from - 1, names); // half written: the word before the dot
   if (!name || /^\d/.test(name) || kind !== 'code') return null;
   const found = (list) => {
     const one = list?.find((item) => item.name === name);
