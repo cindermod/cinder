@@ -28,6 +28,7 @@
 // unread is state 1 only outside a call) and keep the flags, not the state: the update path loads a
 // new image only when the flags differ from the kept ones. So nothing keyed by the state sees the
 // 1 -> 0 change, and turning the plugin on or off shows at Phoenix's next change of those flags.
+// Linux: the same loader, its state in sil (the second argument there too).
 #include "core/plugins.h"
 #include "core/log.h"
 
@@ -185,8 +186,7 @@ static NativePatch reg{"NoSystemBadge", install, true};
 static NativeHelper clear{"NoSystemBadge", "clearOverlay", clear_overlay, true};
 
 #elif defined(__linux__)
-// Linux: the tray only, once something finds the loader there (a Windows only symbol so far). The count on
-// a dock is Phoenix's own message to the desktop, left as it is.
+// Linux: the tray only. The count on a dock is Phoenix's own message to the desktop, left as it is.
 static NativePatch reg{"NoSystemBadge", hook_tray, true};
 #else
 // macOS: nothing yet.

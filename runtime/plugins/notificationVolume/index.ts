@@ -7,8 +7,8 @@
 /*
  * Cinder port of Vencord's NotificationVolume (Devs.philipbry).
  *
- * Phoenix plays its sounds natively, so the work is in this plugin's native.cpp, Windows only for
- * now: while the plugin is on, the notification sound, the mute, unmute and push to talk sounds,
+ * Phoenix plays its sounds natively, so the work is in this plugin's native.cpp, Windows and Linux
+ * for now: while the plugin is on, the notification sound, the mute, unmute and push to talk sounds,
  * the incoming call ring, the sounds in a call (join, leave) and Discord's other in-app sounds play
  * at this volume (a share of Phoenix's own).
  * Soundboard sounds keep their own volume, as with Vencord.

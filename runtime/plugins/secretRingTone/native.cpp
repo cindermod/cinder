@@ -127,10 +127,12 @@ nlohmann::json set_ring_helper(const nlohmann::json& args) {
     return set_ring(args[0].get<bool>(), args[1].get<bool>());
 }
 
-// The builds the roll was compared on (phxpatch._ringtone_secret_roll, test_build_scans.py).
+// The builds the roll was compared on (phxpatch._ringtone_secret_roll, test_build_scans.py). Linux has
+// the same 15 bytes, and there the scanner reads what is done with the bit on each build.
 constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
 
 bool checked_build(const char* build) {
+    if (cinder_build_is_scanned(build)) return true;
     for (const char* b : kCheckedBuilds)
         if (strcmp(build, b) == 0) return true;
     return false;
@@ -167,6 +169,6 @@ bool start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only acts on the builds
-// in kCheckedBuilds. The helper only uses what start() found (nothing elsewhere).
+// checked_build() knows. The helper only uses what start() found (nothing elsewhere).
 static NativePatch reg{"SecretRingToneEnabler", start, true};
 static NativeHelper ring{"SecretRingToneEnabler", "setRing", set_ring_helper, true};

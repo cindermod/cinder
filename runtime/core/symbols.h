@@ -1,6 +1,7 @@
 #pragma once
 // Symbols from vp-symbols.json (written by the patcher's locators for this exact Discord build).
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 // Installs the map (its JSON text) for the image loaded at image_base; symbol rvas are relative
@@ -31,6 +32,9 @@ constexpr const char* kCinderBaseline = "phoenix-2.0.101321";
 // The Phoenix version of the symbol map ("phoenix-2.0.101321"), "" if unknown.
 const char* cinder_build();
 bool cinder_is_baseline();
+// Whether `build` is a Linux one ("linux-<build id>"). A plugin that names the Windows builds its functions were
+// compared on needs no such list there: cinder-scan checks the code it relies on in each build it scans.
+inline bool cinder_build_is_scanned(const char* build) { return std::strncmp(build, "linux-", 6) == 0; }
 // True on the baseline build. Elsewhere logs "<what> off: ..." once and returns false.
 bool cinder_offsets_checked(const char* what);
 // A struct offset found by the patcher for this build (patcher/fields.py). On the baseline build

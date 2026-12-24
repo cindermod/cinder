@@ -116,6 +116,13 @@ static bool logged(const char* what) {
 static bool on(void* fn) { return g_hooks.count(fn) && g_hooks[fn].enabled; }
 static bool only_play() { return g_hooks.size() == 1 && on(g_play_fn); }
 static bool hooked() { return g_hooks.size() == 4 && on(g_play_fn) && on(g_send_fn) && on(g_shot_fn) && on(g_loop_fn); }
+#if defined(__linux__) && !defined(CINDER_WIN64_SLOTS)   // `mem` is what the stub saved, from xmm0 on
+constexpr size_t kSaved = kPrehookXmm0;
+constexpr int kShotAt = 0, kLoopAt = 0;
+#else
+constexpr size_t kSaved = 0;
+constexpr int kShotAt = 0x48, kLoopAt = 0x28;
+#endif
 // Runs fn's pre-hook as its stub would, on a copy of `mem` (64-bit words: a command, or the stack
 // from the return address up); true when only the float at byte `at` changed (at < 0: nothing).
 static bool prehook(void* fn, bool stack, const std::vector<uint64_t>& mem, int at, float* got) {
@@ -124,7 +131,7 @@ static bool prehook(void* fn, bool stack, const std::vector<uint64_t>& mem, int 
     if (i == g_stubs.size()) return false;
     std::vector<uint64_t> m = mem, other(16, 0x5a5a5a5a5a5a5a5aull), other0 = other;
     uintptr_t p = (uintptr_t)m.data(), o = (uintptr_t)other.data();
-    g_stubs[i].cb(g_stubs[i].ctx, stack ? o : p, o, o, o, stack ? p : o);
+    g_stubs[i].cb(g_stubs[i].ctx, stack ? o : p, o, o, o, stack ? p + kSaved : o);
     if (at >= 0) {
         memcpy(got, (uint8_t*)m.data() + at, 4);
         memcpy((uint8_t*)m.data() + at, (const uint8_t*)mem.data() + at, 4);
@@ -183,6 +190,11 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NotificationVolume: off, the sound player was not compared on"));
     }
+
+    // Linux: the scanner checked them in the build it is, whichever.
+    reset("linux-0123456789ab");
+    cinder_install_native_patches(true);
+    CHECK(hooked());
 
     // 2.0.101989 without the symbol: nothing hooked.
     reset("phoenix-2.0.101989", false);
@@ -300,7 +312,7 @@ int main() {
     // squared: as the player's, the square root of the setting. The ring's is taken as linear until it
     // is measured (native.cpp for_ring).
     struct { void* fn; bool stack; std::vector<uint64_t> mem; int at; bool squared; } sounds[] = {
-        {g_send_fn, false, ring, 0x18, false}, {g_shot_fn, true, words, 0x48, true}, {g_loop_fn, true, words, 0x28, true}};
+        {g_send_fn, false, ring, 0x18, false}, {g_shot_fn, true, words, kShotAt, true}, {g_loop_fn, true, words, kLoopAt, true}};
     const float nan = std::numeric_limits<float>::quiet_NaN();
     for (auto& s : sounds) {
         settings({{"notificationVolume", 50}});

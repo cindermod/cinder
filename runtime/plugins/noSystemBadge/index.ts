@@ -12,7 +12,7 @@
  * The tray's other icons (in a call, speaking, muted, deafened) stay. Both are Phoenix's native
  * calls, so the work is in this plugin's native.cpp. Turning the plugin on clears a badge that is
  * already shown; the tray icon changes when Phoenix next updates it (when unread, call or mute state
- * changes). Turning it off shows them again at Phoenix's next such change. Windows only for now.
+ * changes). Turning it off shows them again at Phoenix's next such change. Windows, and the tray on Linux.
  */
 
 import { Devs, IS_MOBILE } from "@utils/constants";

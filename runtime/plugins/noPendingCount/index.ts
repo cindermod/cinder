@@ -7,8 +7,8 @@
 /*
  * Cinder port of Vencord's NoPendingCount (Devs.amia).
  *
- * Phoenix draws its badges natively, so the work is in this plugin's native.cpp, Windows only for
- * now. While the plugin is on, the DM list's Friends row has no badge for incoming friend
+ * Phoenix draws its badges natively, so the work is in this plugin's native.cpp, Windows and Linux
+ * for now. While the plugin is on, the DM list's Friends row has no badge for incoming friend
  * requests, and Phoenix's total of friend and message requests leaves out what is hidden here.
  * Not yet on Cinder: the Message Requests row's own badge (the row itself still shows, as with
  * Vencord) and the Nitro offers count.

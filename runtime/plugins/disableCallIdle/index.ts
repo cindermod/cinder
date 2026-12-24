@@ -8,7 +8,7 @@
  * Cinder port of Vencord's DisableCallIdle (Devs.Nuckyz).
  *
  * Phoenix leaves an idle DM call by itself unless its "camp in DM" experiment says to stay; while
- * this plugin is on, native.cpp makes Phoenix's check take that answer. Windows only for now.
+ * this plugin is on, native.cpp makes Phoenix's check take that answer. Windows and Linux for now.
  * Not yet on Cinder: Vencord's other half, no move to a server's AFK channel when you go idle
  * (where Phoenix does that, if it does, is not located).
  */

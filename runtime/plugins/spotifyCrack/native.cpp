@@ -31,14 +31,20 @@ poll_t g_orig = nullptr;
 
 size_t g_state = 0x330;   // field spotify_poll_state
 
+#ifdef __linux__
+constexpr uint8_t kModRm = 0x87;   // eax, [rdi + disp32]
+#else
+constexpr uint8_t kModRm = 0x81;   // eax, [rcx + disp32]
+#endif
+
 constexpr int64_t kStateMax = 0x4000;   // the futures seen are 0x340 and 0x400 bytes
 
 // The state byte's offset from the poll's own dispatch: `movzx eax, byte ptr [rcx + disp32]`
-// (0f b6 81) within its first instructions, then the jump table's `jmp rax` (ff e0), as the
+// (0f b6 81; Linux: rdi, 0f b6 87) within its first instructions, then the jump table's `jmp rax` (ff e0), as the
 // patcher requires. 0 when the poll does not start that way.
 int64_t state_from_code(const uint8_t* p) {
     for (int i = 0; i < 0x40; i++)
-        if (p[i] == 0x0f && p[i + 1] == 0xb6 && p[i + 2] == 0x81) {
+        if (p[i] == 0x0f && p[i + 1] == 0xb6 && p[i + 2] == kModRm) {
             uint32_t d;
             memcpy(&d, p + i + 3, 4);
             for (int k = i + 7; k < i + 7 + 0x18; k++)

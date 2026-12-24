@@ -16,6 +16,7 @@
 //   changed (sound_play's Play goes through here too, already scaled).
 //   voice_sound_play (0x9b7d674) and voice_sound_loop (0x9b7bafc), found by _voice_sounds, are the
 //   voice engine's bundled sounds in a call (join, leave, ..), volume f32 in stack slot 9 and 5.
+// Linux has the same four; a volume that is an argument is the only float one, so it is in xmm0.
 // Soundboard and entrance sounds use another function and keep their volume, as with Vencord.
 // While the plugin is on, a sound's amplitude is Phoenix's times the setting / 100, as in Vencord:
 // at 50 it is half. Phoenix squares the volume it is given, so its volume is multiplied by the
@@ -104,7 +105,11 @@ constexpr int kKinds = 3;
 constexpr const char* kSymbols[kKinds] = {"sound_send", "voice_sound_play", "voice_sound_loop"};
 constexpr u64 kRingTag = 0x8000000000000000ull;
 constexpr size_t kRingVolume = 0x18;
-constexpr size_t kSlot9 = 9 * 8, kSlot5 = 5 * 8;   // stack slot n is at entry rsp + 8n
+#if defined(__linux__) && !defined(CINDER_WIN64_SLOTS)   // (the test has Windows' places on every system)
+constexpr ptrdiff_t kPlayVolume = -kPrehookXmm0, kLoopVolume = -kPrehookXmm0;   // the only float: in xmm0, as the stub saved it
+#else
+constexpr ptrdiff_t kPlayVolume = 9 * 8, kLoopVolume = 5 * 8;   // stack slot n is at entry rsp + 8n
+#endif
 void* g_tramps[kKinds] = {};
 
 // Runs before Phoenix's function. The caller writes the volume anew for each call (the finders
@@ -119,9 +124,9 @@ void __cdecl on_sound(uintptr_t kind, uintptr_t rcx, uintptr_t, uintptr_t, uintp
         if (rcx) memcpy(&tag, (const void*)rcx, 8);
         if (tag == kRingTag) at = (uint8_t*)rcx + kRingVolume;
     } else if (kind == kVoicePlay) {
-        at = (uint8_t*)entry_rsp + kSlot9;
+        at = (uint8_t*)entry_rsp + kPlayVolume;
     } else if (kind == kVoiceLoop) {
-        at = (uint8_t*)entry_rsp + kSlot5;
+        at = (uint8_t*)entry_rsp + kLoopVolume;
     }
     if (!at) return;
     float v;
@@ -132,10 +137,11 @@ void __cdecl on_sound(uintptr_t kind, uintptr_t rcx, uintptr_t, uintptr_t, uintp
 
 // The builds the four functions were compared on (phxpatch._sound_play, _sound_send, _voice_sounds,
 // test_build_scans.py). The player's hook forwards eight arguments and the others know where a
-// volume is: a build not compared here could differ.
+// volume is: a build not compared here could differ. (Linux: the scanner checks each call of them.)
 constexpr const char* kCheckedBuilds[] = {"phoenix-2.0.101989"};
 
 bool checked_build(const char* build) {
+    if (cinder_build_is_scanned(build)) return true;
     for (const char* b : kCheckedBuilds)
         if (strcmp(build, b) == 0) return true;
     return false;
@@ -173,9 +179,7 @@ bool start() {
     if (st == MH_OK) st = MH_EnableHook(play);
     if (st != MH_OK && made) MH_RemoveHook(play);
     vp_log("NotificationVolume: hook %s", MH_StatusToString(st));
-#if !defined(__linux__) || defined(CINDER_WIN64_SLOTS)   // (the test has it on every system)
-    if (st == MH_OK) start_calls();   // Linux keeps stack arguments elsewhere, and nothing finds these there
-#endif
+    if (st == MH_OK) start_calls();
     return st == MH_OK;
 }
 
@@ -183,5 +187,5 @@ bool start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only hooks on the
-// builds in kCheckedBuilds (it reads no struct offsets).
+// builds checked_build() knows (it reads no struct offsets).
 static NativePatch reg{"NotificationVolume", start, true};
