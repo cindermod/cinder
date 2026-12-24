@@ -123,7 +123,8 @@ def test_only_a_new_description_checks_nothing_and_answers_nothing():
 def test_the_dry_runs_of_the_installer(monkeypatch, tmp_path, capsys):
     def due(*files, gone=()):
         return checks.needs_dry_runs(picked(*files, gone=gone), [*files, *gone])
-    for f in ("install/install.ps1", "install/compat.json", "install/tests/run_windows.ps1", "install/tests/make_fixtures.py", ".github/workflows/checks.yml"):
+    for f in ("install/install.ps1", "install/compat.json", "install/tests/run_windows.ps1", "install/tests/make_fixtures.py", ".github/workflows/checks.yml",
+              "patcher/cinder_symbols.py", "patcher/progress_text.py"):
         assert due(f), f
     assert due(gone=["docs/a-page-that-is-gone.md"])
     assert not due("install/install.sh", "install/tests/run_sh.sh", "docs/install.md")
