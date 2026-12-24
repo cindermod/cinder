@@ -5,10 +5,13 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 let images = false, realMarks = false;
+const helpers = [];
 // The shape of a real mark (core/inline_icons.cpp, in_text; its length is checked in typing_runs_test.cpp).
 const realMark = id => "\u2007" + (String.fromCodePoint(0xE0100 + +id.slice(-2)) + "\u200c").repeat(17) + "\u2003";
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true, 
+    now: () => 1000, pluginEnabled: () => true,
+    nativeHelpers: plugin => plugin === "TypingTweaks" ? '["switchedOn"]' : "[]",
+    nativeCall: (plugin, name) => { helpers.push(`${plugin}.${name}`); return "true"; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     imageMarker: (src, w, h, r, inText) => {
         const id = images && inText && src.match(/avatars\/(\w+)/)?.[1];
@@ -17,6 +20,7 @@ const C = bootCinder({
 });
 const { default: Plugin } = await bundle("plugins/typingTweaks");
 C.sync();
+check("its native side hears that it is on (it hooks only then on Linux)", helpers, ["TypingTweaks.switchedOn"]);
 
 const gateway = (type, d) => {
     const frame = JSON.stringify({ op: 0, t: type, d });

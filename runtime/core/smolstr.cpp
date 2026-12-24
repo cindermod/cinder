@@ -31,7 +31,9 @@ uint8_t* resolve() {
     static std::once_flag once;
     std::call_once(once, [] {
         g_fn = cinder_symbol_opt("smolstr_new");
-        if (!g_fn) g_fn = cinder_symbol_opt("smol_str_new");   // Linux maps have it by this name only
+        // Linux maps have it by this name only. It makes every short text of Phoenix's, so on Linux a filter is added only
+        // for a plugin that is on (plugins/typingTweaks/native.cpp).
+        if (!g_fn) g_fn = cinder_symbol_opt("smol_str_new");
     });
     return g_fn;
 }

@@ -22,6 +22,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { GuildMemberStore, RelationshipStore, SelectedChannelStore, ChannelStore, TypingStore, UserStore } from "@webpack/common";
 
 const N = (globalThis as any).__native;
+const Native = VencordNative.pluginHelpers.TypingTweaks as { switchedOn?(): boolean; } | undefined;
 
 const settings = definePluginSettings({
     showAvatars: {
@@ -134,6 +135,7 @@ export default definePlugin({
         return "";
     },
 
+    start() { Native?.switchedOn?.(); },
     stop() { several.clear(); },
 
     // userId: only on phones. Phoenix's text has just the name.

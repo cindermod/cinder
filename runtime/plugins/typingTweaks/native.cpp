@@ -66,11 +66,25 @@ bool filter(const char* ptr, size_t len, std::string& out) {
     return true;
 }
 
-bool start() {
-    bool ok = cinder_smolstr_filter(filter);
-    vp_log("TypingTweaks: several-users text %s", ok ? "on" : "off (SmolStr::new not found)");
+bool hook() {
+    static const bool ok = [] {
+        const bool ok = cinder_smolstr_filter(filter);
+        vp_log("TypingTweaks: several-users text %s", ok ? "on" : "off (SmolStr::new not found)");
+        return ok;
+    }();
     return ok;
 }
+
+bool start() {
+#ifdef __linux__
+    // There the function makes every text Phoenix shows, so it is hooked only once the plugin is on.
+    if (!cinder_plugin_enabled("TypingTweaks", false)) return cinder_smolstr_can_make();
+#endif
+    return hook();
+}
+
+// index.ts's start(): switched on while Discord runs.
+NativeHelper switched_on{"TypingTweaks", "switchedOn", [](const nlohmann::json&) -> nlohmann::json { return hook(); }, true};
 
 }  // namespace
 

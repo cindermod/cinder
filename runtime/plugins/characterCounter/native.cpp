@@ -127,7 +127,7 @@ bool smol_filter(const char*, size_t, std::string& out) {
 #endif
 
 #ifdef __linux__
-// On Linux SmolStr::new makes every text Phoenix shows, so it is not hooked. The scanner gives the one
+// On Linux SmolStr::new makes every text Phoenix shows, so it is not hooked for this. The scanner gives the one
 // call that makes the counter's number (char_counter_number_call), and that call goes to number() here.
 using smol_t = void*(*)(void* out, const char* text, size_t len);
 smol_t g_smol = nullptr;
