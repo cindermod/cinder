@@ -701,6 +701,35 @@ bool request(bool open, const std::string& key) {
     return wake();
 }
 
+bool modal_ready_now() { return handoff_ok() && g_open && (g_ws_ok || g_ws_type_ok); }
+
+#ifndef _WIN32
+// Discord says it is connected a moment before it draws its window for the first time, and only then is there an App to
+// open a modal with: what asks for one at the start (the welcome) waits here for that first frame. modal_capture ends it.
+std::vector<std::string> g_early;   // under g_mu
+bool g_captured = false;            // under g_mu
+
+bool open_with_first_frame(const std::string& key) {
+    if (!handoff_ok() || key.empty() || !cinder_symbol_opt("modal_open") || !cinder_symbol_opt("modal_close")
+        || !cinder_symbol_opt("modal_opts_vtable_lea")) return false;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!g_captured) { g_early.push_back(key); return true; }
+    }
+    return modal_ready_now() && request(true, key);   // (that frame came in between)
+}
+
+void open_early() {
+    std::vector<std::string> keys;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_captured = true;
+        keys.swap(g_early);
+    }
+    for (const std::string& k : keys) request(true, k);
+}
+#endif
+
 }  // namespace
 
 // The App last seen by a render hook (null before the first): for paint-time calls that need it
@@ -748,6 +777,7 @@ void modal_capture(void* window, void* app) {
     g_opts_vt = vt;
 #ifndef _WIN32
     vp_log("modal: %s", handoff_ok() ? "ready" : "no frame hook, modals off");
+    open_early();
 #else
     WNDCLASSW wc{};
     wc.lpfnWndProc = msg_proc;
@@ -769,8 +799,13 @@ void modal_capture(void* window, void* app) {
 #endif
 }
 
-bool modal_ready() { return handoff_ok() && g_open && (g_ws_ok || g_ws_type_ok); }
-bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
+bool modal_ready() { return modal_ready_now(); }
+bool modal_request_open(const std::string& key) {
+#ifndef _WIN32
+    if (!g_open) return open_with_first_frame(key);
+#endif
+    return modal_ready() && request(true, key);
+}
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
 // The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
