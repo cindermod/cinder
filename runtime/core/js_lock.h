@@ -289,8 +289,9 @@ constexpr uint32_t kReadyStartupWaitMs = 10000;
 // startup, the second doesn't wait for it again (JsStartup::give_up), so together they stay far below
 // the heartbeat's 41 s.
 inline bool js_carries_session(const std::string& type) { return type == "READY" || type == "INITIAL_GUILD"; }
-// After that, the lock between two plugins: at most one plugin's start (its 3 s budget), and a bit.
-constexpr uint32_t kReadyLateLockMs = 3500;
+// After that, the lock between two plugins: at most one plugin's start (its budget of 3 s), and more than a bit, because on
+// a busy computer Linux gives a start up to three times that (js_budget.h).
+constexpr uint32_t kReadyLateLockMs = 7500;
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
