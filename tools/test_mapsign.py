@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mapsign as s  # noqa: E402
 import test_mapshape as shapes  # noqa: E402
 
-SEED = s.mapkey.seed_from_password("signer test password")
+SEED = bytes(range(32))
 PUB = s.mapkey.public_key(SEED)
 LINUX, MAC, WIN, a_map = shapes.LINUX, shapes.MAC, shapes.WIN, shapes.a_map
 
@@ -103,7 +103,7 @@ def test_a_key_that_does_not_work(tmp_path):
     def none(path):
         raise s.mapkey.KeyStoreError("no stored signing key")
     assert w.run(load_key=none) == 2 and w.signed() == []
-    assert w.run(load_key=lambda p: s.mapkey.seed_from_password("another")) == 2 and w.signed() == []
+    assert w.run(load_key=lambda p: bytes(32)) == 2 and w.signed() == []
 
 
 def test_only_the_build_discord_offers_now(tmp_path):
