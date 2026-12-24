@@ -26,6 +26,9 @@ const Body = () => (renders++, C.h("div", null,
 openModal(() => C.h(Body));
 await settle();
 check("the colour under the mouse goes with the button", ["Copy", "Save", "Off"].map(l => hex(find(l).hbg)), ["#6d6f78", "#4752c4", undefined]);
+const { bgv, colorv } = find("Copy").st;
+check("Phoenix's names of its colours go with them, for the theme shown", [bgv, colorv, find("Copy").hbgv],
+    ["control-secondary-background-default", "control-secondary-text-default", "control-secondary-background-hover"]);
 check("they still watch the mouse", ["Copy", "Save", "Off"].map(l => find(l).hv ?? 0), [1, 1, 0]);
 
 const id = find("Copy").click;

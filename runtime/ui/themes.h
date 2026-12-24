@@ -23,6 +23,8 @@ bool themes_ready();
 // The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
+// The same for a variable of Discord's CSS ("background-primary", "text-normal", ...): the token that stands for it.
+uint32_t themes_css_colour(void* app, const std::string& name, uint32_t fallback);
 
 // A role's header in the member list was painted in this colour. Finds which of the theme's colours that can be, tells
 // core/header_color.h their value with every change of theme, and returns their names for the log.

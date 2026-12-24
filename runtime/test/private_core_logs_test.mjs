@@ -43,7 +43,7 @@ const KNOWN = {
     "core/symbols.cpp": ["name", "what"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
         'str_of(st, "latest", "?").c_str()'],
-    "core/vpcore.cpp": ["name.c_str()"],
+    "core/vpcore.cpp": ["name.c_str()", "cinder_build_name()"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],

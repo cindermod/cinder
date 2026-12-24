@@ -168,6 +168,7 @@ int main() {
         char b[80];
         // sorted: a-000 ... , with the mentions' name in its place
         if (i == kMention) snprintf(b, sizeof b, ", \"mention-foreground\": \"#%08x\"", own(0, i));
+        else if (i == 199) snprintf(b, sizeof b, ", \"text-default\": \"#%08x\"", own(0, i));   // sorted too
         else snprintf(b, sizeof b, "%s\"%c-%03d\": \"#%06x\"", i ? ", " : "", i < kMention ? 'a' : 'n', i, own(0, i) >> 8);
         g_blob += b;
     }
@@ -181,6 +182,10 @@ int main() {
         for (int i = 0; i < 3; i++) { frame(); between_frames(); g_now += 5000; }
         check(shown(kColor) == kMine && g_rebuilds == 0 && g_refreshes == 0, "nothing is done twice");
         check(logged("start: hooked before") == 1 && logged("start:") == 1, "the log says so, once");
+        check(themes_css_colour(&g_app, "text-default", 7) == shown(199), "a colour by its name");
+        check(themes_css_colour(&g_app, "text-normal", 7) == shown(199), "by the older name in Discord's CSS");
+        check(themes_css_colour(&g_app, "nothing-of-the-kind", 7) == 7, "an unknown name");
+        check(themes_css_colour(nullptr, "text-default", 7) == 7, "without a window");
 
         reset(gradient ? "Discord first, gradient" : "Discord first", gradient, true);
         discord();

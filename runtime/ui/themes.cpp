@@ -731,6 +731,15 @@ uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     return read_token(tag, p, (size_t)it->second, fallback);
 }
 
+uint32_t themes_css_colour(void* app, const std::string& name, uint32_t fallback) {
+    if (!g_ready) return fallback;
+    // Older names first: Phoenix has tokens of some of them too, with colours nothing is drawn in any more.
+    if (auto a = aliases().find(name); a != aliases().end())
+        for (const char* t : a->second)
+            if (g_token_idx.count(t)) return themes_token(app, t, fallback);
+    return themes_token(app, name == "background-modifier-accent" ? "border-normal" : name.c_str(), fallback);
+}
+
 void themes_reload() {
     if (g_ready) load_all();
 }

@@ -328,13 +328,13 @@ export function Modal({ title, subtitle, actions = [], actionBarInput, notice, i
                     C.h("div", { style: { display: "flex", flexDirection: "column", width: "100%" } },
                         VcText({ size: "lg", weight: "bold", children: title }),
                         subtitle ? VcText({ size: "sm", style: { color: "var(--text-muted)" }, children: subtitle }) : null),
-                    C.h("div", { style: { color: "#b5bac1", padding: 4 }, onClick: () => onClose?.() }, "✕"),
+                    C.h("div", { style: { color: "var(--interactive-normal, #b5bac1)", padding: 4 }, onClick: () => onClose?.() }, "✕"),
                 ],
             }),
             input ? C.h("div", { style: { padding: "0 16px 8px 16px" } }, input) : null,
             ModalContent({
                 children: [
-                    notice ? C.h("div", { style: { background: notice.type === "critical" ? "#3d2629" : "#2b2d31", color: notice.type === "critical" ? "#f23f43" : undefined, padding: 8, borderRadius: 4 } }, notice.message) : null,
+                    notice ? C.h("div", { style: { background: notice.type === "critical" ? "var(--background-feedback-mod-critical, #3d2629)" : "var(--background-secondary, #2b2d31)", color: notice.type === "critical" ? "var(--text-danger, #f23f43)" : undefined, padding: 8, borderRadius: 4 } }, notice.message) : null,
                     children,
                 ],
             }),
@@ -380,17 +380,17 @@ export function Timestamp({ timestamp, compact, style }) {
 // SearchableSelect).
 function SelectBox({ label, placeholder, open, setOpen, disabled }) {
     return C.h("div", {
-        style: { display: "flex", flexDirection: "row", width: "100%", background: "#1e1f22", borderRadius: 4, padding: "8px 12px", gap: 8, color: label ? "var(--text-default, #dbdee1)" : "#80848e" },
+        style: { display: "flex", flexDirection: "row", width: "100%", background: "var(--input-background-default, #1e1f22)", borderRadius: 4, padding: "8px 12px", gap: 8, color: label ? "var(--text-default, #dbdee1)" : "var(--text-muted, #80848e)" },
         onClick: disabled ? undefined : () => setOpen(!open),
     }, C.h("div", { style: { width: "100%" } }, label ?? placeholder ?? "Select"), open ? "▴" : "▾");
 }
 function OptionList({ options, isSelected, pick, max }) {
-    return C.h("div", { style: { display: "flex", flexDirection: "column", background: "#2b2d31", borderRadius: 4, padding: 4 } },
+    return C.h("div", { style: { display: "flex", flexDirection: "column", background: "var(--background-floating, #2b2d31)", borderRadius: 4, padding: 4 } },
         options.slice(0, max).map(o => C.h("div", {
-            style: { padding: "6px 8px", borderRadius: 4, width: "100%", ...(isSelected(o) ? { background: "#404249", color: "#ffffff" } : {}) },
+            style: { padding: "6px 8px", borderRadius: 4, width: "100%", ...(isSelected(o) ? { background: "var(--interactive-background-selected, #404249)", color: "var(--interactive-active, #ffffff)" } : {}) },
             onClick: o.disabled ? undefined : () => pick(o),
         }, o.label)),
-        options.length > max ? C.h("div", { style: { padding: "4px 8px", color: "#80848e", fontSize: 12 } }, `${options.length - max} more: type to search`) : null);
+        options.length > max ? C.h("div", { style: { padding: "4px 8px", color: "var(--text-muted, #80848e)", fontSize: 12 } }, `${options.length - max} more: type to search`) : null);
 }
 export function Select({ options = [], isSelected, select, serialize, placeholder, closeOnSelect = true, isDisabled, maxVisibleItems = 8 }) {
     const [open, setOpen] = C.useState(false);
