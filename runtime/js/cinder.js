@@ -183,8 +183,8 @@
     const stateWords = state => state !== "no" ? "Doesn't work with this version of Discord" : hostPlatform() === "linux" ? "Not available on Linux yet" : "Not available on this platform";
     // A hook of a plugin's own ("hook.linkTrust": AlwaysTrust's) is a feature without functions.
     const featureWords = f => {
-        if (f.startsWith("hook.")) return `its own change inside Discord (${f.slice(5)})`;
-        const w = FEATURES[f]?.what ?? f;
+        if (f.startsWith("hook.")) return `its own change inside Discord (${shownName(f.slice(5))})`;
+        const w = FEATURES[f]?.what ?? shownName(f);   // (what a user's plugin wrote in requires)
         return w[0].toLowerCase() + w.slice(1);
     };
 
@@ -370,7 +370,7 @@
         const gone = requiredGone(p), all = gone.length ? gone : [...entryFeatures(p)], parts = all.filter(f => !f.startsWith("hook."));
         const no = all.some(f => hostState(f) === "no");   // else: nothing on this platform is to blame
         const where = !no ? "this version of Discord" : hostPlatform() === "linux" ? "Linux yet" : "this platform";
-        return `Does nothing on ${where}` + (parts.length ? `. Missing: ${list(parts.map(featureWords))}`
+        return `Does nothing on ${where}` + (parts.length ? `. Missing: ${list(parts.slice(0, 8).map(featureWords))}`
             : no ? ": Cinder can't make its change inside Discord there" : ": Cinder can't find what it changes there")
             + (savedOn(p) ? ". It starts by itself once this works" : "");
     }
@@ -387,7 +387,7 @@
     function lackLines(p) {
         // (uses is for a host that says it: a phone that doesn't list one of them has its own way)
         const uses = (Array.isArray(p.uses) ? p.uses : []).filter(f => typeof f === "string" && (!hostFull() || Object.hasOwn(listedStates, f)));
-        const all = [...new Set([...requiredFeatures(p), ...entryFeatures(p), ...uses, ...(p.cinderMissing ?? [])])];
+        const all = [...new Set([...requiredFeatures(p), ...entryFeatures(p), ...uses, ...(p.cinderMissing ?? [])])].slice(0, 20);
         return ["no", "missing"].flatMap(state => all.filter(f => hostState(f) === state)
             .map(f => `${stateWords(state)}: ${f === ownHook(p) ? "what it changes inside Discord" : featureWords(f)}`));
     }

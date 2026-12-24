@@ -82,6 +82,7 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
             Neither: p({ name: "Neither", start() { }, requires: [["text.messageHeader", "keys"]] }),
             Core: p({ name: "Core", required: true, requires: ["keys"], start() { this.ran = true; } }),
             Fine: p({ name: "Fine", choices: { "a.b": "c" } }),
+            Odd: p({ name: "Odd", start() { }, uses: ["hook.\\u202eother\\n" + "x".repeat(100), ...Array.from({ length: 30 }, (_, i) => "hook." + i)] }),
         };
     ` });
     check("before the hooks: nothing is said to be missing", JSON.parse(C.hostReady()), []);
@@ -98,6 +99,8 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
     check("a list in requires: one of them is enough", [lacks.Either.off, lacks.Neither.off], ["", "Does nothing on Linux yet. Missing: text and icons after the time of a message; keyboard shortcuts"]);
     check("one that isn't on is told apart", [lacks.Neither.on, lacks.Core.on], [false, true]);
     check("a required plugin stays on, what works stays unmentioned", [lacks.Core.off, "Fine" in lacks], ["", false]);
+    const odd = lacks.Odd.note.split("\n");
+    check("what a plugin wrote there can't turn or flood the page", [odd[0], odd.length], [`Not available on Linux yet: its own change inside Discord (other ${"x".repeat(54)}...)`, 20]);
     C.sync();
     check("only what can do something starts", Object.values(all).filter(p => p.started).map(p => p.name).sort(), ["Core", "Either", "Fine", "Half"]);
     check("the saved switches stay", JSON.stringify([...saved]), before);
