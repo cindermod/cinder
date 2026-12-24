@@ -36,7 +36,7 @@ await bundle({ ts: `
 ` }, { imports: BOOT_IMPORTS });
 const start = () => { on.add("Early"); C.sync(); };
 const stop = () => { on.delete("Early"); C.sync(); };
-const news = () => said.splice(0);
+const news = () => globalThis.said.splice(0);
 
 // ---- from a plugin's start()
 start();

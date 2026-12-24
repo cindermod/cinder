@@ -307,7 +307,7 @@ def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
     monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: "0.98.0"})
     assert mn.missing(m) == {}
     m["cinder_min"] = "0.97.9"
-    assert "only Cinder 0.98.0 and later take it, and the map's cinder_min is 0.97.9" in mn.why_not(m)
+    assert "only Cinder 0.98.0 and later take it, and the map's cinder_min is 0.97.9" in (mn.why_not(m) or "")
     m["symbols"][old] = head
     assert mn.missing(m) == {}
 
@@ -582,11 +582,11 @@ def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
 def test_startcheck_either_settings_loader():
     old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
     piece = f"hook {old}"                       # (a_log writes the first of the two)
-    log = lambda said: a_log("win", {piece}, (said,))
+    pages = lambda *said: (startcheck.check(a_log("win", {piece}, said), "win") or {})["pages"][0]
     for name in (old, new):
-        assert startcheck.check(log(f"hook {name} @ +0x10: MH_OK (queued)"), "win")["pages"][0] == "ready"
-        assert startcheck.check(log(f"hook {name} @ +0x10: MH_ERROR_MEMORY_PROTECT"), "win")["pages"][0] == "off"
-    assert startcheck.check(a_log("win", {piece}), "win")["pages"][0] == "no word"
+        assert pages(f"hook {name} @ +0x10: MH_OK (queued)") == "ready"
+        assert pages(f"hook {name} @ +0x10: MH_ERROR_MEMORY_PROTECT") == "off"
+    assert pages() == "no word"
 
 
 def test_startcheck_the_plugins_code():
