@@ -27,6 +27,7 @@ function makeCommand(name: string, formatUrl: (track: any) => string, needsIds =
         options: [OptionalMessageOption],
         async execute(options: any[], { channel }: any) {
             const track = needsIds ? await SpotifyStore.loadTrack() : SpotifyStore.getTrack();
+            if (track === undefined) return;   // another account signed in while Spotify was asked
             if (!track) {
                 return sendBotMessage(channel.id, {
                     content: "You're not listening to any music."

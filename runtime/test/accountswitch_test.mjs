@@ -154,7 +154,7 @@ flux("READY", { user: { id: "7", username: "bea" }, session_id: "sB", users: [],
 answer("/users/@me/connections", 200, [{ type: "spotify", id: "connA" }]);
 await settle();
 check("A's connections landing under B: A's access token is never asked for", asked("/users/@me/connections/spotify/connA"), 0);
-check("the track A asked for is not given to B", await trackOfA, null);
+check("the track A asked for is not given to B", await trackOfA, undefined);
 flux("SESSIONS_REPLACE", spotifySession("trackB"));
 const trackOfB = S.SpotifyStore.loadTrack();
 await settle();

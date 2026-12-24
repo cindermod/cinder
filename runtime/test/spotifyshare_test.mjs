@@ -13,8 +13,8 @@ C.sync();
 globalThis.fetch = async url => { fetched.push(String(url)); return { status: 200, ok: true, json: async () => ({
     id: "t1", name: "song", album: { id: "al1", name: "Album", images: [] }, artists: [{ id: "ar1", name: "artist", external_urls: { spotify: "https://open.spotify.com/artist/ar1" } }] }) }; };
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
-const playing = metadata => flux("SESSIONS_REPLACE", [{ session_id: "all", status: "online",
-    activities: [{ type: 2, name: "Spotify", sync_id: "t1", details: "song", state: "artist", ...(metadata ? { metadata } : {}) }] }]);
+const playing = (metadata, song = "t1") => flux("SESSIONS_REPLACE", [{ session_id: "all", status: "online",
+    activities: [{ type: 2, name: "Spotify", sync_id: song, details: "song", state: "artist", ...(metadata ? { metadata } : {}) }] }]);
 const settle = async () => { for (let i = 0; i < 4; i++) { C.tick(); for (let j = 0; j < 4; j++) await new Promise(r => setImmediate(r)); } };
 const answers = [["/users/@me/connections/", { access_token: "tok" }], ["/users/@me/connections", [{ type: "spotify", id: "c1" }]]];
 async function answerAll() {
@@ -48,4 +48,27 @@ check("/album without ids: Spotify is asked for this track", [sent().at(-1), fet
 run("artist");
 await answerAll();
 check("/artist for the same song: not asked again", [sent().at(-1), fetched.length], ["https://open.spotify.com/artist/ar1", 1]);
+playing(null, "t2");
+const before = sent().length;
+run("album");
+await settle();
+run("artist");
+await answerAll();
+check("two commands while Spotify is being asked: both get their link, one request", [sent().slice(before), fetched.length],
+    [["https://open.spotify.com/album/al1", "https://open.spotify.com/artist/ar1"], 2]);
+playing(null, "t3");
+globalThis.fetch = async url => { fetched.push(String(url)); throw new Error("offline"); };
+run("album");
+await answerAll();
+globalThis.fetch = async url => { fetched.push(String(url)); return { status: 200, ok: true, json: async () => ({ id: "t3", album: { id: "al3" }, artists: [] }) }; };
+run("album");
+playing({ album_id: "al4", artist_ids: [] }, "t4");
+await answerAll();
+check("a failed lookup is tried again at once, and the song asked for is the one shared", sent().at(-1), "https://open.spotify.com/album/al3");
+const last = sent().length;
+playing(null, "t5");
+run("album");
+flux("READY", { user: { id: "2", username: "bea" }, session_id: "s2", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
+await answerAll();
+check("another account signs in meanwhile: nothing is sent", sent().length, last);
 done();
