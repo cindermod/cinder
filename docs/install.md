@@ -472,6 +472,10 @@ as `app.old` until then. When a step fails, the changes of that run go back (`Un
 before return, and the shortcuts and links open what they opened before. A first install leaves its files in Cinder's folder, but nothing that opens
 them; a second try or `-Uninstall` goes on from there.
 
+When a Discord shortcut that Cinder took over is gone from its place (another program deleted it), Repair and Uninstall put it back
+from its copy in `takeover`, if what it opened is still there. Nothing that is in that place by then is replaced. What can't come back
+is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
+
 Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of
 progress, says that the setup goes on in the background, and can be closed then. The watcher starts when that setup has

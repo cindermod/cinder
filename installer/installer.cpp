@@ -1792,18 +1792,34 @@ std::wstring kept_text() {
 // discord:// back from the record in install.json, which goes away below. Returns its exit code: 0 when it
 // finished; with anything else nothing more is deleted (3: something could not be put back). Deleting the local data is done here afterwards (the script
 // could not delete this running program), and so is the copy of Discord's app that it downloaded, if the question named it.
-DWORD undo_script_install() {
+// *gone: what the script says about Discord's shortcuts that were missing and could not come back (Gone-Lines), one line each.
+DWORD undo_script_install(std::wstring* gone) {
     std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
                        cinder_home() + L"\\install.ps1\" -Uninstall -Yes -KeepPhoenix" +
                        (S.channel ? std::wstring(L" -Channel ") + kChannelId[S.channel] : L"");
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cinder_root().c_str(), &si, &pi)) return 1;
+    wchar_t tmp[MAX_PATH + 1], news[MAX_PATH] = L"";
+    DWORD n = GetTempPathW(MAX_PATH + 1, tmp);
+    if (!n || n > MAX_PATH || !GetTempFileNameW(tmp, L"cin", 0, news)) news[0] = 0;   // (makes the file; without one it isn't said)
+    SetEnvironmentVariableW(L"CINDER_GONE_NEWS", *news ? news : nullptr);
+    BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cinder_root().c_str(), &si, &pi);
+    SetEnvironmentVariableW(L"CINDER_GONE_NEWS", nullptr);
+    if (!started) {
+        if (*news) DeleteFileW(news);
+        return 1;
+    }
     DWORD code = 1;
     if (WaitForSingleObject(pi.hProcess, 5 * 60 * 1000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
     else GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    if (*news) {
+        *gone = widen(read_text(news));
+        std::erase(*gone, L'\r');
+        while (!gone->empty() && gone->back() == L'\n') gone->pop_back();
+        DeleteFileW(news);
+    }
     return code;
 }
 
@@ -2148,8 +2164,9 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     stop_cinder_watcher();   // (it would take them over again)
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     DWORD script = 0;   // (0 also without one)
+    std::wstring gone_links;
     bool has_script = own && exists(home + L"\\install.ps1"), readable = true, old_script = has_script && !script_keeps(home + L"\\install.ps1", &readable) && readable;
-    if (halted.empty() && has_script && readable && !old_script && (made_by_script(home) || !taken_shortcuts().empty())) script = undo_script_install();
+    if (halted.empty() && has_script && readable && !old_script && (made_by_script(home) || !taken_shortcuts().empty())) script = undo_script_install(&gone_links);
     std::wstring left = !readable ? L"\n" + home + L"\\install.ps1 could not be read." : script ? L"\nDetails: " + home + L"\\install.log" : give_back();
     if (SUCCEEDED(com)) CoUninitialize();
     // Back where the uninstall entry in Windows' settings names it, so that it can start a second try. Also when this
@@ -2298,6 +2315,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     } else if (whole) {
         RemoveDirectoryW(raw(home).c_str());
     }
+    if (!gone_links.empty()) stayed = L"\n" + gone_links + stayed;
     if (!own) stayed += L"\nCinder's folder was a link. Only the link was removed: the files are still in " + elsewhere;
     return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." +
            (in_app ? L" Close this window to delete the last files." : L"") + stayed;

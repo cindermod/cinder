@@ -146,7 +146,7 @@ def test_a_link_is_removed_and_never_followed():
     one = one[:one.index("\n}\n")]
     assert "FILE_FLAG_OPEN_REPARSE_POINT" in one and 'final_path(h) == in.real + L"\\\\" + e.name' in one and "if (!same) halt(path);" in one
     # what isn't in Cinder's folder, or is a file that the program itself just made or is about to write (write_file)
-    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str(", "path.c_str("}
+    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str(", "path.c_str(", "news"}
     assert re.findall(r'DeleteFileW\(\(cinder_home\(\) \+ L"([^"]+)', CPP) == [r"\\progress.txt", r"\\progress-detail.txt"]
     ps = PS[PS.index("function Do-Uninstall {"):PS.index("# ===================================================================== Discord update check")]
     assert [x for x in re.findall(r"Remove-Item [^;}]+-Recurse", ps) if "$script:UninstallKey" not in x] == []

@@ -76,11 +76,11 @@ function Put-Script {
     $text += '$script:AppDir = "$script:CinderHome\app"; $script:RecordPath = "$script:CinderHome\install.json"'
     $text += "`$script:ProtoRoot = '$reg\discord'; `$script:ProtoKey = `"`$script:ProtoRoot\shell\open\command`"; `$script:ProtoIcon = `"`$script:ProtoRoot\DefaultIcon`""
     $text += '$DryRun = $false; $Purge = $false; $KeepPhoenix = $false; $TestHome = ""; $script:Record = @{}; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @(); $script:InstalledVersion = $null; $script:Away = $null'
-    $text += '$script:StayedBehind = ""; $script:StayedInApp = ""; $script:StayedInPhoenix = ""; $script:NotBack = @(); $script:Steps = New-Object Collections.ArrayList'
+    $text += '$script:StayedBehind = ""; $script:StayedInApp = ""; $script:StayedInPhoenix = ""; $script:NotBack = @(); $script:Gone = @(); $script:Steps = New-Object Collections.ArrayList'
     foreach ($name in $lists) { $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true).Extent.Text }
     foreach ($name in $functions + 'Do-Uninstall', 'Data-Note', 'Proto-Now', 'Into-Cinder', 'Prop', 'Get-RegValue') {
         $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true).Extent.Text }
-    foreach ($name in 'Banner', 'Find-Phoenix', 'Show-Facts', 'Section', 'Say', 'Draw-Plan', 'End-Plan', 'Box', 'Close-Cinder', 'Restore-EntryPoints', 'Taken-Shortcuts') { $text += "function $name { }" }
+    foreach ($name in 'Banner', 'Find-Phoenix', 'Show-Facts', 'Section', 'Say', 'Draw-Plan', 'End-Plan', 'Box', 'Close-Cinder', 'Restore-EntryPoints', 'Gone-Lines', 'Taken-Shortcuts') { $text += "function $name { }" }
     $text += 'function Short([string]$Path) { $Path }', 'function Step([string]$Title) { $script:Steps.Add($Title) }', 'function Run-Step([int]$I, [scriptblock]$Body) { $null = & $Body }'
     $text += 'function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }', 'try { Do-Uninstall; exit 0 } catch { Write-Output "$_"; exit 1 }'
     [IO.File]::WriteAllText("$script:CinderHome\install.ps1", ($text -join "`r`n"), (New-Object Text.UTF8Encoding $true))

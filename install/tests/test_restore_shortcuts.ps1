@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue') {
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -24,7 +24,7 @@ $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.Assignm
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Short([string]$Path) { return $Path }
 function Get-RegValue([string]$Key, [string]$Name) { try { return (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { return $null } }
-$DryRun = $false
+$DryRun = $false; $script:Gone = @(); $script:LeaveGone = @()
 $fail = 0
 function Check([string]$Name, $Got, $Want) {
     if ("$Got" -eq "$Want") { "PASS: $Name" } else { "FAIL: $Name`n   got  $Got`n   want $Want"; $script:fail++ }
@@ -108,6 +108,28 @@ try {
     # somebody changed the shortcut since: that stays, and the original too
     Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
     Check 'changed since: both stay' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | True'
+
+    # gone from its place, with Cinder.exe or without it: the original comes back, also when its folder is gone too
+    foreach ($how in 'only the shortcut', 'Cinder.exe too', 'its folder too') {
+        Taken @('Discord.exe') $true; $at = $lnk
+        if ($how -eq 'its folder too') { $at = "$top\programs\Discord Inc\Discord.lnk"; $script:Record['takeover'][0]['path'] = $at }
+        if ($how -eq 'Cinder.exe too') { Remove-Item -LiteralPath "$script:AppDir\Cinder.exe" }
+        Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+        $s = Read-Shortcut $at
+        Check "gone ($how): the original is back" "$($s.target) $($s.args) | kept $(@($script:Record['takeover']).Count) | $(@(Gone-Lines).Count) said | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe before | kept 0 | 0 said | False'
+    }
+    # it can't come back: said, with where its copy is, and no reason to stop an uninstall
+    Taken @('Discord.exe') $false; New-Shortcut $backup "$top\old\Discord.exe" '' $top 'x' $null; Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+    Check 'gone, and so is what it opened' "$(State) | $(Test-Path -LiteralPath $backup) | $((Gone-Lines).Replace("$top\", ''))" ' | kept 1 | 0 not back | True | The Discord shortcut Discord.lnk is missing and could not be put back (what it opened is not there any more: old\Discord.exe). Its saved copy is Cinder\takeover\shortcut-1.lnk'
+    Taken @('Discord.exe') $true; [IO.File]::WriteAllText($backup, 'hi'); Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+    Check 'gone, and its backup is no shortcut' "$(State) | $(Test-Path -LiteralPath $backup) | $(@(Gone-Lines).Count) said" ' | kept 1 | 0 not back | True | 1 said'
+    # -Update leaves it gone, and the record still has it for the uninstall
+    Taken @('Discord.exe') $true; Remove-Item -LiteralPath $lnk; $script:LeaveGone = @($lnk); $null = Restore-EntryPoints; $script:LeaveGone = @()
+    Check 'gone, in an update' "$(State) | $(Test-Path -LiteralPath $backup) | $(@(Gone-Lines).Count) said" ' | kept 1 | 0 not back | True | 0 said'
+    # something takes the place in the meantime: it stays, whatever it is
+    Taken @('Discord.exe') $true; [IO.File]::WriteAllText($lnk, 'theirs'); $said = ''
+    try { Copy-Whole $backup $lnk -IfFree } catch { $said = 'refused' }
+    Check 'never over something new' "$said | $([IO.File]::ReadAllText($lnk)) | $(@(Get-ChildItem -LiteralPath $top -Filter *.cinder-new).Count)" 'refused | theirs | 0'
 
     # a file of the user's that has the name the temporary copy had: untouched, also when the restore fails
     $mine = "$lnk.cinder-new"

@@ -16,7 +16,7 @@ if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 foreach ($name in 'Complete-Install', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
-        'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link') {
+        'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -63,6 +63,10 @@ function First-Build {
     $script:AtBuild = Entries
     $script:InUse = $null
     $script:Settings = To-Hash (Read-Json $script:LauncherCfg)
+    if ($script:Build -eq 'all gone') {   # Cinder.exe and every shortcut to it, by another program
+        foreach ($l in @(Get-ChildItem -LiteralPath $top -Recurse -Filter *.lnk)) { if ((Read-Shortcut $l.FullName).target -ieq "$script:AppDir\Cinder.exe") { Remove-Item -LiteralPath $l.FullName } }
+        Remove-Item -LiteralPath "$script:AppDir\Cinder.exe"; return
+    }
     if ($script:Build -eq 'fails') { throw 'setup for this version of Discord failed' }
     $script:Settings['allowed'] = @{ '2.0.9' = 'install' }
     Save-Json-Real $script:LauncherCfg $script:Settings
@@ -139,6 +143,10 @@ try {
         $null = Install $to 'gone' 0 $mode
         Check "${what}: Cinder.exe is gone after the build" "$((Entries) -ceq $before) | $(App)" "True | $(if ($from -eq 'fresh') { 'none' } else { '1.0.0' })"
 
+        Start-Pc $from
+        $null = Install $to 'all gone' 0 $mode
+        Check "${what}: Cinder.exe and the shortcuts to it are gone after the build" "$(Entries)`n$(App)" "$before`n$(if ($from -eq 'fresh') { 'none' } else { '1.0.0' })"
+
         # success, as before this order: everything there, the old copy gone, the watcher last
         Start-Pc $from
         Check "${what}: it works" "$(Install $to 'works' 0 $mode) | $($script:Order -join ' ') | $(App) | $($script:Started -join ' ')" "done | 1 2 3 4 | $to | $to --watch"
@@ -169,6 +177,15 @@ try {
         Start-Pc $from
         Check "${what}: Discord is open" "$(Install $to 'open' 0 $mode) | $((Entries) -ceq $good) | $($script:InUse)" 'done | True | Close Discord completely. Cinder then finishes by itself in a few minutes.'
     }
+    # a shortcut that was gone before this run: an update leaves it so, and its original stays for the uninstall; a repair brings it back
+    foreach ($Update in $true, $false) {
+        Start-Pc 'Replace'
+        Remove-Item -LiteralPath "$top\desktop\Discord.lnk"
+        $null = Install '2.0.0' 'works' 0
+        $r = @((To-Hash (Read-Json $script:RecordPath))['takeover'] | Where-Object { $_.path -eq "$top\desktop\Discord.lnk" })
+        Check "gone before, update ${Update}" "$(Test-Path -LiteralPath "$top\desktop\Discord.lnk") | $($r.Count) in the record | its original: $((Read-Shortcut $r[0].backup).args)" "$(-not $Update) | 1 in the record | its original: mine"
+    }
+    $Update = $false
 } finally { Remove-Item -LiteralPath $reg -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue }
 if ($fail) { "$fail failed"; exit 1 }
 'all passed'

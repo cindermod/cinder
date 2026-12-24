@@ -1932,10 +1932,13 @@ function Do-Install {
     $update = 'powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Cinder' + $sub + '\install.ps1" -Update'
     Section 'Done'
     foreach ($k in Kept-Lines) { Say "  $k" }
+    foreach ($l in Gone-Lines) { Say "  $l" }
     # What this run took over (not what it planned): the box says how Cinder opens now.
-    $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
+    $missing = @($script:LeaveGone) + @($script:Gone | ForEach-Object { $_.path })   # (in the record, but not there)
+    $took = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $missing -notcontains $_.path })
+    $tookLnk = $took.Count -gt 0
     # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
-    $where = @(Shortcut-Places @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' } | ForEach-Object { $_.path }))
+    $where = @(Shortcut-Places @($took | ForEach-Object { $_.path }))
     if ($script:Detailed) {
         $start = if ($tookLnk) { "Discord ($($where -join ', '), discord:// links) or `"Cinder`"" }
             elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
@@ -2096,7 +2099,7 @@ function Complete-Install([hashtable]$At, [scriptblock]$Put, [string]$Mode, [str
     } catch {
         $why = $_
         if (-not $DryRun) {
-            foreach ($line in @(Undo-Install $was)) { Log $line; Say "  $line" }
+            foreach ($line in @(Undo-Install $was) + @(Gone-Lines)) { Log $line; Say "  $line" }
             # (the watcher from before was closed for the new files)
             if ($null -ne $was.run) { try { $script:InUse = $null; Start-Watcher } catch { Log "the watcher didn't start: $_" } }
         }
@@ -2107,6 +2110,8 @@ function Complete-Install([hashtable]$At, [scriptblock]$Put, [string]$Mode, [str
 
 # What Undo-Install needs to know: what opened Cinder before this run.
 function Entries-Before {
+    # (-Update leaves a shortcut that is gone as it is; -Repair and -Uninstall put it back)
+    $script:LeaveGone = @(if ($Update -and -not $DryRun) { $script:Record['takeover'] | ForEach-Object { [string](Prop $_ 'path') } | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) } })
     if ($DryRun) { return @{} }
     $entry = $null
     if (Test-Path -LiteralPath $script:UninstallKey) {
@@ -2116,9 +2121,9 @@ function Entries-Before {
     }
     $l = Join-Path $script:ProgramsDir $script:LnkName; $desk = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
     $n = Proto-Now
-    $links = Test-Path -LiteralPath "$l.lnk"
+    $links = Test-Path -LiteralPath "$l.lnk"; $taken = @(Taken-Shortcuts)
     return @{ entry = $entry; run = (Get-RegValue $script:RunKey $script:LnkName); settings = $script:LCfg.Clone(); record = $script:Record.Clone()
-        lnk = $l; links = $links; opens = $links -or @(Taken-Shortcuts).Count -gt 0 -or (Into-Cinder $n.command) -or (Into-Cinder $n.icon)
+        lnk = $l; links = $links; taken = $taken; opens = $links -or $taken.Count -gt 0 -or (Into-Cinder $n.command) -or (Into-Cinder $n.icon)
         mode = $(if ($script:Record['mode']) { [string]$script:Record['mode'] } else { 'Alongside' })
         gate = $(if (Test-Path -LiteralPath "$l (access gate only).lnk") { 'Open' } else { 'Leave' })
         desklnk = $desk; desk = Test-Path -LiteralPath $desk }
@@ -2148,10 +2153,13 @@ function Undo-Install([hashtable]$Was) {
             } catch { $stuck += "Cinder's settings from before could not be saved ($_)." }
         }
     }
+    # (what opened Cinder can be gone too, without this run having changed it: deleted together with Cinder.exe)
+    if (@($Was.taken | Where-Object { $_ -and -not (Test-Path -LiteralPath $_) }).Count -or ($Was.links -and -not (Test-Path -LiteralPath "$($Was.lnk).lnk")) -or
+        ($null -ne $Was.run -and $null -eq (Get-RegValue $script:RunKey $script:LnkName))) { $script:Linked = $true }
     if ($script:Linked) {
         $script:ModeNow = $Was.mode; $script:GateNow = $Was.gate   # (what Set-EntryPoints sets and records)
         $again = $false
-        if ($Was.opens) { try { [void](Set-EntryPoints $Was.mode $Was.desk); $again = $true } catch { Log "the shortcuts and links to Cinder: $_" } }
+        if ($Was.opens -and [IO.File]::Exists($exe)) { try { [void](Set-EntryPoints $Was.mode $Was.desk); $again = $true } catch { Log "the shortcuts and links to Cinder: $_" } }
         if (-not $again) {
             try {
                 [void](Restore-EntryPoints)
@@ -2357,7 +2365,12 @@ function Discord-Own {
 # The record can be broken, incomplete or missing: Discord's shortcuts that open Cinder count too.
 # A backup is used only when it is a shortcut that can be read, and deleted only when it is in Cinder's own
 # takeover folder.
+# One that is gone from its place comes back from its backup, if the Discord it opens is still there, and never over something
+# that is in that place by then. When that doesn't work, nothing opens Cinder there, so an uninstall goes on: it is in
+# $script:Gone, for Gone-Lines. Gone and without a backup: the user deleted it, as the message above says.
 $script:NotBack = @()
+$script:Gone = @()        # @{ path; backup; why }
+$script:LeaveGone = @()   # paths that stay gone in this run (Entries-Before)
 $script:Kept = $null
 function Check-ShortcutBackup([string]$Path) {
     $f = Get-Item -LiteralPath $Path -Force
@@ -2379,20 +2392,21 @@ function Taken-Shortcuts {
     return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
 }
 # Src over To, whole or not at all: written beside it first, under a name nobody has yet. When that fails, only
-# the file this call made is removed.
-function Copy-Whole([string]$Src, [string]$To) {
+# the file this call made is removed. IfFree: only where nothing is.
+function Copy-Whole([string]$Src, [string]$To, [switch]$IfFree) {
     $b = [IO.File]::ReadAllBytes($Src)
     $new = "$To.$([Guid]::NewGuid().ToString('N')).cinder-new"
     $f = New-Object IO.FileStream $new, ([IO.FileMode]::CreateNew)   # (fails when something has the name)
     try {
         try { $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
+        if ($IfFree) { [IO.File]::Move($new, $To); return }
         Move-Item -LiteralPath $new $To -Force
     } catch { $why = $_; try { [IO.File]::Delete($new) } catch { }; throw $why }
 }
 
 function Restore-EntryPoints {
     Restore-Protocol
-    $script:NotBack = @()
+    $script:NotBack = @(); $script:Gone = @()
     $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
         ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup') } })
     foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = '' } } }
@@ -2407,6 +2421,19 @@ function Restore-EntryPoints {
                     throw 'it cannot be read, so it is not known where it points: delete it if you do not need it'
                 }
                 $saved = $t.backup -and (Test-Path -LiteralPath $t.backup)
+                if ($saved -and -not $DryRun -and -not (Test-Path -LiteralPath $t.path)) {
+                    if ($script:LeaveGone -contains $t.path) { $kept += $t; "left $($t.path): it is gone; the original stays in $($t.backup)"; continue }
+                    try {
+                        Check-ShortcutBackup $t.backup
+                        $to = (Read-Shortcut $t.backup).target
+                        if (-not [IO.File]::Exists($to)) { throw "what it opened is not there any more: $to" }
+                        New-Item -ItemType Directory -Force -Path (Split-Path $t.path) | Out-Null
+                        Copy-Whole $t.backup $t.path -IfFree
+                        "$($t.path) was gone: it is back from $($t.backup)"
+                    } catch { $kept += $t; $script:Gone += @{ path = $t.path; backup = $t.backup; why = $_.Exception.Message }; "$($t.path) is gone and could not be put back: $($_.Exception.Message)"; continue }
+                    try { Remove-Backup $t.backup } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
+                    continue
+                }
                 if ($now -and $now.target -ine $exe -and -not $DryRun) {
                     "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
                     continue
@@ -2426,6 +2453,10 @@ function Restore-EntryPoints {
         }
     }
     $script:Record['takeover'] = $kept
+}
+# What to say about Discord's shortcuts that were gone and could not come back.
+function Gone-Lines {
+    foreach ($g in $script:Gone) { "The Discord shortcut $($g.path) is missing and could not be put back ($($g.why)). Its saved copy is $($g.backup)" }
 }
 
 # discord:// as it is now: @{ command; icon; existed }.
@@ -2722,6 +2753,9 @@ function Do-Uninstall {
     # to keep), and a later install would take that for what somebody wants now
     if (-not $away -and ($script:Side -ne 'stable' -or -not $Purge)) { $lines += "What you chose about updates, a pause and ""No Access"" $(if ($DryRun) { 'would be' } else { 'is' }) forgotten." }
     Box $lines
+    foreach ($l in Gone-Lines) { Say "  $l" }
+    # (CinderInstaller.exe says it: nobody sees this script then)
+    if ($env:CINDER_GONE_NEWS -and $script:Gone.Count) { try { [IO.File]::WriteAllLines($env:CINDER_GONE_NEWS, [string[]]@(Gone-Lines)) } catch { Log "$_" } }
     if ($away) { Say "  Cinder's folder was a link. Only the link was removed: the files are still in $away" }
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
     if ($script:StayedInApp) { Say "  These files stay, as Cinder did not put them there: $($script:StayedInApp)" }
