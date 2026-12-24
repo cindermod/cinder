@@ -58,6 +58,7 @@ extern "C" MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 int64_t cinder_field(const char*, int64_t v) { return v; }
+int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
