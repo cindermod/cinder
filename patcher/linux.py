@@ -803,7 +803,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
     # build from the same patcher is used rather than nothing: Cinder stays on, and says why.
     # A signed map's symbols do not depend on the scanner, so its entry holds while the modules do.
     runnable = scanner_runnable()
-    if cache_fresh(hit, runnable) and "names" in hit and not rescan:
+    if hit and cache_fresh(hit, runnable) and "names" in hit and not rescan:
         if not runnable and not hit.get("patch_map"):
             log(f"{SCANNER} is missing or cannot run: using this Discord build's last scan "
                 "(reinstall Cinder to fix it)")
