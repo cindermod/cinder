@@ -56,12 +56,14 @@ nav a[aria-current], .textlink { color: var(--peach) }
   margin:10px auto 0; font-size:clamp(.97rem,1.15vw,1.14rem); line-height:1.45;
   letter-spacing:0; font-weight:520; color:#fff9f4; text-shadow:0 1px 5px #090a24,0 1px 10px #0b102b;
 }
-.preview-status span {
+.status-pin {
   display:block; width:fit-content; margin:9px auto 0; border-radius:20px; padding:5px 14px;
   background:#10132de8; color:#f4efff; font-size:.9em; text-shadow:none;
 }
-.preview-status strong { color:var(--peach); margin-right:6px; font-weight:700 }
-.preview-status strong::before {
+.status-pin.none { visibility:hidden }
+.status-pin.none::before { content:"\a0" }
+.status-pin strong { color:var(--tone,var(--peach)); margin-right:6px; font-weight:700 }
+.status-pin strong::before {
   content:""; display:inline-block; width:7px; height:7px; margin:0 7px 2px 0;
   background:currentColor; border-radius:50%;
 }
@@ -767,8 +769,9 @@ nav .install-link:hover { background:#ffd094 }
 }
 @media(prefers-reduced-motion:reduce) { .motion { display:none } }
 
-:root[data-accent=mint] { --peach:#92ebcb }
-:root[data-accent=lavender] { --peach:#cbbaff }
+[data-accent=peach] { --peach:#ffb078 }
+[data-accent=mint] { --peach:#92ebcb }
+[data-accent=lavender] { --peach:#cbbaff }
 .no-scenery .art *, .no-scenery .art *::before { animation:none !important }
 .no-scenery .motion,.no-play #try,.no-play .actions a[href="#try"] { display:none }
 .page-note { background:var(--panel); padding:14px 20px; text-align:center; white-space:pre-wrap; overflow-wrap:anywhere }
@@ -778,9 +781,11 @@ nav .install-link:hover { background:#ffd094 }
 [data-notice=critical] { --tone:#ffadb5; --wash:#421f31 }
 .announcement { background:var(--wash); border-bottom:1px solid color-mix(in srgb,var(--tone) 35%,transparent); padding:14px 5%; color:var(--text); overflow-wrap:anywhere; white-space:pre-wrap }
 .announcement>div { display:flex; align-items:baseline; gap:6px 20px; justify-content:center; max-width:1056px; margin:auto }
-.announcement strong { display:flex; gap:8px; align-items:center; color:var(--tone); flex:none }
+/* The word sets the line that the title follows. The icon only sits beside it. */
+.announcement strong { display:flex; gap:8px; align-items:baseline; color:var(--tone); flex:none }
+.announcement svg { align-self:center }
 .announcement b { display:block; margin-bottom:2px }
-@media(max-width:600px) { .announcement>div { flex-direction:column } }
+@media(max-width:600px) { .announcement>div { column-gap:12px } }
 @media(prefers-reduced-motion:no-preference) { .announcement { animation:arrive .24s ease-out } }
 .page-note { border-radius:14px; margin-block:16px; text-align:left }
 
