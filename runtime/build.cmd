@@ -89,6 +89,13 @@ if defined DEVARG (set DEV=--dev) else if exist %O%\obj rmdir /s /q %O%\obj
 rem QuickJS (C) is compiled into %O%\qjs and reused while its stamp (tools\qjs_stamp.py: the
 rem submodule commit, its sources, the compiler, the flags) still matches; else built again.
 set QF=/nologo /O2 /MT /c /std:c11 /experimental:c11atomics /W0 /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0601
+rem Windows ARM64: __FILE__ (QuickJS's asserts) without this folder's path, so the DLL holds no
+rem build path. No trailing backslash: the flags are passed on quoted (cl_build.py, qjs_stamp.py);
+rem outside a ( ) block, so a ")" in the folder's path stays intact.
+if /i not "%MACHINE%"=="ARM64" goto trim_done
+set "CF=%CF% /d1trimfile:%CD%"
+set "QF=%QF% /d1trimfile:%CD%"
+:trim_done
 python tools\qjs_stamp.py check %O%\qjs --ext .obj --compiler cl --flags "%QF%"
 if errorlevel 2 exit /b 1
 if errorlevel 1 (
@@ -106,8 +113,18 @@ if %HOOKS%==minhook (
 ) else (
   set HS=platform\win_arm64\minhook_detours.cpp %DT%\detours.cpp %DT%\modules.cpp %DT%\disasm.cpp %DT%\image.cpp %DT%\creatwth.cpp %DT%\disolx86.cpp %DT%\disolx64.cpp %DT%\disolia64.cpp %DT%\disolarm.cpp %DT%\disolarm64.cpp
 )
+rem Windows ARM64's ported Phoenix hooks (compiled with the rest) and their call thunks
+rem (armasm64: no inline assembly there). The thunks' object stays out of %O%\obj, which
+rem cl_build.py keeps to its own objects.
+set AOBJ=
+if /i "%MACHINE%"=="ARM64" (
+  set HS=%HS% platform\win_arm64\abi_arm64.cpp platform\win_arm64\gateway_arm64.cpp platform\win_arm64\http_arm64.cpp platform\win_arm64\rest_arm64.cpp platform\win_arm64\settings_entry_arm64.cpp
+  mkdir %O%\asm 2>nul
+  armasm64 -nologo platform\win_arm64\abi_arm64.asm -o %O%\asm\abi_arm64.obj >%O%\asm.log 2>&1 || (type %O%\asm.log & exit /b 1)
+  set AOBJ= %O%\asm\abi_arm64.obj
+)
 python tools\cl_build.py %DEV% --obj %O%\obj --rsp %O%\obj\objs.rsp --flags "%CF%" core\*.cpp ui\*.cpp plugins\*\*.cpp out\gen\js_bundle.cpp %HS% || exit /b 1
-set OBJS=%O%\qjs\quickjs.obj %O%\qjs\libregexp.obj %O%\qjs\libunicode.obj %O%\qjs\dtoa.obj
+set OBJS=%O%\qjs\quickjs.obj %O%\qjs\libregexp.obj %O%\qjs\libunicode.obj %O%\qjs\dtoa.obj%AOBJ%
 rem x64 links as before (no /MACHINE); ARM64 says so, to fail early on a stray x64 object
 set LM=
 if not %MACHINE%==x64 set LM= /MACHINE:%MACHINE%

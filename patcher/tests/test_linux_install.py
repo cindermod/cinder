@@ -224,7 +224,7 @@ def test_launcher_keeps_odd_paths_as_they_are():
         out = subprocess.run(["sh", launcher, "--status"], capture_output=True, text=True, cwd=h.home)
         assert out.stdout.splitlines() == [os.path.join(odd, "data"), conf["cli"], "--status"], out
         assert not os.path.exists(os.path.join(h.home, "PWNED"))
-        assert "linux.py --install" in open(launcher).read()   # how uninstall() knows the launcher
+        assert "linux.py --install" in open(launcher).read()   # as every Cinder's has it (tools/testguard.py)
 
 
 def test_what_helpers_say_goes_into_the_log_whole_and_clean():
@@ -383,7 +383,7 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
         write(os.path.join(h.root, "settings.json"), "{}")
         write(os.path.join(h.root, "linux.json"), "{}")
         write(os.path.join(h.root, "app", "patcher", "linux.py"), "x")
-        write(os.path.join(h.home, ".local", "bin", "cinder"), "# linux.py --install\n")
+        write(os.path.join(h.home, ".local", "bin", "cinder"), a_launcher(h.root))
         saved = os.remove
         def remove(p, *a, **k):
             if os.path.basename(p) == "settings.json":
@@ -534,15 +534,16 @@ def test_an_entry_that_cannot_be_saved_is_not_written_over():
 
 
 def test_a_program_of_the_users_called_cinder_is_saved():
-    with temp_home() as h:
-        launcher = write(os.path.join(h.home, ".local", "bin", "cinder"), "#!/bin/sh\n# a render tool\n", 0o755)
-        conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1"}
-        for _ in range(2):
-            with contextlib.redirect_stderr(io.StringIO()):
-                linux.write_launcher(conf, h.root)
-        assert linux.is_our_launcher(launcher)
-        assert os.listdir(os.path.join(h.root, "backup", "bin")) == ["cinder"]
-        assert open(os.path.join(h.root, "backup", "bin", "cinder")).read() == "#!/bin/sh\n# a render tool\n"
+    for own in "#!/bin/sh\n# a render tool\n", "#!/bin/sh\npython3 patcher/linux.py --install\n":
+        with temp_home() as h:
+            launcher = write(os.path.join(h.home, ".local", "bin", "cinder"), own, 0o755)
+            conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1"}
+            for _ in range(2):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    linux.write_launcher(conf, h.root)
+            assert linux.is_our_launcher(launcher)
+            assert os.listdir(os.path.join(h.root, "backup", "bin")) == ["cinder"]
+            assert open(os.path.join(h.root, "backup", "bin", "cinder")).read() == own
 
 
 def quiet_uninstall(h, purge):
@@ -570,6 +571,53 @@ def test_the_backup_of_an_older_desktop_id_survives():
             os.remove(personal)
             assert quiet_uninstall(h, purge)[0] is None
             assert open(personal).read() == "[Desktop Entry]\nName=Mine\n"
+
+
+def a_launcher(root):
+    """What `cinder` is after an install with this data folder."""
+    conf = dict.fromkeys(("python", "cli", "phoenix", "runtime"), "/x")
+    with tempfile.TemporaryDirectory() as t, contextlib.redirect_stderr(io.StringIO()):
+        launcher = os.path.join(t, "cinder")
+        linux.write_launcher({**conf, "launcher": launcher}, root)
+        return open(launcher).read()
+
+
+# What can be the `cinder` that an uninstall finds: its text, and whether it goes (linux.json names it, linux.json is lost).
+LAUNCHERS = {
+    "this install's": (lambda h: a_launcher(h.root), (True, True)),
+    "another install's": (lambda h: a_launcher(other_install(h)), (False, False)),
+    "from before the folder was moved": (lambda h: a_launcher(os.path.join(h.home, "old place")), (True, False)),
+    "another program": (lambda h: "#!/usr/bin/python3\nfrom cinderclient import shell\n", (False, False)),
+    "a script that installs Cinder": (lambda h: f"#!/bin/sh\n# mine\ndata={h.root}\npython3 patcher/linux.py --install\n", (False, False)),
+}
+
+
+def other_install(h):
+    return os.path.dirname(write(os.path.join(h.home, "it's another", "linux.json"), '{"phoenix": "/x"}'))
+
+
+def test_uninstall_deletes_only_the_command_of_its_own_install():
+    """Found by linux.json (--bindir), in its usual place or on PATH once linux.json is lost. A file on PATH with that name
+    can be anybody's, and there can be a second Cinder."""
+    for what, (text, goes) in LAUNCHERS.items():
+        for where in "usual place", "--bindir":
+            for lost in (False, True):
+                with temp_home() as h:
+                    launcher = os.path.join(h.home, *([".local", "bin"] if where == "usual place" else ["tools"]), "cinder")
+                    write(launcher, text(h), 0o755)
+                    first = write(os.path.join(h.home, "first", "cinder"), "#!/bin/sh\n# a render tool\n", 0o755)
+                    os.environ["PATH"] = os.pathsep.join(os.path.dirname(p) for p in (first, launcher))
+                    write(os.path.join(h.root, "settings.json"), "{}")
+                    if not lost:
+                        write(os.path.join(h.root, "linux.json"), json.dumps({"version": "1", "launcher": launcher}))
+                    before = open(launcher).read()
+                    code, said = quiet_uninstall(h, purge=False)
+                    case = (what, where, "lost" if lost else "recorded")
+                    assert code is None and os.path.isfile(first), case
+                    assert os.path.exists(launcher) != goes[lost], case
+                    assert goes[lost] or open(launcher).read() == before, case
+                    if what == "another install's" and not lost:
+                        assert f"{launcher} starts the Cinder in {other_install(h)}" in said, said
 
 
 def test_only_what_cinder_makes_is_deleted():

@@ -16,7 +16,10 @@ OUT (default: a new temp folder) gets:
                    index.html, manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
                    https://cinder.inimi.dev/dl serves.
     OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
-    OUT/notes.md   release notes from the commit titles since the previous v* tag
+    OUT/notes.md   release notes from the commit titles since the previous v* tag, or the text of --notes FILE
+
+The same notes go into manifest.json for the update notice: with --notes FILE that text, else the first commit
+titles that fit. The manifest is signed, so read them before the signing.
 
 --dry-run (the default) prints the plan and touches no network, except with --maps ADDRESS, which reads
 the patch maps from there. --dl-out DIR copies OUT/dl to DIR
@@ -36,7 +39,7 @@ Standard library only.
 """
 import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
 from pathlib import Path
-import stat, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile, zlib
+import stat, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 from xml.parsers.expat import ExpatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -385,6 +388,34 @@ def update_notes(messages, limit=make_manifest.NOTES_MAX):
     return "\n".join(out) or None
 
 
+MARKDOWN = re.compile(r"^```|\*\*|\]\(|<!--")     # the Updater page shows these as they are. It knows only headings (# New)
+UNFINISHED = re.compile(r"\bTODO\b|\bFIXME\b|\(draft\)", re.I)
+
+
+def read_notes(path):
+    """The text of --notes FILE, for manifest.json and the release page alike. ValueError when it isn't fit to go out:
+    it is never cut or corrected, as it gets signed."""
+    try:
+        text = Path(path).read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"--notes {path}: " + ("not UTF-8" if isinstance(e, UnicodeDecodeError) else str(e.strerror))) from e
+    text = text.replace("\r\n", "\n").strip()
+    if not text:
+        raise ValueError(f"--notes {path}: the file is empty")
+    if len(text) > make_manifest.NOTES_MAX:
+        raise ValueError(f"--notes {path}: {len(text)} characters, at most {make_manifest.NOTES_MAX}. Nothing is cut off: make it shorter")
+    for n, line in enumerate(text.split("\n"), 1):
+        # Cc: control characters. Cf: invisible ones, such as a byte order mark or those that turn the reading direction.
+        odd = next((c for c in line if unicodedata.category(c) in ("Cc", "Cf") or c in "\u2028\u2029"), None)
+        if odd:
+            raise ValueError(f"--notes {path}: line {n} has the control character U+{ord(odd):04X}")
+        for rule, what in ((UNFINISHED, "looks unfinished"), (MARKDOWN, "has Markdown, which the Updater page doesn't know")):
+            found = rule.search(line)
+            if found:
+                raise ValueError(f"--notes {path}: line {n} {what} ({found[0].strip()})")
+    return text
+
+
 # ---- the local part: out folder, assets, sums, notes, /dl tree -------------------------------
 
 def check_linux_elf(data, key):
@@ -578,8 +609,10 @@ def build(args):
     except (OSError, subprocess.CalledProcessError):
         head, prev, since, messages = None, None, None, []
     # notes / notes_url: what the update notice and the Updater page show of this release.
+    own = getattr(args, "notes_text", None)
+    short = own or update_notes(messages)
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
-                                  min_updater=getattr(args, "min_updater", None), notes=update_notes(messages),
+                                  min_updater=getattr(args, "min_updater", None), notes=short,
                                   notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
                                   older=getattr(args, "older", None))
     shutil.rmtree(stage)
@@ -600,7 +633,7 @@ def build(args):
     # Check the exact copies to be published. A concurrent build can replace the source files.
     found = {name: os.path.join(assets, name) for name in found}
     refuse_probes(found)
-    notes = release_notes(version, messages, prev, [r["name"] for r in rows])
+    notes = own + "\n" if own else release_notes(version, messages, prev, [r["name"] for r in rows])
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)
     return {
@@ -610,7 +643,21 @@ def build(args):
         + pin_problem(manifest),
         "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
+        "notice": notice_line(own, short, messages),
     }
+
+
+def notice_line(own, short, messages):
+    """What the update notice says, for the plan: the text of --notes, or which part of the commit titles."""
+    if own:
+        return f"the text of --notes, {len(own)} characters, the same as on the release page"
+    every = sum(len(v) for v in group_commits(messages)[0].values())
+    if not short:
+        return "nothing: no commit title says anything a user would notice"
+    # (one title can be too long by itself: then only the line about the full list is there)
+    taken = sum(line.startswith("- ") and not line.startswith("- ... (") for line in short.split("\n"))
+    return (f"the first {taken} of the {every} changes below, oldest first in each group ({len(short)} characters)" if taken < every
+            else f"all {every} changes below") + ". --notes FILE gives it a text of its own"
 
 
 def use_signed_options(args):
@@ -622,6 +669,8 @@ def use_signed_options(args):
         if getattr(args, name) not in (None, m.get(name)):
             raise ValueError(f"--{name.replace('_', '-')} is not what the signed release has")
         setattr(args, name, m.get(name))
+    if getattr(args, "notes_text", None) not in (None, m.get("notes")):
+        raise ValueError("--notes is not the text that the signed release has")
 
 
 def add_signed(plan, signed, tested):
@@ -630,7 +679,7 @@ def add_signed(plan, signed, tested):
     sums = [(Path(folder) / sign_release.SUMS).read_bytes() for folder in (plan["dl"], signed)]
     if sums[0] != sums[1]:
         raise ValueError("the release made from --dist is not the signed one: other files, another commit, "
-                         "or another --older than its dry run had")
+                         "or another --older or --notes than its dry run had")
     sign_release.check(Path(REPO), Path(signed), tested)     # again: making the release took a while
     for name in SIGNED_ASSETS:
         dst = os.path.join(plan["out"], "assets", name)
@@ -673,6 +722,8 @@ def print_plan(plan, args, out=sys.stdout):
         p("Warnings:")
         for w in plan["warnings"]:
             p(f"  {w}")
+    p()
+    p(f"Update notice (notes in manifest.json, which gets signed): {plan['notice']}")
     p()
     p(f"Release notes ({os.path.join(plan['out'], 'notes.md')}):")
     for line in plan["notes"].splitlines():
@@ -824,6 +875,8 @@ PIN_DAYS = 5   # a release whose Discord ends sooner would need the next one at 
 def pin_problem(manifest, now=None):
     """Why the Linux Discord this release names isn't fit to go out (empty: it is): a build stops connecting 14 days
     after Discord made it."""
+    if "linux-x86_64" in manifest.get("missing", ()):   # (this release has no Linux part)
+        return []
     entry = manifest["discord"].get("linux-x86_64") or {}
     pin = entry.get("pin")
     if pin is None:
@@ -886,7 +939,7 @@ def print_maps(rows, args, out=None):
     for row in rows:
         print(f"  {'STOPS A DRAFT' if map_problems([row], args) else 'only a note  '}  {row[1]}: {row[2]}", file=out)
     if stop:
-        print("  docs/patch-maps.md, \"Before a release\", says what to do."
+        print("  docs/maintaining.md, \"Before a release\", says what to do."
               + ("" if args.draft else " This is a dry run, so it ends with exit code 0 all the same."), file=out)
 
 
@@ -1023,6 +1076,8 @@ def main(argv=None):
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
     ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its versions")
+    ap.add_argument("--notes", metavar="FILE",
+                    help="the release's text (plain, UTF-8) for the update notice and the release page. Default: the commit titles")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
                     help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()
@@ -1049,6 +1104,12 @@ def main(argv=None):
     if args.draft and args.maps is not None:
         ap.error("--maps is for a dry run: a draft always looks at the maps users get, "
                  f"{mapbehind.mapapply.DEFAULT_MAP_BASE}")
+
+    try:
+        args.notes_text = read_notes(args.notes) if args.notes is not None else None
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
 
     gh = branch = None
     if args.draft:

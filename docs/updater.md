@@ -565,7 +565,8 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   once the build has ended (`runtime/discord-end`). `discord.json` is the state, `discord.lock` its lock. After an update from a
   Cinder without this look, the first one also reads the release's list of tested builds, however new the last check is.
 - **A wrong clock**: Discord compares with this computer's clock too, so the warning is right even when the clock isn't. Once it is
-  set right, times and files from the future don't count: Cinder looks, asks and warns as usual.
+  set right, times and files from the future don't count: Cinder looks, asks and warns as usual. When the new build has ended by that
+  clock too, Cinder says so, and doesn't download it again until the clock says otherwise.
 - **Which build**: one a release was tested with (`compat.json` of the newest signed manifest, `cinder` not newer than the
   installed one, more than 3 days left) as soon as there is one. Else Discord's newest of the same channel, but only when
   the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused
@@ -574,7 +575,9 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   doesn't ask; `off` asks Discord nothing and only warns. Without a window to ask in, a notification names `cinder --update`.
 - **Download**: `.<name>.cinder-next*` beside the app, on the same disk. A download that was cut short goes on where it stopped. The
   SHA-256 from Discord's answer has to fit. Then it is unpacked, scanned (everything Cinder requires has to be found) and marked
-  ready. Until then the installed app isn't touched, and after a failure the download goes.
+  ready. Until then the installed app isn't touched. After a failure the unpacked files go. The package stays for the next try, unless
+  the disk is full or the package itself is at fault (wrong SHA-256, can't be read): then it goes, and that build isn't downloaded
+  again for 6 hours, also not at a start. Discord's servers see the same `User-Agent` as from `install.sh`'s curl.
 - **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
   app stays as `<name>.old`. A start after a power cut between them finishes the swap or puts the old one back.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
@@ -653,32 +656,3 @@ It doesn't protect:
 - against an old release. Its signature stays good. Nothing that is installed goes to a lower version, but a new
   install can't know that there is a newer one, and a server can hide a new release from everybody.
 - when the private key is stolen. Then only a new key helps, and people have to install again by hand to get it.
-
-## Signing a release
-
-The key is an Ed25519 key of its own, not the one for the patch maps. The private half is kept offline.
-
-Once, before the first signed release: `python install/sign_release.py pin release.pub` writes the public key
-into the launcher and both installers. Everything in the release is built from that commit. Without a
-signature of that key they take nothing from a server, wherever it is, and without a key nothing at all from
-there. Only a local folder needs no signature. That is for tests: a dry run or `CINDER_ALLOW_LOCAL=1`.
-
-`python install/sign_release.py key-check` asks for the private key and only says whether it is the right one.
-
-For every release:
-
-1. Make the folder (`tools/release.py`) and test it, as a local folder (`CINDER_ALLOW_LOCAL=1`).
-2. `python install/sign_release.py look OUT/dl` prints the code of the tested folder. It is the SHA-256 of
-   `SHA256SUMS`, so it changes with every file.
-3. `python install/sign_release.py sign OUT/dl --tested CODE` checks that nothing changed since, that both
-   manifests say the same as the files, and that the installers and the Linux updater in the folder know this
-   key. Only then it asks for the private key, from the clipboard or pasted. It shows and stores nothing of it.
-   It has to be an OpenSSH key without a passphrase. Then it signs, and checks both signatures with the public
-   key, with its own code and with OpenSSH. The last line is `ALL GOOD: ...`, or `STOP: ...` with the reason.
-4. Upload the whole folder with `manifest.json.sig` and `manifest.txt.sig`, and switch it over at once. They are
-   not in `SHA256SUMS`, which was there first.
-5. Install and update from the server once before it is announced.
-
-`Cinder.exe` is packed, so step 3 can't look for the key in it. Step 5 shows that it has the right one.
-
-With another key, a Cinder that only knows the old one can't update by itself: people run the installer again.
