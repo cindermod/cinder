@@ -12,6 +12,7 @@ ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-secti
 mkdir "$out.lib"
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -shared -fPIC test/fake_libcurl.cpp -o "$out.lib/libcurl.so.4" -ldl
 # A server on a free port: /redirect answers 302 to /final, /final answers "final".
+# PUT answers the length and type the request gave.
 port_file=$out.port
 python3 -I -c '
 import http.server, sys
@@ -25,6 +26,9 @@ class H(http.server.BaseHTTPRequestHandler):
             if body: self.wfile.write(b"final")
     def do_GET(self): self.reply(True)
     def do_HEAD(self): self.reply(False)
+    def do_PUT(self):
+        said = "%s %s" % (self.headers["Content-Length"], self.headers["Content-Type"])
+        self.send_response(200); self.send_header("Content-Length", str(len(said))); self.end_headers(); self.wfile.write(said.encode())
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(sys.argv[1], "w").write(str(s.server_address[1]))
 s.serve_forever()

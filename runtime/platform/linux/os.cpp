@@ -11,6 +11,7 @@
 #include <sys/inotify.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <strings.h>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -330,7 +331,15 @@ FetchResult run(const std::string& method, const std::string& url,
     CURL* h = c.easy_init();
     if (!h) { r.error = "curl_easy_init failed"; return r; }
     curl_slist* hs = nullptr;
-    for (auto& [k, v] : headers) hs = c.slist_append(hs, (k + ": " + v).c_str());
+    bool typed = false;
+    for (auto& [k, v] : headers) {
+        hs = c.slist_append(hs, (k + ": " + v).c_str());
+        typed |= strcasecmp(k.c_str(), "content-type") == 0;
+    }
+    // A POST or PUT without a body says so ("Content-Length: 0"), as in a browser: some servers refuse one that says
+    // nothing (411). libcurl would then call the nothing a form, so that header is left out unless the caller gave it.
+    const bool empty_body = body.empty() && (method == "POST" || method == "PUT");
+    if (empty_body && !typed) hs = c.slist_append(hs, "Content-Type:");
     int refused = 0;   // an option the request must not go out without
     auto must = [&](int option, auto value) { if (c.easy_setopt(h, option, value) != 0 && !refused) refused = option; };
     must(CURLOPT_URL, url.c_str());
@@ -349,7 +358,7 @@ FetchResult run(const std::string& method, const std::string& url,
     must(CURLOPT_MAXREDIRS, 10L);   // (WinHTTP's limit; before libcurl 8.3 there is none)
     if (method == "HEAD") must(CURLOPT_NOBODY, 1L);
     else if (method != "GET") must(CURLOPT_CUSTOMREQUEST, method.c_str());
-    if (!body.empty()) {
+    if (!body.empty() || empty_body) {
         must(CURLOPT_POSTFIELDS, body.data());
         must(CURLOPT_POSTFIELDSIZE_LARGE, (long long)body.size());
     }
