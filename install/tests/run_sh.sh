@@ -17,6 +17,8 @@ out=$(mktemp -d "$fix/run-XXXXXX") || exit 2
 echo "transcripts in $out"
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
+# No questions: a dry run started from a terminal would wait for an answer on /dev/tty.
+export CINDER_TEST_NO_TTY=1
 export CINDER_BASE_URL="$fix/release" CINDER_FIXTURES="$fix/fixtures" CINDER_TEST_SCAN="$fix/scan-detail.txt"
 fail=0
 total=$(head -n 1 "$fix/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
@@ -69,6 +71,7 @@ run linux-aarch64         linux aarch64 home-linux-empty      1 --yes
 run macos-no-phoenix      macos arm64   home-macos-empty      0 --yes
 run macos-alongside       macos arm64   home-macos-empty      0 --yes --mode alongside
 run macos-check-update    macos arm64   home-macos-installed  0 --check-update --gui
+run linux-uninstall-purge linux x86_64  home-linux-installed  0 --uninstall --yes --purge
 run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
@@ -96,6 +99,9 @@ before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and befo
 # downloaded stays: removing it unasked could take a running Discord. Asked, Remove is the default.
 has linux-uninstall "Phoenix at ~/.local/opt/cinder-phoenix was installed by Cinder: Keep it (default)"
 lacks linux-uninstall "Remove Phoenix installed by Cinder"
+has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
+has linux-uninstall-purge "A real run would also delete settings, plugins, themes and logs."
+lacks linux-uninstall-purge "were deleted"
 has linux-no-phoenix "Cinder works with this version of Discord"
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
@@ -192,7 +198,7 @@ done
 # before it (a failed download would leave the old Cinder running unpaused on that build).
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update
 has linux-paused-check "is supported by Cinder 0.9.0"
-# The update asks first (the release manifest is not signed yet); a dry run says so and goes on.
+# The update asks first; a dry run says so and goes on.
 has linux-paused-check "would ask: Update Cinder to 0.9.0 for Discord 2.0.20261218000000? (dry run: taking yes)"
 before linux-paused-check "would ask: Update Cinder" "Updating Cinder"
 before linux-paused-check "would save" "would run: rm -f $log_fix/home-linux-paused/.local/share/cinder/paused"
@@ -208,6 +214,24 @@ has linux-selfupdate-gui "the launcher's updater installs it"
 lacks linux-selfupdate-gui "Updating Cinder"
 has linux-selfupdate-gui "would run: rm -f $log_out/home-linux-paused-su/.local/share/cinder/paused"
 lacks linux-selfupdate-gui "update-request.json"
+# A Cinder newer than the release: nothing goes back to 0.9.0, whatever is asked for, and nothing is paused.
+for nw in home-linux-installed home-macos-installed home-linux-paused-su; do
+   nw_from=$fix/$nw nw_os=linux nw_arch=x86_64 nw_data=.local/share/cinder
+   [ -d "$nw_from" ] || nw_from=$out/$nw   # one made above
+   case $nw in *macos*) nw_os=macos nw_arch=arm64 nw_data="Library/Application Support/Cinder" ;; esac
+   cp -R "$nw_from" "$out/newer-$nw"
+   nw_conf="$out/newer-$nw/$nw_data/install.conf"
+   sed 's/^version=.*/version=0.10.0+new/' "$nw_conf" >"$out/newer.conf" && mv "$out/newer.conf" "$nw_conf"
+   run "newer-update-$nw" $nw_os $nw_arch "newer-$nw" 0 --update
+   run "newer-check-$nw" $nw_os $nw_arch "newer-$nw" 0 --check-update --gui
+   run "newer-repair-$nw" $nw_os $nw_arch "newer-$nw" 1 --repair --yes
+   run "newer-install-$nw" $nw_os $nw_arch "newer-$nw" 1 --yes
+   for nw_run in update check repair install; do
+      has "newer-$nw_run-$nw" "Cinder 0.10.0+new is installed"
+      lacks "newer-$nw_run-$nw" "Download Cinder"
+      lacks "newer-$nw_run-$nw" "Cinder is paused for"
+   done
+done
 # A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
 sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/share/cinder/install.conf" >"$out/su.conf" &&
    mv "$out/su.conf" "$out/home-linux-paused-su-old/.local/share/cinder/install.conf"
@@ -217,7 +241,7 @@ has linux-selfupdate-old "would write $log_out/home-linux-paused-su-old/.local/s
 # for that release and exactly its build (the updater installs no other one with this request)
 has linux-selfupdate-old '"action": "install", "at": '
 has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
-# asked first (the manifest is not signed yet; a dry run takes yes)
+# asked first (a dry run takes yes)
 has linux-selfupdate-old "would ask: Update Cinder to 0.9.0 for Discord"
 before linux-selfupdate-old "would ask: Update Cinder to 0.9.0" "asking the updater:"
 lacks linux-selfupdate-old "Updating Cinder"
@@ -259,19 +283,25 @@ fi
 # updated while only the new release supports the build: paused for it. A manifest version that is
 # not one never reaches a window.
 sed '$d' "$script" >"$out/install-lib.sh"
+# Only these programs: another `cinder` or a zenity on the computer the test runs on would change the texts.
+au_bin=$out/unit-bin; mkdir -p "$au_bin"
+for p in awk sed grep cut head tail tr sort cat; do
+   printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$p")" >"$au_bin/$p"
+   chmod +x "$au_bin/$p"
+done
 au_got=$(sh -c '
    . "$1"
    do_install() { echo INSTALLED; }
    gui_note() { echo "NOTE: $1"; }
    pause_for() { echo "PAUSED $1"; }
    os=linux dry_run= verbose= state_dir=/x release=0.9.0 offered= target=2.0.7 DISPLAY= WAYLAND_DISPLAY=
-   installed_version=0.8.1+abc cp_cinder= paused_build=
+   installed_version=0.8.1+abc cp_cinder= paused_build= home=/h bindir=/h/.local/bin PATH=$2:/h/.local/bin
    tty_in= gui= yes= check_run_update; echo "--"
    tty_in= gui= yes=1 check_run_update; echo "--"
    tty_in= gui=1 yes=1 check_run_update; echo "--"
    cp_cinder=0.9.0 tty_in= gui= yes= check_run_update; echo "--"
    release="0.9.0\" & x" tty_in= gui= yes=1 check_run_update
-' sh "$out/install-lib.sh" 2>&1)
+' sh "$out/install-lib.sh" "$au_bin" 2>&1)
 au_want='Not updated. To update: cinder --update
 --
 Updating Cinder and preparing Discord 2.0.7...
@@ -474,6 +504,10 @@ if [ "$(uname -s)" = Linux ]; then
    has linux-real-undo "could not put back everything the installer changed"
 fi
 
+# ... with the script that can try again, and what is left to do
+if sh "$here/test_uninstall_keeps.sh" >"$out/uninstall-keeps.txt" 2>&1; then printf 'ok    %-26s nothing goes before it is put back\n' uninstall-keeps
+else printf 'FAIL  %-26s see %s\n' uninstall-keeps "$out/uninstall-keeps.txt"; fail=$((fail + 1)); fi
+
 # A remove that fails keeps the restore that goes with it, in linux_mode's real order (the restore of
 # the user's own `discord` first, then the remove of Cinder's; undone last line first). Here the
 # remove fails (a read-only bin folder): the restore must not count as done because "something is
@@ -496,33 +530,36 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 0 ]; then
    else printf 'FAIL  %-26s installer-undo now: %s\n' linux-real-undo-order "$(cat "$od/installer-undo" 2>/dev/null | tr '\t\n' ' |')"; fail=$((fail + 1)); fi
 fi
 
-# The undo rules for links, the same cases as patcher/tests/test_linux_install.py
-# (test_undo_links): a link whose own text carries the marker is the installer's and goes (also
-# dangling); a link to a file with the marker is not (the installer writes files, never such a
-# link) and stays, as does a file without it. A restore treats a link, dangling or not, as there.
+# The undo rules for links, the same cases as patcher/tests/test_linux_install.py (test_undo_links): the installer
+# writes files, never links, so a link in the place of its `discord` is somebody's and stays, whatever its text or
+# its target holds, as does a file without the marker. A restore treats a link, dangling or not, as there.
 if [ "$(uname -s)" = Linux ]; then
-   lh="$out/home-real-undo-links"; ld="$lh/.local/share/cinder"
-   mkdir -p "$lh/bin" "$ld/app/patcher" "$ld/backup"
-   printf 'version=0.8.1+old\nmode=replace\n' >"$ld/install.conf"
-   : >"$ld/app/patcher/linux.py"
-   printf '# cinder-install\n' >"$lh/ours-file"
-   ln -s "$lh/gone/cinder-install-wrapper" "$lh/bin/ours-link"
-   printf '# cinder-install\n' >"$lh/their-copy"; ln -s "$lh/their-copy" "$lh/bin/their-link"
-   printf '# the user own\n' >"$lh/bin/their-file"
-   ln -s "$lh/gone/original" "$ld/backup/dangling"
-   ln -s "$lh/gone/theirs" "$lh/bin/taken"; printf 'x\n' >"$ld/backup/taken"
-   {
-      for f in ours-file bin/ours-link bin/their-link bin/their-file; do printf 'remove\t%s\tcinder-install\n' "$lh/$f"; done
-      printf 'restore\t%s\t%s\n' "$ld/backup/dangling" "$lh/bin/restored" "$ld/backup/taken" "$lh/bin/taken"
-   } >"$ld/installer-undo"
-   env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$lh" CINDER_TEST_HOME="$lh" sh "$script" --uninstall --yes >"$out/linux-real-undo-links.sh.txt" 2>&1
    ul_bad=
-   [ -e "$lh/ours-file" ] && ul_bad="$ul_bad ours-file"
-   [ -L "$lh/bin/ours-link" ] && ul_bad="$ul_bad ours-link"
-   [ -L "$lh/bin/their-link" ] || ul_bad="$ul_bad their-link"
-   [ -f "$lh/bin/their-file" ] || ul_bad="$ul_bad their-file"
-   [ "$(readlink "$lh/bin/restored" 2>/dev/null)" = "$lh/gone/original" ] || ul_bad="$ul_bad restored"
-   [ "$(readlink "$lh/bin/taken" 2>/dev/null)" = "$lh/gone/theirs" ] || ul_bad="$ul_bad taken"
+   for ul_there in ours marker-in-text to-marker their-file; do
+      for ul_saved in link file; do
+         lh="$out/home-real-undo-links-$ul_there-$ul_saved"; ld="$lh/.local/share/cinder"; lc="$lh/.local/bin/discord"; lb="$ld/backup/bin/discord"
+         mkdir -p "$lh/.local/bin" "$ld/app/patcher" "$ld/backup/bin"
+         printf 'version=0.8.1+old\nmode=replace\n' >"$ld/install.conf"
+         : >"$ld/app/patcher/linux.py"
+         if [ "$ul_saved" = link ]; then ln -s "$lh/gone/original" "$lb"; else printf '# the user own\n' >"$lb"; fi
+         case $ul_there in
+            ours) printf '# cinder-install\n' >"$lc" ;;
+            marker-in-text) ln -s "$lh/gone/cinder-install-wrapper" "$lc" ;;
+            to-marker) printf '# cinder-install\n' >"$lh/their-copy"; ln -s "$lh/their-copy" "$lc" ;;
+            their-file) printf '# newer\n' >"$lc" ;;
+         esac
+         ul_was=$(readlink "$lc" || cat "$lc")
+         printf 'restore\t%s\t%s\nremove\t%s\tcinder-install\n' "$lb" "$lc" "$lc" >"$ld/installer-undo"
+         env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$lh" CINDER_TEST_HOME="$lh" sh "$script" --uninstall --yes >"$out/linux-real-undo-links.sh.txt" 2>&1
+         if [ "$ul_there" = ours ]; then
+            if [ "$ul_saved" = link ]; then ul_want=$lh/gone/original; else ul_want='# the user own'; fi
+            [ ! -e "$ld/installer-undo" ] && [ ! -L "$lb" ] && [ ! -e "$lb" ]
+         else
+            ul_want=$ul_was
+            [ -e "$ld/installer-undo" ] && { [ -L "$lb" ] || [ -f "$lb" ]; }
+         fi && [ "$(readlink "$lc" || cat "$lc")" = "$ul_want" ] || ul_bad="$ul_bad $ul_there-$ul_saved"
+      done
+   done
    if [ -z "$ul_bad" ]; then printf 'ok    %-26s links undone by the same rules as linux.py\n' linux-real-undo-links
    else printf 'FAIL  %-26s wrong:%s, see %s\n' linux-real-undo-links "$ul_bad" "$out/linux-real-undo-links.sh.txt"; fail=$((fail + 1)); fi
 fi

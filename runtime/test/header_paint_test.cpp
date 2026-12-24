@@ -25,11 +25,16 @@ std::string themes_header_color(uint32_t) { g_themes_told++; return {}; }
 static int g_redraws = 0;
 void native_page_request_redraw() { g_redraws++; }
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
+uint8_t* cinder_symbol_opt(const char*) { return nullptr; }   // no allocator: no typing text is split here
+bool cinder_setting_bool(const char*, const char*, bool def) { return def; }
+void* native_alloc(size_t, size_t) { return nullptr; }
+bool typing_several_names(std::string_view, typing_runs::Names*) { return false; }
+bool cinder_js_after_fault() { return false; }
+MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 void vp_log(const char*, ...) {}
 #ifdef _WIN32
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_ERROR_NOT_INITIALIZED; }
-MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_ERROR_NOT_INITIALIZED; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 #else   // instead of platform/linux/win32.cpp, which doesn't build on macOS: no text here faults
 CinderFaultGuard::CinderFaultGuard() : prev(nullptr) {}

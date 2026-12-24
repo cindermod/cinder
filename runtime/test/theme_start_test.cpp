@@ -84,7 +84,7 @@ static Resolve g_detour = nullptr;
 static int g_hooks = 0;
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) { g_hooks++; g_detour = (Resolve)detour; *orig = target; return MH_OK; }
 static bool g_early = false;
-MH_STATUS WINAPI MH_EnableHook(LPVOID) {
+MH_STATUS cinder_enable_hook(void*, const char*) {
     uint64_t out[5] = {};
     if (g_early) g_detour(out, (uint8_t*)&g_mana);
     return MH_OK;

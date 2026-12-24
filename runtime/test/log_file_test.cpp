@@ -155,6 +155,14 @@ int main(int argc, char** argv) {
                        "written ptb canary|" + MINE + "|" + MINE + "|" + MINE);
     }
 #ifndef _WIN32
+    {   // open to others in an older Cinder; and a lock through a link would make the file behind it
+        fs::path d = folder();
+        put(d / "vpcore.log", "12:00:01.250 old\n");
+        fs::permissions(d / "vpcore.log", fs::perms(0644));
+        check("an old log becomes private", {run(d), std::to_string((int)fs::status(d / "vpcore.log").permissions())}, "written|384");
+        fs::create_symlink(d / "behind", d / "link.lock");
+        check("no lock through a link", {std::to_string(cinder_take_lock(d / "link.lock") == CinderLock::failed), std::to_string(fs::exists(d / "behind"))}, "1|0");
+    }
     {   // a pipe, which would hold up the start, and somebody else's folder
         fs::path d = folder();
         mkfifo((d / "vpcore.log").c_str(), 0600);

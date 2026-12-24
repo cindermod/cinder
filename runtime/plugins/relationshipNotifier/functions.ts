@@ -18,7 +18,7 @@
 
 import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
-import { UserUtils } from "@webpack/common";
+import { UserStore, UserUtils } from "@webpack/common";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
@@ -45,9 +45,11 @@ export const removeGroup = (id: string) => mark(manuallyRemovedGroups, id);
 export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
     if (wasMine(manuallyRemovedFriends, id)) return;
 
+    const me = UserStore.getCurrentUser()?.id;
     const user = await UserUtils.getUser(id)
         .catch(() => null);
-    if (!user) return;
+    // Cinder: another account can have signed in meanwhile, and it isn't about that one.
+    if (!user || UserStore.getCurrentUser()?.id !== me) return;
 
     switch (type) {
         case RelationshipType.FRIEND:

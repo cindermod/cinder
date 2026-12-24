@@ -19,29 +19,39 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
     "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
-    "core/crashlog.cpp": ["at"],
+    // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)
+    "core/crashlog.cpp": ["g.name", "place((uint64_t)e->ExceptionRecord->ExceptionAddress, at, sizeof at)",
+        "place(e->ExceptionRecord->ExceptionInformation[1], at, sizeof at)", "place(g.v, at, sizeof at)", "place(v, at, sizeof at)"],
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
-    "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
+    // what: maybe_recover() is only called with the literals "missed" and "partial"
+    // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
+    "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
-    "core/js.cpp": ['strncmp(where, "user:", 5) == 0 ? "a user plugin" : where', "what.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
-        "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()"],
+    "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
+        "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
+        // what core/log_clean.h made of a request's route
+        "route.c_str()"],
     "core/links.cpp": ["name"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
-    "core/settings.cpp": ["utf8(path).c_str()"],
+    "core/settings.cpp": ["using_now"],
     "core/settings_entry.cpp": ["s"],
-    "core/symbols.cpp": ["name", "what"],
+    // a hook batch's fixed name, and the names (or addresses) of Cinder's hooks that didn't go in with it
+    // partners.c_str(): built like alone and failed, from hook_label(): a hook's fixed name in Cinder's code and its offset in Discord's exe
+    "core/symbols.cpp": ["name", "what", "r.batch.c_str()", "alone.c_str()", "failed.c_str()", "partners.c_str()"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
         'str_of(st, "latest", "?").c_str()'],
-    "core/vpcore.cpp": ["name.c_str()"],
+    "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
-    "ui/native_page.cpp": ["p->name", "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", "ps[dev_pending].name", "d.name", "key.c_str()"],
+    "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
+        "missing"],   // a part of a dropdown by its fixed name in the code (no_dropdowns)
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
-        "c.id.c_str()", "c.plugin.c_str()"],
+        "c.id.c_str()", "c.plugin.c_str()",
+        '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
     // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
     "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
@@ -53,16 +63,17 @@ const KNOWN = {
     "platform/mac/gateway_mac.cpp": ["which", "name", "names[i]"],
     "platform/mac/guard_mac.cpp": ["s.name"],
     "platform/mac/http_mac.cpp": ["what"],
-    "platform/mac/main_mac.cpp": ["exe_path().c_str()", "name.c_str()"],
+    "platform/mac/main_mac.cpp": ["name.c_str()"],
     "platform/mac/message_top_mac.cpp": ["why"],
     "platform/mac/native_page_mac.cpp": ["f.name"],
     "platform/mac/notify_mac.mm": ["what", 'err.localizedDescription.UTF8String ?: "?"', 'err ? (err.localizedDescription.UTF8String ?: "?") : ""'],
-    "platform/mac/rest_mac.cpp": ["what", "error.c_str()"],
+    // at: an offset in Discord's program, or one fixed text
+    "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()"],
     "platform/mac/settings_entry_mac.cpp": ["s"],
     "platform/mac/ui_inject_mac.cpp": ["name"],
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
-    "plugins/messageLogger/logger.cpp": ["method.c_str()"],
+    "plugins/messageLogger/logger.cpp": ["method.c_str()", "ignore_setting"],   // key: the name of one of its settings
     // tokens: themes_header_color(), the same names of colours or one of its fixed texts
     "plugins/messageLogger/render.cpp": ["name", "tokens.c_str()"],
     "plugins/noSystemBadge/native.cpp": ["base"],
@@ -131,7 +142,8 @@ for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_
     const s = source(f);
     ok(`${f}: the log is opened after ${only}`, s.includes(only) && s.indexOf(open) > s.indexOf(only));
 }
-check("only one place writes an error of JavaScript, and not what it says", [...source("core/js.cpp").matchAll(/JS_GetException\(/g)].length >= 1 && /cinder_js_error\(text\("name"\), text\("stack"\), is_our_file\)/.test(source("core/js.cpp")) && !/"message"/.test(source("core/js.cpp")), true);
+check("only one place writes an error of JavaScript, and not what it says", [/JSValue e = JS_GetException\(g_ctx\);[^}]*g_error_log\.line\(g_ctx, e, loading\);[^}]*vp_log\("js: %s: %s", where, line\.c_str\(\)\);/.test(source("core/js.cpp")),
+    /cinder_js_error\(field\(ctx, e, "name"\), field\(ctx, e, "stack"\), ours_\)/.test(source("core/error_log.h")), /"message"/.test(source("core/js.cpp") + source("core/error_log.h"))], [true, true, false]);
 // Every log is opened in one place, which looks at what is there (core/log_file.h).
 check("nobody opens a log another way", files.filter(f => f !== "core/log_file.h" && /(\b_?w?fs?open|\bofstream \w*)\s*\([^;\n]*\.log\b/i.test(source(f))), []);
 ok("the debug commands say that the log isn't to be shared", /DON'T SHARE THIS LOG/.test(source(DEBUG)) && /DON'T SHARE THIS LOG/.test(source("core/probe.cpp")));

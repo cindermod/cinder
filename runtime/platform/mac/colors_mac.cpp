@@ -26,6 +26,7 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "platform/mac/guard_mac.h"
+#include "ui/name_colors.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include "core/log.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);
+uint64_t cinder_js_open_guild();
 using PreFn = void (*)(uint64_t* regs, uint64_t* stack);
 bool decor_pre_hook(const char* name, PreFn fn);   // platform/mac/decor_mac.cpp
 
@@ -103,13 +105,10 @@ int32_t cached(const std::string& key, bool (*ask)(const std::string&, int32_t*)
     return rgb;
 }
 
-// key "kind\nname"
 int32_t name_color(const char* kind, const char* name, size_t n) {
-    std::string key = std::string(kind) + '\n' + std::string(name, n);
-    return cached(key, [](const std::string& k, int32_t* rgb) {
-        size_t nl = k.find('\n');
-        return cinder_js_name_color(k.substr(0, nl).c_str(), k.substr(nl + 1), rgb);
-    });
+    static NameColors colors;
+    const std::string text(name, n);
+    return colors.get(kind, text, now_ms(), cinder_js_open_guild, [&](int32_t* rgb) { return cinder_js_name_color(kind, text, rgb); });
 }
 
 // key "kind\tguild\tuser"

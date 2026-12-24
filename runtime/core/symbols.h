@@ -6,8 +6,8 @@
 // Installs the map (its JSON text) for the image loaded at image_base; symbol rvas are relative
 // to it. Call once, before any lookup.
 void cinder_symbols_load(std::string json, uint8_t* image_base);
-// The image base given to cinder_symbols_load.
-uint8_t* cinder_exe_base();
+// From here on this symbol is answered as if the map did not have it (core/broken.h).
+void cinder_symbol_block(const std::string& name);
 
 // Phoenix's executable in memory: its base and the end of its mapped image (Windows, Linux).
 uint8_t* cinder_exe_base();

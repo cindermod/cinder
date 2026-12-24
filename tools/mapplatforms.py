@@ -12,12 +12,13 @@ the mac arm64 finders through patcher/pe_arm64.py: symbols, fields and two edits
 statically only (no ARM64 runtime yet, no device check). A platform with more than one arch may have an adapter per arch
 (ARCH_PLATFORMS); adapter() picks it.
 """
+import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
-import tarfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCHER = os.path.join(REPO, "patcher")
@@ -29,68 +30,200 @@ class NotScannable(Exception):
     """The pipeline can't make maps for this platform or arch yet; str(e) says why."""
 
 
-def unpack_distro(distro, dest, wants=None):
+# What a package may unpack to. The largest of Discord's is 1.0 GB from 0.36, with a file of 0.6 GB.
+MAX_UNPACKED = 4 << 30
+MAX_RATIO = 20                   # times its own size
+MAX_FILE = 2 << 30
+MAX_FILES = 100_000
+MAX_NAME = 1 << 12
+MAX_LIST = 4 << 20                   # bytes of the list of files at the end of a zip; an app's is well under 1 MB
+
+
+class _Limit:
+    """Counts what comes out of a package of `packed` bytes, and stops it when it is too much. Its
+    headers can say anything, so only what really comes counts."""
+
+    def __init__(self, packed):
+        self.most = self.left = min(MAX_UNPACKED, max(16 << 20, MAX_RATIO * packed))
+        self.files = 0
+
+    def took(self, data):
+        self.left -= len(data)
+        if self.left < 0:
+            raise ValueError(f"the package unpacks to more than {self.most >> 20} MB: refused")
+        return data
+
+    def file(self, size):
+        self.files += 1
+        if self.files > MAX_FILES:
+            raise ValueError(f"the package has more than {MAX_FILES} files: refused")
+        if not 0 <= size <= MAX_FILE:
+            raise ValueError(f"the package has a file of {size} bytes: refused")
+
+
+class _Unbrotli:
+    """A brotli file read as what is inside it, about a megabyte at a time: the tar (up to 1 GB) is
+    never written to disk, which takes longer than unpacking it, nor held in memory."""
+
+    def __init__(self, f, limit):
+        import brotli
+        self.f, self.d, self.have, self.limit = f, brotli.Decompressor(), bytearray(), limit
+        if not hasattr(self.d, "can_accept_more_data"):
+            raise RuntimeError("the Python package brotli is too old to unpack safely: 1.2 or newer is needed")
+
+    def read(self, n):
+        while len(self.have) < n and not self.d.is_finished():
+            chunk = self.f.read(1 << 18) if self.d.can_accept_more_data() else b""
+            got = self.limit.took(self.d.process(chunk, output_buffer_limit=1 << 20))
+            if not chunk and not got and not self.d.is_finished():      # after the last chunk there is still more to come out
+                raise ValueError("the package ends in the middle")
+            self.have += got
+        out = bytes(self.have[:n])
+        del self.have[:n]
+        return out
+
+
+class _Part:
+    """The next `size` bytes of src, as a file."""
+
+    def __init__(self, src, size):
+        self.src, self.left = src, size
+
+    def read(self, n):
+        n = min(n, self.left)
+        got = self.src.read(n)
+        if len(got) < n:
+            raise ValueError("the package ends in the middle")
+        self.left -= n
+        return got
+
+
+def _tar(src, limit):
+    """(name, whether it is a regular file, its content) of each entry of the tar src. Its own small
+    reader: Python's keeps whatever a header asks for in memory. Discord's packages have files and GNU
+    long names; links, folders and devices are passed over, and any other kind of entry is refused."""
+    long_name = None
+    while any(head := src.read(512)):
+        if len(head) < 512:
+            raise ValueError("the package ends in the middle")
+        try:
+            size, checksum = int(head[124:136].strip(b" \0") or b"0", 8), int(head[148:156].strip(b" \0"), 8)
+        except ValueError:
+            raise ValueError("the package has a broken tar header") from None
+        if checksum != sum(head) - sum(head[148:156]) + 8 * 32:
+            raise ValueError("the package has a broken tar header")
+        kind = head[156:157]
+        limit.file(size)
+        body = _Part(src, size)
+        if kind in b"LK":
+            if size > MAX_NAME:
+                raise ValueError(f"the package has a name of {size} bytes: refused")
+            text = body.read(size)
+            if kind == b"L":
+                long_name = text
+        elif kind in b"\x00" b"0123456":
+            name, prefix = head[:100], head[345:500] if head[257:263] == b"ustar\0" else b""
+            name, prefix = (x.split(b"\0")[0] for x in (long_name or name, prefix))
+            long_name = None
+            yield (prefix + b"/" if prefix else b"").decode("utf-8", "surrogateescape") + \
+                name.decode("utf-8", "surrogateescape"), kind in b"\x00" b"0", body
+        else:
+            raise ValueError(f"the package has a tar entry of a kind Discord's don't have ({kind!r}): refused")
+        while body.left:
+            body.read(1 << 20)
+        src.read(-size % 512)
+
+
+def unpack_distro(distro, dest, wants=None, keep=None):
     """Discord's .distro (brotli tar, app under files/) into dest, in Python only (no tar or 7z), on
     any host OS. Only regular files are written (links and devices are skipped), never outside
     dest, and with wants(rel) only the files it accepts (rel: the path under files/, "/"-separated).
-    Returns dest."""
-    import brotli
-    tar_path = distro + ".tar"
-    d = brotli.Decompressor()
-    with open(distro, "rb") as src, open(tar_path, "wb") as dst:
-        while chunk := src.read(1 << 20):
-            dst.write(d.process(chunk))
-    tmp = dest + ".partial"
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp)
-    try:
-        with tarfile.open(tar_path) as t:
-            for mem in t:
-                name = mem.name.replace("\\", "/")
-                while name.startswith("./"):
-                    name = name[2:]
-                if not name.startswith("files/") or not mem.isfile():
-                    continue
-                rel = name[len("files/"):]
-                parts = rel.split("/")
-                if not rel or ".." in parts or "" in parts or ":" in rel:   # never outside dest
-                    continue
-                if wants and not wants(rel):
-                    continue
-                path = os.path.join(tmp, *parts)
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with t.extractfile(mem) as fin, open(path, "wb") as fout:
-                    shutil.copyfileobj(fin, fout, 1 << 20)
-    finally:
-        os.remove(tar_path)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(tmp, dest)
+    A package that unpacks to too much is refused as soon as it does (_Limit). dest must be new.
+    Returns it. keep (ownfolder.Unpacked): the files stay open in it, so their space can be given back
+    later."""
+    os.makedirs(dest)                           # fails when there is one
+    with open(distro, "rb") as src:
+        limit = _Limit(os.fstat(src.fileno()).st_size)
+        for name, regular, body in _tar(_Unbrotli(src, limit), limit):
+            name = name.replace("\\", "/")
+            while name.startswith("./"):
+                name = name[2:]
+            if not name.startswith("files/") or not regular:
+                continue
+            rel = name[len("files/"):]
+            if not (parts := _place(rel)) or wants and not wants(rel):
+                continue
+            _write(os.path.join(dest, *parts), body, keep)
     return dest
 
 
-def unpack_zip(archive, dest, wants):
+def _write(path, src, keep):
+    if keep is not None:
+        out = keep.make(path)
+        shutil.copyfileobj(src, out, 1 << 20)
+        out.flush()
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "xb") as out:
+        shutil.copyfileobj(src, out, 1 << 20)
+
+
+def _place(rel):
+    """The parts of rel, a name in a package, or None when it can't be a file inside the folder on every
+    system: "..", drives, and names Windows reads as something else ("CON", "a. ")."""
+    try:
+        return mapapply._parts(rel)
+    except mapapply.MapError:
+        return None
+
+
+class _Counted:
+    """The file src, with what is read from it counted in limit."""
+
+    def __init__(self, src, limit):
+        self.src, self.limit = src, limit
+
+    def read(self, n):
+        return self.limit.took(self.src.read(n))
+
+
+def unpack_zip(archive, dest, wants, keep=None):
     """The files wants(rel) accepts from a zip (an IPA or APK) into dest, in Python only: regular
-    files only, never outside dest. Returns dest."""
+    files only, never outside dest, which must be new, and not more than _Limit allows. Returns dest.
+    keep: as for unpack_distro."""
     import zipfile
-    tmp = dest + ".partial"
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp)
-    with zipfile.ZipFile(archive) as z:
+    os.makedirs(dest)                           # fails when there is one
+    limit = _Limit(os.path.getsize(archive))
+    with open(archive, "rb") as f:
+        _check_list(f)
+        z = zipfile.ZipFile(f)
         for zi in z.infolist():
+            limit.file(zi.file_size)
             rel = zi.filename.replace("\\", "/")
-            parts = rel.split("/")
             mode = (zi.external_attr >> 16) & 0o170000
             if zi.is_dir() or mode not in (0, 0o100000):    # links and the like
                 continue
-            if not rel or ".." in parts or "" in parts or ":" in rel or not wants(rel):
+            if not (parts := _place(rel)) or not wants(rel):
                 continue
-            path = os.path.join(tmp, *parts)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with z.open(zi) as fin, open(path, "wb") as fout:
-                shutil.copyfileobj(fin, fout, 1 << 20)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(tmp, dest)
+            if zi.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):    # the ones read a bit at a time
+                raise ValueError(f"{rel}: packed in a way apps aren't: refused")
+            with z.open(zi) as fin:
+                _write(os.path.join(dest, *parts), _Counted(fin, limit), keep)
     return dest
+
+
+def _check_list(f):
+    """Refuse a zip whose list of files is too long, before Python reads all of it into memory. f: the open zip."""
+    size = f.seek(0, 2)
+    f.seek(max(size - (1 << 16) - 22 - 20, 0))
+    tail = f.read()
+    end = len(tail) - 22 if tail[-22:-18] == b"PK\5\6" and tail[-2:] == b"\0\0" else tail.rfind(b"PK\5\6")     # as zipfile finds it
+    if end < 0 or len(tail) - end < 22:
+        raise ValueError("not a zip, or it ends in the middle")
+    if tail[max(end - 20, 0):end].startswith(b"PK\6\7"):                # the form for more than 65535 files or 4 GB
+        raise ValueError("the package is a zip64, which apps aren't: refused")
+    if (length := struct.unpack_from("<I", tail, end + 12)[0]) > MAX_LIST:
+        raise ValueError(f"the package has a list of files of {length >> 20} MB: refused")
 
 
 class Platform:
@@ -108,12 +241,23 @@ class Platform:
         helper). The pipeline skips the platform with the reason when it hasn't."""
         return True, ""
 
+    FINDERS = None                    # the patcher/ files a scan depends on (None: all of them)
+
+    def finders(self):
+        """Which finders this host would scan with, as one string: a map made by others may be out
+        of date (tools/allmaps.py makes it again). The same on every host: line endings don't count."""
+        h = hashlib.sha256()
+        for name in sorted(self.FINDERS or (n for n in os.listdir(PATCHER) if n.endswith(".py"))):
+            with open(os.path.join(PATCHER, name), "rb") as f:
+                h.update(name.encode() + b"\0" + f.read().replace(b"\r\n", b"\n"))
+        return f"{self.name} patcher:{h.hexdigest()[:16]}"
+
     def wants(self, rel):
         """Whether the unpack keeps this file (rel: "/"-separated, under the app folder)."""
         return True
 
-    def unpack(self, distro, dest):
-        return unpack_distro(distro, dest, self.wants)
+    def unpack(self, distro, dest, keep=None):
+        return unpack_distro(distro, dest, self.wants, keep)
 
     def exe(self, stock):
         """The main executable (the one the symbols are in), relative to the stock folder."""
@@ -158,6 +302,11 @@ class Win(Platform):
     FILES = ("discord.exe", "discordptb.exe", "discordcanary.exe", "discord_media_core.dll", "discord_clips.exe",
              "discord-packaging.json")
 
+    @property
+    def FINDERS(self):
+        import buildinfo
+        return buildinfo.PATCHER_FILES          # what makes an installed build stale, too
+
     def exe(self, stock):
         """The app exe update.build patches: Discord.exe, DiscordPTB.exe or DiscordCanary.exe
         (buildinfo.app_exe: discord-packaging.json, else the channel of the install folder)."""
@@ -179,15 +328,47 @@ class Win(Platform):
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):
             raise ValueError(f"{stock}: the stock folder must be Discord's phoenix-<build> folder")
-        runtime = os.path.join(work, "vpcore-placeholder.dll")
+        runtime = os.path.join(work, "cindercore-placeholder.dll")
         with open(runtime, "wb") as f:
-            f.write(b"placeholder: the map only records the entry loader that loads vpcore.dll\n")
+            f.write(b"placeholder: the map only records the entry loader that loads cindercore.dll\n")
         rc = update.build(source=os.path.dirname(os.path.normpath(stock)), out=work, version=name,
                           force=True, runtime=runtime, use_maps=False)
         folder = os.path.join(work, name)
         if rc != 0:
             raise RuntimeError(f"the scan of {name} failed (see {folder}*/build*.json)")
         return folder
+
+
+SOURCE_MARK = b"cinder-scan-source:"      # scanner/src/main.rs
+OTHER_SOURCE = "was built from other source than this checkout's"
+
+
+def scanner_source(repo):
+    """The checksum of scanner/'s source in this checkout, as scanner/build.rs puts it into cinder-scan, or None
+    when it isn't there (a copy without scanner/)."""
+    top = os.path.join(repo, "scanner")
+    files = ["Cargo.lock"]
+    for folder, _, names in os.walk(os.path.join(top, "src")):
+        rel = os.path.relpath(folder, top).replace(os.sep, "/")
+        files += [f"{rel}/{n}" for n in names if n.endswith(".rs")]
+    if len(files) == 1:
+        return None
+    h = hashlib.sha256()
+    try:
+        for name in sorted(files):
+            with open(os.path.join(top, *name.split("/")), "rb") as f:
+                data = f.read().replace(b"\r\n", b"\n")
+            h.update(f"{name}\0{len(data)}\0".encode() + data)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def built_from(program):
+    """The checksum of the source that a cinder-scan was built from, or None: it is from before they had one."""
+    with open(program, "rb") as f:
+        found = re.search(re.escape(SOURCE_MARK) + rb"([0-9a-f]{64})", f.read())
+    return found[1].decode() if found else None
 
 
 class Linux(Platform):
@@ -212,19 +393,21 @@ class Linux(Platform):
     def native(self):
         """(path or None, why not): the cinder-scan helper, from $CINDER_SCAN, else PATH, else
         scanner/target/release in this checkout. As patcher/linux.py's scanner_binary does, a
-        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran)."""
+        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran). So is a cinder-scan
+        that was built from other source than this checkout's: it has other finders than the ones that the
+        map would be noted for (mapbehind.finders)."""
         exe = "cinder-scan.exe" if os.name == "nt" else "cinder-scan"
         env = os.environ.get("CINDER_SCAN", "").strip()
-        if env and os.path.isfile(env):
-            return os.path.abspath(env), ""
-        found = shutil.which(exe)
-        if found:
-            return found, ""
-        built = os.path.join(REPO, "scanner", "target", "release", exe)
-        if os.path.isfile(built):
-            return built, ""
-        named = f"CINDER_SCAN={env} is not a file, " if env else ""
-        return None, f"{named}no {exe} on PATH or in scanner/target/release"
+        places = [os.path.abspath(env) if env and os.path.isfile(env) else None, shutil.which(exe),
+                  os.path.join(REPO, "scanner", "target", "release", exe)]
+        source, other = scanner_source(REPO), []
+        for path in places:
+            if path and os.path.isfile(path):
+                if source is None or built_from(path) == source:
+                    return path, ""
+                other.append(f"{path} {OTHER_SOURCE}")
+        named = f"CINDER_SCAN={env} is not a file, " if env and not places[0] else ""
+        return None, named + (", ".join(dict.fromkeys(other)) or f"no {exe} on PATH or in scanner/target/release")
 
     def python_ok(self):
         import importlib.util
@@ -247,6 +430,14 @@ class Linux(Platform):
         except NotScannable as e:
             return False, str(e)
         return True, ""
+
+    def finders(self):
+        """cinder-scan by its own sha256, else the Python finders."""
+        kind, helper = self.scanner()
+        if kind != "cinder-scan":
+            return super().finders()
+        import patchmap
+        return f"cinder-scan sha256:{patchmap.sha256_file(helper)[:16]}"
 
     def scan_cmd(self, helper):
         """The helper's command line before its arguments (tests swap in a stand-in)."""
@@ -289,8 +480,8 @@ class Linux(Platform):
         return names, syms, fields, [tuple(e) for e in errors + ferrors]
 
     def scanner_id(self, kind, helper):
-        """What made the map, for its checks: the helper's sha256 (cinder-scan has no --version), or
-        the patcher's hash as linux.py keys its scan cache by."""
+        """What made the map, for its checks: the helper's sha256, or the
+        patcher's hash as linux.py keys its scan cache by."""
         import patchmap
         if kind == "cinder-scan":
             return f"cinder-scan sha256:{patchmap.sha256_file(helper)}"
@@ -494,6 +685,7 @@ class Arm64Symbols(Platform):
     EXE = ""
     REQUIRED_KEY = None                  # cinder_symbols platform letter, or None: all optional
     PY_MODULES = ("numpy", "capstone")
+    FINDERS = ("mac_symbols.py", "mac_ui_symbols.py", "macho.py", "native_anchors.py", "cinder_symbols.py")
 
     @property
     def tag(self):
@@ -522,14 +714,23 @@ class Arm64Symbols(Platform):
         return None
 
     def find(self, img):
-        """(symbols {name: rva}, fields, problems, names looked for) from both mac finders."""
+        """(symbols {name: rva}, fields, problems, names looked for) from both mac finders. Where mac_symbols has
+        a symbol (from an anchor rule, say), that one is taken. The log says when mac_ui_symbols' own finder
+        disagrees: when it finds another function, or refuses."""
         import mac_symbols
         import mac_ui_symbols
         m, problems = mac_symbols.build_map_image(img, "")
         syms = {n: s["rva"] for n, s in m["symbols"].items()}
         fields = dict(m.get("fields") or {})
-        for n, rva in mac_ui_symbols.build(img, problems).items():
-            syms.setdefault(n, rva)
+        refused = []
+        for n, rva in mac_ui_symbols.build(img, refused).items():
+            if syms.setdefault(n, rva) != rva:
+                print(f"note: {n}: {syms[n]:#x} is taken, its own Mac finder says {rva:#x}", file=sys.stderr, flush=True)
+        for p in refused:
+            n, _, why = str(p).partition(": ")
+            if n in syms:
+                print(f"note: {n}: {syms[n]:#x} is taken, its own Mac finder refuses: {why}", file=sys.stderr, flush=True)
+        problems += refused
         try:
             fields.update(mac_ui_symbols.fields(img))
         except Exception as e:                          # the UI's fields are all optional
@@ -559,6 +760,8 @@ class Arm64Symbols(Platform):
     def _scan_image(self, img, stock, work, name, exe, sha):
         import buildinfo
         import cinder_symbols
+        # Before the scan: the files may change while it runs. The Mac launcher compares it (buildinfo.map_finders).
+        mac = f" finders:{buildinfo.mac_finders_hash(PATCHER)}" if self.name == "osx" else ""
         syms, fields, problems, names = self.find(img)
         folder = os.path.join(work, name)
         os.makedirs(folder, exist_ok=True)
@@ -577,7 +780,7 @@ class Arm64Symbols(Platform):
         hard += edit_errors
         patcher_files = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
         info = {"version": name, "status": "failed" if hard else "ok",
-                "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
+                "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}{mac}",
                 "sources": {exe: sha}, "edits": edits, "errors": hard, "warnings": warnings}
         if self.app_build(stock):
             info["app_build"] = self.app_build(stock)
@@ -633,7 +836,7 @@ class Osx(MachOSymbols):
 
 
 class Ios(MachOSymbols):
-    """iOS arm64: Phoenix is the PhoenixFatClient framework inside the (decrypted) IPA, unpacked
+    """iOS arm64: Phoenix is the PhoenixFatClient framework inside the app's IPA, unpacked
     with its Payload/ folder. There is no iOS runtime yet, so every symbol is optional."""
     name = "ios"
     EXE = "Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
@@ -642,9 +845,9 @@ class Ios(MachOSymbols):
     def wants(self, rel):
         return rel in (self.EXE, self.PLIST)
 
-    def unpack(self, ipa, dest):
-        """A decrypted IPA (a zip) into dest: the framework binary and the app's Info.plist."""
-        return unpack_zip(ipa, dest, self.wants)
+    def unpack(self, ipa, dest, keep=None):
+        """The app's IPA (a zip, readable program file needed) into dest: the framework binary and the app's Info.plist."""
+        return unpack_zip(ipa, dest, self.wants, keep)
 
     def app_build(self, stock):
         import plistlib
@@ -661,11 +864,12 @@ class Android(Arm64Symbols):
     is symbols-only, and every symbol is optional (there is no Android runtime yet). The stock
     folder is named phoenix-<versionCode>. Android has no desktop .distro feed."""
     name = "android"
+    FINDERS = Arm64Symbols.FINDERS + ("elf_arm64.py",)
     EXE = "lib/arm64-v8a/libapp.so"
 
-    def unpack(self, apk, dest):
+    def unpack(self, apk, dest, keep=None):
         """An APK (a zip) into dest: just libapp.so."""
-        return unpack_zip(apk, dest, self.wants)
+        return unpack_zip(apk, dest, self.wants, keep)
 
     def image(self, path):
         import elf_arm64
@@ -699,7 +903,7 @@ class WinArm64(Arm64Symbols):
     IMAGE_FILE_MACHINE_ARM64). The mac arm64 finders run on Discord.exe through
     patcher/pe_arm64.py; patcher/winarm64_patch.py makes its edits, as update.build does on x64:
     crash-reports-off (the crash gate's DSN checks, which then leave the symbols) and the entry
-    loader (.vpload, loads vpcore.dll). Every symbol is optional until the ARM64 runtime has run on
+    loader (.vpload, loads cindercore.dll). Every symbol is optional until the ARM64 runtime has run on
     a device. The stock folder is Discord's phoenix-<build> folder, as on x64."""
     name = "win"
     EXES = ("Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe")

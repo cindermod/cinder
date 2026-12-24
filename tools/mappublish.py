@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
+import ownfolder  # noqa: E402
 
 INDEX = "index.json"
 ATTESTATION = ".live.json"      # a live launch attestation (mapverify.attest), kept next to its map
@@ -42,12 +43,12 @@ def is_map(fn, m):
             and isinstance(m.get("discord"), dict))
 
 
-def index_entry(name, m, path):
-    """One index.json entry: name, discord, status, cinder_min, checks, signed, sha256 and files
-    ({file: stock_sha256})."""
+def index_entry(name, m, path, sha256=None):
+    """One index.json entry: name, discord, status, cinder_min, checks, signed, sha256 (of the file at
+    path unless given) and files ({file: stock_sha256})."""
     return {"name": name, "discord": m.get("discord"), "status": m.get("status"),
             "cinder_min": m.get("cinder_min"), "checks": m.get("checks"),
-            "signed": bool(m.get("signature")), "sha256": pm.sha256_file(path),
+            "signed": bool(m.get("signature")), "sha256": sha256 or pm.sha256_file(path),
             "files": {rel: (h or {}).get("stock_sha256") for rel, h in (m.get("files") or {}).items()}}
 
 
@@ -75,6 +76,9 @@ def publishable(path, pubkey, min_status="verified-static"):
     ok, why = mapverify.live_ok(m)              # verified/supported only with a passing live launch
     if not ok:
         return None, f"no live evidence: {why}"
+    ok, why = mapverify.ai_ok(m)
+    if not ok:
+        return None, why
     return m, None
 
 
@@ -105,8 +109,8 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
                 if there is not None and made(m) < made(there):
                     refused.append((path, OLDER))
                     continue
-                shutil.copyfile(path, dst + ".part")
-                os.replace(dst + ".part", dst)
+                with open(path, "rb") as f:
+                    ownfolder.write_whole(dst, f.read())
             done.append(fn)
     entries = []
     for fn in sorted(os.listdir(tree)):                     # what the tree holds now, old maps too
@@ -118,9 +122,7 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
             refused.append((path, why))
             continue
         entries.append(index_entry(fn, m, path))
-    with open(os.path.join(tree, INDEX + ".part"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps({"format": 1, "maps": entries}, indent=1) + "\n")
-    os.replace(os.path.join(tree, INDEX + ".part"), os.path.join(tree, INDEX))
+    ownfolder.write_whole(os.path.join(tree, INDEX), json.dumps({"format": 1, "maps": entries}, indent=1) + "\n")
     return done, refused
 
 

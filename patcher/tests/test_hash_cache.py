@@ -3,6 +3,7 @@ again when it changes (a Discord update, or a file swapped in place).
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_hash_cache.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import hashlib, os, sys, tempfile
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

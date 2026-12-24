@@ -18,12 +18,15 @@
 #include "MinHook.h"
 #include "core/header_color.h"
 #include "core/mention_color.h"
+#include "core/json_get.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
+#include "core/hook_batch.h"
 extern std::wstring native_page_cinder_dir();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 
@@ -317,7 +320,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
     for (auto& t : entries) {
         if (!t.is_object() || !t.contains("colors") || !t["colors"].is_object()) continue;
         std::vector<int> bases;
-        std::string b = t.value("base", t.value("id", std::string()));
+        std::string b = json_str(t, "base", json_str(t, "id"));   // a number there is no name of a base
         int id = base_id(b);
         if (id == 1) bases = {1};
         else if (id >= 0) bases = {id};
@@ -360,7 +363,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         if (p == std::string::npos) return std::string();
         p += strlen(tag);
         size_t e = raw.find('\n', p);
-        return trim(raw.substr(p, e == std::string::npos ? std::string::npos : e - p));
+        return utf8_repair(trim(raw.substr(p, e == std::string::npos ? std::string::npos : e - p)));   // shown by Phoenix
     };
     if (!meta("@name").empty()) info.name = meta("@name");
     info.author = meta("@author");
@@ -682,7 +685,7 @@ bool themes_init(uint8_t* /*exe*/) {
     g_id_off = (size_t)id_off;
     load_all();
     MH_STATUS st = MH_CreateHook(g_fn[T_RESOLVE], (void*)&hook_resolve, (void**)&g_resolve_orig);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[T_RESOLVE]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[T_RESOLVE]);
     if (st != MH_OK) { vp_log("themes: resolver hook failed (%s), themes off", MH_StatusToString(st)); return false; }
     size_t n = 0;
     for (auto& t : g_themes) n += t.enabled;

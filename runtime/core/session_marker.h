@@ -7,7 +7,7 @@
 // Decoration hints travel through plain UTF-8. Require a tag minted by this process, so
 // ordinary Unicode in messages, display names and statuses cannot request a decoration.
 // A run of adjacent variation selectors can turn into missing-glyph boxes in Phoenix.
-// Separate them with ZWNJ (also used for message history). This gives each selector
+// Separate them with ZWNJ. This gives each selector
 // a base, including an optional tooltip selector immediately after the tag.
 namespace session_marker {
 enum Kind { Icon, Image };   // a message's own text: core/word_mark.h

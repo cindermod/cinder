@@ -13,7 +13,8 @@
 // a stock "item with a click capturing a u64" (no drop glue) and are converted by
 // context_menu_convert_item. The server menu uses another, 0x488-byte record without closures; a
 // single dispatcher handles clicks by the item's id, so ours carry a "cinder:" id and the
-// dispatcher hook runs them.
+// dispatcher hook runs them. 2.0.101989 makes an emoji picker menu of the same records, with a
+// click closure of its own (emoji_open_hook, emoji_click_hook).
 //
 // 2.0.101652 grew the items (0x218, server records 0x498), inlined both Vec::push functions into
 // the builders and calls the item constructor without the old (out, label, u64) wrapper. There
@@ -27,6 +28,8 @@
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
 #include "core/symbols.h"
 #include "core/context_menu.h"
+#include "core/menu_items.h"
+#include "core/utf8_text.h"
 #include "ui/tooltip.h"
 #include "json.hpp"
 #include <windows.h>
@@ -43,6 +46,7 @@
 #include "MinHook.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
@@ -61,7 +65,7 @@ using fn20 = u64(__fastcall*)(ARGS20);
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
           CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD,
-          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS, kFns };
+          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS, EMOJI_OPEN, EMOJI_CLICK, kFns };
 // Symbol names (vp-symbols.json), indexed by Fn.
 const char* const kDef[kFns] = {
     "menu_user_build", "menu_channel_build", "menu_gdm_build", "menu_finish", "menu_guild_build",
@@ -89,6 +93,9 @@ const char* const kDef[kFns] = {
     // menu_user_build two builders loop over the kinds themselves, (out, user, guild, ...): the one
     // menu_user_build is registered with, and the guild settings members page's.
     "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+    // 2.0.101989 has a second emoji picker menu, made of the server menu's records: the function that opens it,
+    // (out, window, &{Vec<record>, ...}), and its click closure, (self, &id SmolStr, ...)
+    "menu_emoji_open", "menu_emoji_click",
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -123,30 +130,31 @@ std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins'
 struct Cache { std::string key; ULONGLONG at = 0; std::vector<Item> items; };
 thread_local Cache t_cache;
 
+bool profile_request_fits();   // below
+
 const std::vector<Item>& items_for(const Ctx& c) {
     std::string key = std::string(c.nav) + ":" + std::to_string(c.a) + ":" + std::to_string(c.b);
     ULONGLONG now = GetTickCount64();
     if (t_cache.key == key && now - t_cache.at < 500) return t_cache.items;
     t_cache = Cache{key, now, {}};
-    std::string res = cinder_js_nav_menu(c.nav, c.a, c.b);
-    nlohmann::json j = nlohmann::json::parse(res, nullptr, false);
-    if (!j.is_array()) j = nlohmann::json::array();
-    for (const auto& it : j) {
-        if (!it.is_object()) continue;
+    // A value of the wrong type reads as missing (core/menu_items.h); a phoenixAction that can't do
+    // anything greys its item out, and the items around it stay as they are.
+    for (MenuJsonItem& m : menu_json_nav_items(cinder_js_nav_menu(c.nav, c.a, c.b))) {
         Item item;
-        item.plugin = it.value("plugin", "");
-        item.id = it.value("id", "");
-        item.label = it.value("label", "");
-        item.icon = it.value("icon", "");
-        item.danger = it.value("danger", false);
-        item.disabled = it.value("disabled", false);
-        if (it.contains("phoenixAction") && it["phoenixAction"].is_object()) item.phoenix = it["phoenixAction"].dump();
-        if (!item.plugin.empty() && !item.id.empty()) t_cache.items.push_back(std::move(item));
+        item.plugin = std::move(m.plugin);
+        item.id = std::move(m.id);
+        item.label = std::move(m.label);
+        item.icon = std::move(m.icon);
+        item.danger = m.danger;
+        item.disabled = m.disabled;
+        item.phoenix = std::move(m.phoenix);
+        if (!item.phoenix.empty() && !item.disabled && !profile_request_fits()) item.disabled = true;
+        t_cache.items.push_back(std::move(item));
     }
     std::vector<std::pair<std::string, NavMenuPatch>> native;
     { std::lock_guard<std::mutex> lk(g_native_mu); native = g_native; }
     for (const auto& [plugin, patch] : native) {
-        if (!cinder_plugin_enabled(plugin.c_str(), true)) continue;
+        if (!cinder_plugin_enabled(plugin.c_str(), false)) continue;
         std::vector<MenuItem> add;
         try { patch(c.nav, c.a, c.b, add); }
         catch (...) { vp_log("menus: patch of %s threw", plugin.c_str()); continue; }
@@ -176,65 +184,65 @@ void run_item(const std::string& nav, const std::string& plugin, const std::stri
 // they need the click closure's arguments:
 //   {type: "openUserProfile", userId, guildId?, channelId?}: Phoenix's profile for that user, as the
 //   user menu's "Profile" item opens it (with a server, that server's profile).
-u64 id_of(const nlohmann::json& j, const char* key) {
-    if (!j.contains(key)) return 0;
-    const auto& v = j[key];
-    if (v.is_string()) return _strtoui64(v.get<std::string>().c_str(), nullptr, 10);
-    if (v.is_number_unsigned()) return v.get<u64>();
-    return 0;
-}
 
 // The request the "Profile" item hands over (seen live on 2.0.101321): kind 2 (a user's profile),
 // Option<GuildId>, Option<ChannelId>, the analytics location as a &'static [&str] (the member
 // list's is ["member list", "guild channel user menu", "context menu"]), the user, a flag.
+// Phoenix's request is an enum of 0x68 bytes, `rest` being what only its larger kinds use. Kind 2 is the same on
+// 2.0.101321, 101652, 101989, 102086 and 102113; the patcher checks it (_check_profile_request).
 struct RustStr { const char* ptr; size_t len; };
-struct ProfileRequest { u64 kind, has_guild, guild, has_channel, channel; const RustStr* from; size_t from_len; u64 user; uint8_t flag; uint8_t pad[7]; };
-static_assert(sizeof(ProfileRequest) == 0x48);
+struct ProfileRequest { u64 kind, has_guild, guild, has_channel, channel; const RustStr* from; size_t from_len; u64 user; uint8_t flag; uint8_t pad[7]; u64 rest[4]; };
+static_assert(offsetof(ProfileRequest, user) == 0x38 && offsetof(ProfileRequest, rest) == 0x48 && sizeof(ProfileRequest) == 0x68);
 const char kFromText[] = "user profile overflow menu";   // Phoenix's own name for that menu
 const RustStr kProfileFrom[] = {{kFromText, sizeof kFromText - 1}};
 
-// The request size user_profile_open expects, in qwords: it copies the request with
-// `mov ecx, N` + `rep movsq` near its start. 9 (0x48) is the layout above; 2.0.101652 and 989 copy
-// 13 (0x68) and renumbered the kinds, so the old request is not handed to those (it would read
-// past it). -1: the copy wasn't found.
-int profile_request_words() {
-    static int words = -2;
-    if (words != -2) return words;
-    words = -1;
-    uint8_t code[0x80];
-    SEH_TRY { memcpy(code, g_fn[PROFILE_OPEN], sizeof code); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return words; }
-    for (size_t i = 0; i + 5 <= sizeof code; i++) {
-        if (code[i] != 0xB9) continue;
+// How many bytes of the request user_profile_open copies: `mov ecx, N` + `rep movsq` (N qwords), or
+// `push N; pop rcx` + `rep movsb` (2.0.101321). -1: not found.
+int profile_request_bytes(const uint8_t* code, size_t size) {
+    for (size_t i = 0; i + 5 <= size; i++) {
         uint32_t n;
-        memcpy(&n, code + i + 1, 4);
-        for (size_t j = i + 5; j + 3 <= sizeof code && j < i + 17; j++)
-            if (code[j] == 0xF3 && code[j + 1] == 0x48 && code[j + 2] == 0xA5) { words = (int)n; return words; }
+        size_t after;
+        uint8_t op;
+        if (code[i] == 0xB9) { memcpy(&n, code + i + 1, 4); after = i + 5; op = 0xA5; }
+        else if (code[i] == 0x6A && code[i + 2] == 0x59) { n = code[i + 1]; after = i + 3; op = 0xA4; }
+        else continue;
+        for (size_t j = after; j + 3 <= size && j < after + 12; j++) {
+            if (op == 0xA5 && code[j] == 0xF3 && code[j + 1] == 0x48 && code[j + 2] == op) return n < 0x1000 ? (int)n * 8 : -1;
+            if (op == 0xA4 && code[j] == 0xF3 && code[j + 1] == op) return (int)n;
+        }
     }
-    return words;
+    return -1;
 }
-// Whether Cinder's 0x48-byte request fits this build's opener (logged once when it doesn't).
+// Whether this build's opener is there and takes Cinder's request (logged once when it doesn't).
 bool profile_request_fits() {
-    int w = profile_request_words();
-    if (w == (int)(sizeof(ProfileRequest) / 8)) return true;
-    static bool told = false;
-    if (!told) {
-        told = true;
-        vp_log("menus: Phoenix's profile request is %d qwords on this build, not Cinder's %d: opening profiles is off",
-               w, (int)(sizeof(ProfileRequest) / 8));
-    }
-    return false;
+    static int fits = -1;
+    if (fits >= 0) return fits == 1;
+    if (!g_fn[PROFILE_OPEN]) return false;
+    uint8_t code[0x80];
+    int n = -1;
+    SEH_TRY { memcpy(code, g_fn[PROFILE_OPEN], sizeof code); n = 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { n = -1; }
+    if (n == 0) n = profile_request_bytes(code, sizeof code);
+    fits = n == (int)sizeof(ProfileRequest);
+    if (!fits)
+        vp_log("menus: Phoenix's profile request is %d bytes on this build, not Cinder's %d: opening profiles is off",
+               n, (int)sizeof(ProfileRequest));
+    return fits == 1;
+}
+// Whether a phoenixAction can do something here; its item is greyed out otherwise. A profile needs a server and
+// a channel in it: what Phoenix wants to have in a request without them isn't known for certain.
+bool phoenix_action_ready(const nlohmann::json& j) {
+    return menu_phoenix_action_wellformed(j) && profile_request_fits();
 }
 
 void run_phoenix_action(const std::string& plugin, const std::string& json) {
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
-    std::string type = j.is_object() ? j.value("type", "") : "";
+    std::string type = menu_json_str(j, "type");
     void* args[3] = {};
     if (!context_menu_click_args(args)) { vp_log("menus: %s: %s outside a click", plugin.c_str(), type.c_str()); return; }
-    if (type == "openUserProfile" && g_fn[PROFILE_OPEN]) {
-        if (!profile_request_fits()) return;
-        u64 user = id_of(j, "userId"), guild = id_of(j, "guildId"), channel = id_of(j, "channelId");
-        if (!user) return;
-        ProfileRequest req{2, guild ? 1u : 0u, guild, channel ? 1u : 0u, channel, kProfileFrom, 1, user, 0, {}};
+    if (type == "openUserProfile") {
+        if (!phoenix_action_ready(j)) return;
+        u64 user = menu_json_id(j, "userId"), guild = menu_json_id(j, "guildId"), channel = menu_json_id(j, "channelId");
+        ProfileRequest req{2, 1, guild, 1, channel, kProfileFrom, 1, user, 0, {}, {}};
         vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), (unsigned long long)user, (unsigned long long)guild);
         ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(args[0], &req, args[1], args[2]);
         return;
@@ -264,8 +272,8 @@ using grow_t = void(__fastcall*)(void* vec);
 
 // The Vec {cap, ptr, len} the builder fills looks like one (a menu has tens of items, not thousands).
 bool plausible_vec(void* vec) {
-    const u64* v = (const u64*)vec;
-    return vec && v[2] <= v[0] && v[0] < 4096 && (v[0] == 0 || v[1] > 0x10000);
+    u64 v[3];   // a builder whose arguments moved may hand us something that is no pointer
+    return vec && read_bytes(vec, v, sizeof v) && v[2] <= v[0] && v[0] < 4096 && (v[0] == 0 || v[1] > 0x10000);
 }
 
 // Moves an item onto a builder's Vec {cap, ptr, len}: with Phoenix's push function, or where the
@@ -319,7 +327,7 @@ void append_a(void* vec, const Ctx& c) {
         memset(buf, 0, sizeof buf);
         if (!new_item_a(buf, intern(it.label), c.a, "user/channel menus")) return;
         MenuItem m;
-        m.id = it.id.substr(0, 23);
+        m.id = utf8_cut(it.id, 23);
         m.label = it.label;
         m.icon = it.icon;
         m.danger = it.danger;
@@ -460,7 +468,10 @@ u64 __fastcall search_build_hook(ARGS20) {
         // The result's message: its id at +0x1e8, then its channel's (checked as a second snowflake).
         u64 message = read_u64_guarded(a2 + 0x1e8), channel = read_u64_guarded(a2 + 0x1f0);
         auto snowflake = [](u64 v) { return v > (1ull << 50) && v < (1ull << 62); };
-        if (snowflake(message) && snowflake(channel)) append_message_items((void*)a1, message);
+        if (snowflake(message) && snowflake(channel)) {
+            append_a((void*)a1, Ctx{"search-result", message, channel});   // items for this menu only
+            append_message_items((void*)a1, message);
+        }
         else vp_log("menus: search result: message not found, no plugin items");
     }
     return r;
@@ -486,16 +497,20 @@ u64 __fastcall finish_a_hook(ARGS20) {
 size_t guild_disabled_offset() {
     return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : g_item_b == 0x4b0 ? 0x49e : 0;
 }
+// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it: known for the 0x4b0-byte
+// record alone (2.0.101989, `mov word ptr [rdx + 0x496], icon`).
+size_t record_icon_offset() { return g_item_b == 0x4b0 ? 0x496 : 0; }
 std::mutex g_guild_mu;
-struct GuildAction { std::string plugin, id; std::function<void()> native; };
+struct GuildAction { std::string nav, plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
 
 void append_b(void* vec, const Ctx& c) {
     if (!plausible_vec(vec)) { vp_log("menus: %s: unexpected item list, no plugin items", c.nav); return; }
     const std::vector<Item>& items = items_for(c);
     size_t n = 0;
+    const bool emoji = strcmp(c.nav, "expression-picker") == 0;
     for (const Item& it : items) {
-        std::string id = std::string(kGuildPrefix) + std::to_string(n++) + ":" + it.plugin + ":" + it.id;
+        std::string id = std::string(kGuildPrefix) + (emoji ? "e" : "") + std::to_string(n++) + ":" + it.plugin + ":" + it.id;
         uint8_t label[24] = {};
         label[0] = 24;   // SmolStr: &'static str
         const char* text = intern(it.label);
@@ -507,16 +522,23 @@ void append_b(void* vec, const Ctx& c) {
         // Off the baseline the label is read back too.
         if (*(u64*)buf != ~0ull || buf[kBLabel] != 24 || (g_check && *(const char**)(buf + kBLabel + 8) != text)) {
             g_failed_b = true;
-            vp_log("menus: unexpected server menu record, plugin items in server menus off");
+            vp_log("menus: unexpected server menu record, plugin items made of them off");
             return;
         }
-        if (it.disabled) {
+        // A phoenixAction isn't run from this menu (Cinder has no click arguments for it here): greyed out.
+        if (it.disabled || !it.phoenix.empty()) {
             // Phoenix's flag (as on its "Mark As Read"); a click on the id finds no action either way.
             if (size_t kd = guild_disabled_offset()) buf[kd] = 1;
+            std::lock_guard<std::mutex> lk(g_guild_mu);
+            g_guild_actions.erase(id);   // it may have run something in a menu before
         } else {
             std::lock_guard<std::mutex> lk(g_guild_mu);
             if (g_guild_actions.size() > 512) g_guild_actions.clear();
-            g_guild_actions[id] = {it.plugin, it.id, it.native};
+            g_guild_actions[id] = {c.nav, it.plugin, it.id, it.native};
+        }
+        if (size_t ki = emoji && !it.icon.empty() ? record_icon_offset() : 0) {
+            int icon = phoenix_icon(it.icon);
+            if (icon >= 0) *(uint16_t*)(buf + ki) = (uint16_t)icon;
         }
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
@@ -530,24 +552,30 @@ u64 __fastcall guild_finish_hook(ARGS20) {
     return g_orig[GUILD_FINISH](PASS20);
 }
 
+// Runs the item with this id if it is one of ours ("cinder:" and more); false if it is not.
+bool run_record(const char* ptr, size_t len) {
+    char id[256];
+    if (!ptr || len <= sizeof kGuildPrefix - 1 || len >= sizeof id || !read_bytes(ptr, id, len) ||
+        memcmp(id, kGuildPrefix, sizeof kGuildPrefix - 1) != 0)
+        return false;
+    id[len] = 0;
+    GuildAction target;
+    {
+        std::lock_guard<std::mutex> lk(g_guild_mu);
+        auto f = g_guild_actions.find(id);
+        if (f != g_guild_actions.end()) target = f->second;
+    }
+    if (!target.plugin.empty()) {
+        vp_log("menus: click %s (%s)", target.id.c_str(), target.plugin.c_str());
+        run_item(target.nav, target.plugin, target.id, target.native);
+    }
+    return true;
+}
+
 // The dispatcher gets the clicked item's id as (ptr, len) in arguments 5 and 6 and returns what
 // Phoenix should do; an unknown id falls through to "nothing".
 u64 __fastcall guild_click_hook(ARGS20) {
-    char id[256];
-    size_t len = (size_t)a6;
-    if (a5 && len > sizeof kGuildPrefix - 1 && len < sizeof id && read_bytes((const void*)a5, id, len) &&
-        memcmp(id, kGuildPrefix, sizeof kGuildPrefix - 1) == 0) {
-        id[len] = 0;
-        GuildAction target;
-        {
-            std::lock_guard<std::mutex> lk(g_guild_mu);
-            auto f = g_guild_actions.find(id);
-            if (f != g_guild_actions.end()) target = f->second;
-        }
-        if (!target.plugin.empty()) {
-            vp_log("menus: click %s (%s)", target.id.c_str(), target.plugin.c_str());
-            run_item("guild-context", target.plugin, target.id, target.native);
-        }
+    if (run_record((const char*)a5, (size_t)a6)) {
         // Let Phoenix finish the click as for an id it does not know: no action of its own, and the
         // value it returns for that (returning anything ourselves would mean one of its actions).
         static const char kUnknown[] = "cinder";
@@ -566,7 +594,7 @@ u64 __fastcall guild_click_hook(ARGS20) {
 // 2.0.101652 grew the item to 0xe8 bytes, the slot moving to +0x38 (the element is unchanged). Both
 // are read from the code (the push's item stride, the constructor's `add rcx, slot`) and must be
 // one of those two pairs; every item is checked after it is made (slot tag, no click yet, our label).
-constexpr size_t kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
+constexpr size_t kSlotSize = 0x38, kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
 size_t g_chain_item = 0xe0, g_chain_slot = 0x30;
 constexpr u64 kChainMagic = 0x6e69756372656e63ull;
 using chain_item_new_t = void(__fastcall*)(uint8_t* out, const char* id, size_t len, const uint8_t* label);
@@ -574,6 +602,11 @@ using chain_icon_t = void(__fastcall*)(uint8_t* out, uint8_t* item, const uint8_
 using chain_set_click_t = void(__fastcall*)(uint8_t* out, uint8_t* slot, void* rc, const u64* vtable);
 using chain_push_t = void(__fastcall*)(uint8_t* out, uint8_t* menu, uint8_t* item);
 using rc_alloc_t = u64*(__fastcall*)(u64 align, u64 size);
+// The same over __rust_alloc(size, align), where neither rc_alloc nor ui_alloc_or_oom is a function of
+// its own (2.0.101989). Unlike those two it returns null when out of memory: append_chain checks.
+using rust_alloc_t = u64*(__fastcall*)(u64 size, u64 align);
+rust_alloc_t g_rust_alloc = nullptr;
+u64* __fastcall rc_from_rust(u64 align, u64 size) { return g_rust_alloc(size, align); }
 
 struct ChainClick { u64 seq = 0; std::string nav, plugin, id; std::function<void()> native; };
 std::mutex g_chain_mu;
@@ -629,14 +662,26 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         {
             std::lock_guard<std::mutex> lk(g_chain_mu);
             seq = ++g_chain_next;
-            // A disabled item gets no click (no flag known on these items: it keeps the normal style).
-            g_chain[seq % 256] = it.disabled ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
+            // A disabled item gets no click (no flag known on these items: it keeps the normal style), and so
+            // does one with a phoenixAction, which isn't run from this menu.
+            bool off = it.disabled || !it.phoenix.empty();
+            g_chain[seq % 256] = off ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
         }
         u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
+        if (!rc) { vp_log("menus: out of memory, no more plugin items in the emoji menu"); return; }   // the item leaks once
         rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = seq; rc[4] = 0;
-        alignas(16) uint8_t slot[0x38];
+        // set_click writes the slot, 0x38 bytes (the finder reads that from its code). The room behind it is for
+        // a build where that is not so, found by a map from before that check.
+        alignas(16) uint8_t slot[0x100];
+        memset(slot, 0xa5, sizeof slot);
         ((chain_set_click_t)g_fn[CHAIN_SET_CLICK])(slot, item + kChainSlot, rc, kChainVt);
-        memcpy(item + kChainSlot, slot, sizeof slot);
+        for (size_t i = kSlotSize; i < sizeof slot; i++) {
+            if (slot[i] == 0xa5) continue;
+            g_failed_chain = true;   // as above: the item leaks once
+            vp_log("menus: an emoji menu item's slot is larger than %#zx bytes, plugin items there off", kSlotSize);
+            return;
+        }
+        memcpy(item + kChainSlot, slot, kSlotSize);
         alignas(16) uint8_t next[kChainMenu];
         ((chain_push_t)g_fn[CHAIN_PUSH])(next, menu, item);   // moves the menu and the item
         memcpy(menu, next, sizeof next);
@@ -647,17 +692,10 @@ void append_chain(uint8_t* menu, const Ctx& c) {
 // starts with its image URL as a String ("https://cdn.discordapp.com/emojis/<id>.webp?size=32", checked
 // live for a still emoji; an animated one is expected as .gif); a standard emoji has none (u64::MAX).
 bool emoji_from_url(u64 s, u64& id, bool& animated) {
-    u64 str[3] = {};
-    if (!s || !read_bytes((const void*)s, str, sizeof str) || str[2] == 0 || str[2] > 512 || str[2] > str[0]) return false;
-    char url[513] = {};
-    if (!read_bytes((const void*)str[1], url, (size_t)str[2])) return false;
-    const char* p = strstr(url, "/emojis/");
-    if (!p) return false;
-    p += 8;
-    id = 0;
-    while (*p >= '0' && *p <= '9') id = id * 10 + (u64)(*p++ - '0');
-    animated = strncmp(p, ".gif", 4) == 0 || strstr(p, "animated=true") != nullptr;
-    return id != 0;
+    uint64_t found = 0;
+    if (!menu_emoji_from_url(s, read_bytes, found, animated)) return false;
+    id = found;
+    return true;
 }
 
 u64 __fastcall emoji_build_hook(ARGS20) {
@@ -670,6 +708,32 @@ u64 __fastcall emoji_build_hook(ARGS20) {
         append_chain((uint8_t*)a1, c);
     }
     return r;
+}
+
+// ---- the emoji picker's menu made of the server menu's records (2.0.101989)
+// The picker builds the records and hands them to `open(out, window, &args)`: args starts with the Vec and has the
+// emoji's image URL (Option<String>, as above) at +0x78. The patcher checks both on each build. Ours go on that
+// list before the menu opens. Each builder fills a list of its own, so no menu gets them twice.
+constexpr size_t kOpenUrl = 0x78;
+u64 __fastcall emoji_open_hook(ARGS20) {
+    if (a3 > 0x10000 && !g_failed_b) {
+        u64 id = 0;
+        bool animated = false;
+        if (!emoji_from_url(a3 + kOpenUrl, id, animated)) id = 0;   // a standard emoji (or not understood)
+        append_b((void*)a3, Ctx{"expression-picker", id, animated ? 1ull : 0ull});
+    }
+    return g_orig[EMOJI_OPEN](PASS20);
+}
+
+// The closure compares the id with Phoenix's own ("favorite", "copy", ...) and does nothing for any other, so one
+// of ours is run here and then left to it.
+u64 __fastcall emoji_click_hook(ARGS20) {
+    uint8_t s[24];   // SmolStr: 0..23 inline length, then the bytes; 24 &'static str, 25 Arc<str> (bytes at +16)
+    if (read_bytes((const void*)a2, s, sizeof s)) {
+        if (s[0] <= 23) run_record((const char*)s + 1, s[0]);
+        else if (s[0] == 24 || s[0] == 25) run_record(*(const char**)(s + 8) + (s[0] == 25 ? 16 : 0), *(size_t*)(s + 16));
+    }
+    return g_orig[EMOJI_CLICK](PASS20);
 }
 
 // ---- the role menu (right-click on a role in a profile; Vencord's "dev-context" with props { id })
@@ -781,7 +845,7 @@ bool learn_chain() {
 
 bool hook(Fn f, void* detour) {
     MH_STATUS st = MH_CreateHook(g_fn[f], detour, (void**)&g_orig[f]);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[f]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[f], kDef[f]);
     if (st != MH_OK) vp_log("menus: hook %s: %s", kDef[f], MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -813,9 +877,13 @@ bool nav_menus_install() {
         if (!g_fn[f] && f == RC_ALLOC && !cinder_is_baseline()) {
             g_fn[f] = cinder_symbol_opt("ui_alloc_or_oom");
             if (g_fn[f]) vp_log("menus: rc_alloc is inlined on this build, using ui_alloc_or_oom");
+            else if ((g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) {   // 2.0.101989
+                g_fn[f] = (uint8_t*)&rc_from_rust;
+                vp_log("menus: rc_alloc is inlined on this build, using rust_alloc");
+            }
         }
         if (g_fn[f]) found++;
-        else if (f < KIND_BUILD || !kinds_optional) vp_log("menus: %s not found on this build", kDef[f]);
+        else if (f < KIND_BUILD || (f < EMOJI_OPEN && !kinds_optional)) vp_log("menus: %s not found on this build", kDef[f]);
     }
     // The u64 item constructor: its (out, &label, u64) wrapper where there is one (2.0.101321), else
     // the constructor itself (new_item_a proves each item it makes).
@@ -827,8 +895,9 @@ bool nav_menus_install() {
     bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
              learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
     g_ok_a = a;
-    bool b = g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK] && g_fn[GUILD_ITEM_NEW] &&
-             (g_fn[PUSH_B] || g_fn[GROW_B]) && learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
+    const bool records = g_fn[GUILD_ITEM_NEW] && (g_fn[PUSH_B] || g_fn[GROW_B]) &&
+                         learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
+    bool b = records && g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK];
     if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
@@ -851,14 +920,31 @@ bool nav_menus_install() {
     if (b && hook(GUILD_CLICK, (void*)&guild_click_hook) && hook(GUILD_FINISH, (void*)&guild_finish_hook) &&
         hook(GUILD_BUILD, (void*)&build_hook<GUILD_BUILD>))
         menus++;
+    bool chain = false, list = false;   // the emoji menu's older kind, and the one of 2.0.101989
     if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && learn_chain() && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
+        chain = true;
+    // The click first: an item that can't be run should not show.
+    if (records && g_fn[EMOJI_OPEN] && g_fn[EMOJI_CLICK] && hook(EMOJI_CLICK, (void*)&emoji_click_hook) &&
+        hook(EMOJI_OPEN, (void*)&emoji_open_hook))
+        list = true;
+    // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but its picker shows the list: there the
+    // older hook alone is no emoji menu.
+    if (list || (chain && records && g_item_b != 0x4b0)) {
         menus++;
+        vp_log("menus: emoji menu: ready");
+    } else {
+        std::string lacks;
+        for (Fn f : {GUILD_ITEM_NEW, EMOJI_OPEN, EMOJI_CLICK})
+            if (!g_fn[f]) lacks += (lacks.empty() ? "" : ", ") + std::string(kDef[f]);
+        vp_log("menus: no plugin items in the emoji menu on this build (%s)",
+               !lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known");
+    }
     // The role, profile "..." and search result menus use the user menu's items (made and pushed as
     // there, each read back off the baseline).
     if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
         MH_STATUS st = MH_CreateHook(g_fn[ROLE_OPEN], (void*)&role_open_hook, (void**)&g_role_open_orig);
-        if (st == MH_OK) st = MH_EnableHook(g_fn[ROLE_OPEN]);
+        if (st == MH_OK) st = cinder_enable_hook(g_fn[ROLE_OPEN], kDef[ROLE_OPEN]);
         if (st == MH_OK) menus++;
         else vp_log("menus: hook menu_role_open: %s", MH_StatusToString(st));
     }
@@ -868,22 +954,8 @@ bool nav_menus_install() {
     return menus > 0;
 }
 
-// Phoenix's full profile of a user, as the user menu's "Profile" item opens it, from a click
-// handler of Cinder's own (a settings page button: its event, window and app, the same three
-// arguments a menu item's click gets). ui/native_page.cpp's credits use it.
-bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr && profile_request_fits(); }
-bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app) {
-    if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app || !profile_request_fits()) return false;
-    ProfileRequest req{2, 0, 0, 0, 0, kProfileFrom, 1, user, 0, {}};
-    // A menu item's closure gets a Context (its first field the App*), not the App itself:
-    // user_profile_open starts with `mov r14, [r9]` (2.0.101652). A Button's click gets App*, so
-    // hand it a stand-in whose first field is the App.
-    void* cx[4] = {app, nullptr, nullptr, nullptr};
-    SEH_TRY {
-        ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(event, &req, window, cx);
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        vp_log("menus: opening the profile of %llu faulted", (unsigned long long)user);
-        return false;
-    }
-    return true;
-}
+// Phoenix's full profile of a user from a click handler of Cinder's own (a settings page button). Not possible
+// yet: such a click gets the App, not the Context a menu item's click gets, and a stand-in for it faulted on
+// 2.0.101652; and there is no server or channel to open it in (phoenix_action_ready).
+bool nav_user_profile_ready() { return false; }
+bool nav_open_user_profile(uint64_t, void*, void*, void*) { return false; }
