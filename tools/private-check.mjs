@@ -16,8 +16,9 @@ import { fileURLToPath } from "node:url";
 const ALLOW = "private-check: ok";
 const EXAMPLE_USERS = /^(you|user|users|username|your-?name|name|me|u|alice|bob|public|shared|default|linuxbrew|runner\w*|test\w*|private\w*|example\w*|someone|x+)$/i;
 const EXAMPLE_HOSTS = /(^|\.)(example\.(com|org|net)|example|invalid|test|localhost|noreply\.github\.com)$/i;
-// The project's own addresses, which its website shows on purpose. Only there.
-const onWebsite = (address, file) => /^website\//.test(file) && /^(?:security|contact)@inimi\.dev$/i.test(address);
+// The project's own addresses, which its website shows on purpose; the README and the contribution guide name the one for questions. Only there.
+const ourAddress = (address, file) => /^website\//.test(file) && /^(?:security|contact)@inimi\.dev$/i.test(address)
+    || /^(?:README|CONTRIBUTING)\.md$/.test(file) && /^contact@inimi\.dev$/i.test(address);
 const CODE_HOSTS = /^(ssh\.)?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)$/i;
 
 // A placeholder such as <name>, %USER%, $USER or {user} doesn't start with a letter or a digit.
@@ -38,7 +39,7 @@ export const RULES = [
     ["a user's folder", /(?:[A-Za-z]:[\\/]+users[\\/]+|\\+users\\+|\/[A-Za-z]\/users\/+)([^\\/\s"'`:;,)]+)/gi, m => realUser(m[1])],
     ["a user's folder", /(?:\/home\/+|\\+home\\+|\/Users\/+)([^\\/\s"'`:;,)]+)/g, m => realUser(m[1]) && !inWebAddress(m)],
     ["a mail address", /(?<![\w.+-])([\w.+-]+)@([\w-]+(?:\.[\w-]+)+)/g,
-        (m, file) => mailHost(m[2]) && !onWebsite(m[0], file) && !EXAMPLE_HOSTS.test(m[2]) && !/^no-?reply$/i.test(m[1]) && !(m[1] === "git" && CODE_HOSTS.test(m[2]))],
+        (m, file) => mailHost(m[2]) && !ourAddress(m[0], file) && !EXAMPLE_HOSTS.test(m[2]) && !/^no-?reply$/i.test(m[1]) && !(m[1] === "git" && CODE_HOSTS.test(m[2]))],
     ["a Discord id", /(?<![\da-f]|\d\.)(\d{17,20})(?![\da-f]|\.\d)/gi, m => possibleId(m[1]) && !madeUpId(m[1])],
     ["a private address", /(?<![A-Za-z\d]|\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)/g, m => privateAddress(m[1])],
     ["a Discord token", /\b(?:mfa\.[\w-]{20,}|[MNO][\w-]{23,27}\.[\w-]{6}\.[\w-]{27,})/g, () => true],
