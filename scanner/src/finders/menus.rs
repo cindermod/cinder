@@ -28,6 +28,9 @@ pub struct MessageMenu {
     entry_item: u64,
     collect: u64,
     ctx_message: i64,
+    /// Every entry's id and where the builder makes it, and the builder: for `entry_case`.
+    cases: Vec<(String, u64)>,
+    builder: (u64, u64),
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -42,6 +45,13 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
 /// The message menu's field: menu_ctx_message.
 pub fn fields(s: &Scan) -> R<Fields> {
     Ok(vec![("menu_ctx_message".to_string(), find(s)?.ctx_message)])
+}
+
+/// Where message_menu_entry_item makes the entry with this id ("edit"), and its own (start, end).
+pub fn entry_case(s: &Scan, id: &str) -> R<(u64, (u64, u64))> {
+    let m = find(s)?;
+    let at = one(m.cases.iter().filter(|c| c.0 == id).map(|c| c.1), &format!("message menu entry \"{id}\""))?;
+    Ok((at, m.builder))
 }
 
 fn find(s: &Scan) -> R<Arc<MessageMenu>> { s.memo("_lx_message_menu", || search(s)) }
@@ -113,9 +123,13 @@ fn search(s: &Scan) -> R<MessageMenu> {
     // length; what follows it is other data): the one whose id is "copy-id".
     let starts: BTreeSet<u64> = s.lx_body(leaf.0, None)?.iter().map(|x| x.address).collect();
     let mut copy_id = Vec::new();
+    let mut ids = Vec::new();   // (kind, id), without the ids that depend on the entry's flag
     let mut kinds = 0;
     while let Some(t) = case(s, leaf_table, kinds, leaf).filter(|t| starts.contains(t)) {
-        if leaf_case(s, t, leaf).as_deref() == Some(b"copy-id") { copy_id.push(kinds); }
+        if let Some(id) = leaf_case(s, t, leaf) {
+            if id == b"copy-id" { copy_id.push(kinds); }
+            ids.push((kinds, String::from_utf8_lossy(&id).into_owned()));
+        }
         kinds += 1;
         if kinds > 64 { miss!("message menu id leaf {:#x}: more than 64 kinds", leaf.0); }
     }
@@ -131,6 +145,8 @@ fn search(s: &Scan) -> R<MessageMenu> {
     let ctx = one(ctx_regs, "message_menu_entry_item: the context read through its second argument")?;
     let Some((table, reg)) = switch_table(&head) else { miss!("message_menu_entry_item {:#x}: no jump table on the kind", builder.0) };
     if reg != "rdx" { miss!("message_menu_entry_item {:#x}: switches on [{reg}], not on its third argument", builder.0); }
+
+    let cases = ids.into_iter().filter_map(|(k, id)| Some((id, case(s, table, k, builder)?))).collect();
 
     // menu_ctx_message: in the copy-id case, before its first call.
     let Some(at) = case(s, table, copy_id, builder) else { miss!("message_menu_entry_item: kind {copy_id} (copy-id) has no case") };
@@ -168,5 +184,5 @@ fn search(s: &Scan) -> R<MessageMenu> {
         }
     }
     let collect = one(collect, "message_menu_collect (Vec::from_iter over the entries)")?;
-    Ok(MessageMenu { entry_item: builder.0, collect, ctx_message })
+    Ok(MessageMenu { entry_item: builder.0, collect, ctx_message, cases, builder })
 }

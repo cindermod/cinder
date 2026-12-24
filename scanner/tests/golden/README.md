@@ -1,8 +1,8 @@
 # Reference symbol maps
 
 For each Phoenix build listed, its `vp-symbols.json`. The first entries are what the old Python scan
-wrote, byte for byte. The later ones (the menus and `toast_show`, and the fields `menu_ctx_message`
-and `menu_user_by_kind`) came after it and are from a reviewed `cinder-scan` run.
+wrote, byte for byte. The later ones (the menus, `toast_show`, message clicks and Cinder's own REST
+requests, with their fields) came after it and are from a reviewed `cinder-scan` run.
 `cinder-scan` has to write exactly these files. Each is named by its `version` (the
 first 12 hex digits of the binary's sha256).
 

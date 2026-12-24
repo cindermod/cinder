@@ -38,6 +38,7 @@ bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
+void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its content is in a frame for the first time
 #include "core/fetch.h"
 #include "core/http_url.h"
 #include "core/identify_state.h"
@@ -472,6 +473,13 @@ JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     int in = plat::pointer_inside();
     return in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
+#ifndef __APPLE__
+// hoverEnd(): the pointer left the window with no move event: no plugin element is hovered.
+JSValue n_hover_end(JSContext*, JSValueConst, int, JSValueConst*) {
+    ui_inject_hover_end();
+    return JS_UNDEFINED;
+}
+#endif
 JSValue n_wake(JSContext*, JSValueConst, int, JSValueConst*) {
     { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
     jsq().cv.notify_one();
@@ -574,7 +582,7 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour, account) / noticeClear(id): Phoenix's notice bar (core/notice.cpp). account: the user id
 // (a text, "0" when it isn't known) of the only account that may see it; without it, whichever account is up.
-// Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone").
+// Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone" | "hidden" | "off").
 // A notice's id: a whole number from 1 to 2^53-1 (core/notice_id.h). False for anything else, which names no notice.
 static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
     double d = 0;
@@ -588,7 +596,10 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         listening = true;
         notice_set_listener([](uint64_t id, const char* what) {
             std::string i = std::to_string(id), w = what;
-            post([i, w] { call_cinder("noticeEvent", {i, w}); });
+            post([i, w] {
+                if (w == "off") call_cinder("noticeOff", {i});   // the core's own notice, the Notices API doesn't know it
+                call_cinder("noticeEvent", {i, w});
+            });
         });
     }
     int32_t colour = 0;
@@ -642,12 +653,14 @@ JSValue n_draft_text(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     return JS_NewStringLen(ctx, t.data(), t.size());
 }
 // modalOpen(key): opens Cinder modal `key` (its tree is the slot "modal:<key>"); false when
-// modals are off. Cinder.modalClosed(key) runs once it is closed, by modalClose or by Phoenix.
+// modals are off. Cinder.modalDrawn(key) runs once it is built into a frame, which can be seconds later, and
+// Cinder.modalClosed(key) once it is closed, by modalClose or by Phoenix.
 JSValue n_modal_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     static bool listening = false;
     if (!listening) {
         listening = true;
         modal_set_closed_listener([](const std::string& key) { post([key] { call_cinder("modalClosed", {key}); }); });
+        modal_set_drawn_listener([](const std::string& key) { post([key] { call_cinder("modalDrawn", {key}); }); });
     }
     if (argc < 1) return JS_FALSE;
     return modal_request_open(arg_str(ctx, argv[0])) ? JS_TRUE : JS_FALSE;
@@ -1145,6 +1158,9 @@ void install_native() {
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+#ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
+        {"hoverEnd", n_hover_end, 0},
+#endif
         {"channelListRows", n_channel_list_rows, 0},
         {"serverMenus", n_server_menus, 0},
         {"assetOverrides", n_asset_overrides, 1},
@@ -1581,7 +1597,7 @@ void say_js_stopped() {
                                : " Until then Cinder's commands don't work.";
     if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
-    if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
+    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, [] {});
 }
 
 // ---- the JS thread ---------------------------------------------------------------------------------
@@ -2151,7 +2167,7 @@ bool cinder_js_favorite_emojis(std::string& out) {
 }
 
 // A click on a message, from Phoenix's UI thread (ui/click_actions.cpp). Returns the plugins'
-// answer: JSON { cmds: [{cmd, id, mention}], prevented } or "" (nothing to do).
+// answer: JSON { cmds: [{cmd, id, mention}], prevented, channel } or "" (nothing to do).
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) {
     if (!g_ctx) return {};
     std::string id = std::to_string(message_id);
@@ -2350,7 +2366,10 @@ void cinder_js_gateway_closed(const void* ws) {
     g_connections.closed(ws, plat::now_ms());
     accounts_changed();
 }
-bool cinder_js_account_connected(uint64_t id) { return id && g_connections.known(id, plat::now_ms()).connected; }
+AccountsUp cinder_js_accounts_up() {
+    const Connections::Shown s = g_connections.shown(plat::now_ms());
+    return {s.only, s.several, s.unsure, s.any};
+}
 void cinder_js_notice_scope(uint64_t a, uint64_t b) {
     static const bool on = [] { const char* v = getenv("CINDER_DIAG"); return v && *v == '1'; }();
     if (!on) return;

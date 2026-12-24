@@ -95,11 +95,12 @@ def test_linux_registry():
         f"declared, not in cinder-scan: {sorted(set(C.declared('l')) - set(names))}")
 
 
-def test_menu_fields_are_found_and_read():
-    """The fields of the menus: written by a cinder-scan finder, read by the runtime under the same name."""
+def test_linux_fields_are_found_and_read():
+    """The fields cinder-scan got after the port: written by a cinder-scan finder, read by the runtime under the same name."""
     rust = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
     runtime = {f for _, text in runtime_sources() for f in FIELD.findall(text)}
-    for f in ("menu_ctx_message", "menu_user_by_kind"):
+    for f in ("menu_ctx_message", "menu_user_by_kind", "listeners_mouse_move", "row_message_id", "window_modifiers",
+              "tokio_context", "rest_opts_size"):
         assert f'"{f}"' in rust, f"{f}: no cinder-scan finder writes it"
         assert f in runtime, f"{f}: the runtime does not read it (cinder_field)"
 

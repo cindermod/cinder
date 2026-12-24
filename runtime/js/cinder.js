@@ -1111,18 +1111,28 @@
     const noticeId = () => ++noticeSeq;
     // A protecting plugin that is on but not running: a notice that stays until it is switched off
     // (and the line on its page, hostNotes). Others only log it, as before. Without the bar (noticeShow
-    // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none.
+    // says false) it comes as a notification. cinderDownNotice: the id of its notice that is shown, 0 for none, and
+    // cinderDownText what it says.
     function downNotice(p, why, then = "Switch it off and on to try again.") {
         if (!protects(p.name)) return;
         p.cinderDown = why;
         try {
-            if (realFn("noticeShow")) {
-                if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
-                const id = noticeId();
-                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`, "", 4) ? id : 0;
-            }
+            if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
+            const id = noticeId();
+            p.cinderDownText = `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`;
+            p.cinderDownNotice = realFn("noticeShow") && N.noticeShow(id, p.cinderDownText, "", 4) ? id : 0;
+            if (!p.cinderDownNotice) downNotified(p);
         } catch { }
         noteGuarded();
+    }
+    const downNotified = p => { if (realFn("notify")) N.notify("Cinder", p.cinderDownText, ""); };
+    // Discord's bar turned out to be one Cinder can't use (core/notice.cpp give_up): a notice that was in it comes
+    // as a notification. This one is only downNotice's; the Notices API's own: C.noticeEvent (js/@api/Notices.js).
+    function noticeOff(id) {
+        const p = plugins.find(q => q.cinderDownNotice && String(q.cinderDownNotice) === String(id));
+        if (!p) return;
+        p.cinderDownNotice = 0;
+        downNotified(p);
     }
     function downCleared(p) {
         if (!p.cinderDown) return;
@@ -2565,7 +2575,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
-        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
+        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
@@ -2863,7 +2873,7 @@
         // plugin's onMessageClick(msg, channel, event), as Vencord's MessageEventsAPI does. Commands
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
-        // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // before the click goes on. Returns JSON { cmds, prevented, channel } or "" (nothing to do).
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
@@ -2972,7 +2982,9 @@
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
-            const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
+            // The channel as the stores know it: its permission overwrites decide whether you can reply.
+            const channel = globalThis.__cinder.channelById?.(msg.channel_id)
+                ?? { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
@@ -2993,7 +3005,7 @@
             } finally {
                 uiQueue = null;
             }
-            return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
+            return cmds.length || prevented ? JSON.stringify({ cmds, prevented, channel: msg.channel_id }) : "";
         },
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },

@@ -50,7 +50,7 @@ GROUPS = [
         ("rest_future_poll", "wlm", "w"),
         ("rest_future_drop", "wlm", "w"),
         ("tokio_try_current", "wm", ""),
-        ("tokio_enter", "wm", ""),
+        ("tokio_enter", "wlm", ""),                    # Linux: try_set_current, which gives -1 instead of panicking
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
         ("rust_alloc", "wm", ""),
     ]),
@@ -84,6 +84,7 @@ GROUPS = [
         ("settings_page_visible", "wlm", "l"),
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
+        ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -176,12 +177,12 @@ GROUPS = [
         ("deep_link_open", "w", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
-        ("click_row_render", "wm", ""),
+        ("click_row_render", "wlm", ""),
         ("click_hitbox_is_hovered", "wlm", ""),
         ("click_msg_command_mods", "w", ""),
-        ("click_msg_edit_handler", "w", ""),
-        ("click_msg_reply_handler", "w", ""),
-        ("chat_pane_type_id", "w", ""),
+        ("click_msg_edit_handler", "wl", ""),
+        ("click_msg_reply_handler", "wl", ""),
+        ("chat_pane_type_id", "wl", ""),
     ]),
     ("Opened spoilers (ui/spoilers.cpp)", [
         ("spoiler_is_open", "w", ""),
@@ -224,7 +225,7 @@ GROUPS = [
         ("shown_notice_dismiss_click", "w", ""),
         ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
         ("message_notice_new", "wm", ""),
-        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one; no runtime lookup yet
+        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [

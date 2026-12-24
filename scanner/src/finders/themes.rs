@@ -72,18 +72,15 @@ pub fn find(s: &Scan) -> R<Arc<Themes>> {
     s.memo("_linux_themes", || search(s))
 }
 
-/// `_lx_location_funcs(img, path)`: functions with a panic Location in <desktop>/<path> (any line),
-/// Linux paths. Unlike `_location_funcs_any` it checks no length and tries no renamed folders.
+/// `_lx_locations(img, path)`: the panic Locations in <desktop>/<path> (any line), Linux paths. Unlike
+/// `_location_funcs_any` it checks no length and tries no renamed folders.
+pub(super) fn lx_locations(s: &Scan, path: &str) -> BTreeSet<u64> {
+    s.strings(&format!("{DESKTOP}{path}")).into_iter().flat_map(|at| s.qword_hits(at)).collect()
+}
+
+/// `_lx_location_funcs(img, path)`: functions with a panic Location in <desktop>/<path> (any line).
 fn lx_location_funcs(s: &Scan, path: &str) -> BTreeSet<u64> {
-    let mut out = BTreeSet::new();
-    for srva in s.strings(&format!("{DESKTOP}{path}")) {
-        for at in s.qword_hits(srva) {
-            for site in s.refs(at) {
-                if let Some((b, _)) = s.lx_fn(site) { out.insert(b); }
-            }
-        }
-    }
-    out
+    lx_locations(s, path).into_iter().flat_map(|at| s.refs(at)).filter_map(|site| s.lx_fn(site)).map(|fe| fe.0).collect()
 }
 
 /// `_theme_tokens_json`: the built-in theme file (Mana JSON in .rodata), from the `{` before its
