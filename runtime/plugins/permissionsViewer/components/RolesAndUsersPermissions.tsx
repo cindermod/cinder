@@ -67,7 +67,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
             )}
 
             {selectedItem && (
-                <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+                <div style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
                     <div style={{ display: "flex", flexDirection: "column", width: 260, maxHeight: 460, overflowY: "auto", gap: 2 }}>
                         {permissions.map((permission, index) => {
                             const user = UserStore.getUser(permission.id ?? "");
@@ -101,7 +101,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                                             style={{ width: 20, height: 20, borderRadius: "50%" }}
                                         />
                                     )}
-                                    <span style={{ color: active ? "#ffffff" : "var(--interactive-normal)" }}>
+                                    <span style={{ color: active ? "var(--interactive-active, #ffffff)" : "var(--interactive-normal)" }}>
                                         {
                                             permission.type === PermissionOverwriteType.ROLE
                                                 ? (permission.id === guild.id ? "@everyone" : role?.name ?? permission.name ?? "Unknown Role")
