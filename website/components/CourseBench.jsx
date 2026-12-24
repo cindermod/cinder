@@ -10,6 +10,7 @@ import CourseEditor from './CourseEditor';
 import { fileNameOf } from './CoursePlace';
 import { Choices, Help, Ideas, Lost, NoPlace, Wanted } from './CourseHelp';
 import { Texts } from './CourseText';
+import { adapted, nextOf, replaced, roundOf, written } from './courseProgress.mjs';
 
 let runner = null;
 let loading = null;
@@ -27,8 +28,8 @@ function getRunner() {
 }
 
 // `opened` is the code that the step opens with, `before` the one without what was written in this step. If our version takes
-// the place of the reader's, `onSwap` gets both: theirs comes back as `kept`, and ours as `placed`.
-export default function CourseBench({ level, i, step, opened, before, lost, kept, placed, onSwap, keeps, own, onOwn, other, onOther, onCode, done, onDone }) {
+// the place of the reader's, it goes into their list in `progress`.
+export default function CourseBench({ level, i, step, opened, before, lost, progress, onSave, keeps, own, onOwn, other, onOther, onCode, done, onDone }) {
   const [code, setCode] = useState(opened);
   const [opening] = useState(opened);
   const raw = { ...levels[level].words, ...own }; // what stands in the two fields, also if it isn't complete
@@ -56,6 +57,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const box = useRef(null);
+  const latest = useRef({}); // what belongs to the present state, for what is still waiting for an answer
   const loaded = useRef(null);
   const active = useRef(true);
 
@@ -123,19 +125,28 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
     setNoPlace(null);
     onCode(text, opening);
   }
-  // Our code takes the place of the reader's. Theirs is one click away, and only theirs: our own never takes its place there.
-  function replace(text) {
-    onSwap(current.current === placed ? undefined : current.current, text);
+  // What the step opened with, if nothing of the reader's is in it.
+  const untouched = (text) => text === before && theirs(text) === theirs(step.aside ? step.code() : ours(level, i, words));
+  // The reader writes: from now on it is their code.
+  function write(text, at) {
+    if (text !== current.current && current.current === progress.placed[step.id]) onSave(written(step.id, current.current));
+    change(text, at);
+  }
+  // Another text takes the place of the code. What the reader had is one click away.
+  function replace(text, mark = true) {
+    onSave(replaced(step.id, current.current, untouched(current.current), text, mark));
     change(text);
   }
-  // Theirs comes back, and what stood there can be fetched in the same way.
+  const mine = progress.kept[step.id] ?? [];
+  const round = roundOf(progress, step.id);
   function bringBack() {
-    onSwap(current.current);
-    change(kept);
+    let next;
+    onSave((now) => (next = nextOf(now, step.id, current.current, untouched(current.current))).change);
+    change(next.text);
   }
   // What we change in code that is ours leaves it ours.
   function adapt(text, at) {
-    if (code === placed) onSwap(undefined, text);
+    onSave(adapted(step.id, current.current, untouched(current.current), text));
     change(text, at);
   }
 
@@ -150,7 +161,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
   function put(block, first = false) {
     if (first && !code.includes(kit.gap)) return;
     const next = putBlock(kit, code, spot, block);
-    if (next) (first ? adapt : change)(next.code, next.at);
+    if (next) (first ? adapt : write)(next.code, next.at);
     else setNoPlace(block[0]);
   }
   function pick(choice) {
@@ -247,15 +258,20 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
 
   async function show() {
     if (step.show?.sends) return check(await send(step.show.sends, true));
-    const fresh = (text) => theirs(shownCode(level, i, text, words, step.ideas?.[idea]));
-    let answer = fresh([code, roomy.current, before]);
     setBusy(true);
-    // In the reader's code our line may not be enough. Then all of it is ours.
-    if (!(await test(answer)).ok) answer = fresh(ours(level, i, words));
-    if (!active.current) return;
-    replace(answer);
-    await check(chat, answer);
+    let first, answer;
+    // The reader can go on while we try it. Then we try again with what is there now.
+    for (let n = 0; n < 5 && first !== (first = latest.current.solve()); n++) {
+      answer = first;
+      // In the reader's code our line may not be enough. Then all of it is ours.
+      if (!(await latest.current.test(answer)).ok) answer = latest.current.solve(true);
+      if (!active.current) return;
+    }
+    latest.current.replace(answer);
+    await latest.current.check(undefined, answer);
   }
+  const solve = (whole) => theirs(shownCode(level, i, whole ? ours(level, i, words) : [current.current, roomy.current, before], words, step.ideas?.[idea]));
+  latest.current = { solve, test, replace, check };
 
   // The explanations stand beside the code if our own lines leave room for them. A long line of the reader's scrolls.
   const beside = useMemo(() => {
@@ -318,7 +334,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
                   placeholder={value === null ? 'Change it in the code' : ''}
                   maxLength={120}
                   aria-describedby={problem ? `${level}-name-note` : undefined}
-                  onChange={(event) => change(setText(code, name, event.target.value))}
+                  onChange={(event) => write(setText(code, name, event.target.value))}
                 />
                 {problem && (
                   <small id={`${level}-name-note`} className={problem.bad ? 'bad' : undefined}>
@@ -346,7 +362,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
         {...{ level, step, beside, code }}
         wrong={spot === null ? (trouble?.number ?? result?.number) : null}
         trouble={spot === null && trouble ? honest(trouble.say) : null}
-        onChange={(text) => change(text)}
+        onChange={(text) => write(text)}
       />
       <section className="turn">
         <h2>Your turn</h2>
@@ -375,13 +391,13 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
               {step.reference[0]}
             </a>
           )}
-          {kept !== undefined && kept !== code && (
+          {mine.length > 0 && round.some((text) => text !== code) && (
             <button type="button" className="quiet" onClick={bringBack}>
               Bring my code back
             </button>
           )}
           {before && code !== before && (
-            <button type="button" className="quiet" onClick={() => replace(before)}>
+            <button type="button" className="quiet" onClick={() => replace(before, untouched(before))}>
               Undo my changes
             </button>
           )}
@@ -394,6 +410,11 @@ export default function CourseBench({ level, i, step, opened, before, lost, kept
             {copied ? 'Copied' : 'Copy the whole file'}
           </button>
         </div>
+        {mine.length > 1 && (
+          <p className="help">
+            {mine.includes(code) ? `This is number ${mine.indexOf(code) + 1} of the ${mine.length} versions of your code that we saved here.` : `We saved ${mine.length} versions of your code here.`} “Bring my code back” shows the next one.
+          </p>
+        )}
         <div role="status">
           {state === 'failed' && (
             <p className="answer">

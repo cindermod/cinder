@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { after } from 'node:test';
-import { fromOtherTab, progressOf } from '../components/courseProgress.mjs';
+import { adapted, fromOtherTab, nextOf, progressOf, replaced, roundOf, saveProgress, written as byHand } from '../components/courseProgress.mjs';
 import { buildEngine } from '../course/build.mjs';
 import { checkStep, explain, fits, isCloser, levels, newLines, newPart, projectOf, reachedBy, shownCode, startCode, startOf, stepAt, told, troubleText, words, wordsFor } from '../course/course.mjs';
 import { addAfter, addAtEnd, addWithin, fill, getText, ownIn, putBlock, setText, withOwn } from '../course/edit.mjs';
@@ -448,6 +448,63 @@ test('a made-up ID is called so where it stands', () => {
 test('a backtick in a word of the reader’s doesn’t end the code around it', () => {
   const why = told(levels.first.steps[at('first', 'if')].why, { from: 'a`b``c', to: 'x' });
   assert.ok(why.startsWith('Try it: send `https://example.com/a\uE000b\uE000\uE000c/1`. Your plugin'), why);
+});
+
+test('the last five texts of the reader are kept, and ours never push them out', () => {
+  let now = progressOf({}, 'first');
+  const act = (change) => (now = { ...now, ...change(now) });
+  const put = (code, ours, next, mark = true) => act(replaced('send', code, ours, next, mark));
+  put('mine', false, 'ours 1');
+  // Our own texts, as often as they like: put there, changed by us, or what the step opened with.
+  for (let n = 1; n < 10; n++) put(`ours ${n}`, false, `ours ${n + 1}`);
+  act(adapted('send', 'ours 10', false, 'ours 11'));
+  put('ours 11', false, 'start');
+  put('empty', true, 'ours');
+  assert.deepEqual([now.kept, now.placed], [{ send: ['mine'] }, { send: 'ours' }]);
+  // One letter in ours makes it theirs.
+  act(byHand('send', 'ours'));
+  assert.deepEqual(now.placed, {});
+  put('ours!', false, 'ours');
+  assert.deepEqual(now.kept.send, ['ours!', 'mine']);
+  // The same text again moves to the front, and the sixth one pushes the oldest out.
+  put('mine', false, 'ours');
+  assert.deepEqual(now.kept.send, ['mine', 'ours!']);
+  for (const text of ['c', 'd', 'e', 'f']) put(text, false, 'ours');
+  assert.deepEqual(now.kept.send, ['f', 'e', 'd', 'c', 'mine']);
+  // The button goes through all of them and ours, and begins again. The order stays.
+  const seen = [];
+  for (let n = 0, code = 'ours'; n < 7; n++) {
+    const { change, text } = nextOf(now, 'send', code, false);
+    assert.deepEqual(change, {});
+    seen.push((code = text));
+  }
+  assert.deepEqual(seen, ['f', 'e', 'd', 'c', 'mine', 'ours', 'f']);
+  // What isn't in the list yet goes in first.
+  const { change, text } = nextOf(now, 'send', 'new', false);
+  assert.deepEqual([change.kept.send, text], [['new', 'f', 'e', 'd', 'c'], 'f']);
+  assert.deepEqual(roundOf(progressOf({}, 'first'), 'send'), []);
+});
+
+test('what was saved as one text is a list of one, and odd lists are cleaned', () => {
+  const kept = { send: 'mine', if: ['a', 5, 'a', 'b', 'c', 'd', 'e', 'f'], button: [], event: 7, name: null };
+  assert.deepEqual(progressOf({ first: { kept } }, 'first').kept, { send: ['mine'], if: ['a', 'b', 'c', 'd', 'e'] });
+});
+
+test('without room the list lasts as long as the page', () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  let full = true;
+  const store = {};
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => store[key] ?? null, setItem(key, value) { if (full) throw Error('full'); store[key] = value; } } });
+  try {
+    for (const code of ['one', 'two']) saveProgress('first', replaced('send', code, false, 'ours', true));
+    assert.deepEqual(store, {});
+    full = false;
+    saveProgress('first', {});
+    assert.deepEqual(progressOf(JSON.parse(store['cinder-course']), 'first').kept.send, ['two', 'one']);
+  } finally {
+    if (real) Object.defineProperty(globalThis, 'localStorage', real);
+    else delete globalThis.localStorage;
+  }
 });
 
 test('an address is a step or nothing', () => {

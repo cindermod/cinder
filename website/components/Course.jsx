@@ -187,14 +187,8 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
               opened={code}
               before={step.aside ? step.code() : before}
               lost={opened.lost}
-              kept={progress.kept[step.id]}
-              placed={progress.placed[step.id]}
-              onSwap={(mine, ours) =>
-                save(({ kept, placed }) => ({
-                  ...(mine !== undefined && { kept: { ...kept, [step.id]: mine } }),
-                  ...(ours !== undefined && { placed: { ...placed, [step.id]: ours } }),
-                }))
-              }
+              progress={progress}
+              onSave={save}
               keeps={keeps}
               own={own}
               onOwn={(change) => save({}, (now) => ({ ...now, ...change }))}

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import test, { after, before } from 'node:test';
+import test, { after, before, beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildEngine } from '../course/build.mjs';
 import { collectNames } from '../course/names.mjs';
@@ -66,6 +66,14 @@ before(async () => {
   });
   browser = await openBrowser('--hide-scrollbars');
 });
+// A browser that has opened very many pages can get stuck, so there is a new one now and then.
+let opens = 0;
+beforeEach(async () => {
+  if (skip || opens < 40) return;
+  opens = 0;
+  await browser.close();
+  browser = await openBrowser('--hide-scrollbars');
+});
 after(async () => {
   await browser?.close();
   server?.close();
@@ -73,6 +81,7 @@ after(async () => {
 
 const size = (width, height = 800) => browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
 async function open(id) {
+  opens++;
   await browser.call('Page.navigate', { url: `${server.address}/learn?${Math.random()}` });
   await browser.until("!!document.querySelector('.question')"); // the address only counts for what is there already
   await browser.run(`location.hash = '#${id}'`);
@@ -377,6 +386,135 @@ test('our own code never takes the place of the reader’s, also after a reload'
     }
 });
 
+// Four ways in which the reader's code was once lost for good. Each begins with a line of theirs in the first step with code.
+const MINE = '// MINE, an hour of work';
+const ID = 'first-send';
+const now = () => browser.run(`${view(ID)}.text`);
+const has = (what) => browser.until(`${view(ID)}.text.includes(${JSON.stringify(what)})`, 4000);
+const pressIt = (name) => pressOn(button(ID, name));
+const toSolution = async () => {
+  for (const name of ['Help me', 'Show me the building blocks', 'Write the beginning']) await pressIt(name);
+  await browser.until(`!!${button(ID, 'Show me a solution')} && !${button(ID, 'Show me a solution')}.disabled`, 9000);
+};
+const mineThenOurs = async () => {
+  await use(1366);
+  await fresh(ID);
+  await write(ID, '// your line goes here', MINE);
+  await toSolution();
+  await pressIt('Show me a solution');
+  await answer(ID, true);
+};
+// Theirs is saved, and the button brings it back after a few presses at most, also after a reload.
+const comesBack = async (text = MINE) => {
+  assert.ok((await saved()).first.kept.send.some((one) => one.includes(text)), 'saved');
+  await open(ID);
+  for (let n = 0; n < 6 && !(await now()).includes(text); n++) {
+    await pressIt('Bring my code back');
+    await wait(100);
+  }
+  await has(text);
+};
+
+test('theirs comes back: a new name after our solution, then our version', { skip, timeout: 60000 }, async () => {
+  await mineThenOurs();
+  await browser.run("location.hash = '#first-name'");
+  const field = `${inStep('first-name', '.course-fields input')}[0]`;
+  await browser.until(`!!${field}`, 8000);
+  await browser.run(`${field}.focus(), ${field}.select()`);
+  await browser.call('Input.insertText', { text: 'OtherName' });
+  await open(ID);
+  await has('OtherName');
+  await pressIt('Start this step from our version');
+  await has('// your line goes here');
+  await comesBack();
+});
+
+test('theirs comes back: progress from before, with one text and no word about ours', { skip, timeout: 60000 }, async () => {
+  await mineThenOurs();
+  await browser.run(`(() => {
+    const all = JSON.parse(localStorage['cinder-course']);
+    all.first.kept.send = all.first.kept.send[0];
+    delete all.first.placed;
+    localStorage['cinder-course'] = JSON.stringify(all);
+  })()`);
+  await open(ID);
+  await pressIt('Undo my changes');
+  await has('// your line goes here');
+  await comesBack();
+});
+
+test('theirs comes back: “Undo my changes” while our solution is still being tried', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await fresh(ID);
+  await write(ID, 'export default', '// also mine\nexport default');
+  await write(ID, '// your line goes here', MINE);
+  await toSolution();
+  const state = await browser.run(`(async () => {
+    ${button(ID, 'Show me a solution')}.click();
+    await new Promise((done) => setTimeout(done, 20));
+    const { state } = document.querySelector('#${ID} [data-state]').dataset;
+    ${button(ID, 'Undo my changes')}.click();
+    return state;
+  })()`);
+  assert.equal(state, 'busy');
+  await answer(ID, true);
+  assert.ok(!(await now()).includes('mine'), 'the solution goes into the code that is there now');
+  await comesBack();
+  await has('// also mine');
+});
+
+test('theirs comes back: one letter in our solution, then “Undo my changes”', { skip, timeout: 60000 }, async () => {
+  await mineThenOurs();
+  await write(ID, 'export default', '// z\nexport default');
+  await pressIt('Undo my changes');
+  await has('// your line goes here');
+  await comesBack();
+  await comesBack('// z');
+});
+
+test('the last five texts can be brought back, and the page says how many there are', { skip, timeout: 90000 }, async () => {
+  await use(1366);
+  await fresh(ID);
+  const said = () => browser.run(`${inStep(ID, '.turn > .help')}[0]?.textContent`);
+  const texts = [];
+  // Six texts, and the last one twice.
+  for (const name of ['one', 'two', 'three', 'four', 'five', 'six', 'six']) {
+    await write(ID, '// your line goes here', `// text ${name}`);
+    texts.unshift(await now());
+    await pressIt('Undo my changes');
+    await has('// your line goes here');
+    if (name === 'one') assert.equal(await said(), undefined);
+  }
+  const five = texts.slice(1, 6);
+  assert.deepEqual((await saved()).first.kept.send, five);
+  assert.match(await said(), /^We saved 5 versions of your code here\./);
+  for (const [n, text] of five.entries()) {
+    await pressIt('Bring my code back');
+    await browser.until(`${view(ID)}.text === ${JSON.stringify(text)}`, 4000);
+    assert.match(await said(), new RegExp(`^This is number ${n + 1} of the 5 versions`));
+  }
+  await pressIt('Bring my code back');
+  await has('// your line goes here');
+  assert.deepEqual((await saved()).first.kept.send, five);
+  // Also on a phone.
+  await use(390);
+  await open(ID);
+  assert.equal(await browser.run('document.documentElement.scrollWidth'), 390);
+});
+
+test('without room for the list, the page says so and still brings theirs back', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await fresh(ID);
+  await browser.run("(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key === 'cinder-course' && value.includes('MINE') && !JSON.parse(value).first.project.includes('MINE')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, key, value); }; })()");
+  const warning = `${inStep(ID, '.bench-live [role=alert]')}[0]?.textContent`;
+  await write(ID, '// your line goes here', MINE);
+  assert.equal(await browser.run(warning), undefined);
+  await pressIt('Undo my changes');
+  await browser.until(`${warning}?.includes('can’t save your code')`, 4000);
+  await pressIt('Bring my code back');
+  await has(MINE);
+});
+
 test('when the storage is full, the page says so at once', { skip, timeout: 60000 }, async () => {
   await use(1366);
   await fresh('first-send');
@@ -414,7 +552,7 @@ test('code without a place for the new lines: the reader decides, and theirs is 
     await pressOn(button('first-send', 'Start this step from our version'), touch);
     await browser.until(`!${inStep('first-send', '.lost')}.length`, 4000);
     assert.match(await text(), /your line goes here/);
-    assert.equal((await saved()).first.kept.send, theirs);
+    assert.deepEqual((await saved()).first.kept.send, [theirs]);
     await pressOn(button('first-send', 'Bring my code back'), touch);
     await browser.until(`!!${inStep('first-send', '.lost')}.length`, 4000);
     assert.equal(await text(), theirs);
