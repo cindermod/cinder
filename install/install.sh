@@ -2176,7 +2176,9 @@ save_notes() {
    [ -n "$notes_off" ] || return 0
    if [ -n "$dry_run" ]; then vlog "would write $state_dir/settings.json (privacy notes on plugins: off)"; return 0; fi
    if ! there "$state_dir/settings.json" && (umask 077 && mkdir -p "$state_dir" && set -C &&
-         printf '{"plugins":{"Cinder":{"privacyNotes":false}}}\n' >"$state_dir/settings.json") 2>/dev/null; then :
+         { printf '{"plugins":{"Cinder":{"privacyNotes":false}}}\n' ||
+            { rm -f "$state_dir/settings.json"; false; }   # (a full disk: made here just now, and cut)
+         } >"$state_dir/settings.json") 2>/dev/null; then :
    else vlog "the answer about privacy notes was not saved, so they show"; fi
    return 0
 }
@@ -2371,7 +2373,11 @@ linux_install() {
    # The mode's desktop id every time: linux.json keeps its own, and a switch that failed after
    # linux.py saved it (install.conf still names the old mode) would otherwise never be put right.
    if [ "$mode" = alongside ]; then set -- "$@" --desktop-id none; else set -- "$@" --desktop-id com.discord.libdiscord; fi
-   act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || { fail_step; return 1; }
+   act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || {
+      [ -f "$state_dir/linux.json" ] && save_notes   # (installed, only the scan failed: the next run doesn't ask again)
+      fail_step
+      return 1
+   }
    save_notes   # (not before: linux.py looks at what is in a data folder it doesn't know)
    scan_replay
 }

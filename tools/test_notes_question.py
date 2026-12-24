@@ -60,7 +60,7 @@ SHELL = shutil.which("sh") or ""
 def sh(folder, code, **variables):
     """Runs code after install.sh's functions about the notes. win_dialog and menu are stand-ins that answer $answer."""
     found = [part(rf"^{n}\(\) (?:\{{ [^\n]*\}}$|\{{\n.*?^\}}$)", SH) for n in
-             ("there", "notes_unasked", "ask_notes", "ask_notes_window", "save_notes")]
+             ("there", "notes_unasked", "ask_notes", "ask_notes_window", "save_notes", "linux_install")]
     texts = part(r"^notes_question=[^\n]*\nnotes_text=[^\n]*$", SH)
     v = {"action": "install", "installed_version": "", "from_checkout": "", "tty_in": "1", "dry_run": "", "answer": "2", "notes_off": "", **variables}
     script = "\n".join(["set -u", *(f"{k}='{x}'" for k, x in v.items()), "state_dir=$PWD/data", texts, *found,
@@ -111,6 +111,21 @@ def test_sh_window(tmp_path, code, want):   # 0: the OK button, which says "No".
     said = sh(tmp_path, "ask_notes; ask_notes_window; save_notes", tty_in="", answer=code)
     assert said.startswith("WINDOW --question " + QUESTION) and "--ok-label=No --cancel-label=Yes" in said
     assert saved(tmp_path) == want
+
+
+@needs_sh
+@pytest.mark.parametrize("linux_py, want", [("touch data/linux.json", SAVED), ("touch data/linux.json; false", SAVED), ("false", None)])
+def test_sh_keeps_the_answer_when_only_the_scan_failed(tmp_path, linux_py, want):   # linux.py writes linux.json before it scans
+    (tmp_path / "data").mkdir()
+    stand_ins = "act() { " + linux_py + "; }; fail_step() { return 1; }; scan_replay() { :; }; "
+    said = sh(tmp_path, "ask_notes; " + stand_ins + "linux_install && echo WENT || echo FAILED", phx="x", work="w", mode="replace")
+    assert ("FAILED" in said) == linux_py.endswith("false") and saved(tmp_path) == want
+
+
+@needs_sh
+def test_sh_leaves_no_cut_file(tmp_path):   # a full disk: printf writes a part and fails
+    said = sh(tmp_path, """printf() { command printf '{"plug'; return 1; }; save_notes""", notes_off="1")
+    assert "LOG " in said and (tmp_path / "data").is_dir() and not (tmp_path / "data" / "settings.json").exists()
 
 
 @needs_sh
