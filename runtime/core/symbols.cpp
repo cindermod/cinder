@@ -21,7 +21,8 @@
 // The map, parsed once by cinder_symbols_load: {"version": "...", "symbols": {name: {"rva": N,
 // "head": "hex"}}, "fields": {name: N}} (patcher/update.py, patcher/linux.py, mac_symbols.build_map).
 // Symbols and fields are separate namespaces: a field never answers a symbol lookup. Linux adds "not_found": the
-// functions its scan looked for and this Discord doesn't have, so that a function in neither is one that nobody looks for.
+// functions its scan looked for and this Discord doesn't have, so that a function in neither is one that nobody looks for,
+// and "release", Discord's version number ("version" is made from the program's hash there).
 struct Symbol { uintptr_t rva = 0; std::string head; };
 // Function-local, not globals: on macOS the map is loaded from main_mac.cpp's constructor, which
 // dyld runs before this file's dynamic initialisers (link order). Global std::maps would then be
@@ -29,7 +30,7 @@ struct Symbol { uintptr_t rva = 0; std::string head; };
 struct Tables {
     std::map<std::string, Symbol, std::less<>> syms;
     std::map<std::string, int64_t, std::less<>> fields;
-    std::string build;
+    std::string build, release;
     std::set<std::string, std::less<>> not_found;
     bool knows_not_found = false;
     std::set<std::string, std::less<>> blocked;   // cinder_symbol_block: kept when a map is loaded
@@ -58,11 +59,12 @@ static bool find_symbol(const char* name, Symbol& out) {
 }
 
 static void parse_map(const std::string& text) {
-    tables().syms.clear(); tables().fields.clear(); tables().build.clear();
+    tables().syms.clear(); tables().fields.clear(); tables().build.clear(); tables().release.clear();
     tables().not_found.clear(); tables().knows_not_found = false;
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
     if (!j.is_object()) { vp_log("symbol map: not valid JSON, no symbols"); return; }
     if (auto v = j.find("version"); v != j.end() && v->is_string()) tables().build = v->get<std::string>();
+    if (auto v = j.find("release"); v != j.end() && v->is_string()) tables().release = v->get<std::string>();
     if (auto s = j.find("symbols"); s != j.end() && s->is_object())
         for (auto& [name, e] : s->items()) {
             if (!e.is_object()) continue;
@@ -185,6 +187,7 @@ uint8_t* cinder_symbol_unchecked(const char* name) {
 }
 
 const char* cinder_build() { return tables().build.c_str(); }
+const char* cinder_release() { return tables().release.c_str(); }
 
 bool cinder_is_baseline() { return strcmp(cinder_build(), kCinderBaseline) == 0; }
 

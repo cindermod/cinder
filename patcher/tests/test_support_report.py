@@ -152,6 +152,12 @@ def test_parts_of_a_wrong_shape(tmp_path, value):
     assert "PrivatePerson42" not in report.render(tmp_path, "Linux", checks={})
 
 
+@pytest.mark.parametrize("release, said", [("2.0.20261217224052.105", "2.0.20261217224052.105"), (NOTE, "unknown"), (None, "unknown")])
+def test_linux_has_discords_release_number(tmp_path, release, said):
+    put(tmp_path, "health.json", {"build": "linux-0123456789ab", "release": release, "entries": []})
+    assert "Last runtime build: " + said in report.render(tmp_path, "Linux", checks={}).splitlines()
+
+
 def test_the_names_of_the_parts_are_the_runtimes():
     text = (PATCHER.parent / "runtime" / "js" / "cinder.js").read_text(encoding="utf-8")
     table = text[text.index("const FEATURES"):]

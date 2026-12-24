@@ -14,5 +14,5 @@ void cinder_health(const char* kind, const char* name, bool ok, const std::strin
 void cinder_health_plugins(const std::string& json);
 // The current report as JSON: {"build", "entries": [{"kind","name","ok","why"}], "off": n, "features": {id: {"state":
 // "yes", "missing" (not in this version of Discord) or "no" (nothing for it on this platform yet), "why"}} (core/features.h),
-// "plugins": as above}. The last two only once they are known.
+// "plugins": as above, "release": Discord's version where "build" isn't one (Linux)}. The last three only once known.
 std::string cinder_health_json();

@@ -160,6 +160,17 @@ int main(int argc, char** argv) {
     cinder_plugin_lacks("Lacks", "Does nothing here", nullptr, nullptr);
     CHECK(!strcmp(p.off, "Does nothing here") && !p.part && !p.note);
 
+    // Linux names its map after the program's hash: there the map's "release" is what a list's build is compared with
+    cinder_symbols_load(R"({"version": "linux-0123456789ab", "release": "2.0.20261217224052.105", "symbols": {}})", image);
+    put(dir, R"({"format": 1, "entries": [{"platform": ")" HERE R"(", "build": "2.0.20261217224052.105", "plugins": ["ByRelease"]},
+                {"platform": ")" HERE R"(", "build": "linux-0123456789ab", "plugins": ["ByName"]}]})");
+    cinder_broken_apply(dir);
+    CHECK(cinder_plugin_blocked("ByRelease") && !cinder_plugin_blocked("ByName"));
+    cinder_symbols_load(R"({"version": "linux-0123456789ab", "symbols": {}})", image);   // not known: nothing matches a number
+    put(dir, R"({"format": 1, "entries": [{"platform": ")" HERE R"(", "build": "2.0.20261217224052.105", "plugins": ["NotKnown"]}]})");
+    cinder_broken_apply(dir);
+    CHECK(!cinder_plugin_blocked("NotKnown") && cinder_broken().plugins.empty());
+
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;
 }

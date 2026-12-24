@@ -125,7 +125,8 @@ def render(root, system, *, checks, version=None, build=None, runtime_root=None)
     health = read_record(runtime_root, "health.json")
     entries = health.get("entries")
     if isinstance(entries, list):
-        lines.append("Last runtime build: " + _discord(health.get("build")))
+        release = _discord(health.get("release"))   # Linux, where "build" is made from the program's hash
+        lines.append("Last runtime build: " + (release if release != "unknown" else _discord(health.get("build"))))
         for kind in ("hook", "field", "symbol", "offsets"):
             group = [e for e in entries if isinstance(e, dict) and e.get("kind") == kind]
             good = sum(e.get("ok") is True for e in group)

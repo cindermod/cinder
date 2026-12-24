@@ -856,11 +856,14 @@ def write_preload(rt, so):
         os.remove(path)
 
 
-def for_runtime(m):
+def for_runtime(m, phoenix):
     """vp-symbols.json: the map, and "not_found", what this Cinder looks for on Linux and the map doesn't have. A function
-    in neither is one that Cinder has nothing for on Linux yet (runtime/core/symbols.cpp, core/features.h)."""
+    in neither is one that Cinder has nothing for on Linux yet (runtime/core/symbols.cpp, core/features.h). "release" is
+    Discord's version number, left out when it can't be read; "version" stays the hash's, which names the map."""
     import cinder_symbols   # plain data
-    return {**m, "not_found": sorted(set(cinder_symbols.declared("l")) - set(m["symbols"]))}
+    release = phoenix_release(phoenix)
+    return {**m, "not_found": sorted(set(cinder_symbols.declared("l")) - set(m["symbols"])),
+            **({"release": release} if release else {})}
 
 
 def prepare(phoenix, runtime, root, rescan=False):
@@ -887,7 +890,7 @@ def prepare(phoenix, runtime, root, rescan=False):
     os.replace(so + ".new", so)
     write_preload(rt, so)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
-        json.dump(for_runtime(m), f, indent=2)
+        json.dump(for_runtime(m, phoenix), f, indent=2)
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     import mapapply   # (symbol_map put this folder on sys.path)
     if any(err == mapapply.NOT_LOOKED_FOR for _, err in errors):
@@ -2225,7 +2228,7 @@ def print_health(root):
     if h:
         hooks = [e for e in h.get("entries", []) if e.get("kind") == "hook"]
         bad = [e for e in h.get("entries", []) if not e.get("ok")]
-        print(f"  health     last start {when} on {h.get('build') or '?'}: "
+        print(f"  health     last start {when} on {h.get('release') or h.get('build') or '?'}: "
               f"{sum(1 for e in hooks if e.get('ok'))} of {len(hooks)} hooks on, {len(bad)} lookups or hooks failed")
         for e in bad[:30]:
             print(f"             off: {e.get('kind')} {e.get('name')}: {e.get('why', '')}")

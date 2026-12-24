@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
                     "no_head": {"rva": 32},
                     "zero": {"rva": 0, "head": "55"},
                     "odd": {"rva": 16, "head": "554"}}})", g_image);
-    CHECK(std::string(cinder_build()) == "phoenix-2.0.999");
+    CHECK(std::string(cinder_build()) == "phoenix-2.0.999" && !*cinder_release());
     CHECK(cinder_symbol("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol_opt("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol("moved") == nullptr);               // bytes differ on this build
@@ -180,13 +180,15 @@ int main(int argc, char** argv) {
         CHECK(want("toast") == "missing: not found: absent");
         cinder_feature_try("toast", [] { return cinder_symbol_opt("moved") != nullptr; });   // there, but another function
         CHECK(want("toast") == "missing: not found: moved");
-        const std::string text = R"({"symbols": {"moved": {"rva": 16, "head": "90909090"}}, "not_found": ["sought", 5]})";
+        CHECK(!nlohmann::json::parse(cinder_health_json()).contains("release"));
+        const std::string text = R"({"release": "2.0.20261217224052.105", "symbols": {"moved": {"rva": 16, "head": "90909090"}}, "not_found": ["sought", 5]})";
         cinder_symbols_load(text, g_image);
         cinder_feature_try("a", [] { return cinder_symbol_opt("sought") && cinder_symbol_opt("x"); });
         cinder_feature_try("b", [] { return cinder_symbol_opt("unsought") != nullptr; });
         cinder_feature_try("c", [] { return cinder_symbol_opt("moved") != nullptr; });
         CHECK(want("a") == "missing: not found: sought" && want("b") == "no: not looked for on this platform: unsought" && want("c") == "missing: not found: moved");
         nlohmann::json h = nlohmann::json::parse(cinder_health_json());
+        CHECK(std::string(cinder_release()) == "2.0.20261217224052.105" && h["release"] == cinder_release());
         CHECK(h["features"]["b"] == (nlohmann::json{{"state", "no"}, {"why", "not looked for on this platform: unsought"}}));
         CHECK(h["features"]["text.dmRow"] == (nlohmann::json{{"state", "yes"}}) && !h.contains("plugins"));
         cinder_health_plugins("{");   // not a list: nothing
@@ -213,7 +215,7 @@ int main(int argc, char** argv) {
     // Not JSON: no symbols, no crash.
     cinder_symbols_load("{\"symbols\": {\"a\": ", g_image);
     CHECK(cinder_symbol_opt("a") == nullptr);
-    CHECK(*cinder_build() == 0);
+    CHECK(*cinder_build() == 0 && !*cinder_release());
 #ifdef __linux__
     CHECK(cinder_symbol_opt("rust_dealloc") != nullptr);    // built in on Linux, never in the map
     // A map from another build: an rva past the image's end is refused before its head is read.

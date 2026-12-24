@@ -79,9 +79,21 @@ def test_entries_of_a_wrong_shape_are_left_out():
     assert linux_features.status_lines(None) is None and linux_features.status_lines([]) is None
 
 
-def test_the_map_for_the_runtime_names_what_was_looked_for():
+def test_the_map_for_the_runtime_names_what_was_looked_for(tmp_path):
     import cinder_symbols
+    phoenix = tmp_path / "discord-phoenix"
+    phoenix.write_bytes(b"\x7fELF no release number")
     names = cinder_symbols.declared("l")
     m = {"version": "linux-0123456789ab", "symbols": {names[0]: {"rva": 1, "head": "55"}}, "fields": {}}
-    made = linux.for_runtime(m)
+    made = linux.for_runtime(m, str(phoenix))
     assert made["not_found"] == sorted(set(names) - {names[0]}) and {k: made[k] for k in m} == m and "not_found" not in m
+    assert "release" not in made and "release" not in linux.for_runtime(m, str(tmp_path / "gone"))
+
+
+def test_discords_release_number_goes_beside_the_name_of_the_map(tmp_path):
+    phoenix = tmp_path / "discord-phoenix"
+    phoenix.write_bytes(b"\x7fELF..discord-desktop-phoenix@2.0.20261217224052.105\0..")
+    made = linux.for_runtime({"version": "linux-0123456789ab", "symbols": {}, "fields": {}}, str(phoenix))
+    assert (made["version"], made["release"]) == ("linux-0123456789ab", "2.0.20261217224052.105")
+    assert "last start" in printed(tmp_path, HEALTH) and " on linux-0123456789ab: " in printed(tmp_path, HEALTH)
+    assert " on 2.0.20261217224052.105: " in printed(tmp_path, {**HEALTH, "release": made["release"]})

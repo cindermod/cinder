@@ -25,6 +25,7 @@ State& st() { static State* s = new State; return *s; }
 
 std::string report_locked(State& s) {
     nlohmann::json j = {{"build", cinder_build()}, {"entries", nlohmann::json::array()}};
+    if (*cinder_release()) j["release"] = cinder_release();
     int off = 0;
     for (const auto& [key, e] : s.entries) {
         nlohmann::json x = {{"kind", key.first}, {"name", key.second}, {"ok", e.ok}};
