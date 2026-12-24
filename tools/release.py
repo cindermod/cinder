@@ -683,7 +683,7 @@ def print_plan(plan, args, out=sys.stdout):
     else:
         p("Dry run: nothing was sent anywhere. With --draft this would:")
         p(f"  1. check: clean tree, version from the commit titles, commit {(plan['head'] or '?')[:12]} on {args.repo}'s")
-        p(f"     default branch, no tag or release {plan['tag']} yet, every asset present and built from this commit")
+        p(f"     main, no tag or release {plan['tag']} yet, every asset present and built from this commit")
         p("     and the signed folder (--signed) byte by byte the release made here")
         p(f"  2. create a DRAFT release {plan['tag']} (target {(plan['head'] or '?')[:12]}, the notes above)")
         p(f"  3. upload {len(plan['assets'])} assets and the signed folder's {', '.join(SIGNED_ASSETS)}, then download each one back and check its size and sha256")
@@ -900,11 +900,13 @@ def origin_is(url, repo):
     return found is not None and found.lower() == repo.lower()
 
 
-def default_branch(gh, args):
-    """The repo's default branch, after fetching it and the tags from origin (so the notes start at
-    the newest tag and the branch check sees what GitHub has). Raises GitHubError."""
-    info = gh.request("GET", f"/repos/{args.repo}")
-    branch = (info or {}).get("default_branch") or "main"
+RELEASE_BRANCH = "main"   # GitHub's default branch is develop: new work goes there first
+
+
+def fetch_release_branch(args):
+    """RELEASE_BRANCH, after fetching it and the tags from origin (so the notes start at the newest
+    tag and the branch check sees what GitHub has). Raises GitHubError."""
+    branch = RELEASE_BRANCH
     rc, url = _run_git("remote", "get-url", "origin")
     if rc != 0 or not origin_is(url, args.repo):
         raise GitHubError(f"the git remote 'origin' is not github.com/{args.repo} ({url.strip() or 'none'})")
@@ -1057,7 +1059,7 @@ def main(argv=None):
             return 1
         gh = GitHub(args.repo, token)
         try:
-            branch = default_branch(gh, args)   # also fetches the tags, before the notes are written
+            branch = fetch_release_branch(args)   # also fetches the tags, before the notes are written
         except GitHubError as e:
             print(f"error: {e}", file=sys.stderr)
             return 1

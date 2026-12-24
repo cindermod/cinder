@@ -67,9 +67,10 @@ The `--cinder-min` in the schedule has to be raised by hand when a Cinder releas
 
 ## Signing
 
-**By hand** is the normal way, with one password for all maps:
+**By hand** is the normal way, with the key typed or pasted once for all maps:
 
 ```
+python tools/mappipeline.py key-check                 # is it the right key? Signs and stores nothing
 python tools/mappipeline.py sign --all <root>/maps
 python tools/mappipeline.py publish <root>/maps --out <tree> [--to maps@example.com:/srv/maps]
 ```
@@ -103,7 +104,7 @@ Only the automatic signer needs one. The maintainer stores it once, as the signe
 python tools/mappipeline.py key-setup [--key-store PATH]
 ```
 
-It asks for the map signing password without echo, checks that its key is `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise), and stores the key; the password itself is not kept. Nothing prints either. A key at another PATH leaves a note next to the usual place, without the key in it, so that the map job notices that this user has one.
+It asks for the key (32 random bytes in base64) without echo, checks that it belongs to `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise), and stores it. Nothing prints it. A key at another PATH leaves a note next to the usual place, without the key in it, so that the map job notices that this user has one.
 
 - **Windows:** a DPAPI blob (CurrentUser) in `%LOCALAPPDATA%\Cinder\map-signing\key.dpapi`. Only that Windows user on that machine can open it; a copy of the file elsewhere is useless.
 - **Linux / macOS:** the seed in base64 in `~/.config/cinder/map-signing/key`, mode 0600 in a 0700 folder. A key file another user owns or others can read is refused, and so is one in a folder others can write.
@@ -118,9 +119,15 @@ To rebuild the latest build of a target, move its `<name>.json` out of `<root>/m
 
 ## Rotating the key
 
-When the key may be known to someone else (see SECURITY.md), or just to rotate it:
-1. Make a new, long and random map signing password. Put the public key it gives in `patcher/map_pubkey.py` in a Cinder release, and say so in the release notes.
-2. Where the key is stored for the signer, delete the old key file and run `key-setup` with the new password. Maps signed with the old key aren't published any more (`publish` checks every signature against `map_pubkey.py`). Sign the unsigned maps in the job's `<root>/maps` again.
-3. Clients with the old release refuse maps signed with the new key and scan locally until they update; clients with the new release refuse maps signed with the old key.
+Every Cinder trusts one map key, so the new key, the maps and the release go together:
+
+1. Make 32 random bytes offline and keep them in base64. Put the public key into `patcher/map_pubkey.py`, and check with `key-check` that the two belong together. Everything in the release is built from that commit.
+2. Put the maps that stay into one folder: the new ones, and the old ones that are still needed. For each old one, check with the **old** public key that it is the published one, and that its content is right. Then take its signature out. `sign --all` complains about a map that still has the old one.
+3. Sign the folder with `sign --all`, and publish it into an **empty** tree. Maps with the old signature never get into it. Compare the tree with the list from step 2, and try the new release with it as a local folder before anything is uploaded.
+4. Upload the maps right before the release. Until people update, their Cinder refuses the new maps and scans Discord itself, or uses the map it already has. A new Cinder refuses the old maps in the same way.
+5. A map that is only on the server, and not in the new index, isn't used by anybody any more. Delete it later.
+6. Where the key is stored for the automatic signer, delete the old key file and run `key-setup` with the new one.
+
+If somebody else may know the old key, don't use step 2 for old maps: make them again. Then also follow [SECURITY.md](../SECURITY.md). Say it in the release notes in both cases.
 
 Tests: `tools/test_mapjob.py` (a fake fetch), `tools/test_mapsign.py` (hostile maps, a made-up key), `tools/test_mapkey.py` (a made-up key; DPAPI on Windows).
