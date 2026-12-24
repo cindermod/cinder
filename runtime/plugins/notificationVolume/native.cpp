@@ -21,7 +21,9 @@
 // While the plugin is on, a sound's amplitude is Phoenix's times the setting / 100, as in Vencord:
 // at 50 it is half. Phoenix squares the volume it is given, so its volume is multiplied by the
 // square root of the setting / 100 (for_square); not yet for the ring, whose curve is not measured
-// (for_ring). The player's volume is also kept within [0, 1]. At 100 (or unset) Phoenix's call goes
+// (for_ring). Where Phoenix hands the player's sounds and the ring on to its voice engine (Linux, its
+// "audio backend .. backend=Engine"), they reach voice_sound_play or voice_sound_loop with the volume
+// they were sent with: marked() keeps them from being scaled a second time. The player's volume is also kept within [0, 1]. At 100 (or unset) Phoenix's call goes
 // through unchanged.
 #include <windows.h>
 #include <atomic>
@@ -83,7 +85,13 @@ float for_square(float f) { return std::sqrt(f); }
 
 // The same for the ring's command (sound_send), not measured below 100 yet: taken as linear. If it
 // turns out squared too, this returns for_square(f).
+// On Linux the ring is played by the voice engine (seen on 2.0.102170: voice_sound_loop gets its volume),
+// whose volume is squared.
+#if defined(__linux__) && !defined(CINDER_WIN64_SLOTS)   // (the test has Windows' places on every system)
+float for_ring(float f) { return for_square(f); }
+#else
 float for_ring(float f) { return f; }
+#endif
 
 // A volume times what one of the two above gave; negative or NaN: silent.
 float scaled(float volume, float f) {
@@ -91,12 +99,32 @@ float scaled(float volume, float f) {
     return v >= 0.0f ? v : 0.0f;
 }
 
+// A volume scaled here has these last 12 bits: it moves by less than 0.05 %, which nobody hears, and
+// Phoenix passes the float on as it is, so a later hook sees it was done.
+constexpr uint32_t kMarkBits = 0xfff, kMark = 0x5a5;
+
+bool marked(float v) {
+    uint32_t bits;
+    memcpy(&bits, &v, 4);
+    return (bits & kMarkBits) == kMark;
+}
+
+float mark(float v) {
+    if (v == 0.0f) return v;   // silent stays silent, also when scaled again
+    uint32_t bits;
+    memcpy(&bits, &v, 4);
+    bits = (bits & ~kMarkBits) | kMark;
+    memcpy(&v, &bits, 4);
+    return v;
+}
+
 u64 __fastcall play_hook(u64 a1, u64 a2, u64 a3, float volume, u64 a5, u64 a6, u64 a7, u64 a8) {
     float f = factor();
     if (f == 1.0f) return g_play_orig(a1, a2, a3, volume, a5, a6, a7, a8);
     // (the limit is Phoenix's own top: a volume up to 1 never reaches it, as the root is under 1)
     float v = scaled(volume, for_square(f));
-    return g_play_orig(a1, a2, a3, v > 1.0f ? 1.0f : v, a5, a6, a7, a8);
+    constexpr float kTop = 0.99999994f;   // the last below 1: marking it stays below too
+    return g_play_orig(a1, a2, a3, mark(v > kTop ? kTop : v), a5, a6, a7, a8);
 }
 
 // The pre-hooked functions, and where each has its volume.
@@ -105,7 +133,7 @@ constexpr int kKinds = 3;
 constexpr const char* kSymbols[kKinds] = {"sound_send", "voice_sound_play", "voice_sound_loop"};
 constexpr u64 kRingTag = 0x8000000000000000ull;
 constexpr size_t kRingVolume = 0x18;
-#if defined(__linux__) && !defined(CINDER_WIN64_SLOTS)   // (the test has Windows' places on every system)
+#if defined(__linux__) && !defined(CINDER_WIN64_SLOTS)
 constexpr ptrdiff_t kPlayVolume = -kPrehookXmm0, kLoopVolume = -kPrehookXmm0;   // the only float: in xmm0, as the stub saved it
 #else
 constexpr ptrdiff_t kPlayVolume = 9 * 8, kLoopVolume = 5 * 8;   // stack slot n is at entry rsp + 8n
@@ -131,7 +159,8 @@ void __cdecl on_sound(uintptr_t kind, uintptr_t rcx, uintptr_t, uintptr_t, uintp
     if (!at) return;
     float v;
     memcpy(&v, at, 4);
-    v = scaled(v, kind == kSend ? for_ring(f) : for_square(f));
+    if (marked(v)) return;   // came through the player or the ring's command
+    v = mark(scaled(v, kind == kSend ? for_ring(f) : for_square(f)));
     memcpy(at, &v, 4);
 }
 
