@@ -28,6 +28,8 @@ def stub_path(t, pm):
 
 def install_sh(path, script):
     """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
+    if os.name == "nt":
+        raise unittest.SkipTest("runs install.sh with /bin/sh")
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
         lib, entry = f.read().rstrip("\n").rsplit("\n", 1)
     if entry != 'main "$@"':
