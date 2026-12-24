@@ -10,7 +10,7 @@ without a Discord installation.
 | --- | --- |
 | [launcher](../launcher/) | The everyday launcher. It finds Phoenix, prepares Cinder when needed and starts the client. |
 | [patcher](../patcher/) | The tools that identify a Discord build and prepare Cinder’s copy. See [Discord updates](discord-updates.md) for what changes between builds. |
-| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `vpcore.dll` with C++ and MSVC. |
+| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `cindercore.dll` with C++ and MSVC. |
 | [runtime/core](../runtime/core/) | Startup in `vpcore.cpp`, settings, probes and the plugin registry in `plugins.cpp`. |
 | [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
 | [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |
@@ -88,7 +88,7 @@ Run `python launcher\cinder.py --help` for the full list.
 
 `--app-access` applies the patch for Discord's access gate and fails where it isn’t ported. A source
 build leaves the gate alone without it. `install.ps1` turns the patch on in `launcher.json`
-(`"app_access": true`) unless you pass `-Gate Leave`. See [Discord’s access gate](install.md#discords-access-gate).
+(`"app_access": true`) unless you say no or pass `-Gate Leave`, and so does CinderInstaller.exe unless you clear its checkbox. See [Discord’s access gate](install.md#discords-access-gate).
 
 ### Development loop
 
@@ -177,7 +177,8 @@ Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer i
 The doctor checks notification, clipboard, dialog, URL and network support.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests
-and incoming and outgoing event rewrites. Instant delivery, message decorations,
+and incoming and outgoing event rewrites. Text takes plugin colours: deleted messages in red,
+role colours on mentions, role headers and typing names, code themes. Instant delivery, message decorations,
 context menus, slash commands and toasts are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
@@ -190,7 +191,7 @@ Use a fresh virtual environment outside the repository.
 ```sh
 python3 -m venv "$HOME/.venvs/cinder-build"
 source "$HOME/.venvs/cinder-build/bin/activate"
-python -m pip install numpy capstone pyinstaller
+python -m pip install numpy capstone truststore pyinstaller
 bash runtime/platform/mac/build.sh
 PYTHON="$(command -v python)" bash installer/mac/build.sh
 ```

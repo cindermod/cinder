@@ -5,7 +5,9 @@ release's `linux.py --install` is a stand-in that puts its app in place (or fail
 list is read. On Linux the launcher script's two calls are run too, with a stand-in linux.py.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
-import contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -13,7 +15,14 @@ sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
 import linux_update as LU  # noqa: E402
 U = LU.U
+sys.path.insert(0, os.path.join(REPO, "install"))
+import sign_release  # noqa: E402
 
+SEED = bytes(range(32))   # a made-up release key: every release here is really signed and checked
+TEST_KEY = "ssh-ed25519 " + base64.b64encode(
+    U._ssh_string(b"ssh-ed25519") + U._ssh_string(sign_release.ed25519.public_key(SEED))).decode()
+_key = mock.patch.object(U, "RELEASE_KEY", TEST_KEY)
+setUpModule, tearDownModule = _key.start, _key.stop   # only while these tests run: the launcher's tests share the module
 BASE = "https://example.test/dl"
 OLD, NEW = "0.14.0+abc", "0.15.0+def"
 DISCORD = "2.0.101989"
@@ -38,6 +47,8 @@ def bundle_tar(version=NEW, extra=(), drop=()):
 
 
 class Web:
+    seed = SEED
+
     def __init__(self, version="0.15.0", build=NEW, builds=(DISCORD,), unlisted="try", tar=None, **extra):
         self.files = {"cinder-linux-x86_64.tar.gz": tar or bundle_tar(build), "install.sh": b"#!/bin/sh\n# install.sh " + version.encode()}
         roles = {"cinder-linux-x86_64.tar.gz": ("linux", "x86_64", "bundle"), "install.sh": ("any", "any", "script")}
@@ -52,6 +63,8 @@ class Web:
         self.asked = []
 
     def open(self, url, timeout=60):
+        if url == BASE + "/manifest.json.sig" and self.seed:
+            return io.BytesIO(sign_release.signature(self.seed, json.dumps(self.manifest).encode(), b"cinder-release-json")), url
         self.asked.append(url)
         if url == BASE + "/manifest.json":
             return io.BytesIO(json.dumps(self.manifest).encode()), url
@@ -156,8 +169,32 @@ def test_only_a_release_install_is_updated():
     h = Home(source="/src/cinder")
     w = Web()
     assert h.tick(w) == 0 and not w.asked
-    assert "cinder --update" in h.state()["error"]
+    assert " --update updates it" in h.state()["error"]
     assert h.apply() == 0 and not h.runs
+
+
+def test_the_texts_name_a_command_that_works():
+    which, env = shutil.which, {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+    try:
+        h = Home("notify")
+        launcher = h.conf["launcher"]
+        # the user's home folder: somewhere else, and one the launcher is in (~/bin/cinder)
+        for home in (os.path.join(h.t, "elsewhere"), h.t):
+            os.environ.update(HOME=home, USERPROFILE=home)
+            path = "~/bin/cinder" if home == h.t and os.name == "posix" else linux.shlex.quote(launcher)
+            for found, want in ((None, path), ("/other/cinder", path), (launcher, "cinder")):
+                shutil.which = lambda name, found=found: found
+                n = Home("notify")
+                n.conf["launcher"] = launcher
+                linux.save_conf(n.root, n.conf)
+                n.tick(Web())
+                assert f"`{want} --update-now`" in n.told[0][1] and f"`{want} --updates auto`" in n.told[0][1], n.told
+        shutil.which = lambda name: None
+        assert linux.cinder_command() == "~/.local/bin/cinder"
+    finally:
+        shutil.which = which
+        for k, v in env.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
 
 
 # ---------------------------------------------------------------- check and stage
@@ -466,8 +503,74 @@ def test_no_install_while_discord_runs_or_when_not_asked():
 
 def test_no_install_while_another_start_holds_the_lock():
     h = staged_home()
-    with U.file_lock(h.paths.lock):
+    with U.file_lock(h.paths.lock), mock.patch.object(LU, "INSTALL_WAIT", 1):
         assert h.apply(now=2000) == 0 and not h.runs
+
+
+def test_two_starts_at_once_install_an_update_once():
+    """The launcher asks for it before it takes start.lock. The second one waits here, installs nothing, and then goes on
+    with the launcher the first one wrote. Another try that failed leaves it the old one, which works too."""
+    import threading
+    for works in (True, False):
+        h, second = staged_home(), []
+        install, going, looked = h.install, threading.Event(), threading.Event()
+        held = U.lock_held
+
+        def lock_held(path):
+            got = held(path)
+            if got:
+                looked.set()
+            return got
+
+        def slow(cmd, env):   # the other start comes while the new release is going in
+            going.set()
+            assert looked.wait(20)      # (it found the lock taken)
+            time.sleep(0.5)
+            assert second == []         # and still waits
+            return install(cmd, env) if works else 1
+
+        def other():
+            assert going.wait(20)
+            second.append(LU.apply_staged(h.root, h.lx(), run=install, now=2000, tell=lambda *a: None))
+        t = threading.Thread(target=other)
+        with mock.patch.object(U, "lock_held", lock_held):
+            t.start()
+            first = LU.apply_staged(h.root, h.lx(), run=slow, now=2000, tell=lambda *a: None)
+            t.join(30)
+        assert (first, second) == (LU.EXIT_RELAUNCH if works else 0, [LU.EXIT_RELAUNCH]), (works, first, second)
+        assert len(h.runs) == (1 if works else 0) and h.read("app", "VERSION").strip() == (NEW if works else OLD)
+        # it starts the launcher again once, not over and over
+        assert h.apply(now=2000) == 0 and len(h.runs) == (1 if works else 0)
+
+
+def test_a_short_look_at_the_lock_does_not_cost_the_install():
+    """Another start tries update.lock for a moment, just when this one wants it: the release still goes in now."""
+    import threading
+    h, held = staged_home(), threading.Event()
+
+    def look():
+        with U.file_lock(h.paths.lock, timeout=0):
+            held.set()
+            time.sleep(0.5)
+    t = threading.Thread(target=look)
+    with mock.patch.object(LU, "_installing_elsewhere", return_value=False):    # (it had looked before that)
+        t.start()
+        assert held.wait(20)
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH and len(h.runs) == 1
+    t.join(20)
+
+
+def test_a_start_does_not_wait_for_a_check():
+    """It has update.lock too, and may download for minutes. Nor longer than INSTALL_WAIT for an install."""
+    h = staged_home()
+    t0 = time.monotonic()
+    with U.file_lock(h.paths.lock, timeout=0):
+        U.update_state(h.paths, lambda st: st.__setitem__("state", "checking"))
+        assert h.apply(now=2000) == 0 and time.monotonic() - t0 < 5
+        U.update_state(h.paths, lambda st: st.__setitem__("state", "applying"))
+        with mock.patch.object(LU, "INSTALL_WAIT", 1):
+            assert h.apply(now=2000) == 0 and time.monotonic() - t0 >= 1
+    assert not h.runs
 
 
 # ---------------------------------------------------------------- exactly the build asked for
@@ -561,6 +664,17 @@ class Racing(Web):
             self.during, during = None, self.during
             during()
         return super().open(url, timeout)
+
+
+def test_a_release_signed_with_another_key_is_not_offered():
+    for seed in (bytes(32), None):   # another key, no signature on the server
+        h, w = Home("auto"), Web()
+        w.seed = seed
+        h.tick(w, now=1000)
+        st = h.state()
+        assert st["state"] == "failed" and "latest" not in st, st
+        assert w.asked == [BASE + "/manifest.json"] + ([] if seed else [BASE + "/manifest.json.sig"])
+        assert ("404" in st["error"]) == (seed is None), st
 
 
 def test_an_install_clicked_during_a_check_is_for_the_offer_on_screen():
@@ -1055,6 +1169,7 @@ CUT = """
 import os, sys
 sys.path[:0] = sys.argv[1:3]
 import test_linux_update as T
+T.setUpModule()     # (this process signs and trusts with the made-up key too)
 paths, cut, rename = T.U.Paths(sys.argv[3]), int(sys.argv[4]), T.U._rename
 
 def counted(src, dst, *a):
@@ -1360,6 +1475,7 @@ def test_a_click_given_back_without_links_never_replaces_a_newer_one():
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
+    setUpModule()
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
             try:

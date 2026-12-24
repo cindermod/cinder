@@ -3,7 +3,8 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
-import contextlib, io, os, shutil, subprocess, sys, tempfile, types
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -232,6 +233,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         return   # (runs the launcher with sh)
     with temp_home() as h:
         data, app = os.path.join(h.home, "data"), os.path.join(h.home, "app", "patcher")
+        os.mkdir(data, 0o700)
         write(os.path.join(data, "launcher.log"), "2026-12-22 12:00:01,250 INFO SECRET\n")
         write(os.path.join(data, "vpcore.log"), "12:00:01.250 SECRET\n")
         write(os.path.join(data, "redirect.log"), "12:00 my own letter\n")
@@ -242,7 +244,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         cli = write(os.path.join(app, "linux.py"), "import os, sys, time\n"
                     "os.write(2, b'scan of /home/SEC'); time.sleep(0.2); os.write(2, b'RET/bin 1234567890'); os.write(1, b'12345678\\n')\n"  # private-check: ok, made up
                     "sys.exit(1)\n")
-        write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py")).read())
+        write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py"), encoding="utf-8").read())
         phoenix = write(os.path.join(h.home, "bin", "phoenix"), "#!/bin/sh\necho started\n", 0o755)
         conf = {"python": sys.executable, "cli": cli, "phoenix": phoenix, "runtime": os.path.join(h.home, "libcinder.so"),
                 "version": "0.9.0", "desktop_id": "none", "launcher": os.path.join(h.home, "bin", "cinder")}
@@ -254,7 +256,8 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         assert text == linux.buildinfo.LOG_FIRST + "from https://site.example end\nin /home/~/x\nscan of /home/~/bin :id\n", text  # private-check: ok, made up
         assert open(os.path.join(data, "vpcore.log")).read() == linux.buildinfo.LOG_FIRST
         assert open(os.path.join(data, "redirect.log")).read() == "12:00 my own letter\n"
-        assert os.listdir(os.path.join(data, "runtime")) == []
+        # nothing of what the helpers said, only the marks of a start that failed (with flock)
+        assert set(os.listdir(os.path.join(data, "runtime"))) == ({"start.lock", "start.stock"} if shutil.which("flock") else set())
 
 
 def test_the_check_before_a_start_gets_the_data_folder():
@@ -265,6 +268,7 @@ def test_the_check_before_a_start_gets_the_data_folder():
     with temp_home() as h:
         del os.environ["CINDER_DATA_DIR"]       # as for a start from the menu
         data, out = os.path.join(h.home, "else where"), os.path.join(h.home, "out")
+        os.mkdir(data, 0o700)
         write(os.path.join(data, "install.sh"), f'echo "$CINDER_DATA_DIR" "$@" >>"{out}"\n')
         ok = write(os.path.join(h.home, "true"), "#!/bin/sh\nexit 0\n", 0o755)
         conf = {"python": ok, "cli": "linux.py", "phoenix": ok, "runtime": write(os.path.join(h.home, "libcinder.so"), ""),
@@ -377,6 +381,8 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
         write(os.path.join(h.root, "installer-undo"), f"restore\t{backup}\t{blocked}/discord\n")
         write(os.path.join(h.root, "settings.json"), "{}")
         write(os.path.join(h.root, "linux.json"), "{}")
+        write(os.path.join(h.root, "app", "patcher", "linux.py"), "x")
+        write(os.path.join(h.home, ".local", "bin", "cinder"), "# linux.py --install\n")
         saved = os.remove
         def remove(p, *a, **k):
             if os.path.basename(p) == "settings.json":
@@ -386,47 +392,399 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
-                linux.uninstall(h.root, purge=True, force=True)
+                assert linux.uninstall(h.root, purge=True, force=True) == 1
         finally:
             os.remove = saved
-        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo", "settings.json"]
+        assert sorted(os.listdir(h.root)) == ["app", "backup", "installer-undo", "linux.json", "settings.json"]
         assert f"could not remove {os.path.join(h.root, 'settings.json')}" in err.getvalue()
-        assert "except backup, installer-undo, settings.json" in err.getvalue()
+        assert f"not completely uninstalled: settings.json in {h.root}" in err.getvalue()
+        launcher = os.path.join(h.home, ".local", "bin", "cinder")
+        assert os.path.isfile(launcher)                       # what a second try starts from is still there
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert linux.uninstall(h.root, purge=True, force=True) == 1   # Cinder is gone, the user's file is not back
+        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"] and not os.path.exists(launcher)
 
 
 def test_undo_links():
-    """The same cases as install/tests/run_sh.sh (linux-real-undo-links): a link whose own text
-    carries the marker is the installer's and goes (also dangling); a link to a file with the
-    marker is not (the installer writes files, never such a link) and stays, as does a file
-    without it. A restore treats a link, dangling or not, as there."""
+    """The same cases as install/tests/run_sh.sh (linux-real-undo-links): the installer writes files, never links,
+    so a link in the place of its `discord` is somebody's and stays, whatever its text or its target holds, as does
+    a file without the marker. A restore treats a link, dangling or not, as there."""
     if os.name == "nt":
         return   # (links: posix)
+    for there in ("ours", "link with the marker in its text", "link to a file with the marker", "their file", "nothing"):
+        for saved in ("link", "file"):
+            with temp_home() as h:
+                cmd = os.path.join(h.home, "bin", "discord")
+                backup = os.path.join(h.root, "backup", "bin", "discord")
+                for d in (cmd, backup):
+                    os.makedirs(os.path.dirname(d))
+                if saved == "link":
+                    os.symlink(os.path.join(h.home, "gone", "original"), backup)
+                else:
+                    write(backup, "# the user's own\n")
+                if there == "ours":
+                    write(cmd, "# cinder-install\n")
+                elif there == "link with the marker in its text":
+                    os.symlink(os.path.join(h.home, "gone", "cinder-install-wrapper"), cmd)
+                elif there == "link to a file with the marker":
+                    os.symlink(write(os.path.join(h.home, "their-copy"), "# cinder-install\n"), cmd)
+                elif there == "their file":
+                    write(cmd, "# newer\n")
+                was = os.readlink(cmd) if os.path.islink(cmd) else None
+                lines = [f"restore\t{backup}\t{cmd}", f"remove\t{cmd}\tcinder-install"]
+                write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
+                with contextlib.redirect_stderr(io.StringIO()):
+                    left = linux.undo_installer_extras(h.root)
+                if there in ("ours", "nothing"):
+                    assert left == [] and not os.path.lexists(backup), (there, saved)
+                    assert (os.readlink(cmd) == os.path.join(h.home, "gone", "original")) if saved == "link" else \
+                        (open(cmd).read() == "# the user's own\n"), (there, saved)
+                else:   # the user's own is still in backup/, and what is there now is untouched
+                    assert left == lines[:1] and os.path.lexists(backup), (there, saved)
+                    assert (os.readlink(cmd) == was) if was else (open(cmd).read() == "# newer\n"), (there, saved)
+
+
+def test_uninstall_keeps_what_a_second_try_needs():
+    """A file in the way of the user's own, or its backup gone: not done, so the line, the backup and
+    the script that can try again stay, also with --purge. The same as install/tests/test_uninstall_keeps.sh."""
+    for how, says in (("in the way", "something else is at"), ("backup gone", "is gone")):
+        for purge in (False, True):
+            with temp_home() as h:
+                cmd = os.path.join(h.home, ".local", "bin", "discord")
+                backup = os.path.join(h.root, "backup", "bin", "discord")
+                os.makedirs(os.path.dirname(backup))
+                write(cmd if how == "in the way" else os.path.join(h.home, "x"), "# newer\n")
+                if how == "in the way":
+                    write(backup, "# the user's own\n")
+                line = f"restore\t{backup}\t{cmd}\n"
+                write(os.path.join(h.root, "installer-undo"), line)
+                for f in ("install.sh", "install.conf", "linux.json"):
+                    write(os.path.join(h.root, f), "{}")
+                err = io.StringIO()
+                old = os.environ.get("CINDER_INSTALLER")
+                os.environ["CINDER_INSTALLER"] = "1"   # (else it hands over to install.sh)
+                try:
+                    with contextlib.redirect_stderr(err):
+                        linux.uninstall(h.root, purge=purge, force=True)
+                finally:
+                    os.environ.pop("CINDER_INSTALLER") if old is None else os.environ.__setitem__("CINDER_INSTALLER", old)
+                assert sorted(os.listdir(h.root)) == (["backup"] if how == "in the way" else []) + \
+                    ["install.conf", "install.sh", "installer-undo"], (how, purge)
+                assert open(os.path.join(h.root, "installer-undo")).read() == line
+                assert os.path.isfile(backup) == (how == "in the way") and says in err.getvalue()
+
+
+def test_a_lost_record_is_not_nothing_to_do():
+    """installer-undo missing or cut off: what linux_mode makes is found by itself. linux.json gone: saved
+    menu entries of any desktop id go back. Nothing of the user's goes with backup/."""
+    for undo in (None, "", "remove\t/x\nrestore\t/a\t/tmp/nowhere-cut"):
+        with temp_home() as h:
+            cmd = write(os.path.join(h.home, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n")
+            backup = write(os.path.join(h.root, "backup", "bin", "discord"), "# the user's own\n")
+            apps = linux.apps_dir()
+            entry = write(os.path.join(apps, "dev.inimi.Cinder.desktop"), "X-Cinder=true\n")
+            saved = write(os.path.join(h.root, "backup", "applications", "my.discord.desktop"), "[Desktop Entry]\nName=Mine\n")
+            write(os.path.join(apps, "my.discord.desktop"), linux.MARK + "\n")
+            write(os.path.join(h.root, "linux.json"), '{"desktop_id": "my.disc')
+            if undo is not None:
+                write(os.path.join(h.root, "installer-undo"), undo)
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.uninstall(h.root, purge=True, force=True)
+            assert open(cmd).read() == "# the user's own\n" and not os.path.exists(entry)
+            assert open(os.path.join(apps, "my.discord.desktop")).read() == "[Desktop Entry]\nName=Mine\n"
+            assert not os.path.exists(backup) and not os.path.exists(saved)
+
+
+def test_a_second_install_adds_a_backup_and_never_replaces_the_first():
     with temp_home() as h:
-        b = os.path.join(h.home, "bin")
-        backup = os.path.join(h.root, "backup")
-        os.makedirs(b)
-        os.makedirs(backup)
-        write(os.path.join(h.home, "ours-file"), "# cinder-install\n")
-        os.symlink(os.path.join(h.home, "gone", "cinder-install-wrapper"), os.path.join(b, "ours-link"))
-        write(os.path.join(h.home, "their-copy"), "# cinder-install\n")
-        os.symlink(os.path.join(h.home, "their-copy"), os.path.join(b, "their-link"))
-        write(os.path.join(b, "their-file"), "# the user own\n")
-        os.symlink(os.path.join(h.home, "gone", "original"), os.path.join(backup, "dangling"))
-        os.symlink(os.path.join(h.home, "gone", "theirs"), os.path.join(b, "taken"))
-        write(os.path.join(backup, "taken"), "x\n")
-        lines = [f"remove\t{os.path.join(h.home, f)}\tcinder-install"
-                 for f in ("ours-file", "bin/ours-link", "bin/their-link", "bin/their-file")]
-        lines += [f"restore\t{os.path.join(backup, 'dangling')}\t{os.path.join(b, 'restored')}",
-                  f"restore\t{os.path.join(backup, 'taken')}\t{os.path.join(b, 'taken')}"]
+        name = linux.desktop_files({})[0]
+        path = os.path.join(linux.apps_dir(), name)
+        folder = os.path.join(h.root, "backup", "applications")
+        for text in ("Name=First\n", "Name=Second\n", "Name=First\n"):
+            write(path, text)                                   # the user's own, again and again
+            linux.write_desktop(h.root, "/bin/cinder", {})
+            assert linux.is_ours(path)
+        assert {n: open(os.path.join(folder, n)).read() for n in os.listdir(folder)} == {
+            name: "Name=First\n", name + ".kept-1": "Name=Second\n"}
+        assert linux.remove_desktop(h.root, [*linux.desktop_files({}), *linux.saved_entries(h.root)]) == []
+        assert open(path).read() == "Name=First\n" and os.listdir(folder) == [name + ".kept-1"]
+
+
+def test_an_entry_that_cannot_be_saved_is_not_written_over():
+    with temp_home() as h:
+        paths = [write(os.path.join(linux.apps_dir(), n), f"Name={n}\n") for n in linux.desktop_files({})]
+        real, seen = linux.keep.keep, []
+
+        def fails_the_second_time(*a):
+            seen.append(a)
+            if len(seen) == 2:
+                raise OSError(28, "No space left on device")
+            return real(*a)
+        linux.keep.keep = fails_the_second_time
+        try:
+            linux.write_desktop(h.root, "/bin/cinder", {})
+            raise AssertionError("went on")
+        except OSError:
+            pass
+        finally:
+            linux.keep.keep = real
+        for p in paths:
+            assert open(p).read() == f"Name={os.path.basename(p)}\n"
+
+
+def test_a_program_of_the_users_called_cinder_is_saved():
+    with temp_home() as h:
+        launcher = write(os.path.join(h.home, ".local", "bin", "cinder"), "#!/bin/sh\n# a render tool\n", 0o755)
+        conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1"}
+        for _ in range(2):
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.write_launcher(conf, h.root)
+        assert linux.is_our_launcher(launcher)
+        assert os.listdir(os.path.join(h.root, "backup", "bin")) == ["cinder"]
+        assert open(os.path.join(h.root, "backup", "bin", "cinder")).read() == "#!/bin/sh\n# a render tool\n"
+
+
+def quiet_uninstall(h, purge):
+    """(exit message or None, what it logged)"""
+    err, code = io.StringIO(), None
+    with contextlib.redirect_stderr(err):
+        try:
+            linux.uninstall(h.root, purge=purge, force=True)
+        except SystemExit as e:
+            code = str(e.code)
+    return code, err.getvalue()
+
+
+def test_the_backup_of_an_older_desktop_id_survives():
+    """The id was changed while something of the user's was in the old entry's place: the backup of the old
+    id is still in backup/ and linux.json only knows the new one."""
+    for purge in (False, True):
+        with temp_home() as h:
+            write(os.path.join(h.root, "linux.json"), json.dumps({"desktop_id": "new.id"}))
+            write(os.path.join(linux.apps_dir(), "new.id.desktop"), linux.MARK + "\n")
+            personal = write(os.path.join(linux.apps_dir(), "old.id.desktop"), "Name=Newer\n")
+            saved = write(os.path.join(h.root, "backup", "applications", "old.id.desktop"), "[Desktop Entry]\nName=Mine\n")
+            code, _ = quiet_uninstall(h, purge)
+            assert "not uninstalled yet" in code and open(saved).read() == "[Desktop Entry]\nName=Mine\n" and open(personal).read() == "Name=Newer\n"
+            os.remove(personal)
+            assert quiet_uninstall(h, purge)[0] is None
+            assert open(personal).read() == "[Desktop Entry]\nName=Mine\n"
+
+
+def test_only_what_cinder_makes_is_deleted():
+    """In a folder shared with other things, also with --purge; links go themselves, not what they point at."""
+    with temp_home() as h:
+        for f in ("app/patcher/linux.py", "runtime/patch-source.txt", "settings.json", "userplugins/a/index.js", "vpcore.log",
+                  "linux.json", "notes.txt", "keys/secret", "venv/mine.txt", "backup/unknown/x"):
+            write(os.path.join(h.root, *f.split("/")), "x" if f != "linux.json" else "{}")
+        outside = write(os.path.join(h.home, "themes-elsewhere", "a.css"), "x")
+        if os.name != "nt":
+            os.symlink(os.path.dirname(outside), os.path.join(h.root, "themes"))
+        code, said = quiet_uninstall(h, purge=True)
+        assert code is None and sorted(os.listdir(h.root)) == ["backup", "keys", "notes.txt", "venv"]
+        assert "backup, keys, notes.txt, venv" in said
+        assert os.path.isfile(outside) and os.path.isfile(os.path.join(h.root, "backup", "unknown", "x"))
+
+
+def test_only_cinders_own_unfinished_backups_are_deleted():
+    """A copy that was cut short (keep.PART) goes, under the names Cinder uses. Any other file that ends like that
+    is somebody's, in a folder of theirs, in Cinder's, and behind a link."""
+    for purge in (False, True):
+        for linked in (False, True) if os.name != "nt" else (False,):
+            with temp_home() as h:
+                write(os.path.join(h.root, "linux.json"), json.dumps({"desktop_id": "my.id"}))
+                write(os.path.join(h.root, "settings.json"), "{}")
+                backup = os.path.join(h.root, "backup")
+                cinders = [os.path.join(backup, *n.split("/")) for n in
+                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part")]
+                theirs = [os.path.join(backup, *n.split("/")) for n in
+                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "applications/notes.part",
+                           "applications/other.id.desktop.part", "cinder.part")]
+                if linked:   # Cinder's names, but the folder is elsewhere
+                    away = [write(os.path.join(h.home, "elsewhere", n), "mine") for n in ("cinder.part", "discord.part")]
+                    os.makedirs(backup)
+                    os.symlink(os.path.dirname(away[0]), os.path.join(backup, "bin"))
+                    cinders, theirs = cinders[2:], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
+                for p in cinders + theirs:
+                    write(p, "mine")
+                assert quiet_uninstall(h, purge)[0] is None
+                assert [p for p in cinders if os.path.lexists(p)] == [] and [p for p in theirs if not os.path.isfile(p)] == [], (purge, linked)
+
+
+def test_only_saved_menu_entries_go_back():
+    """What else is in backup/applications is somebody's: it is neither moved nor deleted, and the log names it."""
+    for lost in (False, True):
+        for purge in (False, True):
+            with temp_home() as h:
+                write(os.path.join(h.root, "linux.json"), "{" if lost else json.dumps({"desktop_id": "my.id"}))
+                folder = os.path.join(h.root, "backup", "applications")
+                entry = "[Desktop Entry]\nName=Mine\n"
+                saved = [write(os.path.join(folder, n), entry) for n in ("my.id.desktop", "older.id.desktop", "older.id.url-handler.desktop")]
+                theirs = [write(os.path.join(folder, *n.split("/")), text) for n, text in (
+                    ("notes.txt", "mine"), ("notes", entry), ("letter.desktop", "Dear Alice,\n"), ("my.id.desktop.kept-1", entry),
+                    ("a folder.desktop/x", "mine"), ("films/a.desktop", entry))]
+                code, said = quiet_uninstall(h, purge)
+                assert code is None, code
+                assert [p for p in saved if os.path.lexists(p)] == [] and [p for p in theirs if not os.path.isfile(p)] == [], (lost, purge)
+                assert sorted(os.listdir(linux.apps_dir())) == sorted(os.path.basename(p) for p in saved)
+                assert "still in" in said and os.path.join("backup", "applications", "notes.txt") in said
+
+
+def test_nothing_is_moved_or_deleted_behind_a_link():
+    """backup, or a folder in it, is a link to somebody else's folder: everything in there stays, also what has a name
+    of Cinder's. When it can be the user's own from before Cinder, that is said, and a second try finishes once the
+    folder itself is there."""
+    if os.name == "nt":
+        return   # (links: posix)
+    entry = "[Desktop Entry]\nName=Mine\n"
+    files = {"bin/discord": "# mine\n", "bin/cinder": "# mine\n", "bin/discord.part": "x", "bin/cinder.part": "x",
+             "applications/my.id.desktop": entry, "applications/older.id.desktop": entry, "applications/my.id.desktop.part": "x"}
+    for linked in ("backup", "backup/bin", "backup/applications"):
+        for purge in (False, True):
+            with temp_home() as h:
+                write(os.path.join(h.root, "linux.json"), json.dumps({"desktop_id": "my.id"}))
+                write(os.path.join(h.root, "settings.json"), "{}")
+                away = os.path.join(h.home, "elsewhere")
+                sub = linked[len("backup/"):]
+                behind = {n[len(sub) + 1:] if sub else n: text for n, text in files.items() if n.startswith(sub)}
+                for n, text in behind.items():
+                    write(os.path.join(away, *n.split("/")), text)
+                link = os.path.join(h.root, *linked.split("/"))
+                os.makedirs(os.path.dirname(link), exist_ok=True)
+                os.symlink(away, link)
+                bindir, apps = os.path.join(h.home, ".local", "bin"), linux.apps_dir()
+                code, said = quiet_uninstall(h, purge)
+                for n, text in behind.items():
+                    assert open(os.path.join(away, *n.split("/"))).read() == text, (linked, purge, n)
+                assert not [p for d in (bindir, apps) if os.path.isdir(d) for p in os.listdir(d)], (linked, purge)
+                assert f"{link} is a link" in said, said
+                if linked != "backup/bin":
+                    assert "not uninstalled yet" in code, code
+                os.remove(link)   # what the message says
+                shutil.copytree(away, link)
+                quiet_uninstall(h, purge)
+                want = {}
+                if linked != "backup/applications":
+                    want.update({os.path.join(bindir, n): "# mine\n" for n in ("discord", "cinder")})
+                if linked != "backup/bin":
+                    want.update({os.path.join(apps, n): entry for n in ("my.id.desktop", "older.id.desktop")})
+                for p, text in want.items():
+                    assert open(p).read() == text, (linked, purge, p)
+                for n, text in behind.items():
+                    assert open(os.path.join(away, *n.split("/"))).read() == text, (linked, purge, n)
+
+
+def test_nothing_is_saved_behind_a_link():
+    """The other way round: an install that would have to save the user's own there changes nothing."""
+    if os.name == "nt":
+        return   # (links: posix)
+    for linked in ("backup", "backup/bin", "backup/applications"):
+        with temp_home() as h:
+            away = os.path.join(h.home, "elsewhere")
+            os.makedirs(away)
+            link = os.path.join(h.root, *linked.split("/"))
+            os.makedirs(os.path.dirname(link), exist_ok=True)
+            os.symlink(away, link)
+            cmd = write(os.path.join(h.home, ".local", "bin", "cinder"), "# mine\n")
+            entry = write(os.path.join(linux.apps_dir(), "com.discord.libdiscord.desktop"), "[Desktop Entry]\n")
+            conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1"}
+            for sub, save, path in (("bin", lambda: linux.write_launcher(conf, h.root), cmd),
+                                    ("applications", lambda: linux.write_desktop(h.root, cmd, conf), entry)):
+                if linked not in ("backup", f"backup/{sub}"):
+                    continue
+                was = open(path).read()
+                try:
+                    save()
+                except OSError as e:
+                    assert f"{link} is a link" in str(e)
+                else:
+                    raise AssertionError((linked, sub))
+                assert open(path).read() == was and os.listdir(away) == []
+
+
+def test_a_folder_in_place_of_a_backup_is_not_moved():
+    """Cinder saves files and links."""
+    with temp_home() as h:
+        inside = [write(os.path.join(h.root, "backup", "bin", n, "x"), "mine") for n in ("discord", "cinder")]
+        _, said = quiet_uninstall(h, purge=True)
+        assert all(os.path.isfile(p) for p in inside) and said.count("is not a file") == 2, said
+        assert not os.path.exists(os.path.join(h.home, ".local", "bin", "discord"))
+        assert not os.path.exists(os.path.join(h.home, ".local", "bin", "cinder"))
+
+
+def test_a_desktop_id_with_a_path_touches_nothing():
+    with temp_home() as h:
+        mine = write(os.path.join(h.home, "docs", "mine.desktop"), "[Desktop Entry]\nExec=/x/cinder %U\n")
+        for i in (mine[:-len(".desktop")], "../../../docs/mine"):
+            write(os.path.join(h.root, "linux.json"), json.dumps({"desktop_id": i}))
+            assert linux.desktop_files(linux.load_conf(h.root)) == ()
+            assert quiet_uninstall(h, purge=True)[0] is None and os.path.isfile(mine)
+
+
+def test_somebody_elses_entry_for_a_cinder_stays():
+    """linux.json is gone, so every menu entry is looked at: one that starts another program called cinder is not Cinder's."""
+    with temp_home() as h:
+        apps = linux.apps_dir()
+        mine = write(os.path.join(apps, "render.desktop"), '[Desktop Entry]\nExec="/opt/render/cinder" %U\n')
+        ours = write(os.path.join(apps, "old.id.desktop"), f'[Desktop Entry]\nExec="{linux.launcher_path()}" %U\n')
+        write(os.path.join(h.root, "settings.json"), "{}")
+        assert quiet_uninstall(h, purge=False)[0] is None
+        assert os.path.isfile(mine) and not os.path.exists(ours)
+
+
+def test_a_data_folder_that_cannot_be_cinders_is_refused():
+    with temp_home() as h:
+        mine = write(os.path.join(h.home, "app", "patcher", "linux.py"), "mine")
+        for root in (h.home, os.path.dirname(h.home), os.path.abspath(os.sep), "", "relative"):
+            try:
+                linux.uninstall(root, purge=True, force=True)
+                raise AssertionError(root)
+            except SystemExit as e:
+                assert "nothing was deleted" in str(e.code), (root, e.code)
+        assert os.path.isfile(mine)
+
+
+def test_a_line_the_installer_does_not_write_does_nothing():
+    with temp_home() as h:
+        doc = write(os.path.join(h.home, "doc.txt"), "a line with cinder-install and e\n")
+        victim = write(os.path.join(h.home, "x.txt"), "mine\n")
+        other = write(os.path.join(h.home, "other.desktop"), "X-Cinder=true\n")
+        notes = write(os.path.join(h.root, "backup", "notes.txt"), "mine\n")
+        lines = [f"remove\t{doc}\te", f"restore\t{victim}\t{h.home}/moved", f"restore\t{h.root}/backup/../../x\t{h.home}/y",
+                 "remove\trelative\tcinder-install", "nonsense",
+                 # the installer's marks and folder, but not what it writes with them
+                 f"remove\t{doc}\tcinder-install", f"remove\t{other}\tX-Cinder=true",
+                 f"restore\t{notes}\t{h.home}/discord", f"restore\t{h.root}/backup/bin/discord\t{h.home}/moved"]
         write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
+        write(os.path.join(h.root, "install.sh"), "x")
+        os.environ["CINDER_INSTALLER"] = "1"
+        code, said = quiet_uninstall(h, purge=True)
+        assert code is None and all(os.path.isfile(p) for p in (doc, victim, other, notes))
+        assert sorted(os.listdir(h.home)) == [".local", "doc.txt", "other.desktop", "x.txt"]
+        assert open(os.path.join(h.root, "installer-undo")).read().splitlines() == lines
+        assert os.path.isfile(os.path.join(h.root, "install.sh")) and "not a line the installer writes" in said
+
+
+def test_a_menu_entry_in_the_way_stops_the_uninstall():
+    with temp_home() as h:
+        apps = linux.apps_dir()
+        name = linux.desktop_files({})[0]
+        saved = write(os.path.join(h.root, "backup", "applications", name), "Name=Mine\n")
+        path = write(os.path.join(apps, name), "Name=Newer\n")
+        write(os.path.join(h.root, "settings.json"), "{}")
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                linux.uninstall(h.root, purge=True, force=True)
+            raise AssertionError("went on")
+        except SystemExit as e:
+            assert "not uninstalled yet" in str(e.code)
+        assert "something else is there now" in err.getvalue()
+        assert os.path.isfile(saved) and open(path).read() == "Name=Newer\n" and os.path.exists(os.path.join(h.root, "settings.json"))
+        os.remove(saved)                                      # the user keeps the newer one
         with contextlib.redirect_stderr(io.StringIO()):
-            assert linux.undo_installer_extras(h.root) == []
-        assert not os.path.lexists(os.path.join(h.home, "ours-file"))
-        assert not os.path.lexists(os.path.join(b, "ours-link"))
-        assert os.path.islink(os.path.join(b, "their-link"))
-        assert os.path.isfile(os.path.join(b, "their-file"))
-        assert os.readlink(os.path.join(b, "restored")) == os.path.join(h.home, "gone", "original")
-        assert os.readlink(os.path.join(b, "taken")) == os.path.join(h.home, "gone", "theirs")
+            linux.uninstall(h.root, purge=True, force=True)
+        assert open(path).read() == "Name=Newer\n" and not os.path.exists(h.root)
 
 
 def test_choose_phoenix_among_several():
@@ -498,7 +856,7 @@ def test_uninstall_hands_off_to_the_one_line_installer():
         # install.sh's own call (CINDER_INSTALLER set) does the work here, so it never comes back
         os.environ["CINDER_INSTALLER"] = "1"
         assert run_main("--uninstall", "--force") == 0
-        assert not os.path.exists(conf)
+        assert os.path.isfile(conf) and os.path.isfile(one_line)   # install.sh removes them itself, after its last step
 
 
 def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
@@ -511,6 +869,354 @@ def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
         with contextlib.redirect_stderr(err):
             assert run_main("--uninstall") == 0
         assert px in err.getvalue() and os.path.isdir(px)
+
+
+def refused(f, *a):
+    """The message f(*a) stops with, which the user sees as it is: no traceback."""
+    try:
+        f(*a)
+    except SystemExit as e:
+        assert isinstance(e.code, str) and e.code.startswith("cinder: "), e.code
+        return e.code
+    raise AssertionError("not refused")
+
+
+def test_private_directory_and_settings():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        os.chmod(h.root, 0o755)
+        linux.private_root(h.root)
+        linux.save_conf(h.root, {})
+        assert os.stat(h.root).st_mode & 0o777 == 0o700
+        assert os.stat(os.path.join(h.root, "linux.json")).st_mode & 0o777 == 0o600
+        custom = os.path.join(h.home, "shared")
+        os.mkdir(custom)
+        os.chmod(custom, 0o755)
+        assert "chmod 700 -- " in refused(linux.private_root, custom)
+        assert os.stat(custom).st_mode & 0o777 == 0o755
+
+
+def test_shared_override_rejected_before_installer_handoff():
+    if os.name != "posix":
+        return
+    from unittest.mock import patch
+    with temp_home() as h:
+        custom = os.path.join(h.home, "shared")
+        os.mkdir(custom)
+        os.chmod(custom, 0o755)
+        os.environ["CINDER_DATA_DIR"] = custom
+        with patch.object(linux, "load_conf", side_effect=AssertionError("read settings before checking permissions")):
+            for option in ("--update", "--uninstall", "--purge"):
+                assert "chmod 700 -- " in refused(run_main, option), option
+        assert os.stat(custom).st_mode & 0o777 == 0o755
+        assert not os.listdir(custom)
+
+
+def test_status_explains_custom_folder_permissions_without_changing_them():
+    if os.name != "posix":
+        return
+    import shlex
+    with temp_home() as h:
+        root = os.path.join(h.home, "Cinder's data $HOME")
+        os.mkdir(root)
+        os.chmod(root, 0o755)
+        os.environ["CINDER_DATA_DIR"] = root
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_main("--status") == 1
+        assert "chmod 700 -- " + shlex.quote(root) in out.getvalue()
+        assert "shared" in out.getvalue() and "CINDER_DATA_DIR" in out.getvalue()
+        assert os.stat(root).st_mode & 0o777 == 0o755 and not os.listdir(root)
+
+
+def test_launcher_explains_why_discord_opens_without_cinder():
+    if os.name != "posix":
+        return
+    import shlex
+    with temp_home() as h:
+        root = os.path.join(h.home, "Cinder's data $HOME")
+        os.mkdir(root)
+        os.chmod(root, 0o755)
+        # Stand-ins for Linux stat, the notification service and both commands.
+        write(os.path.join(h.home, "stat"), '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):755"\n', 0o755)
+        write(os.path.join(h.home, "notify-send"), '#!/bin/sh\necho "$*"\n', 0o755)
+        bin = write(os.path.join(h.home, "discord"), '#!/bin/sh\necho "Discord $*"\n', 0o755)
+        cli = write(os.path.join(h.home, "cli"), '#!/bin/sh\necho "cli $*"\n', 0o755)
+        conf = {"python": "/bin/sh", "cli": cli, "phoenix": bin, "runtime": "/missing",
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        script = linux.write_launcher(conf, root)
+        env = dict(os.environ, PATH=h.home + os.pathsep + os.environ["PATH"])
+        out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
+        assert out.returncode == 0 and "Discord link" in out.stdout
+        assert "private" in out.stdout and f"Run {linux.cinder_command(conf)} --status" in out.stdout and "chmod 700 -- " in out.stderr
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
+        assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]
+        # A link must never get a chmod command to copy, even if the target is ours.
+        moved = root + ".real"
+        os.rename(root, moved)
+        os.symlink(moved, root)
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and "chmod" not in status.stderr and "reinstall" in status.stderr
+        private = '#!/bin/sh\n[ "$1" = -c ] && exec id -u\necho "$(id -u):700"\n'
+        # It is followed when it leads to a private folder, but not when somebody else made it.
+        write(os.path.join(h.home, "stat"), private, 0o755)
+        ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
+        write(os.path.join(h.home, "stat"), private.replace("exec id -u", "echo 12345 && exit"), 0o755)
+        status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert status.returncode == 1 and "you own" in status.stderr
+        # Its disk is not there: said, and Discord still starts.
+        os.rename(moved, moved + ".away")
+        out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
+        assert out.returncode == 0 and "Discord link" in out.stdout and "Is its disk connected" in out.stderr
+        os.rename(moved + ".away", root + ".back")
+        os.unlink(root)
+        os.rename(root + ".back", root)
+        write(os.path.join(h.home, "stat"), private, 0o755)
+        ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
+        assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
+        # (the launcher makes one folder in it, private too)
+        assert os.stat(root).st_mode & 0o777 == 0o755 and os.listdir(root) == ["runtime"]
+        assert mode_of(os.path.join(root, "runtime")) == 0o700 and not os.listdir(os.path.join(root, "runtime"))
+
+
+def linked_folder(h, mode, custom=False):
+    """Cinder's data folder as a link to one on "another disk"."""
+    real = os.path.join(h.home, "disk", "cinder data")
+    os.makedirs(real)
+    os.chmod(real, mode)
+    if custom:
+        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "linked")
+    else:
+        os.rmdir(h.root)
+    os.symlink(real, h.root)
+    return real
+
+
+def mode_of(path):
+    return os.stat(path).st_mode & 0o777
+
+
+def test_install_into_a_linked_data_folder():
+    if os.name != "posix":
+        return
+    for custom, mode in ((False, 0o755), (False, 0o700), (True, 0o700)):
+        with temp_home() as h:
+            real = linked_folder(h, mode, custom)
+            write(os.path.join(real, "install.log"), "the installer was here first")
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+            assert os.path.islink(h.root) and os.path.isfile(os.path.join(real, "linux.json"))
+            assert mode_of(real) == 0o700 and linux.folder_problem(h.root) is None
+
+
+def test_a_linked_data_folder_from_before_becomes_private():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        real = linked_folder(h, 0o755)
+        write(os.path.join(real, "linux.json"), "{}")
+        write(os.path.join(real, "settings.json"), "{}")
+        linux.private_root(h.root)
+        assert mode_of(real) == 0o700
+
+
+def test_a_link_to_an_unrelated_or_missing_folder_is_refused():
+    if os.name != "posix":
+        return
+    for custom in (False, True):
+        with temp_home() as h:
+            real = linked_folder(h, 0o755, custom)
+            write(os.path.join(real, "holiday.jpg"), "")
+            said = refused(linux.private_root, h.root)
+            assert "is a link to a folder that others can open" in said and "chmod" not in said
+            assert mode_of(real) == 0o755 and os.listdir(real) == ["holiday.jpg"]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert run_main("--status") == 1
+            assert "is a link to a folder that others can open" in out.getvalue()
+            os.rename(real, real + ".away")
+            for option in ("--uninstall", "--update"):
+                assert "Is its disk connected" in refused(run_main, option)
+            assert not os.path.exists(real)
+
+
+def installer(h, *args, **env):
+    """install.sh itself, without a release to install and without the network."""
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    os.makedirs(os.path.join(h.home, "no release"), exist_ok=True)   # (a folder without a manifest: it stops there)
+    env = {"HOME": h.home, "PATH": os.environ["PATH"], "TMPDIR": h.home, "CINDER_ALLOW_LOCAL": "1",
+           "CINDER_BASE_URL": os.path.join(h.home, "no release"), **env}
+    r = subprocess.run([shutil.which("sh"), script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_the_installer_leaves_a_refused_data_folder_untouched():
+    if not sys.platform.startswith("linux"):
+        return
+    with temp_home() as h:
+        shared, linked = os.path.join(h.home, "shared"), os.path.join(h.home, "linked")
+        write(os.path.join(shared, "notes.txt"), "not Cinder's")
+        marker = write(os.path.join(shared, ".brotli-venv", "marker"), "")
+        os.chmod(shared, 0o755)
+        os.symlink(shared, linked)
+        before = os.stat(shared)
+        for folder in (shared, shared + "/", linked, h.home, "shared"):
+            for args in (("--yes",), ("--update", "--yes"), ("--uninstall", "--purge", "--yes"), ("--check-update",)):
+                rc, said = installer(h, *args, CINDER_DATA_DIR=folder)
+                assert rc == 1 and "CINDER_DATA_DIR" in said and "install.log" not in said, (folder, args, said)
+                assert sorted(os.listdir(shared)) == [".brotli-venv", "notes.txt"] and os.path.isfile(marker), (folder, args)
+        after = os.stat(shared)
+        assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+        assert not os.path.exists(os.path.join(h.home, "install.log"))
+
+
+def test_the_installer_keeps_its_log_private():
+    if not sys.platform.startswith("linux"):
+        return
+    saved = os.umask(0o022)
+    try:
+        with temp_home() as h:      # the default folder, with a log others can read from an older installer
+            log = write(os.path.join(h.root, "install.log"), "===== 2026-12-22T12:00:00  install.sh --yes  (ok)\nolder\n", 0o644)
+            rc, said = installer(h, "--yes")
+            text = open(log).read()
+            assert rc == 1 and mode_of(log) == 0o600 and "older" not in text and "install.sh --yes  (failed)" in text, (said, text)
+        with temp_home() as h:      # a new custom folder
+            for n, end in enumerate(("", "/", "//", "/.", "/./")):     # however it is written
+                root = os.path.join(h.home, f"new{n}", "cinder")
+                rc, said = installer(h, "--yes", CINDER_DATA_DIR=root + end)
+                assert rc == 1 and mode_of(root) == 0o700 and mode_of(os.path.join(root, "install.log")) == 0o600, said
+                root = os.path.join(h.home, f"newer{n}", "cinder")      # and for linux.py by itself
+                os.environ["CINDER_DATA_DIR"] = root + end
+                assert linux.data_dir() == root
+                linux.private_root(linux.data_dir())
+                assert mode_of(root) == 0o700
+        with temp_home() as h:      # the default folder is a link to one others can open
+            real = linked_folder(h, 0o755)
+            write(os.path.join(real, "notes.txt"), "not Cinder's")
+            marker = write(os.path.join(real, ".brotli-venv", "marker"), "")
+            for args in (("--yes",), ("--update", "--yes")):
+                rc, said = installer(h, *args)
+                assert rc == 1 and "install.log" not in said, said
+                assert sorted(os.listdir(real)) == [".brotli-venv", "notes.txt"] and os.path.isfile(marker), args
+    finally:
+        os.umask(saved)
+
+
+BROTLI_RUN = """
+want() { sed -n "/^$1() {/,/^}/p" "$SCRIPT"; }
+for f in brotli_venv remove_brotli_venv brotli_python; do eval "$(want $f)"; done
+py_has_brotli() { return 1; }
+phoenix_home() { printf '%s' "$APPS/cinder-phoenix"; }
+python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$3/bin" && printf '#!/bin/sh\\n[ "$STOP" != pip ]\\n' >"$3/bin/python" && chmod +x "$3/bin/python"; }
+dry_run= state_dir=$APPS/data
+remove_brotli_venv; ls -A "$APPS" >"$work/before"
+py=$(brotli_python) && [ -x "$py" ] && echo made
+cat "$work/brotli-venv.made" 2>/dev/null || echo none
+remove_brotli_venv
+ls -A "$APPS" >"$work/after"; cmp "$work/before" "$work/after" && echo clean
+echo "$OTHER" >"$work/brotli-venv.made"; remove_brotli_venv
+"""
+
+
+def test_the_installer_removes_only_the_brotli_folder_it_made():
+    if not sys.platform.startswith("linux"):
+        return
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    seen = set()
+    for stop in ("", "", "venv", "pip"):
+        with temp_home() as h:
+            apps, work = os.path.join(h.home, "app s"), os.path.join(h.home, "work")
+            os.makedirs(work)
+            kept = [write(os.path.join(apps, *p), "") for p in ((".cinder-brotli.abcdef", "marker"), (".brotli-venv", "marker"),
+                                                                ("data", ".brotli-venv", "marker"))]
+            r = subprocess.run(["sh", "-c", BROTLI_RUN], capture_output=True, text=True, timeout=30, env=dict(
+                os.environ, SCRIPT=script, APPS=apps, work=work, STOP=stop, OTHER=os.path.join(apps, "data")))
+            out = r.stdout.splitlines()
+            assert ("made" in out) == (not stop) and out[-1] == "clean", (stop, r)
+            made = os.path.relpath(next(ln for ln in out if ln.startswith("/")), apps)
+            assert made.startswith(".cinder-brotli.") and made not in seen, (stop, made)
+            seen.add(made)
+            assert all(os.path.isfile(k) for k in kept), (stop, kept)
+
+
+def test_purge_does_not_delete_through_a_link():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        real = linked_folder(h, 0o700)
+        with contextlib.redirect_stderr(io.StringIO()):
+            fake_install(h, checkout=True)
+        write(os.path.join(real, "settings.json"), "{}")
+        before, saved = sorted(os.listdir(real)), linux.discord_running
+        linux.discord_running = lambda p: False
+        try:
+            said = refused(run_main, "--purge")
+            assert "Nothing was removed" in said and os.path.realpath(real) in said, said
+            assert sorted(os.listdir(real)) == before and os.path.islink(h.root)
+            os.environ["CINDER_DATA_DIR"] = h.root + "/"      # (with the slash it no longer looks like a link)
+            assert "Nothing was removed" in refused(run_main, "--purge")
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert run_main("--uninstall") == 0
+        finally:
+            linux.discord_running = saved
+        assert os.path.isfile(os.path.join(real, "settings.json")) and os.path.islink(h.root)
+        assert not os.path.exists(os.path.join(real, "linux.json"))
+
+
+def test_purge_says_so_when_something_stays():
+    from unittest.mock import patch
+    with temp_home() as h:
+        settings, remove = write(os.path.join(h.root, "settings.json"), "{}"), os.remove
+
+        def held(path, *a, **k):
+            if os.path.abspath(path) == os.path.abspath(settings):
+                raise PermissionError(13, "Permission denied", path)
+            return remove(path, *a, **k)
+        err = io.StringIO()
+        with patch.object(linux.os, "remove", held), contextlib.redirect_stderr(err):
+            assert linux.uninstall(h.root, purge=True, force=True) == 1
+        assert os.path.isfile(settings)
+        said = err.getvalue()
+        assert f"not completely uninstalled: settings.json in {h.root}" in said and f"removed {h.root}" not in said, said
+
+
+def test_the_root_and_the_home_folder_are_never_the_data_folder():
+    from unittest.mock import patch
+
+    def touched(*a, **k):
+        raise AssertionError(f"touched {a}")
+    with temp_home() as h:
+        write(os.path.join(h.home, "photo.jpg"), "")
+        top = os.path.abspath(os.sep)
+        for bad in (top, h.home, os.path.dirname(h.home), os.path.join(h.home, "x", os.pardir), "", ".", "data"):
+            assert linux.unsafe_base(bad), bad
+        assert linux.unsafe_base(h.root) is None and linux.unsafe_base(h.home + "-too") is None
+        # (nothing here may delete or write, should the check ever be lost)
+        with patch.multiple(linux.shutil, rmtree=touched), patch.multiple(linux.os, remove=touched, makedirs=touched, replace=touched):
+            for bad in (h.home, h.home + "/", "data"):
+                os.environ["CINDER_DATA_DIR"] = bad
+                for option in ("--install", "--uninstall", "--purge", "--update", "--status", "--rescan", "--scan-only", "--relink"):
+                    assert "CINDER_DATA_DIR has to be" in refused(run_main, option), (bad, option)
+                assert "CINDER_DATA_DIR has to be" in refused(linux.uninstall, bad, True, True)
+        assert os.path.isfile(os.path.join(h.home, "photo.jpg"))
+
+
+def test_install_refuses_a_shared_folder_without_a_traceback():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "shared")
+        os.mkdir(h.root)
+        os.chmod(h.root, 0o755)
+        assert "chmod 700 -- " in refused(fake_install, h, False)
+        assert not os.listdir(h.root) and mode_of(h.root) == 0o755
+        os.rmdir(h.root)
+        write(h.root, "a file")
+        assert "cannot use the data folder" in refused(fake_install, h, False)
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

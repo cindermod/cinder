@@ -8,7 +8,7 @@ when a new Phoenix build comes out: start with [Checking a build](#checking-a-bu
 ## How addresses are found
 
 `patcher/update.py` copies the newest installed Phoenix build, patches it, and writes
-`vp-symbols.json` next to `vpcore.dll`: the build's version, every function and data address the
+`vp-symbols.json` next to `cindercore.dll`: the build's version, every function and data address the
 runtime asks for (`cinder_symbol` / `cinder_symbol_opt`, each with the first 16 bytes found there),
 and the struct offsets found for that build (`"fields"`). The runtime checks a function's bytes
 before it uses the address, so a wrong or stale entry is skipped, never called.
@@ -44,6 +44,17 @@ from there. To add one:
    declared names, and that every name the runtime looks up is declared and not one typo away from
    one.
 
+### The Mac finders are frozen between maps
+
+The Mac launcher takes a signed map only when exactly its own finders made it. It compares one hash
+over `mac_symbols.py`, `macho.py`, `native_anchors.py` and `mac_ui_symbols.py` (`buildinfo.MAC_FINDERS`)
+with the one in the map. So once the maps for a release are made, these four files stay as they are
+until the next maps. Any change to them, even to a comment, puts every Mac back to scanning, and
+nobody sees an error: only `launcher.log` says "made by other Mac finders". When one has to
+change, make and sign the osx maps again before the release.
+
+The check before a release (`tools/mapbehind.py`) says when a published Mac map comes from other finders than the release has, and `allmaps.py` makes a new one then, also when it finds the same.
+
 ## Struct offsets
 
 The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652
@@ -59,8 +70,9 @@ offsets come from `cinder_field(name, baseline)` instead of constants.
 
 Plugins' native sides (`plugins/<name>/native.cpp`) do the same through `NativePatch`'s `portable`
 flag: a portable patch takes its offsets from `cinder_field` (off on `kNoField`) and starts on
-every build; the rest wait for the checked build, and the log names them (`native plugin hooks
-waiting for a checked build: ...`). On 2.0.101652 these start this way:
+every build; the rest wait for the checked build, and the log and `health.json` name them (`native
+plugin hooks waiting for a checked build: ...`). All of Cinder's own are portable by now. On
+2.0.101652 these start this way:
 
 - ReplyTimestamp (fields `reply_ref_id`, `reply_author_name_len`) and TypingTweaks (no offsets).
 - CallTimer: no offsets. Its `rtc_panel_text` pattern spells out a frame size that grew; the
@@ -80,8 +92,12 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
 - Styled display names (`ui/display_name.cpp`): no fields. The icons of a styled name painted in
   its canvas are drawn under the content mask the effect painter was entered with: gpui Window's
   mask stack (`Vec<Bounds<Pixels>>`, ptr +0x2cd0, len +0x2cd8, read by `Window::content_mask`) is
-  lowered for the draw and restored. Those offsets are checked on 2.0.101652 and 2.0.101321 only;
-  elsewhere the masks are left alone and an icon outside the painter's bounds stays clipped.
+  lowered for the draw and restored. The field `window_content_masks` has the pointer's offset on
+  newer builds (0x2e68 on 2.0.101989, 0x4200 on 2.0.102086 and 2.0.102113, read where the painter
+  pushes a mask); without it the masks are left alone and an icon outside the painter's bounds stays
+  clipped. On these builds a glyph of a styled name is 0x40 bytes instead of 0x38 (`{dx, dy}` at +0x10 is
+  new, the rest moved up by 8), so their painter is the symbol `display_name_paint_40`: a Cinder that
+  knows only the old glyphs doesn't find `display_name_paint` and leaves these names alone.
 - BetterUploadButton: field `composer_plus_bounds`. 2.0.101652 inlines the upload and menu calls
   into `composer_plus_clicked`, so its pattern no longer fits; the finder follows the composer
   "+" button's click listener, a leaf thunk that reads the click count from the ClickEvent and
@@ -159,7 +175,9 @@ own check before they ship.
   cases are in the same order with the same String/Vec reads (Binary 3 is its second case).
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
-  rest_request); core/rest.cpp lays out both sizes and turns RestAPI off for any other.
+  rest_request); RestAPI is off for a size that core/request_opts.h doesn't know.
+  Canary 2.0.102155 has 0x2e0 bytes: only what starts as 0, from +0x280 on, moved or is new. The
+  defaults of all three sizes, and where they were read, are in that file.
 - The message context menu builder now takes a 16-byte menu entry by reference: (out, &ctx,
   &entry), kind at +0, flag at +1 and a payload at +8 that only copy-project-id reads; the item ids
   sit in a separate leaf (`id(&entry) -> &str`) and items are 0x220 bytes. The kinds moved too
@@ -187,7 +205,9 @@ own check before they ship.
   where it stores {1, its r8} on its stack and hands that to the per-kind builder as r8. The field
   `menu_user_by_kind` says which shape a build has (0 on 2.0.101321 and 2.0.101652, 1 here); off
   the baseline nav_menus.cpp needs the per-kind builder unless it is 0. menu_item_new_u64,
-  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652.
+  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652. ui_alloc_or_oom,
+  which stood in for rc_alloc there, is gone too: the emoji menu's click boxes come from `rust_alloc`
+  (size, align; null when out of memory), as Discord's own do.
 - menu_profile_actions_build (the profile "..." menu, 0x14d54b0) is the one user_menu.rs function
   naming full_profile_overflow_menu, as on 2.0.101321 and 2.0.101652; its arguments and output (a
   Vec of 0x220-byte items) are as there.
@@ -252,10 +272,12 @@ own check before they ship.
   clicks off.
 - The message body builder was split: the function using "age-verification-retry" is only the
   second half of 2.0.101652's and is called through a closure (0x6572ae0, no direct callers); the
-  half that called msg_text_build (the text sizes 16/22) is elsewhere, so msg_text_build and the
-  message-top element row stay off.
-- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so past the
-  offsets check only the debug probes wait. The five plugin symbols whose patterns stopped
+  half that called msg_text_build (the text sizes 16/22) is elsewhere. So msg_text_build is found by
+  itself now (`_message_text`): the one function that starts by asking whether there is any text,
+  sets the sizes 16, 22 and 14 and hands the message's id on. The row above the text
+  (ui/message_top.cpp) is on again with it, not yet seen live on Windows.
+- Every TSX plugin's native side is portable (NativePatch/NativeHelper `portable`), so only
+  the debug probes (`build.cmd probes`) are left to 2.0.101321. The five plugin symbols whose patterns stopped
   fitting have scans that find them on 2.0.101321, 2.0.101652 and 2.0.101989 alike
   (patcher/tests/test_build_scans.py checks them against the builds named in
   CINDER_TEST_PHOENIX):
@@ -313,7 +335,9 @@ own check before they ship.
   the accountpanel-above slot over the server list, so the patcher gives this build no
   ui_site_account_panel (the finder keeps to the old file). Off here with it: SpotifyControls'
   player above the panel and AccountPanelServerProfile's right-click menu (stock Phoenix has no
-  menu on the panel). The hover tooltips' host is the server list's Home button on every build.
+  menu on the panel). Both are back through the panel's card call (user_panels_child_call): the
+  player as a card of its own, the menu as a layer over the account row. The hover
+  tooltips' host is the server list's Home button on every build.
 - gpui's AnyElement::new::<Deferred> (ui_deferred_into_any, the layer CSS zIndex and the hover
   tooltips' bubble are drawn on) no longer fits its pattern. Its scan finds it from Deferred's vtable,
   whose methods call the functions with a gpui-pre elements/deferred.rs Location (0xb10ed10 here).

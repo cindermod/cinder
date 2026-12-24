@@ -1,5 +1,5 @@
 // Vencord's RestAPI over Phoenix's own REST client (core/rest.cpp): requests carry Phoenix's
-// headers and go through its rate limiting; no token is ever read by Cinder.
+// headers and go through its rate limiting; Cinder adds no login of its own to them and doesn't look at Phoenix's.
 //   RestAPI.get({ url: "/users/@me", query: { with_counts: true } }) -> { ok, status, body, text }
 // A FormData body (or a Blob, or Discord's `attachments: [{ name, file, filename }]` option, with
 // `body` then sent as payload_json) goes out as multipart/form-data, as Discord's client sends
@@ -7,7 +7,13 @@
 // Like Discord's client it rejects when the request fails. An API error (4xx/5xx with a Discord
 // error) rejects with { ok: false, status, body: { code, message } }; a network failure or rate
 // limit rejects with status 0.
+// While Cinder isn't sure which account it would be for (two are connected, one signs in or just left), only GET is sent (cinder/accounts.js). Anything else rejects with twoAccounts: true, and
+// Cinder says so once per plugin; `refused` in the options: what it says instead.
+import { tellRefused } from "cinder/accounts";
+
+const C = globalThis.__cinder;
 const N = globalThis.__native;
+const TWO_ACCOUNTS = "not sure yet which account this is";   // (kRestHeld in core/rest.h)
 const pending = new Map();
 let seq = 0;
 // The address in an error's message, which often ends in the log: people share that, so without ids and the query.
@@ -17,7 +23,7 @@ const routeOf = url => url.split("?")[0].split("/").map((part, i, all) => !part 
 // Why a request failed, in Cinder's own words (core/rest.cpp, host/features/rest.js). Anything else may come from the
 // system, which likes to repeat the address.
 const REASONS = new Set(["request faulted", "request failed", "timed out", "unreadable response", "Discord restarted",
-    "files can't be sent on phones yet", "plugins can't ask for this on phones"]);
+    "files can't be sent on phones yet", "plugins can't ask for this on phones", TWO_ACCOUNTS]);
 const why = (status, error) => REASONS.has(error) ? error : status ? `HTTP ${status}` : "no answer";
 
 globalThis.__cinderRestDone = (id, status, body, error) => {
@@ -27,8 +33,11 @@ globalThis.__cinderRestDone = (id, status, body, error) => {
     const st = Number(status) || 0;
     let parsed = body;
     try { parsed = body ? JSON.parse(body) : undefined; } catch { }
-    if (error || !st)
-        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${why(st, error)}`), { ok: false, status: st, body: parsed, text: body }));
+    if (error || !st) {
+        const twoAccounts = !st && error === TWO_ACCOUNTS;
+        if (twoAccounts) tellRefused(p.owner, p.refused);
+        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${why(st, error)}`), { ok: false, status: st, body: parsed, text: body, ...(twoAccounts && { twoAccounts }) }));
+    }
     p.resolve({ ok: true, status: st, body: parsed, text: body, headers: {} });
 };
 
@@ -65,7 +74,7 @@ function send(method, opts) {
     else body ??= JSON.stringify(opts.body);
     return new Promise((resolve, reject) => {
         const id = String(++seq);
-        pending.set(id, { resolve, reject, method, url });
+        pending.set(id, { resolve, reject, method, url, owner: C.currentOwner(), refused: opts.refused });
         if (!N.rest(id, method, url, body, contentType)) {
             pending.delete(id);
             reject(new Error(`${method} ${routeOf(url)}: not supported`));

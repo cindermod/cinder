@@ -73,6 +73,7 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Whether to ignore messages by yourself",
         default: false,
+        ifUnreadable: true,
     },
     ignoreUsers: {
         type: OptionType.STRING,
@@ -338,7 +339,6 @@ export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
     authors: [Devs.rushii, Devs.Ven, Devs.AutumnVN, Devs.Nickyux, Devs.Kyuuhachi, Devs.sadan, Devs.f3tch, Devs.Cinder],
-    enabledByDefault: true,
     settings,
     hidesMenuItems: buttonsToRemove,
 

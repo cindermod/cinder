@@ -16,6 +16,12 @@ def listing(h):
     return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
 
 
+@pytest.fixture(autouse=True)
+def signed(monkeypatch):
+    """Web's made-up releases have no real signature (test_release_signing.py checks those)."""
+    monkeypatch.setattr(updater, "verify_manifest", lambda *a, **k: None)
+
+
 def staged_015(h):
     w = Web()
     updater.stage(h.paths, w.manifest, TAG, w.open)
@@ -25,7 +31,7 @@ def staged_015(h):
 
 @pytest.mark.parametrize("entry", ["tick", "_apply"])
 @pytest.mark.parametrize("change", [
-    "0.16.0+abc", "0.15.0+abc", "app/vpcore.dll", "app/Cinder.exe", "install.ps1",
+    "0.16.0+abc", "0.15.0+abc", "app/cindercore.dll", "app/Cinder.exe", "install.ps1",
     "app/version.txt", "app/_internal/extra.txt",
 ])
 def test_stale_or_damaged_stage_cannot_run(entry, change):
@@ -61,8 +67,8 @@ def test_stale_or_damaged_stage_cannot_run(entry, change):
 
 def test_a_wrong_checksum_leaves_no_folder():
     h, w = Home(), Web()
-    good = w.files["vpcore-windows-x86_64.dll"]
-    w.files["vpcore-windows-x86_64.dll"] = b"X" * len(good)   # same size, other bytes: the zip came first
+    good = w.files["cindercore-windows-x86_64.dll"]
+    w.files["cindercore-windows-x86_64.dll"] = b"X" * len(good)   # same size, other bytes: the zip came first
     assert h.tick(w) is None
     assert h.state()["state"] == "failed" and "SHA-256" in h.state()["error"]
     assert listing(h) == [], "nothing of the download is left, the zip that did check out included"
@@ -712,7 +718,7 @@ def test_failed_checks_leave_the_installed_app_and_a_fresh_download_can_recover(
     receipt = stage / "staged.json"
     version = Path(h.paths.app) / "version.txt"
     if damage == "empty":
-        (stage / "app/vpcore.dll").write_bytes(b"")
+        (stage / "app/cindercore.dll").write_bytes(b"")
     elif damage == "receipt":
         receipt.write_bytes(receipt.read_bytes() + b" ")
     elif damage == "legacy":
@@ -734,7 +740,7 @@ def test_failed_checks_leave_the_installed_app_and_a_fresh_download_can_recover(
     w.asked.clear()
     h.request("check")
     assert h.tick(w) == "exit" and len(w.asked) == 4
-    assert (stage / "app/vpcore.dll").read_bytes() == w.files["vpcore-windows-x86_64.dll"]
+    assert (stage / "app/cindercore.dll").read_bytes() == w.files["cindercore-windows-x86_64.dll"]
 
 
 @pytest.mark.parametrize("current", ["0.16.0+abc", "0.15.0+manual", "0.14.5+manual"])
@@ -792,7 +798,7 @@ def test_copy_checked_before_swap(monkeypatch):
     def corrupt(src, dst, *args, **kwargs):
         result = real(src, dst, *args, **kwargs)
         if dst == h.paths.app + ".new":
-            (Path(dst) / "vpcore.dll").write_bytes(b"")
+            (Path(dst) / "cindercore.dll").write_bytes(b"")
         return result
 
     monkeypatch.setattr(updater.shutil, "copytree", corrupt)
@@ -821,7 +827,7 @@ def test_unreadable_version_never_uses_stale_registry(monkeypatch):
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(updater, "open", locked, raising=False)
-    monkeypatch.setattr(updater, "display_version", lambda: "0.14.0+abc")
+    monkeypatch.setattr(updater, "display_version", lambda paths: "0.14.0+abc")
     assert h.tick(w) is None and not h.started and h.state()["state"] == "idle"
 
 
@@ -877,3 +883,35 @@ def test_manual_install_during_a_slow_update_stays_installed(when, monkeypatch):
     monkeypatch.setattr(updater.shutil, "copytree", copy)
     assert updater._apply(h.paths, "0.15.0", build, {}, "2.0.7") == (1, False)
     assert updater.installed_build(h.paths) == "0.16.0+manual"
+
+
+@pytest.mark.parametrize("link", ["", ".", "updates", "updates/0.13.0"])
+def test_no_download_is_deleted_through_a_link(tmp_path, link):
+    """The names of the links are enough here: what is behind them would be deleted by its path."""
+    paths = updater.Paths(str(tmp_path / "Cinder"))
+    for v in ("0.12.0", "0.13.0"):
+        os.makedirs(paths.stage(v))
+    linked = os.path.normpath(os.path.join(paths.home, link)) if link else None
+    with mock.patch.object(updater, "_is_link", lambda p: os.path.normpath(p) == linked):
+        updater._prune_stages(paths, ())
+        if link == "updates":
+            updater._drop(paths, paths.stage("0.12.0"))
+            with pytest.raises(OSError, match="is a link"):
+                with updater.new_stage(paths, "0.13.0"):
+                    raise AssertionError("it went on")
+            assert not os.path.exists(paths.state)
+    assert sorted(os.listdir(paths.updates)) == {"": [], "updates/0.13.0": ["0.13.0"]}.get(link, ["0.12.0", "0.13.0"])
+
+
+def test_no_download_with_discords_app_in_it_is_deleted(tmp_path):
+    paths = updater.Paths(str(tmp_path / "Cinder"))
+    for n in ("0.12.0", "0.13.0", ".new-0.14.0"):
+        os.makedirs(os.path.join(paths.updates, n, "mine"))
+        if n != "0.12.0":
+            open(os.path.join(paths.updates, n, "mine", ".cinder-phoenix"), "w").close()
+    updater._prune_stages(paths, ())
+    updater._drop(paths, paths.stage("0.13.0"))
+    with pytest.raises(OSError, match="A copy of Discord's app is, or may be, in"):
+        with updater.new_stage(paths, "0.14.0"):
+            raise AssertionError("it went on")
+    assert sorted(os.listdir(paths.updates)) == [".new-0.14.0", "0.13.0"]

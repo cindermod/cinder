@@ -9,6 +9,7 @@ on this machine (_ref/phoenix-2.0.<build>, the installed 101989, or PHX_EXE_<bui
 the poll and offset read by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_idle_timer.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

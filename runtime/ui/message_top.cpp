@@ -31,6 +31,7 @@
 #include "plugins/messageLogger/logger.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 bool ui_inject_message_top_wanted();                                              // ui/ui_inject.cpp
@@ -78,22 +79,27 @@ bool build_guarded(const nlohmann::json* node, void* out) {
     }
 }
 
-// Called by Phoenix when it lays the element out: must always leave an AnyElement in `out`.
+bool empty_guarded(void* out) {
+    SEH_TRY { return native_empty_element(out); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Called by Phoenix when it lays the element out: must always leave an AnyElement in `out`, also when
+// a fault elsewhere has turned the native pages off since the element was added.
 void* __fastcall closure_call(void* out, const Env* env, void* /*window*/, void* /*cx*/) {
-    static const nlohmann::json kEmpty = nlohmann::json::object();
     std::shared_ptr<const nlohmann::json> node;
     if (!g_failed.load(std::memory_order_relaxed)) node = slot_for(env->id);
-    const nlohmann::json* tree = node && node->is_object() ? node.get() : &kEmpty;
-    if (build_guarded(tree, out)) {
+    const nlohmann::json* tree = node && node->is_object() ? node.get() : nullptr;
+    if (tree ? build_guarded(tree, out) : empty_guarded(out)) {
         if (!g_drawn.exchange(true)) {
             vp_log("message top: drawn above message %llu", (unsigned long long)env->id);
             if (!g_failed) cinder_message_top_set(true);
         }
         return out;
     }
-    fail("building the slot faulted");
-    if (tree != &kEmpty && build_guarded(&kEmpty, out)) return out;
-    vp_log("message top: an empty element faulted too");   // nothing valid to hand back
+    fail(native_page_ready() ? "building the slot faulted" : "the native pages were turned off");
+    if (tree && empty_guarded(out)) return out;
+    static bool told = false;   // UI thread
+    if (!told) { told = true; vp_log("message top: an empty element faulted too"); }   // nothing valid to hand back
     return out;
 }
 void __fastcall closure_drop(void*) {}   // Env holds no resources
@@ -206,7 +212,7 @@ bool message_top_install(uint8_t* exe) {
     }
     if (!native_page_ready()) { vp_log("message top: native elements are off, elements above messages off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&text_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, "msg_text_build");
     vp_log("message top: text builder hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
 }

@@ -11,13 +11,17 @@ import sys
 import threading
 import time
 import types
+import urllib.error
+import urllib.request
 
 import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path[:0] = [os.path.join(REPO, "launcher"), os.path.join(REPO, "patcher")]
+sys.path[:0] = [os.path.join(REPO, "launcher"), os.path.join(REPO, "patcher"), os.path.join(REPO, "tools")]
+import discord_manifests  # noqa: E402
 import mapapply  # noqa: E402
 import net  # noqa: E402
+import release  # noqa: E402
 import updater  # noqa: E402
 
 BAD = ["wrong name", "expired", "unknown issuer"]
@@ -116,6 +120,44 @@ def test_every_download_refuses_an_issuer_this_computer_does_not_trust(serve, tr
     assert net.untrusted(e.value) and serve.hits == []
 
 
+def ask_discord(url, monkeypatch):
+    monkeypatch.setattr(discord_manifests, "allowed", lambda asked, where: asked == url)
+    return discord_manifests._open(urllib.request.Request(url)).read()
+
+
+def ask_github(url, monkeypatch):
+    base, _, name = url.rpartition("/")
+    return release.GitHub("o/r", "made-up", api=base).request("GET", "/" + name, raw=True).read()
+
+
+ASK = {"updater": lambda url, _: updater.open_url(url, timeout=20)[0].read(),
+       "maps": lambda url, _: mapapply._get(url, 100, time.monotonic() + 20),
+       "Discord's packages": ask_discord, "GitHub's API": ask_github}
+
+
+@pytest.mark.parametrize("ask", ASK.values(), ids=ASK)
+def test_a_root_that_python_does_not_see_is_no_error(serve, monkeypatch, ask):
+    """A new Windows: the server's root certificate isn't in the store yet, so Python's own check refuses a good server.
+    Windows' check fetches it. Here only the system's check gets to know the issuer, and every download has to use that one."""
+    url = serve("good")
+    with pytest.raises(urllib.error.URLError) as e:         # the control: the very error, from Python's own check
+        urllib.request.urlopen(url, timeout=20, context=ssl.create_default_context())
+    assert e.value.reason.verify_code in (20, 21) and serve.hits == []      # (no local issuer, or nobody for the first one)
+    system = trusting_the_test_issuer()
+    monkeypatch.setattr(net, "context", lambda: system)
+    assert ask(url, monkeypatch) == b"hello"
+
+
+@pytest.mark.parametrize("bad", BAD)
+@pytest.mark.parametrize("ask", ASK.values(), ids=ASK)
+def test_and_a_wrong_certificate_stays_one(serve, monkeypatch, ask, bad):
+    url, system = serve(bad), trusting_the_test_issuer()
+    monkeypatch.setattr(net, "context", lambda: system)
+    with pytest.raises((OSError, release.GitHubError)):
+        ask(url, monkeypatch)
+    assert serve.hits == []
+
+
 def test_the_user_reads_what_to_do(serve, tmp_path, monkeypatch):
     """update.json is what the Updater page shows."""
     paths = updater.Paths(str(tmp_path / "Cinder"))
@@ -182,8 +224,9 @@ def test_this_computer_may_be_asked_over_http(serve):
     assert net.urlopen(serve(None), timeout=20).read() == b"hello"
 
 
-def test_a_missing_truststore_is_in_the_log_once(monkeypatch, caplog):
-    monkeypatch.setattr(net, "sys", types.SimpleNamespace(platform="win32"))     # (net's alone: ssl reads it too)
+@pytest.mark.parametrize("system", ["win32", "darwin"])
+def test_a_missing_truststore_is_in_the_log_once(monkeypatch, caplog, system):
+    monkeypatch.setattr(net, "sys", types.SimpleNamespace(platform=system))     # (net's alone: ssl reads it too)
     monkeypatch.setitem(sys.modules, "truststore", None)
     monkeypatch.setattr(net, "_said", set())
     with caplog.at_level(logging.WARNING, logger="cinder"):
@@ -232,6 +275,22 @@ def test_nothing_opens_a_url_past_net():
                                      r"_create_unverified|CERT_NONE|check_hostname", line):
                             found.append(f"{folder}/{name}:{i}: {line.strip()}")
     assert found == []
+
+
+def test_every_tool_that_opens_a_url_lets_the_system_check():
+    """Where a tool opens one, that line or the one before it names net.context()."""
+    found, seen = [], 0
+    for folder in ("tools", "install", "installer"):
+        for name in sorted(os.listdir(os.path.join(REPO, folder))):
+            if name.endswith(".py") and not name.startswith("test_"):
+                with open(os.path.join(REPO, folder, name), encoding="utf-8") as f:
+                    lines = [""] + f.read().splitlines()
+                for i, line in enumerate(lines):
+                    if re.search(r"\b(urlopen|build_opener|urlretrieve|HTTPS?Connection)\(|import requests|_create_unverified|CERT_NONE", line):
+                        seen += 1
+                        if "net.context()" not in lines[i - 1] + line:
+                            found.append(f"{folder}/{name}:{i}: {line.strip()}")
+    assert found == [] and seen >= 2
 
 
 # Made with openssl for this file only. The issuer's key was thrown away.
