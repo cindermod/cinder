@@ -212,6 +212,8 @@ def fields(img, syms):
                 break
             except P.PatchError as e:
                 why = why or str(e)
+            except Exception as e:
+                why = why or P.failed(e)
         else:
             errors.append((name, why))
     # Values phxpatch works out from code rather than from one instruction's operand.
@@ -222,6 +224,8 @@ def fields(img, syms):
             pass   # the runtime's default is right on this build
         except P.PatchError as e:
             errors.append((name, str(e)))
+        except Exception as e:
+            errors.append((name, P.failed(e)))
     return out, errors
 
 
