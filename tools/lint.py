@@ -6,7 +6,7 @@
 
     python tools/lint.py                          what is new against tools/lint_known.json of this checkout
     python tools/lint.py --base origin/develop    against the list on that branch (GitHub's check: a change can't raise its own limit)
-    python tools/lint.py --write                  after fixing old findings: makes the list shorter (never longer)
+    python tools/lint.py --write --base origin/develop    after fixing old findings or renaming a file: brings the list up to date (never longer)
     options: --only ruff,pyright,eslint,tsc   --all (prints old findings too)
 
 The list says how many findings of each rule each file had when it was made, not in which lines, so moving code around
@@ -161,6 +161,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         known, renamed = known_list(a.base)
+        own = known_list(None)[0] if a.base else known
     except NotRun as e:
         print(f"NOT RUN  {e}")
         return 2
@@ -188,14 +189,19 @@ def main(argv=None):
         if a.write:
             now = counted(findings)
             if name in known:       # only shorter
-                now = {p: {r: min(n, old.get(p, {}).get(r, 0)) for r, n in rules.items() if old.get(p, {}).get(r)} for p, rules in now.items()}
+                was = {p: old.get(renamed.get(p, p), {}) for p in now}
+                now = {p: {r: min(n, was[p][r]) for r, n in rules.items() if was[p].get(r)} for p, rules in now.items()}
             elif not a.first:
                 print(f"  {KNOWN} has nothing for {name}: --write --first makes it")
                 continue
             known[name] = {p: r for p, r in now.items() if r}
         elif new:
             code = max(code, 1)
-    if a.write and not a.base:
+        elif compare(findings, own.get(name, {}), {}):
+            # the next change is compared with this one's list, and knows nothing of a rename in this one
+            print(f"  {KNOWN} is not up to date, probably because of a renamed file: python tools/lint.py --write --base {a.base}")
+            code = max(code, 1)
+    if a.write:
         with open(os.path.join(REPO, KNOWN), "w", encoding="utf-8", newline="\n") as f:
             json.dump(known, f, indent=1, sort_keys=True)
             f.write("\n")

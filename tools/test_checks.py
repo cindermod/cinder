@@ -1,6 +1,7 @@
 """Tests for tools/checks.py, tools/lint.py and the beta's version number: python -m pytest tools/test_checks.py"""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
+import json
 import os
 import re
 import subprocess
@@ -91,6 +92,24 @@ def test_only_more_findings_than_before_count():
     assert lint.compare(found(1, rule="F811"), OLD, {}) == [("a.py", "F811", 0, 1)]
     assert lint.compare(found(1, "b.py"), OLD, {}) == [("b.py", "F401", 0, 1)]
     assert lint.compare(found(2, "b.py"), OLD, {"b.py": "a.py"}) == []
+
+
+def test_a_renamed_file_takes_its_findings_along(monkeypatch, tmp_path, capsys):
+    (tmp_path / "tools").mkdir()
+    own = tmp_path / lint.KNOWN
+    own.write_text(json.dumps({"ruff": OLD}), encoding="utf-8")
+    monkeypatch.setattr(lint, "REPO", str(tmp_path))
+    monkeypatch.setitem(lint.TOOLS, "ruff", lambda: found(2, "b.py") + found(1, "b.py", "F811"))
+    real = lint.known_list
+    monkeypatch.setattr(lint, "known_list", lambda base: ({"ruff": OLD}, {"b.py": "a.py"}) if base else real(None))
+    assert lint.main(["--only", "ruff", "--base", "x"]) == 1                      # F811 is new
+    assert lint.main(["--only", "ruff", "--base", "x", "--write"]) == 0
+    assert json.loads(own.read_text(encoding="utf-8")) == {"ruff": {"b.py": {"F401": 2}}}   # moved, and not longer
+    monkeypatch.setitem(lint.TOOLS, "ruff", lambda: found(2, "b.py"))
+    assert lint.main(["--only", "ruff", "--base", "x"]) == 0
+    own.write_text(json.dumps({"ruff": OLD}), encoding="utf-8")
+    assert lint.main(["--only", "ruff", "--base", "x"]) == 1                      # the next change would trip over it
+    assert "not up to date" in capsys.readouterr().out
 
 
 def test_a_message_cannot_give_github_a_command(monkeypatch, capsys):
