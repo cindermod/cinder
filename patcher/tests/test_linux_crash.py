@@ -8,6 +8,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_cr
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, json, os, shutil, signal, subprocess, sys, tempfile, time, types, unittest
+from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -37,7 +38,7 @@ def temp_root():
             os.environ.update(saved)
 
 
-def state(root):
+def state(root) -> Any:
     try:
         return json.load(open(os.path.join(root, linux.STATE)))
     except OSError:
@@ -98,7 +99,7 @@ def test_a_discord_that_hangs_and_is_killed_three_times_starts_without_cinder():
             assert state(h.root)["crashes"][KEY]["kills"] == n and linux.read_stock(h.root) is None
         assert linux.exited(h.root, KEY, 143, 5, tell) == 0     # logging out says nothing about it
         assert linux.exited(h.root, KEY, 137, 20, tell) == 0
-        key, why = linux.read_stock(h.root)
+        key, why = linux.read_stock(h.root) or ("", "")
         assert key == KEY and "force-closed 3 times right after starting with Cinder" in why, why
         assert [t for t, _ in calls] == ["Discord will start without Cinder"], calls
     with temp_root() as h:      # one that ran long, or a good start in between, doesn't count

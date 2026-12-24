@@ -28,8 +28,10 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any, NoReturn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -43,7 +45,7 @@ SERVICES = ["/run/systemd/resolve", "/run/nscd", "/run/dbus", "/run/avahi-daemon
 KEYRINGS = "/usr/share/dbus-1/services/*secrets*.service"       # a bus starts the machine's keyring by them, which asks for a new password over the login form
 
 
-def fail(text):
+def fail(text) -> NoReturn:
     sys.exit(f"rig: {text}")
 
 
@@ -149,7 +151,7 @@ def namespace_command():
          "Ubuntu 24.04 and newer forbid it to users: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0")
 
 
-def ask(rig, path, body=None):
+def ask(rig, path, body=None) -> Any:
     data = None if body is None else json.dumps(body).encode()
     path = urllib.parse.quote(path, safe="/?&=%+:,")   # channel=Pixel Pancake
     req = urllib.request.Request(f"http://127.0.0.1:{rig['control']}{path}", data=data)
@@ -195,7 +197,7 @@ class Rig:
         self.short = tempfile.mkdtemp(prefix="cinder-rig-")      # a Unix socket's path may have 107 bytes
         self.say = lambda text: print(f"rig: {text}", flush=True)
 
-    def spawn(self, name, command, **kw):
+    def spawn(self, name, command, **kw) -> Any:
         out = open(os.path.join(self.folder, f"{name}.log"), "wb")
         p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=kw.pop("stdout", out), stderr=out, start_new_session=True, **kw)
         out.close()
@@ -349,7 +351,7 @@ class Rig:
     def xdotool(self, *args):
         return subprocess.run(["xdotool", *args], env=dict(self.env, DISPLAY=self.a.display), capture_output=True, text=True).stdout
 
-    def window(self, point):
+    def window(self, point) -> Any:
         """A point of the client's window, on the display; None without a window."""
         if self.a.wayland:
             return [str(n) for n in point(0, 0, *(int(n) for n in self.xdotool("getdisplaygeometry").split()))]

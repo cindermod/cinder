@@ -31,16 +31,22 @@ def ar_members(data):
     return out
 
 
+def read(tar, member):
+    f = tar.extractfile(member)
+    assert f, member
+    return f.read()
+
+
 def deb_files(path):
     """({name: value} of the control file, {path: (mode, bytes)})."""
     with open(path, "rb") as f:
         members = ar_members(f.read())
     assert list(members) == ["debian-binary", "control.tar.gz", "data.tar.gz"]
     with tarfile.open(fileobj=io.BytesIO(members["control.tar.gz"])) as t:
-        control = t.extractfile("./control").read().decode()
+        control = read(t, "./control").decode()
     with tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"])) as t:
         assert {(m.uname, m.uid, m.mtime) for m in t} == {("root", 0, WHEN)}
-        files = {m.name[2:]: (m.mode, t.extractfile(m).read()) for m in t if m.isfile()}
+        files = {m.name[2:]: (m.mode, read(t, m)) for m in t if m.isfile()}
     return dict(ln.split(": ", 1) for ln in control.splitlines() if not ln.startswith(" ")), files
 
 

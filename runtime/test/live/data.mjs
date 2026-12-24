@@ -29,6 +29,9 @@ export function makeUser(i, name, more = {}) {
         public_flags: i % 5 === 0 ? 64 : 0, flags: 0, primary_guild: null, clan: null, collectibles: null, display_name_styles: null, premium_type: i % 3 === 0 ? 2 : 0, ...more };
 }
 
+/** A copy of o without these fields. */
+export const without = (o, ...names) => Object.fromEntries(Object.entries(o).filter(([k]) => !names.includes(k)));
+
 /** A user as others see it. */
 export const publicUser = ({ email, phone, mfa_enabled, verified, premium_type, ...u }) => u;
 

@@ -66,7 +66,7 @@ export function start({ folder, port = 0, control = 0, socket = null, quiet = fa
             if (made) return reply(made.status ?? 200, made.base64 ? Buffer.from(made.base64, "base64") : Buffer.from(typeof made.body === "string" ? made.body : JSON.stringify(made.body ?? null)), made.type);
             const api = /^\/api(?:\/v\d+)?(\/.*)$/.exec(url.pathname);
             if (api && /^(\w+\.)?discord(app)?\.com$/.test(host) && host !== "status.discord.com") {
-                let body = null, answer;
+                let body, answer;
                 try {
                     body = readBody(raw, req.headers["content-type"] ?? "");
                     answer = rest.handle(req.method, api[1].replace(/\/$/, ""), url.searchParams, body);

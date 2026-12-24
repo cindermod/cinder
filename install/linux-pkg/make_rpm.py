@@ -124,7 +124,7 @@ def build(version, out_dir, when=0, install_sh=package.INSTALL_SH):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--version", required=True, help="the package's version (the Cinder release it ships with)")
     ap.add_argument("--out", required=True, help="folder to write the .rpm into")
     a = ap.parse_args()

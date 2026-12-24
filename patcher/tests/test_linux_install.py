@@ -1210,7 +1210,7 @@ def installer(h, *args, **env):
     os.makedirs(os.path.join(h.home, "no release"), exist_ok=True)   # (a folder without a manifest: it stops there)
     env = {"HOME": h.home, "PATH": os.environ["PATH"], "TMPDIR": h.home, "CINDER_ALLOW_LOCAL": "1",
            "CINDER_BASE_URL": os.path.join(h.home, "no release"), **env}
-    r = subprocess.run([shutil.which("sh"), script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([shutil.which("sh") or "sh", script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
 
 

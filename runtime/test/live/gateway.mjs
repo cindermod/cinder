@@ -1,7 +1,7 @@
 // The gateway: one JSON or ETF connection per client, compressed the way it asks for.
 import { randomBytes } from "node:crypto";
 import zlib from "node:zlib";
-import { PERM, publicUser } from "./data.mjs";
+import { PERM, publicUser, without } from "./data.mjs";
 import { decode, encode } from "./etf.mjs";
 
 export const REPLAY = 500;      // events kept for a RESUME
@@ -85,7 +85,8 @@ export class Gateway {
         const users = new Map(w.others.map(u => [u.id, publicUser(u)]));
         const { bio, ...self } = me;
         const guilds = w.guilds.map(g => {
-            const { channels, roles, emojis, stickers, threads, members, joined_at, premium_subscription_count, stage_instances, guild_scheduled_events, soundboard_sounds, version, ...properties } = g;
+            const { channels, roles, emojis, stickers, threads, members, joined_at, premium_subscription_count, stage_instances, guild_scheduled_events, version } = g;
+            const properties = without(g, "channels", "roles", "emojis", "stickers", "threads", "members", "joined_at", "premium_subscription_count", "stage_instances", "guild_scheduled_events", "soundboard_sounds", "version");
             return { id: g.id, data_mode: "full", properties, channels, roles, emojis, stickers, threads, joined_at, premium_subscription_count, stage_instances, guild_scheduled_events, version, member_count: members.length, large: false, lazy: true, activity_instances: [] };
         });
         return { v: 9, user: { ...self, bio }, users: [...users.values()], guilds,
@@ -111,8 +112,7 @@ export class Gateway {
     }
 
     flat(id) {
-        const { user, ...p } = this.world.presences.get(id);
-        return { ...p, user_id: id };
+        return { ...without(this.world.presences.get(id), "user"), user_id: id };
     }
 
     memberList(guild, channel) {
@@ -196,7 +196,7 @@ class Client {
     }
 
     receive({ op, d }) {
-        const g = this.gateway, w = g.world;
+        const g = this.gateway;
         g.log("sent", null, { op, d: d?.token ? { ...d, token: "(hidden)" } : d });
         const h = this[`op${op}`];
         if (!h) return g.log("missing", `gateway op ${op} ${JSON.stringify(d)?.slice(0, 300)}`);

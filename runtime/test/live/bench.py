@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -154,7 +155,9 @@ class Client:
         self.folder = bench.home(side)
         self.log = os.path.join(self.folder, "home", LOG)
         self.traced = traced
-        self.proc = self.screen = None
+        self.proc: Any = None
+        self.screen: Any = None
+        self.pid: Any = None
 
     def __enter__(self):
         if os.path.exists(self.log):

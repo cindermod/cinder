@@ -767,7 +767,7 @@ def revoked_map(phoenix, exe_sha, root):
         found, where, _ = _find_signed(phoenix, exe_sha, root, hosted=hosted, only_revoked=True)
         rest = mapapply.without_wrong(found) if found else None
         if rest:
-            wrong = sorted(mapapply.revoked(found))
+            wrong = sorted(mapapply.revoked(found) or ())
             log(f"using the revoked patch map {where} without {' and '.join(wrong)}, which are wrong in it")
             PATCH_SOURCE[:] = ["Cinder used the signed patch map for this Discord build, without "
                                f"{len(wrong)} functions that are wrong in it. A corrected map replaces it by itself"]
@@ -1865,7 +1865,7 @@ def desktop_id(conf):
     return "" if v in ("", "none") or "/" in v or os.sep in v else v
 
 
-def desktop_files(conf):
+def desktop_files(conf) -> "tuple[str, ...]":
     """(menu entry, discord:// handler) file names, or () with --desktop-id none."""
     i = desktop_id(conf)
     return (f"{i}.desktop", f"{i}.url-handler.desktop") if i else ()
@@ -1956,7 +1956,7 @@ def give_back_links(conf, names):
     place or written by Discord since, stays the choice."""
     path, lines, n, apps = links_choice()
     gone = {name for name in names if not os.path.lexists(os.path.join(apps_dir(), name))}
-    if not gone.intersection(apps):
+    if n is None or not gone.intersection(apps):
         return
     before = conf.get("links_before")
     now = [app for app in apps if app not in gone]
@@ -2720,7 +2720,7 @@ def status(root):
                 mode = json.load(open(os.path.join(root, "launcher.json"))).get("updates") or "notify"
             line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
                     "staged": f"Cinder {u.get('latest')} is downloaded: it goes in at the next start",
-                    "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
+                    "failed": "the last check failed"}.get(str(u.get("state")), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
             print(f"  updates    {mode}: {line}{when}{'; ' + str(u.get('error'))[:140] if u.get('error') else ''}")
             last = u.get("last") if isinstance(u.get("last"), dict) else {}

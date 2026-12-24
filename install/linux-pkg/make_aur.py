@@ -66,7 +66,7 @@ def write(version, deb, out_dir):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--version", required=True, help="the release's version")
     ap.add_argument("--deb", required=True, help="the release's .deb")
     ap.add_argument("--out", required=True, help="folder to write PKGBUILD and .SRCINFO into")

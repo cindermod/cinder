@@ -1,6 +1,6 @@
 // The REST routes the client asks for, over the made-up world. An unknown route is a 404 and lands in the
 // list of missing ones, so what the client lacks can be read there.
-import { idAt, publicUser, timeOf } from "./data.mjs";
+import { idAt, publicUser, timeOf, without } from "./data.mjs";
 import { merge } from "./proto.mjs";
 
 export const TOKEN = "fake-token-for-the-local-test-rig";
@@ -47,8 +47,7 @@ export class Rest {
 
     live(m, guild) {
         const member = guild?.members.find(x => x.user_id === m.author.id);
-        const { user_id, ...rest } = member ?? {};
-        return { ...m, channel_type: this.world.channel(m.channel_id)?.type, ...guild ? { guild_id: guild.id, member: rest } : {} };
+        return { ...m, channel_type: this.world.channel(m.channel_id)?.type, ...guild ? { guild_id: guild.id, member: without(member ?? {}, "user_id") } : {} };
     }
 
     find(id, mid) {
@@ -266,7 +265,7 @@ export class Rest {
             const g = w.guild(id);
             if (!g) return NO_GUILD;
             Object.assign(g, body);
-            const { channels, threads, members, ...rest } = g;
+            const rest = without(g, "channels", "threads", "members");
             gateway.dispatch("GUILD_UPDATE", rest);
             return json(rest);
         });
@@ -429,8 +428,8 @@ export class Rest {
     }
 
     #invite(id) {
-        const w = this.world, guild = w.guildOf(id) ?? w.guilds[0], { channels, threads, members, roles, emojis, stickers, ...g } = guild;
-        return { type: 0, code: "fake-invite", channel: { id, name: w.channel(id)?.name, type: 0 }, guild: g, guild_id: g.id, inviter: publicUser(w.me), uses: 0, max_uses: 0, max_age: 604800, temporary: false, created_at: new Date().toISOString(), expires_at: null, approximate_member_count: members.length, approximate_presence_count: 20 };
+        const w = this.world, guild = w.guildOf(id) ?? w.guilds[0], g = without(guild, "channels", "threads", "members", "roles", "emojis", "stickers");
+        return { type: 0, code: "fake-invite", channel: { id, name: w.channel(id)?.name, type: 0 }, guild: g, guild_id: g.id, inviter: publicUser(w.me), uses: 0, max_uses: 0, max_age: 604800, temporary: false, created_at: new Date().toISOString(), expires_at: null, approximate_member_count: guild.members.length, approximate_presence_count: 20 };
     }
 
     #matches(channels, content, more = () => true) {

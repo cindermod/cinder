@@ -30,7 +30,7 @@ export const handleViewPreview = async ({ guildId, channelId, ownerId }: any) =>
 };
 
 export const addViewStreamContext: NavContextMenuPatchCallback = (children, { userId }: { userId: string | bigint; }) => {
-    const stream = ApplicationStreamingStore.getAnyStreamForUser(userId);
+    const stream = ApplicationStreamingStore.getAnyStreamForUser(String(userId));
     if (!stream) return;
 
     const streamPreviewItem = (

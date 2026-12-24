@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIDES = ("before", "after")
@@ -101,7 +102,7 @@ class Bench:
     def __init__(self, sides, tmp, out, runs, starts):
         self.trees = dict(zip(SIDES, sides))
         self.tmp, self.out, self.runs, self.starts = tmp, out, runs, starts
-        self.data = {"samples": {}, "crashes": {}, "load": {}}
+        self.data: "dict[str, Any]" = {"samples": {}, "crashes": {}, "load": {}}
         if out and os.path.exists(out):
             with open(out) as f:
                 self.data = json.load(f)
@@ -369,7 +370,7 @@ class Bench:
     def crash(self):
         """Many starts until the plugins run: those that never reached main(), and those that ended badly later."""
         for load, beside in (("idle", 1), ("busy", 8)):
-            busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(os.cpu_count() if beside > 1 else 0)]
+            busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range((os.cpu_count() or 1) if beside > 1 else 0)]
             try:
                 counts = {s: {"starts": 0, "before main()": 0, "after main()": 0, "how": {}} for s in SIDES}
 

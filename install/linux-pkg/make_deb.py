@@ -47,7 +47,7 @@ License: {package.LICENSE}
 
 def files(version, when, install_sh=package.INSTALL_SH):
     """setup_package.files, and what Debian wants beside them."""
-    maintainer = re.search(r"^Maintainer: (.*)$", control(version, 0), re.M)[1]
+    maintainer = re.findall(r"^Maintainer: (.*)$", control(version, 0), re.M)[0]
     changelog = (f"{package.NAME} ({version}) stable; urgency=medium\n\n"
                  f"  * The installer of Cinder {version}. What is new in Cinder:\n    {package.RELEASES}\n\n"
                  f" -- {maintainer}  {email.utils.formatdate(when)}\n")

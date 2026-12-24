@@ -149,7 +149,7 @@ def test_collecting_twice_gives_the_same_files():
                 checkout(t, elf(), so=lib(), debug=lib(debug_info=b"x"))
                 for folder, _, names in os.walk(t):
                     for n in names:
-                        os.utime(os.path.join(folder, n), (time.time() - age,) * 2)
+                        os.utime(os.path.join(folder, n), (time.time() - age, time.time() - age))
                 bundle = collect(t)
                 with tarfile.open(bundle) as tf:
                     assert {(m.uid, m.gid, m.uname, m.gname, m.mtime) for m in tf} == {(0, 0, "", "", 1700000000)}

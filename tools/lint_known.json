@@ -172,8 +172,8 @@
    "reportOptionalSubscript": 1
   },
   "launcher/tests/test_launcher.py": {
-   "reportArgumentType": 89,
-   "reportAttributeAccessIssue": 21,
+   "reportArgumentType": 13,
+   "reportAttributeAccessIssue": 5,
    "reportCallIssue": 3,
    "reportOperatorIssue": 2,
    "reportOptionalMemberAccess": 4,
@@ -195,7 +195,6 @@
    "reportAttributeAccessIssue": 1
   },
   "launcher/tests/test_second_start.py": {
-   "reportArgumentType": 6,
    "reportOptionalMemberAccess": 1
   },
   "launcher/tests/test_uninstall_last.py": {
@@ -227,11 +226,11 @@
    "reportOptionalMemberAccess": 1
   },
   "launcher/updater.py": {
-   "reportArgumentType": 33,
+   "reportArgumentType": 31,
    "reportAttributeAccessIssue": 27,
    "reportGeneralTypeIssues": 1,
    "reportIndexIssue": 1,
-   "reportOperatorIssue": 2,
+   "reportOperatorIssue": 1,
    "reportOptionalMemberAccess": 4,
    "reportOptionalOperand": 3
   },
@@ -255,8 +254,6 @@
    "reportCallIssue": 2
   },
   "patcher/linux.py": {
-   "reportArgumentType": 1,
-   "reportCallIssue": 1,
    "reportOperatorIssue": 1,
    "reportOptionalIterable": 1,
    "reportOptionalMemberAccess": 6,
@@ -362,13 +359,12 @@
    "reportGeneralTypeIssues": 2,
    "reportOperatorIssue": 1,
    "reportOptionalMemberAccess": 1,
-   "reportOptionalSubscript": 11
+   "reportOptionalSubscript": 2
   },
   "patcher/tests/test_linux_install.py": {
    "reportArgumentType": 4,
    "reportAttributeAccessIssue": 3,
-   "reportCallIssue": 2,
-   "reportGeneralTypeIssues": 2,
+   "reportCallIssue": 1,
    "reportIndexIssue": 5,
    "reportOperatorIssue": 2
   },
@@ -556,7 +552,7 @@
    "reportAttributeAccessIssue": 4
   },
   "tools/patchmap.py": {
-   "reportOptionalMemberAccess": 2
+   "reportOptionalMemberAccess": 1
   },
   "tools/release.py": {
    "reportAttributeAccessIssue": 1,
@@ -656,13 +652,6 @@
   "launcher/tests/test_mac_takeover.py": {
    "F841": 1
   },
-  "launcher/updater.py": {
-   "F401": 1,
-   "F811": 1
-  },
-  "patcher/linux.py": {
-   "F541": 1
-  },
   "patcher/linux_update.py": {
    "F821": 1
   },
@@ -702,203 +691,14 @@
   }
  },
  "tsc": {
-  "runtime/plugins/betterFormatting/index.tsx": {
-   "TS2322": 1,
-   "TS2724": 1
-  },
-  "runtime/plugins/betterRoleContext/index.tsx": {
-   "TS2347": 1
-  },
-  "runtime/plugins/biggerStreamPreview/index.tsx": {
-   "TS2305": 1
-  },
-  "runtime/plugins/clearURLs/index.ts": {
-   "TS2305": 1
-  },
-  "runtime/plugins/copyUserMention/index.tsx": {
-   "TS2305": 2
-  },
-  "runtime/plugins/copyUserURLs/index.tsx": {
-   "TS2305": 3
-  },
-  "runtime/plugins/customCommands/index.tsx": {
-   "TS2322": 9,
-   "TS2554": 1
-  },
-  "runtime/plugins/customRPC/RpcSettings.tsx": {
-   "TS2322": 12,
-   "TS2347": 1
-  },
-  "runtime/plugins/customRPC/index.tsx": {
-   "TS2345": 1,
-   "TS2347": 1,
-   "TS2749": 1
-  },
-  "runtime/plugins/editUsers/data.ts": {
-   "TS2347": 1
-  },
-  "runtime/plugins/editUsers/modal.tsx": {
-   "TS2322": 3,
-   "TS2347": 1
-  },
-  "runtime/plugins/expressionManager/index.tsx": {
-   "TS2322": 2,
-   "TS2347": 3
-  },
-  "runtime/plugins/fakeProfileThemes/index.tsx": {
-   "TS2322": 1
-  },
-  "runtime/plugins/gifProviderSwitcher/command.tsx": {
-   "TS2322": 1
-  },
-  "runtime/plugins/greetStickerPicker/index.tsx": {
-   "TS2347": 1
-  },
-  "runtime/plugins/implicitRelationships/index.tsx": {
-   "TS2347": 1
-  },
-  "runtime/plugins/jumpToTop/index.tsx": {
-   "TS2322": 1,
-   "TS2353": 1,
-   "TS2724": 1
-  },
-  "runtime/plugins/keepCurrentChannel/index.ts": {
-   "TS2558": 1
-  },
-  "runtime/plugins/messageClickActions/index.ts": {
-   "TS2339": 1
-  },
-  "runtime/plugins/messageLatency/index.tsx": {
-   "TS2322": 1
-  },
-  "runtime/plugins/messageLogger/index.tsx": {
-   "TS2305": 1,
-   "TS2322": 3
-  },
-  "runtime/plugins/musicRichPresence/index.tsx": {
-   "TS2322": 3,
-   "TS2345": 1
-  },
-  "runtime/plugins/noReplyMention/index.tsx": {
-   "TS2305": 1
-  },
-  "runtime/plugins/openInApp/index.ts": {
-   "TS2614": 1
-  },
-  "runtime/plugins/pauseInvitesForever/index.tsx": {
-   "TS2322": 1
-  },
-  "runtime/plugins/petpet/index.ts": {
-   "TS2749": 1
-  },
-  "runtime/plugins/pinDms/components/CreateCategoryModal.tsx": {
-   "TS2322": 2
-  },
-  "runtime/plugins/pinDms/components/contextMenu.tsx": {
-   "TS2305": 1
-  },
-  "runtime/plugins/platformIndicators/index.tsx": {
-   "TS2305": 1,
-   "TS2322": 1,
-   "TS2554": 2,
-   "TS2724": 1
-  },
-  "runtime/plugins/previewMessage/index.tsx": {
-   "TS2322": 1,
-   "TS2554": 1,
-   "TS2724": 1
-  },
-  "runtime/plugins/quickReply/index.ts": {
-   "TS2305": 1,
-   "TS2339": 2,
-   "TS2353": 1,
-   "TS2554": 1
-  },
-  "runtime/plugins/relationshipNotifier/types.ts": {
-   "TS2305": 1
-  },
-  "runtime/plugins/relationshipNotifier/utils.ts": {
-   "TS2305": 1,
-   "TS2339": 2
-  },
-  "runtime/plugins/replaceGoogleSearch/index.tsx": {
-   "TS2554": 1
-  },
-  "runtime/plugins/reverseImageSearch/index.tsx": {
-   "TS2554": 1
-  },
-  "runtime/plugins/reviewDB/index.tsx": {
-   "TS2305": 1,
-   "TS2322": 1,
-   "TS2347": 4,
-   "TS2558": 1
-  },
-  "runtime/plugins/sendTimestamps/index.tsx": {
-   "TS2322": 5,
-   "TS2347": 2,
-   "TS2724": 1
-  },
-  "runtime/plugins/serverInfo/GuildInfoModal.tsx": {
-   "TS2322": 4,
-   "TS2339": 1,
-   "TS2347": 3
-  },
-  "runtime/plugins/showHiddenThings/index.tsx": {
-   "TS2614": 1
-  },
-  "runtime/plugins/silentMessageToggle/index.tsx": {
-   "TS2322": 1,
-   "TS2614": 1,
-   "TS2724": 1
-  },
-  "runtime/plugins/silentTyping/index.tsx": {
-   "TS2322": 1,
-   "TS2614": 1,
-   "TS2724": 1
-  },
-  "runtime/plugins/spotifyControls/PlayerComponent.tsx": {
-   "TS2322": 5
-  },
-  "runtime/plugins/spotifyShareCommands/index.ts": {
-   "TS2554": 1
-  },
-  "runtime/plugins/textReplace/index.tsx": {
-   "TS2322": 5
-  },
-  "runtime/plugins/translate/index.tsx": {
-   "TS2322": 4,
-   "TS2724": 1
-  },
-  "runtime/plugins/unindent/index.ts": {
-   "TS2305": 1
-  },
-  "runtime/plugins/updater/index.tsx": {
-   "TS2322": 4
-  },
-  "runtime/plugins/userVoiceShow/index.tsx": {
-   "TS2322": 1,
-   "TS2339": 1
-  },
   "runtime/plugins/vcNarrator/index.tsx": {
-   "TS2322": 5
-  },
-  "runtime/plugins/viewIcons/index.tsx": {
-   "TS2305": 4
-  },
-  "runtime/plugins/viewRaw/index.tsx": {
-   "TS2322": 4
-  },
-  "runtime/plugins/voiceDownload/index.tsx": {
-   "TS2554": 1
-  },
-  "runtime/plugins/voiceMessages/index.ts": {
-   "TS2554": 1
+   "TS2322": 1
   },
   "runtime/plugins/voiceMessages/opusLevels.ts": {
    "TS2322": 1
   },
   "runtime/plugins/whoReacted/index.tsx": {
-   "TS2339": 6
+   "TS2339": 5
   }
  }
 }
