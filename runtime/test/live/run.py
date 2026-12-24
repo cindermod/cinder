@@ -226,7 +226,8 @@ class Rig:
         binary = next((p for p in (a.phoenix, os.path.join(a.phoenix, "bin", "discord-phoenix"), os.path.join(a.phoenix, "discord-phoenix")) if os.path.isfile(p)), None) or fail(f"no Phoenix in {a.phoenix}")
         env = dict(self.env)
         if a.wayland:
-            weston = ["weston", "--backend=x11-backend.so", "--socket=rig", "--idle-time=0", f"--width={int(a.size.split('x')[0]) - 20}", f"--height={int(a.size.split('x')[1]) - 40}"]
+            # the whole display is one window: the client fills it, so a point on the display is a point in the client
+            weston = ["weston", "--backend=x11-backend.so", "--shell=kiosk-shell.so", "--fullscreen", "--socket=rig", "--idle-time=0", *(f"--{k}={v}" for k, v in zip(("width", "height"), self.window(lambda x, y, w, h: (w, h))))]
             self.spawn("weston", weston, env=dict(self.env, DISPLAY=a.display))
             self.wait(lambda: os.path.exists(os.path.join(env["XDG_RUNTIME_DIR"], "rig")), 10, "weston didn't start")
             env["WAYLAND_DISPLAY"] = "rig"
@@ -275,7 +276,9 @@ class Rig:
 
     def window(self, point):
         """A point of the client's window, on the display; None without a window."""
-        ids = self.xdotool("search", "--onlyvisible", "--name", "^(Weston.*|Discord|.* [|-] Discord|Discord [|-] .*)$").split()
+        if self.a.wayland:
+            return [str(n) for n in point(0, 0, *(int(n) for n in self.xdotool("getdisplaygeometry").split()))]
+        ids = self.xdotool("search", "--onlyvisible", "--name", "^(Discord|.* [|-] Discord|Discord [|-] .*)$").split()
         at = dict(line.split("=") for line in self.xdotool("getwindowgeometry", "--shell", ids[-1]).split() if "=" in line) if ids else {}
         return [str(n) for n in point(*(int(at[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")))] if "HEIGHT" in at else None
 
@@ -350,7 +353,7 @@ def main():
     ap.add_argument("--folder", default=os.path.join(tempfile.gettempdir(), f"cinder-live-{os.getuid()}"), help="everything of this run: home, logs, certificates. One rig per folder")
     ap.add_argument("--display", default="auto", help="the X display, such as :91. Started (Xvfb) if it isn't there; default: a free one from :200")
     ap.add_argument("--size", default="1400x900", help="of a started display")
-    ap.add_argument("--wayland", action="store_true", help="the client in weston, as a window on the display")
+    ap.add_argument("--wayland", action="store_true", help="the client in weston, which fills the display")
     ap.add_argument("--control", type=int, default=0, help="the control port; default: any free one, see rig.json")
     ap.add_argument("--no-cinder", dest="cinder", action="store_false", help="Discord alone")
     ap.add_argument("--repo", default=REPO, help="the Cinder checkout to run; default: this one")

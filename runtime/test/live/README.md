@@ -34,7 +34,7 @@ It fills in the login form and opens #general; Ctrl+C ends it. The options that 
 | `--plugins A,-B` | plugins on and off, kept in the folder |
 | `--settings FILE` | a Cinder settings.json to put over the folder's |
 | `--quiet` | nobody types or writes on their own |
-| `--wayland` | the client in weston, itself a window on the display |
+| `--wayland` | the client in weston, which fills the display |
 | `--repo DIR`, `--runtime FILE` | another checkout or build |
 | `--env NAME=VALUE`, `-- ARGS` | for the client |
 | `--login` | stay at the login form |
@@ -56,7 +56,7 @@ Without `--phoenix` the options act on the rig that runs in `--folder`:
     xdotool mousemove 600 450 click 3            # a context menu
     xdotool mousemove 600 450 click --repeat 5 4 # scroll up (5: down)
 
-The window is 1280 by 800 at (60, 50) on the 1400 by 900 display.
+The window is 1280 by 800 at (60, 50) on the 1400 by 900 display; with `--wayland` it fills the display.
 
 ## The control port
 
