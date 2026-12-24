@@ -416,7 +416,7 @@ async function askSpotify(id, gen) {
             return res.ok ? await res.json() : null;
         }
     } catch (e) {
-        console.warn("[Cinder] Spotify track lookup failed", e?.message);   // (not e: an answer can hang on it)
+        console.warn("[Cinder] Spotify track lookup failed:", e);   // the log only gets its kind and its status
     }
     return null;
 }
