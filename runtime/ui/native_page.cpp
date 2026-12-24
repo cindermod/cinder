@@ -78,7 +78,7 @@ bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
-extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
+extern bool cinder_log_refused();                // something else is where cindercore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 #ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
@@ -584,7 +584,7 @@ std::string notif_time(int64_t ms) {
     return buf;
 }
 
-// ---- Cinder Logs: the end of vpcore.log (the log this runtime writes), read when the viewer opens
+// ---- Cinder Logs: the end of cindercore.log (the log this runtime writes), read when the viewer opens
 // and on Refresh. Secrets never reach the screen: see redact.
 constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
@@ -596,7 +596,7 @@ std::filesystem::path log_path() {
     return {};   // macOS logs elsewhere (cinder.log) and has no viewer (no modals there yet)
 #else
     std::wstring d = native_page_cinder_dir();
-    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "vpcore.log";
+    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "cindercore.log";
 #endif
 }
 
@@ -660,7 +660,7 @@ void logv_load() {
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
     // Something else is there, so nothing of it is shown (core/log_file.h).
-    if (cinder_log_refused()) { p.clear(); lines.push_back("vpcore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
+    if (cinder_log_refused()) { p.clear(); lines.push_back("cindercore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
 #endif
     std::ifstream f(p, std::ios::binary);
     if (!p.empty() && f) {
@@ -915,7 +915,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
 #ifndef __APPLE__
-    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
+    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log
         std::wstring dir = native_page_cinder_dir();
         if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
@@ -2243,7 +2243,7 @@ void notif_modal(DivBuf& root) {
         {"cinder-notif-clear", "Clear Notification Log", 2 /* critical */, nullptr, action(K_NOTIF_CLEAR)}});
 }
 
-// Cinder Logs: the end of vpcore.log, oldest first, opened at the newest line.
+// Cinder Logs: the end of cindercore.log, oldest first, opened at the newest line.
 void logs_modal(DivBuf& root) {
     std::vector<std::string> lines = logv_snapshot();
     cinder_modal(root, kLogsModal, "Cinder Logs", action(K_MODAL_CLOSE, 0, M_LOGS), 900, true, [&](DivBuf& b) {
@@ -3086,6 +3086,15 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     if (decorate) decorate(d.b, ctx);
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any, t.b);
+    return true;
+}
+
+bool native_div_background(uint8_t* div, uint32_t rgba) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    if (!S) return false;
+    memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
+    put_hsla(S + kBackground + 8, rgba);
     return true;
 }
 

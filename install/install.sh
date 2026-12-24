@@ -225,7 +225,7 @@ log_start() {
    head -c 4096 "$1" 2>/dev/null | tr -d '\000\r' | LC_ALL=C awk -v name="${1##*/}" -v note="$log_note" '
       BEGIN { d = "[0-9]"; dd = d d; day = dd dd "-" dd "-" dd; time = dd ":" dd ":" dd
               launcher = "^" day " " time "," dd d " "
-              shape = name ~ /^(vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
+              shape = name ~ /^(cindercore|vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
       NR == 1 { sub(/^\357\273\277/, "") }
       /^[ \t]*$/ { next }
       !seen { seen = 1
@@ -237,7 +237,7 @@ log_start() {
 }
 restart_old_logs() {
    [ -O "$1" ] || return 0
-   for old_log in vpcore cinder launcher redirect install; do
+   for old_log in cindercore vpcore cinder launcher redirect install; do
       for old_log in "$1/$old_log.log" "$1/$old_log.log.1"; do
          [ -s "$old_log" ] && plain_log "$old_log" || continue
          [ "$(log_start "$old_log")" != older ] || first_line | put_log "$old_log"
@@ -2351,7 +2351,7 @@ source_fallback() {
       say "  This is a Cinder checkout: build from source with"
       say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $phoenix_arg}"
    else
-      say "  To build it from source: git clone --recursive https://github.com/cindermod/cinder"
+      say "  To build it from source: git clone --recursive --branch main https://github.com/cindermod/cinder"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."
    fi
 }

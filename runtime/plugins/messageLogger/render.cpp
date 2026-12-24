@@ -21,7 +21,8 @@
 //
 // Linux has no such hook (gpui inlines the paints into their callers). There core/inline_icons.cpp's
 // paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
-// runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them.
+// runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them. It also tells
+// which lines belong to a deleted message, so what has no mark turns red there too (redden_row).
 #include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/word_mark.h"
@@ -33,6 +34,7 @@
 #include <cstdio>
 #include <vector>
 #include "plugins/messageLogger/render.h"
+#include "plugins/messageLogger/logger.h"
 #include "core/prehook.h"
 #include "core/js.h"
 #include "core/inline_icons.h"
@@ -41,6 +43,9 @@
 #include "core/symbols.h"
 #include "core/typing_runs.h"
 #include "MinHook.h"
+#if defined(__linux__) || defined(CINDER_PAINT_LINES)
+#include <iterator>
+#endif
 
 #include "core/log.h"
 #include "core/hook_batch.h"
@@ -242,6 +247,8 @@ bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const
         old |= word_mark::at(t, n, i, word_mark::Edited);
     }
     if (del) old = false;
+    // deleteStyle "overlay": the row is red (logger.cpp's msglog_row_tint), the text keeps its colours.
+    if (del && msglog_overlay()) return changed;
     if ((!del && !old) || !cinder_plugin_enabled("MessageLogger", false)) return changed;
     for (size_t i = 0; i < nruns; i++) {
         uint8_t* run = runs + i * kRunSize;
@@ -372,13 +379,53 @@ bool render_install(int kind, const char* name, uint8_t* target) {
 }
 
 #if defined(__linux__) || defined(CINDER_PAINT_LINES)   // (test/header_paint_test.cpp has it on every system)
+namespace {
+// The rest of a deleted message's row (ui/grey_images.h): its links, time and whatever else is no marked word. Phoenix
+// colours text with the theme's own colours, so those are told by them. The author's name keeps its colour.
+//   deleteStyleText.css: --text-default, --text-muted, --interactive-icon-default -> --status-danger;
+//                        --text-link, --embed-title -> --red-460 (#be3535)
+bool redden_row(void* app, uint8_t* runs, size_t nruns) {
+    struct Token { const char* name; bool link; };
+    static constexpr Token kTokens[] = {{"text-default", false}, {"text-muted", false}, {"chat-text-muted", false},
+                                        {"interactive-icon-default", false}, {"text-link", true}, {"embed-title", true}};
+    float from[std::size(kTokens)][3];
+    size_t n = 0;
+    bool link[std::size(kTokens)];
+    for (const Token& t : kTokens) {
+        const uint32_t c = themes_token(app, t.name, 0);
+        if (!(c & 255)) continue;
+        rgb_to_hsl((int32_t)(c >> 8), &from[n][0], &from[n][1], &from[n][2]);
+        link[n++] = t.link;
+    }
+    auto close = [](float a, float b) { return fabsf(a - b) < 0.004f; };   // the theme's colours have 8 bits
+    bool changed = false;
+    for (size_t i = 0; i < nruns; i++) {
+        uint8_t* run = runs + i * kRunSize;
+        float orig[4];
+        memcpy(orig, run + kRunColor, sizeof orig);
+        size_t k = 0;
+        while (k < n && !(close(orig[0], from[k][0]) && close(orig[1], from[k][1]) && close(orig[2], from[k][2]))) k++;
+        if (k == n) continue;
+        changed = true;
+        for (size_t o = 0; o + 16 <= kRunSize; o += 4) {   // the underline's copy too
+            float* c = (float*)(run + o);
+            if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
+            c[0] = link[k] ? 0 : kRedH; c[1] = link[k] ? 0.5637f : kRedS; c[2] = link[k] ? 0.4765f : kRedL;
+        }
+    }
+    return changed;
+}
+}  // namespace
+
 const uint8_t* render_line_runs(const uint8_t* t, size_t n, const uint8_t* runs, size_t nruns, const float* origin, float line) {
     if (!t || !n || !runs || !nruns || nruns > 4096) return nullptr;
     static std::vector<uint8_t> copy;   // UI thread only; paint_line reads it before the next line
     copy.assign(runs, runs + nruns * kRunSize);
     header_color::Place at{};
     if (origin) at = {origin[0], origin[1], line, true};   // WrappedLine's paint is inlined: also a message's
-    return recolor_text(t, n, copy.data(), nruns, origin ? &at : nullptr) ? copy.data() : nullptr;
+    bool changed = recolor_text(t, n, copy.data(), nruns, origin ? &at : nullptr);
+    if (void* app = grey_images_painting_all(); app && !msglog_overlay()) changed |= redden_row(app, copy.data(), nruns);
+    return changed ? copy.data() : nullptr;
 }
 #endif
 

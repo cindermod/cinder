@@ -75,6 +75,7 @@ export default function Developers() {
             <a href="https://github.com/cindermod/cinder/blob/main/docs/building.md">Build guide</a>
             <a href="https://github.com/cindermod/cinder/blob/main/docs/themes.md">Themes</a>
             <a href="https://github.com/cindermod/cinder/blob/main/CONTRIBUTING.md">Contributing</a>
+            <a href="https://github.com/cindermod/cinder/blob/main/AGENTS.md">For AI agents</a>
           </div>
         </section>
       </article>

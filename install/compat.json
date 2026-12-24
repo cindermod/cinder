@@ -15,13 +15,21 @@
     "unlisted: what --check-update does with a Discord build missing here: pause (default) or try (start it with Cinder; the launcher scans it and falls back to stock Discord when the scan fails)."
   ],
   "windows-x86_64": {
-    "pin": "2.0.101652",
+    "pin": "2.0.102170",
     "builds": {
+      "2.0.102170": {
+        "status": "partial",
+        "cinder": "1.0.0",
+        "note": "live-tested in a VM with its patch map (1.0.0 on 2026-12-24: starts, plugins, settings pages, themes, menus, names); some plugins have parts that are off (docs/plugin-status.md). Opening the access gate wasn't tried on it",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.102170/full.distro",
+        "sha256": "c021712ca57c9ada6001a7b99371de1fa2099c6e1126ea0d4b402d4eb947108a",
+        "size": 231358939
+      },
       "2.0.101989": {
         "status": "partial",
         "cinder": "0.18.0",
         "gate": true,
-        "note": "live-tested in the Windows sandbox (#95; 0.22 on 2026-12-19: plugins load, messages, profiles, KeepCurrentChannel, ShikiCodeblocks, PlatformIndicators); themes are off on this build, and so is what needs the account panel (docs/discord-updates.md)",
+        "note": "live-tested in the Windows sandbox (#95; 0.22 on 2026-12-19: plugins load, messages, profiles, KeepCurrentChannel, ShikiCodeblocks, PlatformIndicators); themes need a map made with #384 or later (docs/discord-updates.md)",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.101989/full.distro",
         "sha256": "4872f0c8317f39320c6374387dd04417b77ea5ba38b9755d575bc2268393d9cb",
         "size": 231400509
@@ -65,7 +73,7 @@
         "status": "partial",
         "cinder": "0.21.2",
         "gate": false,
-        "note": "live-tested on the stock stable build: the scan finds 87 of 89 symbols, 98 plugins load, icons draw in text. Off on this build: toasts (logged only), message header and top decorations, DM row and member row decorators, the plugin message menu, message clicks, slash commands, RestAPI, voice colours and several plugins' own hooks (vpcore.log lists each). The Linux launcher never touches the access gate.",
+        "note": "live-tested on the stock stable build: the scan finds 87 of 89 symbols, 98 plugins load, icons draw in text. Off on this build: toasts (logged only), message header and top decorations, DM row and member row decorators, the plugin message menu, message clicks, slash commands, RestAPI, voice colours and several plugins' own hooks (cindercore.log lists each). The Linux launcher never touches the access gate.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.101989/full.distro",
         "sha256": "8db3777b002af772e2d6240ce61cb8360a52ab2f3bd8ba2e8caeed51e3862a6e",
         "size": 336413424

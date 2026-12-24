@@ -161,7 +161,7 @@ def test_bad_hosted_maps_are_refused_and_not_cached(tmp_path):
     tree(str(tmp_path / "srv"), [forged])
     with serve(str(tmp_path / "srv")) as (base, _):
         found, _, why = mapapply.find_map(EXPECT, [], pubkey=PUB, env=env(base), hosted=True, cache_dir=str(cache))
-    assert found is None and "signature" in why[0] and not cache.exists()
+    assert found is None and "signed with the key" in why[0] and not cache.exists()
     # the index's sha256 doesn't match the file it points at
     raws = tree(str(tmp_path / "srv2"), [m])
     idx = json.load(open(tmp_path / "srv2" / "maps" / "index.json"))
