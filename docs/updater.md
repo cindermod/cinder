@@ -531,9 +531,17 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   `app.prev`; `--uninstall` removes them. A rollback removes `runtime/stamp`, so the next start
   scans with the old release again.
 
-Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), and a
-rollback after a release that installs and scans fine but crashes at start (the crash fallback
-starts Discord without Cinder instead).
+- the Updater page (runtime/core/updater_native.cpp): Check for Updates and Update now write
+  `update-request.json` and start one `linux.py --update-check` (one round at a time, under
+  `update.lock`); Restart starts a helper (without Cinder's preload) that waits for Discord
+  to close, runs `linux.py --apply-staged --after-pid PID --restart-for VERSION BUILD` (the release
+  the button showed), then the launcher (`$CINDER_LAUNCHER`), so
+  Discord comes back with the new release, or with the old one if the install failed. What both say
+  goes into `launcher.log` the way the launcher writes it: cleaned by `buildinfo.py`, never through a
+  link. When that log can't be written, the update goes on without it.
+
+Not yet on Linux: a rollback after a release that installs and scans fine but crashes at start
+(the crash fallback starts Discord without Cinder instead).
 
 ## macOS
 
@@ -557,7 +565,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   rolled back. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,
-  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
+  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit(version?, build?)`), the
   rest is a JS plugin.
 
 ## Work plan (one PR each)
