@@ -195,6 +195,12 @@ checkout install (`install-linux.sh`) still uses `linux.py`'s uninstall, which n
 Phoenix it leaves behind. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
 itself, so the handoff does not loop.
 
+Of the files called `cinder`, `linux.py`'s uninstall deletes only the launcher of the install it removes: the file starts as
+Cinder's launcher does, and its `data=` line names this data folder. It is where `linux.json` says (`--bindir`). When
+`linux.json` is lost, the usual place and the folders on `PATH` are looked through for that one. Any other program with that
+name stays, and so does the launcher of a second Cinder with a data folder of its own. A launcher that `linux.json` names
+goes too when the folder in it has no Cinder any more, as after moving the data folder.
+
 zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
 under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `make_deb.py`
 refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
@@ -408,7 +414,8 @@ that `--purge` deletes `settings.json`, `themes` and `userplugins` there. The ot
 a new or empty folder. `cinder --update` starts the `install.sh` in the data folder only with such a proof too.
 
 With two installs in two folders, the `cinder` command and the menu entries belong to the last one. An uninstall of
-the other one stops and says so, with the commands for both. It goes on when the last one's folder holds no Cinder any
+the other one leaves the command alone and says so. When a menu entry it would remove belongs to the last one, it stops
+before the first change, with the commands for both. It goes on when the last one's folder holds no Cinder any
 more, but not when its disk may only be away. An install with sudo is refused. `--uninstall` as root works only in root's own
 home. A data folder of root's in your home needs `sudo chown -R` first, and the message gives the command (not for a link, which can lead to a whole disk).
 
@@ -830,7 +837,8 @@ powershell -File install/tests/test_running_discord.ps1                         
 
 The tests that really install, uninstall or delete refuse to start unless it is one of GitHub's own runners, or a virtual machine made
 for this whose user is called `cinder` (the ones under `launcher/tests` also want `CINDER_TEST_VM=1`). So do the ones in `installer\tests`. The other Python tests delete only
-in a temporary folder that `tools/testguard.py` makes for the run, and are refused anything else there.
+in a temporary folder that `tools/testguard.py` makes for the run, and are refused anything else there. The Linux tests find
+no Cinder installed on your PC (`docs/building.md`, "Tests").
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
 

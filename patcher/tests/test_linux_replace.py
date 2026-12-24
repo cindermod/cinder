@@ -236,7 +236,7 @@ def test_a_purge_needs_a_proof():
             subprocess.run(["sh", "-c", next(x for x in said.splitlines() if x.startswith("touch -- "))], check=True, timeout=30)   # (it is the user's word now)
             os.environ["CINDER_INSTALLER"] = "1"                                                # (else install.sh does the work)
             code, said = uninstall(root, purge=True)
-        assert not code and sorted(os.listdir(root)) == [linux.MARKER, "install.sh", "runtime"], (said, os.listdir(root))
+        assert not code and sorted(os.listdir(root)) == [linux.MARKER, "install.sh", "runtime", "settings.json.bak"], (said, os.listdir(root))
 
 
 def test_what_proves_a_folder():
@@ -351,7 +351,7 @@ def test_no_list_of_mounts_means_leave_it():
     with made_up_home() as home:
         d = os.path.join(home, "x")
         write(os.path.join(d, "a"))
-        with mock.patch.object(linux, "open", mock.Mock(side_effect=PermissionError(13, "no")), create=True):
+        with mock.patch.object(linux.buildinfo, "open", mock.Mock(side_effect=PermissionError(13, "no")), create=True):
             assert linux.mounted_in(d)
         r = sh(home, 'deletable "$1" && echo yes; awk() { return 2; }; deletable "$1" || echo no; unset -f awk\nmkdir "$2"; deletable "$2" || echo no',
                d, os.path.join(home, "line\nbreak"))

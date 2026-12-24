@@ -68,9 +68,7 @@ export default definePlugin({
     description: "Displays various hidden & moderator-only things regardless of permissions.",
     tags: ["Servers", "Utility"],
     authors: [Devs.Dolfies],
-    privacy: [
-        { text: "Shows timeouts and paused invites that Discord shows only to moderators." },
-    ],
+    privacy: [],
     security: [],
     settings,
 

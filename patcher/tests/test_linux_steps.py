@@ -6,7 +6,7 @@ After each failure all of the user's own files still exist whole, at their place
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, os, re, stat, sys
+import contextlib, io, json, os, re, stat, sys
 from unittest import mock
 
 import pytest
@@ -336,14 +336,14 @@ def test_the_marks_of_a_first_start_that_failed_go_too():
             for installed in (True, False):
                 with t.temp_home() as h:
                     if installed:
-                        linux.save_conf(h.root, {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"})
+                        linux.save_conf(h.root, {**json.loads(t.record(h.root)), "version": "1", "source": "s"})
                     for n in (*marks, *theirs):
                         t.write(os.path.join(h.root, "runtime", n), "x")
                     rc, said = uninstall(h, purge=False)
                     d = os.path.join(h.root, "runtime")
                     left = sorted(os.listdir(d)) if os.path.isdir(d) else None
                     want = sorted(theirs) or None if installed else sorted((*marks, *theirs))
-                    assert rc == 0 and left == want, (marks, theirs, installed, left, said)
+                    assert rc == (0 if installed else 1) and left == want, (marks, theirs, installed, left, said)
 
 
 @needs_proc

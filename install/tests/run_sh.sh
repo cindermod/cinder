@@ -16,6 +16,8 @@ done
 out=$(mktemp -d "$fix/run-XXXXXX") || exit 2
 echo "transcripts in $out"
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/own_home.sh"
+own_home "$out/own" || exit 2   # nothing below finds a Cinder that is installed here
 script=$here/../install.sh
 # No questions: a dry run started from a terminal would wait for an answer on /dev/tty.
 export CINDER_TEST_NO_TTY=1
@@ -138,7 +140,7 @@ other_phx=$fix/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoen
 run linux-repair-other    linux x86_64  home-linux-installed  0 --repair --yes --phoenix "$other_phx"
 has linux-repair-other "Remove the copy of Discord's app Cinder no longer uses"
 # An app with Cinder's marker in a place Cinder doesn't know is the user's copy: used, and it says so.
-rm -rf "$out/home-linux-copy"; mkdir -p "$out/home-linux-copy"; cp -R "$out/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-copy/Discord-good"
+rm -rf "$out/home-linux-copy"; mkdir -p "$out/home-linux-copy"; cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-copy/Discord-good"
 run linux-copy-uninstall  linux x86_64  home-linux-copy       0 --uninstall --yes --phoenix "$out/home-linux-copy/Discord-good"
 has linux-copy-uninstall "~/Discord-good is a copy, or was moved there: Cinder uses it, but doesn't update or remove it"
 lacks linux-uninstall "is a copy, or was moved there"
@@ -917,4 +919,5 @@ PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
 has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
+own_home_end || fail=$((fail + 1))
 exit $fail

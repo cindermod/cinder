@@ -6,6 +6,8 @@ set -u
 script=$(cd "$(dirname "$0")/.." && pwd)/install.sh
 tmp=$(mktemp -d) && tmp=$(cd "$tmp" && pwd -P) || exit 2
 trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+. "$(dirname "$0")/own_home.sh"
+own_home "$tmp/own" || exit 2   # nothing below finds a Cinder that is installed here
 fail=0
 ok() { if [ "$1" = 0 ]; then printf 'ok    %s\n' "$2"; else printf 'FAIL  %s\n' "$2"; fail=$((fail + 1)); fi; }
 says() { tr -s ' \n' ' ' <"$tmp/out" | grep -qF -- "$1"; ok $? "$case: says \"$1\""; }
@@ -162,7 +164,7 @@ SHIM
          case="$whose \`cinder\`, $how"; home_with "prog-$whose$how"
          [ "$whose" != quoted ] || { mv "$h" "$tmp/it's $how"; h="$tmp/it's $how" d=$h/.local/share/cinder cmd=$h/.local/bin/discord bak=$d/backup/bin/discord; rm "$d/installer-undo"; }
          rm "$d/app/patcher/linux.py"; mkdir -p "$tmp/another"
-         mark='# Written by `linux.py --install`; `cinder --help`.' calls=''
+         mark='# Discord (Phoenix) with Cinder 1.0.0. Written by `linux.py --install`; `cinder --help`.' calls=''
          case $whose in
             user) program "# a render tool" ;;
             linked) program "$mark
@@ -234,7 +236,7 @@ mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall 
    printf '#!/bin/sh\necho "$@" >"%s"\n' "$h/ran" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; cp "$h/.local/bin/cinder" "$tmp/a-program"
    uninstall "$script"; [ $? = 0 ] && [ ! -e "$h/ran" ] && cmp -s "$tmp/a-program" "$h/.local/bin/cinder" && [ ! -e "$d/install.sh" ]; ok $? "$case: it is not started, and the uninstall finishes"
 
-   launcher() { printf "#!/bin/sh\n# Written by \`linux.py --install\`\ncli=%s\nexit 3\n" "$d/app/patcher/linux.py" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; }
+   launcher() { printf "#!/bin/sh\n# Discord (Phoenix) with Cinder 1.0.0. Written by \`linux.py --install\`\ncli=%s\nexit 3\n" "$d/app/patcher/linux.py" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; }
    case="stopped just before its end"; home_with end; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"; echo '{}' >"$d/settings.json"
    mv "$tmp/a-program" "$d/backup/bin/cinder"
    uninstall "$script"; [ $? = 0 ] && grep -q ran "$h/.local/bin/cinder" && [ ! -e "$d/linux.json" ] && [ -f "$d/settings.json" ] && [ -f "$d/.cinder-folder" ]; ok $? "$case: finished, the user's own cinder is back"
@@ -313,5 +315,6 @@ case="macOS, the installer's own files"; left; ok $? "$case: the step works"
 : >"$tmp/leftwork/undo.failed"; for f in install.conf install.conf.tmp install.sh install.sh.tmp; do echo x >"$s/$f"; done
 case="something could not be put back"; left
 [ -f "$s/install.conf" ] && [ -f "$s/install.sh" ] && [ ! -e "$s/install.conf.tmp" ] && [ ! -e "$s/install.sh.tmp" ]; ok $? "$case: what a second try needs stays"
+own_home_end || fail=$((fail + 1))
 echo "$fail failed"
 [ "$fail" = 0 ]

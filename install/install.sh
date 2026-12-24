@@ -981,7 +981,11 @@ PY
 same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
 
 # cinders_launcher FILE: is it the `cinder` that linux.py wrote (its is_our_launcher)?
-cinders_launcher() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF 'linux.py --install' "$1" 2>/dev/null; }
+# By how it starts: a script of the user's that installs Cinder has `linux.py --install` in it too.
+cinders_launcher() {
+   [ -f "$1" ] && [ ! -L "$1" ] &&
+      LC_ALL=C sed -n '1{/^#!\/bin\/sh$/!q;};2{/^# Discord (Phoenix) with Cinder .*linux\.py --install/p;q;}' "$1" 2>/dev/null | grep -q .
+}
 
 # launcher_value FILE NAME: data (the data folder) or cli (its linux.py) of this `cinder` command, as linux.py's shlex.quote
 # wrote it. Nothing: it isn't Cinder's, or doesn't say.
@@ -1005,19 +1009,45 @@ disk_away() {
    [ -L "$1" ] || [ ! -d "$(dirname "$1")" ] || [ -z "$(ls -A "$(dirname "$1")/" 2>&1)" ]
 }
 
-# other_install DIR: prints why an uninstall of the Cinder in DIR must not start: a command or menu entry it would remove
-# belongs to a Cinder in another folder (as linux.py's other_install, which comes after this script's own changes).
+# launcher_of FILE DIR [RECORDED]: is it the `cinder` of the Cinder in DIR? The same as linux.py's is_launcher_of.
+launcher_of() {
+   cinders_launcher "$1" || return 1
+   lo_dir=$(launcher_value "$1" data)
+   if [ -n "$lo_dir" ] && same_folder "$lo_dir" "$2"; then return 0; fi
+   [ -n "${3:-}" ] || return 1
+   [ -z "$lo_dir" ] || { ! disk_away "$lo_dir" && [ ! -f "$lo_dir/linux.json" ] && [ ! -f "$lo_dir/app/patcher/linux.py" ]; }
+}
+
+# own_command DIR: where the `cinder` of the Cinder in DIR is: as linux.json says, else its usual place or a folder of
+# PATH (linux.py's lost_launcher).
+own_command() {
+   oc=$(record_field "$1" launcher)
+   [ -n "$oc" ] || [ -z "$(record_field "$1" cli)" ] || oc=$bindir/cinder
+   if [ -n "$oc" ]; then printf '%s' "$oc"; return; fi
+   oc_rest=$bindir:$PATH:
+   while [ -n "$oc_rest" ]; do
+      oc=${oc_rest%%:*} oc_rest=${oc_rest#*:}
+      case $oc in /*) if launcher_of "$oc/cinder" "$1"; then printf '%s' "$oc/cinder"; return; fi ;; esac
+   done
+   printf '%s' "$bindir/cinder"
+}
+
+# other_install DIR: prints why an uninstall of the Cinder in DIR must not start: a menu entry it would remove belongs to a
+# Cinder in another folder (as linux.py's other_install, which comes after this script's own changes).
 other_install() {
-   on_l=$(record_field "$1" launcher)
-   other_owner "$1" "${on_l:-$bindir/cinder}" "${on_l:-$bindir/cinder}" && return 0
+   on_dir=$1 on_apps=$data_home/applications
    if [ -n "$(record_field "$1" cli)" ]; then
-      on_id=$(record_field "$1" desktop_id)
-      case ${on_id:-com.discord.libdiscord} in none) set -- "$1" ;; *) set -- "$1" "$data_home/applications/${on_id:-com.discord.libdiscord}.desktop" "$data_home/applications/${on_id:-com.discord.libdiscord}.url-handler.desktop" ;; esac
-   else
-      on_l=$(command -v cinder 2>/dev/null) && other_owner "$1" "$on_l" "$on_l" && return 0
-      set -- "$1" "$data_home/applications/"*.desktop
+      on_id=$(record_field "$1" desktop_id) on_menu=$(record_field "$1" menu_entry)
+      on_id=${on_id:-com.discord.libdiscord}
+      # (menu_entry: the name of Discord's own entry, such as discord.desktop, when Cinder's has that one)
+      case $on_menu in '' | *[!A-Za-z0-9_.-]* | .desktop) on_menu=$on_id.desktop ;; *.desktop) ;; *) on_menu=$on_id.desktop ;; esac
+      set --
+      case $on_id in none | */*) ;; *) set -- "$on_apps/$on_menu" "$on_apps/$on_id.url-handler.desktop" ;; esac
+   else set -- "$on_apps/"*.desktop; fi
+   # (where one of the user's own was saved, that one comes back in its place)
+   if [ ! -L "$on_dir/backup" ] && [ ! -L "$on_dir/backup/applications" ]; then
+      for on_e in "$on_dir/backup/applications/"*.desktop; do set -- "$@" "$on_apps/${on_e##*/}"; done
    fi
-   on_dir=$1; shift
    for on_e in "$@"; do
       [ -f "$on_e" ] && [ ! -L "$on_e" ] && grep -qsF -e 'X-Cinder=true' -e 'Comment=Discord with Cinder' "$on_e" || continue
       on_l=$(sed -n 's|^Exec="\{0,1\}\([^"]*/cinder\)"\{0,1\} .*|\1|p' "$on_e" | head -n 1)
@@ -3092,14 +3122,13 @@ do_uninstall() {
          state_dir=
          die "${du_dry}Nothing in $(tilde "$du_dir") shows that it is Cinder's. Nothing was changed. $(mark_advice "$du_dir")"
       fi
-      du_own=$(record_field "$state_dir" launcher)   # (--bindir)
-      own_cinder=${du_own:-$own_cinder}
+      own_cinder=$(own_command "$du_dir")   # (--bindir)
    fi
    phoenix_leftovers
    find_phoenix
    show_facts
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
-   [ -n "$installed_version" ] || { [ "$os" = linux ] && cinders_launcher "$own_cinder"; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
+   [ -n "$installed_version" ] || { [ "$os" = linux ] && launcher_of "$own_cinder" "$du_dir" 1; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
       { [ "$os" = linux ] && [ -z "$unproven" ] && there "$state_dir/backup/bin/cinder"; } ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
@@ -3156,20 +3185,6 @@ data_note() {
    echo "Settings, plugins, themes and logs were deleted."
 }
 
-same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
-
-# cinders_launcher FILE: is it the `cinder` that linux.py wrote (its is_our_launcher)?
-cinders_launcher() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF 'linux.py --install' "$1" 2>/dev/null; }
-
-# launcher_value FILE NAME: data (the data folder) or cli (its linux.py) of this `cinder` command, as linux.py's shlex.quote
-# wrote it. Nothing: it isn't Cinder's, or doesn't say.
-launcher_value() {
-   cinders_launcher "$1" || return 0
-   lf=$(sed -n "s/^$2=//p" "$1" | head -n 1)
-   case $lf in "'"*) lf=$(printf '%s' "$lf" | sed "s/^'//; s/'\$//; s/'\"'\"'/'/g") ;; esac
-   printf '%s' "$lf"
-}
-
 # CINDER_INSTALLER=1: linux.py's --uninstall would otherwise hand off to the saved install.sh (as
 # `cinder --uninstall` does), back to this.
 linux_uninstall() {
@@ -3208,7 +3223,7 @@ linux_uninstall() {
          { mkdir -p "$(dirname "$own_cinder")" && act mv "$state_dir/backup/bin/cinder" "$own_cinder"; } || { fail_step; return 1; }
       fi
       # ... and the record, which that uninstall would have deleted next. (With a command or an entry of Cinder's it is needed.)
-      if [ -f "$state_dir/linux.json" ] && ! cinders_launcher "$own_cinder" && ! grep -qsF 'X-Cinder=true' "$data_home/applications/"*.desktop; then
+      if [ -f "$state_dir/linux.json" ] && ! launcher_of "$own_cinder" "$state_dir" 1 && ! grep -qsF 'X-Cinder=true' "$data_home/applications/"*.desktop; then
          there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"
          act rm -f "$state_dir/linux.json" || { fail_step; return 1; }
       fi
