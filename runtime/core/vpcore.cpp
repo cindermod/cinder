@@ -815,6 +815,18 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
     return TRUE;
 }
 #else
+// cinder_linux_init below runs before the globals of every file linked after this one are constructed. vp_main must not
+// start there: on a thread of its own it raced them, and when it won, Discord crashed at start (msglog_open filled a path
+// that didn't exist yet), or an initialiser could reset what it had just loaded. platform/linux/init_last.cpp starts it.
+static bool g_start_main = false;   // constant-initialised
+
+void cinder_linux_start_main() {
+    if (!g_start_main) return;
+    g_start_main = false;
+    HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
+    if (t) CloseHandle(t);
+}
+
 // Preloaded into every process started from Phoenix's environment too (its crash handler,
 // media helpers, xdg-open for links): only Phoenix itself, the program the launcher named in
 // CINDER_TARGET, gets the runtime, and LD_PRELOAD is taken out of the environment so the
@@ -860,7 +872,6 @@ __attribute__((constructor)) static void cinder_linux_init() {
     cinder_fault_handler_install();
     if (second) return;
     { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
-    HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
-    if (t) CloseHandle(t);
+    g_start_main = true;
 }
 #endif
