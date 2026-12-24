@@ -331,7 +331,7 @@ def needs_build(picked, files):
     """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
     other = NOT_FOR.get(system())
     return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
-        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]qjs\b", text(t)) for t in picked)
+        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
 
 
 def needs_dry_runs(picked, files):

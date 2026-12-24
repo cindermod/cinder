@@ -9,6 +9,7 @@ lib=$PWD/out/libcinder.so
 [ -f "$lib" ] || { echo "run the runtime build first ($lib is missing)" >&2; exit 2; }
 dir=$(mktemp -d "${TMPDIR:-/tmp}/cinder-init-last.XXXXXX")
 trap 'rm -rf "$dir"' EXIT
+trap 'exit 130' INT TERM
 fail=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
 
@@ -22,7 +23,7 @@ for line in run("readelf", "-rW", lib).splitlines():
     m = re.match(r"([0-9a-f]+)\s+\S+\s+R_X86_64_RELATIVE\s+([0-9a-f]+)$", line.strip())
     if m and at <= int(m[1], 16) < at + size: relocs[int(m[1], 16)] = int(m[2], 16)
 names = {int(l.split()[0], 16): l.split()[2] for l in run("nm", lib).splitlines() if len(l.split()) == 3}
-print(names.get(relocs[max(relocs)], "?"), len(relocs))
+print(names.get(relocs[max(relocs)], "?"), len(relocs)) if relocs else print("no R_X86_64_RELATIVE entries in .init_array")
 PY
 )
 case $last in *cinder_init_last*) r=0 ;; *) r=1 ;; esac

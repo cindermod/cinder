@@ -137,7 +137,7 @@ for o in out/obj/*.o; do
   case " $objs " in *" $o "*) link="$link $o" ;; esac
 done
 # platform/linux/init_last.cpp comes last: its constructor starts Cinder's thread, and by then every other file's globals
-# have to be there. test/init_last_test.sh
+# have to be there. (No -flto with GCC: it runs the constructors in reverse.) test/init_last_test.sh
 last=out/obj/platform_linux_init_last.cpp.o
 link=" $(printf '%s\n' $link | grep -vxF "$last" | tr '\n' ' ')$qjs $last"
 cmd="$CXX -shared -o out/libcinder.so$link $LDFLAGS"
