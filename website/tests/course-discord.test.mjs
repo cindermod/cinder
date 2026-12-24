@@ -136,6 +136,8 @@ after(async () => {
 const $ = (selector) => `document.querySelector(${JSON.stringify(selector)})`;
 const see = (selector) => browser.until(`!!${$(selector)}`, 5000);
 const gone = (selector) => browser.until(`!${$(selector)}`, 5000);
+// It is there once it has its place and the focus.
+const menuOpen = () => browser.until(`!!${$('.pd-menu [data-mine]')} && ${$('.pd-menu')}.contains(document.activeElement)`, 5000);
 const textOf = (selector) => browser.run(`${$(selector)}?.innerText`);
 const focused = () => browser.run('document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.innerText');
 const asked = (way) => browser.run(`asked.filter(([name]) => name === '${way}').map((all) => all.slice(1))`);
@@ -228,7 +230,7 @@ test('arrow up edits the last message, Enter keeps it and Escape does not', { sk
 test('a right-click opens the menu with the plugin’s entries after "Copy Text"', { skip }, async () => {
   await open();
   await mouse(`${newest} .pd-text`, 'right');
-  await see('.pd-menu [data-mine]');
+  await menuOpen();
   const labels = await browser.run(`[...document.querySelectorAll('.pd-menu > button')].map((one) => one.innerText)`);
   assert.deepEqual(labels, ['Reply', 'Copy Text', 'Wave <i>back</i>', 'Not now']);
   assert.deepEqual(await asked('menu'), [['Hey @You! Did you make something?', true, 'Robin']]);
@@ -246,8 +248,7 @@ test('a right-click opens the menu with the plugin’s entries after "Copy Text"
 test('a menu at the bottom leaves its message and the message box free', { skip }, async () => {
   await open();
   await mouse(`${newest} .pd-text`, 'right');
-  await see('.pd-menu [data-mine]');
-  await browser.until(`${$('.pd-menu')}.style.visibility !== 'hidden'`);
+  await menuOpen();
   const [menu, row] = await browser.run(`['.pd-menu', '${newest}'].map((one) => document.querySelector(one).getBoundingClientRect().toJSON())`);
   assert.ok(menu.bottom <= row.top, `${menu.bottom} is above ${row.top}`);
 });
@@ -255,8 +256,7 @@ test('the menu works with the keys, and the focus goes back', { skip }, async ()
   await open();
   await browser.run(`${$(newest)}.focus()`);
   await key('Enter');
-  await see('.pd-menu [data-mine]');
-  await browser.until(`${$('.pd-menu')}.contains(document.activeElement)`);
+  await menuOpen();
   await key('End');
   assert.equal(await focused(), 'Wave <i>back</i>');
   await key('ArrowUp');
@@ -274,7 +274,7 @@ test('a long press opens the menu, a short touch does not', { skip }, async () =
   await browser.run('new Promise((resolve) => setTimeout(resolve, 700))');
   assert.equal(await browser.run(`!!${$('.pd-menu')}`), false);
   await touch('touchStart', [{ x, y }]);
-  await see('.pd-menu [data-mine]');
+  await menuOpen();
   await touch('touchEnd', []);
   await browser.run('new Promise((resolve) => setTimeout(resolve, 200))');
   assert.equal(await browser.run(`!!${$('.pd-menu')}`), true);
@@ -292,7 +292,7 @@ test('the small bar comes with the mouse: react, reply, delete', { skip }, async
   await key('Escape');
   await gone('.pd-replying');
   await mouse('[data-own] .pd-text', 'right');
-  await see('.pd-menu .danger');
+  await menuOpen();
   await mouse('.pd-menu .danger');
   await see('.pd-sure');
   assert.equal(await focused(), 'Delete');
