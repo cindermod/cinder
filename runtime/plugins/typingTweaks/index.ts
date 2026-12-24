@@ -92,6 +92,7 @@ export default definePlugin({
     description: "Show avatars and role colours in the typing indicator",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.zt, Devs.sadan],
+    uses: ["image.paint"],
     settings,
 
     // Vencord's buildSeveralUsers, as text: two names, then how many more. Vencord names all but two

@@ -84,6 +84,7 @@ export default definePlugin({
     description: "No Spotify auto-pausing in voice chat. Can also log whether Phoenix keeps your Spotify activity when idling.",
     tags: ["Media", "Utility", "Activity"],
     authors: [Devs.Cyn, Devs.Nuckyz],
+    requires: ["hook.SpotifyCrack"],   // its native.cpp does the work
     settings,
 
     // Only observed: what goes out is never changed.

@@ -346,6 +346,7 @@ export default definePlugin({
     tags: ["Activity", "Customisation"],
     authors: [Devs.captain, Devs.AutumnVN, Devs.nin0dev, Devs.c0nnorgg],
     requires: ["gateway.send"],
+    uses: ["image.paint"],
     dependencies: ["UserSettingsAPI"],
     requiresRestart: false,
     settings,

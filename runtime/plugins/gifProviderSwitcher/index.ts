@@ -165,6 +165,7 @@ export default definePlugin({
     name: "GifProviderSwitcher",
     description: "Allows you to use Tenor or Giphy GIF search instead of Klipy",
     authors: [Devs.Lunascape, Devs.Ven],
+    uses: ["image.paint"],
     settings,
 
     // Klipy is Discord's own and has no search a plugin can ask for a command, so that is Tenor's.

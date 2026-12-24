@@ -31,6 +31,8 @@ const KNOWN = {
     "core/import_vencord.cpp": ['*problem ? problem : "Cinder\'s plugins are off"'],
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
         "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
+        // names of features ("text.dmRow", "hook.PinDMs"), from the code
+        'no.empty() ? "none" : no.c_str()', "missing.c_str()",
         // what core/log_clean.h made of a request's route
         "route.c_str()"],
     "core/links.cpp": ["name"],

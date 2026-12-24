@@ -100,6 +100,7 @@ This is the same on both systems.
 | Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it. If you set `CINDER_DATA_DIR`, the settings and `vpcore.log` are there instead, `launcher.log` stays | the one chosen when you installed Cinder: `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder`. Changing the variable later doesn't move it: install again |
 | Why a start went wrong | `launcher.log` | `launcher.log` |
 | What Cinder did inside Discord | `vpcore.log` | `vpcore.log`, `health.json` |
+| Which plugins can't work, and why | `health.json` | `cinder --status` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
 
 The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 of 2)"

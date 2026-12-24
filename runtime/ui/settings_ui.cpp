@@ -342,7 +342,7 @@ void draw(HDC dc, int W, int H) {
         const PluginDef& p = plugins[i];
         const bool open = S.expanded[i], on = enabled_of(p);
         const int tx0 = x0 + ip, tx1 = x1 - ip - sw - px(44);   // text column; right side: chevron + switch
-        std::wstring name = widen(p.name), desc = widen(p.off ? std::string(p.off) + "\n" + p.description : std::string(p.description)), meta = L"by ";
+        std::wstring name = widen(p.name), desc = widen((p.off ? std::string(p.off) + "\n" : "") + p.description + (!p.off && p.note ? std::string("\n") + p.note : "")), meta = L"by ";
         for (size_t a = 0; a < p.authors.size(); a++) meta += (a ? L", " : L"") + widen(p.authors[a]);
         meta += L"  \x00b7  " + std::to_wstring(p.options.size()) + (p.options.size() == 1 ? L" setting" : L" settings");
 #if defined(_M_ARM64)

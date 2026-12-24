@@ -93,6 +93,12 @@ after you sign in again if the folder is new. Until then, use the full path, for
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
 `~/.local/share/cinder/install.log`.
 
+### Plugins that don't work yet
+
+Some plugins need a way into Discord that Cinder doesn't have on Linux yet. Such a plugin has no switch, and its card says
+what is missing. One that lost only a part keeps its switch and says on its page which part. `cinder --status` names both,
+those that you switched on first, and [Plugins on Linux](linux-plugins.md) lists them all.
+
 ## First launch
 
 Start Discord through Cinder and sign in. After Discord connects, look for **Welcome to Cinder**.
