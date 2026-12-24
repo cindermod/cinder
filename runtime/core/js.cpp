@@ -839,14 +839,23 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
     return JS_NewStringLen(ctx, name.data(), name.size());
 }
-// settingsBackup(): the settings as they are now, in a new file next to settings.json, in the form
-// Import Settings takes back. The file's path once it was read back whole, else false.
-JSValue n_settings_backup(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+// Work for the disk that JavaScript waits for: work runs on a thread of its own, without the JS lock (menus, clicks and
+// the gateway wait for that one), and then __cinder.settingsDone(id, its answer) on the JS thread. "": it failed.
+JSValue settings_job(JSContext* ctx, int argc, JSValueConst* argv, std::string (*work)()) {
+    if (argc < 1) return JS_FALSE;
+    plat::start_thread(512 << 10, [id = arg_str(ctx, argv[0]), work] {
+        std::string answer;
+        cinder_no_throw("settings: a copy", [&] { answer = work(); });
+        post([id, answer] { call_cinder("settingsDone", {id, answer}); });
+    });
+    return JS_TRUE;
+}
+std::string settings_backup() {
     const std::filesystem::path dir = g_user_dir.parent_path();
     json now;
     if (!cinder_settings_export(now)) {
         vp_log("settings: no copy made, settings.json could not be saved or read");
-        return JS_FALSE;
+        return "";
     }
     std::string copy;
     const std::string out = now.dump(4);
@@ -859,15 +868,19 @@ JSValue n_settings_backup(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     }
     if (ec || std::filesystem::exists(file, ec) || !plat::write_file_atomic(file, out) || !plat::read_file(file, copy) || copy != out) {
         vp_log("settings: the copy could not be written");
-        return JS_FALSE;
+        return "";
     }
-    const std::string path = ustr(file);
     vp_log("settings: copied before an import");
-    return JS_NewStringLen(ctx, path.data(), path.size());
+    return ustr(file);
 }
-// settingsFlush(): writes the changes made so far into settings.json now. False when that failed.
-JSValue n_settings_flush(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    return JS_NewBool(ctx, cinder_settings_flush());
+// settingsBackup(id): the settings as they are now, in a new file next to settings.json, in the form
+// Import Settings takes back. The answer: the file's path once it was read back whole.
+JSValue n_settings_backup(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return settings_job(ctx, argc, argv, settings_backup);
+}
+// settingsFlush(id): writes the changes made so far into settings.json now. The answer: "1".
+JSValue n_settings_flush(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return settings_job(ctx, argc, argv, [] { return std::string(cinder_settings_flush() ? "1" : ""); });
 }
 // Not written here: this runs under the JS lock, which menus, clicks and the gateway wait for. When the file can't be
 // written, core/file_writer.cpp says so and goes on trying.
@@ -1204,8 +1217,8 @@ void install_native() {
         {"loadingQuotes", n_loading_quotes, 1},
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
-        {"settingsBackup", n_settings_backup, 0},
-        {"settingsFlush", n_settings_flush, 0},
+        {"settingsBackup", n_settings_backup, 1},
+        {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},

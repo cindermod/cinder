@@ -141,7 +141,7 @@ goes into all four, and the number in the first line of a log goes up with it (`
 
 Logging never waits for the disk: `vp_log` puts the line in memory, and one thread writes it, usually at once
 (`runtime/core/log_queue.h`). If the disk is stuck, the oldest waiting lines go and the log says how many are missing. Code that
-ends the process calls `cinder_log_flush()` first. On Linux and Windows a crash does that too.
+ends the process calls `cinder_log_flush()` first. A crash does that too.
 
 Discord's threads and code under the JS lock don't write files either: plugins' data goes through
 `runtime/core/file_writer.h`, settings through `runtime/core/settings.cpp`. `runtime/test/disk_waits_test.mjs` has the list of

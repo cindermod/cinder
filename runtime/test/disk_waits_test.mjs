@@ -16,7 +16,7 @@ for (const f of files) {
 check("only these write a file themselves", found, {
     "core/file_writer.cpp": 1,       // on its own thread
     "core/health.cpp": 1,            // on its own thread
-    "core/js.cpp": 2,                // the copy before an import, and the answer about a new user plugin: it has to be on the disk before the plugin starts
+    "core/js.cpp": 2,                // the copy before an import, on a thread, and the answer about a new user plugin: it has to be on the disk before the plugin starts
     "core/settings.cpp": 2,          // on its writer thread, and Export Settings on the thread of the file dialog
     "core/updater_native.cpp": 2,    // Windows, after a click in Updates: the launcher reads both at once
 });
