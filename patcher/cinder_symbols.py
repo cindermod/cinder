@@ -267,7 +267,7 @@ GROUPS = [
         ("menu_profile_actions_build", "wlm", ""),
         ("user_profile_open", "wl", ""),
         ("menu_search_result_build", "wlm", ""),
-        ("context_menu_open", "w", ""),
+        ("context_menu_open", "wl", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "wl", ""),
@@ -362,6 +362,7 @@ LINUX_RUST_ONLY = (
     "menu_search_result_build",
     "menu_role_item",
     "menu_role_open",
+    "context_menu_open",
     "menu_emoji_build",
     "menu_chain_item_new",
     "menu_chain_icon",

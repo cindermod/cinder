@@ -2,7 +2,7 @@
 //! closure. See the Python docstring for how the openers, the hook table and its builder are found.
 use super::util::{esc, one, rip_target, rmatch, rsearch, Miss, Scan, R};
 use crate::miss;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 pub struct Modal {
@@ -12,6 +12,9 @@ pub struct Modal {
     pub workspace_lookup: u64,
     pub smol_str_new: u64,
     pub window_request_frame: u64,
+    /// The workspace hook table: what gets it from the App, and its functions by slot.
+    pub table: u64,
+    pub hooks: HashMap<u64, u64>,
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -64,7 +67,7 @@ fn search(s: &Scan) -> R<Modal> {
             + &esc(&super::util::le32(open_slot as i64, "modal open slot")?)),
         None, None);
     let bf = one(builder.keys().copied(), "modal hook table builder")?;
-    let mut hooks = std::collections::HashMap::new();
+    let mut hooks = HashMap::new();
     let ins = s.lx_body(bf, None)?;
     for w in ins.windows(2) {
         let (a, b) = (&w[0], &w[1]);
@@ -115,5 +118,5 @@ fn search(s: &Scan) -> R<Modal> {
     }
     let smol = one(common.unwrap_or_default(), "smol_str_new (openers without options)")?;
     let frame = one(s.funcs_referencing("frame duration")?.into_iter().map(|f| f.0), "window_request_frame")?;
-    Ok(Modal { modal_open: open, modal_close: close, modal_opts_vtable_lea: vt_lea, workspace_lookup: lookup, smol_str_new: smol, window_request_frame: frame })
+    Ok(Modal { modal_open: open, modal_close: close, modal_opts_vtable_lea: vt_lea, workspace_lookup: lookup, smol_str_new: smol, window_request_frame: frame, table: getter, hooks })
 }

@@ -158,6 +158,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_profile_actions_build", 13, false),
     ("user_profile_open", 13, false),
     ("menu_search_result_build", 13, false),
+    ("context_menu_open", 13, false),
     ("channel_list_label", 14, false),
     ("channel_list_item", 14, false),
     ("channel_list_click", 14, false),
