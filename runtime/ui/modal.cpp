@@ -866,11 +866,18 @@ bool modal_refresh_soon() {
 #endif
 
 #ifndef _WIN32
-// native_page_request_redraw on Linux, the whole window: from any thread, as the three below.
+// native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
 void modal_redraw_request() {
     if (!g_frame_hooked) return;
     g_redraw.want_window();
     g_wake.ask(GetTickCount64());
+}
+// The same for what changes all the time without anybody waiting for it: with Phoenix's next frame, and
+// an idle Phoenix is woken for it every 3 s at most (what rows show of a plugin is kept as long).
+void modal_redraw_later() {
+    if (!g_frame_hooked) return;
+    g_redraw.want_window();
+    g_wake.look_at(GetTickCount64() + 3000);
 }
 // native_page_request_page_redraw: only the view Cinder draws in. With App::notify missing on a
 // build, or before a render gave Cinder the App, the whole window.
