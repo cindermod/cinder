@@ -109,7 +109,8 @@ translation provider. Only install plugins you trust.
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
 - `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and on a Mac when Discord has
-  updated. Turn the regular check off in the Updater plugin’s settings, or with `cinder --updates off` on Linux.
+  updated. To turn the regular check off, run `cinder --updates off` on Linux. On Windows, set `"updates": "off"` in
+  `%LOCALAPPDATA%\Cinder\launcher.json`.
 - `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux. `CINDER_MAP_URL=off`
   turns it off.
 - GitHub, when you open the Windows installer: it looks there for a newer version, and downloads it if you say so.
@@ -133,6 +134,8 @@ simulated desktop. Then it walks you through adding a message menu action.
 
 For work on Cinder itself, start with the [repository tour and launcher guide](docs/development.md),
 [build and test instructions](docs/building.md) and [contribution guide](CONTRIBUTING.md).
+
+Using an AI? Point it to [AGENTS.md](AGENTS.md): what Cinder is, what is in scope and how to check the work.
 
 ## How it’s made
 
