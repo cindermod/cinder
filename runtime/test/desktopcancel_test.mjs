@@ -17,7 +17,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: n => !off.has(n), log: (l, t) => logs.push([l, String(t)]),
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, runJobs: () => globalThis.dc?.jobs?.(), waitIO, toast: m => { toasts.push(String(m)); return true; },
-}, { allowErrors: /Listener encountered|listener failed|boom/ });
+}, { allowErrors: /Listener encountered|listener failed|boom|^preSend: Error\b/ });
 check("windows core with its Enter hook: message.cancel", [C.host.has("message.cancel"), C.host.full()], [true, false]);
 
 const calls = [], gates = {};
@@ -50,6 +50,8 @@ await bundle({ ts: `
         onBeforeMessageSend(_, m) { D.calls.push("Guard"); if (m.content.includes("break")) throw new Error("boom"); m.content = m.content.replace("secret", "*****"); } });
     export const GuardB = definePlugin({ name: "GuardB", description: "d", authors: [], protects: "more",
         onBeforeMessageSend(_, m, o) {
+            if (m.content.includes("slowb")) D.burn(90);
+            if (m.content.includes("cancelb")) return D.gate("b").then(() => ({ cancel: true }));
             if (!m.content.includes("waitb")) return;
             m.content += " [b-half]"; o.flags |= 4;   // on its copies: count only once it finished
             return D.gate("b").then(() => { m.content += " [b]"; });
@@ -131,11 +133,26 @@ await bundle({ ts: `
                 }, 300);
             } };
         } });
+    // (an ordinary one with a switch for one message, as SilentMessageToggle's auto-disable; a slow one)
+    export const Once = definePlugin({ name: "Once", description: "d", authors: [],
+        onBeforeMessageSend(_, m) { if (m.content.includes("once") && D.once) { D.once = false; m.content += " [once]"; } if (m.content.includes("slowo")) D.burn(90); } });
+    // (nothing of its own: where the tests cut a run off)
+    export const Tail = definePlugin({ name: "Tail", description: "d", authors: [], onBeforeMessageSend() { } });
     // (a protecting edit listener)
     export const EditGuard = definePlugin({ name: "EditGuard", description: "d", authors: [], protects: "edits",
         onBeforeMessageEdit(_, __, m) { if (m.content.includes("edbreak")) throw new Error("boom"); } });
 ` }, { imports: BOOT_IMPORTS });
 C.sync();
+globalThis.dc.once = true;
+globalThis.dc.burn = ms => { now += ms; };
+// The core cuts a run off by its time budget: nothing in JS can catch that, so here it is an error
+// where step() doesn't catch one, just as the listener of plugin name is due.
+const cutAt = async (name, f) => {
+    const real = C.startOf, none = () => { };
+    process.on("unhandledRejection", none);
+    C.startOf = o => { if (o === name) { C.startOf = real; throw new Error("boom"); } return real(o); };
+    try { const r = f(); await settled(); return r; } finally { C.startOf = real; process.off("unhandledRejection", none); }
+};
 const body = (content, extra) => JSON.stringify({ content, tts: false, nonce: "1", ...extra });
 const rest = (content, extra, ch = "1") => { const a = C.http(SEND, `/channels/${ch}/messages`, 0, body(content, extra)); return a === "" ? { content } : JSON.parse(a); };
 const reset = () => { calls.length = 0; logs.length = 0; toasts.length = 0; };
@@ -147,6 +164,68 @@ check("... the protecting one ran first, the ones after the canceller weren't as
 calls.length = 0;
 check("... nothing is left over for a request: it asks them all again, and the cancel refuses it", [C.http(SEND, "/channels/1/messages", 0, body("please veto this")), calls], ["{}", ["Guard", "Replace", "Veto"]]);
 // (no Enter run matched: that request ran all of them, as one that never passed Enter would)
+
+// ---- "/..." that isn't Cinder's: a command of Discord or a bot, or sent as a message -------------
+reset();
+check("\"/...\" at Enter: not cancelled", C.preSend("/gif teh secret", "1"), "");
+check("... as a command it is stopped: the protecting listener would change it, and a command is never changed", C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ type: 3, name: "query", value: "teh secret" }] } })), "{}");
+check("... the note says why, and not to try the same text again", toasts, ["Command not sent: Guard (protects secrets) would change what was typed into the command (it goes to the bot as typed). Change the text."]);
+check("... sent as a message, it has what the plugins changed", rest("/gif teh secret").content, "/gif the *****");
+for (const text of ["/gif cat once", " \n\u3000/gif cat once"]) {
+    reset();
+    check(`${JSON.stringify(text)} at Enter: only the protecting listeners are asked`, [C.preSend(text, "1"), calls], ["", ["Guard"]]);
+    C.http("req:POST /interactions", "/interactions", 0, JSON.stringify({ type: 2, channel_id: "1", data: { name: "gif", options: [{ type: 3, name: "query", value: "cat once" }] } }));
+    check("... it was a command: a one-time switch is still there", globalThis.dc.once, true);
+}
+check("... the next message uses it", [C.preSend("cat once", "1"), rest("cat once").content, globalThis.dc.once], ["", "cat once [once]", false]);
+globalThis.dc.once = true; reset();
+check("... or \"/...\" sent as a message, on its request", [C.preSend("/nope once", "1"), rest("/nope once").content, globalThis.dc.once], ["", "/nope once [once]", false]);
+check("... each listener once", [calls.filter(n => n === "Guard").length, calls.filter(n => n === "Replace").length], [1, 1]);
+check("... a protecting listener that fails keeps it in the box", C.preSend("/gif break", "1"), "CANCEL");
+
+// ---- a cancel at Enter says who -------------------------------------------------------------------
+reset();
+C.preSend("please veto this", "1");
+check("cancelled at Enter: the note names the plugin, as on the request", toasts, ["Not sent: Veto cancelled it. Try again."]);
+reset();
+check("a protecting listener cancels later, in the background: held", C.preSend("cancelb x", "1"), "HOLD");
+gates.b.ok(); await settled();
+check("... the note names it", toasts, ["Not sent: GuardB cancelled it. Try again."]);
+
+// ---- held for longer than a moment ----------------------------------------------------------------
+reset();
+C.preSend("keylate moment", "1");
+now += 300; C.tick();
+check("held for 0.3 s: no note yet", toasts, []);
+now += 250; C.tick();
+check("... for more than 0.5 s: one", toasts, ["Checking, one moment"]);
+C.preSend("keylate moment", "1"); now += 1000; C.tick();
+check("... only once", toasts, ["Checking, one moment"]);
+gates.late.ok(); await settled();
+check("... then through", [toasts.length, C.preSend("keylate moment", "1"), rest("keylate moment").content], [2, "", "***late moment"]);
+reset();
+C.preSend("keylate quick", "1"); gates.late.ok(); await settled();
+now += 1000; C.tick();
+check("through before that: only the note that asks for Enter", toasts, ["Checked: press Enter to send"]);
+C.preSend("keylate quick", "1"); rest("keylate quick");
+
+// ---- cut off in the background: never held for good -------------------------------------------------
+reset();
+check("a check in the background", C.preSend("waitb cut", "1"), "HOLD");
+await cutAt("FileGuard", () => gates.b.ok());
+check("... cut off in the next listener: still held within its 5 s", C.preSend("waitb cut", "1"), "HOLD");
+toasts.length = 0;
+now += 5000; C.tick(); await settled();
+check("... Enter after them: a new check", [C.preSend("waitb cut", "1"), toasts], ["HOLD", ["FileGuard took too long to check the message. Checking it again."]]);
+gates.b.ok(); await settled();
+check("... which counts", [C.preSend("waitb cut", "1"), rest("waitb cut").content], ["", "waitb cut [b-half] [b]"]);
+
+// ---- cut off at Enter: the note names the slow one --------------------------------------------------
+for (const [text, at, name] of [["slowb x", "FileGuard", "GuardB (protects more)"], ["slowo x", "Tail", "Once"], ["quick x", "FileGuard", "FileGuard (protects files)"]]) {
+    reset();
+    await cutAt(at, () => C.preSend(text, "1"));
+    check(`cut off at Enter (${text}): kept in the box, the note names ${name}`, [C.preSendStuck(), toasts], ["true", [`Not sent: ${name} took too long. Try again.`]]);
+}
 
 // ---- not cancelled: one run, the request gets what Enter changed ----------------------------------
 reset();
@@ -479,6 +558,17 @@ check("... the second goes, changed as usual", rest("teh second").content, "the 
 check("... one note, for the first", toasts.length, 1);
 reset();
 check("an ordinary listener that fails on the request: the message goes, without its change", rest("rejects x").content, "rejects x");
+
+// ---- a long message is a message like any other --------------------------------------------------
+for (const [name, long] of [["1,400 characters of three bytes", "\u3042".repeat(1400)], ["4,000 of them", "\u3042".repeat(4000)]]) {
+    reset();
+    check(`${name}: cancelled at Enter`, C.preSend(`${long} veto`, "1"), "CANCEL");
+    check("... a protecting listener that fails keeps it in the box", C.preSend(`${long} break`, "1"), "CANCEL");
+    reset();
+    check("... never asked at Enter, cancelled on the request: refused", C.http(SEND, "/channels/1/messages", 0, body(`${long} veto`)), "{}");
+    check("... a protecting listener fails there: refused", C.http(SEND, "/channels/1/messages", 0, body(`${long} break`)), "{}");
+    check("... what a protecting listener changes there is what goes out", rest(`${long} secret`).content, `${long} *****`);
+}
 
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --
 reset();

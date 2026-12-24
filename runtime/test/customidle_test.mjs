@@ -102,7 +102,7 @@ check("a tiny timeout is a minute, not never", /if \(min > 0 && min < 1\) min = 
 const vpcore = fs.readFileSync(path.join(R, "core/vpcore.cpp"), "utf8");
 check("the setting asks before the hook is there: the answer comes from the symbol map",
     [/NativeHelper found\{"CustomIdle", "timerFound", \[\][^\n]*idle_timer\(\)\.poll != nullptr/.test(native), /static const Found found = \[\] \{\s*Found f\{cinder_symbol_opt\("idle_timer_poll"\)/.test(native),
-     vpcore.indexOf("early_hooks((HMODULE)self, exe);") < vpcore.indexOf("cinder_js_init(dir"), vpcore.indexOf("cinder_js_init(dir") < vpcore.indexOf("    cinder_install_native_patches(")],
+     vpcore.indexOf("early_hooks((HMODULE)self, exe);") < vpcore.indexOf("cinder_js_init(dir"), vpcore.indexOf("cinder_js_init(dir") < vpcore.indexOf("cinder_install_native_patches(")],
     [true, true, true, true]);
 
 done();

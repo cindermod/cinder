@@ -1,6 +1,8 @@
 """Check the actual Next.js output, including page anchors and repository links."""
+from html import unescape
 from html.parser import HTMLParser
 import json
+import re
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
@@ -41,7 +43,33 @@ class PreviewCheck(HTMLParser):
                 self.links.append((tag, attr, values[attr]))
 
 
+def check_names(page, text, names):
+    # A hidden author must not be in the file at all, also not as data for the scripts. Look for a whole list item,
+    # tag or string, and for a possessive. Some names are ordinary words, so they may be part of other text.
+    any_name = '(' + '|'.join(map(re.escape, sorted(names))) + ')'
+    found = (re.search(r'(?:>|"|, |>By )' + any_name + r'(?:<|\\?"|, )', text)
+             or re.search(r'(?<![\w-])' + any_name + r"(?:['’]|&#x27;|&#39;|&rsquo;|\\u2019)s\b", text))
+    if not found and page == 'project.html':
+        # This page tells where Cinder comes from. None of it may name an author, wherever in the sentence.
+        prose = unescape(re.sub(r'(?s)<(script|style)\b.*?</\1>|<[^>]+>', '\n', text))
+        found = re.search(r'(?<![\w-])' + any_name + r'(?![\w-])', prose)
+    if found:
+        raise ValueError(f'{page}: contains the plugin author name {found[1]}')
+
+
+def check_authors():
+    names = set(json.loads((HERE / 'generated/authors.json').read_text(encoding='utf-8')).values())
+    # The team introduces itself on the About page, and the project's own name is everywhere.
+    team = json.loads((HERE / 'generated/content.json').read_text(encoding='utf-8'))['team']
+    names -= {'Cinder', *re.findall(r'<h3>(.*?)</h3>', team)}
+    for page in [*OUTPUT.glob('**/*.html'), *OUTPUT.glob('**/*.txt')]:
+        # The license texts name people too.
+        if page.relative_to(OUTPUT).parts[0] != 'static':
+            check_names(page.name, page.read_text(encoding='utf-8'), names)
+
+
 def check_preview():
+    check_authors()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()
@@ -76,7 +104,7 @@ def check_preview():
                 if name == 'project.html' and link == 'mailto:contact@inimi.dev':
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name == 'developers.html' or name.startswith('dev-')) and link.startswith(repo):
+                if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
                     doc = link[len(repo):]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue

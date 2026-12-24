@@ -40,7 +40,7 @@ import * as DataStore from "@api/DataStore";
 import { showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
-import { hasModalOpen } from "@utils/modal";
+import { openModalWhenReady } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { cutText } from "cinder/markdown";
 import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useRef, useState } from "@webpack/common";
@@ -388,7 +388,7 @@ export const APPEAL_URL = "https://reviewdb.mantikafasi.dev/dashboard/appeal";
 const SEEN_KEY = "rdb-last-review";
 
 // Vencord's start(): "You have new reviews" past the last one seen, and ReviewDB's notification
-// (a ban, a warning, news) in a modal, read once shown. Run when the login is known: at start and on
+// (a ban, a warning, news) in a modal, read once it was closed. Run when the login is known: at start and on
 // CONNECTION_OPEN (READY, and an account switch), after loadToken.
 export async function checkAccount() {
     const uid = myId();
@@ -407,7 +407,7 @@ export async function checkAccount() {
     });
     if (news) showToast("You have new reviews on your profile!");
     const n = user.notification;
-    if (n && showNotification(n)) readNotification(n.id);
+    if (n) showNotification(n, uid);
 }
 
 // The login (and so the account) is known again: start and CONNECTION_OPEN.
@@ -416,9 +416,15 @@ async function accountReady() {
     if (loggedIn()) await checkAccount();
 }
 
-function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
+const shownNotifications = new Set<string>();   // account and id: once per session, also after a reconnect
+function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>, uid: string) {
+    const which = `${uid}|${n.id}`;
+    if (shownNotifications.has(which)) return;
     const ban = n.type === NotificationBan;
-    const key = openModal(props => (
+    const mine = () => myId() === uid && tokenUser === uid;
+    const read = () => { if (mine()) void readNotification(n.id); };
+    // Discord may not take a window yet this early.
+    openModalWhenReady(props => (
         <Modal {...props} size="sm" title={n.title}>
             <div style={{ fontSize: 14 }}>{Parser.parse(n.content, false)}</div>
             <div style={{ display: "flex", gap: 8, paddingTop: 12 }}>
@@ -426,14 +432,26 @@ function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
                 {ban && <Button size="small" variant="secondary" onClick={() => { open(APPEAL_URL); props.onClose(); }}>Appeal</Button>}
             </div>
         </Modal>
-    ));
-    if (hasModalOpen(key)) return true;
-    // No modals on this build: Cinder's notice bar. Its button closes it, as the modal's buttons do.
-    showNotice(`ReviewDB: ${n.title}: ${Parser.inlineText(n.content)}`, ban ? "Appeal" : "OK", ({ dismiss }: { dismiss: () => void; }) => {
-        if (ban) open(APPEAL_URL);
-        dismiss();
+    ), {
+        modalKey: `reviewdb-notification-${n.id}`,
+        stillWanted: mine,
+        onOpen() { shownNotifications.add(which); },
+        onCloseCallback: (seen: boolean) => { if (seen) read(); },
+        // No modals on this build: Cinder's notice bar. Its button closes it, as the modal's buttons do.
+        onUnavailable() {
+            shownNotifications.add(which);
+            showNotice({
+                message: `ReviewDB: ${n.title}: ${Parser.inlineText(n.content)}`,
+                buttonText: ban ? "Appeal" : "OK",
+                callback({ dismiss }: { dismiss: () => void; }) {
+                    read();
+                    if (ban) open(APPEAL_URL);
+                    dismiss();
+                },
+                onClosed: read,
+            });
+        },
     });
-    return true;
 }
 
 export const readNotification = (id: number) => rdbRequest(`/notifications?id=${id}`, { method: "PATCH" });

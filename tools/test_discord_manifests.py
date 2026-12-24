@@ -66,6 +66,7 @@ def test_nothing_in_a_manifest_is_believed():
                          ({"url": "https://stable.dl2.discordapp.net@evil.example/x"}, "address"),
                          ({"url": "https://evil.example\\@stable.dl2.discordapp.net/x"}, "address"),
                          ({"url": "https://stable.dl2.discordapp.net:8443/x"}, "address"),
+                         ({"url": "https://dl.discordapp.net/attachments/1/2/full.distro"}, "address"),
                          ({"url": BASE + "/a b"}, "address"), ({"url": BASE + "/x\r\nHost: evil"}, "address"),
                          ({"package_sha256": "../x"}, "sha256"), ({"package_sha256": None}, "sha256"),
                          ({"package_size": None}, "size"), ({"package_size": 0}, "size"), ({"package_size": True}, "size"),

@@ -7,7 +7,7 @@
 // Anything else stays exactly as it is, also a file that doesn't begin as a log of Cinder's (cinder_log_start), and that log isn't written. There is no other file instead: nobody would look for
 // it, and it would need the same care everywhere. The other logs say so once. The same in patcher/buildinfo.py (open_log).
 #pragma once
-#include "core/log_clean.h"
+#include "log_clean.h"
 #include <cerrno>
 #include <filesystem>
 #include <optional>
@@ -167,7 +167,7 @@ inline CinderLogUse cinder_log_look(CinderLogUse use, const wchar_t* mutex) {
 // arguments to the running one and exits.
 enum class CinderLock { mine, others, failed };
 inline CinderLock cinder_take_lock(const std::filesystem::path& file) {
-    int fd = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    int fd = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return CinderLock::failed;
     if (flock(fd, LOCK_EX | LOCK_NB) == 0) return CinderLock::mine;   // (kept open)
     const int why = errno;
@@ -205,6 +205,9 @@ inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* ow
 #endif
         return nullptr;
     }
+#ifndef _WIN32
+    (void)fchmod(fd, 0600);   // one from an older Cinder may be open to others
+#endif
 #ifdef _WIN32
     FILE* f = _fdopen(fd, "a");
     if (!f) _close(fd);

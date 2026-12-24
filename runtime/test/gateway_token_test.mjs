@@ -3,7 +3,12 @@
 // replaced; a frame nobody changes goes out as Phoenix built it (intercept answers ""), and a
 // changed one goes out with the real token in its place, whatever the handlers returned.
 // Run: node runtime/test/gateway_token_test.mjs (needs npm install in runtime/tools).
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { bootCinder, bundle, check, ok, done } from "./harness.mjs";
+
+const R = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const TOKEN = "mfa.REAL-TOKEN-must-not-leak";
 const C = bootCinder({ now: () => 1000, pluginEnabled: () => true });
@@ -68,5 +73,15 @@ ok("kept references still show the placeholder", M.seen.every(([, d]) => d.token
 
 // other outgoing commands are left as they were
 check("PRESENCE_UPDATE without handlers: unchanged", C.intercept("send:3", JSON.stringify({ op: 3, d: { status: "idle" } })), "");
+
+// ---- the native side: only core/token_guard.h names the token. Two more files look whether a login has one, as a voice
+// websocket's hasn't, and not what it is. (The value itself: connections_test, identify_state_test, presence_guard_test.)
+const native = ["core", "platform", "plugins", "ui"].flatMap(d => fs.readdirSync(path.join(R, d), { recursive: true }).map(f => `${d}/${f}`.replaceAll("\\", "/")).filter(f => /\.(cpp|h|mm)$/.test(f)));
+const naming = native.flatMap(f => fs.readFileSync(path.join(R, f), "utf8").split("\n").map(l => l.trim()).filter(l => !l.startsWith("//") && /"(\\")?(auth_)?token(\\")?"/.test(l)).map(l => [f, l]))
+    .filter(([f]) => f !== "core/token_guard.h" && f !== "ui/native_page.cpp");   // (native_page.cpp: what the log page blanks)
+check("native code: who names the token", naming, [
+    ["core/connections.h", String.raw`if (s.find("\"token\"") == s.npos) return;   // (a voice websocket's)`],
+    ["core/gateway_main.h", String.raw`if ((op == 2 || op == 6) && has(text, len, "\"token\"")) {   // IDENTIFY, RESUME: a connection begins`],
+]);
 
 done();

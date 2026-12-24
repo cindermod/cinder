@@ -1,5 +1,5 @@
 """The byte edits of a Windows ARM64 Discord.exe (a win arm64 patch map): the ARM64 counterparts of
-phxpatch.add_entry_loader (.vpload, which loads vpcore.dll) and phxpatch.patch_crash_reports_off.
+phxpatch.add_entry_loader (.vpload, which loads cindercore.dll) and phxpatch.patch_crash_reports_off.
 
 entry_loader(img) and crash_reports_off(img) return the edits in update.build's build.json form
 (byte edits by rva, strip_cert, append_section; docs/patch-maps.md); write_patched() writes the
@@ -20,28 +20,29 @@ with the load in between, as the x64 stub runs after the cookie is set:
 
     stp x29, x30, [sp, #-16]!; mov x29, sp
     adrp x16, cookie; add x16, x16, :lo12:cookie; blr x16
-    adrp x0, name; add x0, x0, :lo12:name          ; L"vpcore.dll"
+    adrp x0, name; add x0, x0, :lo12:name          ; L"cindercore.dll"
     mov x1, xzr; mov w2, #0x200                     ; LOAD_LIBRARY_SEARCH_APPLICATION_DIR
     adrp x16, iat; ldr x16, [x16, :lo12:iat]; blr x16   ; kernel32!LoadLibraryExW's IAT slot
     ldp x29, x30, [sp], #16
     adrp x16, main; add x16, x16, :lo12:main; br x16    ; returns to the entry's ldp
 
-Everything is PC-relative, so the image still relocates. Only vpcore.dll is looked up in the app
+Everything is PC-relative, so the image still relocates. Only cindercore.dll is looked up in the app
 folder (Discord.exe keeps DependentLoadFlags = System32); if it is missing, LoadLibraryExW fails
 and Discord starts unmodded. The (already invalid) Authenticode certificate is cut off.
 
 crash-reports-off: the crash-report gate's DSN-is-None checks (`cmn xN, #1; b.eq <no DSN>`,
 mac_symbols.crash_gate_branches) become `b <no DSN>`, so Phoenix reports crash reports off and
-never uploads a report listing vpcore.dll.
+never uploads a report listing cindercore.dll.
 """
 import hashlib
 import os
 import struct
 
+import buildinfo
 import macho as M
 import pe_arm64 as P
 
-DLL = "vpcore.dll"
+DLL = buildinfo.RUNTIME_DLL
 LOAD_LIBRARY_SEARCH_APPLICATION_DIR = 0x200
 SECTION = b".vpload\0"
 CHARACTERISTICS = 0x60000060                    # code | initialized data | execute | read

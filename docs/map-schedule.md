@@ -6,7 +6,7 @@ Making maps and signing them are two programs, run by two users:
 
 | | Maker: `tools/mapjob.py` | Signer: the maintainer, or `tools/mapsign.py` |
 | --- | --- | --- |
-| Reads | Discord's feed (`updates.discord.com`) and packages (`*.dl2.discordapp.net`) | only small JSON files the maker left. The automatic one also asks the feed which build is the newest |
+| Reads | Discord's feed (`updates.discord.com`) and packages (`*.dl2.discordapp.net`, `dl.discordapp.net`) | only small JSON files the maker left. The automatic one also asks the feed which build is the newest |
 | Has | nothing: no key, no login | the signing key |
 | Leaves | unsigned maps in a folder | signed maps in a folder of its own |
 | Runs | on a schedule, if a maintainer sets one up | by hand. The automatic one is **switched off** |
@@ -16,7 +16,7 @@ So a mistake in the part that takes strangers' files apart gives nobody the key 
 ## The maker
 
 ```
-python tools/mapjob.py --root <root> --cinder-min 0.39.0 [--channels stable,ptb,canary] [--platforms win,linux] [--clean-older-than 7d]
+python tools/mapjob.py --root <root> --cinder-min 0.96.0 [--channels stable,ptb,canary] [--platforms win,linux] [--clean-older-than 7d]
 ```
 
 Each run:
@@ -50,7 +50,7 @@ Nothing installs a schedule by itself; they are set up by hand on the build mach
 - **Windows Task Scheduler:** make a standard Windows user for it, without administrator rights, the key or a login to the map server. As that user:
 
   ```
-  powershell -ExecutionPolicy Bypass -File tools\schedule\register-windows-task.ps1 -Root D:\map-job -CinderMin 0.39.0
+  powershell -ExecutionPolicy Bypass -File tools\schedule\register-windows-task.ps1 -Root D:\map-job -CinderMin 0.96.0
   ```
 
   It registers "Cinder patch maps" every 6 hours (`-Every`), cleaning up after 7 days (`-CleanOlderThan`), only while that user is logged on, one instance at a time, stopped after 3 hours. Output goes to `<root>\job.log`. It refuses a user who has the key.
@@ -58,7 +58,7 @@ Nothing installs a schedule by itself; they are set up by hand on the build mach
 - **Linux, cron** (no systemd), in the `runner` user's crontab:
 
   ```
-  17 */6 * * * cd /srv/map-src && python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.39.0 --clean-older-than 7d >> /srv/map-job/job.log 2>&1
+  17 */6 * * * cd /srv/map-src && python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.96.0 --clean-older-than 7d >> /srv/map-job/job.log 2>&1
   ```
 
 **A schedule from before this** (with `--key-store` or `--to`) stops with exit code 2 and says why. Remove it, and set the job up again for a user without the key.
@@ -81,7 +81,7 @@ python tools/mappipeline.py publish <root>/maps --out <tree> [--to maps@example.
 - It is a plain file of at most 256 KB with exactly the parts a map has. Links, unknown parts, unknown symbol names and odd values are refused.
 - Discord's feed says right now that this build is the newest one of its channel, system and arch.
 - The maker's static check passed. A `verified` map is always signed by hand.
-- **It brings no code of its own.** A Linux or Mac map must not change any file. For Windows, the signer works out again what Cinder's patcher does (the crash reports and the Krisp check off, the loader for `vpcore.dll`, and the file header that belongs to it), and every byte has to match, as often as the patcher does it: one place for the Krisp check, two for the crash reports in each program. Only addresses are free, and each has to belong to its place in the file. It is the same check as for signing by hand (`tools/mapshape.py`, [patch-maps.md](patch-maps.md)).
+- **It brings no code of its own.** A Linux or Mac map must not change any file. For Windows, the signer works out again what Cinder's patcher does (the crash reports and the Krisp check off, the loader for `cindercore.dll`, and the file header that belongs to it), and every byte has to match, as often as the patcher does it: one place for the Krisp check, two for the crash reports in each program. Only addresses are free, and each has to belong to its place in the file. It is the same check as for signing by hand (`tools/mapshape.py`, [patch-maps.md](patch-maps.md)).
 - No other map of this build is signed already.
 
 What it can't notice is a **wrong address**. Cinder then calls the wrong function of Discord's. By accident that can crash Discord. Somebody who chooses the addresses on purpose, and knows Discord's code well, may do worse than that. The signer has no copy of Discord to check against, on purpose. Somebody who takes the maker over could do that to everybody who uses Cinder, and with automatic signing nobody would look first. That is the price of switching it on.

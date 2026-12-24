@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "too
 import testguard  # noqa: E402
 
 testguard.start()
+import mapneeds  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -19,6 +20,13 @@ def _stays_in_its_folder():
     del testguard.refused[before:]
     if new:
         pytest.fail("this test reached outside its own folder:\n  " + "\n  ".join(new), pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _made_up_maps(request, monkeypatch):
+    """The maps in these tests have a few symbols, not every must-have. Only test_mapneeds.py has the real list."""
+    if request.module.__name__ != "test_mapneeds":
+        monkeypatch.setattr(mapneeds, "NEEDS", {})
 
 
 # What was refused outside of any test, mostly while a test file was imported. The code there may have caught the error.

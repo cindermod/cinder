@@ -40,6 +40,7 @@
 #include "plugins/noServerEmojis/filter.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -199,7 +200,7 @@ void start() {
     }
     g_drop = (drop_t)drop;
     MH_STATUS st = MH_CreateHook(search, (void*)&search_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(search);
+    if (st == MH_OK) st = cinder_enable_hook(search);
     vp_log("NoServerEmojis: hook @ +%#llx (rows dropped by +%#llx): %s", (unsigned long long)(search - exe),
            (unsigned long long)(drop - exe), MH_StatusToString(st));
 }

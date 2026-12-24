@@ -30,7 +30,7 @@ import { closeModal, hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, EmojiStore, GuildMemberStore, GuildStore, PermissionsBits, PermissionStore, showToast, UserStore } from "@webpack/common";
 import { hostHas } from "cinder/host";
-import { accountGeneration } from "cinder/stores";
+import { accountGeneration, StickersStore } from "cinder/stores";
 
 import { openCannotEmbedModal } from "./CannotEmbedModal";
 
@@ -113,12 +113,7 @@ function keepRealTier() {
     const me: any = UserStore.getCurrentUser();
     if (me) me.premium_type = realPremiumType;
 }
-// Server stickers by id (Vencord's StickersStore), from READY, GUILD_CREATE and GUILD_STICKERS_UPDATE.
-const stickers = new Map<string, Sticker>();
-
-function indexStickers(guildId: string, list: any[] | undefined) {
-    for (const st of list ?? []) stickers.set(st.id, { ...st, guild_id: st.guild_id ?? guildId });
-}
+const getSticker = (id: string): Sticker | undefined => StickersStore.getStickerById(id);
 
 const parseUrl = (url: string) => { try { return new URL(url); } catch { return null; } };
 const getWordBoundary = (s: string, i: number) => (!s[i] || /\s/.test(s[i])) ? "" : " ";
@@ -204,7 +199,7 @@ function rewriteOutgoing(body: any, channelId: string, send: boolean) {
 
     // The first sticker, as in Vencord. Discord's own stickers are free; animated (APNG) ones are
     // turned into a GIF upload by Vencord, which Cinder can't do yet, so they are left as stickers.
-    const sticker = send && s.enableStickerBypass ? stickers.get(body.sticker_ids?.[0]) : undefined;
+    const sticker = send && s.enableStickerBypass ? getSticker(body.sticker_ids?.[0]) : undefined;
     if (sticker && sticker.format_type !== 2) {
         const guildId = ChannelStore.getChannel(channelId)?.guild_id;
         const canUseStickers = realPremiumType > 1 && hasPermission(channelId, PermissionsBits.USE_EXTERNAL_STICKERS);
@@ -288,7 +283,7 @@ function askFirst(channelId: string, text: string) {
 
 function getGifSticker(url: string) {
     const match = url.match(fakeNitroGifStickerRegex);
-    return match && stickers.get(match[1]);
+    return match && getSticker(match[1]);
 }
 const getStickerId = (url: string) => url.match(fakeNitroStickerRegex)?.[1] ?? getGifSticker(url)?.id;
 const isStickerLink = (url: string) => fakeNitroStickerRegex.test(url) || !!getGifSticker(url);
@@ -296,7 +291,7 @@ const isStickerLink = (url: string) => fakeNitroStickerRegex.test(url) || !!getG
 function getFakeSticker(item: string) {
     const imgMatch = item.match(fakeNitroStickerRegex);
     if (imgMatch) {
-        const name = stickers.get(imgMatch[1])?.name ?? parseUrl(item)?.searchParams.get("name") ?? "FakeNitroSticker";
+        const name = getSticker(imgMatch[1])?.name ?? parseUrl(item)?.searchParams.get("name") ?? "FakeNitroSticker";
         return { id: imgMatch[1], name, format_type: 1 };
     }
     const sticker = getGifSticker(item);
@@ -409,7 +404,6 @@ export default definePlugin({
     gateway: {
         READY(d: any) {
             realPremiumType = d?.user?.premium_type ?? 0;
-            for (const g of d?.guilds ?? []) indexStickers(g.id, g.stickers);
             if (d?.user && realPremiumType !== 2) d.user.premium_type = 2;
             return d;
         },
@@ -423,8 +417,6 @@ export default definePlugin({
         MESSAGE_UPDATE(d: any) { if (transformIncoming(d)) return d; },
     },
 
-    // Only read, so not in `gateway`: Discord would wait while a server with all its members (megabytes)
-    // is parsed for its stickers.
     flux: {
         READY() {
             keepRealTier();
@@ -432,12 +424,6 @@ export default definePlugin({
         },
         USER_UPDATE: keepRealTier,
         CHANNEL_SELECT({ channelId }: any) { if (asked && asked.channelId !== channelId) forgetQuestion(); },
-        INITIAL_GUILD(e: any) { indexStickers(e.id, e.stickers); },
-        GUILD_CREATE(e: any) { indexStickers(e.id, e.stickers); },
-        GUILD_STICKERS_UPDATE(e: any) {
-            for (const [id, st] of stickers) if (st.guild_id === e.guildId) stickers.delete(id);
-            indexStickers(e.guildId, e.stickers);
-        },
     },
 
     httpRequest: {

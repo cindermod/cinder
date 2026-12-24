@@ -31,12 +31,14 @@ _PLUGINS_SAME = {"char_counter_remaining": 8, "char_counter_max": 0x30, "char_co
 EXPECTED = {
     "101321": {
         "symbols": {
+            "display_name_paint": 0xd147d3b, "display_name_glyphs": 0xd146b64, "paint_glyph": 0x9bbb8c0, "paint_glyph_plain": 0x9bbb500,
+            "menu_guild_build": 0x740398b, "menu_gdm_build": 0x2f63540, "menu_channel_build": 0x40485e5,
             "ui_deferred_into_any": 0x9e47dc0,
             "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
             "masked_link_download_attachment_ret": 0xf1262d8,
             "dm_list_heights": 0x161a5d7,
-            "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd,
+            "char_counter_render": 0x670234f, "dm_order_update": 0xaac8790, "profile_roles_section": 0x12033fd, "profile_roles_count": 0xcb11fce,
             "rtc_panel_text": 0x82506fe, "spotify_auto_pause_poll": 0xf8c0c20,
             "menu_user_collect": 0x152dd21, "menu_profile_actions_build": 0x151bde0,
             "gif_picker_new": 0x365d0ab, "gif_picker_view_store": 0x365fd37, "gif_picker_chat_pick": 0x6e14c0e,
@@ -46,11 +48,13 @@ EXPECTED = {
             "user_panels_child_call": 0x660f599,
         },
         # the user menu of item kinds is 2.0.101989's
-        "absent": ["dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+        "absent": ["display_name_paint_40", "dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "window_content_masks": None,
             "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "content_props_message_id": 0x1f8,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
             "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
@@ -63,6 +67,7 @@ EXPECTED = {
     },
     "101652": {
         "symbols": {
+            "display_name_paint": 0xd5ea797, "display_name_glyphs": 0xd5e9144, "paint_glyph": 0xa926390, "paint_glyph_plain": 0xa925fe0,
             "ui_deferred_into_any": 0xaa7bc40,
             "masked_link_domain_trusted": 0x109ba5a8, "masked_link_domain_trusted_ret": 0x109ac3bc,
             "masked_link_download_warning": 0xe2d5b80, "masked_link_download_ret": 0x109ac24a,
@@ -79,12 +84,14 @@ EXPECTED = {
         },
         # absent by design: inlined since 2.0.101652 (nav_menus.cpp pushes with menu_items_grow and
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
-        "absent": ["dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+        "absent": ["display_name_paint_40", "dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "window_content_masks": 0x2cd0,
             "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
+            "content_props_message_id": 0x1f8,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
             "ui_redraw_msg": 0x405, "ui_redraw_token": 0x1ac8, "render_image_shift": 0,
@@ -97,6 +104,9 @@ EXPECTED = {
     },
     "101989": {
         "symbols": {
+            "display_name_paint_40": 0xa4303f3, "display_name_glyphs": 0xa42eb58, "paint_glyph": 0xb958150, "paint_glyph_plain": 0xb957df0,
+            "rust_alloc": 0x69901c0,
+            "menu_guild_build": 0x122eef57, "menu_gdm_build": 0x2b8c900, "menu_channel_build": 0x3c82a2d,
             # its pattern no longer fits here: found by its scan (the hover tooltips' bubble layer)
             "ui_deferred_into_any": 0xb10ed10,
             "masked_link_domain_trusted": 0x10c2b619, "masked_link_domain_trusted_ret": 0x10c2c39e,
@@ -104,7 +114,7 @@ EXPECTED = {
             "masked_link_download_warning": 0xe8325d0, "masked_link_download_ret": 0x10c2bd1a,
             "masked_link_download_attachment_ret": 0x10c2b79b,
             "dm_list_heights": 0x1594ecd, "dm_list_keys": 0x159522b,
-            "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
+            "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c, "profile_roles_count": 0x8f7e51d,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ringtone_secret_roll": 0x9b7d045,
             "theme_current": 0xb6d8f80, "theme_resolve": 0xb6d8410, "theme_rebuild_derived": 0xb72d7c0,
@@ -115,26 +125,33 @@ EXPECTED = {
             "gif_tab_new": 0x11fe47f1, "gif_tab_view_store": 0x1201811a, "gif_tab_load_favorites": 0x11fe2fc0,
             "message_menu_entry_item": 0x6241d72, "message_menu_collect": 0x6527edd,
             "voice_call_idle_check": 0xc4e2197,
+            "member_row_a": 0xddd0640, "member_row_b": 0xddd6181, "member_row_c": 0x124ad8cd,
             "menu_user_build": 0x1264bc0, "menu_user_collect": 0xa0587cd, "menu_user_kind_build": 0x1260b26,
             "tray_icon_load": 0x9b5e0c4, "jump_rejection_for_message": 0xcd73120,
             "experiment_eval_bool": 0xc2859f0,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
-            "channel_list_click": 0x3c14e66,
+            "spoiler_is_open": 0xa007393,
+            "channel_list_click": 0x3c14e66, "channel_list_label": 0x3be9db6,
+            "menu_emoji_open": 0x11faacc1, "menu_emoji_click": 0x11fb8670, "menu_emoji_build": 0x7bcb25d,
             "composer_sticker_draft": 0x79b2ccc,
+            "msg_text_build": 0x7e68cfc,
             "sound_play": 0x9b7c214, "sound_send": 0x9b7cc9d,
             "voice_sound_play": 0x9b7d674, "voice_sound_loop": 0x9b7bafc,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
             "user_panels_child_call": 0x8d5ae01,
+            "voice_user_row": 0x4890dfe, "voice_name_leaf": 0x45a063e, "role_text_color": 0xb522ca0,
             "pending_friends_row": 0xcb8f8b0, "pending_home_total": 0xccecba0, "message_requests_count": 0xcbc2280,
             "slider_new": 0xaa0c520, "volume_to_slider_position": 0xa2d92a4, "volume_slider_call_ret": 0x456ffcf,
         },
         # absent by design as on 2.0.101652
         # the account panel is a frame region: its cards go in through user_panels_child_call
-        "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
+        "absent": ["display_name_paint", "message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "ui_site_account_panel"],
         "derived": {
+            "window_content_masks": 0x2e68,
             "idle_timer_ms": 0x20, "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
+            "content_props_message_id": 0x1f8,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "theme_def_id": 0xc24, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,
             "ui_redraw_msg": 0x404, "ui_redraw_token": 0x1b20, "render_image_shift": 8,

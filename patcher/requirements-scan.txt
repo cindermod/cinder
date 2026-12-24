@@ -5,5 +5,5 @@
 numpy
 capstone
 pefile
-# https with Windows' own check of certificates (net.py; without it a new PC's requests fail)
-truststore>=0.10.5; sys_platform == "win32" and python_version >= "3.10"
+# https with the system's own check of certificates (net.py; without it a new PC's requests fail, and a Mac app's)
+truststore>=0.10.5; (sys_platform == "win32" or sys_platform == "darwin") and python_version >= "3.10"

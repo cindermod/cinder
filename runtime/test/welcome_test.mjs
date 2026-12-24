@@ -2,13 +2,14 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const settings = new Map();
+let clock = 1000;
 async function session({ modal = true, bar = true } = {}) {
-    const slots = new Map(), dialogs = [], closed = [], notices = [], notifications = [], links = [];
+    const slots = new Map(), tries = [], dialogs = [], closed = [], notices = [], notifications = [], links = [];
     const C = bootCinder({
-        now: () => 1000,
+        now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
-        modalOpen: key => { if (modal) dialogs.push(key); return modal; },
+        modalOpen: key => { tries.push(key); const ok = typeof modal === "function" ? modal() : modal; if (ok) dialogs.push(key); return ok; },
         modalClose: key => { closed.push(key); C.modalClosed(key); },
         uiSet: (slot, json) => slots.set(slot, json),
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
@@ -18,7 +19,9 @@ async function session({ modal = true, bar = true } = {}) {
     const api = await bundle("@api/Notices", { imports: BOOT_IMPORTS });
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
     const tree = () => JSON.parse(slots.get("modal:" + dialogs[0]) || "null");
-    return { C, api, dialogs, closed, notices, notifications, links, ready, tree };
+    // Time passes in steps of 50 ms.
+    const pass = async ms => { for (const end = clock + ms; clock < end;) { clock += 50; C.tick(); await new Promise(setImmediate); } };
+    return { C, api, tries, pass, dialogs, closed, notices, notifications, links, ready, tree };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join("");
@@ -38,6 +41,13 @@ check("one dialog across reconnects", s.dialogs, ["cinder-welcome"]);
 ok("welcome title", text(s.tree()).includes("Welcome to Cinder"));
 ok("the risk is said", text(s.tree()).includes("against Discord's Terms of Service and can put your account at risk"));
 ok("path to settings", text(s.tree()).includes("User Settings → Cinder Settings → Plugins"));
+// A bare "button" element is drawn as plain text: padding, round corners and a background come from @components/Button.
+const buttonShape = label => {
+    const st = nodes(s.tree()).find(x => x.click && text(x).trim() === label)?.st ?? {};
+    ok("looks like a button: " + label, st.p?.every(v => v > 0) && st.radius > 0 && !!st.bg && !!st.color, JSON.stringify(st));
+};
+buttonShape("Read the guide");
+buttonShape("Got it");
 check("opening alone does not consume the welcome", settings.size, 0);
 click(s, "Got it");
 check("dismissed in Discord", [s.closed, settings.get(key), s.links], [["cinder-welcome"], "true", []]);
@@ -53,24 +63,86 @@ check("guide closes the modal and opens only the project guide", [s.closed, s.li
 settings.clear();
 s = await session();
 s.ready();
+await s.pass(3100);
 s.C.modalClosed(s.dialogs[0]);
 check("backdrop dismissal counts too", settings.get(key), "true");
+settings.clear();
+s = await session();
+s.ready();
+await s.pass(2200);
+s.C.modalClosed(s.dialogs[0]);
+await s.pass(15000);
+s.ready();
+check("Phoenix took it but dropped it after its 2 s: not seen, and not again in this session", [settings.get(key), s.dialogs.length, s.notices.length], [undefined, 1, 0]);
 
 settings.clear();
 s = await session({ modal: false });
 s.api.showNotice("Another notice");
 s.ready();
 s.ready();
+await s.pass(12000);
 check("queued behind an existing notice", [s.notices.length, settings.size], [1, 0]);
 s.C.noticeEvent(s.notices[0].id, "close");
-check("only one fallback notice", [s.notices.length, settings.get(key)], [2, "true"]);
+await s.pass(12000);
+check("only one fallback notice, and shown isn't seen", [s.notices.length, settings.get(key)], [2, undefined]);
 ok("fallback explains the path", s.notices[1]?.message.includes("Cinder Settings → Plugins"));
 s.C.noticeEvent(s.notices[1]?.id, "button");
-check("fallback opens the guide", s.links, [guide]);
+check("fallback opens the guide, and that is seen", [s.links, settings.get(key)], [[guide], "true"]);
+settings.clear();
+s = await session({ modal: false });
+s.ready();
+await s.pass(12000);
+s.C.noticeEvent(s.notices[0]?.id, "gone");
+check("Discord took the bar away: not seen", [s.notices.length, settings.get(key)], [1, undefined]);
+s = await session({ modal: false });
+s.ready();
+await s.pass(12000);
+s.C.noticeEvent(s.notices[0]?.id, "close");
+s.ready();
+await s.pass(12000);
+check("so it comes at the next start, and closing it is seen", [s.notices.length, settings.get(key)], [1, "true"]);
 
 settings.clear();
 s = await session({ modal: false, bar: false });
 s.ready();
-check("system notification when both surfaces are missing", [s.notifications.length, settings.get(key)], [1, "true"]);
+await s.pass(12000);
+check("system notification when both surfaces are missing", [s.notifications.length, settings.get(key)], [1, undefined]);
 ok("notification includes welcome", s.notifications[0]?.body.includes("Welcome to Cinder"));
+s.C.notificationClick(s.notifications[0]?.id);
+check("a click on it: the guide, and seen", [s.links, settings.get(key)], [[guide], "true"]);
+
+// ---- Discord takes no window yet when it is connected
+settings.clear();
+let windows = false;
+s = await session({ modal: () => windows });
+s.ready();
+check("not ready at READY: no bar instead, nothing seen", [s.dialogs, s.notices, s.notifications, settings.size], [[], [], [], 0]);
+await s.pass(300);
+s.ready();   // a reconnect, or another account
+await s.pass(400);
+check("no busy waiting", s.tries.length <= 4, true);
+windows = true;
+await s.pass(300);
+check("ready 0.7 s later: the window, once", [s.dialogs, s.notices, settings.size], [["cinder-welcome"], [], 0]);
+ok("with its content", text(s.tree()).includes("Welcome to Cinder"));
+s.ready();
+await s.pass(15000);
+check("not again after a reconnect, and no bar later", [s.dialogs.length, s.notices.length, s.notifications.length], [1, 0, 0]);
+click(s, "Got it");
+s.ready();
+await s.pass(15000);
+check("closed: seen, and not again", [settings.get(key), s.dialogs.length], ["true", 1]);
+
+settings.clear();
+s = await session({ modal: false });
+s.ready();
+await s.pass(9000);
+check("never ready: still waiting after 9 s", s.notices.length, 0);
+s.ready();
+await s.pass(3000);
+check("... then the bar, once", [s.notices.length, s.notifications.length, settings.size], [1, 0, 0]);
+const tries = s.tries.length;
+s.ready();
+await s.pass(15000);
+check("... and no more tries", [s.tries.length, s.notices.length], [tries, 1]);
 done();
