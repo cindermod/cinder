@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildEngine } from '../course/build.mjs';
+import { collectNames } from '../course/names.mjs';
 import { address, explain, leavesRoom, levels, shownCode, startCode } from '../course/course.mjs';
 import { browserPath, openBrowser, serve } from './browser.mjs';
 
@@ -25,6 +26,9 @@ async function buildPage() {
     },
     bundle: true,
     write: false,
+    outdir: 'out',
+    splitting: true,
+    chunkNames: '[name]-[hash]',
     format: 'esm',
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
@@ -33,25 +37,32 @@ async function buildPage() {
       {
         name: 'made-by-the-build',
         setup(build) {
-          build.onResolve({ filter: /(generated\/course|links)\.json$/ }, ({ path }) => ({ path, namespace: 'made' }));
-          build.onLoad({ filter: /.*/, namespace: 'made' }, () => ({ contents: '{"version":"test"}', loader: 'json' }));
+          build.onResolve({ filter: /(generated\/course(-names)?|links)\.json$/ }, ({ path }) => ({ path, namespace: 'made' }));
+          build.onLoad({ filter: /.*/, namespace: 'made' }, ({ path }) => ({ contents: path.includes('names') ? JSON.stringify(collectNames()) : '{"version":"test"}', loader: 'json' }));
         },
       },
     ],
   });
-  return made.outputFiles[0].text;
+  // The page itself is stdin.js. The other scripts are loaded by it, codeField with the editor among them.
+  return Object.fromEntries(made.outputFiles.map(({ path, text }) => [path.match(/[^\\/]+$/)[0].replace('stdin', 'page'), [path.endsWith('.css') ? 'text/css' : 'text/javascript', text]]));
 }
 
 let browser, server;
+let plain = false; // true: the editor can't be loaded, so the text field has to do
+const asked = []; // the files that the page has fetched
 before(async () => {
   if (skip) return;
+  const page = await buildPage();
   const files = {
-    '/learn': ['text/html', '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/night.css"><main id="main" class="rail"></main><script type="module" src="/page.js"></script>'],
-    '/page.js': ['text/javascript', await buildPage()],
+    ...Object.fromEntries(Object.entries(page).map(([name, file]) => [`/${name}`, file])),
+    '/learn': ['text/html', '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/night.css"><link rel="stylesheet" href="/page.css"><main id="main" class="rail"></main><script type="module" src="/page.js"></script>'],
     '/night.css': ['text/css', readFileSync(here('../static/night.css'), 'utf8')],
     '/static/course-engine.js': ['text/javascript', await buildEngine()],
   };
-  server = await serve((path) => files[path]);
+  server = await serve((path) => {
+    asked.push(path);
+    return plain && path.includes('codeField') ? undefined : files[path];
+  });
   browser = await openBrowser('--hide-scrollbars');
 });
 after(async () => {
@@ -65,6 +76,7 @@ async function open(id) {
   await browser.until("!!document.querySelector('.question')"); // the address only counts for what is there already
   await browser.run(`location.hash = '#${id}'`);
   await browser.until(`document.getElementById('${id}').querySelector('.bench-live')?.scrollIntoView(), !!document.querySelector('[data-state="ready"]')`);
+  if (!plain) await browser.until(`!${inStep(id, '.code-box:not(.live)')}.length`);
 }
 async function press(x, y, touch) {
   if (touch) {
@@ -74,12 +86,31 @@ async function press(x, y, touch) {
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'])
     await browser.call('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
 }
-async function key(name, code) {
-  for (const type of ['rawKeyDown', 'keyUp']) await browser.call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code });
+async function key(name, code, modifiers = 0, commands) {
+  // Enter with its text, so that the page can keep it from making a new line.
+  const text = name === 'Enter' ? { text: '\r' } : {};
+  for (const type of [name === 'Enter' ? 'keyDown' : 'rawKeyDown', 'keyUp'])
+    await browser.call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, modifiers, commands, ...(type === 'keyUp' ? {} : text) });
 }
 const inStep = (id, rest) => `[...document.getElementById('${id}').querySelectorAll('${rest}')]`;
 
-const LINES = '.bench-live .line';
+const LINES = '.bench-live :is(.cm-line, .line)';
+// The editor of a step, to read its text and to mark something in it.
+const VIEW = `((element) => {
+  const content = element.querySelector('.cm-content');
+  if (!content) {
+    const field = element.querySelector('.code-box textarea');
+    return { get text() { return field.value; }, mark: (from, to) => field.setSelectionRange(from, to), focused: () => document.activeElement === field };
+  }
+  const { view } = content.cmTile.root;
+  return {
+    get text() { return view.state.doc.toString(); },
+    get marked() { const { from, to } = view.state.selection.main; return [from, to]; },
+    mark: (anchor, head) => view.dispatch({ selection: { anchor, head } }), focused: () => view.hasFocus,
+  };
+})`;
+const view = (id) => `${VIEW}(document.getElementById('${id}').querySelector('.bench-live'))`;
+const EDITOR = "document.activeElement.matches('.cm-content, .code-box textarea')";
 
 async function pressOn(what, touch) {
   await browser.until(`!!${what} && !${what}.disabled`, 45000);
@@ -98,8 +129,10 @@ async function use(width) {
 }
 
 for (const [level, { steps }] of Object.entries(levels))
-  for (const step of [steps[0], steps[4]])
-    test(`pressing a line explains it, and it can be changed: ${level}, ${step.id}`, { skip, timeout: 150000 }, async () => {
+  for (const [step, without] of [[steps[0], true], [steps[0], false], [steps[4], false]])
+    test(`pressing a line explains it, and it can be changed: ${level}, ${step.id}${without ? ', without the editor' : ''}`, { skip, timeout: 150000 }, async (t) => {
+      plain = without;
+      t.after(() => (plain = false));
       const id = address(level, step.id);
       for (const width of [1366, 390]) {
         const touch = width === 390;
@@ -119,15 +152,15 @@ for (const [level, { steps }] of Object.entries(levels))
             return note.top - line.bottom < 20 && note.left >= 0 && note.right <= innerWidth && document.documentElement.scrollWidth === innerWidth;
           })()`));
           await pressOn(button(id, 'Change this line'), touch);
-          await browser.until("document.activeElement.tagName === 'TEXTAREA'", 4000);
+          await browser.until(EDITOR, 4000);
         }
-        assert.equal(await browser.run('document.activeElement.tagName'), 'TEXTAREA', 'the field has the cursor');
+        assert.ok(await browser.run(EDITOR), 'the field has the cursor');
         await key('ArrowDown', 40);
         await chosen(1);
         // What is typed goes where the cursor is, and the check looks at it.
         await key('End', 35);
         await browser.call('Input.insertText', { text: '§' });
-        await browser.until(`${inStep(id, 'textarea')}[0].value.split('\\n')[1].endsWith('§')`, 4000);
+        await browser.until(`${view(id)}.text.split('\\n')[1].endsWith('§')`, 4000);
         await browser.run(`${button(id, 'Check')}.click()`);
         await browser.until(`!!${inStep(id, '.answer:not(.good)')}[0]?.textContent`, 45000);
       }
@@ -140,7 +173,8 @@ test('a plugin of their own, with help in stages and values that stay', { skip, 
     await use(width);
     await browser.run('localStorage.clear()').catch(() => {});
     await open(id);
-    const code = () => browser.run(`${inStep(id, LINES)}.map((line) => line.textContent.replace(/\\n$/, '')).join('\\n')`);
+    const now = touch ? `${inStep(id, LINES)}.map((line) => line.textContent.replace(/\\n$/, '')).join('\\n')` : `${view(id)}.text`;
+    const code = () => browser.run(now);
     const type = async (what, text) => {
       await pressOn(what, touch);
       await browser.run('document.activeElement.select()');
@@ -160,7 +194,7 @@ test('a plugin of their own, with help in stages and values that stay', { skip, 
       await browser.until(`${inStep(id, '.block-row button')}[${n}].getAttribute('aria-pressed') === 'true'`, 4000);
       const before = (await code()).length;
       await pressOn(button(id, 'Put it in'), touch);
-      await browser.until(`${inStep(id, LINES)}.map((line) => line.textContent.replace(/\\n$/, '')).join('\\n').length !== ${before}`, 4000);
+      await browser.until(`${now}.length !== ${before}`, 4000);
     }
     assert.ok((await code()).includes('message.content = message.content.replaceAll("grüß \\"dich\\"", "moin $$& 👋🏽");'), await code());
     await browser.until(`${button(id, 'Check')}.disabled === false`, 20000);
@@ -184,7 +218,7 @@ test('the name goes through all steps and levels', { skip, timeout: 60000 }, asy
   for (const id of ['first-send', 'first-take', 'some-send', 'often-test']) {
     await browser.run(`location.hash = '#${id}'`);
     await browser.until(`!!document.getElementById('${id}').querySelector('.bench-live')`, 4000);
-    const text = await browser.run(`${inStep(id, 'textarea')}[0].value`);
+    const text = await browser.run(`${view(id)}.text`);
     assert.equal(text.includes(JSON.stringify(name)), !levels[id.split('-')[0]].steps.find((step) => id.endsWith(`-${step.id}`)).aside, id);
   }
 });
@@ -208,10 +242,10 @@ test('no line of ours is wider than the box', { skip, timeout: 150000 }, async (
     for (const [place, { length, id }] of Object.entries(longest)) {
       await open(id);
       const { room, letter, beside } = await browser.run(`(() => {
-        const box = ${inStep(id, '.bench-live .code-box')}[0], number = getComputedStyle(box.querySelector('.line'), '::before').width;
+        const box = ${inStep(id, '.bench-live .code-box')}[0], number = getComputedStyle(box.querySelector('.cm-lineNumbers .new')).width;
         const note = ${inStep(id, '.bench-live .line-note')}[0].getBoundingClientRect();
         return {
-          room: box.clientWidth - parseFloat(number) - 14, letter: parseFloat(getComputedStyle(box.querySelector('pre')).fontSize) * 0.62,
+          room: box.clientWidth - parseFloat(number) - 14, letter: parseFloat(getComputedStyle(box.querySelector('.cm-scroller')).fontSize) * 0.62,
           beside: note.left >= box.getBoundingClientRect().right,
         };
       })()`);
@@ -222,7 +256,9 @@ test('no line of ours is wider than the box', { skip, timeout: 150000 }, async (
   }
 });
 
-test('on a phone only the box scrolls, and the field and its copy stay together', { skip, timeout: 150000 }, async () => {
+test('on a phone only the box scrolls, and the field and its copy stay together', { skip, timeout: 150000 }, async (t) => {
+  plain = true;
+  t.after(() => (plain = false));
   await use(390);
   await open('first-start');
   await pressOn(button('first-start', 'Change this line'), true);
@@ -251,4 +287,213 @@ test('on a phone only the box scrolls, and the field and its copy stay together'
     return document.elementsFromPoint(box.left + 4, box.top + 30).length > 0 && box.left >= 0 && box.right <= innerWidth;
   })()`);
   assert.ok(place);
+});
+
+for (const without of [true, false]) test(`Tab, Enter and undo, and the way out with the keyboard${without ? ', without the editor' : ''}`, { skip, timeout: 60000 }, async (t) => {
+  plain = without;
+  t.after(() => (plain = false));
+  await use(1366);
+  await browser.run('localStorage.clear()');
+  await open('some-send');
+  const id = 'some-send';
+  const field = view(id);
+  const line = (n) => browser.run(`${field}.text.split('\\n')[${n}]`);
+  const [SHIFT, CONTROL] = [8, 2];
+  await pressOn(`${inStep(id, LINES)}[0]`);
+  const before = await browser.run(`${field}.text`);
+  const first = before.split('\n')[0];
+  await key('Tab', 9);
+  assert.equal(await line(0), `    ${first}`);
+  await key('Tab', 9, SHIFT);
+  assert.equal(await line(0), first);
+  await browser.run(`${field}.mark(0, ${before.split('\n').slice(0, 3).join('\n').length})`);
+  await key('Tab', 9);
+  assert.equal(await line(0), `    ${first}`);
+  assert.equal(await browser.run(`${field}.text.split('\\n').slice(0, 3).filter(Boolean).every((one) => one.startsWith('    '))`), true);
+  await key('z', 90, CONTROL, ['undo']);
+  assert.equal(await browser.run(`${field}.text`), before, 'one undo takes all of it back');
+  // After an opening bracket the next line begins further in, and the closing one stands below the first.
+  await browser.run(`${field}.mark(0, 0)`);
+  await key('Enter', 13);
+  await browser.run(`${field}.mark(0, 0)`);
+  await letters('if(1){');
+  await key('Enter', 13);
+  if (without) {
+    assert.equal(await browser.run(`${field}.text.slice(0, 12)`), 'if(1){\n    \n');
+    await key('}', 221);
+    await browser.call('Input.dispatchKeyEvent', { type: 'char', key: '}', text: '}', unmodifiedText: '}' });
+    assert.equal(await browser.run(`${field}.text.slice(0, 9)`), 'if(1){\n}\n');
+  } else {
+    // The editor has put the closing one in already.
+    assert.equal(await browser.run(`${field}.text.slice(0, 14)`), 'if(1){\n    \n}\n');
+    assert.deepEqual(await browser.run(`${field}.marked`), [11, 11]);
+  }
+  // The keyboard gets out: Escape, then Tab.
+  assert.equal(await browser.run(`${field}.focused()`), true);
+  await key('Escape', 27);
+  await browser.until(`${inStep(id, '[role=status]')}.some((one) => one.textContent.includes('Tab leaves'))`, 4000);
+  const text = await browser.run(`${field}.text`);
+  await key('Tab', 9);
+  assert.equal(await browser.run(`${field}.focused()`), false);
+  assert.equal(await browser.run(`${field}.text`), text);
+});
+
+test('the practice Discord in the course: sent, edited, deleted, and the first step counts only the reader', { skip, timeout: 60000 }, async () => {
+  await use(1366);
+  await browser.run('localStorage.clear()');
+  await open('first-start');
+  const id = 'first-start';
+  const newest = `${inStep(id, '.pd-log li')}.at(-1)`;
+  await pressOn(button(id, 'Check'));
+  await browser.until(`${inStep(id, '.answer:not(.good)')}[0]?.textContent.includes('Nothing was sent yet')`, 45000);
+  await browser.until(`${button(id, 'Check')}.disabled === false`, 20000);
+  await pressOn(`${inStep(id, '.pd-box textarea')}[0]`);
+  await browser.call('Input.insertText', { text: 'hi o/' });
+  await key('Enter', 13);
+  await browser.until(`${newest}.querySelector('.pd-text')?.textContent === 'hi 👋'`, 8000);
+  assert.equal(await browser.run(`${inStep(id, '.pd-people, .pd-servers, .pd-side, .pd-account')}.every((one) => one.checkVisibility())`), true, 'all of Discord is there');
+  await pressOn(`${newest}.querySelector('.pd-text')`);
+  await key('ArrowUp', 38);
+  await pressOn(button(id, 'Check'));
+  await browser.until(`!!${inStep(id, '.answer.good')}[0]`, 45000);
+});
+
+const OWN = `import definePlugin from "@utils/types";
+
+export default definePlugin({
+    name: "Mine",
+    description: "Tries the editor.",
+    authors: [{ name: "Ada", id: 0n }],
+    onBeforeMessageSend(channelId, message) {
+        
+    },
+});`;
+const HOLE = OWN.indexOf('        \n') + 8;
+const LIST = '.cm-tooltip-autocomplete [role=option]';
+const entries = (id) => `${inStep(id, `${LIST} .cm-completionLabel`)}.map((one) => one.textContent)`;
+async function writeOwn(id) {
+  await browser.run(`${view(id)}.mark(0, ${view(id)}.text.length)`);
+  await browser.call('Input.insertText', { text: OWN });
+  await browser.run(`${view(id)}.mark(${HOLE}, ${HOLE})`);
+}
+async function letters(text) {
+  for (const letter of text) await browser.call('Input.insertText', { text: letter });
+}
+const lineAt = (id) => browser.run(`${view(id)}.text.split('\\n')[7].trim()`);
+
+test('the list of names: it opens while typing, and arrows, Enter, Tab and Escape do what they do elsewhere', { skip, timeout: 90000 }, async () => {
+  await use(1366);
+  await browser.call('Page.navigate', { url: `${server.address}/learn?empty` });
+  await browser.until("!!document.querySelector('.question')");
+  await browser.run('localStorage.clear()');
+  await browser.call('Page.navigate', { url: 'about:blank' });
+  await browser.until("location.href === 'about:blank'");
+  asked.length = 0;
+  const id = 'some-send';
+  await browser.call('Page.navigate', { url: `${server.address}/learn?list` });
+  await browser.until("!!document.querySelector('.question')");
+  assert.ok(!asked.some((path) => path.includes('codeField')), 'nothing is fetched before an editor is in view');
+  await open(id);
+  assert.ok(asked.some((path) => path.includes('codeField')));
+  await pressOn(`${inStep(id, LINES)}[0]`);
+  await writeOwn(id);
+  await letters('message.');
+  await browser.until(`${entries(id)}.join() === 'content,author,id,channel_id'`, 4000);
+  // For a screen reader: the field names its list and the entry that is chosen, and each entry has its sentence.
+  const { role, names, active, said } = await browser.run(`(() => {
+    const field = document.activeElement, list = document.getElementById(field.getAttribute('aria-controls'));
+    const active = document.getElementById(field.getAttribute('aria-activedescendant'));
+    return { role: [field.getAttribute('role'), field.getAttribute('aria-autocomplete'), list?.getAttribute('role')], names: field.getAttribute('aria-label'), active: active?.getAttribute('aria-selected'), said: active?.textContent };
+  })()`);
+  assert.deepEqual([role, names, active], [['textbox', 'list', 'listbox'], 'The code of your plugin', 'true']);
+  assert.match(said, /^content.*The text of the message\.$/);
+  await new Promise((done) => setTimeout(done, 120)); // a list that has only just opened takes no Enter
+  await key('ArrowDown', 40);
+  await key('Enter', 13);
+  assert.equal(await lineAt(id), 'message.author');
+  await letters('.');
+  await browser.until(`${entries(id)}.join() === 'username,global_name,id'`, 4000);
+  await new Promise((done) => setTimeout(done, 120));
+  await key('Tab', 9);
+  assert.equal(await lineAt(id), 'message.author.username', 'Tab takes the entry and moves no line');
+  // Escape closes the list and nothing else. The next one lets the keyboard out.
+  await letters('.');
+  await browser.until(`${inStep(id, LIST)}.length > 5`, 4000);
+  await key('Escape', 27);
+  await browser.until(`!${inStep(id, LIST)}.length`, 4000);
+  await key('Tab', 9);
+  assert.equal(await browser.run(`${view(id)}.focused()`), true);
+  // A name that has to be imported brings its import, and one undo takes both away.
+  await writeOwn(id);
+  await letters('showT');
+  await browser.until(`${entries(id)}[0]?.startsWith('showToast(')`, 4000);
+  await new Promise((done) => setTimeout(done, 120));
+  await key('Enter', 13);
+  const text = await browser.run(`${view(id)}.text`);
+  assert.ok(text.includes('        showToast()\n') && text.includes('import { showToast } from "@webpack/common";'), text);
+  assert.equal(await browser.run(`${view(id)}.marked[0]`), text.indexOf('showToast()') + 'showToast('.length);
+  await key('z', 90, 2, ['undo']);
+  assert.ok(!(await browser.run(`${view(id)}.text`)).includes('@webpack/common'));
+  // Ctrl Space asks for the list where nothing is typed yet.
+  await writeOwn(id);
+  await key(' ', 32, 2);
+  await browser.until(`${entries(id)}.includes('channelId')`, 4000);
+  await key('Escape', 27);
+});
+
+test('a known name is explained, a mistake is underlined, and undo stays in its step', { skip, timeout: 90000 }, async () => {
+  await use(1366);
+  await browser.run('localStorage.clear()');
+  const id = 'some-send';
+  await open(id);
+  await pressOn(`${inStep(id, LINES)}[0]`);
+  const ours = await browser.run(`${view(id)}.text`);
+  await writeOwn(id);
+  await browser.run(`${view(id)}.mark(${OWN.indexOf('BeforeMessage')}, ${OWN.indexOf('BeforeMessage')})`);
+  await browser.until(`${inStep(id, '.line-note .code-word')}[0]?.textContent.includes('Runs before a message of yours is sent')`, 4000);
+  const spot = await browser.run(`(() => {
+    const line = ${inStep(id, '.cm-line')}.find((one) => one.textContent.includes('onBefore'));
+    line.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const { left, top, height } = line.getBoundingClientRect();
+    return { x: left + 80, y: top + height / 2 };
+  })()`);
+  await browser.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
+  await browser.until(`${inStep(id, '.cm-tooltip .code-word')}[0]?.textContent.includes('Runs before a message of yours is sent')`, 4000);
+  await browser.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+  await browser.run(`${view(id)}.mark(${HOLE}, ${HOLE})`);
+  await letters('message.content = ;');
+  await browser.until(`${inStep(id, '.cm-lintRange-error')}.map((one) => one.textContent).join('').includes('message.content')`, 20000);
+  assert.ok(await browser.run(`!!${inStep(id, '.trouble')}[0]?.textContent && !!${inStep(id, '.cm-gutterElement.wrong')}.length`));
+  // To another step and back.
+  const mine = await browser.run(`${view(id)}.text`);
+  await browser.run("location.hash = '#some-setting'");
+  await browser.until(`!!${inStep('some-setting', '.code-box.live')}[0]`, 8000);
+  const next = await browser.run(`${view('some-setting')}.text`);
+  await pressOn(`${inStep('some-setting', LINES)}[0]`);
+  await key('z', 90, 2, ['undo']);
+  assert.equal(await browser.run(`${view('some-setting')}.text`), next, 'nothing of another step comes in');
+  await browser.run(`location.hash = '#${id}'`);
+  await browser.until(`!!${inStep(id, '.code-box.live')}[0]`, 8000);
+  assert.equal(await browser.run(`${view(id)}.text`), mine);
+  await pressOn(`${inStep(id, LINES)}[0]`);
+  for (let i = 0; i < 30; i++) await key('z', 90, 2, ['undo']);
+  assert.equal(await browser.run(`${view(id)}.text`), ours, 'undo goes on where it was');
+});
+
+test('the list on a phone', { skip, timeout: 60000 }, async () => {
+  await use(390);
+  await browser.run('localStorage.clear()');
+  const id = 'some-send';
+  await open(id);
+  await pressOn(button(id, 'Change this line'), true);
+  await browser.until(EDITOR, 4000);
+  await writeOwn(id);
+  await letters('message.');
+  await browser.until(`${inStep(id, LIST)}.length === 4`, 4000);
+  const { left, right, width } = await browser.run(`(() => { const { left, right } = ${inStep(id, '.cm-tooltip-autocomplete')}[0].getBoundingClientRect(); return { left, right, width: document.documentElement.scrollWidth }; })()`);
+  assert.ok(left >= 0 && right <= 390 && width === 390, JSON.stringify([left, right, width]));
+  await new Promise((done) => setTimeout(done, 120));
+  await pressOn(`${inStep(id, LIST)}[1]`, true);
+  await browser.until(`${view(id)}.text.includes('message.author\\n')`, 4000);
+  assert.equal(await browser.run(`${view(id)}.focused()`), true, 'the keyboard stays');
 });

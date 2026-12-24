@@ -48,6 +48,10 @@ const WORDS = [
   ['+=', '+= adds the right side to what is on the left.'],
   ['=', 'The = puts what is on the right into what is on the left.'],
 ];
+// The same sentences for the list in the editor: words that stand alone, and what comes behind a dot.
+const LANGUAGE = ['import', 'if', 'else', 'return', 'const', 'let', 'function', 'for', 'while', 'await'];
+const METHODS = ['replaceAll', 'replace', 'includes', 'startsWith', 'endsWith', 'toUpperCase', 'toLowerCase', 'trim', 'split', 'join', 'push', 'length'];
+export const getWords = () => Object.fromEntries([['language', LANGUAGE], ['methods', METHODS]].map(([kind, list]) => [kind, WORDS.filter(([word]) => list.includes(word))]));
 const PART = /[A-Za-z_$][\w$]*|=>|[!=]==|&&|\|\||\+=|(?<![=!<>+*/-])=(?![=>])/g;
 const inText = /"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`[^`]*`?/g;
 

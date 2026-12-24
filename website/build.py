@@ -212,12 +212,13 @@ def build():
     seo.write(OUTPUT, HERE / 'generated', [name for name, mark, _ in table('Platforms') if mark in ('✅', '⚠️')])
     build_coverage.export_ratings(OUTPUT)
     for_agents(OUTPUT)
-    # Cinder's own JavaScript with a made-up Discord, for the course. The version in the address keeps an old one out of the cache.
-    engine = subprocess.run(['node', HERE / 'course/build.mjs', OUTPUT / 'static/course-engine.js'],
-                            check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
-    plugins = catalog()
+    # Cinder's own JavaScript with a practice Discord, for the course. The version in the address keeps an old one out of the cache.
+    # The names that its editor offers are read from the same source.
     dest = HERE / 'generated'
     dest.mkdir(exist_ok=True)
+    engine = subprocess.run(['node', HERE / 'course/build.mjs', OUTPUT / 'static/course-engine.js', dest / 'course-names.json'],
+                            check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    plugins = catalog()
     data = {
         'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
         'milestones': milestones.milestones(REPO),

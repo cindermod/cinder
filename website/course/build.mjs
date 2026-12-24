@@ -1,10 +1,12 @@
-// Bundles Cinder's own JavaScript (runtime/js) with the made-up Discord of engine.mjs into one script for the course's worker.
-//   node course/build.mjs OUTFILE      prints a short hash of the script. Needs "npm ci --prefix runtime/tools".
+// Bundles Cinder's own JavaScript (runtime/js) with the practice Discord of engine.mjs into one script for the course's worker.
+//   node course/build.mjs OUTFILE [NAMES]   prints a short hash of the script. Needs "npm ci --prefix runtime/tools".
+// NAMES gets the list of names for the editor (names.mjs).
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { collectNames } from './names.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -68,5 +70,6 @@ export async function buildEngine() {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const text = await buildEngine();
   writeFileSync(process.argv[2], text);
+  if (process.argv[3]) writeFileSync(process.argv[3], JSON.stringify(collectNames()));
   console.log(createHash('sha256').update(text).digest('hex').slice(0, 12));
 }

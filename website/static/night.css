@@ -876,8 +876,35 @@ nav .install-link:hover { background:#ffd094 }
 .course-editor .tok-comment { color:#a0a9ce }
 .course-editor .opens { box-shadow:inset 0 0 0 2px #ffdc87 }
 .course-editor .over:not(.chosen) { --row:#20244a }
+/* The real editor. CodeMirror brings its own styles, so these name one class more than they do. */
+.code-box.live { display:block; overflow:visible }
+.code-box.live .cm-editor { outline:none; border-radius:13px; color:var(--text) }
+.code-box.live .cm-scroller { overflow:auto hidden; overscroll-behavior-x:contain; border-radius:13px; font:.88rem/1.75 ui-monospace,monospace; letter-spacing:0 }
+.code-box.live .cm-content { padding:14px 0; caret-color:white; tab-size:4 }
+.code-box.live .cm-line { padding:0 14px 0 0 }
+.code-box.live .cm-gutters { color:#8289b3; background:#090e22; border:0 }
+.code-box.live .cm-lineNumbers .cm-gutterElement { box-sizing:border-box; width:46px; min-width:0; padding:0 14px 0 0 }
+.code-box.live .cm-content ::selection, .code-box.live .cm-content::selection { background:#8f8bff66 }
+.code-box.live :is(.cm-line,.cm-gutterElement) { background:var(--row,none) }
+.code-box.live .cm-gutterElement.new { box-shadow:inset 4px 0 #99eed5 }
+.code-box.live .cm-gutterElement.wrong { box-shadow:inset 4px 0 #ffa790 }
+.code-box.live .cm-gutterElement.opens { box-shadow:none }
+.code-box.live .cm-matchingBracket { background:#8f8bff44; outline:1px solid #8f8bff }
+.code-box.live .cm-tooltip { max-width:min(440px,100vw - 24px); color:var(--text); background:#1a1e42; border:1px solid #5a619a; border-radius:10px; box-shadow:0 10px 30px #0008; overflow:hidden }
+.code-box.live .cm-tooltip.cm-tooltip-autocomplete > ul { max-height:264px; max-width:none; min-width:min(320px,100vw - 24px); padding:4px; font:inherit; font-size:.92rem }
+.code-box.live .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding:6px 10px; border-radius:7px; line-height:1.4 }
+.code-box.live .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { color:white; background:#3f3d8f }
+.code-box.live .cm-completionLabel { display:block; font:.92rem/1.5 ui-monospace,monospace; overflow:hidden; text-overflow:ellipsis }
+.code-box.live .cm-completionMatchedText { color:#99eed5; text-decoration:none }
+.code-said { display:block; color:#c2c8ef; white-space:normal }
+li[aria-selected] > .code-said { color:white }
+.code-box.live .code-word { padding:10px 14px; font-size:.95rem }
+.learn .code-word p { margin:4px 0 0; color:var(--text) }
+.learn .line-note p.code-word { margin-top:10px; padding-top:10px; border-top:1px solid #5a619a; font-size:1rem }
+.code-box.live .cm-diagnostic-error { padding:8px 12px; border-left:4px solid #ffa790; font-size:.95rem; line-height:1.5 }
 /* Pressing a line: its explanation stands beside it, or below it where there is no room. */
 .learn .editor-tip { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 18px; margin:0 0 10px; font-size:.98rem }
+.editor-tip kbd { padding:1px 6px; border:1px solid #5a619a; border-radius:5px; color:var(--text); font-size:.88em; white-space:nowrap }
 .line-note { padding:16px 18px; background:#242850; border:1px solid #5a619a; border-radius:14px }
 .code-box + .line-note { margin-top:12px }
 .learn .line-note p { color:var(--text); font-size:1.08rem; line-height:1.6 }
@@ -942,33 +969,6 @@ nav .install-link:hover { background:#ffd094 }
 .course-fields label { color:var(--sub); font-size:.94rem }
 .course-fields input { margin-top:5px }
 .turn-buttons { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px }
-.made-up { margin-top:28px; padding:4px 18px 18px; background:var(--panel); border:1px solid var(--line); border-radius:16px }
-.plugin-card { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; padding:14px 16px; background:#10132b; border-radius:12px }
-.plugin-card > div:first-child { flex:1; min-width:0 }
-.plugin-card p, .plugin-card small { color:var(--sub); font-size:.92rem; line-height:1.5 }
-.learn button.switch { flex:none; position:relative; width:52px; min-height:44px; padding:0; border:0; background:none }
-.plugin-card .switch::before, .plugin-card .switch::after { content:""; position:absolute; border-radius:12px; transition:transform .15s }
-.plugin-card .switch::before { inset:10px 5px; background:#5b6183 }
-.plugin-card .switch::after { left:9px; top:14px; width:16px; height:16px; background:white }
-.plugin-card .switch[aria-checked=true]::before { background:#3aa37f }
-.plugin-card .switch[aria-checked=true]::after { transform:translateX(18px) }
-.setting { flex-basis:100%; display:grid; gap:6px; padding-top:12px; border-top:1px solid var(--line) }
-.setting label { color:var(--sub); font-size:.94rem }
-.setting.yes-no { display:flex; align-items:center; justify-content:space-between }
-.setting.yes-no input { flex:none; width:22px; min-width:0; height:22px; min-height:0; margin:0 18px 0 0; accent-color:var(--peach) }
-.message-menu { display:grid; gap:4px; width:fit-content; margin:6px 0 0; padding:8px; list-style:none; background:#232748; border:1px solid #555e87; border-radius:12px }
-.message-menu button { width:100%; text-align:left; border-color:transparent }
-.message-menu .danger { color:#ffb3a3 }
-.toasts:not(:empty) { display:grid; gap:8px; justify-items:center; margin-bottom:14px }
-.toasts p { max-width:100%; padding:8px 16px; border-radius:12px; background:#ece8ff; color:#1b1a35; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.4 }
-.made-up-chat { display:grid; gap:14px; margin:18px 0; padding:0; list-style:none }
-.made-up-chat b { color:#aee3ff; font-size:.94rem }
-.made-up-chat .own b { color:var(--peach) }
-.made-up-chat p { color:var(--text); white-space:pre-wrap; line-height:1.5 }
-.made-up-chat small, .made-up-note { display:block; color:var(--sub); font-size:.88rem }
-.made-up-chat .not-sent { color:#ffc3b3 }
-.made-up form { display:flex; gap:10px; margin-bottom:12px }
-.made-up form button { flex:none }
 .learned { margin-top:46px; padding-top:4px; border-top:1px solid var(--line) }
 .learned .chapter-links { margin-top:18px; padding-top:0; border:0 }
 .course-steps { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:0; padding:0; list-style:none; counter-reset:step }
@@ -986,9 +986,9 @@ nav .install-link:hover { background:#ffd094 }
   .step-bar > a { margin-left:0 }
 }
 @media(max-width:600px) {
-  .course-editor pre, .course-editor textarea { font-size:1rem; line-height:1.6 }
+  .course-editor pre, .course-editor textarea, .code-box.live .cm-scroller { font-size:1rem; line-height:1.6 }
+  .code-box.live .cm-lineNumbers .cm-gutterElement { width:34px; padding-right:8px }
   .course-editor textarea { padding-left:34px }
   .course-editor .line::before { width:34px; padding-right:8px }
-  .made-up { padding-inline:14px }
   .wanted-fields { grid-template-columns:minmax(0,1fr) }
 }

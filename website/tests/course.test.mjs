@@ -8,6 +8,7 @@ import { addAfter, addAtEnd, getText, ownIn, putBlock, setText, withOwn } from '
 import { about, wordsOf } from '../course/explain.mjs';
 import { createRunner } from '../course/node-runner.mjs';
 import { places } from '../course/source.mjs';
+import { close, enter, indent } from '../course/typing.mjs';
 
 const engine = await buildEngine();
 const runner = createRunner(engine);
@@ -128,8 +129,8 @@ export default definePlugin({
 });`;
   const { plugin: made } = await runner.load(code, { loud: true });
   assert.deepEqual(made.settings, [
-    { key: 'level', type: 4, description: 'Level', value: 1, options: [{ label: 'Low', value: 1 }, { label: 'High', value: 2 }] },
-    { key: 'loud', type: 3, description: 'Loud', value: true, options: [] },
+    { key: 'level', type: 4, description: 'Level', value: 1, options: [{ label: 'Low', value: 1 }, { label: 'High', value: 2 }], markers: [] },
+    { key: 'loud', type: 3, description: 'Loud', value: true, options: [], markers: [] },
   ]);
   assert.deepEqual([made.listens, made.menu], [true, false]);
   await runner.set('level', 2);
@@ -261,4 +262,94 @@ test('the texts of the new steps are short', () => {
 
 test('an address is a step or nothing', () => {
   for (const hash of ['', '#', '#level', '#first-nothing', '#often-name', '#first-send-x', '#constructor-start']) assert.equal(stepAt(hash), null);
+});
+
+// A text with its mark: "a|b" has the cursor between the two, "a[b]c" has b marked with ⟦ ⟧.
+const marked = (text) => {
+  const start = text.search(/[|⟦]/);
+  const end = text.includes('⟧') ? text.indexOf('⟧') - 1 : start;
+  return [text.replace(/[|⟦⟧]/g, ''), start, end];
+};
+function typed(how, before, ...more) {
+  const [text, start, end] = marked(before);
+  const change = how(text, start, end, ...more);
+  if (!change) return null;
+  const now = text.slice(0, change.from) + change.put + text.slice(change.to);
+  const [a, b] = [change.start, change.end];
+  return a === b ? `${now.slice(0, a)}|${now.slice(a)}` : `${now.slice(0, a)}⟦${now.slice(a, b)}⟧${now.slice(b)}`;
+}
+test('Tab moves lines in and out, and what is marked stays marked', () => {
+  assert.equal(typed(indent, 'a\nb|c\nd'), 'a\n    b|c\nd');
+  assert.equal(typed(indent, '|'), '    |');
+  assert.equal(typed(indent, 'a⟦b\n\nc⟧d'), '    a⟦b\n\n    c⟧d');
+  assert.equal(typed(indent, '⟦a\n⟧b'), '    ⟦a\n⟧b', 'the line after the mark stays');
+  assert.equal(typed(indent, '    a|', true), 'a|');
+  assert.equal(typed(indent, 'x\n  | a', true), 'x\n|a', 'never into the line above');
+  assert.equal(typed(indent, '\ta⟦b\n      c⟧', true), 'a⟦b\n  c⟧');
+  assert.equal(typed(indent, 'a|', true), null);
+});
+test('Enter keeps the place of the line, and a closing bracket goes back', () => {
+  assert.equal(typed(enter, '    a;|'), '    a;\n    |');
+  assert.equal(typed(enter, '    if (x) {|'), '    if (x) {\n        |');
+  assert.equal(typed(enter, '  f({|});'), '  f({\n      |\n  });');
+  assert.equal(typed(enter, 'a {|\n}'), 'a {\n    |\n}', 'a bracket in the next line stays there');
+  assert.equal(typed(enter, 'a⟦b⟧  c'), 'a\n|c');
+  assert.equal(typed(enter, '|    a'), '\n|a');
+  assert.equal(typed(close, 'a {\n        |', '}'), 'a {\n    }|');
+  assert.equal(typed(close, 'a |', '}'), null);
+  assert.equal(typed(close, '    |', 'x'), null);
+});
+
+// ---- what the practice Discord hands over and gets back
+test('place, author, ids, edits, deleted messages, icons and markers reach the plugin and the page', async () => {
+  const code = `import definePlugin, { OptionType } from "@utils/types";
+import { definePluginSettings } from "@api/Settings";
+import { Menu, showToast, Toasts } from "@webpack/common";
+const settings = definePluginSettings({ size: { type: OptionType.SLIDER, description: "Size", markers: [4, 1, 2], default: 2 } });
+export default definePlugin({
+    name: "Look", description: "Looks", settings,
+    onBeforeMessageEdit(channelId, messageId, message) {
+        if (message.content.includes("TODO")) return { cancel: true };
+        message.content = [channelId, messageId, message.content].join(" ");
+    },
+    contextMenus: {
+        message(children, { message }) {
+            const group = children.find(one => [one.props.children].flat().some(item => item?.props?.id === "reply"));
+            const row = [group.props.children].flat();
+            row.splice(row.findIndex(item => item.props.id === "reply") + 1, 0, Menu.MenuItem({ id: "who", icon: "Eye", label: [message.author.username, message.channel_id, message.id].join(" "), action() {} }));
+            group.props.children = row.filter(item => item.props.id !== "copy-text" && item.props.id !== "edit");
+        },
+    },
+    flux: {
+        MESSAGE_CREATE({ channelId, message }) { showToast([channelId, message.author.username].join(" "), Toasts.Type.SUCCESS); },
+        MESSAGE_UPDATE({ message }) { showToast("now " + message.content); },
+        MESSAGE_DELETE({ id, channelId }) { showToast(["gone", channelId, id].join(" "), Toasts.Type.FAILURE); },
+    },
+});`;
+  const loaded = await runner.load(code);
+  assert.equal(loaded.error, undefined);
+  assert.deepEqual(loaded.plugin.settings[0].markers, [1, 2, 4]);
+  const sent = await runner.send('hi', true);
+  assert.match(sent.id, /^\d{17,20}$/);
+  assert.deepEqual([sent.toasts, sent.looks], [['2 you'], ['good']]);
+  const heard = await runner.receive('hello', false);
+  assert.deepEqual(heard.toasts, ['1 robin']);
+  assert.notEqual(heard.id, sent.id);
+  const edited = await runner.edit(sent.id, 'hi there', true);
+  assert.deepEqual([edited.text, edited.stopped, edited.toasts, edited.looks], [`2 ${sent.id} hi there`, false, [`now 2 ${sent.id} hi there`], ['plain']]);
+  const held = await runner.edit(sent.id, 'TODO', true);
+  assert.deepEqual([held.stopped, held.toasts], [true, []]);
+  const gone = await runner.remove(sent.id, true);
+  assert.deepEqual([gone.toasts, gone.looks], [[`gone 2 ${sent.id}`], ['bad']]);
+  const { items, hide } = await runner.menu('a', true, 'Sam', '900000000000000001');
+  assert.deepEqual(items.map(({ label, icon, after }) => [label, icon, after]), [['sam.makes.tea 2 900000000000000001', 'Eye', 'reply']]);
+  assert.deepEqual(hide, ['edit']);
+});
+test('what Robin writes is not what the reader sent', async () => {
+  const step = levels.first.steps[0];
+  const robin = { from: 'Robin', text: 'hello' };
+  const say = async (chat) => checkStep(step, runner, startCode('first', 0), { chat });
+  assert.match((await say([robin])).say, /Nothing was sent yet/);
+  assert.match((await say([{ typed: 'hey', text: 'hey' }, robin])).say, /You sent “hey”/);
+  assert.equal((await say([robin, { typed: 'o/', text: '👋' }])).ok, true);
 });
