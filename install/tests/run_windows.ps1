@@ -66,6 +66,10 @@ $runs = [ordered]@{
     'win-repair-gone'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     'win-gone-again'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone'))
     'win-gone-stable'  = @('-Update', '-Channel', 'stable', '-TestHome', (Join-Path $Out 'home-windows-gone'))
+    # the same with Discord's own app there: not that one unasked, unless the user changed to it
+    'win-update-gone-own' = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-gone-own'))
+    'win-repair-gone-own' = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone-own'))
+    'win-repair-moved' = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-moved'))
     # Discord answers with another channel's package: never taken. An installed build newer than Discord's latest stays.
     'win-wrong-ptb'    = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-wrong-gone'   = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-gone'))
@@ -86,7 +90,7 @@ $runs = [ordered]@{
     # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
-$wantExit = @{ 'win-update-gone' = 1; 'win-repair-gone' = 1; 'win-wrong-ptb' = 1; 'win-wrong-gone' = 1 }   # the others: 0
+$wantExit = @{ 'win-update-gone' = 1; 'win-repair-gone' = 1; 'win-update-gone-own' = 1; 'win-repair-gone-own' = 1; 'win-wrong-ptb' = 1; 'win-wrong-gone' = 1 }   # the others: 0
 if (-not $PSBoundParameters.ContainsKey('Shell')) {
     # a pwsh from the Store can be on the PATH and still be refused (access denied) or hang; install.ps1 has to work in 5.1 anyway
     $starts = $false
@@ -182,6 +186,19 @@ foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('go
     }
 }
 Remove-Item -LiteralPath (Join-Path $Out 'home-windows-gone\AppData\Local\Cinder\phoenix') -Recurse -Force
+# home-windows-gone again with Discord's own app (-gone-own), and as it is after the user changed to that app (-moved)
+$goneHome = Join-Path $Out 'home-windows-gone'
+foreach ($h in 'gone-own', 'moved') {
+    $to = Join-Path $Out "home-windows-$h"
+    Copy-Item -LiteralPath $goneHome $to -Recurse
+    Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows\AppData\Local\Discord') (Join-Path $to 'AppData\Local\Discord') -Recurse
+    foreach ($j in 'install.json', 'launcher.json') {
+        $f = Join-Path $to "AppData\Local\Cinder\$j"
+        $t = [IO.File]::ReadAllText($f).Replace("$goneHome\".Replace('\', '\\'), "$to\".Replace('\', '\\'))
+        if ($h -eq 'moved' -and $j -eq 'launcher.json') { $c = $t | ConvertFrom-Json; $c.PSObject.Properties.Remove('source'); $t = $c | ConvertTo-Json }
+        [IO.File]::WriteAllText($f, $t)
+    }
+}
 # home-windows-old again, with an app newer than anything Discord offers
 $newHome = Join-Path $Out 'home-windows-newer'
 Remove-Item -LiteralPath $newHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -326,10 +343,11 @@ Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discor
 Lacks 'win-update' @("Download Discord's new app")
 Has 'win-update-canary' @('Get Cinder ready for your Discord'); Lacks 'win-update-canary' @("Download Discord's new app")
 Has 'win-update-ptb' @('Up to date'); Lacks 'win-update-ptb' @('Which Phoenix build?', "Download Discord's new app")
-foreach ($name in 'win-update-gone', 'win-repair-gone') {
+foreach ($name in 'win-update-gone', 'win-repair-gone', 'win-update-gone-own', 'win-repair-gone-own') {
     Has $name @('The Discord Canary app that Cinder downloaded is gone', 'Nothing was changed.', '-Channel canary', '-Channel stable')
     Lacks $name @("Download Discord's new app", 'Installing')
 }
+Has 'win-repair-moved' @('Get Cinder ready for your Discord'); Lacks 'win-repair-moved' @("Download Discord's new app", 'is gone')
 Has 'win-wrong-ptb' @("Discord's answer for its ptb channel names a package of another channel. Nothing was changed.")
 Has 'win-wrong-gone' @("Discord's answer for its canary channel names a package of another channel. Nothing was changed.")
 foreach ($name in 'win-wrong-ptb', 'win-wrong-gone') { Lacks $name @("Download Discord's new app from Discord") }

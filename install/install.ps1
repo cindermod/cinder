@@ -997,6 +997,16 @@ function Find-Phoenix {
     $script:OsArch = "windows-$($script:Arch)"
 }
 
+# The PTB or canary app Cinder downloaded is gone, and Find-Phoenix found Discord's own (stable) app instead: not used unasked,
+# so Choose-Phoenix says what to do. Who changed to Discord's own app has no "source" in launcher.json any more.
+function Forget-OtherApp {
+    $owned = $script:Record['phoenix_owned']
+    if ($Phoenix -or $Channel -or $script:PhxHow -ne "Discord's own install" -or $script:Record['channel'] -notin 'ptb', 'canary') { return }
+    if (-not $owned -or $script:LCfg['source'] -ne $owned -or @(Phoenix-Builds $owned).Count) { return }
+    Log "the $($script:Record['channel']) app in $owned is gone: not changing to $($script:Phx)"
+    $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
+}
+
 # ===================================================================== downloads
 
 function Check-Base {
@@ -1453,7 +1463,7 @@ function Phoenix-Offers {
             if (-not (Discord-UrlOk $b.Value.url)) { Say-PassedOver "Phoenix $($b.Name)" $b.Value.url; continue }
             $offers += [pscustomobject]@{ Label = "Phoenix $($b.Name) (tested with Cinder: $($b.Value.status))"; Version = $b.Name
                 Url = $b.Value.url; Sha = $b.Value.sha256; Size = [long]$b.Value.size; Supported = (Supported $b.Name)
-                Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned' }
+                Pinned = ($b.Name -eq $d.Value.pin); Channel = 'pinned'; Latest = '' }
         }
         $offers = @($offers | Sort-Object { -not $_.Pinned })
     }
@@ -1466,11 +1476,12 @@ function Phoenix-Offers {
         if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
         $at = $url -replace '^https://[^/]+'   # the same package, whichever of the servers it is on
-        if ($offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at }) { continue }
+        $listed = $offers | Where-Object { ($_.Url -replace '^https://[^/]+') -ceq $at } | Select-Object -First 1
+        if ($listed) { $listed.Latest = $ch; continue }   # (the release's list has it, with the package it was tested with)
         $sup = Supported $v
         $t = if ($sup) { "supported by Cinder $($script:Release)" } elseif ((Compat $v).status -eq 'bad') { "doesn't work with Cinder yet" } else { 'not tested with Cinder yet' }
         $offers += [pscustomobject]@{ Label = "Latest ${ch}: Phoenix $v ($t)"; Version = $v; Url = $url; Sha = $j.full.package_sha256
-            Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch }
+            Size = [long]0; Supported = $sup; Pinned = $false; Channel = $ch; Latest = $ch }
     }
     return $offers
 }
@@ -1495,11 +1506,11 @@ function Choose-Phoenix {
     # The default: with -Channel, that channel's latest build; else the pinned build (the one this
     # release was tested with) if Cinder supports it, else the newest build Cinder supports.
     $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
-    $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
-        elseif ($gone) { $offers | Where-Object { $_.Channel -eq $own -and $_.Supported } | Select-Object -First 1 }
+    $ok = if ($Channel) { $offers | Where-Object { $_.Latest -eq $Channel } | Select-Object -First 1 }
+        elseif ($gone) { $offers | Where-Object { $_.Latest -eq $own -and $_.Supported } | Select-Object -First 1 }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
-    # Discord's latest stable build is the pinned one: listed once, as that
+    # Discord didn't say which stable build is its latest: the release's tested one
     if (-not $ok -and $Channel -eq 'stable') { $ok = $pinOk }
     # Never back to an older build of the same channel by itself: a repair keeps the app that is there, and so does an
     # install over Cinder's own app.
@@ -1822,6 +1833,7 @@ function Do-Install {
         Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings, plugins and themes stay), then install it."
     }
     Find-Phoenix
+    Forget-OtherApp
     Assert-NotInBuilds
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
