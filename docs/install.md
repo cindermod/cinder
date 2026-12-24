@@ -457,7 +457,7 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
   `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag: `true` once the change was tested in a VM,
-  `false` where it can't work, left out while nobody knows (2.0.101652 today). Before anything is
+  `false` where it can't work, left out while nobody knows (2.0.101652 and 2.0.102170 today). Before anything is
   installed, install.ps1 and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
   open to some accounts only and shows "No Access" otherwise. install.ps1 adds "On this version of
   Discord, Cinder can't change that" only where it is true (the manifest's `gate` flag for the Phoenix

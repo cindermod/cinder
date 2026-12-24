@@ -235,7 +235,7 @@ Making maps and signing them are separate (docs/map-schedule.md). The program th
 builds and takes them apart (tools/mapjob.py) runs as a user without the signing key and without a login
 to the map server, and doesn't start as a user who has the key. It leaves unsigned maps in a folder.
 
-The maintainer signs them by hand, with a password. A signer that runs by itself exists
+The maintainer signs them by hand, with a key of 32 random bytes that only the maintainer has. A signer that runs by itself exists
 (tools/mapsign.py) and is switched off; only the maintainer can switch it on. It reads only the maps, as
 if an attacker had written them: the build has to be the one Discord offers now, a Linux or Mac map must
 change no file, and a Windows map must change exactly what Cinder's patcher does, byte for byte, with

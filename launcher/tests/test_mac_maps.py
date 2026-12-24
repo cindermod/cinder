@@ -110,8 +110,8 @@ def test_without_a_map_it_scans_and_says_so(mac):
 
 OTHER = {"build": "2.0.7", "platform": "osx", "arch": "arm64", "channel": "stable"}
 BAD = {
-    "not signed": (lambda: a_map(), "signature doesn't verify"),
-    "changed after signing": (lambda: {**sign(a_map()), "fields": {"row_message_id": 1}}, "signature doesn't verify"),
+    "not signed": (lambda: a_map(), "signed with the key"),
+    "changed after signing": (lambda: {**sign(a_map()), "fields": {"row_message_id": 1}}, "signed with the key"),
     "other program": (lambda: sign(a_map(files={EXE: {"stock_sha256": "ab" * 32, "patched_sha256": "ab" * 32}})), "not for this Discord program"),
     "other file too": (lambda: sign(a_map(files={**a_map()["files"], "x": {"stock_sha256": "ab" * 32}})), "not for this Discord program"),
     "with edits": (lambda: sign(a_map(edits=[{"file": EXE, "patch": "entry-loader", "rva": "0x1", "offset": "0x1", "old": "00", "new": "01"}])), "changes no files"),
