@@ -8,6 +8,8 @@ OUT is what goes on the download server, as it is, under CINDER_BASE_URL:
   OUT/install.sh, OUT/install.ps1        the installers (copied from this folder)
   OUT/manifest.json                      read by install.ps1
   OUT/manifest.txt                       the same, one record per line, read by install.sh
+  OUT/index.html                         the download page (dl_page.py)
+  OUT/<version>/manifest.json            the same manifest, kept for the page's older versions
   OUT/SHA256SUMS                         sha256 of every file in OUT, for people checking by hand
   OUT/cinder-setup_<version>_all.deb     the no-terminal installer for Debian/Ubuntu (linux-pkg/make_deb.py):
                                          a "Cinder" menu entry that runs install.sh --window
@@ -41,6 +43,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "patcher"))
 from buildinfo import sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
+sys.path.insert(0, HERE)
+import dl_page  # noqa: E402
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
 ASSET_RE = re.compile(r"(?P<kind>cinder|vpcore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
@@ -53,7 +57,8 @@ ROLES = {
     ("CinderInstaller", "macos", "zip"): "installer",
 }
 SCRIPTS = ("install.sh", "install.ps1")
-DISCORD_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^\s?#]+")
+# Discord's package servers: the rule of the installers and tools/discord_manifests.py (tools/test_package_address.py)
+DISCORD_URL_RE = re.compile(r"https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/(?!.*\.\.)[A-Za-z0-9._/-]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -118,7 +123,7 @@ def check_compat(compat):
             if not VERSION_RE.fullmatch(str(b.get("cinder", ""))):
                 raise ValueError(f"compat.json {key} {v}: cinder must be the oldest Cinder version (X.Y.Z)")
             if "url" in b and not DISCORD_URL_RE.fullmatch(b["url"]):
-                raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/...")
+                raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/... or https://dl.discordapp.net/distro/phoenix/...")
             if "url" in b and (not re.fullmatch(r"[0-9a-f]{64}", str(b.get("sha256", ""))) or not isinstance(b.get("size"), int)):
                 raise ValueError(f"compat.json {key} {v}: a build with a url needs its sha256 and size")
         pin = entry.get("pin")
@@ -203,6 +208,10 @@ def collect(dist):
                 t.add(os.path.join(REPO, doc), doc)
             for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
                 t.add(py, "patcher/" + os.path.basename(py))
+            # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
+            upd = os.path.join(REPO, "launcher", "updater.py")
+            if os.path.isfile(upd):
+                t.add(upd, "patcher/updater.py")
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)
@@ -218,9 +227,10 @@ NOTES_MAX = 4000   # characters: the notice and the Updater page show a short ch
 
 
 def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None, flat=False, notes=None,
-         notes_url=None):
+         notes_url=None, older=None):
     """Writes the release into out. Returns the manifest dict. flat: every file at the top of out
-    (GitHub release assets) instead of under <version>/."""
+    (GitHub release assets) instead of under <version>/. older: a copy of the tree that is online now, whose
+    versions the page lists."""
     if min_updater and not re.fullmatch(r"\d+\.\d+\.\d+", str(min_updater)):
         # launchers read it with parse_version: anything else would be ignored, silently
         raise ValueError(f"--min-updater must be X.Y.Z, not {min_updater!r}")
@@ -277,15 +287,10 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         sys.path.insert(0, os.path.join(HERE, "linux-pkg"))
         import make_deb
         make_deb.build(version, out)
-    sums = []
-    for root, _, fs in os.walk(out):
-        for n in sorted(fs):
-            if n == "SHA256SUMS":
-                continue
-            full = os.path.join(root, n)
-            sums.append(f"{sha256_file(full)}  {os.path.relpath(full, out).replace(os.sep, '/')}")
-    with open(os.path.join(out, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(sorted(sums, key=lambda s: s[66:])) + "\n")
+    if flat:
+        dl_page.write_sums(out)
+    else:
+        dl_page.write(out, older)   # index.html, <version>/manifest.json, SHA256SUMS
     return manifest
 
 

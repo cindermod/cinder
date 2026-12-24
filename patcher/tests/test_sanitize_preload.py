@@ -5,6 +5,7 @@ libcinder.so. Checked with real libraries: a one-function .so built plain and wi
 and a launcher that starts a stand-in Phoenix which reports its LD_PRELOAD. Needs gcc with libasan
 (skipped without). Run with `python -m pytest patcher/tests` or `python patcher/tests/test_sanitize_preload.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import atexit, os, shutil, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

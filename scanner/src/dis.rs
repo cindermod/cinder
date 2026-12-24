@@ -35,3 +35,17 @@ impl Dis {
         }).collect())
     }
 }
+
+#[cfg(test)]
+pub mod tests {
+    use super::Ins;
+
+    /// Instructions from "address mnemonic operands" lines.
+    pub fn code(lines: &str) -> Vec<Ins> {
+        lines.trim().lines().map(|l| {
+            let mut p = l.trim().splitn(3, ' ');
+            let address = u64::from_str_radix(p.next().unwrap(), 16).unwrap();
+            Ins { address, size: 4, mnemonic: p.next().unwrap().into(), op_str: p.next().unwrap_or("").into() }
+        }).collect()
+    }
+}

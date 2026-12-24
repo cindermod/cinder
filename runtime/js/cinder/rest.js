@@ -10,6 +10,15 @@
 const N = globalThis.__native;
 const pending = new Map();
 let seq = 0;
+// The address in an error's message, which often ends in the log: people share that, so without ids and the query.
+// A part stays if it is a word of the route, and never right after one that names somebody's thing (as in core/log_clean.h).
+const NAMES = new Set(["invites", "templates", "gift-codes", "reactions", "vanity-url"]);
+const routeOf = url => url.split("?")[0].split("/").map((part, i, all) => !part || /^@?[a-z_-]+$/.test(part) && !NAMES.has(all[i - 1]) ? part : ":id").join("/");
+// Why a request failed, in Cinder's own words (core/rest.cpp, host/features/rest.js). Anything else may come from the
+// system, which likes to repeat the address.
+const REASONS = new Set(["request faulted", "request failed", "timed out", "unreadable response", "Discord restarted",
+    "files can't be sent on phones yet", "plugins can't ask for this on phones"]);
+const why = (status, error) => REASONS.has(error) ? error : status ? `HTTP ${status}` : "no answer";
 
 globalThis.__cinderRestDone = (id, status, body, error) => {
     const p = pending.get(id);
@@ -19,7 +28,7 @@ globalThis.__cinderRestDone = (id, status, body, error) => {
     let parsed = body;
     try { parsed = body ? JSON.parse(body) : undefined; } catch { }
     if (error || !st)
-        return p.reject(Object.assign(new Error(`${p.method} ${p.url}: ${error || "failed"}`), { ok: false, status: st, body: parsed, text: body }));
+        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${why(st, error)}`), { ok: false, status: st, body: parsed, text: body }));
     p.resolve({ ok: true, status: st, body: parsed, text: body, headers: {} });
 };
 
@@ -59,7 +68,7 @@ function send(method, opts) {
         pending.set(id, { resolve, reject, method, url });
         if (!N.rest(id, method, url, body, contentType)) {
             pending.delete(id);
-            reject(new Error(`${method} ${url}: not supported`));
+            reject(new Error(`${method} ${routeOf(url)}: not supported`));
         }
     });
 }

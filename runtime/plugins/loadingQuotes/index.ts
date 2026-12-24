@@ -8,8 +8,8 @@
  * tip natively, so the quotes go there through @api/LoadingQuotes (core/loading_quotes.cpp, Windows
  * only). The pool is the same as Vencord's: its preset quotes, your own, and Discord's own tips if
  * you keep them. They are saved for the next start, so the first connecting screen has them too.
- * On Cinder: Phoenix has no separate event (Halloween, ...) quotes; replaceEvents is kept but
- * changes nothing, every tip is replaced.
+ * Phoenix has no separate quotes for events (Halloween, ...), so Vencord's setting for those (replaceEvents)
+ * isn't here: every tip is replaced.
  */
 
 import { loadingQuotesPlatformSupported, removeLoadingQuotes, setLoadingQuotes } from "@api/LoadingQuotes";
@@ -50,11 +50,6 @@ function apply() {
 }
 
 const settings = definePluginSettings({
-    replaceEvents: {
-        description: "Should this plugin also apply during events with special event themed quotes? (e.g. Halloween) (on Cinder: Phoenix has no event quotes, every tip is replaced)",
-        type: OptionType.BOOLEAN,
-        default: true
-    },
     enablePluginPresetQuotes: {
         description: "Enable the quotes preset by this plugin",
         type: OptionType.BOOLEAN,

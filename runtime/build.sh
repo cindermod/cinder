@@ -99,6 +99,9 @@ else
   node tools/build_plugins.mjs      # rebundles only the plugins whose files changed
   python3 tools/embed_js.py         # rewrites out/gen/js_bundle.cpp only when its content changed
 fi
+# The QuickJS commit, for core/js.cpp's log line and tools/release.py's check (rewritten only when it
+# changed; kept as it is where there is no git, as in the release container's copy).
+python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
 
 # The jobs: "kind source object". Objects keep build.cmd's flat names (out/obj/core_js.cpp.o).
 jobs=""

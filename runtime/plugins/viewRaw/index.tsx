@@ -8,8 +8,9 @@
  * Cinder port of Vencord's ViewRaw (Devs.KingFish, Devs.Ven, Devs.rad, Devs.ImLvna).
  * "View Raw" opens Vencord's modal (content and data, each with a Copy button) from the server,
  * channel, thread, group DM, user, role (dev menu) and message menus. Phoenix has no message popover
- * for plugins yet, so the message menu always has "View Raw" (Vencord's messageContextMenu setting
- * is kept for later) and also "Copy Raw Content", the popover button's other click.
+ * for plugins yet, so the message menu always has "View Raw" and also "Copy Raw", the popover button's
+ * other click. So Vencord's settings for the button's clicks (clickMethod) and for the menu entry
+ * (messageContextMenu) aren't here.
  */
 
 import { findGroupChildrenByChildId } from "@api/ContextMenu";
@@ -26,19 +27,6 @@ import definePlugin, { OptionType } from "@utils/types";
 import { GuildRoleStore, Menu, Modal, openModal, showToast } from "@webpack/common";
 
 const settings = definePluginSettings({
-    clickMethod: {
-        description: "Change the button to view the raw content/data of any message.",
-        type: OptionType.SELECT,
-        options: [
-            { label: "Left Click to view the raw content.", value: "Left", default: true },
-            { label: "Right click to view the raw content.", value: "Right" }
-        ]
-    },
-    messageContextMenu: {
-        description: "Show in message context menu",
-        type: OptionType.BOOLEAN,
-        default: false
-    },
     sortKeys: {
         description: "Alphabetically sort the keys of the raw data.",
         type: OptionType.BOOLEAN,
@@ -146,7 +134,7 @@ function MakeContextCallback(name: "Guild" | "User" | "Channel" | "Message") {
 
         const devContainer = findGroupChildrenByChildId(isMessage ? "copy-id" : `devmode-copy-id-${value.id}`, children);
         const group = devContainer ?? children;
-        const item = <Menu.MenuItem id={id} label="View Raw" action={action} icon="Code" />;
+        const item = <Menu.MenuItem id={id} label="View Raw" action={action} icon="AngleBrackets" />;
         if (group === children) group.splice(Math.max(0, group.length - 1), 0, item);
         else group.push(item);
 
@@ -164,7 +152,7 @@ const devContextCallback = (children: any[], { id }: { id: string; }) => {
     if (!role) return;
 
     children.push(
-        <Menu.MenuItem id="vc-view-role-raw" label="View Raw" icon="Code"
+        <Menu.MenuItem id="vc-view-role-raw" label="View Raw" icon="AngleBrackets"
             action={() => openViewRawModal(cloneObject(role), "Role")} />
     );
 };

@@ -36,8 +36,10 @@ export default function Guide() {
           can restore the original launch behaviour when you uninstall.
         </p>
         <p>
-          On Windows and macOS, Cinder prepares a separate copy of the app. On Linux, it loads the
-          runtime at launch. On Mac, the separate copy may ask you to sign in again.
+          Both modes leave your original Discord files in place. The Windows graphical installer
+          uses Alongside. PowerShell offers both modes for Stable. On Mac, clear{' '}
+          <strong>Open Cinder when Discord opens</strong> for Alongside. On Linux, check the
+          installer’s summary to see which icon to use.
         </p>
         <h2>Bring your settings</h2>
         <p>
@@ -50,8 +52,14 @@ export default function Guide() {
         </p>
         <h2>When Discord updates</h2>
         <p>
-          A new Discord build can break a plugin or stop Cinder from loading. If Cinder can’t prepare the
-          new build, use regular Discord while you wait for compatibility.
+          The first launch can take longer while Cinder checks the new build. Windows and Linux can
+          save time with a matching <a href="/security#maps">signed patch map</a> or scan locally.
+          The Mac launcher checks new builds locally. On the <a href="/builds">Builds page</a>, read
+          the compatibility rating to see whether some features may be missing.
+        </p>
+        <p>
+          If the installer offers <strong>Pause Cinder</strong>, choose it to use regular Discord
+          while you wait for support. You can keep Cinder installed.
         </p>
         <p>
           Uninstalling normally keeps your settings. Choose the purge option only if you want to remove

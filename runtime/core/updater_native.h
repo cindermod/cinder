@@ -6,8 +6,9 @@
 
 // updateInfo(): JSON {supported, installed, build, pagesReady, mode, state: <update.json>}.
 JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
-// updateRequest(action): "check" | "install" | "restart" into update-request.json for the sign-in
-// watcher (started if it is not running). False when it could not be written or not installed.
+// updateRequest(action, version?, build?): "check" | "install" | "restart" into update-request.json
+// for the sign-in watcher (started if it is not running); install and restart also name the
+// release shown (version and build). False when it could not be written or not installed.
 JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 // updateSetMode(mode): launcher.json "updates" = "auto" | "notify" | "off". False on failure.
 JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

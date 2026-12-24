@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // XSOverlay's transport. Vencord sends notifications over XSOverlay's local WebSocket API (the
 // browser's WebSocket) or, for older XSOverlay builds, by UDP to 127.0.0.1:42069 (its native.ts);
 // Phoenix gives plugins neither, so this offers them to index.tsx:
@@ -45,6 +48,7 @@ const int kSendFlags = MSG_NOSIGNAL;   // a closed XSOverlay must not SIGPIPE Ph
 #include "core/plugins.h"
 
 #include "core/log.h"
+#include "core/log_clean.h"
 
 namespace {
 
@@ -80,7 +84,7 @@ void worker() {
         try {
             job();
         } catch (const std::exception& e) {
-            vp_log("XSOverlay: %s", e.what());
+            vp_log("XSOverlay: %s", cinder_error_kind(e).c_str());
         }
     }
 }

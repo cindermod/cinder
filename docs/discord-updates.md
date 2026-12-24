@@ -3,7 +3,7 @@
 Cinder hooks and calls Phoenix's own (Rust, stripped) functions and reads its structs. Function
 addresses move with every build, and struct fields move with many. This is how both are found,
 what happened on the first real update (2.0.101321 to 2.0.101652, December 2026), and what to do
-when a new Phoenix build comes out.
+when a new Phoenix build comes out: start with [Checking a build](#checking-a-build).
 
 ## How addresses are found
 
@@ -43,6 +43,17 @@ patcher finds it (`w`, `l`, `m`) and where a map without it is refused. The sets
    declared names, and that every name the runtime looks up is declared and not one typo away from
    one.
 
+### The Mac finders are frozen between maps
+
+The Mac launcher takes a signed map only when exactly its own finders made it. It compares one hash
+over `mac_symbols.py`, `macho.py`, `native_anchors.py` and `mac_ui_symbols.py` (`buildinfo.MAC_FINDERS`)
+with the one in the map. So once the maps for a release are made, these four files stay as they are
+until the next maps. Any change to them, even to a comment, puts every Mac back to scanning, and
+nobody sees an error: only `launcher.log` says "made by other Mac finders". When one has to
+change, make and sign the osx maps again before the release.
+
+The check before a release (`tools/mapbehind.py`) says when a published Mac map comes from other finders than the release has, and `allmaps.py` makes a new one then, also when it finds the same.
+
 ## Struct offsets
 
 The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652
@@ -79,8 +90,12 @@ waiting for a checked build: ...`). On 2.0.101652 these start this way:
 - Styled display names (`ui/display_name.cpp`): no fields. The icons of a styled name painted in
   its canvas are drawn under the content mask the effect painter was entered with: gpui Window's
   mask stack (`Vec<Bounds<Pixels>>`, ptr +0x2cd0, len +0x2cd8, read by `Window::content_mask`) is
-  lowered for the draw and restored. Those offsets are checked on 2.0.101652 and 2.0.101321 only;
-  elsewhere the masks are left alone and an icon outside the painter's bounds stays clipped.
+  lowered for the draw and restored. The field `window_content_masks` has the pointer's offset on
+  newer builds (0x2e68 on 2.0.101989, 0x4200 on 2.0.102086 and 2.0.102113, read where the painter
+  pushes a mask); without it the masks are left alone and an icon outside the painter's bounds stays
+  clipped. On these builds a glyph of a styled name is 0x40 bytes instead of 0x38 (`{dx, dy}` at +0x10 is
+  new, the rest moved up by 8), so their painter is the symbol `display_name_paint_40`: a Cinder that
+  knows only the old glyphs doesn't find `display_name_paint` and leaves these names alone.
 - BetterUploadButton: field `composer_plus_bounds`. 2.0.101652 inlines the upload and menu calls
   into `composer_plus_clicked`, so its pattern no longer fits; the finder follows the composer
   "+" button's click listener, a leaf thunk that reads the click count from the ClickEvent and
@@ -186,7 +201,9 @@ own check before they ship.
   where it stores {1, its r8} on its stack and hands that to the per-kind builder as r8. The field
   `menu_user_by_kind` says which shape a build has (0 on 2.0.101321 and 2.0.101652, 1 here); off
   the baseline nav_menus.cpp needs the per-kind builder unless it is 0. menu_item_new_u64,
-  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652.
+  menu_items_push, menu_guild_items_push and rc_alloc stay absent as on 2.0.101652. ui_alloc_or_oom,
+  which stood in for rc_alloc there, is gone too: the emoji menu's click boxes come from `rust_alloc`
+  (size, align; null when out of memory), as Discord's own do.
 - menu_profile_actions_build (the profile "..." menu, 0x14d54b0) is the one user_menu.rs function
   naming full_profile_overflow_menu, as on 2.0.101321 and 2.0.101652; its arguments and output (a
   Vec of 0x220-byte items) are as there.
@@ -345,8 +362,142 @@ update themselves and never change the official install). Cinder follows Discord
   of Cinder is instant. A build that failed is retried only when the Discord build, the runtime or
   the patcher changes.
 
+## Checking a build
+
+One command per OS says whether a Phoenix build has everything Cinder needs, and what changed
+since the last one:
+
+```sh
+# Linux: the Rust scanner (cinder-scan, scanner/), ~1.3 s at 4 threads
+python3 tools/fetch_phoenix.py linux-x86_64 2.0.NEW phx --only bin/discord-phoenix
+cinder-scan check phx/bin/discord-phoenix --baseline old-map.json --out new-map.json
+
+# Windows and macOS: the Python finders the installers use (patcher/, ~1 min; needs numpy,
+# pefile and capstone)
+python3 tools/fetch_phoenix.py windows-x86_64 2.0.NEW phx --only Discord.exe
+python3 patcher/check.py phx/Discord.exe --baseline old-map.json --out new-map.json
+python3 tools/fetch_phoenix.py macos-arm64 2.0.NEW phx --only Discord.app/Contents/MacOS/Discord --only Discord.app/Contents/Info.plist
+python3 patcher/check.py phx/Discord.app --baseline old-map.json --out new-map.json
+```
+
+- `tools/fetch_phoenix.py <os-arch> [version] <dest>` downloads a build `install/compat.json`
+  lists (the pin when no version is given) from Discord's own servers, checks its size and
+  sha256, and unpacks it (`--only`: just those files). A build installed on this machine can be
+  checked where it is, without fetching it.
+- `--baseline` takes the previous build's map: the `--out` of its own check, a launcher's
+  `vp-symbols.json`, or a reference map in `scanner/tests/golden/`.
+- `--json` prints the machine report instead of the text one.
+- `patcher/check.py` doesn't read a Linux binary, and names `cinder-scan check` instead.
+- Exit codes:
+  - 0: every required symbol was found;
+  - 1: a required symbol is missing;
+  - 2: the build could not be checked (bad arguments, a binary the finders cannot read, a bad
+    baseline, or no symbol to look for).
+
+What is required comes from `patcher/cinder_symbols.py`, the same declarations the launchers use.
+`cinder-scan` reads them from `scanner/src/decls.rs`, which `scanner/gen_decls.py` generates;
+`patcher/tests/test_symbol_decls.py` fails when the file is stale. Fields are listed with their
+values; one not found is listed under "Field errors" but does not fail the check (its feature
+turns off). On Windows the check also lists the patches update.py makes in Discord.exe, as
+required, and gen_native_patterns.py's pattern helpers, as optional.
+
+The text report, from 2.0.101989 against the 2.0.101686 map (cut):
+
+```
+check: discord-phoenix
+linux elf, linux-e2779f8468c8, sha256 e2779f8468c803d68079e3d3eab37e5bf5f9c99a1d798cc6db587c1039d63a91
+
+Startup safety (4 of 6 found)
+  found    0x141d7b7c  required  crash_reports_gate_branch
+  found    0x141d7c46  optional  crash_reports_gate_branch_2
+  missing  -           optional  crash_reports_gate_branch_3: crash gate: no branch 3
+  missing  -           optional  crash_reports_gate_branch_4: crash gate: no branch 4
+  found    0x18c59ef0  required  gateway_peek
+  found    0x18c5a2d0  required  gateway_parse_a
+...
+Fields (35)
+  settings_page_off = 0x3e8
+...
+Against scanner/tests/golden/linux-3eca16cabb13.json (linux-3eca16cabb13): 87 moved, 0 appeared, 0 vanished, 0 unchanged; fields: 10 changed, 0 appeared, 0 vanished, 25 unchanged
+  moved     crash_reports_gate_branch  0x138b5d15 -> 0x141d7b7c
+...
+  field     settings_page_off  0x3d0 -> 0x3e8
+  field     ui_button_size  0x358 -> 0x360
+  field     text_run_size  0x28 -> 0x30
+
+17 of 17 required found, 2 optional missing
+```
+
+A symbol line is `found <rva> required|optional <name>`, or `MISSING` (required) / `missing`
+(optional), `-` and `<name>: <why>`. Groups are cinder_symbols' groups, by the first words of their
+headings. After the groups: the fields (`name = value`), then "Field errors" and "Notes" (what the
+finders reported besides a symbol's own miss) when there are any, then the baseline, then the
+summary. The baseline compares symbols by address and fields by value; on a new build nearly every
+address moves, and the fields that changed are the struct layouts to look at first.
+
+The JSON report (`--json`), schema `cinder-check/1`. New keys may be added; a key that changes
+meaning or goes away raises the number.
+
+```
+{
+  "schema": "cinder-check/1",
+  "binary": "<path as given>",
+  "format": "elf" | "pe" | "macho",
+  "platform": "linux" | "windows" | "mac",
+  "version": "linux-<sha256[:12]>" | "windows-<sha256[:12]>" | "mac-<CFBundleShortVersionString>",
+  "sha256": "<the binary's sha256>",
+  "ok": true,                                  // every required symbol found (exit 0)
+  "summary": {"required", "required_found", "optional", "optional_found", "optional_missing",
+              "fields", "field_errors", "text": "N of M required found, K optional missing"},
+  "groups": [{"title": "Startup safety", "heading": "<cinder_symbols heading>",
+              "symbols": [{"name", "required": bool, "found": bool,
+                           "rva": int | null, "head": "<16 bytes, hex>" | null, "why": str | null}]}],
+  "fields": {"<name>": int},                   // in the order the finders give them
+  "field_errors": [{"name", "why"}],
+  "notes": [{"name", "why"}],
+  "baseline": null | {"path", "version",
+      "symbols": {"unchanged": int, "moved": [{"name", "from", "to"}],
+                  "appeared": [{"name", "rva"}], "vanished": [{"name", "rva", "required"}]},
+      "fields": {"unchanged": int, "changed": [{"name", "from", "to"}],
+                 "appeared": [{"name", "value"}], "vanished": [{"name", "value"}]}}
+}
+```
+
+The timing and peak memory go to stderr, so the same build always gives the same stdout.
+
+### Looking inside a Linux build
+
+`cinder-scan` also answers the questions the old `tools/q*.py` scripts did, on the scanner's own
+indexes (each well under a second on 2.0.101989):
+
+- `cinder-scan strings <binary> <text>... [--limit N]`: where each text is in `.rodata`, and the
+  code that loads it (rip-relative lea/mov, or a pointer to it in the data sections and the code
+  that loads that). A reference points at the start of a literal: look for its first words.
+- `cinder-scan refs <binary> <addr>`: everything referring to an address: lea/mov, calls and jumps
+  (direct and through the GOT), pointers.
+- `cinder-scan callers <binary> <func> [--depth N] [--limit N]`: the functions calling it (and
+  tail-jumping to it), and theirs up to N levels.
+- `cinder-scan dis <binary> <addr> [--len N | --func]`: the code at an address, N bytes (0x40 by
+  default) or the whole function, with the strings, functions and sections its operands point at.
+
+Addresses are 0x-prefixed hex or decimal, as RVAs (the map's `rva`).
+
+```
+$ cinder-scan callers discord-phoenix 0x18c61fa0 --depth 2     # gateway_decode
+fn 0x18c61fa0 (0x2824 bytes)
+3 call sites in 3 functions
+  fn 0x18c619b0 (0x3d bytes)  at 0x18c619df
+    fn 0x17a68b50 (0x112ba bytes)  at 0x17a711a7
+  fn 0x18c647d0 (0x45e bytes)  at 0x18c64a58
+    fn 0x17a68b50 (0x112ba bytes)  at 0x17a714a4
+  fn 0x18c65d70 (0x52 bytes)  at 0x18c65db4
+    fn 0x17a68b50 (0x112ba bytes)  at 0x17a713f7
+```
+
 ## On a new Phoenix build
 
+0. Check it (above): `check` with `--baseline` on the previous build's map names every symbol
+   that went missing and every field that moved.
 1. Copy the new `Discord.exe` next to the old one under `_ref/` (gitignored) and run the symbol
    finders on both (`phxpatch.symbols`). On the old build they must still give the old map.
 2. Fix failing scans one root cause at a time; keep each finder correct on both builds.

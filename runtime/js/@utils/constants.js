@@ -14,4 +14,9 @@ export const Devs = new Proxy(known, {
 });
 export const EquicordDevs = Devs;
 export const SUPPORT_CHANNEL_ID = "0";
-export const IS_MAC = false, IS_WINDOWS = true, IS_LINUX = false;
+// The platform the host says it runs on (__native.hostInfo, js/cinder.js "the host"); Windows on a
+// desktop core from before hostInfo. Vencord reads navigator.platform, which Cinder doesn't have.
+const platform = globalThis.__cinder?.host?.platform() ?? "windows";
+export const IS_WINDOWS = platform === "windows", IS_MAC = platform === "macos", IS_LINUX = platform === "linux";
+// Cinder extra: a phone (the iOS and Android hosts).
+export const IS_MOBILE = platform === "ios" || platform === "android";

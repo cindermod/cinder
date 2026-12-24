@@ -9,10 +9,12 @@ Checked:
   - each platform's registry holds exactly the names declared for it (Windows: plus the pattern
     helpers gen_native_patterns.py generates, which must not be declared);
   - the optional and required sets each platform uses come from the declarations;
+  - scanner/src/decls.rs (what `cinder-scan check` reports as required) is generated from them;
   - every name the runtime looks up is declared, and no string in the runtime is one typo away from
     a declared name (the check a generated C++ name header would give, without changing the
     runtime).
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import ast, glob, os, re, sys, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -91,6 +93,31 @@ def test_linux_registry():
     assert set(names) == set(C.declared("l")), (
         f"in cinder-scan, not declared: {sorted(set(names) - set(C.declared('l')))}; "
         f"declared, not in cinder-scan: {sorted(set(C.declared('l')) - set(names))}")
+
+
+def test_menu_fields_are_found_and_read():
+    """The fields of the menus: written by a cinder-scan finder, read by the runtime under the same name."""
+    rust = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
+    runtime = {f for _, text in runtime_sources() for f in FIELD.findall(text)}
+    for f in ("menu_ctx_message", "menu_user_by_kind"):
+        assert f'"{f}"' in rust, f"{f}: no cinder-scan finder writes it"
+        assert f in runtime, f"{f}: the runtime does not read it (cinder_field)"
+
+
+def test_scanner_decls_are_current():
+    """scanner/src/decls.rs, the groups and required set `cinder-scan check` reports, is generated
+    from these declarations (scanner/gen_decls.py); a cargo test checks it against the finders."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gen_decls", os.path.join(REPO, "scanner", "gen_decls.py"))
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    with open(gen.OUT, encoding="utf-8", newline="") as f:
+        assert f.read() == gen.render(), "scanner/src/decls.rs is stale: run python3 scanner/gen_decls.py"
+
+
+def test_group_titles_are_unique():
+    titles = [C.group_title(h) for h, _ in C.GROUPS]
+    assert len(titles) == len(set(titles)) and all(titles), titles
 
 
 def test_mac_registry():

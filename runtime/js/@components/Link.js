@@ -6,11 +6,10 @@
 
 // Vencord: src/components/Link.tsx
 const C = globalThis.__cinder;
-const N = globalThis.__native;
 export function Link({ href, disabled, onClick, style, children, ...rest }) {
     return C.h("a", {
         ...rest,
         style: { color: "var(--text-link)", ...style },
-        onClick: e => { if (disabled) return; if (onClick) onClick(e); else if (href) N.openUrl?.(href); },
+        onClick: e => { if (disabled) return; if (onClick) onClick(e); else if (href) C.openUrl(href); },
     }, children);
 }

@@ -240,6 +240,9 @@ fn search(s: &Scan) -> R<Settings> {
             icons.insert(rip_target(&xs[1]));
         }
     }
+    if icons.is_empty() {
+        icons = inline_icons(s, sidebar, title)?;
+    }
 
     let off = section_page_offset(s)?;
     let dispatch = settings_page_dispatch(s)?;
@@ -295,4 +298,64 @@ fn search(s: &Scan) -> R<Settings> {
         page_off: off, prev_off: prev, category_table: table, jump_table: jump.unwrap_or(0), keep_page: keep[0],
         jump_raised: std::sync::atomic::AtomicBool::new(false),
     })
+}
+
+/// `_lx_inline_icons(img, sidebar, title)`: the icon table where the sidebar reads it itself
+/// (2.0.102033): right after a call of title, `movzx eax, <the page it passed in esi>;
+/// lea rcx, [rip + icons]; movzx r, word ptr [rcx + rax*2]`.
+fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> {
+    let (b, e) = s.func_of(sidebar)?;
+    Ok(inline_icons_in(&s.disasm(b, e)?, title))
+}
+
+fn inline_icons_in(ins: &[Ins], title: u64) -> BTreeSet<Option<u64>> {
+    let want = format!("{title:#x}");
+    let mut found = BTreeSet::new();
+    for k in 0..ins.len().saturating_sub(3) {
+        if ins[k].mnemonic != "call" || ins[k].op_str != want {
+            continue;
+        }
+        let page = ins[k.saturating_sub(4)..k].iter().rev()
+            .find(|y| y.mnemonic == "movzx" && y.op_str.starts_with("esi, byte ptr ["))
+            .and_then(|y| y.op_str.split_once(", ").map(|(_, p)| p.to_string()));
+        let Some(page) = page else { continue };
+        let (a, l, c) = (&ins[k + 1], &ins[k + 2], &ins[k + 3]);
+        if a.mnemonic == "movzx" && a.op_str == format!("eax, {page}") && l.mnemonic == "lea"
+            && l.op_str.starts_with("rcx, [rip") && c.mnemonic == "movzx"
+            && rmatch(r"\w+, word ptr \[rcx \+ rax\*2\]$", &c.op_str).is_some()
+        {
+            found.insert(rip_target(l));
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dis::tests::code;
+
+    /// The sidebar of canary 2.0.102033, from the page it reads to the icon it looks up (made-up addresses).
+    const SIDEBAR: &str = "2000 movzx esi, byte ptr [rsp + 7]\n2005 lea rdi, [rsp + 0x620]\n200d call 0x8000\n\
+                           2012 movzx eax, byte ptr [rsp + 7]\n2017 lea rcx, [rip + 0x4000]\n201e movzx ebp, word ptr [rcx + rax*2]\n2022 ret";
+
+    #[test]
+    fn the_sidebar_reads_the_icon_table_itself() {
+        let icons = |from: &str, to: &str| {
+            assert!(SIDEBAR.contains(from), "{from}");
+            inline_icons_in(&code(&SIDEBAR.replace(from, to)), 0x8000)
+        };
+        let at = rip_target(&code(SIDEBAR)[4]);
+        assert!(at.is_some());
+        assert_eq!(icons("ret", "ret"), BTreeSet::from([at]));
+        assert_eq!(icons("movzx ebp,", "movzx r13d,"), BTreeSet::from([at]));   // into another register
+        for (from, to) in [
+            ("eax, byte ptr [rsp + 7]", "eax, byte ptr [rsp + 8]"),   // another byte than the page title got
+            ("esi, byte ptr [rsp + 7]", "esi, byte ptr [rsp + 8]"),   // and the other way round
+            ("movzx esi, byte ptr [rsp + 7]", "mov sil, dil"),        // the page isn't read from the stack
+            ("movzx ebp, word", "movzx ebp, byte"),                   // bytes, not u16 icons
+            ("rcx, [rip + 0x4000]", "rcx, [0x4000]"),
+            ("call 0x8000", "call 0x8100"),
+        ] { assert_eq!(icons(from, to), BTreeSet::new(), "{to}"); }
+    }
 }

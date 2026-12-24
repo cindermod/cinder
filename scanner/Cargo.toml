@@ -3,7 +3,7 @@ name = "cinder-scan"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"   # indexmap (serde_json preserve_order) needs it
-description = "Finds Cinder's functions in a Linux Phoenix build"
+description = "Finds Cinder's functions in a Linux or Intel Mac Phoenix build"
 license = "GPL-3.0-or-later"
 publish = false
 
@@ -14,6 +14,9 @@ memmap2 = "0.9"
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+
+[build-dependencies]
+sha2 = "0.10"   # build.rs: which source the program was built from
 
 # mimalloc only in the static musl build (the Linux release, build_release.sh), whose own
 # allocator takes one lock that the scan's threads queue on (src/main.rs). Elsewhere the system

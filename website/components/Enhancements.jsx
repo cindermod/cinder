@@ -41,26 +41,6 @@ export default function Enhancements() {
     const reader = document.querySelector('.reader');
     if (reader) trackChapter(reader);
 
-    const authorFilter = document.getElementById('find-author');
-    if (authorFilter) {
-      const box = authorFilter.querySelector('input');
-      const total = authorFilter.querySelector('[role=status]');
-      const names = [...document.querySelectorAll('.authors details')];
-      function filterAuthors() {
-        const term = box.value.trim().toLowerCase();
-        let count = 0;
-        for (const author of names) {
-          author.hidden = !author.textContent.toLowerCase().includes(term);
-          if (!author.hidden) count++;
-        }
-        total.textContent = count + (count === 1 ? ' match' : ' matches');
-      }
-      authorFilter.hidden = false;
-      box.addEventListener('input', filterAuthors);
-      cleanup.push(() => box.removeEventListener('input', filterAuthors));
-      filterAuthors();
-    }
-
     const byteInput = document.getElementById('byte-input');
     if (byteInput && window.TextEncoder) {
       const box = byteInput.closest('.byte-lab');

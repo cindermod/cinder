@@ -8,10 +8,9 @@
  * Cinder port of Vencord's NotificationVolume (Devs.philipbry).
  *
  * Phoenix plays its sounds natively, so the work is in this plugin's native.cpp, Windows only for
- * now: while the plugin is on, the notification sound, the mute, unmute and push to talk sounds
- * and Discord's other in-app sounds play at this volume (a share of Phoenix's own). Not yet on
- * Cinder: the incoming call ring, which Phoenix sends to its sound thread without this player,
- * and the sounds in a call (join, leave), which it plays through the voice engine.
+ * now: while the plugin is on, the notification sound, the mute, unmute and push to talk sounds,
+ * the incoming call ring, the sounds in a call (join, leave) and Discord's other in-app sounds play
+ * at this volume (a share of Phoenix's own).
  * Soundboard sounds keep their own volume, as with Vencord.
  */
 
@@ -23,7 +22,7 @@ import definePlugin, { OptionType } from "@utils/types";
 const settings = definePluginSettings({
     notificationVolume: {
         type: OptionType.SLIDER,
-        description: "Notification volume",
+        description: "Volume of notifications, incoming call rings, join and leave sounds and other in-app sounds. 100% is their normal level. Soundboard sounds have their own volume.",
         markers: [0, 25, 50, 75, 100],
         default: 100,
         stickToMarkers: false
@@ -32,9 +31,11 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "NotificationVolume",
-    // Vencord's says "notifications and in-app sounds": not all of them on Cinder yet (see above).
-    description: "Save your ears and set a separate volume for notifications and in-app sounds (not yet the incoming call ring or the join and leave sounds in a call)",
+    description: "Save your ears and set a separate volume for notifications and in-app sounds",
     tags: ["Notifications", "Voice"],
     authors: [Devs.philipbry],
-    settings
+    settings,
+
+    // For hosts that read choices (phones).
+    choices: { "sounds.volume": () => settings.store.notificationVolume },
 });

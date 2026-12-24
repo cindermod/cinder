@@ -304,7 +304,7 @@ What is known [live, research-text-injection.md 3.8]:
 - Notifying the list renderer's entity (`self+0x38`), `App::refresh_windows` (`0x9b8b9f0`) and the
   0x405 frame did not rebuild text rows. Their builder `0xffb964e` is reached from `0x8766175` through
   a boxed `dyn Fn`.
-- `ui_app_notify` has a finder on Linux (phxpatch.py, `S["ui_app_notify"]`) and macOS
+- `ui_app_notify` has a finder on Linux (`scanner/src/finders/native.rs`) and macOS
   (mac_ui_symbols.py `ui_app_notify`), not on Windows.
 
 Leads:

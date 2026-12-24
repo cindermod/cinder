@@ -1,4 +1,5 @@
 """Extract site data from Cinder sources for Next.js."""
+from hashlib import sha256
 from html import escape
 import json
 from pathlib import Path
@@ -15,7 +16,6 @@ OUTPUT = HERE / 'public'
 PROGRESS = (REPO / 'PROGRESS.md').read_text(encoding='utf-8')
 SOURCE = REPO / 'runtime' / 'plugins'
 UPDATED = re.search(r'Last updated: (\d{4}-\d{2}-\d{2})', PROGRESS)[1]
-SYSTEMS = ('Windows', 'macOS', 'Linux')
 
 
 def table(title):
@@ -47,15 +47,20 @@ def ratings(mark, note):
     return win, mac, linux
 
 
+def plugin_key(folder):
+    # The progress table and library links use the plugin's declared name.
+    return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
+
+
 def catalog():
     rows = {r[0].lower(): r for r in table('Plugins')}
     records = []
     for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower()):
         if not any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx')):
             continue
-        row = rows.get(folder.name.lower())
+        row = rows.get(plugin_key(folder))
         if row:
-            name, mark, _, description, note = row
+            name, mark, description, note = row
         elif folder.name == 'updater':
             name, mark = 'Updater', '➖'
             description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'
@@ -130,16 +135,23 @@ def team():
     return ''.join(cards)
 
 
+def author_id(key):
+    # Settings refer to authors by this. It comes from the key in the source, so a changed display name keeps it, and
+    # the pages can carry it without showing the name.
+    return sha256(key.encode()).hexdigest()[:12]
+
+
 def plugin_authors(records):
     # The runtime's Devs proxy uses each key as the display name. Fail on
     # unfamiliar credit syntax instead of silently dropping a contributor.
     names = {name.lower(): name for name, _, _ in records}
     authors = {}
+    credited = {}
     seen = set()
     for path in sorted(SOURCE.glob('*/index.*')):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
             continue
-        plugin = names[path.parent.name.lower()]
+        plugin = names[plugin_key(path.parent)]
         seen.add(plugin)
         source = path.read_text(encoding='utf-8')
         match = re.search(r'^\s*authors:\s*\[(.*?)\]', source, re.M | re.S)
@@ -151,16 +163,15 @@ def plugin_authors(records):
         if not credits or re.sub(pattern, '', items).replace(',', '').strip():
             raise ValueError(f'Check plugin authors for {plugin}')
         for key, literal in credits:
-            authors.setdefault(key or literal, set()).add(plugin)
+            name = key or literal
+            if authors.setdefault(author_id(name), name) != name:
+                raise ValueError(f'Two authors share an id: {name}')
+            ids = credited.setdefault(plugin, [])
+            if author_id(name) not in ids:
+                ids.append(author_id(name))
     if seen != set(names.values()):
         raise ValueError('Some plugins are missing credits')
-    cards = []
-    for author in sorted(authors, key=str.casefold):
-        plugins = sorted(authors[author], key=str.casefold)
-        links = ''.join(f'<a href="/library#{escape(p)}">{escape(p)}</a>' for p in plugins)
-        cards.append(f'<details><summary>{escape(author)} <span>({len(plugins)})</span></summary>{links}</details>')
-    return {'author_count': str(len(cards)), 'authors': '\n'.join(cards)}
-
+    return authors, credited
 
 
 def build():
@@ -176,11 +187,13 @@ def build():
     data = {
         'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
         'chapters': handbook.index(), 'wave': handbook.source('plugins/wave/index.ts'),
-        **plugin_authors(plugins),
     }
+    # The pages never contain these names. Only scripts use them, once the owner's settings are there.
+    authors, credited = plugin_authors(plugins)
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
-    for key, obj in [('content', data), ('plugins', [(name, clean(desc), states) for name, desc, states in plugins]), ('chapters', docs)]:
+    for key, obj in [('content', data), ('chapters', docs), ('authors', authors),
+                     ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
 

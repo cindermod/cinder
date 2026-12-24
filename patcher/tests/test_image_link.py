@@ -6,6 +6,7 @@ drawn inline, and a lone link node), with a caller that stores None when it answ
 the reply quote's inlined copy: that the finders take them, and what they refuse. The real builds are checked in test_build_scans.py (CINDER_TEST_PHOENIX).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_image_link.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 import numpy as np
@@ -103,7 +104,7 @@ def inline(rich=True):
 class FakeImage:
     """Each function in a slot of its own, TEXT + n * SLOT; isEmbedInline at INLINE."""
     def __init__(self, *funcs, rich=True):
-        self.text_rva, self.is_elf = TEXT, False
+        self.text_rva = TEXT
         blob, self.funcs = bytearray(b"\xcc" * (INLINE - TEXT)), []
         for n, f in enumerate(funcs):
             at = TEXT + n * SLOT

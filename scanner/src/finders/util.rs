@@ -1,5 +1,5 @@
-//! The scan context and the helpers phxpatch.py's Linux finders share, ported one to one. Each
-//! function names the Python it ports; keep them in step, since the Python scan is the oracle.
+//! The scan context and the helpers the Linux finders share. They were ported one to one from
+//! phxpatch.py, which had the Linux finders before, and each function names the Python it came from.
 use crate::dis::{Dis, Ins};
 use crate::image::Elf;
 use regex::Regex;

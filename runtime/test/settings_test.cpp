@@ -7,10 +7,12 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+#include <unistd.h>
 #include "core/settings.h"
 
 nlohmann::json cinder_default_settings() {   // core/plugins.cpp: the registry's defaults
@@ -56,12 +58,33 @@ static double ms_since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
 }
 
+// This test deletes its folder, so it is always one made here, with a name nobody else has: in the
+// folder given (which has to be new or empty) or in the temporary folder.
+static std::filesystem::path own_folder(const char* given) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path base = given ? fs::path(given) : fs::temp_directory_path(ec);
+    if (!ec && given) {
+        fs::create_directories(base, ec);
+        if (!ec && !fs::is_empty(base, ec) && !ec) {
+            fprintf(stderr, "%s is not empty: name a new or an empty folder\n", given);
+            exit(2);
+        }
+    }
+    std::random_device rd;
+    char name[48];
+    snprintf(name, sizeof name, "cinder-settings-test-%08x%08x", (unsigned)rd(), (unsigned)rd());
+    if (ec || !fs::create_directory(base / name, ec)) {   // false: the name is taken, so not ours
+        fprintf(stderr, "cannot make a folder in %s: %s\n", base.string().c_str(), ec ? ec.message().c_str() : "the name is taken");
+        exit(2);
+    }
+    return base / name;
+}
+
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
-    fs::path dir = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "cinder-settings-test";
-    fs::create_directories(dir);
-    fs::path path = dir / "settings.json";
-    fs::remove(path);
+    const fs::path dir = own_folder(argc > 1 ? argv[1] : nullptr);
+    const fs::path path = dir / "settings.json";
 
     // first run: the defaults are written
     cinder_settings_init(path);
@@ -73,7 +96,7 @@ int main(int argc, char** argv) {
     CHECK(cinder_settings_flush());
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "a");
     CHECK(file_json(path)["plugins"]["Test"]["enabled"] == true);
-    CHECK(!fs::exists(dir / "settings.json.tmp"));
+    for (const auto& e : fs::directory_iterator(dir)) CHECK(e.path().filename().string().find(".tmp") == std::string::npos);
 
     // typing: one set a key never waits for the disk (a write is an fsync, ~50 ms on a busy disk)
     double worst = 0;
@@ -141,15 +164,16 @@ int main(int argc, char** argv) {
     CHECK(retried);
     CHECK(cinder_settings_flush());
 
-    // Writes that keep failing (settings.json.tmp is a folder: the temp file cannot be made, while
-    // settings.json itself stays readable and editable). They are tried again less and less often,
+    // Writes that keep failing (the folder is read-only: no temp file can be made in it, while
+    // settings.json itself stays readable and editable; root would not notice). They are tried again less and less often,
     // logged once when they start failing and once when they work again, and an edit made outside
     // Discord meanwhile is read in and kept, with the change not written yet on top of it.
     {
         std::lock_guard<std::mutex> lk(g_log_mu);
         g_log.clear();
     }
-    fs::create_directories(dir / "settings.json.tmp");
+    if (geteuid() == 0) { printf("FAIL: run this as a normal user, root can write to any folder\n"); return 1; }
+    fs::permissions(dir, fs::perms::owner_read | fs::perms::owner_exec);
     auto failing = std::chrono::steady_clock::now();
     cinder_setting_set_string("Test", "name", "pending");
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
@@ -164,7 +188,7 @@ int main(int argc, char** argv) {
     CHECK(cinder_setting("Test", "name") == "pending");    // ... under the change not written yet
     while (ms_since(failing) < 6500) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);   // nothing wrote over it meanwhile
-    fs::remove(dir / "settings.json.tmp");
+    fs::permissions(dir, fs::perms::owner_all);
     CHECK(cinder_settings_flush());
     unsigned tries = failed_writes();
     printf("failing writes for 6.5 s: %u tries (1 s, 2 s, 4 s apart), %d 'cannot write' and %d 'written again' log lines\n",
@@ -175,6 +199,10 @@ int main(int argc, char** argv) {
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "pending");
 
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    if (ec) printf("could not delete %s: %s\n", dir.string().c_str(), ec.message().c_str());
+    CHECK(!ec);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

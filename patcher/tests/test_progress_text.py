@@ -2,6 +2,7 @@
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_progress_text.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -188,11 +189,11 @@ def test_linux_reused_scan_has_the_fresh_scans_totals(tmp_path):
     import linux
     names = ["ui_div", "paint_line", "text_align_x", "rest_request"]
     cache = str(tmp_path / "symbols-cache.json")
-    with open(cache, "w") as f:
-        json.dump({"e" * 64: {"patcher": linux.patcher_hash(), "names": names, "optional": ["paint_line", "text_align_x"],
-                              "map": {"symbols": {"ui_div": {"rva": 16}, "rest_request": {"rva": 32}}},
-                              "errors": [["paint_line", "no match"]]}}, f)
-    with mock.patch.object(linux, "sha256_file", lambda p: "e" * 64):
+    with mock.patch.object(linux, "sha256_file", lambda p: "e" * 64):       # (patcher_hash reads a built cinder-scan with it)
+        with open(cache, "w") as f:
+            json.dump({"e" * 64: {"patcher": linux.patcher_hash(), "names": names, "optional": ["paint_line", "text_align_x"],
+                                  "map": {"symbols": {"ui_div": {"rva": 16}, "rest_request": {"rva": 32}}},
+                                  "errors": [["paint_line", "no match"]]}}, f)
         linux.symbol_map("phoenix", cache)
     recs = [line.rstrip("\n").split("\t") for line in open(tmp_path / T.DETAIL_FILE, encoding="utf-8")]
     assert recs[0][:2] == ["scan", "4"] and recs[0][3] == "1"
