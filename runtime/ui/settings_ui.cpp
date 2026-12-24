@@ -345,12 +345,13 @@ void draw(HDC dc, int W, int H) {
         const int tx0 = x0 + ip, tx1 = x1 - ip - sw - px(44);   // text column; right side: chevron + switch
         std::string says = p.off ? std::string(p.off) + "\n" : "", by;
         if (p.unchecked) says += std::string(p.unchecked) + "\n";
-        std::wstring name = widen(plugin_notes::short_text(p.name, 60, 1)), desc = widen(says + p.description), meta = L"by ";
+        std::wstring name = widen(plugin_notes::short_name(p.name)), desc = widen(says + p.description), meta = L"by ";
         for (const char* t : p.security) desc += L"\n" + widen(t);
         if (cinder_setting_bool("Cinder", "privacyNotes", true))
             for (const char* t : p.privacy) desc += L"\n" + widen(t);
         for (size_t a = 0; a < p.authors.size(); a++) by += (a ? ", " : "") + std::string(p.authors[a]);
         meta += widen(plugin_notes::short_text(by, 200, 1));
+        if (p.more_authors) meta += L" and " + std::to_wstring(p.more_authors) + L" more";
         meta += L"  \x00b7  " + std::to_wstring(p.options.size()) + (p.options.size() == 1 ? L" setting" : L" settings");
 #if defined(_M_ARM64)
         // On every card, so nobody reports each plugin on its own (cindercore.log says the same once).

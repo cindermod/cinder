@@ -24,7 +24,8 @@ overwrite either file. Use a fresh name for each new plugin.
 These are the steps behind those commands and how to try the result in Discord.
 
 1. **Make it.** `node runtime/tools/new-plugin.mjs ShowMeTheTime` (the name as users see it, in
-   PascalCase like Vencord's; `--author <Name>` for `Devs.<Name>`, else your git user name). It
+   PascalCase like Vencord's; `--author <Name>` for `Devs.<Name>`, else your git user name; `--author-id <id>` adds
+   [your Discord ID](#your-discord-id), if you want that). It
    creates `runtime/plugins/showMeTheTime/index.ts`, Vencord's layout with `definePlugin`,
    `definePluginSettings` and one example setting, and `runtime/test/showMeTheTime_test.mjs`.
    Both work as made: the example adds the setting's text to messages you send.
@@ -362,7 +363,7 @@ Imports use Vencord's paths. What exists:
 | `cinder/canvas` | `loadImage(url \| bytes)` (PNG, JPEG, GIF first frame, BMP; decoded by Windows), `Canvas` (`drawImage`, `clearRect`, `getImageData`), for plugins that draw images (Cinder only) |
 | `@utils/modal` | `openModal(props => <ModalRoot {...props}>...</ModalRoot>, { modalKey, onCloseCallback })` returns a key, `closeModal(key)`, `closeAllModals()`, `openModalLazy`, `ModalRoot` (`size`: `ModalSize.SMALL/MEDIUM/LARGE`), `ModalHeader`, `ModalContent` (scrolls past 520 px), `ModalFooter`, `ModalCloseButton`. The modal opens in Phoenix's own modal layer and closes on `closeModal`, a click on the backdrop, or Escape while one of its text fields has focus. Not yet: animations, `openMediaModal`. Also exported from `@webpack/common`. |
 | `@utils/discord` | `sendMessage(channelId, { content, messageReference, allowedMentions, ... })`, `insertTextIntoChatInputBox(text)` (adds the text at the end of the open message box; Vencord inserts at the cursor), `hasGuildFeature`, ... |
-| `@utils/constants` | `Devs` (any name works) |
+| `@utils/constants` | `Devs` (any name works; the ID is `0n`, so none, for nearly all of them) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
 | `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), `redrawChannelNames` (the same for `channelListName` only), ... |
@@ -515,9 +516,28 @@ second, and `useStateFromStores` reads the stores at that moment.
 its `component` is drawn there (after the other settings) with Vencord's props (`setValue`,
 `setError`, `option`). It can open modals.
 
+### Your Discord ID
+You can put your Discord ID next to your name in `authors`. It is optional: leave it out, or write `0n`, and everything
+works the same.
+
+```ts
+authors: [{ name: "Alice", id: 100000000000000001n }],
+```
+
+- **Finding it.** In Discord: User Settings, Advanced, turn on Developer Mode. Then right-click your own name and choose Copy User ID.
+- **Everybody can see it.** It is in the plugin's source and in Cinder itself, and in the history of the repository even after you take it out
+  again. An ID leads to your profile: in the plugin's window in Cinder's settings, a click on your name opens it in the browser. Only add your own, never somebody else's without asking. A port keeps the IDs its authors
+  published themselves.
+- **Write it with an `n` at the end**, as in Vencord, or as text (`id: "100000000000000001"`). A plain number loses its last
+  digits: Cinder doesn't use it and says so in `cindercore.log`. Anything else that isn't a Discord ID is ignored. The plugin runs either way.
+- Cinder's website shows names only.
+- For a plugin that doesn't come with Cinder, its window says that Cinder hasn't checked the profile: anybody can write any name and ID into a file.
+  It shows its first 20 authors, 60 characters of each name.
+
 ### definePlugin fields
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
   Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
+- `authors`: `Devs.Name`, `{ name: "Name" }` or, with [an ID](#your-discord-id), `{ name: "Name", id: 100000000000000001n }`.
 - `privacy`, `security`: what somebody should know before turning the plugin on, see
   [below](#privacy-and-security-notes). Every plugin that comes with Cinder has both.
 - `settings` (`definePluginSettings`): `BOOLEAN`, `STRING`, `NUMBER`, `SELECT` and `SLIDER`
