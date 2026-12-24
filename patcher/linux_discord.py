@@ -14,7 +14,7 @@ notify asks before it downloads, auto doesn't ask, off downloads nothing and onl
    taken as soon as there is one; the newest one Discord offers only when the installed one has WARN
    seconds or less left, and only when the scan finds everything Cinder needs.
 2. start(), before Discord starts (linux.py --discord-start): two renames, only while no program runs
-   from the app's folder. The old app stays as <folder>.old until the new one has run for a while.
+   from the app's folder. The old app stays aside (.<folder>.cinder-old) until the new one has run for a while.
 3. ran(), after Discord ended (linux.py --exited): the new one crashing at its start CRASH_LIMIT times
    puts the old one back, unless that one has ended.
 
@@ -25,6 +25,7 @@ import calendar, contextlib, errno, glob, hashlib, json, os, re, shutil, subproc
 import urllib.error
 import urllib.request
 
+import buildinfo
 import linux_update as LU
 import net
 from linux_update import U
@@ -47,6 +48,7 @@ STATE = "discord.json"
 LOCK = "discord.lock"
 END = "discord-end"          # <data>/runtime/: when the installed build ends (epoch), for the launcher script
 MARKER = ".cinder-phoenix"   # install.sh's: version, channel
+FILES = ".cinder-phoenix-files"   # and what the download put into the folder (contents)
 READY, SWAPPING, TRIAL = "ready", "swapping", "trial"
 NO_NEWER = "there is no newer Discord yet"
 CLOCK = ", or this computer's clock is wrong"
@@ -189,6 +191,12 @@ def beside(folder, end=""):
     return os.path.join(d, f".{name}.cinder-next{end}")
 
 
+def aside(folder):
+    """The old app's name while the new one is tried, install.sh's phoenix_aside. (<folder>.old may be the user's own copy.)"""
+    d, name = os.path.split(folder)
+    return os.path.join(d, f".{name}.cinder-old")
+
+
 def in_use(*folders):
     """A program runs from one of these folders."""
     tops = tuple(os.path.realpath(f) + os.sep for f in folders)
@@ -224,17 +232,84 @@ def drop(folder, keep=None):
         if os.path.islink(path) or not os.path.isdir(path):
             with contextlib.suppress(OSError):
                 os.remove(path)
-        else:
+        elif not buildinfo.mounted_in(path):
             shutil.rmtree(path, ignore_errors=True)
 
 
-def _delete_old(folder):
-    """<folder>.old goes: renamed first, so one that is cut short is never taken for an app."""
-    old, away = folder + ".old", beside(folder, ".old")
-    if marker(old):
+# install.sh's phoenix_list: a line for each file with its checksum, each link with its target, each folder.
+CONTENTS = r"""cd "$1" && find . -type f ! -path ./.cinder-phoenix ! -path ./.cinder-phoenix-files -exec cksum '{}' + &&
+find . -type l -exec sh -c 'for l; do t=$(readlink "$l") && printf "link %s\t%s\n" "$l" "$t" || exit 1; done' sh '{}' + &&
+find . -type d ! -name . -exec printf 'dir %s\n' '{}' + &&
+find . ! -type f ! -type l ! -type d -exec printf 'other %s\n' '{}' +"""
+
+
+def contents(folder):
+    """What is in this app's folder, without Cinder's own two files: a set of lines (bytes)."""
+    p = subprocess.run(["sh", "-c", CONTENTS, "sh", folder], env={**os.environ, "LC_ALL": "C"}, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if p.returncode != 0:
+        raise OSError(f"could not read everything in {folder}")
+    return {line + b"\n" for line in p.stdout.split(b"\n") if line}
+
+
+def _untouched(folder):
+    """A download from before there was a list: nothing in it is newer than its marker, the last file of an install."""
+    then = os.stat(os.path.join(folder, MARKER)).st_mtime_ns
+    return then <= time.time_ns() and all(os.lstat(os.path.join(d, n)).st_ctime_ns <= then
+                                          for d, dirs, files in os.walk(folder) for n in dirs + files if n != MARKER)
+
+
+def clear(root, folder, path):
+    """An app at path that isn't used any more goes, as far as Cinder's download put it there (install.sh clear_old). What
+    else is in it is the person's: that stays, in <folder>.kept. Returns that folder, or None."""
+    if not marker(path):
+        return None
+    if buildinfo.mounted_in(path):
+        raise OSError(f"left {path} alone: another disk is (or may be) mounted in it")
+    now, listed = contents(path), os.path.join(path, FILES)
+    if os.path.isfile(listed) and not os.path.islink(listed):
+        with open(listed, "rb") as f:
+            was = set(f)
+    else:
+        was = now if _untouched(path) else set()
+    if now <= was:
+        away = beside(folder, ".old")   # (renamed first, so one that is cut short is never taken for an app)
         shutil.rmtree(away, ignore_errors=True)
-        os.rename(old, away)
-    shutil.rmtree(away, ignore_errors=True)
+        os.rename(path, away)
+        shutil.rmtree(away, ignore_errors=True)
+        return None
+    top, dirs = os.fsencode(path), []
+    for line in now & was:
+        kind, _, name = line.rstrip(b"\n").partition(b" ")
+        if kind == b"dir":
+            dirs.append(name)
+        elif kind != b"other":
+            name = name.partition(b"\t")[0] if kind == b"link" else name.partition(b" ")[2]
+            if name.startswith(b"./"):
+                os.remove(os.path.join(top, name))
+    for name in sorted(dirs, reverse=True):
+        with contextlib.suppress(OSError):   # (something of the person's is in it)
+            os.rmdir(os.path.join(top, name))
+    n, kept = 1, folder + ".kept"
+    while os.path.lexists(kept):
+        n += 1
+        kept = f"{folder}.kept-{n}"
+    os.rename(path, kept)
+    if os.path.realpath(kept).startswith(os.path.realpath(root) + os.sep):   # (as install.sh kept_phoenix: --purge deletes themes and userplugins)
+        with open(os.path.join(kept, ".cinder-keep"), "w") as f:
+            f.write("Discord's app was in this folder. Cinder left what else is in it, and never deletes it.\n")
+    for name in (MARKER, FILES):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(kept, name))
+    return kept
+
+
+def _clear_old(root, folder, path, say):
+    kept = clear(root, folder, path)
+    if kept:
+        _log(f"kept {kept}: not everything in the old Discord's folder was Cinder's")
+        say("Cinder kept files from the old Discord's folder", f"Cinder did not put them there, or they were changed: {kept}. Look "
+            "through it, then move or delete it yourself.")
 
 
 def package_path(folder, offer):
@@ -565,6 +640,14 @@ def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there):
         if why:
             drop(folder)
             return why, None
+        try:
+            lines = sorted(contents(part))
+            with open(os.path.join(part, FILES), "wb") as f:
+                f.writelines(lines)
+        except OSError as e:   # (without it, _untouched tells)
+            if _disk_full(e):
+                raise
+            _log(f"could not write down what is in the new Discord: {e}")
         # Last: a folder with a marker is complete.
         with open(os.path.join(part, MARKER), "w") as f:
             f.write(f"{offer['version']}\n{offer['channel'] if offer['channel'] != 'stable' or not offer.get('tested') else 'pinned'}\n")
@@ -669,7 +752,7 @@ def _refresh(root, lx, opener, now, say, question):
         info, mode = release_info(root), U.mode_of(LU.config(U.Paths(root)))
         mind_pause(root, lx, info, binary, folder, say)
         if st.get("state") == TRIAL and folder and running_for(folder) >= lx.CRASH_SECS:
-            settle(st, folder)
+            settle(root, st, folder, say)
         st.update(checked_at=now, error=None)
         left = end - now if end else None
         if st.get("state") == TRIAL and folder and left is not None and left > WARN:   # (the old one is still needed)
@@ -877,7 +960,7 @@ def _start(root, lx, now, say):
     folder = lx.install_conf(root).get("phoenix_owned")
     if st.get("state") not in (READY, SWAPPING) or not folder or not os.path.isabs(folder):
         return 0
-    old, new, r = folder + ".old", beside(folder), st.get("ready") or {}
+    old, new, r = aside(folder), beside(folder), st.get("ready") or {}
     if st["state"] == SWAPPING:
         if not os.path.lexists(folder) and marker(old):
             os.rename(old, folder)
@@ -894,7 +977,7 @@ def _start(root, lx, now, say):
         _forget(st, folder)
         save(root, st)
         return 0
-    _delete_old(folder)
+    _clear_old(root, folder, old, say)
     if os.path.lexists(old):
         raise OSError(f"{old} is in the way")
     st["state"] = SWAPPING
@@ -936,10 +1019,12 @@ def _point_at(root, lx, folder):
         lx.write_launcher(conf, root)
 
 
-def settle(st, folder):
+def settle(root, st, folder, say):
     """The new Discord works: the old one goes."""
-    with contextlib.suppress(OSError):
-        _delete_old(folder)
+    try:
+        _clear_old(root, folder, aside(folder), say)
+    except OSError as e:
+        _log(f"the old Discord is still there: {e}")
     st.pop("trial", None)
     st["state"] = ""
     _log("the new Discord runs: the old one is deleted")
@@ -958,14 +1043,14 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 return False
             have = marker(folder)
             if not have or have[0] != t.get("version") or secs >= lx.CRASH_SECS:
-                settle(st, folder)
+                settle(root, st, folder, say or tell)
                 save(root, st)
                 return False
             if rc == 0:   # (a second Discord that handed its link to the first)
                 return False
             t["crashes"] = t.get("crashes", 0) + 1
             save(root, st)
-            old, bad = folder + ".old", beside(folder, ".bad")
+            old, bad = aside(folder), beside(folder, ".bad")
             if t["crashes"] < lx.CRASH_LIMIT or not marker(old) or 0 < t.get("old_end", 0) <= now or in_use(folder, old):
                 return False
             os.rename(folder, bad)
@@ -980,6 +1065,8 @@ def ran(root, lx, rc, secs, now=None, say=None):
             st["state"] = ""
             save(root, st)
             write_end(root, t.get("old_end"))
+            with contextlib.suppress(OSError):
+                _clear_old(root, folder, bad, say or tell)
             drop(folder)
             _log(f"Discord {t['version']} closed {t['crashes']} times right after its start: Discord {t['from']} is back")
             (say or tell)("The old Discord is back", f"Discord {t['version']} closed right after it started, so Cinder put Discord {t['from']} back.")

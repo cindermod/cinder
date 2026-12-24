@@ -808,6 +808,74 @@ def test_update_now_is_for_the_newest_release():
     assert h.apply(now=time.time()) == LU.EXIT_RELAUNCH
 
 
+def test_a_file_of_the_users_in_app_survives_updates():
+    h = staged_home()
+    write(os.path.join(h.app, "notes.txt"), "mine")                      # goes aside with the old app
+    write(os.path.join(h.root, "app.prev", "older.txt"), "mine too")     # kept back by the update before
+    write(os.path.join(h.root, "app.prev", "libcinder.so"), b"\x7fELF older")
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert h.apply(now=3000) == LU.EXIT_RELAUNCH
+    assert h.read("app.prev", "notes.txt") == "mine" and h.read("app.kept", "older.txt") == "mine too"
+    assert os.listdir(os.path.join(h.root, "app.kept")) == ["older.txt"]
+
+
+def test_a_file_of_the_users_in_app_survives_a_failed_update():
+    h = staged_home()
+    h.install_rc = 1
+    write(os.path.join(h.app, "notes.txt"), "mine")
+    write(os.path.join(h.root, "app.failed", "older.txt"), "mine too")
+    write(os.path.join(h.root, "app.failed", "libcinder.so"), b"\x7fELF older")
+    with contextlib.redirect_stderr(io.StringIO()):
+        h.apply(now=3000)
+    assert h.read("app", "VERSION").strip() == OLD and h.read("app", "notes.txt") == "mine"
+    assert h.read("app.kept", "older.txt") == "mine too" and not os.path.exists(os.path.join(h.root, "app.failed"))
+
+
+def test_a_folder_called_app_failed_does_not_stop_a_rollback():
+    for taken in (("app.failed",), ("app.failed", "app.old", "app.new")):
+        h = staged_home()
+        h.install_rc = 1
+        for d in taken:
+            write(os.path.join(h.root, d, "photo.jpg"), "mine")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+            h.apply(now=3000)
+        assert h.read("app", "VERSION").strip() == OLD and not os.path.exists(os.path.join(h.root, "app.prev")), taken
+        assert all(h.read(d, "photo.jpg") == "mine" for d in taken)
+        apps = {n for n in os.listdir(h.root) if n.startswith("app")}
+        assert apps == {"app", *taken, *(["app.kept"] if len(taken) == 3 else [])}, apps
+        if len(taken) == 3:
+            assert h.read("app.kept", "VERSION").strip() == NEW and "app.kept" in err.getvalue()
+
+
+def test_a_download_deletes_nothing_through_a_link_or_a_mount():
+    h, away = Home("auto"), tempfile.mkdtemp()
+    theirs = write(os.path.join(away, "0.9.0", "x"), "mine")
+    os.symlink(away, h.paths.updates)
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        h.tick(Web(), now=1000)
+    assert "is a link" in h.state()["error"] and h.state()["state"] == "failed", h.state()
+    assert os.path.isfile(theirs) and os.listdir(away) == ["0.9.0"]
+    from unittest import mock
+    h = Home("auto")
+    theirs = write(os.path.join(h.paths.updates, "0.9.0", "usb", "x"), "mine")
+    with mock.patch.object(U, "_mounted_in", lambda p: p.endswith("0.9.0")), contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged" and os.path.isfile(theirs), h.state()
+
+
+def test_an_update_stops_at_a_folder_that_is_not_cinders():
+    h = staged_home()
+    write(os.path.join(h.root, "app.prev", "VERSION"), "my own file")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+        assert h.apply(now=3000) == 0
+    assert not h.runs and h.read("app", "VERSION").strip() == OLD and h.read("app.prev", "VERSION") == "my own file"
+    st: dict = h.state()
+    assert st["state"] != "applying" and "in the way" in st["last"]["why"], st
+
+
 def test_an_install_cut_short_is_put_back():
     h = staged_home()
     # killed after app went aside and before the new one was in
@@ -1112,10 +1180,15 @@ def test_the_bundle_carries_the_shared_updater():
 def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
     import test_linux_install as T
-    for keep in (False, True):
+    # (older: a Cinder from before the self-update, installed over a newer one and uninstalled, knew app and not these. No app.prev
+    # either, once an update's old app was gone)
+    for keep, older in ((False, False), (False, True), (True, False)):
         with T.temp_home() as th:
-            for d in ("app.prev", "updates"):
-                os.makedirs(os.path.join(th.root, d, "x"))
+            if not older:
+                write(os.path.join(th.root, "app.prev", "libcinder.so"), b"\x7fELF old")
+                write(os.path.join(th.root, "app.prev", "patcher", "linux.py"), "# old")
+            write(os.path.join(th.root, "updates", "0.15.0", "staged.json"), "{}")
+            write(os.path.join(th.root, "updates", "0.15.0", "bundle", "patcher", "linux.py"), "# staged")
             for f in ("update.json", "update-request.json", "linux.json.prev"):
                 write(os.path.join(th.root, f), "{}")
             if keep:
@@ -1125,8 +1198,22 @@ def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
             there = [n for n in ("app.prev", "updates", "update.json", "update-request.json", "linux.json.prev")
                      if os.path.exists(os.path.join(th.root, n))]
             assert there == ([] if not keep else ["app.prev", "updates", "update.json", "update-request.json", "linux.json.prev"]), (keep, there)
+            assert not os.path.exists(os.path.join(th.root, "app.kept"))
             # the installed app can import linux_update's shared half
             assert os.path.isfile(os.path.join(th.root, "app", "patcher", "updater.py"))
+
+
+def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
+    sys.path.insert(0, os.path.join(PATCHER, "tests"))
+    import test_linux_install as T
+    with T.temp_home() as th:
+        theirs = [write(os.path.join(th.root, d, "x", "notes.txt"), "mine") for d in ("app.prev", "updates")]
+        linux.mark(th.root)   # (Cinder's folder, with files of the user's in it; without a proof nothing is installed there)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            T.fake_install(th, checkout=False)
+        assert all(os.path.isfile(p) for p in theirs) and os.path.isfile(os.path.join(th.root, "app", "VERSION"))
+        assert os.path.join(th.root, "app.prev") in err.getvalue(), err.getvalue()
 
 
 def test_uninstall_removes_the_self_update_files():
