@@ -18,7 +18,7 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 // a theme, or that somebody typed or received: log how many or how long instead.
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
-    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
+    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
     // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)
     "core/crashlog.cpp": ["g.name", "place((uint64_t)e->ExceptionRecord->ExceptionAddress, at, sizeof at)",
         "place(e->ExceptionRecord->ExceptionInformation[1], at, sizeof at)", "place(g.v, at, sizeof at)", "place(v, at, sizeof at)"],
@@ -50,7 +50,7 @@ const KNOWN = {
     "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
         "missing"],   // a part of a dropdown by its fixed name in the code (no_dropdowns)
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
-        "c.id.c_str()", "c.plugin.c_str()",
+        "c.id.c_str()", "c.plugin.c_str()", 'f == RC_ALLOC ? "menu_chain_alloc" : kDef[f]',
         '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
     "ui/themes.cpp": ["plugin.c_str()"],

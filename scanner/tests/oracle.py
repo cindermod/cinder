@@ -5,9 +5,16 @@
 <oracle.json> is bench_scan.py's output for the same binary ({"map": {"symbols", "fields"}, "errors"}).
 Exit 0 only when every symbol (or every --only symbol) and every field (or every --fields field; none
 with --only alone) matches. A symbol Python leaves out without an error (Absent) must have no Rust
-error either.
+error either. Symbols and fields only cinder-scan looks for (patcher/cinder_symbols.py
+LINUX_RUST_ONLY and LINUX_RUST_ONLY_FIELDS) are listed as "rust only" and not compared: the Python
+scan has no finder for them.
 """
-import json, sys
+import json, os, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "patcher"))
+import cinder_symbols  # noqa: E402
+
+RUST_ONLY, RUST_ONLY_FIELDS = set(cinder_symbols.LINUX_RUST_ONLY), set(cinder_symbols.LINUX_RUST_ONLY_FIELDS)
 
 args = sys.argv[1:]
 only = errs = fields_only = None
@@ -24,6 +31,10 @@ names = only or list(dict.fromkeys(list(want) + list(got) + list(errs or {})))
 bad = 0
 for n in names:
     w, g = want.get(n), got.get(n)
+    if n in RUST_ONLY and w is None:
+        found = f"{g['rva']:#x}" if g else f"not found: {(errs or {}).get(n, 'absent')}"
+        print(f"{n:32} rust only (no Python finder): {found}")
+        continue
     if w == g and not (w is None and n in (errs or {}) and n not in oerr):
         state = "same" if w else "same (absent in both)"
     else:
@@ -37,8 +48,13 @@ for n in names:
         else:
             state = f"WRONG: python {w['rva']:#x} {w['head']}, rust {g['rva']:#x} {g['head']}"
     print(f"{n:32} {state}")
+def _python_fields(f):
+    """The fields the Python scan could have: all but the Rust-only ones it has none of."""
+    return {k: v for k, v in f.items() if k not in RUST_ONLY_FIELDS or k in oracle["map"]["fields"]}
+
+
 if fields_only is not None:
-    wf, gf = oracle["map"]["fields"], rust["fields"]
+    wf, gf = oracle["map"]["fields"], _python_fields(rust["fields"])
     for k in fields_only:
         if wf.get(k) != gf.get(k):
             bad += 1
@@ -46,7 +62,9 @@ if fields_only is not None:
         else:
             print(f"field {k:26} same")
 elif only is None:
-    wf, gf = oracle["map"]["fields"], rust["fields"]
+    wf, gf = oracle["map"]["fields"], _python_fields(rust["fields"])
+    for k in sorted(set(rust["fields"]) - set(gf)):
+        print(f"field {k:26} rust only (no Python finder): {rust['fields'][k]}")
     for k in dict.fromkeys(list(wf) + list(gf)):
         if wf.get(k) != gf.get(k):
             bad += 1
