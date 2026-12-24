@@ -184,6 +184,12 @@ checkout install (`install-linux.sh`) still uses `linux.py`'s uninstall, which n
 Phoenix it leaves behind. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
 itself, so the handoff does not loop.
 
+Of the files called `cinder`, `linux.py`'s uninstall deletes only the launcher of the install it removes: the file starts as
+Cinder's launcher does, and its `data=` line names this data folder. It is where `linux.json` says (`--bindir`). When
+`linux.json` is lost, the usual place and the folders on `PATH` are looked through for that one. Any other program with that
+name stays, and so does the launcher of a second Cinder with a data folder of its own. A launcher that `linux.json` names
+goes too when the folder in it has no Cinder any more, as after moving the data folder.
+
 zenity refuses non-ASCII arguments under a C/POSIX locale, so outside a UTF-8 locale the windows run
 under `C.UTF-8`. `install/linux-pkg/*` is checked out with LF (`.gitattributes`), and `make_deb.py`
 refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages would follow the same pattern; neither
