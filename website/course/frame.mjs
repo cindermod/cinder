@@ -4,16 +4,18 @@
 const RULES = "default-src 'none'; connect-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:";
 
 export const LIMIT = 2000; // how long one answer may take
-const START = 15000; // how long a slow phone may take to read Cinder's own code
+export const START = 15000; // how long a slow phone may take to read Cinder's own code
 
-function script(LIMIT, START) {
+function script(LIMIT) {
+  const NOTES = { open: undefined, later: undefined, within: undefined };
   let port, engine, worker, clock, beat, now, pinged;
   const blob = (text) => URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
   function reply(result) {
     clearTimeout(clock);
     const id = now?.id;
     now = null;
-    if (id !== undefined) port.postMessage({ ...result, id });
+    // The answer can come from the reader's code. It must not look like one of our own notes to the page.
+    if (id !== undefined) port.postMessage({ ...result, id, ...NOTES });
   }
   function stop(kind) {
     clearInterval(beat);
@@ -50,7 +52,7 @@ function script(LIMIT, START) {
     stop('replaced');
     now = request;
     const mine = (worker = new Worker(engine));
-    limit(START);
+    limit(request.start);
     mine.onerror = (event) => event.preventDefault();
     mine.onmessage = ({ data }) => {
       if (mine !== worker || !data) return;
@@ -76,7 +78,7 @@ function script(LIMIT, START) {
           now = null;
         }
         // A timer of the plugin did something while nobody asked.
-        if (data.toasts?.length || data.copies?.length || data.error) port.postMessage({ ...data, id: undefined, later: true });
+        if (data.toasts?.length || data.copies?.length || data.error) port.postMessage({ ...data, ...NOTES, id: undefined, later: true });
         return;
       }
       if (data.id !== now?.id) return;
@@ -96,7 +98,7 @@ function script(LIMIT, START) {
     port.postMessage({ open: true });
     port.onmessage = ({ data }) => {
       const loads = data.type === 'load';
-      port.postMessage({ id: data.id, within: (loads ? START : LIMIT) + 1000, kind: loads ? 'slow' : 'stopped' });
+      port.postMessage({ id: data.id, within: (loads ? data.start : LIMIT) + 1000, kind: loads ? 'slow' : 'stopped' });
       if (loads) return start(data);
       if (!worker) return port.postMessage({ id: data.id, error: { kind: 'stopped' } });
       if (now && now.type !== 'ping') reply({ error: { kind: 'replaced' } });
@@ -109,4 +111,4 @@ function script(LIMIT, START) {
 
 // Built by hand, so that a build step that renames things can't break it.
 export const page = () =>
-  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${RULES}"><script>(${script})(${LIMIT},${START})</script>`;
+  `<!doctype html><meta http-equiv="Content-Security-Policy" content="${RULES}"><script>(${script})(${LIMIT})</script>`;

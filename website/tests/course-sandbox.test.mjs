@@ -177,9 +177,47 @@ test('a frame that does not open gets one more try, then an honest answer', { sk
     return { again, never: both.map(({ error }) => error?.kind), after };
   })()`);
   assert.equal(again.plugin?.name, 'Out');
-  assert.deepEqual(never, ['memory', 'memory']);
+  assert.deepEqual(never, ['slow', 'slow']);
   assert.equal(after.plugin?.name, 'Out');
+  assert.match(troubleText({ kind: 'slow' }), /didn’t start in time.*code is saved/);
   assert.match(troubleText({ kind: 'memory' }), /out of memory.*code is saved/);
+});
+
+test('the code cannot send our own notes to the page', { skip, timeout: 60000 }, async () => {
+  for (const forged of ['within: 1e9, kind: "x"', 'within: "abc", kind: "x"', 'open: true', 'later: true, toasts: ["x"]', 'within: 1, kind: { a: 1 }']) {
+    await browser.run('globalThis.later = null; runner.close()');
+    const start = Date.now();
+    await load(plugin(`for (let i = 1; i < 999; i++) postMessage({ id: i, ${forged} });`));
+    await send('hi');
+    assert.equal(await browser.run('globalThis.later'), null, forged);
+    assert.equal((await load(plugin(''))).plugin?.name, 'Out', forged);
+    assert.ok(Date.now() - start < 9000, forged);
+  }
+  assert.equal(plain({ error: { kind: 'x' } }).error.kind, 'threw');
+});
+
+test('a slow browser still gets its answer', { skip, timeout: 90000 }, async () => {
+  const good = JSON.stringify(plugin(''));
+  // Every frame needs six seconds to open. Then a worker that needs six seconds to start, after code that was ended.
+  const { opened, stopped, started } = await browser.run(`(async () => {
+    const d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc');
+    const engine = await (await fetch('/engine.js')).text();
+    const busy = '{ const end = Date.now() + 6000; while (Date.now() < end); }';
+    Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', { ...d, set(text) { d.set.call(this, text.replace('<script>', '<script>' + busy)); } });
+    const one = make(engine);
+    const opened = await one.load(${good});
+    one.close();
+    Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', d);
+    const two = make(busy + engine);
+    await two.load(${good});
+    const stopped = await two.load(${JSON.stringify(`${plugin('')} for (;;);`)});
+    const started = await two.load(${good});
+    two.close();
+    return { opened, stopped, started };
+  })()`);
+  assert.equal(opened.plugin?.name, 'Out');
+  assert.equal(stopped.error?.kind, 'stopped');
+  assert.equal(started.plugin?.name, 'Out');
 });
 
 test('a frame that is gone is noticed', { skip, timeout: 60000 }, async () => {
@@ -191,28 +229,6 @@ test('a frame that is gone is noticed', { skip, timeout: 60000 }, async () => {
   assert.equal((await load(plugin(''))).plugin?.name, 'Out');
   await browser.run(gone);
   assert.equal((await load(plugin(''))).plugin?.name, 'Out', 'loading tries again by itself');
-});
-
-test('after code that ate the memory, the next loads get an answer', { skip, timeout: 170000 }, async () => {
-  // This browser gets little memory, so that the code runs into the limit and not the computer.
-  const small = await openBrowser('--js-flags=--max-old-space-size=256');
-  try {
-    await small.call('Page.navigate', { url: server.address });
-    await small.until("location.protocol === 'http:' && document.readyState === 'complete'");
-    await small.run(`(async () => {
-      const { createRunner } = await import('/runner.mjs');
-      globalThis.runner = createRunner(await (await fetch('/engine.js')).text());
-    })()`);
-    const ask = (way, text) => small.run(`runner.${way}(${JSON.stringify(text)})`);
-    for (let i = 0; i < 2; i++) {
-      await ask('load', plugin('const a = []; for (;;) a.push(new Array(1000).fill(1));'));
-      assert.equal((await ask('send', 'hi')).error.kind, 'stopped');
-      for (let n = 0; n < 3; n++) assert.equal((await ask('load', plugin(''))).plugin?.name, 'Out', `load ${n + 1}`);
-      assert.equal((await ask('send', 'hi')).text, 'hi');
-    }
-  } finally {
-    await small.close();
-  }
 });
 
 test('answers of the wrong kind are not taken', () => {
@@ -236,4 +252,29 @@ test('answers of the wrong kind are not taken', () => {
   assert.deepEqual(setting, { key: 'a', type: -1, description: '', value: '', options: [{ label: '', value: '' }] });
   assert.equal(plain({ text: 'x'.repeat(9999), stopped: 'yes' }).text.length, 4000);
   assert.deepEqual(plain({ error: { kind: 'threw', line: 'x' } }).error, { kind: 'threw', text: '', line: null });
+});
+
+test('after code that ate the memory, the next loads get an answer', { skip, timeout: 170000 }, async () => {
+  // Last, so that only one browser is open at a time.
+  await browser.close();
+  browser = null;
+  // This browser gets little memory, so that the code runs into the limit and not the computer.
+  const small = await openBrowser('--js-flags=--max-old-space-size=256');
+  try {
+    await small.call('Page.navigate', { url: server.address });
+    await small.until("location.protocol === 'http:' && document.readyState === 'complete'");
+    await small.run(`(async () => {
+      const { createRunner } = await import('/runner.mjs');
+      globalThis.runner = createRunner(await (await fetch('/engine.js')).text());
+    })()`);
+    const ask = (way, text) => small.run(`runner.${way}(${JSON.stringify(text)})`);
+    for (let i = 0; i < 2; i++) {
+      await ask('load', plugin('const a = []; for (;;) a.push(new Array(1000).fill(1));'));
+      assert.equal((await ask('send', 'hi')).error.kind, 'stopped');
+      for (let n = 0; n < 3; n++) assert.equal((await ask('load', plugin(''))).plugin?.name, 'Out', `load ${n + 1}`);
+      assert.equal((await ask('send', 'hi')).text, 'hi');
+    }
+  } finally {
+    await small.close();
+  }
 });

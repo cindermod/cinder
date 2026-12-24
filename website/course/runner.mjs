@@ -1,10 +1,11 @@
 // The page's side of the frame: ask, and get one answer. Only plain data comes back, and it is only ever shown as text.
-import { LIMIT, page } from './frame.mjs';
+import { LIMIT, START, page } from './frame.mjs';
 
 // The reader's code could send something of its own instead of the answer. So only what we know is taken, in the form we expect.
 const text = (value, most) => (typeof value === 'string' ? value.slice(0, most) : '');
 const list = (value) => (Array.isArray(value) ? value.slice(0, 20) : []);
 const value = (one) => (typeof one === 'number' || typeof one === 'boolean' ? one : text(one, 1000));
+const KINDS = ['stopped', 'slow', 'memory', 'replaced', 'empty', 'kept', 'syntax', 'threw'];
 export function plain(data) {
   const { error, plugin, items } = data;
   const out = {
@@ -13,7 +14,7 @@ export function plain(data) {
     copies: list(data.copies).map((one) => text(one, 4000)),
   };
   if (error)
-    out.error = { kind: text(error.kind, 20), text: text(error.text, 300), line: Number.isSafeInteger(error.line) ? error.line : null };
+    out.error = { kind: KINDS.includes(error.kind) ? error.kind : 'threw', text: text(error.text, 300), line: Number.isSafeInteger(error.line) ? error.line : null };
   if (plugin)
     out.plugin = {
       name: text(plugin.name, 200),
@@ -57,13 +58,17 @@ export const asks = (ask) => ({
 });
 
 const OPENING = 5000; // how long a new frame may take to open
+const SECOND = 10000; // and the one after it, for an old phone
+const QUICK = 4000; // the first wait after code that was ended: the browser may be stuck, and a new frame helps
+const LONGEST = START + 5000;
 
 export function createRunner(engine, { onStopped = () => {}, onLater = () => {} } = {}) {
   let frame, port, opening, opened;
+  let ended = false; // code was ended, and none has started since
   let count = 0;
   const waiting = new Map();
   // Makes a frame. Says whether it got as far as running our page: a browser without memory may never do that.
-  function open() {
+  function open(ms) {
     frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.hidden = true;
@@ -73,7 +78,7 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
     port = channel.port1;
     const up = new Promise((resolve) => {
       opened = resolve;
-      setTimeout(resolve, OPENING, false);
+      setTimeout(resolve, ms, false);
     });
     port.onmessage = ({ data }) => {
       if (data.open) return opened(true);
@@ -81,7 +86,10 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
       waiting.get(data.id)?.(data.within ? data : plain(data));
       const alone = data.id === undefined; // ended while nobody asked; in an answer, "stopped" is about a message
       // Code that was ended can leave a browser process behind that is full or stuck. The next code gets a new frame.
-      if (alone || ['stopped', 'slow'].includes(data.error?.kind)) close();
+      if (alone || ['stopped', 'slow'].includes(data.error?.kind)) {
+        ended = true;
+        close();
+      }
       if (alone) onStopped();
     };
     // It has no origin that could be named here. What goes in is our own file and what the reader typed.
@@ -92,13 +100,13 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
   // The frame that is there, or a new one. If a new one doesn't open, there is one more try.
   function ready() {
     if (frame) return opening;
-    const tried = open();
+    const tried = open(OPENING);
     const first = frame;
     return (opening = tried.then((ok) => {
       if (ok || frame !== first) return ok;
       frame.remove();
       port.close();
-      const second = open();
+      const second = open(SECOND);
       const mine = frame;
       return second.then((ok) => {
         if (!ok && frame === mine) close();
@@ -124,11 +132,15 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
         clearTimeout(timer);
         timer = setTimeout(() => {
           resolve({ error: { kind } });
+          ended = true;
           if (frame === mine) close();
         }, ms);
       };
       waiting.set(id, (data) => {
-        if (data.within) return limit(data.within, data.kind);
+        if (data.within !== undefined) {
+          if (Number.isFinite(data.within) && data.within > 0 && data.within <= LONGEST) limit(data.within, data.kind === 'slow' ? 'slow' : 'stopped');
+          return;
+        }
         clearTimeout(timer);
         waiting.delete(id);
         resolve(data);
@@ -139,11 +151,13 @@ export function createRunner(engine, { onStopped = () => {}, onLater = () => {} 
   }
   async function ask(type, more) {
     for (let last = type !== 'load'; ; last = true) {
-      if (!(await ready())) return { error: { kind: 'memory' } };
+      if (!(await ready())) return { error: { kind: 'slow' } };
       if (!frame) return { error: { kind: 'replaced' } };
-      const answer = await askNow(type, more);
+      const start = ended && !last ? QUICK : START;
+      const answer = await askNow(type, type === 'load' ? { ...more, start } : more);
+      if (type === 'load' && !['stopped', 'slow', 'memory'].includes(answer.error?.kind)) ended = false;
       // New code can go into a new frame. For anything else the code would have to be loaded first.
-      if (last || answer.error?.kind !== 'memory') return answer;
+      if (last || !['memory', 'slow'].includes(answer.error?.kind)) return answer;
     }
   }
   return { ...asks(ask), close };
