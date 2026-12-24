@@ -422,19 +422,25 @@ def previous_build(build_dir, src_dir, *, app_access, with_runtime=True):
     still a working pair: it brings its own runtime, and was patched for that. So this asks only what
     makes it usable: is it whole, for this Discord, and with the access setting as it is now?
     build_dir itself, else a backup swap_in could not put back (phoenix-<ver>.old-...), newest first."""
-    parent, name = os.path.split(build_dir)
     try:
-        backups = [(tuple(int(x) for x in n.rsplit(".old-", 1)[1].split("-")), n) for n in os.listdir(parent)
-                   if n.startswith(name + ".old-") and LEFTOVER_RE.fullmatch(n)]
+        backups = backups_of(build_dir)
     except OSError:
         return None
-    folders = [build_dir] + ([os.path.join(parent, n) for _, n in sorted(backups, reverse=True)] if only_a_record(build_dir) else [])
+    folders = [build_dir] + (backups if only_a_record(build_dir) else [])
     for folder in folders:
         why = why_not_previous(folder, src_dir, app_access, with_runtime, build_dir)
         if why is None:
             return folder
         log.info("%s can't be used instead: %s", folder, why)
     return None
+
+
+def backups_of(build_dir):
+    """What swap_in moved aside and could not put back (phoenix-<ver>.old-...), newest first. Raises OSError."""
+    parent, name = os.path.split(build_dir)
+    found = [(tuple(int(x) for x in n.rsplit(".old-", 1)[1].split("-")), n) for n in os.listdir(parent)
+             if os.path.normcase(n).startswith(os.path.normcase(name) + ".old-") and LEFTOVER_RE.fullmatch(n)]
+    return [os.path.join(parent, n) for _, n in sorted(found, reverse=True)]
 
 
 def only_a_record(build_dir):
@@ -485,22 +491,33 @@ def put_back(backup, build_dir):
     """Give a backup its name again, before the clean-up after the next good build takes it for a leftover
     (LEFTOVER_RE). The caller has launcher.lock, as every clean-up does. The record of the failed build
     that took its place stays, as build.failed.json, so that build isn't tried again at every start.
-    Raises OSError."""
+    Raises OSError; the record is where it was then."""
     failed = None
     if os.path.isdir(build_dir):       # only_a_record
         record = os.path.join(build_dir, "build.json")
         with open(record, "rb") as f:
             failed = f.read()
         os.remove(record)
-        os.rmdir(build_dir)
-    for i in range(20):     # a virus scanner may be looking at it
-        try:
-            os.rename(backup, build_dir)
-            break
-        except PermissionError:
-            if i == 19:
-                raise
-            time.sleep(0.05)
+    try:
+        if failed is not None:
+            os.rmdir(build_dir)
+        for i in range(20):     # a virus scanner may be looking at it
+            try:
+                os.rename(backup, build_dir)
+                break
+            except PermissionError:
+                if i == 19:
+                    raise
+                time.sleep(0.05)
+    except OSError:
+        if failed is not None:
+            try:
+                os.makedirs(build_dir, exist_ok=True)
+                with open(record, "xb") as f:
+                    f.write(failed)
+            except OSError as e:
+                log.warning("the failed build is tried again at the next start: %s", e)
+        raise
     log.info("%s is %s again", backup, build_dir)
     if failed is not None:
         try:
@@ -1406,10 +1423,16 @@ def start_previous(a, src, folder, dst, retry):
 
 
 def tidy_state(st):
-    """Forget failures and crashes of builds that are gone (Discord or Cinder moved on)."""
+    """Forget failures and crashes of builds that are gone (Discord or Cinder moved on). A build that is only
+    left in a backup isn't gone: previous_build may offer it, unless it crashed."""
+    def gone(build_dir):
+        try:
+            return not os.path.isdir(build_dir) and not backups_of(build_dir)
+        except OSError:
+            return True
     for d in [d for d in st["failed"] if not os.path.isdir(d)]:
         del st["failed"][d]
-    for k in [k for k in st["crashes"] if not os.path.isdir(k.split("|", 1)[0])]:
+    for k in [k for k in st["crashes"] if gone(k.split("|", 1)[0])]:
         del st["crashes"][k]
 
 
