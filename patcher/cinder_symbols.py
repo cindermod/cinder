@@ -265,6 +265,9 @@ GROUPS = [
         ("menu_chain_set_click", "wl", ""),
         ("menu_chain_push", "wl", ""),
         ("menu_chain_alloc", "l", ""),                 # Linux: __rust_alloc(size, align), where Windows has rc_alloc
+        ("menu_emoji_records_build", "l", ""),         # Linux since 2.0.101989: the picker's menu, of the server menu's records
+        ("menu_emoji_records_click", "l", ""),
+        ("menu_emoji_records_click_2", "l", ""),
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
@@ -380,6 +383,9 @@ LINUX_RUST_ONLY = (
     "menu_chain_set_click",
     "menu_chain_push",
     "menu_chain_alloc",
+    "menu_emoji_records_build",
+    "menu_emoji_records_click",
+    "menu_emoji_records_click_2",
     "toast_show",
     "click_row_render",
     "click_msg_edit_handler",

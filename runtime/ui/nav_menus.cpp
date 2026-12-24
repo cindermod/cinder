@@ -71,7 +71,8 @@ using fn20 = R20(__fastcall*)(ARGS20);
 enum Fn { USER_BUILD, CHAN_BUILD, GDM_BUILD, FINISH_A, GUILD_BUILD, GUILD_FINISH, GUILD_CLICK,
           ITEM_NEW, PUSH_A, GUILD_ITEM_NEW, PUSH_B, USER_COLLECT, EMOJI_BUILD, CHAIN_ITEM_NEW, CHAIN_ICON,
           CHAIN_SET_CLICK, CHAIN_PUSH, RC_ALLOC, ROLE_ITEM, ROLE_OPEN, PROFILE_ACTIONS, PROFILE_OPEN, SEARCH_BUILD,
-          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS, kFns };
+          GROW_A, GROW_B, ITEM_INNER, KIND_BUILD, USER_BUILD_GUILD, USER_BUILD_MEMBERS,
+          EMOJI_RECORDS, EMOJI_RECORDS_CLICK, EMOJI_RECORDS_CLICK_2, kFns };
 // Symbol names (vp-symbols.json), indexed by Fn.
 const char* const kDef[kFns] = {
     "menu_user_build", "menu_channel_build", "menu_gdm_build", "menu_finish", "menu_guild_build",
@@ -99,6 +100,9 @@ const char* const kDef[kFns] = {
     // menu_user_build two builders loop over the kinds themselves, (out, user, guild, ...): the one
     // menu_user_build is registered with, and the guild settings members page's.
     "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+    // Linux 2.0.101989 and later: the emoji picker's menu as a list of the server menu's records, and the
+    // two functions that run a click in it (the picker's and the other place it opens from).
+    "menu_emoji_records_build", "menu_emoji_records_click", "menu_emoji_records_click_2",
 };
 uint8_t* g_fn[kFns];
 fn20 g_orig[kFns];
@@ -118,6 +122,7 @@ bool g_inner = false;                          // no wrapper: the constructor it
 bool g_check = false;                          // off the baseline: read back every item made
 bool g_ok_a = false;                           // user/channel items can be made and pushed (install)
 bool g_guild_on = false;                       // the server menu takes plugin items (install)
+bool g_emoji_on = false;                       // the emoji picker's menu does (install)
 
 // ---- which menu is being built (per UI thread)
 struct Ctx { const char* nav = nullptr; u64 a = 0, b = 0; bool done = false; };
@@ -556,6 +561,11 @@ void append_b(void* vec, const Ctx& c) {
             if (g_guild_actions.size() > 512) g_guild_actions.clear();
             g_guild_actions[id] = {it.plugin, it.id, it.native};
         }
+        // Where Phoenix writes an emoji record's icon (`mov word ptr [rsi + 0x496], 0x258`: the star).
+        if (g_item_b == 0x4b0 && strcmp(c.nav, "expression-picker") == 0) {
+            const int icon = it.icon.empty() ? -1 : phoenix_icon(it.icon);
+            if (icon >= 0) *(uint16_t*)(buf + 0x496) = (uint16_t)icon;
+        }
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
 }
@@ -568,24 +578,29 @@ R20 __fastcall guild_finish_hook(ARGS20) {
     return g_orig[GUILD_FINISH](PASS20);
 }
 
+// Runs the plugin item with this id; false: the id isn't one of ours.
+bool record_click(const char* nav, u64 ptr, u64 len) {
+    char id[256];
+    if (!ptr || len <= sizeof kGuildPrefix - 1 || len >= sizeof id || !read_bytes((const void*)ptr, id, (size_t)len) ||
+        memcmp(id, kGuildPrefix, sizeof kGuildPrefix - 1) != 0) return false;
+    id[len] = 0;
+    GuildAction target;
+    {
+        std::lock_guard<std::mutex> lk(g_guild_mu);
+        auto f = g_guild_actions.find(id);
+        if (f != g_guild_actions.end()) target = f->second;
+    }
+    if (!target.plugin.empty()) {
+        vp_log("menus: click %s (%s)", target.id.c_str(), target.plugin.c_str());
+        run_item(nav, target.plugin, target.id, target.native);
+    }
+    return true;
+}
+
 // The dispatcher gets the clicked item's id as (ptr, len) in arguments 5 and 6 and returns what
 // Phoenix should do; an unknown id falls through to "nothing".
 R20 __fastcall guild_click_hook(ARGS20) {
-    char id[256];
-    size_t len = (size_t)a6;
-    if (a5 && len > sizeof kGuildPrefix - 1 && len < sizeof id && read_bytes((const void*)a5, id, len) &&
-        memcmp(id, kGuildPrefix, sizeof kGuildPrefix - 1) == 0) {
-        id[len] = 0;
-        GuildAction target;
-        {
-            std::lock_guard<std::mutex> lk(g_guild_mu);
-            auto f = g_guild_actions.find(id);
-            if (f != g_guild_actions.end()) target = f->second;
-        }
-        if (!target.plugin.empty()) {
-            vp_log("menus: click %s (%s)", target.id.c_str(), target.plugin.c_str());
-            run_item("guild-context", target.plugin, target.id, target.native);
-        }
+    if (record_click("guild-context", a5, a6)) {
         // Let Phoenix finish the click as for an id it does not know: no action of its own, and the
         // value it returns for that (returning anything ourselves would mean one of its actions).
         static const char kUnknown[] = "cinder";
@@ -732,6 +747,37 @@ R20 __fastcall emoji_build_hook(ARGS20) {
     }
     return r;
 }
+
+#if defined(__linux__)
+// The same menu as a list of records: (out Vec<record>, &emoji, whether it has an image link), the emoji's
+// id a String at +0x18 (none: u64::MAX, a standard emoji) and at +0x60 whether it is a sticker.
+R20 emoji_records_hook(ARGS20) {
+    R20 r = g_orig[EMOJI_RECORDS](PASS20);
+    if (g_failed_b || !a1) return r;
+    u64 str[3] = {}, id = 0;
+    char text[24] = {};
+    uint8_t sticker = 1;
+    if (!read_bytes((const void*)(a2 + 0x60), &sticker, 1) || sticker || !read_bytes((const void*)(a2 + 0x18), str, sizeof str)) return r;
+    if (str[0] != ~0ull && str[2] && str[2] < sizeof text && read_bytes((const void*)str[1], text, (size_t)str[2]))
+        for (const char* p = text; *p >= '0' && *p <= '9'; p++) id = id * 10 + (u64)(*p - '0');
+    append_b((void*)a1, Ctx{"expression-picker", snowflake(id) ? id : 0, 0});
+    tooltip_note_menu();
+    return r;
+}
+
+// (&state, &SmolStr id, &mut App): an id Phoenix doesn't know does nothing there.
+template <int I>
+R20 emoji_records_click_hook(ARGS20) {
+    uint8_t s[24];
+    if (a2 && read_bytes((const void*)a2, s, sizeof s)) {
+        const u64 ptr = *(const u64*)(s + 8), len = *(const u64*)(s + 16);
+        // inline up to 23 bytes; 24: a &'static str; 25: an Arc<str>, behind its two counts
+        if (s[0] <= 23) record_click("expression-picker", a2 + 1, s[0]);
+        else if (s[0] == 24 || s[0] == 25) record_click("expression-picker", s[0] == 25 && ptr ? ptr + 16 : ptr, len);
+    }
+    return g_orig[I](PASS20);
+}
+#endif
 
 // ---- the role menu (right-click on a role in a profile; Vencord's "dev-context" with props { id })
 // Its only item, "Copy Role ID", is made by `role_item(out, role id)`; the caller then puts it in a
@@ -919,6 +965,8 @@ bool nav_menus_install() {
     }
     for (int f = 0; f < kFns; f++) {
         // A build has either these three or what they were inlined from.
+        // An older map, and every Windows one, has no emoji records: the emoji menu's own line says so.
+        if (f >= EMOJI_RECORDS) continue;
         const Fn instead = f == ITEM_NEW ? ITEM_INNER : f == PUSH_A ? GROW_A : f == PUSH_B ? GROW_B : kFns;
         if (g_fn[f] || (instead != kFns && g_fn[instead]) || (f >= KIND_BUILD && kinds_optional)) continue;
 #if defined(__linux__)
@@ -964,9 +1012,17 @@ bool nav_menus_install() {
     }
     if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && learn_chain() && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
-        menus++;
-    else
-        vp_log("menus: no plugin items in the emoji menu on this build");
+        g_emoji_on = true;
+#if defined(__linux__)
+    // Since 2.0.101989 Phoenix has that builder and one that makes records; the picker uses the records
+    // (seen in the running client), so without them nothing shows there.
+    g_emoji_on = b && g_fn[EMOJI_RECORDS] && g_fn[EMOJI_RECORDS_CLICK] && g_fn[EMOJI_RECORDS_CLICK_2] &&
+                 hook(EMOJI_RECORDS_CLICK, (void*)&emoji_records_click_hook<EMOJI_RECORDS_CLICK>) &&
+                 hook(EMOJI_RECORDS_CLICK_2, (void*)&emoji_records_click_hook<EMOJI_RECORDS_CLICK_2>) &&
+                 hook(EMOJI_RECORDS, (void*)&emoji_records_hook);
+#endif
+    if (g_emoji_on) menus++;
+    else vp_log("menus: no plugin items in the emoji menu on this build");
     // The role, profile "..." and search result menus use the user menu's items (made and pushed as
     // there, each read back off the baseline).
     if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {
@@ -982,6 +1038,7 @@ bool nav_menus_install() {
 }
 
 bool nav_menus_guild_on() { return g_guild_on; }
+bool nav_menus_emoji_on() { return g_emoji_on; }
 
 // Phoenix's full profile of a user from a click handler of Cinder's own (a settings page button). Not possible
 // yet: such a click gets the App, not the Context a menu item's click gets, and a stand-in for it faulted on

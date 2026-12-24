@@ -69,6 +69,12 @@
 //!     menu_chain_alloc the allocator the functions calling it make their RcBox with
 //!     (`mov edi, size; mov esi, 8; call`): Phoenix's __rust_alloc(size, align), which returns null
 //!     when out of memory. Linux has no rc_alloc (align, size) that aborts instead.
+//!   - the same menu as a list of the server menu's records, what the picker shows since 2.0.101989:
+//!     menu_emoji_records_build(out Vec, &emoji, has image link), the other function with the labels
+//!     and the record ids "favorite" and "copy-image-link", pushing with menu_guild_items_grow and
+//!     making records with menu_guild_item_new, the emoji's id an Option<String> at +0x18 and the
+//!     sticker flag at +0x60; menu_emoji_records_click and .._click_2(&state, &SmolStr id, &mut App),
+//!     the two functions comparing an id with those (one for each place the menu opens from).
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
@@ -85,6 +91,13 @@ pub struct NavMenus {
     search: R<u64>,
     role: R<Role>,
     emoji: R<Emoji>,
+    records: R<EmojiRecords>,
+}
+
+#[derive(Clone)]
+pub struct EmojiRecords {
+    build: u64,
+    clicks: [u64; 2],
 }
 
 #[derive(Clone)]
@@ -160,6 +173,9 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_chain_set_click" => m.emoji.clone()?.set_click,
         "menu_chain_push" => m.emoji.clone()?.push,
         "menu_chain_alloc" => m.emoji.clone()?.alloc,
+        "menu_emoji_records_build" => m.records.clone()?.build,
+        "menu_emoji_records_click" => m.records.clone()?.clicks[0],
+        "menu_emoji_records_click_2" => m.records.clone()?.clicks[1],
         _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
     })
 }
@@ -301,7 +317,51 @@ fn search(s: &Scan) -> R<NavMenus> {
     let profile = profile_actions(s, &chan);
     let search = search_result(s, &chan);
     let role = role_menu(s, &chan);
-    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s), search, role, emoji: emoji_menu(s) })
+    let guild = guild_menu(s);
+    let records = emoji_records(s, &guild);
+    Ok(NavMenus { chan, user: user_menu(s), profile, guild, search, role, emoji: emoji_menu(s), records })
+}
+
+fn emoji_records(s: &Scan, guild: &R<Guild>) -> R<EmojiRecords> {
+    let g = guild.clone().map_err(|_| Miss::Error("menu_emoji_records_build: menu_guild_items_grow not known".into()))?;
+    let size = grow_size(s, g.items_grow).ok_or_else(|| Miss::Error("menu_emoji_records_build: no record size".into()))?;
+    let labels = &s.string_funcs("Copy Emoji Image Link") & &s.string_funcs("Favorite Emoji");
+    let mut found = BTreeSet::new();
+    for f in labels {
+        let p = pushes(s, f)?;
+        if p.is_empty() || p.iter().any(|x| x.0 != g.items_grow || x.1 != size) || !callees(s, f)?.contains(&g.item_new) { continue; }
+        if emoji_argument(body(s, f)?.as_slice()) { found.insert(f); }
+    }
+    let build = one(found, "menu_emoji_records_build (the emoji menu made of the server menu's records)")?;
+    // movabs r, "copy-ima"
+    let mut clicks = Vec::new();
+    for f in s.lx_scan(r"[\x48\x49][\xb8-\xbf]copy-ima", Some(0x800), None).into_keys() {
+        if emoji_click(body(s, f)?.as_slice()) { clicks.push(f); }
+    }
+    match clicks[..] {
+        [a, b] => Ok(EmojiRecords { build, clicks: [a, b] }),
+        _ => miss!("menu_emoji_records_click: {} functions run a click of the emoji menu, not 2", clicks.len()),
+    }
+}
+
+/// Whether the builder keeps its second argument first thing and reads the emoji off it: the sticker
+/// flag, a byte at +0x60, and the id, an Option<String> at +0x18.
+fn emoji_argument(ins: &[Ins]) -> bool {
+    let Some(r) = ins.iter().take(16).find_map(|x| (x.mnemonic == "mov").then(|| rmatch(r"^(r\w+), rsi$", &x.op_str).map(|m| m[1].to_string())).flatten()) else { return false };
+    ins.iter().take(16).any(|x| x.mnemonic == "mov" && x.op_str.ends_with(", byte ptr [rsi + 0x60]"))
+        && ins.iter().any(|x| x.mnemonic == "cmp" && matches!(x.op_str.strip_prefix(&format!("qword ptr [{r} + 0x18], ")), Some("-1" | "0xffffffffffffffff")))
+}
+
+/// Whether this runs a click of that menu: (&state, &SmolStr id, &mut App), the id's text read before
+/// anything else (`mov rdi, rsi; call`), its length in rdx, then compared with the menu's own ids.
+fn emoji_click(ins: &[Ins]) -> bool {
+    let has = |v: u64| ins.iter().any(|x| x.mnemonic == "movabs" && x.op_str.ends_with(&format!(", {v:#x}")));
+    let word = |t: &[u8; 8]| has(u64::from_le_bytes(*t));
+    let Some(k) = ins.iter().position(|x| x.mnemonic == "call") else { return false };
+    let args = ins[..k].iter().any(|x| x.mnemonic == "mov" && x.op_str == "rdi, rsi")
+        && ins[..k].iter().any(|x| x.mnemonic == "mov" && rmatch(r"^r\w+, rdx$", &x.op_str).is_some());
+    args && ins.get(k + 1).is_some_and(|x| x.mnemonic == "cmp" && x.op_str.starts_with("rdx, "))
+        && word(b"favorite") && word(b"unfavori") && word(b"copy-ima") && word(b"devmode-")
 }
 
 fn emoji_menu(s: &Scan) -> R<Emoji> {
@@ -714,5 +774,25 @@ mod tests {
         assert_eq!(opener_slot(&with("mov rdi, r12", "mov rdi, rbx"), 0x5000), None);       // another first argument
         assert_eq!(opener_slot(&with("mov rcx, r15", "mov rcx, r14"), 0x5000), None);       // not the App
         assert_eq!(opener_slot(&with("movss xmm1, dword ptr [rsp + 0xc]", "nop"), 0x5000), None);
+    }
+
+    #[test]
+    fn the_emoji_menu_of_records_and_its_clicks() {
+        let code = |lines: &[String]| -> Vec<Ins> {
+            lines.iter().enumerate().map(|(i, l)| {
+                let (m, o) = l.split_once(' ').unwrap_or((l, ""));
+                Ins { address: i as u64, size: 1, mnemonic: m.into(), op_str: o.into() }
+            }).collect()
+        };
+        let swap = |lines: &[&str], from: &str, to: &str| -> Vec<Ins> { code(&lines.iter().map(|l| l.replace(from, to)).collect::<Vec<_>>()) };
+        let build = ["mov ebp, edx", "mov r14, rsi", "mov rbx, rdi", "mov r15b, byte ptr [rsi + 0x60]", "cmp qword ptr [r14], -1", "cmp qword ptr [r14 + 0x18], -1"];
+        assert!(emoji_argument(&swap(&build, "", "")));
+        assert!(!emoji_argument(&swap(&build, "[r14 + 0x18]", "[r14 + 0x20]")));   // the id is elsewhere
+        assert!(!emoji_argument(&swap(&build, "[rsi + 0x60]", "[rsi + 0x68]")));   // and the sticker flag
+        let click = ["mov rbx, rdx", "mov r15, rsi", "mov r14, rdi", "mov rdi, rsi", "call 0x5000", "cmp rdx, 9", "movabs rcx, 0x657469726f766166",
+                     "movabs rcx, 0x2d65646f6d766564", "movabs rcx, 0x616d692d79706f63", "movabs rcx, 0x69726f7661666e75"];
+        assert!(emoji_click(&swap(&click, "", "")));
+        assert!(!emoji_click(&swap(&click, "mov rdi, rsi", "mov rdi, rdx")));      // the id isn't the second argument
+        assert!(!emoji_click(&swap(&click, "0x2d65646f6d766564", "0x1")));         // another menu's ids
     }
 }

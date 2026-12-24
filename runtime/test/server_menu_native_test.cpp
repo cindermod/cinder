@@ -1,5 +1,5 @@
 // Whether plugins can add to the menu of a server (ui/nav_menus.cpp nav_menus_guild_on, behind
-// __native.serverMenus): only when everything it needs was found and hooked. Without Phoenix: symbols,
+// __native.serverMenus) and, with the same records, to the emoji picker's: only when everything it needs was found and hooked. Without Phoenix: symbols,
 // MinHook and the parts around it are stubbed below.
 //   sh test/server_menu_native_test.sh   (from runtime/; Linux x86-64)
 #include <windows.h>
@@ -15,6 +15,7 @@
 
 bool nav_menus_install();
 bool nav_menus_guild_on();
+bool nav_menus_emoji_on();
 
 static std::string g_missing;   // the symbol this build lacks
 static uint8_t g_code[16], g_build[16];
@@ -27,7 +28,7 @@ bool cinder_is_baseline() { return false; }
 int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_symbol_opt(const char* name) {
     const std::string n = name;
-    if (n == g_missing || n.rfind("menu_guild_", 0) != 0 || n == "menu_guild_items_push") return nullptr;   // (never on Linux)
+    if (n == g_missing || (n.rfind("menu_guild_", 0) != 0 && n.rfind("menu_emoji_records_", 0) != 0) || n == "menu_guild_items_push") return nullptr;   // (never on Linux)
     return n == "menu_guild_items_grow" ? g_grow : n == "menu_guild_build" ? g_build : g_code;
 }
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID, LPVOID*) { return g_hook_fails && target == g_build ? MH_ERROR_UNSUPPORTED_FUNCTION : MH_OK; }
@@ -57,7 +58,8 @@ int main(int argc, char** argv) {
     else if (how != "all") g_missing = how;
     bool before = nav_menus_guild_on();
     nav_menus_install();
-    bool ok = !before && nav_menus_guild_on() == (how == "all");
-    printf("%s %s: %s\n", ok ? "PASS" : "FAIL", how.c_str(), nav_menus_guild_on() ? "on" : "off");
+    const bool emoji = how.rfind("menu_emoji_", 0) == 0;   // the server menu needs none of these
+    bool ok = !before && nav_menus_guild_on() == (how == "all" || emoji) && nav_menus_emoji_on() == (how == "all" || how == "hook");   // "hook" is the server menu's builder alone
+    printf("%s %s: server %s, emoji %s\n", ok ? "PASS" : "FAIL", how.c_str(), nav_menus_guild_on() ? "on" : "off", nav_menus_emoji_on() ? "on" : "off");
     return ok ? 0 : 1;
 }
