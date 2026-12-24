@@ -43,7 +43,7 @@ def made(tmp_path_factory):
 def files_in(release):
     version = json.loads((release / "manifest.json").read_text())["version"]
     with tarfile.open(release / version / "cinder-linux-x86_64.tar.gz") as t:
-        return {m.name: t.extractfile(m).read() for m in t.getmembers()}
+        return {m.name: file.read() for m in t.getmembers() if (file := t.extractfile(m))}
 
 
 def test_the_releases_are_signed_with_the_made_up_key_only(made):

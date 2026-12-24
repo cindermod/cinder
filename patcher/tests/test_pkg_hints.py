@@ -145,7 +145,7 @@ def test_the_same_file_is_known_without_cmp():
     """Fedora's and Arch's small systems have no cmp: the user's own `discord` was then never saved and the install failed."""
     with tempfile.TemporaryDirectory() as t:
         path = fake_tools(t)
-        os.symlink(shutil.which("sha256sum") or shutil.which("shasum"), os.path.join(path, "sha256sum"))
+        os.symlink(shutil.which("sha256sum") or shutil.which("shasum") or "none", os.path.join(path, "sha256sum"))
         for name, text in (("a", "one"), ("b", "one"), ("c", "two")):
             with open(os.path.join(t, name), "w") as f:
                 f.write(text)

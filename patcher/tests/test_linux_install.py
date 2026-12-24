@@ -306,7 +306,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
                              ("none", f"Please install {packages} with your distribution's package manager\n")):
             os.rename(os.path.join(tools, last), os.path.join(tools, command))
             last = command
-            r = subprocess.run([shutil.which("sh"), script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            r = subprocess.run(["/bin/sh", script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             said = r.stdout + r.stderr
             assert r.returncode == 1 and "Cinder needs: curl awk find gzip. " + how in said and "not found" not in said, said
 

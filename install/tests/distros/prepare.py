@@ -100,7 +100,8 @@ def bundle(source, target, build, key_source, broken):
     replaced = {"VERSION": (build + "\n").encode(), "patcher/updater.py": key_source}
     with tarfile.open(source, "r:gz") as old, tarfile.open(target, "w:gz", compresslevel=1) as new:
         for member in old.getmembers():
-            data = old.extractfile(member).read() if member.isfile() else None
+            file = old.extractfile(member) if member.isfile() else None
+            data = file.read() if file else None
             if data is not None:
                 data = replaced.pop(member.name, data)
                 if broken and member.name == "libcinder.so":
@@ -143,7 +144,7 @@ def prepare(source, out):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--bundle", required=True, help="cinder-linux-x86_64.tar.gz of make_manifest.py --collect")
     ap.add_argument("--out", required=True, help="a new or empty folder")
     a = ap.parse_args()
