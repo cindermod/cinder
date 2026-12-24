@@ -106,6 +106,16 @@ def test_a_job_runs_every_test():
     assert listed <= set(checks.tests())          # and no entry outlives its test
 
 
+def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
+    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_linux_start_lock.py", "patcher/tests/test_sanitize_preload.py"):
+        kind = checks.tests()[t]
+        assert [checks.why_not(t, kind, on) for on in ("linux", "windows", "mac")] == [None, "for Linux", "for Linux"], t
+        assert checks.wanted(t, checks.JOBS["linux"][1].split(","), False), t
+    unix, windows = "patcher/tests/test_linux_launcher_recovery.py", "launcher/tests/test_app_swap.py"
+    assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
+    assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
+
+
 def test_a_test_that_no_job_runs_is_red(monkeypatch, capsys):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.setitem(checks.JOBS, "website", ("linux", "js", False))
