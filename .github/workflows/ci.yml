@@ -55,7 +55,7 @@ jobs:
           sudo sysctl -w vm.mmap_rnd_bits=28
           python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py tools/test_patchmap.py tools/test_discord_manifests.py runtime/tools/test_qjs_stamp.py runtime/tools/test_cl_build.py
           python3 -m pytest -q -rs tools/test_allmaps.py tools/test_unpack_limits.py tools/test_ownfolder.py tools/test_mappipeline.py tools/test_maplinux.py tools/test_mapjob.py tools/test_mapsign.py tools/test_mapai.py tools/test_mapsetup.py tools/test_mapbehind.py tools/test_map_rollover.py tools/test_mapkey.py tools/test_mapneeds.py tools/test_mappublish.py tools/test_mapshape.py tools/test_mapverify.py
-          python3 -m pytest -q -rs install/tests tools/test_dl_page.py tools/test_package_address.py tools/test_release.py tools/test_bench_compare.py
+          python3 -m pytest -q -rs install/tests tools/test_dl_page.py tools/test_package_address.py tools/test_release.py tools/test_bench_compare.py tools/test_live_bench.py
       - name: Installer dry runs
         run: |
           python3 install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"

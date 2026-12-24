@@ -42,6 +42,8 @@ It fills in the login form and opens #general; Ctrl+C ends it. The options that 
 | `--no-cinder` | Discord alone, to compare |
 | `--plugins A,-B` | plugins on and off, kept in the folder; `--plugins=-B` when the first one goes off. A name that no plugin has is pointed out |
 | `--settings FILE` | a Cinder settings.json to put over the folder's |
+| `--installed` | the Cinder that `linux.py --install` put into the folder's home, started by its launcher |
+| `--keyring` | with a keyring, so the login is kept from start to start. Needs gnome-keyring |
 | `--quiet` | nobody types or writes on their own |
 | `--wayland` | the client in weston, which fills the display |
 | `--repo DIR`, `--runtime FILE` | another checkout or build |
@@ -80,12 +82,21 @@ HTTP on 127.0.0.1, the port is in `rig.json`. Channels and people go by name or 
 | `GET /messages?channel=general&limit=5` | what is stored |
 | `POST /event {t, d}` | any gateway event, as is |
 | `POST /message {channel, author, content, ...}` | somebody writes; other fields go into the message |
+| `POST /history {channel, count}` | older messages before the channel's own, to scroll through |
 | `POST /typing {channel, author}`, `POST /reaction {channel, message, author, emoji, remove}` | |
 | `POST /presence {user, status, activities}` | |
 | `POST /voice {user, channel, self_mute, ...}` | joins, moves, or leaves with `channel: null` |
 | `POST /call {channel, end}` | a friend calls |
 | `POST /reconnect {fresh}` | the client has to resume, or log in again |
 | `POST /ready {field: value}` | put over READY at the next login |
+
+## How fast it is
+
+    python3 runtime/test/live/bench.py --phoenix ~/.local/opt/discord-phoenix --folder ~/cinder-bench
+
+Discord alone, Cinder as installed and Cinder with every plugin on take turns: start, idle, scrolling, 20 messages a
+second, changing channels, typing, minutes of traffic. It takes about two hours and wants a machine that does nothing
+else; `--only start --runs 5` is a short part. What it found and how it counts: [benchmarks.md](../../../docs/benchmarks.md#in-the-real-client).
 
 ## Files
 
@@ -96,7 +107,7 @@ client. Ids of servers, channels, roles and people are the same on every start, 
 
 ## Known gaps
 
-- The login isn't kept: there is no keyring in the rig. The bar in which the client says so is closed by `run.py`,
+- The login isn't kept, except with `--keyring`: there is no keyring in the rig. The bar in which the client says so is closed by `run.py`,
   also the one that offers the last voice channel again.
 - Voice: a joined channel says "Voice Connected", and other people's voice states and calls show. Nobody makes a sound,
   no stream has a picture, and there is no key exchange for the end-to-end encryption.

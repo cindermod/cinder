@@ -187,7 +187,8 @@ line then says not to share it.
 12 MB, 50 messages of history, the message menu, the message cache, the library's size) and prints one line of JSON. It fails
 only when something became several times slower. For before and after, build `main` in a worktree of its own and give the script
 that `runtime` folder: `sh runtime/test/perf_bench.sh ../cinder-main/runtime`.
-`runtime/test/bench_compare.py` compares two builds over many runs, starts through the launcher included: [benchmarks.md](benchmarks.md).
+`runtime/test/bench_compare.py` compares two builds over many runs, starts through the launcher included, and
+`runtime/test/live/bench.py` the real client with and without Cinder: [benchmarks.md](benchmarks.md).
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
