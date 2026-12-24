@@ -344,7 +344,7 @@ def goes_into_build(f, on):
 
 
 def needs_build(picked, files):
-    """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
+    """Whether this system's runtime has to be built: something it is built from has changed, or a test uses what was built."""
     return any(goes_into_build(f, system()) for f in files) or \
         any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
 

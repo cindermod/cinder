@@ -264,6 +264,7 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert not built("windows", "installer/newest.h") and not built("windows", "patcher/phxpatch.py") and not built("windows", "docs/install.md")
     for f in ("runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
         assert built("linux", f)
+    assert built("linux", "runtime/test/linux_early_hooks_test.cpp")   # it loads out/libcinder.so
     assert built("linux", "runtime/test/init_last_test.sh") and built("linux", "runtime/test/qjs_smoke.sh")
     assert not built("linux", "runtime/test/linux_minhook_test.sh")
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
