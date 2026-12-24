@@ -1,0 +1,20 @@
+# Cinder
+
+> A client mod with plugins and themes for Phoenix, Discord's native desktop app. GPL-3.0-or-later.
+
+Read this first: what Cinder is, what is in scope, where things are and how to check your work.
+
+- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)
+
+## Documentation
+
+- [Security policy](https://raw.githubusercontent.com/cindermod/cinder/main/SECURITY.md)
+- [Writing Cinder plugins](https://raw.githubusercontent.com/cindermod/cinder/main/docs/writing-plugins.md)
+- [Plugin status in detail](https://raw.githubusercontent.com/cindermod/cinder/main/docs/plugin-status.md)
+- [Write one plugin for desktop and phone](https://raw.githubusercontent.com/cindermod/cinder/main/docs/portable-plugin/README.md)
+- [Themes](https://raw.githubusercontent.com/cindermod/cinder/main/docs/themes.md)
+- [Building and testing the runtime](https://raw.githubusercontent.com/cindermod/cinder/main/docs/building.md)
+- [Working on Cinder](https://raw.githubusercontent.com/cindermod/cinder/main/docs/development.md)
+- [Prebuilt patch maps](https://raw.githubusercontent.com/cindermod/cinder/main/docs/patch-maps.md)
+- [One-line installers](https://raw.githubusercontent.com/cindermod/cinder/main/docs/install.md)
+- [Contributing](https://raw.githubusercontent.com/cindermod/cinder/main/CONTRIBUTING.md)

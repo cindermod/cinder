@@ -1,0 +1,115 @@
+# Cinder for AI agents
+
+Read this first when you work on Cinder, write a plugin for it, or help somebody use it. It says what Cinder is, what belongs
+in it, where things are and how to check your work. It is short on purpose: follow the links for details, and trust the code
+over a text when they disagree.
+
+## What Cinder is
+
+- A client mod for **Phoenix, Discord's native desktop app**. Phoenix is written in Rust and draws its own interface.
+  There is no browser in it: no DOM, no CSS, no webpack, no Electron.
+- Plugins are TypeScript in the shape of Vencord's (`definePlugin`, `definePluginSettings`). They run in QuickJS, not in Node or a
+  browser. JSX becomes Cinder's own elements, not React.
+- C++ in `runtime/` connects the plugins to Phoenix. A **patch map** says where Discord's functions are in one exact Discord build.
+- Licence: GPL-3.0-or-later. Work from Vencord keeps its authors and its licence lines.
+
+Not the same thing: Vencord and other mods for Discord's web-based app. Their plugin ideas often carry over, their patches don't.
+
+## In scope
+
+- Plugins, new or ported, that change how Discord looks or works for the person who turned them on.
+- Themes, settings, the installers and the updater.
+- Making a feature work on another system or a newer Discord build.
+- Tests, documentation, clearer texts, accessibility, speed.
+
+## Out of scope
+
+Don't write these for Cinder, also not as an example or "only for testing":
+
+- Reading, showing, storing or sending somebody's Discord login token, password or codes.
+- Sending messages, friend requests, reactions or joins in bulk or without the person asking for each, and anything to raid or harass.
+- Getting at what Discord's server doesn't give the account, or pretending to be another account.
+- Buying things for free, or changing what others are charged.
+- Hiding from people what a plugin does: undeclared outside services, tracking, code that is loaded later and never shown.
+- Getting past virus protection, or telling people to turn it off.
+- Discord's own files, in the repository or in an example.
+
+Not sure? Tell the person you work for, so they can ask in an issue or in the [Discord server](https://discord.gg/qjFwxh7JRA)
+before you build it. A security problem never goes there: [SECURITY.md](https://raw.githubusercontent.com/cindermod/cinder/main/SECURITY.md) says how to report it.
+
+## Only people do these
+
+- Signing patch maps or releases, and handling keys.
+- Publishing a release or the website, and accepting or merging a pull request.
+- Deciding what is in scope.
+
+Prepare the work, say what is ready, and stop there. Don't open an issue or a pull request, post anything or write to anybody
+unless the person you work for told you to.
+
+## Where things are
+
+| Path | What it is |
+| --- | --- |
+| `runtime/plugins/<name>/` | One folder for each plugin, `index.ts` or `index.tsx` |
+| `runtime/js/` | The plugin API: `@api`, `@utils`, `@webpack/common`, and Cinder's own `cinder/` |
+| `runtime/core/`, `runtime/ui/`, `runtime/platform/` | The C++ side |
+| `runtime/test/` | Tests that run without Discord |
+| `patcher/`, `scanner/` | Finding Discord's functions in a new build, and patch maps |
+| `launcher/`, `install/`, `installer/` | Start, updates, install scripts, installer windows |
+| `tools/` | Checks for titles, private details, versions and tests |
+| `website/` | cinder.inimi.dev |
+| `docs/` | The details. Start with the files in the next table |
+
+| You want to | Read |
+| --- | --- |
+| write or port a plugin | [docs/writing-plugins.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/writing-plugins.md), then a small plugin such as `runtime/plugins/textReplace` |
+| know if a Vencord plugin works here | [docs/plugin-status.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/plugin-status.md) |
+| write a plugin for desktop and phone | [docs/portable-plugin/README.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/portable-plugin/README.md) |
+| write a theme | [docs/themes.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/themes.md) |
+| build Cinder | [docs/building.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/building.md), [docs/development.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/development.md) |
+| understand patch maps | [docs/patch-maps.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/patch-maps.md) |
+| help somebody install it | [docs/install.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/install.md) |
+| send a change | [CONTRIBUTING.md](https://raw.githubusercontent.com/cindermod/cinder/main/CONTRIBUTING.md) |
+
+Files in `docs/` with `research` or `plan` in their name are notes from the time they were written. Addresses and names in them
+may be old.
+
+## Write a plugin
+
+```sh
+npm ci --prefix runtime/tools
+node runtime/tools/new-plugin.mjs ShowMeTheTime --author Example
+node runtime/test/showMeTheTime_test.mjs
+node runtime/tools/build_plugins.mjs --only showMeTheTime
+```
+
+None of this needs Discord, an account or a C++ compiler. Then change the plugin and its test together.
+
+- Use only what [docs/writing-plugins.md](https://raw.githubusercontent.com/cindermod/cinder/main/docs/writing-plugins.md) lists. If it isn't there or in `runtime/js`, it doesn't exist: don't guess
+  a name from Vencord. `patches`, CSS and React components don't work.
+- Everything a plugin adds has to be gone after it is turned off.
+- Log no messages, names, ids or addresses. For an error, log the error object: `console.warn("[Name] what failed", e)`.
+- `authors` names the people whose work it is. Ask who that is. An AI is not an author.
+- Say in the description what somebody gets, and in the pull request which outside services it contacts.
+
+## Before you say it's done
+
+```sh
+node runtime/test/<name>_test.mjs                          # the tests of what you changed
+node tools/commit-title.mjs --range origin/develop..HEAD   # titles: plugin(Name): add ...
+node tools/private-check.mjs --range origin/develop..HEAD  # nothing private, no AI lines
+```
+
+- Branch from `develop`. A pull request goes against `develop` too, once your person wants one.
+- No line that credits an AI or links to a session, in commits, pull requests, issues or reviews.
+- Say what you ran and what you didn't. A test with a made-up Discord doesn't show that it works in the real one: if nobody has
+  tried it there, write that.
+
+## Help somebody use Cinder
+
+- Cinder comes only from [github.com/cindermod/cinder](https://github.com/cindermod/cinder) and
+  [cinder.inimi.dev](https://cinder.inimi.dev). Don't name any other download, and don't make up a version: look at the releases page.
+- Client mods are against Discord's terms. Say so when somebody asks whether it is safe for their account.
+- The log is `vpcore.log`: `%LOCALAPPDATA%\Cinder\` on Windows, `~/.local/share/cinder/` on Linux. On a Mac it is `cinder.log`. Tell people to read it before they
+  share it, and never ask for a login, a token or a code.
+- What Cinder contacts and stores: [SECURITY.md](https://raw.githubusercontent.com/cindermod/cinder/main/SECURITY.md#what-cinder-contacts).
