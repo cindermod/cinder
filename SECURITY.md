@@ -203,9 +203,11 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 
 | Address | When | What the request shows | Turn it off |
 | --- | --- | --- | --- |
-| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (macOS). To download a release | The file's name | The Updater plugin's settings, `cinder --updates off` on Linux |
+| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | The look every 6 hours: `cinder --updates off` on Linux, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` on Windows. The Updater plugin's switch only chooses between installing by itself and asking first |
 | `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
 | `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours to see which version is the newest, sooner when that failed or the version here is too old (Windows) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. The look every 6 hours can't be turned off |
+| `https://github.com/cindermod/cinder/releases` | The Windows installer window opens and looks for a newer installer, or downloads it when you choose so | The file's name | Use `install.ps1` |
+| PyPI, through pip | The Linux installer unpacks Phoenix and finds no Brotli decoder (`brotli`, Node.js or Python's `brotli` module) | The name of the `brotli` package, and what pip says about itself: its version, your Python, system and processor type | Install `brotli` first |
 
 As with any download, the server also sees your IP address and the name of the program that asks. No account
 data, messages, ids or plugin lists are sent.

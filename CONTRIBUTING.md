@@ -24,8 +24,9 @@ feat(core)!: drop the old symbol map format
   - For every other type the scope is optional and lowercase, e.g. `mac`, `linux`, `windows`, `core`,
     `installer`, `patcher`, `settings`, `menus`.
 - **Subject:**
-  - Imperative and lowercase: "add", "fix", "keep".
-  - A name or identifier can start it as written, e.g. `RestAPI`, `IDENTIFY`.
+  - Imperative, and it starts in lowercase: "add", "fix", "keep".
+  - An identifier can start it as written, e.g. `RestAPI`, `IDENTIFY`. A first word with only its first letter in
+    uppercase is refused, also a name such as `Discord` or `Windows`: put another word first.
   - No full stop at the end.
 - **Length:** at most 100 characters for the whole title.
 - **Breaking change:** add `!` before the colon.
@@ -115,5 +116,6 @@ python tools/version.py --full     # 0.4.2+1a2b3c4
 python tools/version.py --explain  # every step and what it bumped
 ```
 
-A copy without git history (a `git archive` tree) can't work out its version. Build it with
+The version needs the full history. In a shallow clone (`git clone --depth 1`) it comes out as 0.0.0: run
+`git fetch --unshallow` first. A copy without git history (a `git archive` tree) can't work it out either. Build it with
 `CINDER_VERSION=$(python tools/version.py)` and `CINDER_BUILD_HASH=<commit>` set from a checkout.

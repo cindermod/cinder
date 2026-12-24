@@ -9,8 +9,8 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-**There is no public release yet**, so these commands don't work for now. Until then you can
-[build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
+These commands work as soon as the [install page](https://cinder.inimi.dev/install) shows a release
+for your system. You can also [build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
 
 `https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
@@ -87,7 +87,8 @@ after you sign in again if the folder is new. Until then, use the full path, for
   release supports it. That copy doesn't update itself, and Cinder doesn't look for new Discord
   builds in the background. A copy you installed yourself is yours to update.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
-  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well.
+  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
+  plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
@@ -235,7 +236,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | (none) | (none) | Review the proposed Discord build and confirm the install. Linux can also offer to install missing prerequisites. See [Modes](#modes) for the shortcut defaults. |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to a newer build. install.sh: a stable one when the release's tested build is newer than it, a PTB or Canary one whenever its own channel has a newer build the release supports; never to another channel without `--channel`. install.ps1: to the pinned build when that is newer than it, never to a build the release was not tested with |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
-| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
+| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed. [`--purge`](#what---purge-deletes) also deletes your settings, plugins, themes, plugin data and logs |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
@@ -251,7 +252,29 @@ Passing flags through a pipe: `curl -fsSL .../install.sh | sh -s -- --mode along
 scope, so `irm | iex` leaves no functions, variables, strict mode or error preference behind and never
 closes the PowerShell window (the result is in `$LASTEXITCODE`).
 
-Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines and take the defaults.
+### What `--purge` deletes
+
+An uninstall keeps what is yours in Cinder's folder (`%LOCALAPPDATA%\Cinder`, `~/.local/share/cinder`,
+`~/Library/Application Support/Cinder`). `--purge` / `-Purge` deletes it too, and can't be undone:
+
+- **Settings**, with their backup copies.
+- **Plugins** you added: the whole `userplugins` folder.
+- **Themes:** the whole `themes` folder.
+- **Plugin data:** what plugins saved, such as messages MessageLogger wrote to a file and the notification log.
+- **Logs** of Cinder and its launcher.
+
+The scripts don't ask about this again; the installer windows do. Any other file in the folder stays, and the uninstall
+names it. Discord's own login and data stay. On Windows, Cinder for PTB or Canary uses the settings, plugins and themes
+of the Stable one: `-Purge` there deletes only its own files.
+
+### Output, log and data folder
+
+- `NO_COLOR` (set to anything), `--no-color` and `-NoColor` only take the colours away. The list of steps still updates
+  in place, and questions are still asked.
+- When the output is redirected (a file, a pipe, CI), both print plain lines, without colours. That alone doesn't answer the
+  questions: add `--yes` / `-Yes` to take the defaults.
+- Without a keyboard to ask on (no `/dev/tty`; on Windows, redirected input), both take the defaults as well.
+
 Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
 `curl | sh`. Every run's log goes on the end of `install.log` in the Cinder folder, under a header
 line with the time, the flags and how it ended (`install.log.1` holds older runs once it passes
