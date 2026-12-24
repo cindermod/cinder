@@ -290,7 +290,7 @@ GROUPS = [
         ("profile_roles_section", "wm", ""),
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
-        ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
+        ("voice_call_idle_check", "wl", ""),            # disableCallIdle: an instruction, not a function
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
@@ -300,18 +300,18 @@ GROUPS = [
         ("dm_sort_key", "w", ""),                      # pinDms
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
-        ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
+        ("spotify_auto_pause_poll", "wlm", ""),         # spotifyCrack
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
-        ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
-        ("sound_play", "w", ""),                       # notificationVolume
-        ("sound_send", "w", ""),
-        ("voice_sound_play", "w", ""),
-        ("voice_sound_loop", "w", ""),
+        ("ringtone_secret_roll", "wl", ""),             # secretRingTone: an instruction, not a function
+        ("sound_play", "wl", ""),                       # notificationVolume
+        ("sound_send", "wl", ""),
+        ("voice_sound_play", "wl", ""),
+        ("voice_sound_loop", "wl", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
@@ -319,13 +319,13 @@ GROUPS = [
         ("masked_link_download_warning", "w", ""),     # alwaysTrust
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
-        ("pending_friends_row", "w", ""),              # noPendingCount
-        ("pending_home_total", "w", ""),
-        ("message_requests_count", "w", ""),           # called, not hooked
-        ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("pending_friends_row", "wl", ""),              # noPendingCount
+        ("pending_home_total", "wl", ""),
+        ("message_requests_count", "wl", ""),           # called, not hooked
+        ("tray_icon_load", "wl", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
-        ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
-        ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
+        ("experiment_eval_bool", "wl", ""),             # core/experiments.cpp (pictureInPicture)
+        ("idle_timer_poll", "wl", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
@@ -377,6 +377,19 @@ LINUX_RUST_ONLY = (
     "shown_notice_dismiss_click",
     "shown_notice_render_ret",
     "message_notice_new",
+    "experiment_eval_bool",
+    "voice_call_idle_check",
+    "spotify_auto_pause_poll",
+    "tray_icon_load",
+    "ringtone_secret_roll",
+    "sound_play",
+    "sound_send",
+    "voice_sound_play",
+    "voice_sound_loop",
+    "pending_friends_row",
+    "pending_home_total",
+    "message_requests_count",
+    "idle_timer_poll",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -387,6 +400,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "tokio_context",
     "rest_opts_size",
     "ws_message_tag",
+    "spotify_poll_state",
+    "idle_timer_ms",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

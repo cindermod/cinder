@@ -17,6 +17,7 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("Inline decorations", "Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)"),
     ("Notices", "Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)"),
     ("Navigation menus", "Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)"),
+    ("Native plugins", "Native plugins: each turns off alone (plugins/<name>/native.cpp)"),
 ];
 
 /// Each Linux symbol (cinder_symbols.declared("l")) in declaration order: (name, its group in
@@ -151,4 +152,17 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_role_open", 13, false),
     ("menu_profile_actions_build", 13, false),
     ("menu_search_result_build", 13, false),
+    ("voice_call_idle_check", 14, false),
+    ("spotify_auto_pause_poll", 14, false),
+    ("ringtone_secret_roll", 14, false),
+    ("sound_play", 14, false),
+    ("sound_send", 14, false),
+    ("voice_sound_play", 14, false),
+    ("voice_sound_loop", 14, false),
+    ("pending_friends_row", 14, false),
+    ("pending_home_total", 14, false),
+    ("message_requests_count", 14, false),
+    ("tray_icon_load", 14, false),
+    ("experiment_eval_bool", 14, false),
+    ("idle_timer_poll", 14, false),
 ];
