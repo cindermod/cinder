@@ -14,12 +14,17 @@
 //
 // No system or Phoenix pieces, so test/token_guard_test.cpp runs it as it is. Everything here says
 // no when a text isn't what it expects: then JavaScript doesn't get it, or its changes don't count.
+#include <bit>
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
 #include "json.hpp"
+#if defined(__SSE2__) || (defined(_M_X64) && !defined(_M_ARM64EC))
+#include <emmintrin.h>
+#endif
 
 namespace token_guard {
 
@@ -43,6 +48,37 @@ inline size_t string_end(std::string_view s, size_t i) {
         from = q + 1;
     }
 }
+#if defined(__SSE2__) || (defined(_M_X64) && !defined(_M_ARM64EC))
+#define CINDER_JSON_BLOCKS 1
+// Goes over blocks of 64 bytes in which the value that is open at *i can't end, and leaves *i and *depth behind the last.
+// *i isn't in a string; true: afterwards it is. Every READY is read several times (12 MB with many servers) while
+// Discord's gateway waits. A block with a backslash is left to the caller.
+inline bool skip_blocks(std::string_view s, size_t* i, int* depth) {
+    size_t at = *i;
+    uint64_t in = 0;   // all ones in a string that goes on from the block before
+    for (; at + 64 <= s.size(); at += 64) {
+        uint64_t quotes = 0, slashes = 0, opens = 0, closes = 0;
+        for (int k = 0; k < 4; k++) {
+            const __m128i c = _mm_loadu_si128((const __m128i*)(s.data() + at + 16 * k)), low = _mm_or_si128(c, _mm_set1_epi8(0x20));
+            auto where = [k](__m128i v, char x) { return (uint64_t)(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8(x))) << (16 * k); };
+            quotes |= where(c, '"');
+            slashes |= where(c, '\\');
+            opens |= where(low, '{');     // ('[' and ']' differ from '{' and '}' by 0x20 alone)
+            closes |= where(low, '}');
+        }
+        if (slashes) break;
+        uint64_t text = quotes;     // each bit: whether the quotes up to there are odd, so it is in a string
+        for (int n = 1; n < 64; n *= 2) text ^= text << n;
+        text ^= in;
+        closes &= ~text;
+        if (*depth <= std::popcount(closes)) break;
+        *depth += std::popcount(opens & ~text) - std::popcount(closes);
+        in = (text >> 63) ? ~0ull : 0;
+    }
+    *i = at;
+    return in != 0;
+}
+#endif
 // The end of the value that starts at i, or npos. It follows brackets and strings only: what is in
 // between is for a real parser.
 inline size_t value_end(std::string_view s, size_t i) {
@@ -50,7 +86,20 @@ inline size_t value_end(std::string_view s, size_t i) {
     if (s[i] == '"') return string_end(s, i);
     if (s[i] == '{' || s[i] == '[') {
         int depth = 0;
+#ifdef CINDER_JSON_BLOCKS
+        size_t next = i;    // where to try the blocks again
+#endif
         while (i < s.size()) {
+#ifdef CINDER_JSON_BLOCKS
+            if (i >= next && depth) {
+                if (skip_blocks(s, &i, &depth)) {
+                    i = string_end(s, i - 1);
+                    if (i == std::string_view::npos) return i;
+                }
+                next = i + 64;
+                continue;
+            }
+#endif
             char c = s[i];
             if (c == '"') {
                 i = string_end(s, i);
@@ -119,29 +168,33 @@ inline bool read_frame(std::string_view s, Frame* f) {
     }
     return true;
 }
-// d.<key>, wherever and however often it is in the frame, in order: to read or change one part of a frame and leave the
-// rest, the token too, as it is. False when the frame isn't clear.
-inline bool in_d(std::string_view frame, std::string_view key, std::vector<Member>* out) {
-    Frame f;
+// d.<key> of each of `keys`, wherever and however often it is in the frame, in order: to read or change one part of a frame
+// and leave the rest, the token too, as it is. *read: the frame's own parts, if asked for. False when the frame isn't clear.
+inline bool keys_in_d(std::string_view frame, std::initializer_list<std::string_view> keys, std::vector<Member>* out, Frame* read = nullptr) {
+    Frame own, &f = read ? *read : own;
     out->clear();
     if (!read_frame(frame, &f)) return false;
     for (size_t at : f.d) {
         std::vector<Member> v;
         if (at >= frame.size() || frame[at] != '{') continue;   // (null, a number)
-        if (!members(frame, at, {key}, &v)) return false;
+        if (!members(frame, at, keys, &v)) return false;
         out->insert(out->end(), v.begin(), v.end());
     }
     return true;
+}
+inline bool in_d(std::string_view frame, std::string_view key, std::vector<Member>* out) { return keys_in_d(frame, {key}, out); }
+inline std::string type_name(const Frame& f) {
+    std::string type = f.t.size() >= 2 && f.t[0] == '"' ? detail::key_name(f.t) : std::string("(no t)");
+    if (type.size() > 64) type.resize(64);
+    return type;
 }
 // Which event a frame is (its own "t", not one further in), in *type: "(no t)" for a command without
 // one. False when it isn't clear; JavaScript doesn't get such a frame.
 inline bool event_type(std::string_view frame, std::string* type) {
     Frame f;
-    *type = "(no t)";
-    if (!read_frame(frame, &f)) return false;
-    if (f.t.size() >= 2 && f.t[0] == '"') *type = detail::key_name(f.t);
-    if (type->size() > 64) type->resize(64);
-    return true;
+    const bool clear = read_frame(frame, &f);
+    *type = clear ? type_name(f) : std::string("(no t)");
+    return clear;
 }
 // Half of a pair that a plugin cut in two ("\ud83d" alone, as JSON.stringify writes it) isn't text to
 // every reader: U+FFFD in its place, so that the rest of the answer counts.
@@ -222,11 +275,14 @@ inline bool hide_ready(std::string* text, std::string* secret) {
     secret->clear();
     return detail::hide(text, "auth_token", secret) >= 0;
 }
-// A frame's text without a new token in it: the pieces before and after each. False when the frame isn't clear.
-inline bool without_token(std::string_view frame, std::vector<std::string_view>* pieces) {
+// A frame's text without a new token in it: the pieces before and after each. *type (if given): as event_type says it.
+// False when the frame isn't clear.
+inline bool without_token(std::string_view frame, std::vector<std::string_view>* pieces, std::string* type = nullptr) {
+    Frame f;
     std::vector<Member> v;
     pieces->clear();
-    if (!in_d(frame, "auth_token", &v)) return false;
+    if (!keys_in_d(frame, {"auth_token"}, &v, &f)) return false;
+    if (type) *type = type_name(f);
     size_t from = 0;
     for (const Member& m : v) { pieces->push_back(frame.substr(from, m.at - from)); from = m.end; }
     pieces->push_back(frame.substr(from));

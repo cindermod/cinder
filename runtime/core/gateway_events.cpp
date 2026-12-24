@@ -138,10 +138,10 @@ long long frame_seq(const uint8_t* p, size_t len) {
 }
 
 // Tells one frame's text from another's, but for a new login token in it, which isn't read. Only kept for the frame
-// before, never logged. False when the frame isn't clear.
-bool frame_hash(const uint8_t* ptr, size_t len, uint64_t* hash) {
+// before, never logged. *name: the event's. False when the frame isn't clear.
+bool frame_hash(const uint8_t* ptr, size_t len, uint64_t* hash, std::string* name) {
     std::vector<std::string_view> pieces;
-    if (!token_guard::without_token({(const char*)ptr, len}, &pieces)) return false;
+    if (!token_guard::without_token({(const char*)ptr, len}, &pieces, name)) return false;
     uint64_t h = 0, w;
     auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; };
     for (std::string_view s : pieces) {
@@ -155,9 +155,10 @@ bool frame_hash(const uint8_t* ptr, size_t len, uint64_t* hash) {
     return true;
 }
 
-const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
-    bool clear = false;
-    std::string name = event_name(ptr, len, &clear);
+// known: the event's name, where it was read already ("": it wasn't).
+const std::string* on_frame_once(const uint8_t* ptr, size_t len, std::string known) {
+    bool clear = !known.empty();
+    std::string name = clear ? std::move(known) : event_name(ptr, len, &clear);
     watch_session(name, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }
@@ -207,7 +208,8 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
     static const std::string* last_repl = nullptr;
     long long seq = frame_seq(ptr, len);
     uint64_t hash = 0;
-    if (seq > 0 && !frame_hash(ptr, len, &hash)) seq = -1;
+    std::string name;
+    if (seq > 0 && !frame_hash(ptr, len, &hash, &name)) seq = -1;
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
         if (seq == last_seq && len == last_len && hash == last_hash) return last_repl;
@@ -215,14 +217,14 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
     const std::string* r;
     if (g_diag) {
         auto t0 = std::chrono::steady_clock::now();
-        r = on_frame_once(ptr, len);
+        r = on_frame_once(ptr, len, std::move(name));
         double us = us_of(std::chrono::steady_clock::now() - t0);
         std::lock_guard<std::mutex> lk(g_diag_mu);
         DiagTime& t = g_diag_times[event_name(ptr, len)];
         t.n++; t.total_us += us;
         if (us > t.max_us) { t.max_us = us; t.max_len = len; }
     } else {
-        r = on_frame_once(ptr, len);
+        r = on_frame_once(ptr, len, std::move(name));
     }
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);

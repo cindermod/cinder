@@ -225,7 +225,8 @@ class Bench:
         with open(main, "w") as f:
             f.write(STAND_IN)
         if not os.path.exists(self.tmp + "/phoenix"):
-            cxx = [os.environ.get("CXX", "g++"), "-std=c++20", "-O1"]
+            runtime = os.path.dirname(HERE)
+            cxx = [os.environ.get("CXX", "g++"), "-std=c++20", "-O1", "-I" + runtime, "-I" + runtime + "/third_party/json"]
             sh(*cxx, "-Dmain=stand_in_main", "-c", HERE + "/preload_test.cpp", "-o", self.tmp + "/preload_test.o")
             sh(*cxx, main, self.tmp + "/preload_test.o", "-o", self.tmp + "/phoenix", "-ldl", "-pthread")
         shutil.copy(self.tmp + "/phoenix", phoenix)

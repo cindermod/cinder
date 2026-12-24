@@ -2,6 +2,7 @@
 // can't send it, or Phoenix, anywhere else. Made-up tokens. Run from runtime/:
 //   test\token_guard_test.cmd  or  sh test/token_guard_test.sh
 #include <cstdio>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -129,6 +130,37 @@ int main() {
     is("... cut short", answer, "");
     hide_answer(&(answer = R"({"message":"Invalid"})"));
     is("... an error", answer, R"({"message":"Invalid"})");
+
+    {   // the end of a value, found in blocks: the same as byte by byte, wherever strings, escapes and brackets fall
+        auto slow = [](std::string_view s, size_t i) {
+            int depth = 0;
+            bool in = false;
+            for (; i < s.size(); i++) {
+                if (in) { if (s[i] == '\\') i++; else if (s[i] == '"') in = false; }
+                else if (s[i] == '"') in = true;
+                else if (s[i] == '{' || s[i] == '[') depth++;
+                else if ((s[i] == '}' || s[i] == ']') && --depth == 0) return i + 1;
+            }
+            return std::string_view::npos;
+        };
+        std::mt19937 rng(7);
+        const std::string_view plain = "a:,1 {}[]\"\"\"\xc3", escapes = "a:,1 {}[]\"\"\"\\\\\xc3";
+        int differs = 0, ended = 0;
+        for (int n = 0; n < 60000; n++) {
+            // (a run of one thing now and then: long strings, blocks without an escape, deep nesting)
+            std::string s = rng() % 2 ? "[" : "{";
+            for (int parts = 1 + (int)(rng() % 8); parts--;) {
+                const std::string_view from = rng() % 4 ? plain : escapes;
+                if (rng() % 3) for (int k = (int)(rng() % 90); k--;) s += from[rng() % from.size()];
+                else if (char c = "a[{\"}"[rng() % 5]; true) s += std::string(rng() % 200, c);
+            }
+            if (rng() % 2) s += "\"" + std::string(rng() % 80, ']');
+            const size_t want = slow(s, 0);
+            differs += detail::value_end(s, 0) != want;
+            ended += want != std::string_view::npos && want > 64;
+        }
+        ok("a value's end is the same in blocks as byte by byte", differs == 0 && ended > 1000, std::to_string(differs) + " differ, " + std::to_string(ended) + " end");
+    }
 
     printf("%d/%d passed\n", total - fails, total);
     return fails ? 1 : 0;

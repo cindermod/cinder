@@ -322,13 +322,15 @@ private:
     }
     // The account and the session of a READY. account: 0 when they can't be read.
     static void read_ready(std::string_view s, Session* is) {
-        std::vector<token_guard::Member> user, id, session;
+        std::vector<token_guard::Member> found, user, id, session;
         auto text = [&](const token_guard::Member& m) { return s[m.at] == '"' ? token_guard::detail::key_name(s.substr(m.at, m.end - m.at)) : std::string(); };
-        if (!token_guard::in_d(s, "user", &user) || user.size() != 1 || s[user[0].at] != '{' || !token_guard::members(s, user[0].at, {"id"}, &id) || id.size() != 1) return;
+        if (!token_guard::keys_in_d(s, {"user", "session_id"}, &found)) return;     // (one reading for both: it can be 12 MB)
+        for (const token_guard::Member& m : found) (m.key == "user" ? user : session).push_back(m);
+        if (user.size() != 1 || s[user[0].at] != '{' || !token_guard::members(s, user[0].at, {"id"}, &id) || id.size() != 1) return;
         const std::string n = text(id[0]);
         if (n.empty() || n.size() > 19 || n.find_first_not_of("0123456789") != n.npos) return;
         const uint64_t account = std::strtoull(n.c_str(), nullptr, 10);
-        if (account >= kNoId || !token_guard::in_d(s, "session_id", &session)) return;
+        if (account >= kNoId) return;
         is->account = account;
         if (session.size() == 1) is->id = text(session[0]);
     }
