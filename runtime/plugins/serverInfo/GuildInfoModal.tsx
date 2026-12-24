@@ -69,7 +69,7 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
                                 width: 512,
                             })}
                         />
-                        : <div style={{ width: 48, height: 48, borderRadius: 24, background: "#1e1f22", color: "#f2f3f5", fontSize: 16, display: "flex", justifyContent: "center", alignItems: "center" }}>
+                        : <div style={{ width: 48, height: 48, borderRadius: 24, background: "var(--background-tertiary, #1e1f22)", color: "var(--header-primary, #f2f3f5)", fontSize: 16, display: "flex", justifyContent: "center", alignItems: "center" }}>
                             {getGuildAcronym(guild)}
                         </div>
                     }

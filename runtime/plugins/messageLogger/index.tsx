@@ -105,11 +105,12 @@ const settings = definePluginSettings({
 
 // ---- Drawing the history ----------------------------------------------------------------------
 // Vencord: each old version, parsed as markdown, in .messagelogger-edited (dark theme:
-// brightness 80%), then a small "(edited)". Phoenix's dark theme colours with that filter applied.
-const EDITED_DIM = "#afb2b4";  // --text-default #dbdee1 at 80%
-const TEXT = "#dbdee1";        // --text-default
-const EDITED_MUTED = "#767c83"; // --text-muted #949ba4 at 80%: the "(edited)" label
-const CODE_BG = "#232428";
+// brightness 80%), then a small "(edited)". The colours of Phoenix's theme nearest to that, and
+// where the theme isn't known, its dark one with that filter applied.
+const EDITED_DIM = "var(--text-subtle, #afb2b4)";
+const TEXT = "var(--text-default, #dbdee1)";
+const EDITED_MUTED = "var(--text-muted, #767c83)";   // the "(edited)" label
+const CODE_BG = "var(--background-code, #232428)";
 const DANGER = "#da3e44";      // --status-danger (render.cpp's red)
 
 // The channel's entries, read once per drawing pass (MessageAccessories asks for every message).
