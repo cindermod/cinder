@@ -128,6 +128,10 @@ summary { color: var(--peach); cursor: pointer; padding: 12px 0; width: fit-cont
 .entries .by { margin-top:8px; font-size:.88rem; line-height:1.5 }
 .entries .by a { color:inherit; text-decoration-color:#7f84b4 }
 .entries .by a:hover { color:var(--peach) }
+.notes-switch { margin-top:18px; width:fit-content }
+#notes-help { font-size:.91rem }
+.plugin-notes { display:grid; grid-template-columns:4.6rem 1fr; gap:10px; margin-top:10px; padding-left:12px; border-left:2px solid var(--peach); font-size:.88rem; line-height:1.5 }
+.plugin-notes p + p { margin-top:4px }
 .entries dl { display:grid; grid-template-columns:repeat(3,1fr); font-size:.89rem; gap: 12px }
 dt { color:var(--sub); margin-bottom:6px }
 dd { color: #d3d4ed }

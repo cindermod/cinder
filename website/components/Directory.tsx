@@ -1,11 +1,13 @@
 'use client';
 import { useSite } from './Site';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { creditsFor } from './authors.mjs';
+import { notesFor, privacyShown, showPrivacy } from './plugin-notes.mjs';
 import names from '../generated/authors.json';
 
 const systems = ['Windows', 'macOS', 'Linux'];
 type Plugin = (string | string[])[];
+type Said = Record<string, { privacy: string[]; security: string[] }>;
 type Credit = { name: string; link: string };
 
 function Authors({ list, loading }: { list: Credit[]; loading: boolean }) {
@@ -31,13 +33,31 @@ function Authors({ list, loading }: { list: Credit[]; loading: boolean }) {
   );
 }
 
-export default function Directory({ records, date }: { records: Plugin[]; date: string }) {
+// The plugin's own sentences about security and privacy, as on Cinder's Plugins page.
+function Notes({ list }: { list: [string, string[]][] }) {
+  return list.map(([kind, texts]) => (
+    <div className="plugin-notes" key={kind}>
+      <strong>{kind}</strong>
+      <div>
+        {texts.map((text) => (
+          <p key={text}>{text}</p>
+        ))}
+      </div>
+    </div>
+  ));
+}
+
+const storage = () => localStorage;
+
+export default function Directory({ records, said, date }: { records: Plugin[]; said: Said; date: string }) {
   const site = useSite();
   const hidden = new Set<string>(site.hiddenPlugins);
   const notes: Record<string, string> = site.pluginNotes;
   const [query, search] = useState('');
   const [system, setSystem] = useState(0);
   const [rating, setRating] = useState('');
+  const [privacy, setPrivacy] = useState(true);
+  useEffect(() => setPrivacy(privacyShown(storage)), []);
   const credits = (name: string, ids: string[]): Credit[] =>
     site.authors === 'ready' ? creditsFor(name, ids, names, site) : [];
   const choices = new Set(records.map((row) => row[2][system]));
@@ -91,6 +111,23 @@ export default function Directory({ records, date }: { records: Plugin[]; date: 
           </select>
         </label>
       </div>
+      <label className="stats-switch notes-switch">
+        <input
+          type="checkbox"
+          role="switch"
+          aria-describedby="notes-help"
+          checked={privacy}
+          onChange={(e) => {
+            showPrivacy(storage, e.target.checked);
+            setPrivacy(e.target.checked);
+          }}
+        />
+        Show privacy notes
+      </label>
+      <p id="notes-help">
+        They say what a plugin sends to others and what it keeps about people and messages. Security notes always
+        show.
+      </p>
       <div className="meta">
         <span id="matches" role="status">
           {matches.length} {matches.length === 1 ? 'plugin' : 'plugins'}
@@ -105,6 +142,7 @@ export default function Directory({ records, date }: { records: Plugin[]; date: 
               <h2>{name}</h2>
               <p>{notes[String(name)] || description}</p>
               <Authors list={credits(String(name), authors as string[])} loading={site.authors === 'loading'} />
+              <Notes list={notesFor(said[String(name)], privacy) as [string, string[]][]} />
             </div>
             <dl>
               {systems.map((system, i) => (

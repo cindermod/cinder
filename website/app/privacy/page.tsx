@@ -97,6 +97,10 @@ export default function Privacy() {
                 statistics. The team’s sign-in for editing the site uses cookies too.
                 Cloudflare may set a cookie of its own when it checks that a visitor isn’t a bot.
               </p>
+              <p>
+                If you turn off “Show privacy notes” in the <a href="/library">plugin directory</a>, your browser
+                remembers that. It isn’t sent to us.
+              </p>
               <p>Links to GitHub, Discord and other sites lead to services with their own privacy rules.</p>
             </section>
             <section id="cinder">
@@ -138,6 +142,7 @@ export default function Privacy() {
               <p>
                 Only three plugins run from the start: Settings, Updater and NoTrack. NoTrack removes most of
                 Discord’s own analytics. All others are off until you turn them on, so check what one does first.
+                The <a href="/library">plugin directory</a> says at each plugin what it sends and keeps.
               </p>
             </section>
             <section id="contact">

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 import build
 import build_coverage as coverage
@@ -59,6 +60,32 @@ class SiteTests(unittest.TestCase):
         self.assertTrue(all(credited.values()))
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
+
+    def test_plugin_notes(self):
+        plugins = build.catalog()
+        notes = build.plugin_notes(plugins)
+        self.assertEqual(set(notes), {name for name, *_ in plugins})
+        self.assertIn('Google', ' '.join(notes['Translate']['privacy']))
+        texts = [text for said in notes.values() for texts in said.values() for text in texts]
+        self.assertGreater(len(texts), 30)
+        for text in texts:
+            self.assertRegex(text, r'^.{9,139}\.$')
+            self.assertNotRegex(text, r'\d{15}')   # no Discord ids
+        # Nothing but the texts leaves the source.
+        self.assertTrue(all(set(said) == {'privacy', 'security'} for said in notes.values()))
+
+    def test_unfamiliar_notes(self):
+        good = 'definePlugin({\n    privacy: [\n        { text: "Sends it.", contacts: ["a.example"] },\n    ],\n    security: [],\n});\n'
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(build, 'SOURCE', Path(tmp)):
+            (Path(tmp) / 'one').mkdir()
+            file = Path(tmp) / 'one' / 'index.ts'
+            file.write_text(good, encoding='utf-8')
+            records = [('One', '', ())]
+            self.assertEqual(build.plugin_notes(records), {'One': {'privacy': ['Sends it.'], 'security': []}})
+            for old, new in (('"Sends it."', '`Sends it.`'), ('{ text', '...more, { text'), ('    security: [],\n', '')):
+                file.write_text(good.replace(old, new), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'notes of One'):
+                    build.plugin_notes(records)
 
     def test_plugin_name_differs_from_folder(self):
         # secretRingTone ships under its longer display name in the progress table.
