@@ -436,7 +436,7 @@ function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>, u
         modalKey: `reviewdb-notification-${n.id}`,
         stillWanted: mine,
         onOpen() { shownNotifications.add(which); },
-        onCloseCallback: (seen: boolean) => { if (seen) read(); },
+        onSeen: read,
         // No modals on this build: Cinder's notice bar. Its button closes it, as the modal's buttons do.
         onUnavailable() {
             shownNotifications.add(which);

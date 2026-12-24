@@ -29,7 +29,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
-    modalOpen: () => modalsWork,
+    modalOpen: key => { if (modalsWork) queueMicrotask(() => C.modalDrawn?.(key)); return modalsWork; },
     noticeShow: (id, text, button) => { notices.push([text, button, id]); return true; },
     noticeClear: id => { cleared.push(id); },
     openUrl: url => { opened.push(url); },
@@ -436,9 +436,10 @@ const readNow = () => writes.filter(w => w[0] === "PATCH").map(w => w[1]);
 await checkAccount();
 check("only shown: not read yet, and no second window after a reconnect", [readNow(), [...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).length], [[], 1]);
 const banText = t();
-for (let i = 0; i < 11; i++) await settle();   // (one that closes by itself right away may never have been shown)
 close(modal);
 await settle();
+check("Discord closed it, maybe because it quits: not marked read yet", readNow(), []);
+for (let i = 0; i < 14; i++) await settle();
 check("ban notification: a modal with its text, OK and Appeal; marked read once closed",
     [banText.includes("Banned"), banText.includes("You were banned for spam"), banText.includes("Appeal"), readNow()], [true, true, true, ["/notifications?id=99"]]);
 await checkAccount();

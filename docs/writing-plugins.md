@@ -43,7 +43,7 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
-   before relying on context menus, slash commands or toasts.
+   before relying on message decorations or slash commands.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
@@ -327,7 +327,7 @@ Imports use Vencord's paths. What exists:
 | Module | Exports |
 |---|---|
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
-| `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting), `savedValue(name, key)` (what is saved, unchecked) |
+| `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting), `savedValue(name, key)` (what is saved, unchecked). `withPrivateSettings<...>()` also takes the names, `withPrivateSettings(["profiles"])`: an import of Vencord settings only takes over private settings it knows by name |
 | `@api/ContextMenu` | `addContextMenuPatch` (in `start()`: a patch belongs to the plugin starting; one added elsewhere is not used, and logged), `removeContextMenuPatch`, `findGroupChildrenByChildId` |
 | `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `UploadAttachmentStore` (`getUpload`, `getUploads`) and `UploadManager` (`clearAll`, `remove`): the files of commands' `ATTACHMENT` options (see `commands` below), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`, `getGuildFlags`, `isOptInEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits`, `UserAffinitiesStore` (Vencord's getters, from `GET /users/@me/affinities/v2/users`; empty until a plugin calls Cinder's `fetch(force)`, which asks once through Phoenix's client when the last answer is over an hour old and resolves to whether it holds this account's answer). On an account switch (a READY for another user) the stores drop what they knew through the old account (users stay), and `accountGeneration()` from `cinder/stores` goes up: work started for one account (a request, a lookup) can compare it when it completes and drop what isn't for the account in. A reconnect of the same account changes nothing. Answers to Phoenix's own requests made before a switch can still arrive after it (the HTTP hook can't tell which request an answer is for), so data that must not mix accounts is better asked for and checked by the plugin, `Parser` (Vencord's whole surface: `parse(content, inline?, state?)` and the other `parse*` give an array of nodes (a new array each call): code blocks (mid-line too), quotes (not nested, as Discord's), headings, `-#` subtext and lists are drawn; a line is bold only when all of it is, other markers are dropped and the words kept; spoilers show as `[spoiler]` (over several lines, or around a code block, too); an unclosed ``` is typed text; mentions, channels, roles (`state.guildId` or `state.channelId`), emoji, timestamps and masked links read as Discord shows them, and `<https://...>` as typed. Parse time is linear in the text, and parses are cached until a known user, role or channel name changes. `*ToAST` give one text node; `defaultRules`, `createReactRules()`, `combineAndInjectMentionRule` and the other rule tables never match, and can be changed) |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
@@ -357,7 +357,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), `redrawChannelNames` (the same for `channelListName` only), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -646,7 +646,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   double-click or have Backspace held (other clicks are not reported, except single ones with Ctrl held
   while RevealAllSpoilers is on: check `detail`). `event` has `detail`
   (click count), `shiftKey`, `ctrlKey`, `altKey`, `preventDefault()` and, Cinder only,
-  `cinderKeys.backspace`. Inside it, `MessageActions.startEditMessage(...)` and a
+  `cinderKeys.backspace`. `channel` is the channel as `ChannelStore` has it. Inside it, `MessageActions.startEditMessage(...)` and a
   `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
 - `__native.revealSpoilers(ids)` (Cinder only): the messages whose text spoilers are shown open, a
@@ -698,8 +698,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
   inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
-  for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
-  list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
+  for a quarter second); call `redrawChannelNames()` from `@utils/misc` when your answer changes so
+  the list is drawn again (it does nothing where Cinder can't change channel rows yet: Linux and
+  macOS). TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
 - `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
   before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
@@ -723,9 +724,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   while another run in the channel still holds a file under the same option name is refused.
   The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
   values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name
-  typed in full. Enter sends a Cinder command even while Phoenix's command picker is open, except
-  when the picker shows a match for the name (it matches loosely: `/artist` lists `/gif`): then
-  Enter picks that match, so type a space after the name.
+  typed in full, also while Phoenix's command picker highlights another one (it matches loosely:
+  `/preview a` lists `/mix`). The bot's command is still there with the arrow keys, Tab or a click.
+  On a build where Cinder's log says "a highlighted bot command goes first", Enter picks the
+  highlighted row instead, and a space after the name does not change that: press Escape first.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its

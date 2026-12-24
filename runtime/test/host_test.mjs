@@ -18,12 +18,16 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
     const C = bootCinder(base);
     const listed = C.host.features().flatMap(f => C.host.functions(f));
     // Asked by the runtime itself, in no feature (httpFallback: the desktop core's own, for a call cut off; changesHeld, accountConnected: cinder/accounts.js, no and yes where they are missing;
-    // the last three: only the desktop core has a folder for user plugins)
-    const own = new Set(["hostInfo", "guildOpen", "httpFallback", "httpGuarded", "changesHeld", "accountConnected", "commandNames", "userPluginQuestions", "userPluginAnswer", "readyMissed"]);
+    // userPluginQuestions, userPluginAnswer, readyMissed: only the desktop core has a folder for user plugins; hoverEnd: macOS doesn't have it, and @components/Button
+    // looks whether it is there, so it must get no stand-in and must not make a feature "no")
+    const own = new Set(["hostInfo", "hoverEnd", "guildOpen", "httpFallback", "httpGuarded", "changesHeld", "accountConnected", "commandNames", "userPluginQuestions", "userPluginAnswer", "readyMissed"]);
     const notListed = [...NATIVE_NAMES].filter(n => !listed.includes(n) && !own.has(n));
     // core/js.cpp's updater functions are named cinder_n_*, which the harness's table reader skips.
     check("every core/js.cpp function is in one feature", notListed, []);
     check("no function is in two features", listed.length, new Set(listed).size);
+    const mac = bootCinder(base, { without: ["hoverEnd"] });
+    check("a host without hoverEnd still has settings components", mac.host.has("settings.component"), true);
+    check("a host without hoverEnd gets no stand-in for it", typeof globalThis.__native.hoverEnd, "undefined");
     const contract = path.join(R, "host", "contract.json");
     if (fs.existsSync(contract)) {
         const { features } = JSON.parse(fs.readFileSync(contract, "utf8"));

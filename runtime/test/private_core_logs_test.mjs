@@ -18,7 +18,7 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 // a theme, or that somebody typed or received: log how many or how long instead.
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
-    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
+    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
     // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)
     "core/crashlog.cpp": ["g.name", "place((uint64_t)e->ExceptionRecord->ExceptionAddress, at, sizeof at)",
         "place(e->ExceptionRecord->ExceptionInformation[1], at, sizeof at)", "place(g.v, at, sizeof at)", "place(v, at, sizeof at)"],
@@ -27,11 +27,15 @@ const KNOWN = {
     // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
+    // problem: one of two words, "big" or "unreadable"
+    "core/import_vencord.cpp": ['*problem ? problem : "Cinder\'s plugins are off"'],
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
         "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
         // what core/log_clean.h made of a request's route
         "route.c_str()"],
     "core/links.cpp": ["name"],
+    // why: give_up() is only called with fixed string literals
+    "core/notice.cpp": ["why"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
@@ -50,10 +54,11 @@ const KNOWN = {
     "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
         "missing"],   // a part of a dropdown by its fixed name in the code (no_dropdowns)
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
-        "c.id.c_str()", "c.plugin.c_str()",
+        "c.id.c_str()", "c.plugin.c_str()", 'f == RC_ALLOC ? "menu_chain_alloc" : kDef[f]',
         '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
-    "ui/themes.cpp": ["plugin.c_str()"],
+    // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
+    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
     "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
     "platform/linux/os.cpp": ["strerror(rc)", "n", "launcher.c_str()"],
@@ -83,7 +88,8 @@ const KNOWN = {
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
     "plugins/messageLogger/logger.cpp": ["method.c_str()", "ignore_setting"],   // key: the name of one of its settings
-    "plugins/messageLogger/render.cpp": ["name"],
+    // tokens: themes_header_color(), the same names of colours or one of its fixed texts
+    "plugins/messageLogger/render.cpp": ["name", "tokens.c_str()"],
     "plugins/noSystemBadge/native.cpp": ["base"],
     "plugins/noUnblockToJump/native.cpp": ["text"],
     "plugins/showAllMessageButtons/native.cpp": ["r.c_str()"],

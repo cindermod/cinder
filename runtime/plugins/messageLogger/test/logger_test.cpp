@@ -41,7 +41,10 @@ static json entry(const char* channel, const char* id) {
     return e.is_object() && e.contains(id) ? e[id] : json();
 }
 static void settings(const char* opts) {
-    FILE* f = _wfopen(L"settings_test.json", L"wb");
+    Sleep(50);     // Cinder's own write may be as young as a tick of the file clock: the same time would look like no change
+    FILE* f = nullptr;
+    for (int i = 0; i < 100 && !(f = _wfopen(L"settings_test.json", L"wb")); i++) Sleep(100);   // a virus scanner can hold it for a moment
+    if (!f) { printf("FAIL settings_test.json can't be written: another program holds it\n"); exit(1); }
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
     Sleep(1100);   // the settings file is re-read when its time changes
@@ -79,6 +82,7 @@ static std::string tsx_default(const std::string& tsx, const char* key) {
 }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);   // a crash must not lose the lines before it
     DeleteFileW(L"msglog_test.jsonl");
     DeleteFileW(L"settings_test.json");
     cinder_settings_init(L"settings_test.json");
@@ -101,6 +105,12 @@ int main() {
         check(tsx.find("\"Whether to ignore messages by yourself\"") != std::string::npos, "index.tsx: Vencord's ignoreSelf description");
         check(tsx_default(tsx, "editsInContent") == "false", "index.tsx: the content fallback is off by default");
     }
+    check([] {
+        std::ifstream in("..\\index.tsx");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return tsx_default(ss.str(), "logDeletedAttachments") == "true";
+    }(), "index.tsx: Vencord's logDeletedAttachments, on by default");
     for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete"}) {
         const NativeHelper* n = cinder_native_helper("MessageLogger", h);
         if (!n || !n->portable) { check(false, h); }
@@ -150,7 +160,15 @@ int main() {
     check(e["deleted"] == true && e["label"] == true && e["edits"].size() == 1, "deleted: drawn label + history");
     check(feed("MESSAGE_DELETE", R"J({"t":"MESSAGE_DELETE","op":0,"d":{"id":"111","channel_id":"900"}})J").empty(), "second delete passes through");
     check(del("999").empty(), "uncached delete passes through");
-    feed("MESSAGE_DELETE_BULK", R"J({"t":"MESSAGE_DELETE_BULK","op":0,"d":{"ids":["112"],"channel_id":"901"}})J");
+    {   // Bulk deletes: kept like single ones. No injector here: the label marks what gets no frame.
+        json b = parse(feed("MESSAGE_DELETE_BULK", R"J({"t":"MESSAGE_DELETE_BULK","s":8,"op":0,"d":{"ids":["112"],"channel_id":"901"}})J"));
+        check(b["t"] == "MESSAGE_UPDATE" && b["s"] == 8 && b["d"]["id"] == "112" && entry("901", "112")["label"] == true,
+              "bulk delete of one kept message: an update in its place");
+        check(parse(feed("MESSAGE_DELETE_BULK", R"J({"t":"MESSAGE_DELETE_BULK","op":0,"d":{"ids":["112"],"channel_id":"901"}})J"))["t"] == "MESSAGE_UPDATE",
+              "the same bulk delete again: still kept");
+        check(feed("MESSAGE_DELETE_BULK", R"J({"t":"MESSAGE_DELETE_BULK","op":0,"d":{"ids":["9991","9992"],"channel_id":"901"}})J").empty(),
+              "bulk delete of unknown messages passes through");
+    }
     feed("MESSAGE_CREATE", "{broken json");
     feed("PRESENCE_UPDATE", R"J({"t":"PRESENCE_UPDATE","d":{}})J");
 
@@ -267,23 +285,174 @@ int main() {
         check(content_of(del(b.id)) == b.text && entry("900", b.id)["label"] == true, (std::string("styled delete, only ") + b.what + ": label").c_str());
         check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == false, (std::string("styled toggle, only ") + b.what + ": no label").c_str());
         check(msglog_toggle_highlight(b.id).empty() && entry("900", b.id)["label"] == true, (std::string("styled toggle back, only ") + b.what + ": label").c_str());
+        msglog_clear_history(b.id);
     }
     create("155", "45", "see https://x.y/z");
     check(content_of(del("155")) == "see" + D + " https://x.y/z" && entry("900", "155")["label"] == false, "styled delete, a word and a link: no label");
+    msglog_clear_history("155");
+    {   // deleteStyle "overlay": the message's row is red, its text keeps its colours and needs no label.
+        static bool can = true;
+        create("152", "45", "red row");
+        create("153", "45", "https://x.y/cat.gif");
+        msglog_set_can_overlay([] { return can; });
+        settings(R"("deleteStyle":"overlay")");
+        cinder_defer_drain();
+        check(msglog_overlay() && msglog_row_tint(152) == 0, "overlay: no colour behind a message that is there");
+        del("152"); del("153");
+        check(msglog_row_tint(152) == 0xF0474726 && msglog_row_tint(153) == 0xF0474726 && msglog_row_tint(999999) == 0, "overlay: a deleted message's row is red");
+        check(entry("900", "153")["label"] == false, "overlay: no label where there is no text");
+        msglog_toggle_highlight("152");
+        check(msglog_row_tint(152) == 0, "overlay: toggle highlight takes it away");
+        msglog_toggle_highlight("152");
+        check(msglog_row_tint(152) != 0, "... and puts it back");
+        can = false;   // no message row hook (macOS, or a build where a check failed)
+        check(!msglog_overlay() && msglog_row_tint(152) == 0 && entry("900", "153")["label"] == true, "overlay where rows can't be tinted: red text and label");
+        can = true;
+        settings(R"("deleteStyle":"text")");
+        check(!msglog_overlay() && msglog_row_tint(152) == 0 && entry("900", "153")["label"] == true, "back to red text: at once, for messages deleted before too");
+        settings(R"("deleteStyle":"overlay")");
+        msglog_clear_history("152");
+        check(msglog_row_tint(152) == 0, "clear history: forgotten");
+        create("153", "45", "back");
+        cinder_defer_drain();   // new messages are cached on Cinder's own thread
+        check(msglog_row_tint(153) == 0, "a message Discord sends again is not red");
+        settings("");
+        check(!msglog_overlay(), "the default is the red text");
+        msglog_set_can_overlay(nullptr);
+    }
+    {   // A bot's answer only the user sees: dismissed, it goes.
+        json d = {{"id", "151"}, {"channel_id", "900"}, {"content", "only you"}, {"flags", 64}, {"author", {{"id", "45"}, {"username", "u"}}}};
+        feed("MESSAGE_CREATE", json({{"t", "MESSAGE_CREATE"}, {"op", 0}, {"d", d}}).dump());
+        check(del("151").empty(), "an ephemeral message is not kept");
+    }
+
+    // ---- Bulk deletes -----------------------------------------------------------------------------
+    {
+        static std::vector<std::string> sent;
+        static bool can = true;
+        msglog_set_injector([](const std::string& f) { sent.push_back(f); return true; }, [] { return can; });
+        auto bulk = [](const json& ids) {
+            return parse(feed("MESSAGE_DELETE_BULK", json({{"t", "MESSAGE_DELETE_BULK"}, {"s", 9}, {"op", 0}, {"d", {{"ids", ids}, {"channel_id", "900"}}}}).dump()));
+        };
+        create("160", "45", "one"); create("161", "45", "two"); create("162", "45", "three", true);   // 162: a bot's, ignored
+        json b = bulk({"160", "9990", "161", "162"});
+        check(b["t"] == "MESSAGE_DELETE_BULK" && b["s"] == 9 && b["d"]["ids"] == json({"9990", "162"}) && b["d"]["channel_id"] == "900",
+              "bulk delete: the kept messages are taken out of it");
+        check(sent.size() == 2 && parse(sent[0])["t"] == "MESSAGE_UPDATE" && content_of(sent[0]) == "one" + D && content_of(sent[1]) == "two" + D &&
+              parse(sent[1])["d"]["id"] == "161" && !parse(sent[1]).contains("s"), "bulk delete: each kept message turns red");
+        check(entry("900", "160")["deleted"] == true && entry("900", "160")["label"] == false, "bulk delete: recorded as deleted");
+        sent.clear();
+        check(bulk({"160", "9990"})["d"]["ids"] == json({"9990"}) && sent.empty(), "bulk delete of one already deleted: stays, no second frame");
+        create("163", "45", "a"); create("164", "45", "b");
+        b = bulk({"163", "164"});
+        check(b["t"] == "MESSAGE_UPDATE" && b["s"] == 9 && b["d"]["content"] == "a" + D && sent.size() == 1 && content_of(sent[0]) == "b" + D,
+              "bulk delete of kept messages only: the first update takes its place");
+        sent.clear();
+        can = false;   // this build can't inject: the text stays plain, the label marks it
+        create("165", "45", "c");
+        b = bulk({"9990", "165"});
+        check(b["d"]["ids"] == json({"9990"}) && sent.empty() && entry("900", "165")["label"] == true, "bulk delete without injection: kept with the label");
+        msglog_set_injector(nullptr, nullptr);
+        for (const char* id : {"160", "161", "163", "164", "165"}) msglog_clear_history(id);
+        settings(R"("logDeletes":false)");
+        create("166", "45", "d");
+        check(feed("MESSAGE_DELETE_BULK", R"J({"t":"MESSAGE_DELETE_BULK","op":0,"d":{"ids":["166"],"channel_id":"900"}})J").empty(), "bulk delete with logDeletes off passes through");
+    }
+
+    // ---- Attachments an edit takes out --------------------------------------------------------------
+    settings("");
+    {
+        auto file = [](const char* id) { return json{{"id", id}, {"filename", std::string(id) + ".png"}, {"url", std::string("https://cdn/") + id}}; };
+        auto message = [&](const char* t, const char* id, const char* author, const char* content, const json& files) {
+            json d = {{"id", id}, {"channel_id", "900"}, {"attachments", files}, {"author", {{"id", author}, {"username", "u"}}}};
+            if (content) d["content"] = content;
+            return parse(feed(t, json({{"t", t}, {"s", 3}, {"op", 0}, {"d", d}}).dump()));
+        };
+        auto ids = [](const json& frame) { std::string s; for (const json& a : frame["d"]["attachments"]) s += a["id"].get<std::string>() + " "; return s; };
+        message("MESSAGE_CREATE", "170", "45", "pics", json::array({file("1"), file("2"), file("3")}));
+        json u = message("MESSAGE_UPDATE", "170", "45", "pics", json::array({file("1"), file("3")}));
+        check(u["t"] == "MESSAGE_UPDATE" && u["s"] == 3 && ids(u) == "1 2 3 " && u.dump().find("_cinder") == std::string::npos,
+              "a picture taken out by an edit stays, in its place");
+        check(entry("900", "170")["deletedAttachments"] == 1 && entry("900", "170")["deleted"] == false && entry("900", "170")["edits"].empty(),
+              "... and is counted for the line under the message");
+        u = message("MESSAGE_UPDATE", "170", "45", "pics, edited", json::array({file("1"), file("3")}));
+        check(ids(u) == "1 2 3 " && u["d"]["content"] == "pics, edited" && entry("900", "170")["edits"].size() == 1, "the next edit keeps it too");
+        u = message("MESSAGE_UPDATE", "170", "45", nullptr, json::array({file("1")}));
+        check(ids(u) == "1 2 3 " && entry("900", "170")["deletedAttachments"] == 2, "an update with no text as well");
+        check(msglog_menu_state("170").edited && msglog_history_ids("900").size() > 0, "it counts as history");
+        json c = parse(msglog_clear_history("170"));
+        check(c["t"] == "MESSAGE_UPDATE" && ids(c) == "1 " && entry("900", "170").is_null(), "clear history takes the deleted ones away");
+        message("MESSAGE_CREATE", "171", "41", "mine", json::array({file("1")}));
+        check(message("MESSAGE_UPDATE", "171", "41", "mine", json::array()).is_discarded(), "the user's own message: as Discord sends it");
+        {   // Where pictures can be drawn grey (Linux), they are, and nothing says "deleted".
+            static bool can = true;
+            msglog_set_can_grey([] { return can; });
+            msglog_set_can_red_row([] { return can; });
+            auto picture = [&](const char* id, int w) { json a = file(id); a["width"] = w; a["height"] = 30; return a; };
+            // "" where the message keeps its colours, "all", or its pictures' widths with a - on those an edit took out.
+            auto images = [](uint64_t id) {
+                std::vector<GreyAttachment> files;
+                const GreyImages which = msglog_row_images(id, &files);
+                if (which != GreyImages::removed) return std::string(which == GreyImages::all && files.empty() ? "all" : "");
+                std::string s;
+                for (const GreyAttachment& f : files) s += (s.empty() ? "" : " ") + std::string(f.removed ? "-" : "") + std::to_string((int)f.w);
+                return s;
+            };
+            message("MESSAGE_CREATE", "173", "45", "pics", json::array({picture("11", 40), picture("12", 50), file("13")}));
+            check(images(173).empty(), "grey: a message that is there keeps its colours");
+            message("MESSAGE_UPDATE", "173", "45", "pics", json::array({picture("11", 40), file("13")}));
+            check(images(173) == "40 -50", "grey: only the picture an edit took out");
+            check(entry("900", "173")["deletedAttachments"] == 0, "... with no line under the message");
+            message("MESSAGE_UPDATE", "173", "45", nullptr, json::array({picture("11", 40)}));
+            check(entry("900", "173")["deletedAttachments"] == 1 && images(173) == "40 -50", "a file that is no picture still gets the line");
+            msglog_clear_history("173");
+            check(images(173).empty(), "grey: clear history forgets them");
+            message("MESSAGE_CREATE", "174", "45", "", json::array({picture("14", 40)}));
+            check(content_of(del("174")).empty() && images(174) == "all" && entry("900", "174")["label"] == false,
+                  "grey: a deleted picture has no label");
+            can = false;
+            check(entry("900", "174")["label"] == true, "... but one where the row can't turn red");
+            can = true;
+            msglog_toggle_highlight("174");
+            check(images(174).empty(), "grey: toggle highlight gives the colours back");
+            msglog_toggle_highlight("174");
+            settings(R"("deleteStyle":"overlay")");
+            check(images(174) == "all", "grey: with the red overlay too");
+            msglog_set_styled(false);
+            settings("");
+            check(entry("900", "174")["label"] == true, "without red text the label stays: words would have no sign");
+            msglog_set_styled(true);
+            msglog_clear_history("174");
+            check(images(174).empty(), "grey: cleared");
+            msglog_set_can_red_row(nullptr);
+            msglog_set_can_grey(nullptr);
+        }
+        settings(R"("logDeletedAttachments":false)");
+        message("MESSAGE_CREATE", "172", "45", "x", json::array({file("1")}));
+        check(message("MESSAGE_UPDATE", "172", "45", "x", json::array()).is_discarded(), "logDeletedAttachments off: as Discord sends it");
+    }
 
     // ---- Vencord's ignore lists -------------------------------------------------------------------
     settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
     create("140", "46", "x");
     edit("140", "46", "y");
     check(entry("900", "140").is_null(), "ignoreUsers");
+    create("141", "46", "x");
+    check(feed("MESSAGE_DELETE_BULK", R"J({"t":"MESSAGE_DELETE_BULK","op":0,"d":{"ids":["141"],"channel_id":"900"}})J").empty() && entry("900", "141").is_null(),
+          "ignoreUsers: a bulk delete takes the message away");
+    auto pic = [](const char* t, const json& files) {
+        return feed(t, json({{"t", t}, {"op", 0}, {"d", {{"id", "142"}, {"channel_id", "900"}, {"content", "x"}, {"attachments", files}, {"author", {{"id", "46"}, {"username", "u"}}}}}}).dump());
+    };
+    pic("MESSAGE_CREATE", json::array({{{"id", "1"}, {"filename", "a.png"}}}));
+    check(pic("MESSAGE_UPDATE", json::array()).empty() && entry("900", "142").is_null(), "ignoreUsers: a removed attachment goes");
 
     cinder_defer_drain();
     check(!std::filesystem::exists("msglog_test.jsonl"), "no disk history by default");
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 25 && s.deletes_logged == 18 && s.deletes_uncached == 1 && s.edits_logged == 11 && s.parse_errors == 1 &&
-          s.frames_rewritten == 18 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 43 && s.deletes_logged == 28 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
+          s.frames_rewritten == 32 && s.outgoing_stripped == 5, "stats");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};
@@ -395,6 +564,38 @@ int main() {
         // an id that is only the user's
         event("READY", {{"user", {{"id", "61"}}}});
         check(logged("924", "45") && logged("922", "51") && !logged("922", "61"), "READY: replaces what the one before set");
+
+        // ---- Since 2.0.101989 the server that is open at start comes ahead of READY, and READY has it
+        // without its channels
+        auto server = [](const char* id, const char* channel, const char* thread, const char* parent) {
+            return json{{"id", id}, {"channels", {{{"id", channel}, {"parent_id", parent}}}}, {"threads", {{{"id", thread}, {"parent_id", parent}}}}};
+        };
+        auto ready = [&] { event("READY", {{"user", {{"id", "61"}}}, {"guilds", {{{"id", "g4"}}, server("g5", "932", "933", "777")}}}); };
+        event("GUILD_CREATE", server("g6", "934", "935", "777"));
+        event("INITIAL_GUILD", server("g4", "930", "931", "777"));
+        check(!logged("930", "45"), "INITIAL_GUILD: its channels get their parents before READY");
+        ready();
+        check(!logged("930", "45") && !logged("931", "45"), "INITIAL_GUILD, then READY: its channels and threads keep their parents");
+        check(!logged("932", "45") && !logged("933", "45") && logged("934", "45"), "INITIAL_GUILD, then READY: READY's own servers, and nothing older");
+        ready();
+        check(logged("930", "45") && !logged("932", "45"), "a second READY without an INITIAL_GUILD forgets it");
+        event("INITIAL_GUILD", server("g4", "930", "931", "777"));
+        event("CHANNEL_UPDATE", {{"id", "930"}, {"parent_id", nullptr}});
+        ready();
+        check(logged("930", "45") && !logged("931", "45"), "INITIAL_GUILD: a channel moved before READY stays where it is");
+        feed("INITIAL_GUILD", R"J({"t":"INITIAL_GUILD","op":0,"d":{"id":"g4","channels":[{"id":"931")J");
+        ready();
+        check(logged("931", "45"), "INITIAL_GUILD: a broken frame brings nothing");
+
+        // ---- ignoreChannels set after the servers came
+        settings("");
+        event("INITIAL_GUILD", server("g4", "940", "941", "777"));
+        ready();
+        event("GUILD_CREATE", server("g7", "942", "943", "777"));
+        check(logged("940", "45") && logged("942", "45"), "ignoreChannels empty: everything is logged");
+        settings(R"("ignoreChannels":"777")");
+        check(!logged("940", "45") && !logged("941", "45") && !logged("942", "45") && !logged("943", "45"),
+              "ignoreChannels set later: the servers that came before count too");
     }
 
     // ---- The histories are asked for several times a second to be drawn. That must cost what the few
@@ -404,9 +605,13 @@ int main() {
         create("3000", "45", "old");
         edit("3000", "45", "new");
         auto took = [] {
+            // for a while, not a number of times: a virtual machine's clock may move in steps of 20 ms
             const auto t0 = std::chrono::steady_clock::now();
-            for (int i = 0; i < 200; i++) msglog_entries_json("900"), msglog_history_ids("900");
-            return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 200;
+            double us = 0;
+            int calls = 0;
+            for (; us < 400000; us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count())
+                for (int i = 0; i < 50; i++, calls++) msglog_entries_json("900"), msglog_history_ids("900");
+            return us / calls;
         };
         cinder_defer_drain();
         const double few = took();
@@ -523,6 +728,27 @@ int main() {
     cinder_defer_drain();
     check(std::filesystem::exists("msglog_test.jsonl") && std::filesystem::file_size("msglog_test.jsonl") > 0,
           "opt-in saves history");
+    {   // The file does not grow without end: a full one is moved aside, in place of the one before it.
+        const std::filesystem::path log = "msglog_test.jsonl", old = "msglog_test.jsonl.old";
+        std::filesystem::remove(old);   // from a run before
+        auto save = [](const char* text) { edit("995", "44", text); cinder_defer_drain(); };
+        auto has = [](const std::filesystem::path& p, const char* text) {
+            std::ifstream in(p);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            return ss.str().find(text) != std::string::npos;
+        };
+        check(!std::filesystem::exists(old), "a small log file stays one file");
+        msglog_set_log_limit(1);
+        save("first full");
+        check(!std::filesystem::exists(log) && has(old, R"("before":"before")") && has(old, "first full"), "a full log file is moved aside whole");
+        save("second full");
+        check(!std::filesystem::exists(log) && has(old, "second full") && !has(old, R"("before":"before")"), "... in place of the older one");
+        msglog_set_log_limit(1 << 20);
+        save("after that");
+        check(has(log, "after that") && has(old, "second full"), "... and a new one is begun");
+        std::filesystem::remove(old);
+    }
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }

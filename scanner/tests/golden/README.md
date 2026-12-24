@@ -1,7 +1,11 @@
 # Reference symbol maps
 
-For each Linux build listed, the `vp-symbols.json` that patcher/linux.py's Python scan wrote, byte
-for byte. `cinder-scan` has to write exactly these files. Each is named by its `version` (the
+For each Linux build listed, the `vp-symbols.json` that patcher/linux.py's Python scan wrote,
+byte for byte, followed by the symbols and fields only `cinder-scan` looks for
+(patcher/cinder_symbols.py `LINUX_RUST_ONLY`, `LINUX_RUST_ONLY_FIELDS`: last in "symbols" and in
+"fields"). Those were added from a reviewed `cinder-scan` run, each entry Python wrote kept as it
+was; `cargo test --test rust_only` with `CINDER_TEST_PHOENIX` set checks them one by one.
+`cinder-scan` has to write exactly these files. Each is named by its `version` (the
 first 12 hex digits of the binary's sha256).
 
 | File | Phoenix | Binary sha256 | Python patcher |
@@ -20,8 +24,7 @@ picked the constructor's twin that takes the label as a SharedString, because it
 on that build; the runtime calls the one that takes text (its head is the same as in
 linux-3eca16cabb13.json, where the right one was picked).
 
-`theme_def_id` (0xc24) was added by hand to both, when the finder came. On stock 2.0.101989 the scan gives
-it; the build of linux-3eca16cabb13.json has not been scanned with it yet.
+`theme_def_id` (0xc24) was added by hand to both, when the finder came. The scan gives it on both builds.
 
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
