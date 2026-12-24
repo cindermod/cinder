@@ -29,7 +29,7 @@ function Setting({ setting: { key, type, description, options, value }, chosen, 
       </select>
     );
   return (
-    <div className={type === BOOLEAN ? 'setting tick' : 'setting'}>
+    <div className={type === BOOLEAN ? 'setting yes-no' : 'setting'}>
       <label htmlFor={id}>{description || key}</label>
       {field}
     </div>
@@ -116,7 +116,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
           <Setting key={setting.key} setting={setting} chosen={values[setting.key]} onChange={act.set} />
         ))}
       </div>
-      <ol className="chat" aria-label="Chat" aria-live="polite">
+      <ol className="made-up-chat" aria-label="Chat" aria-live="polite">
         {messages.map((message, i) => (
           <Said
             key={i}
@@ -143,7 +143,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
           onSend={(text) => text.trim() && (act.receive(text), setRobin(''))}
         />
       )}
-      <small className="aside">Nothing here goes to Discord or to us. It all happens in your browser.</small>
+      <small className="made-up-note">Nothing here goes to Discord or to us. It all happens in your browser.</small>
     </section>
   );
 }
