@@ -100,7 +100,7 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
 
 export default definePlugin({
     name: "ValidUser",
-    description: "Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it)",
+    description: "Fix mentions for unknown users showing up as '@unknown-user' (right-click its message to fix it)",
     tags: ["Chat", "Utility"],
     authors: [Devs.Ven, Devs.Dolfies],
     requires: ["gateway.inject"],
