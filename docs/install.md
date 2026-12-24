@@ -25,9 +25,13 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 | **Alongside** | Open **Cinder**. | Quit Cinder and use your usual Discord shortcut. |
 | **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `sh ~/.local/share/cinder/install.sh --repair --mode alongside`. |
 
-On Windows, a first Stable install is Replace, with the PowerShell command and with the installer window.
-Add `-Mode Alongside` to the PowerShell command to keep your usual shortcut. That command can also download Discord's
-new app. The window needs it on the PC already.
+On Windows, the PowerShell command and the installer window offer the same two modes for Stable. Replace is the default:
+
+- **Replace** looks like the real Discord. Discord's own shortcuts and links open Discord with Cinder, with Discord's name
+  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, Cinder is in the Start menu.
+- **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
+
+The PowerShell command can also download Discord's new app. The window needs it on the PC already.
 PTB and Canary always install alongside Stable.
 
 On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
@@ -244,7 +248,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
-| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (also the default in the menu. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. `--channel stable` starts with the tested build in install.sh; nothing is downloaded when that is the build Cinder already installed). CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut, sign-in entry and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
+| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (also the default in the menu. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. `--channel stable` starts with the tested build in install.sh; nothing is downloaded when that is the build Cinder already installed). CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder. install.ps1 takes no other folder in `%LOCALAPPDATA%\Cinder`, also not through a link: it asks for another one, or uses the default when it can't ask (`-Yes`, `-Update`) |
 | | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
 | `--yes`, `--verbose`, `--dry-run`, `--no-color` | `-Yes`, `-Verbose`, `-DryRun`, `-NoColor` | no questions / every command / change nothing / plain |

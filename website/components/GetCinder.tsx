@@ -74,7 +74,7 @@ function InstallerWindow() {
             </span>
             Getting Cinder ready for your Discord…
           </p>
-          <p>Cinder is ready. Open “Cinder” from the Start Menu.</p>
+          <p>Cinder is ready. Open Discord as usual.</p>
         </div>
       </div>
       <Pointer
@@ -136,7 +136,7 @@ export default function GetCinder() {
                 <p className="or">Know PowerShell? Paste this:</p>
                 <Copy text={release.powershell} label="Copy the PowerShell command" />
                 <p className="fine">
-                  Your usual Discord shortcut opens Cinder afterwards. If you already have Discord’s new app, there’s
+                  Your usual Discord icon opens Discord with Cinder afterwards. If you already have Discord’s new app, there’s
                   also <a href="/install#windows-other">an installer window</a>.
                 </p>
               </>
@@ -161,8 +161,8 @@ export default function GetCinder() {
               <p>Cinder prepares its own copy. Discord’s own files stay as they are.</p>
             </li>
             <li>
-              <h4>Open Cinder</h4>
-              <p>It’s in your Start menu. Pick your plugins in Discord’s settings.</p>
+              <h4>Open Discord</h4>
+              <p>Use your usual icon, unless you gave Cinder its own. Pick your plugins in Discord’s settings.</p>
             </li>
           </ol>
         </Demo>

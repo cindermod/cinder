@@ -125,24 +125,26 @@ export default function Install() {
                     </p>
                   </li>
                   <li>
-                    <h3>Open Cinder</h3>
+                    <h3>Open Discord</h3>
                     <p>
-                      It’s in your Start menu. After a first Stable install, your Discord shortcut opens Cinder, too. If
-                      Discord’s new app is new to you, log in there once.
+                      Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Cinder</strong> in the
+                      Start menu. If Discord’s new app is new to you, log in there once.
                     </p>
                   </li>
                 </ol>
                 <details>
-                  <summary>For PTB, Canary or separate shortcuts</summary>
+                  <summary>To give Cinder its own icon, or for PTB and Canary</summary>
                   <p>
                     Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
                   </p>
                   {windows && <Option text={withOptions}>Start with this longer command. Put the options behind it.</Option>}
-                  <Option text="-Channel ptb">For Discord PTB. It always installs alongside Stable.</Option>
-                  <Option text="-Channel canary">For Discord Canary. It always installs alongside Stable, too.</Option>
-                  <Option text="-Mode Alongside">To keep the shortcuts of Discord and Cinder separate.</Option>
+                  <Option text="-Channel ptb">For Discord PTB. Cinder always gets its own icon there.</Option>
+                  <Option text="-Channel canary">For Discord Canary. Cinder always gets its own icon there, too.</Option>
                   <Option text="-Mode Replace">
-                    To open Cinder from your Discord shortcut. A first Stable install does this by default.
+                    Your usual Discord icon opens Discord with Cinder. A first Stable install does this by default.
+                  </Option>
+                  <Option text="-Mode Alongside">
+                    Cinder gets its own icon, and Discord’s shortcuts stay as they are.
                   </Option>
                 </details>
               </div>
@@ -186,10 +188,23 @@ export default function Install() {
                     </p>
                   </li>
                   <li>
-                    <h3>Install and launch</h3>
+                    <h3>Choose how to open it</h3>
+                    <p>For Discord Stable, there are two ways:</p>
+                    <ul>
+                      <li>
+                        <strong>Replace</strong> (suggested): your usual Discord icon opens Discord with Cinder.
+                      </li>
+                      <li>
+                        <strong>Alongside:</strong> Cinder gets its own icon, and Discord’s shortcuts stay as they are.
+                      </li>
+                    </ul>
+                    <p>With PTB and Canary, Cinder always gets its own icon.</p>
+                  </li>
+                  <li>
+                    <h3>Install and open Discord</h3>
                     <p>
-                      Select <strong>Install</strong> and wait for Cinder to prepare its own copy of
-                      Discord. Then open Cinder from the Start menu, or with your usual Discord shortcut.
+                      Select <strong>Install</strong> and wait for Cinder to prepare its own copy of Discord. Then open
+                      Discord as usual. If you chose Alongside or have no Discord icon, open <strong>Cinder</strong> in the Start menu instead.
                     </p>
                     <p className="note">
                       <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
@@ -198,14 +213,6 @@ export default function Install() {
                     </p>
                   </li>
                 </ol>
-                <details>
-                  <summary>To keep your Discord shortcut for regular Discord</summary>
-                  <p>
-                    After this installer, your usual Stable shortcut opens Discord with Cinder. To give Cinder an icon of
-                    its own instead, use PowerShell.
-                  </p>
-                  {windows && <Copy text={`${withOptions} -Mode Alongside`} label="Copy the PowerShell command" />}
-                </details>
               </div>
             </fieldset>
           </div>

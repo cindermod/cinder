@@ -30,7 +30,7 @@ Quit Discord completely first, also in the tray. Else the command only brings th
 
 | Installed with | Discord's usual shortcut |
 |---|---|
-| Windows, for normal Discord, with the PowerShell command or `CinderInstaller.exe` (the window) | starts Cinder (Replace), unless you chose `-Mode Alongside` in PowerShell |
+| Windows, for normal Discord, with the PowerShell command or `CinderInstaller.exe` (the window) | starts Cinder (Replace), unless you chose Alongside (`-Mode Alongside` in PowerShell) |
 | Windows, for PTB or Canary | always opens Discord without Cinder |
 | Linux | starts Cinder if you already used Discord's new app (Phoenix), also when the regular Discord is installed as well. Without the new app: the regular Discord opens if there is one, else Cinder. `--mode` changes it |
 

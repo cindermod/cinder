@@ -33,17 +33,17 @@ export default function Guide() {
         </a>
         <h2>Choose how Discord opens</h2>
         <p>
-          <strong>Install alongside</strong> gives Cinder its own launcher. Pick this if you want to keep
-          opening regular Discord from the same shortcut.
+          <strong>Replace</strong> looks like the real Discord: your usual Discord icon opens Discord with
+          Cinder. Uninstalling puts everything back.
         </p>
         <p>
-          <strong>Replace Discord</strong> makes your usual Discord shortcut open Cinder. The installer
-          can restore the original launch behaviour when you uninstall.
+          <strong>Alongside</strong> gives Cinder its own icon, and Discord’s shortcuts stay as they are. Pick
+          this if you want to use both.
         </p>
         <p>
           Both modes leave your original Discord files in place. On Windows, a first Stable install
-          uses Replace, with PowerShell and with the installer window. For Alongside, add{' '}
-          <code>-Mode Alongside</code> to the PowerShell command.
+          uses Replace. For Alongside, choose it in the installer window or add <code>-Mode Alongside</code>{' '}
+          to the PowerShell command.
         </p>
         <p>
           On Mac, clear <strong>Open Cinder when Discord opens</strong> for Alongside. On Linux, check
