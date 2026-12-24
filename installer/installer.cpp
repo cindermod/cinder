@@ -1569,7 +1569,8 @@ constexpr const wchar_t* kOurData[] = {
     L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
     L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
     L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",
-    L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
+    L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json",
+    L"cinder-settings-before-import-<seconds>.json.tmp", L"cinder-settings-before-import-<seconds>-<nn>.json.tmp", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)

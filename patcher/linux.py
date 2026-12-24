@@ -1751,7 +1751,7 @@ DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MIL
               "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
               "msglog.jsonl", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
               "errors.json", "user-plugins.json", "user-plugins.json.tmp", "import-vencord.json", "import-vencord.imported.json",
-              "import-vencord.read.json", *(f"cinder-settings-before-import-{SECONDS}{n}.json" for n in ("", "-[1-9]", "-[1-9][0-9]")),
+              "import-vencord.read.json", *(f"cinder-settings-before-import-{SECONDS}{n}.json{tmp}" for n in ("", "-[1-9]", "-[1-9][0-9]") for tmp in ("", ".tmp", f".tmp.{SIX}")),
               "vpcore.log", "vpcore.log.1", "launcher.log.1",
               "install.log", "install.log.1",
               *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
