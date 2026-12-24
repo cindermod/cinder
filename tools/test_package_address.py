@@ -170,6 +170,34 @@ def test_install_ps1_takes_no_package_of_another_channel(shell):
     assert out.splitlines() == ["1||it asks which one", stopped, stopped], out
 
 
+@pytest.mark.parametrize("shell", SHELLS)
+def test_install_ps1_channel_stable_takes_its_latest(shell):
+    """-Channel stable: Discord's latest, whether the release's list has it (as the pinned one or as another) or not. No answer:
+    the pinned one when there is no app yet, else the app stays."""
+    script = "\n\n".join([
+        "$Verbose = $false; $Channel = 'stable'; $DiscordApi = 'x'; $DownloadPhoenixAllowed = 1; $script:PhxVersion = $null",
+        "$script:Arch = 'x86_64'; $script:OsArch = 'windows-x86_64'; $script:Side = 'stable'; $script:Release = '1.0.0'",
+        "function Log([string]$Text) { }", "function Say([string]$Text) { }", "function Log-Or-Say([string]$Text) { }",
+        "function Detail-Section([string]$Text) { }", "function Fail([string]$Text) { throw $Text }", "function Check-Dir { }",
+        "function Supported([string]$Build) { return $true }", "function Compat([string]$Build) { return @{ status = 'unlisted' } }",
+        "function Get-Text([string]$Url) { return $script:Answer }", "function Head-Size([string]$Url) { return 5 }",
+        "function Menu([string]$Title, [int]$Default, [string[]]$Options) { return $Default }",
+        ps_function("Discord-UrlOk"), ps_function("Say-PassedOver"), ps_function("Phoenix-Offers"), ps_function("Choose-Phoenix"),
+        "$in = ConvertFrom-Json $env:ADDRESSES; $script:Man = $in.man",
+        "foreach ($a in $in.answers) { foreach ($app in $null, 'C:\\app') { $script:Answer = $a; $script:Phx = $app; $script:PickPhx = $null; "
+        "try { Choose-Phoenix; $e = [string]$script:PickPhx.Version } catch { $e = $_.Exception.Message }; [Console]::Out.WriteLine($e) } }"])
+
+    def package(n):
+        return GOOD[0].replace("2.0.101989", f"2.0.{n}")
+
+    def latest(n):
+        return json.dumps({"full": {"host_version": [2, 0, n], "package_sha256": "a" * 64, "package_size": 5, "url": package(n)}})
+    man = {"discord": {"windows-x86_64": {"pin": "2.0.101989", "builds": {
+        f"2.0.{n}": {"status": "partial", "url": package(n), "sha256": "a" * 64, "size": 5} for n in (101989, 102170)}}}}
+    out = run_ps(shell, script, {"man": man, "answers": [latest(101989), latest(102170), latest(102300), json.dumps(answer(""))]})
+    assert out.splitlines() == ["2.0.101989"] * 2 + ["2.0.102170"] * 2 + ["2.0.102300"] * 2 + ["2.0.101989", ""], out
+
+
 @pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
 def test_install_sh_offers(tmp_path):
     work = tmp_path.as_posix()
