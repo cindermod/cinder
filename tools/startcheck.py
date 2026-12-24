@@ -2,7 +2,8 @@
 
     python3 startcheck.py LOG [--platform win|linux|osx]        (default: this machine's)
 
-LOG is vpcore.log in Cinder's folder, or cinder.log on a Mac.
+LOG is cindercore.log in Cinder's folder, or cinder.log on a Mac; or the folder (not on a Mac). Without a cindercore.log there,
+vpcore.log is read: the log's name before Cinder 1.0.0, which an update leaves where it is.
 
 "Discord starts" is not a test: a build whose map lacks something starts fine, with Cinder's pages empty. This
 reads the last start in the log. It is one file for Python 3 alone, so it can be copied to a Mac or a VM.
@@ -11,6 +12,7 @@ Exit codes: 0 every feature is ready; 1 one is off, or the log has no word about
 The log only shows that Cinder got its hooks in, not that it looks right. What to look at is said at the end.
 """
 import argparse
+import os
 import re
 import sys
 
@@ -160,12 +162,23 @@ def check(text, platform):
     return out
 
 
+def log_path(path):
+    """The log to read: path, or in a folder its cindercore.log. A cindercore.log that isn't there: vpcore.log beside it,
+    when that one is."""
+    if os.path.isdir(path):
+        path = os.path.join(path, "cindercore.log")
+    old = os.path.join(os.path.dirname(path), "vpcore.log")
+    if os.path.basename(path) == "cindercore.log" and not os.path.lexists(path) and os.path.lexists(old):
+        return old
+    return path
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Which features of Cinder came up at the last start, from its log (vpcore.log, or cinder.log on a Mac).")
+    p = argparse.ArgumentParser(description="Which features of Cinder came up at the last start, from its log (cindercore.log, or cinder.log on a Mac).")
     p.add_argument("log")
     p.add_argument("--platform", choices=sorted(LINES), default={"win32": "win", "darwin": "osx"}.get(sys.platform, "linux"))
     a = p.parse_args(argv)
-    with open(a.log, encoding="utf-8", errors="replace") as f:
+    with open(log_path(a.log), encoding="utf-8", errors="replace") as f:
         text = f.read()
     found = check(text, a.platform)
     if found is None:

@@ -21,6 +21,8 @@ export default definePlugin({
     name: "BetterGifPicker",
     description: "Makes the gif picker open the favourite category by default",
     authors: [Devs.Samwich],
+    privacy: [],
+    security: [],
     tags: ["Emotes", "Customisation"],
 
     // For hosts that ask for it as a value: phones. On desktop native.cpp does it.

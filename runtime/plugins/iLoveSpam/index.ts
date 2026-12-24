@@ -36,6 +36,10 @@ export default definePlugin({
     description: "Do not hide messages from 'likely spammers'",
     tags: ["Utility", "Chat"],
     authors: [Devs.botato, Devs.Nyako],
+    privacy: [],
+    security: [
+        { text: "Shows messages that Discord hides as likely spam." },
+    ],
     requires: ["gateway.rewrite"],
 
     gateway: {

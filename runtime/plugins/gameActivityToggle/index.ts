@@ -45,6 +45,8 @@ export default definePlugin({
     description: "Toggle your game activity (and Spotify activity) from Cinder Settings. When Discord connects before this plugin is ready, others see no activity of yours until the next one starts or your status changes.",
     tags: ["Activity", "Privacy"],
     authors: [Devs.Nuckyz, Devs.RuukuLada],
+    privacy: [],
+    security: [],
     settings,
     protects: ["activities"],   // a presence it couldn't check goes out without activities
 

@@ -66,6 +66,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/flux_slices.h"
 #include "core/gateway_events.h"
 #include "core/user_plugins.h"
+#include "core/plugin_notes.h"
 #include "core/health.h"
 #include <cstdlib>
 #include <thread>
@@ -1411,6 +1412,7 @@ userplugins::Host user_plugin_host() {
     h.flush = [] { return cinder_settings_flush(); };
     h.drop = [](const std::string& name) { cinder_plugin_settings_drop(name.c_str()); };
     h.blocked = [](const std::string& name) { return cinder_plugin_blocked(name.c_str()); };
+    h.may_be_off = [](const std::string& name) { return cinder_plugin_blocked(name.c_str()) || !cinder_broken().features.empty(); };
     h.why = [](const std::string& name) {
         const auto& off = cinder_broken().plugins;
         auto it = off.find(name);
@@ -1436,9 +1438,15 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
         for (; !ec && it != end; it.increment(ec)) try {
             std::error_code ec2;
             const std::filesystem::path& p = it->path();
-            if (it->is_directory(ec2)) {
-                if (std::filesystem::exists(p / "index.js", ec2)) files.push_back(d.folder + "/" + ustr(p.filename()) + "/index.js");
-            } else if (p.extension() == ".js") files.push_back(d.folder + "/" + ustr(p.filename()));
+            const bool folder_of_one = it->is_directory(ec2);
+            if (folder_of_one ? !std::filesystem::exists(p / "index.js", ec2) : p.extension() != ".js") continue;
+            const std::string name = ustr(p.filename());
+            if (!userplugins::good_name(name)) {
+                failed++;
+                vp_log("js: a user plugin was left out, its file's name has a control character");
+                continue;
+            }
+            files.push_back(d.folder + "/" + name + (folder_of_one ? "/index.js" : ""));
         } catch (const std::exception&) {   // a name that can't be written as UTF-8 (never what(): it has the whole path)
             failed++;
             vp_log("js: a user plugin was left out");
@@ -1466,6 +1474,16 @@ JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, g_user_plugins.answer(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), JS_ToBool(ctx, argv[2]) > 0));
 }
 
+// What describe() says about Cinder's own plugins, asked before any file of the user's runs: such a file can change the
+// function, or keep it from ending (userplugins::Loader::page).
+json g_own_plugins;
+void describe_own_plugins() {
+    JsScope one(10000);
+    g_own_plugins = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
+    if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) g_user_plugins.own.insert(json_str(p, "name", ""));
+    else vp_log("js: the list of Cinder's own plugins failed, so only the files that ran tell which plugins are the user's");
+}
+
 void register_plugins() {
     // A plugin keybind pressed in Phoenix (already swallowed there): the plugins' onKeyDown in JS.
     cinder_set_key_listener([](int vk, int mods, bool repeat) {
@@ -1479,20 +1497,16 @@ void register_plugins() {
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });
     });
-    json list = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
-    if (!list.is_array()) return;
-    std::set<std::string> taken;
-    for (const json& p : list) taken.insert(json_str(p, "name", "?"));
-    for (json p : g_user_plugins.stubs) {
-        if (std::string name = json_str(p, "name", "?"); !taken.insert(name).second) {   // as definePlugin: a name is taken once
-            // The switch on the Plugins page is the other one's.
-            if (auto it = g_user_plugins.by_name.find(name); it != g_user_plugins.by_name.end() && !g_user_plugins.items[it->second].ran) g_user_plugins.by_name.erase(it);
-            continue;
-        }
-        for (const char* k : {"authors", "options", "menus", "flux", "gateway"}) if (!p[k].is_array()) p[k] = json::array();
-        p["loaded"] = false;
-        list.push_back(std::move(p));
+    // Asked again only when a file of the user's ran: nothing else adds a plugin after the first time.
+    json now;
+    const auto& items = g_user_plugins.items;
+    if (!g_own_plugins.is_array() || std::any_of(items.begin(), items.end(), [](const auto& u) { return u.ran; })) {
+        JsScope one(3000);
+        now = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
+        if (!now.is_array()) vp_log("js: the list of the user plugins failed, their cards show what is remembered");
     }
+    const json list = g_user_plugins.page(g_own_plugins, now);
+    g_own_plugins = nullptr;
     // One plugin whose description has a type not expected here is left out, the others go on: this
     // runs on Cinder's start thread, where an exception nobody catches ends Discord at every start.
     // Filled apart and put in place under g_flux_mu: the gateway and REST hooks are in by now, and
@@ -1501,8 +1515,12 @@ void register_plugins() {
     for (const json& p : list) try {
         PluginDef d{};
         d.name = keep(p.value("name", "?"));
-        d.description = keep(p.value("description", ""));
+        d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         for (const json& a : p["authors"]) d.authors.push_back(keep(a.get<std::string>()));
+        plugin_notes::Notes notes = plugin_notes::read(p, p.value("user", true));
+        if (notes.unchecked) d.unchecked = plugin_notes::kUnchecked;
+        for (const std::string& t : notes.privacy) d.privacy.push_back(keep(t));
+        for (const std::string& t : notes.security) d.security.push_back(keep(t));
         d.enabledByDefault = p.value("enabledByDefault", false);
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
@@ -1793,6 +1811,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
         (eval_entry(p, src) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
+    describe_own_plugins();
     load_user_plugins(user_dir, loaded, failed);
     register_plugins();
     {

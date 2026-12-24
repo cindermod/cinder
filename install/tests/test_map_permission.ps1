@@ -37,10 +37,12 @@ function Do-Uninstall { $script:Did += 'uninstall'; if ($script:Stuck) { throw '
 function Open-AfterUninstall($Folder) { $script:Did += "open from $Folder" }
 function Do-Install { $script:Did += 'install' }
 function Discord-InTheWay { if ($script:InWay) { $script:Did += 'in the way' }; return $script:InWay }   # (itself: test_download_folder.ps1)
-function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Version = '2.0.8' } }
+function Discord-InApp { return $(if ($script:InWay) { 'X\app' } else { '' }) }
+function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Latest = 'stable'; Version = $script:Newest } }
 function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
-function Gui-Choice($Text, $Try) { $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
+function Send-News { }
+function Gui-Choice($Text, $Try, $Skip) { $script:Asked1 = $Text; $script:Skip1 = $Skip; $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
 
 $Gui = $true
 $script:OsArch = 'windows-x86_64'; $script:Release = '1.0.0'; $script:ReleaseBuild = '1.0.0+a'; $script:InstalledVersion = '1.0.0+a'
@@ -54,6 +56,7 @@ $script:Fails = 0
 # install (by): 'script'; 'exe' (CinderInstaller.exe: no record, launcher.json names the script); 'owned' (Cinder
 # downloaded Discord itself: 2.0.7 is there and in the list, or bad there (old), 2.0.8 is out; its download fails: fails).
 # in the way: a copy of Discord's app is in a folder of Cinder's program. stuck: the uninstall fails.
+# look: the watcher only asks about a newer Discord (quiet, ask or late). newest: what Discord's server offers.
 # twice: a second check after it, which reads launcher.json again.
 # Want: what it did, then launcher.json's paused, pin and allowed, and install.json's tried and skipped.
 function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
@@ -70,6 +73,8 @@ function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $script:PhxOwned = $by -eq 'owned'; $script:PhxVersion = $(if ($script:PhxOwned) { '2.0.7' } else { '2.0.8' })
     $script:There = @(if ($With['there']) { $With['there'] } else { $script:PhxVersion })
     $script:Release = $(if ($With['offers']) { $With['offers'] } else { '1.0.0' })
+    $script:Newest = $(if ($With['newest']) { $With['newest'] } else { '2.0.8' }); $env:CINDER_NEWER_DISCORD = $With['look']; $script:Asked1 = ''
+    if ($With['needs']) { $script:Man.discord.'windows-x86_64'.builds.'2.0.8'.cinder = $With['needs'] }
     $script:Meanwhile = $With['meanwhile']; $script:Held = $false; Save-Json 'L' $script:LCfg
     try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
     if ($With['twice']) {
@@ -148,4 +153,69 @@ Check 'older release, a map fits'                 ''    $true  1 'map-check; 2.0
 Check 'older release: a map entry stays'          ''    $false 1 '; 2.0.8 by map' ($older + @{ cfg = @{ allowed = @{ '2.0.8' = 'map' } } })
 Check 'older release: a pause stays'              ''    $true  1 '; paused 2.0.8' ($older + @{ cfg = $on })
 Check 'older release that calls it bad, no map'   'bad' $false 1 'map-check' $older
+
+# The watcher looks for a newer Discord while the one here works
+$quiet = @{ by = 'owned'; look = 'quiet' }; $ask = @{ by = 'owned'; look = 'ask' }; $late = @{ by = 'owned'; look = 'late' }
+$skip = @{ record = @{ skipped = '2.0.8' } }; $new = @{ offers = '1.1.0'; needs = '1.1.0' }
+Check 'look: a map fits, it comes'                ''    $true  1 'map-check, download; 2.0.7 by list' $quiet
+Check 'look: listed, it comes'                    'ok'  $false 1 'download; 2.0.7 by list' $quiet
+Check 'look: no map: nothing, no window'          ''    $false 1 'map-check; 2.0.7 by list' $quiet
+Check 'look: known bad: nothing, no window'       'bad' $true  1 '; 2.0.7 by list' $quiet
+Check 'look: no newer one'                        ''    $false 1 '' ($quiet + @{ newest = '2.0.7' })
+Check 'look: the server has an older one'         ''    $true  1 '' ($quiet + @{ newest = '2.0.6' })
+Check 'look: a copy in the way: no window'        ''    $true  1 'map-check; 2.0.7 by list' ($quiet + @{ 'in the way' = $true })
+Check 'look: only for a newer Cinder: it waits'   'ok'  $false 1 '; 2.0.7 by list' ($quiet + $new)
+Check 'getting old, for a newer Cinder: it waits' 'ok'  $false 1 '; 2.0.7 by list' ($ask + $new)
+Check 'getting old, no map: asked, pause'         ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list' $ask
+if ($script:Asked1 -notlike 'Discord 2.0.7 will stop working soon. Discord 2.0.8 is not yet supported*') { "FAIL: the question says $script:Asked1"; $script:Fails++ }
+if ($script:Skip1 -ne 'Skip: keep this Discord with Cinder. It will stop working soon.') { "FAIL: skip says $script:Skip1"; $script:Fails++ }
+Check 'getting old, paused: asked, pause'         ''    $false 1 'map-check, asked with try, download; paused 2.0.8' ($ask + @{ old = 'bad'; cfg = @{ paused = '2.0.7' } })
+Check 'getting old, skipped: not asked again'     ''    $false 1 '; 2.0.7 by list; skipped 2.0.8' ($ask + $skip)
+Check 'too old, skipped: asked again'             ''    $false 1 'map-check, asked with try, download; paused 2.0.8; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
+if ($script:Skip1 -ne 'Skip: keep this Discord with Cinder. It may not work any more.') { "FAIL: skip says $script:Skip1"; $script:Fails++ }
+Check 'without a look: asked as before'           ''    $false 1 'map-check, asked with try; paused 2.0.8'
+if ($script:Skip1 -ne 'Skip: Cinder stays on. Discord can still update itself.') { "FAIL: skip says $script:Skip1"; $script:Fails++ }
+Check 'too old, skipped, a map fits: it comes'    ''    $true  1 'map-check, download; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
+
+# The real Phoenix-Offers: Discord's newest version is taken whether the release's list has it or not, with its address or
+# without, and never the pin when that is older. Only the answers of Discord's server are made up.
+foreach ($name in 'Phoenix-Offers', 'Discord-UrlOk') {
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    . ([scriptblock]::Create($f.Extent.Text))
+}
+function Log($Text) { }
+function Say-PassedOver($What, $Url) { $script:Said += "passed over $What" }
+function Get-Text($Url) {
+    $ch = if ($Url -match 'channel=(\w+)') { $Matches[1] }
+    if (-not $script:Feed[$ch]) { throw 'no answer' }
+    return @{ full = @{ url = (Package-Url $ch $script:Feed[$ch] 'canary'); host_version = @($script:Feed[$ch] -split '\.' | ForEach-Object { [int]$_ }); package_sha256 = 'of the server' } } | ConvertTo-Json -Depth 4
+}
+function Package-Url($Ch, $Version, $Server = 'stable') { return "https://$Server.dl2.discordapp.net/distro/phoenix/$Ch/win/x64/$Version/full.distro" }
+function Update-OwnedPhoenix { $script:Did += "download $($script:PickPhx.Version), sha $($script:PickPhx.Sha)" }
+$DiscordApi = 'https://discord.com/api/updates/distributions/phoenix/manifests/latest'; $script:Arch = 'x86_64'; $script:Side = 'stable'
+$env:CINDER_NEWER_DISCORD = 'quiet'
+# $List: version = whether its address is in the list. $Copy: the channel in the copy's marker ("pinned" is stable's).
+function Check-Offer($What, $List, $Pin, $Feed, $Want, $Copy = 'pinned') {
+    $builds = @{}
+    foreach ($v in $List.Keys) { $builds[$v] = @{ status = 'ok'; cinder = '1.0.0' }; if ($List[$v]) { $builds[$v] += @{ url = (Package-Url 'stable' $v); sha256 = 'of the list'; size = 7 } } }
+    $script:Man = @{ discord = @{ 'windows-x86_64' = @{ pin = $Pin; unlisted = 'pause'; builds = $builds } } } | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+    $script:Feed = $Feed; $script:Map = $true; $script:Did = @(); $script:Said = @(); $script:Record = @{ version = '1.0.0' }; $script:LCfg = @{}
+    $script:PhxOwned = $true; $script:PhxVersion = '2.0.7'; $script:There = @('2.0.7'); $script:PhxChannel = $Copy; $script:Release = '1.0.0'
+    $script:InWay = $false; $script:Held = $false; $script:Meanwhile = $null; $script:PickPhx = $null; Save-Json 'L' $script:LCfg
+    try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
+    $got = @($script:Did | Where-Object { $_ -ne 'map-check' }) -join ', '
+    if ($got -eq $Want) { "PASS: $What" } else { "FAIL: $What`n  got  $got`n  want $Want`n  said $($script:Said -join ' | ')"; $script:Fails++ }
+}
+$theirs = 'download 2.0.8, sha of the server'; $ours = 'download 2.0.8, sha of the list'
+Check-Offer 'newest: not in the list'                @{ '2.0.7' = $true }                    '2.0.7' @{ stable = '2.0.8' } $theirs
+Check-Offer 'newest: listed without its address'     @{ '2.0.7' = $true; '2.0.8' = $false }  '2.0.7' @{ stable = '2.0.8' } $theirs
+Check-Offer 'newest: listed with its address'        @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.7' @{ stable = '2.0.8' } $ours
+Check-Offer 'newest: listed, and the pin'            @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.8' @{ stable = '2.0.8' } $ours
+Check-Offer 'newest: above the pin'                  @{ '2.0.6' = $true; '2.0.7' = $true }   '2.0.6' @{ stable = '2.0.8' } $theirs
+Check-Offer 'newest: the one that is here'           @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.8' @{ stable = '2.0.7' } ''
+Check-Offer 'no answer: the list alone is no news'   @{ '2.0.7' = $true; '2.0.8' = $true }   '2.0.8' @{ } ''
+Check-Offer 'a stable copy'                          @{ '2.0.8' = $true }                    '2.0.8' @{ stable = '2.0.8' } $ours 'stable'
+Check-Offer 'a PTB copy takes PTB, not the list'     @{ '2.0.8' = $true }                    '2.0.8' @{ stable = '2.0.8'; ptb = '2.0.9' } 'download 2.0.9, sha of the server' 'ptb'
+Check-Offer 'a Canary copy, no answer for Canary'    @{ '2.0.8' = $true }                    '2.0.8' @{ stable = '2.0.8' } '' 'canary'
+$env:CINDER_NEWER_DISCORD = $null
 exit $script:Fails
