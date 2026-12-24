@@ -1,9 +1,11 @@
 """Integrity checks on temporary Linux release folders. The installer is always a stand-in."""
+import os
 from pathlib import Path
 
 import pytest
 
 import test_linux_update as T
+from test_linux_update import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 @pytest.mark.parametrize("file", [
@@ -18,6 +20,23 @@ def test_changed_stage_never_runs_the_installer(file):
     path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
     assert h.apply(now=2000) == 0 and not h.runs
     assert h.read("app", "VERSION").strip() == T.OLD
+
+
+def test_a_download_older_than_a_cinder_installed_by_hand_meanwhile_does_not_go_in():
+    h = T.staged_home()
+    with open(os.path.join(h.root, "app", "VERSION"), "w") as f:
+        f.write("0.16.0+xyz")
+    assert h.apply(now=2000) == 0 and not h.runs
+    st = h.state()
+    assert st["state"] == "idle" and st["current"] == "0.16.0+xyz" and not st.get("wanted")
+
+
+def test_a_stage_checked_with_another_key_is_never_installed(monkeypatch):
+    h = T.staged_home()
+    assert T.LU.staged_latest(h.paths, h.state())
+    monkeypatch.setattr(T.U, "RELEASE_KEY", "ssh-ed25519 another")
+    assert T.LU.staged_latest(h.paths, h.state()) is None
+    assert h.apply(now=2000) == 0 and not h.runs
 
 
 @pytest.mark.parametrize("change", ["extra", "removed", "renamed", "unverified", "record"])

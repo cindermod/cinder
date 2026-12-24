@@ -242,8 +242,9 @@ if (route matches) {
 }
 ```
 
-Keep `g_client_slot = g_client` in our own memory and pass `&g_client_slot` as `&Client`. This works
-because `Client` is just the Arc, which all observed derefs support. Fallback: pass the captured
+Copy `g_client` into a variable of the request's own and pass its address as `&Client`: the future keeps that
+address and reads it at every poll and retry, so it has to live as long as the future and must not change when
+another account's client is captured meanwhile. This works because `Client` is just the Arc, which all observed derefs support. Fallback: pass the captured
 `self[0x18]` pointer itself. It stays valid while that account's client object lives.
 
 ### 3.3 Build the arguments (Cinder worker thread)
@@ -278,7 +279,8 @@ void* waker[2] = { g_wake_vt, g_wake_vt };
 void* cx[3]    = { waker, waker, nullptr };
 
 EnterGuard g; tokio_enter(&g, &g_rt);                    // once per worker thread, kept for its lifetime
-void* fut = rest_request(&g_client_slot, &m, path, len, nullptr, opts);   // rax only (vtable is known)
+void* client = g_client;                                 // this request's own, until fut is freed
+void* fut = rest_request(&client, &m, path, len, nullptr, opts);   // rax only (vtable is known)
 int64_t out[0x11];
 for (;;) {
     g_poll(out, fut, cx);                                // trampoline: skip plugin hooks for our own requests

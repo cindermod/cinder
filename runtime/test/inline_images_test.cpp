@@ -97,11 +97,16 @@ static void* paint_image(void*, const float*, const float*, const float*, void* 
     InterlockedDecrement64((volatile LONG64*)arc);   // Phoenix consumes the reference
     return nullptr;
 }
+// The version of Discord, and the fields its map has. Read as core/symbols.cpp does.
+static std::string g_build = kCinderBaseline;
+static std::map<std::string, int64_t> g_fields = {{"render_image_shift", 8}};
+const char* cinder_build() { return g_build.c_str(); }
+bool cinder_is_baseline() { return g_build == kCinderBaseline; }
 uint8_t* cinder_symbol_opt(const char* name) {
     return !strcmp(name, "paint_svg") ? (uint8_t*)&paint_svg : !strcmp(name, "paint_image") ? (uint8_t*)&paint_image : nullptr;
 }
-int64_t cinder_field(const char*, int64_t baseline) { return baseline; }
-int64_t cinder_field_opt(const char* name, int64_t absent) { return !strcmp(name, "render_image_shift") ? 8 : absent; }
+int64_t cinder_field_opt(const char* name, int64_t absent) { auto f = g_fields.find(name); return f == g_fields.end() ? absent : f->second; }
+int64_t cinder_field(const char* name, int64_t baseline) { return cinder_field_opt(name, cinder_is_baseline() ? baseline : kNoField); }
 void* modal_app() { return g_exe; }
 void cinder_tooltip_region(const float[4], const std::string&, const void*, void*) {}
 static bool g_open = false;
@@ -144,6 +149,21 @@ static void all_free(const char* after) {
 
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);   // what a run said is there even if it hangs
+    // A map that doesn't say where a RenderImage's parts are: pictures only on the versions where that is known.
+    const std::map<std::string, int64_t> with_shift = g_fields;
+    for (const char* build : {kCinderBaseline, "phoenix-2.0.101652", "phoenix-2.0.999999"}) {
+        const bool known = strcmp(build, "phoenix-2.0.999999") != 0;
+        g_build = build;
+        g_fields = {{"text_run_size", 0x20}, {"text_paint_app", 1}};
+        CHECK(inline_icons_init(g_exe));
+        CHECK(inline_image_marker(address(build, 0), 32, 32, 0).empty() == !known);
+        CHECK(running() == (known ? 1u : 0u));
+        while (end_one(Good)) {}
+    }
+    g_fields.clear();   // and nothing in text at all without the runs' size
+    CHECK(!inline_icons_init(g_exe));
+    g_build = kCinderBaseline;
+    g_fields = with_shift;
     CHECK(inline_icons_init(g_exe));
     all_free("the start");
 

@@ -26,7 +26,11 @@ check("the thunk must be within rel32 reach", /if \(rel != \(int32_t\)rel\) \{/.
 check("every way out says why in the log", (install.match(/vp_log\(/g) ?? []).length >= 7, true);
 
 const child = fn("user_panels_child");
-check("Discord's own call always runs, after ours", /\n    return g_cards_child\(out, host, card\);\n\}$/.test(child), true);
+check("Discord's own call always runs, after the slot and before the right-click layer",
+    /\n    \}\n    void\* r = g_cards_child\(out, host, card\);\n    panel_context\(out\);\n    return r;\n\}$/.test(child), true);
+check("the layer's click id is the one cinder/ui.js listens for",
+    [...inject.slice(inject.indexOf("const Site kSites[] = {")).matchAll(/^    \{"(\w+)"/gm)].findIndex(m => m[1] === "account_panel") + 0x7fff0000,
+    Number(fs.readFileSync(path.join(R, "js/cinder/ui.js"), "utf8").match(/"account-panel": (0x[0-9a-f]+)/)[1]));
 check("nothing added unless the slot is filled or the probe is on", /if \(\(n \|\| probe\) && !panel_cards_guarded\(host, n, probe\)\) \{/.test(child), true);
 check("off while plugin elements are off", /if \(!g_failed && native_page_ready\(\)\) \{/.test(child), true);
 check("the probe: plugins.Cinder.userPanelProbe, off by default",

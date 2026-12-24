@@ -146,6 +146,7 @@ export const settings = definePluginSettings({
         description: "Hide presence if you have any other presence",
         type: OptionType.BOOLEAN,
         default: false,
+        ifUnreadable: true,
     },
     statusName: {
         description: "Custom status text. You can use the following variables: {artist} | {album} | {title}",

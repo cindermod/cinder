@@ -5,7 +5,8 @@
 // ArcInner<str>*, len). The ElementId holds a key SmolStr at +0x10 ("ch-name" for channel rows,
 // "cat-name" for categories) and the channel id at +8. The name Arc is moved in, as in the message
 // header's author name producer (ui/message_header.cpp): a plugin's name goes in as a new Arc<str>
-// from Phoenix's allocator and the caller's reference is released here.
+// from Phoenix's allocator and the caller's reference is released here. The arguments are the same on 2.0.101989,
+// 2.0.102154 and 2.0.102155; the patcher checks how both callers fill them (sym_channel_list_label).
 // See docs/research-text-injection.md (section 3).
 //
 // Only voice channel rows build their name this way. Text channel rows come from a sidebar item
@@ -28,6 +29,7 @@
 #include "ui/native_page.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out);   // core/js.cpp
 void cinder_channel_list_rows_set(int rows);                                                           // core/js.cpp
 
@@ -124,18 +126,20 @@ size_t g_item_name = 0x28, g_item_id = 0x70;   // set per build in channel_list_
 
 // SmolStr (24 bytes): tag byte 0..23 = inline length with the bytes after it; 24 = &'static str
 // (ptr +8, len +16); 25 = Arc<str> (ArcInner ptr +8, len +16).
-// The bytes of a SmolStr, without touching std::string inside SEH_TRY.
-bool smol_bytes(const uint8_t* p, const char** data, size_t* len) {
+// Copies the bytes of a SmolStr into `to` (kSmolMax), without touching std::string inside SEH_TRY.
+// The copy is inside the guard too: a readable first byte says nothing about the rest of the text.
+constexpr size_t kSmolMax = 512;
+bool smol_bytes(const uint8_t* p, char* to, size_t* len) {
     SEH_TRY {
         uint8_t tag = p[0];
-        if (tag <= 23) { *data = (const char*)p + 1; *len = tag; return true; }
+        if (tag <= 23) { memcpy(to, p + 1, tag); *len = tag; return true; }
         u64 ptr = *(const u64*)(p + 8), n = *(const u64*)(p + 16);
-        if (n > 512 || ptr < 0x10000) return false;
-        if (tag == 24) { *data = (const char*)ptr; *len = (size_t)n; volatile char c = n ? *(const char*)ptr : 0; (void)c; return true; }
+        if (n > kSmolMax || ptr < 0x10000) return false;
+        if (tag == 24) { memcpy(to, (const char*)ptr, (size_t)n); *len = (size_t)n; return true; }
         if (tag == 25) {
             u64 strong = *(const u64*)ptr;
             if (strong == 0 || strong > (1ull << 40)) return false;
-            *data = (const char*)(ptr + 16); *len = (size_t)n; return true;
+            memcpy(to, (const char*)(ptr + 16), (size_t)n); *len = (size_t)n; return true;
         }
         return false;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -146,9 +150,9 @@ bool read_u64(const uint8_t* p, u64* out) {
 }
 
 bool read_smol(const uint8_t* p, std::string* out) {
-    const char* data = nullptr;
+    char data[kSmolMax];
     size_t len = 0;
-    if (!smol_bytes(p, &data, &len)) return false;
+    if (!smol_bytes(p, data, &len)) return false;
     out->assign(data, len);
     return true;
 }
@@ -203,7 +207,7 @@ bool channel_list_install() {
     int rows = 0;   // bit 1 voice rows, bit 2 text rows (channelListRows in JS)
     if (target) {
         st = MH_CreateHook(target, (void*)&label_hook, (void**)&g_orig);
-        if (st == MH_OK) st = MH_EnableHook(target);
+        if (st == MH_OK) st = cinder_enable_hook(target, "channel_list_label");
         vp_log("channel list: name label hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
         if (st == MH_OK) rows |= 1;
     } else vp_log("channel list: name label not found on this build, plugin names on voice rows off");
@@ -214,7 +218,7 @@ bool channel_list_install() {
     else if (item) { g_item_name = (size_t)fname; g_item_id = (size_t)fid; }
     if (item) {
         MH_STATUS si = MH_CreateHook(item, (void*)&item_hook, (void**)&g_item_orig);
-        if (si == MH_OK) si = MH_EnableHook(item);
+        if (si == MH_OK) si = cinder_enable_hook(item);
         vp_log("channel list: sidebar item hook @ +%#llx: %s", (unsigned long long)(item - exe), MH_StatusToString(si));
         if (si == MH_OK) rows |= 2;
     } else vp_log("channel list: sidebar item builder not found, plugin names on text rows off");
