@@ -744,6 +744,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   Phoenix draws, so only look the answer up (it has 10 ms, other work of yours included); make lists
   in a timer. Answers are kept 3 seconds. Return `null` while you don't know yet: you are asked again
   at the next frame, and `requestRedraw()` brings one.
+  Phoenix doesn't say which text is a role header, so you are asked about every short grey one. Add
+  `roleHeaderNames()`, the list of names you would colour (`[]` for none), and only those are asked
+  about; it is read once a second.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
 - `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
