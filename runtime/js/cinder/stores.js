@@ -380,14 +380,17 @@ function putSessions(list) {
             clientInfo: { client: x.client_info?.client ?? "unknown", os: x.client_info?.os ?? "unknown", version: x.client_info?.version ?? 0 },
         });
     }
-    if (spotifyActivity && !spotifyActivity.metadata?.album_id) lookupSpotifyTrack(spotifyActivity.sync_id);
 }
 
 // Cinder: the Spotify activity can come without its metadata (album and artist ids), e.g. when your
 // Spotify connection publishes it rather than a desktop client. Discord's client fills its
 // SpotifyStore from Spotify's Web API; Cinder does the same for those tracks: GET /v1/tracks/<id>
-// once per track, with the connection's access token, cached by id.
-const spotifyTracks = new Map();   // track id -> Web API track, or the time a lookup started/failed
+// once per track, with the connection's access token, cached by id. Only when a plugin asks for it
+// (SpotifyStore.fetchTrack): never by itself, as it tells Spotify what you listen to.
+const SPOTIFY_RETRY_MS = 60_000;   // after a lookup that failed; one that got no answer for so long counts as failed
+const SPOTIFY_WAIT_MS = 5_000;     // how long fetchTrack() waits for one
+const spotifyTracks = new Map();   // track id -> Web API track, or the time its lookup failed
+const spotifyLookups = new Map();  // track id -> { at, promise }: this account's lookups on their way
 let spotifyToken = null;
 // For the account of generation `gen`: null if another is in when an answer lands.
 async function spotifyAccessToken(force, gen) {
@@ -400,25 +403,37 @@ async function spotifyAccessToken(force, gen) {
     if (gen !== accountGen) return null;
     return spotifyToken = body?.access_token ?? null;
 }
-async function lookupSpotifyTrack(id) {
-    const have = spotifyTracks.get(id);
-    if (typeof have === "object" || (typeof have === "number" && Date.now() - have < 60_000)) return;
-    spotifyTracks.set(id, Date.now());
-    // One lookup is for one account: after a switch it stops (no new token, no retry with another's).
-    const gen = accountGen;
+// The Web API track, or null. One lookup is for one account: after a switch it stops (no new token,
+// no retry with another's).
+async function askSpotify(id, gen) {
     try {
         for (const force of [false, true]) {
             const token = await spotifyAccessToken(force, gen);
-            if (!token) return;
+            if (!token) return null;
             const res = await fetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
-            if (gen !== accountGen) return;
+            if (gen !== accountGen) return null;
             if (res.status === 401 && !force) continue;
-            if (res.ok) spotifyTracks.set(id, await res.json());
-            return;
+            return res.ok ? await res.json() : null;
         }
     } catch (e) {
-        console.warn("[Cinder] Spotify track lookup failed", e);
+        console.warn("[Cinder] Spotify track lookup failed", e?.message);   // (not e: an answer can hang on it)
     }
+    return null;
+}
+// Resolves once the lookup is over, or at once when there is nothing to ask (known, or failed just now).
+function lookupSpotifyTrack(id) {
+    const have = spotifyTracks.get(id), now = Date.now();
+    if (typeof have === "object" || (typeof have === "number" && now - have < SPOTIFY_RETRY_MS)) return Promise.resolve();
+    const running = spotifyLookups.get(id);
+    if (running && now - running.at < SPOTIFY_RETRY_MS) return running.promise;
+    const mine = { at: now };
+    spotifyLookups.set(id, mine);
+    mine.promise = askSpotify(id, accountGen).then(track => {
+        if (spotifyLookups.get(id) !== mine) return;   // another account now, or a newer lookup
+        spotifyLookups.delete(id);
+        spotifyTracks.set(id, track?.id ? track : Date.now());
+    });
+    return mine.promise;
 }
 
 // Who is typing where (Vencord's TypingStore): TYPING_START lasts 9 s or until that user's message.
@@ -1093,34 +1108,47 @@ export const SessionsStore = {
 
 // Vencord's SpotifyStore, from the Spotify activity Discord shows on you (Phoenix has no Spotify
 // player connection of its own): getTrack() gives { id, name, duration, isLocal, album, artists }
-// while you listen; album/artist ids come from the activity's metadata, or from Spotify's Web API
-// when the activity has none (lookupSpotifyTrack).
+// while you listen. Album/artist ids come from the activity's metadata. When it has none they are
+// missing (album.id undefined, no artists), until fetchTrack() has asked Spotify's Web API.
+function spotifyTrackOf(a) {
+    const full = spotifyTracks.get(a.sync_id);
+    if (typeof full === "object") {
+        const img = full.album?.images?.[0];
+        return {
+            id: full.id, name: full.name, duration: full.duration_ms, isLocal: !!full.is_local,
+            album: { id: full.album?.id, name: full.album?.name ?? "", image: img && { url: img.url, width: img.width, height: img.height } },
+            artists: (full.artists ?? []).map(x => ({ id: x.id, name: x.name, type: "artist", uri: x.uri, href: x.href, external_urls: x.external_urls })),
+        };
+    }
+    const names = (a.state ?? "").split("; ");
+    const ids = a.metadata?.artist_ids ?? [];
+    const img = a.assets?.large_image?.startsWith("spotify:") ? `https://i.scdn.co/image/${a.assets.large_image.slice(8)}` : undefined;
+    return {
+        id: a.sync_id, name: a.details ?? "", isLocal: false,
+        duration: a.timestamps?.end && a.timestamps?.start ? a.timestamps.end - a.timestamps.start : 0,
+        album: { id: a.metadata?.album_id, name: a.assets?.large_text ?? "", image: img && { url: img, width: 640, height: 640 } },
+        artists: ids.map((id, i) => ({
+            id, name: names[i] ?? "", type: "artist", uri: `spotify:artist:${id}`,
+            href: `https://api.spotify.com/v1/artists/${id}`, external_urls: { spotify: `https://open.spotify.com/artist/${id}` },
+        })),
+    };
+}
 export const SpotifyStore = {
     ...listeners(),
-    getTrack() {
-        const a = spotifyActivity;
+    // Makes no request.
+    getTrack: () => spotifyActivity && spotifyTrackOf(spotifyActivity),
+    // Cinder: the track playing now with its album and artist ids. Asks Spotify's Web API when the
+    // activity has none, for a few seconds at most; without an answer they are missing, as in getTrack().
+    // null: nothing plays, or another account signed in meanwhile.
+    async fetchTrack() {
+        const a = spotifyActivity, gen = accountGen;
         if (!a) return null;
-        const full = spotifyTracks.get(a.sync_id);
-        if (typeof full === "object") {
-            const img = full.album?.images?.[0];
-            return {
-                id: full.id, name: full.name, duration: full.duration_ms, isLocal: !!full.is_local,
-                album: { id: full.album?.id, name: full.album?.name ?? "", image: img && { url: img.url, width: img.width, height: img.height } },
-                artists: (full.artists ?? []).map(x => ({ id: x.id, name: x.name, type: "artist", uri: x.uri, href: x.href, external_urls: x.external_urls })),
-            };
+        if (!a.metadata?.album_id || !a.metadata.artist_ids?.length) {
+            let timer;
+            await Promise.race([lookupSpotifyTrack(a.sync_id), new Promise(r => { timer = setTimeout(r, SPOTIFY_WAIT_MS); })]);
+            clearTimeout(timer);
         }
-        const names = (a.state ?? "").split("; ");
-        const ids = a.metadata?.artist_ids ?? [];
-        const img = a.assets?.large_image?.startsWith("spotify:") ? `https://i.scdn.co/image/${a.assets.large_image.slice(8)}` : undefined;
-        return {
-            id: a.sync_id, name: a.details ?? "", isLocal: false,
-            duration: a.timestamps?.end && a.timestamps?.start ? a.timestamps.end - a.timestamps.start : 0,
-            album: { id: a.metadata?.album_id, name: a.assets?.large_text ?? "", image: img && { url: img, width: 640, height: 640 } },
-            artists: ids.map((id, i) => ({
-                id, name: names[i] ?? "", type: "artist", uri: `spotify:artist:${id}`,
-                href: `https://api.spotify.com/v1/artists/${id}`, external_urls: { spotify: `https://open.spotify.com/artist/${id}` },
-            })),
-        };
+        return gen === accountGen ? spotifyTrackOf(a) : null;
     },
     isPlaying: () => !!spotifyActivity,
     getActivity: () => spotifyActivity,
@@ -1467,6 +1495,8 @@ function switchAccount(id) {
     paneKnown = false;
     spotifyActivity = null;
     spotifyToken = null;
+    spotifyLookups.clear();
+    for (const [id, t] of spotifyTracks) if (typeof t === "number") spotifyTracks.delete(id);   // (the old account's failures)
     favoriteEmojis = null;
     favoritesRetryAt = 0;
     myVoice = { channelId: null, since: 0 };

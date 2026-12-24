@@ -9,7 +9,8 @@
  *
  * Same commands (/track, /album, /artist) and messages. The track comes from the Spotify activity
  * on your account (SpotifyStore, from the gateway's session list), so it needs a client that
- * publishes that activity while you listen. Untested with real playback so far.
+ * publishes that activity while you listen. That activity can come without album and artist ids:
+ * /album and /artist then ask Spotify for the track (SpotifyStore.fetchTrack). /track asks nobody.
  */
 
 import { ApplicationCommandInputType, findOption, OptionalMessageOption, sendBotMessage } from "@api/Commands";
@@ -24,8 +25,8 @@ function makeCommand(name: string, formatUrl: (track: any) => string) {
         description: `Share your current Spotify ${name} in chat`,
         inputType: ApplicationCommandInputType.BUILT_IN,
         options: [OptionalMessageOption],
-        execute(options: any[], { channel }: any) {
-            const track = SpotifyStore.getTrack();
+        async execute(options: any[], { channel }: any) {
+            let track = SpotifyStore.getTrack();
             if (!track) {
                 return sendBotMessage(channel.id, {
                     content: "You're not listening to any music."
@@ -38,9 +39,15 @@ function makeCommand(name: string, formatUrl: (track: any) => string) {
                 });
             }
 
-            const data = formatUrl(track);
+            let data = formatUrl(track);
             // Cinder: the activity may lack album/artist ids (its metadata is optional).
-            if (!data || data.includes("undefined")) {
+            const isMissing = () => !data || data.includes("undefined");
+            if (isMissing()) {
+                track = await SpotifyStore.fetchTrack();
+                if (!track) return;   // another account signed in meanwhile: this isn't its command
+                data = formatUrl(track);
+            }
+            if (isMissing()) {
                 return sendBotMessage(channel.id, {
                     content: `Failed to find the ${name} on spotify.`
                 });

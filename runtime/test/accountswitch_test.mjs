@@ -146,24 +146,36 @@ const spotifySession = track => [{ session_id: "all", status: "online", activiti
 readyA();
 flux("SESSIONS_REPLACE", spotifySession("trackA"));
 await settle();
-check("A's Spotify activity without metadata: A's connections asked for", asked("/users/@me/connections"), 1);
+check("A's Spotify activity without metadata: nobody is asked", [asked("/users/@me/connections"), spotifyFetches.length], [0, 0]);
+const trackA = S.SpotifyStore.fetchTrack();   // (what a plugin's command does)
+await settle();
+check("A asks for the track: A's connections asked for", asked("/users/@me/connections"), 1);
 flux("READY", { user: { id: "7", username: "bea" }, session_id: "sB", users: [], guilds: [], private_channels: [], relationships: [], read_state: { entries: [], partial: false }, sessions: [] });
 answer("/users/@me/connections", 200, [{ type: "spotify", id: "connA" }]);
 await settle();
 check("A's connections landing under B: A's access token is never asked for", asked("/users/@me/connections/spotify/connA"), 0);
-flux("SESSIONS_REPLACE", spotifySession("trackB"));
+check("... and A's command gets no track", await trackA, null);
+// The same track as A's: A's lookup, which came to nothing, doesn't hold B's up.
+flux("SESSIONS_REPLACE", spotifySession("trackA"));
+await settle();
+check("B's Spotify activity: nobody is asked", [asked("/users/@me/connections"), spotifyFetches.length], [1, 0]);
+const trackB = S.SpotifyStore.fetchTrack();
 await settle();
 answer("/users/@me/connections", 200, [{ type: "spotify", id: "connB" }]);
 await settle();
 answer("/users/@me/connections/spotify/connB/access-token", 200, { access_token: "tokB" });
 await settle(); await settle();
 check("B's track is looked up with B's token only", spotifyFetches.map(f => f[1]), ["Bearer tokB"]);
+check("... and B gets it", (await trackB)?.album.id, "al");
 // B's next track: its Spotify answer is held, A signs in, then the answer is a 401 (token expired).
 // The lookup was B's: no new token (A's connections not asked), no retry with A's.
 let release401;
 globalThis.fetch = (url, opts) => { spotifyFetches.push([String(url), opts?.headers?.Authorization]);
     return new Promise(res => { release401 = () => res({ status: 401, ok: false, json: async () => ({}) }); }); };
 flux("SESSIONS_REPLACE", spotifySession("trackB2"));
+await settle();
+check("B's second track playing: nobody is asked", spotifyFetches.length, 1);
+const trackB2 = S.SpotifyStore.fetchTrack();
 await settle();
 check("B's second track asked with B's token", spotifyFetches.at(-1), ["https://api.spotify.com/v1/tracks/trackB2", "Bearer tokB"]);
 const connectionsBefore = asked("/users/@me/connections");
@@ -172,4 +184,5 @@ release401();
 await settle(); await settle();
 check("B's 401 landing under A: no new token asked for, no retry",
     [asked("/users/@me/connections") - connectionsBefore, spotifyFetches.length], [0, 2]);
+check("... and B's command gets no track", await trackB2, null);
 done();
