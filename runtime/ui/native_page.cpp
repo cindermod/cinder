@@ -67,6 +67,7 @@ extern char** environ;
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
+#include "core/import_vencord.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
 #include "core/utf8_text.h"
@@ -78,7 +79,6 @@ void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
 extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
-bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // core/js.cpp
 #ifdef _WIN32
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -372,6 +372,7 @@ std::string read_file(const std::wstring& path, bool* ok) {
     *ok = (bool)f;
     std::stringstream ss;
     if (f) ss << f.rdbuf();
+    if (f.bad()) *ok = false;
     return ss.str();
 }
 
@@ -439,7 +440,8 @@ DWORD WINAPI backup_thread(LPVOID param) {
             bool ok;
             std::string text = read_file(file, &ok);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
-            if (!ok || !d.is_object()) set_backup_status("That file is not a settings backup.");
+            if (!ok) set_backup_status("That file could not be read. Nothing was changed.");
+            else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
             else if (d.contains("cinder")) {

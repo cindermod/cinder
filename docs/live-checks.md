@@ -249,6 +249,7 @@ settings.json first, and compare with it after each step.
 4. Import Settings with that copy: settings.json is as it was before.
 5. An export as `import-vencord.json` in Cinder's folder, then start Discord: a notice points to the page,
    nothing is changed, and the file is now `import-vencord.read.json`.
+6. A file of more than 4 MB as `import-vencord.json`: a notice says it is too large, and the file keeps its name.
 
 ## Translate
 1. Message menu > "Translate" on a message in another language: the translation shows under the

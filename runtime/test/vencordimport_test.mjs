@@ -5,16 +5,17 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const textOf = t => nodes(t).map(x => x.s ?? "").join("\n");
 
-const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], sent = [];
-let backupWorks = true;
+const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], noticeIds = [], sent = [];
+let backupWorks = true, setWorks = true, flushWorks = true, flushes = 0;
 const C = bootCinder({
     now: () => 1000,
     settingGet: (p, k) => stored.get(`${p}.${k}`),
-    settingSet: (p, k, v) => { sets.push([p, k, v]); stored.set(`${p}.${k}`, v); return true; },
+    settingSet: (p, k, v) => { sets.push([p, k, v]); stored.set(`${p}.${k}`, v); return setWorks; },
+    settingsFlush: () => { flushes++; return flushWorks; },
     pluginEnabled: (p, def) => stored.has(`${p}.enabled`) ? stored.get(`${p}.enabled`) === "true" : !!def,
     settingsBackup: () => { backups.push(new Map(stored)); return backupWorks ? "C:/made up/Cinder/before.json" : false; },
     uiSet: (slot, json) => slots.set(slot, json),
-    noticeShow: (_id, message) => { notices.push(message); return true; },
+    noticeShow: (id, message) => { noticeIds.push(id); notices.push(message); return true; },
     rest: (...a) => { sent.push(a); return true; }, fetch: (...a) => { sent.push(a); return true; },
 });
 const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro"].map(n => `plugins/${n}`);
@@ -26,6 +27,9 @@ const [{ planImport }] = await bundle(["cinder/vencordImport", ...real, { ts: `
         size: { type: OptionType.NUMBER, description: "d", default: 5, isValid: v => v > 0 },
         name: { type: OptionType.STRING, description: "d", default: "" },
         apiKey: { type: OptionType.STRING, description: "d", default: "" },
+        kagiSession: { type: OptionType.STRING, description: "d", default: "" },
+        pinCookie: { type: OptionType.NUMBER, description: "d", default: 0 },
+        address: { type: OptionType.STRING, description: "d", default: "" },
         mode: { type: OptionType.SELECT, description: "d", options: [{ label: "Slow", value: 1, default: true }, { label: "Fast", value: 2 }] },
         list: { type: OptionType.CUSTOM, default: [] },
     });
@@ -103,6 +107,7 @@ check("only what was shown is set, options before the switch; Gamma stays on", s
 ok("the page names the copy and still lists what was left out", page().includes("C:/made up/Cinder/before.json") && page().includes("NotHere"), page());
 click("Close");
 check("Close", tree(), null);
+check("the settings file was written once", flushes, 1);
 
 sets.length = 0;
 C.previewVencordImport(mixed, "page");
@@ -119,6 +124,52 @@ click("Import these settings");
 check("settings changed while the page was open: nothing is imported unseen", [sets, backups.length - copies], [[], 0]);
 ok("... the page has the new list and says so", page().includes("have changed since") && page().includes("like that already"), page());
 
+// ---- what the page must not show ------------------------------------------------------------------------
+for (const [name, values, hidden, seen] of [
+    ["a session", { kagiSession: "made-up-session" }, "made-up", "kagiSession: nothing → (hidden)"],
+    ["a number", { pinCookie: 73501 }, "73501", "pinCookie: changed"],
+    ["an address with a password", { address: "https://me:made-up@example.com" }, "made-up", '"https://example.com/..."'],
+    ["an address with a key in it", { address: "https://example.com/hook/made-up?k=1" }, "made-up", '"https://example.com/..."'],
+    ["only a server", { address: "https://example.com/" }, "...", '"https://example.com/"'],
+]) {
+    C.previewVencordImport(file({ Alpha: values }), "page");
+    ok(`not shown: ${name}`, !page().includes(hidden) && page().includes(seen), page());
+}
+
+// ---- a file with very many or very long names ------------------------------------------------------------
+const many = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`Made${i}up`, { enabled: true }]));
+C.previewVencordImport(file({ ...many(53), ["L".repeat(500)]: { enabled: false }, ["two\n\nlines"]: { enabled: false } }), "page");
+ok("50 names, then how many more", page().includes("Made49up and 3 more") && !page().includes("Made50up"), page());
+ok("a long name is cut, and a name is one line", page().includes(`${"L".repeat(60)}..., two lines`) && !page().includes("L".repeat(61)), page());
+C.previewVencordImport(file(many(50)), "page");
+ok("exactly 50: all of them", page().includes("Made49up") && !page().includes(" more"), page());
+C.previewVencordImport(file({ Alpha: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`new${i}${"x".repeat(100)}`, 1])) }), "page");
+ok("options too", page().includes("and 1 more option") && !page().includes("new50") && !page().includes("x".repeat(60)), page());
+
+// ---- files that can't be shown ------------------------------------------------------------------------------
+notices.length = 0;
+C.previewVencordImport("", "page", "big");
+ok("too large: says so", page().includes("That file is larger than 4 MB") && page().includes("Nothing was changed."), page());
+check("... on the page only", notices, []);
+for (const [why, words] of [["big", "larger than 4 MB"], ["unreadable", "could not be read"]]) {
+    C.previewVencordImport("", "file", why);
+    C.noticeEvent(noticeIds.at(-1), "close");
+    ok(`at the start, ${why}: a note names the file`, notices.at(-1).includes("import-vencord.json in Cinder's folder") && notices.at(-1).includes(words), notices.at(-1));
+}
+
+// ---- settings that can't be saved ------------------------------------------------------------------------------
+for (const [name, set, flush] of [["one was refused", false, true], ["the file could not be written", true, false]]) {
+    stored.delete("Alpha.flag");
+    C.previewVencordImport(file({ Alpha: { flag: true } }), "page");
+    [setWorks, flushWorks] = [set, flush];
+    click("Import these settings");
+    [setWorks, flushWorks] = [true, true];
+    ok(`${name}: says so, and names the copy`, page().includes("Could not save imported settings") && page().includes("C:/made up/Cinder/before.json"), page());
+    ok("... and not that it worked", !page().includes("Vencord settings imported") && !page().includes("Import these settings"), page());
+    click("Close");
+}
+
+notices.length = 0;
 C.previewVencordImport("not json", "page");
 ok("another file: says it isn't a backup", page().includes("not a Cinder or Vencord settings backup"), page());
 C.previewVencordImport(mixed, "file");

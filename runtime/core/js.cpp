@@ -41,6 +41,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "core/http_url.h"
 #include "core/identify_state.h"
+#include "core/import_vencord.h"
 #include "core/http_guard.h"
 #include "core/enter_guard.h"
 #include "core/json_get.h"
@@ -847,6 +848,10 @@ JSValue n_settings_backup(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     vp_log("settings: copied before an import");
     return JS_NewStringLen(ctx, path.data(), path.size());
 }
+// settingsFlush(): writes the changes made so far into settings.json now. False when that failed.
+JSValue n_settings_flush(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    return JS_NewBool(ctx, cinder_settings_flush());
+}
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string s = arg_str(ctx, argv[0]);
@@ -1176,6 +1181,7 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsBackup", n_settings_backup, 0},
+        {"settingsFlush", n_settings_flush, 0},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
@@ -1790,10 +1796,12 @@ static bool js_init(const std::filesystem::path& user_dir) {
 }
 
 // A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it
-// only when the user says so there. False when JS is off: nothing can show or import it.
-bool cinder_js_preview_vencord(const std::string& text, bool from_file) {
-    if (!g_ctx || text.size() > 32u * 1024 * 1024) return false;
-    post([text, from_file] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page"}); });
+// only when the user says so there. problem: why there is no text ("big", "unreadable"), which the page
+// then says; a text that is too large becomes "big" here. False when JS is off: nothing can show or import it.
+bool cinder_js_preview_vencord(const std::string& text, bool from_file, const char* problem) {
+    if (!g_ctx) return false;
+    const std::string why = text.size() > kVencordFileMax ? "big" : problem;
+    post([text = why.empty() ? text : std::string(), from_file, why] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page", why}); });
     return true;
 }
 

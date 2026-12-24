@@ -108,7 +108,7 @@
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
         ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
-        ["settings.backup", "settingsBackup", "A copy of the settings in a file, before an import changes them"],
+        ["settings.backup", "settingsBackup settingsFlush", "A copy of the settings in a file, before an import changes them, and whether they were saved after it"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
