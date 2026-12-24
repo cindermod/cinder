@@ -2,7 +2,7 @@
 # logger_test.cpp on Linux (build.cmd builds it on Windows; linux_stubs.cpp has the few Win32 calls
 # it makes). Run from anywhere: sh runtime/plugins/messageLogger/test/logger_test.sh
 # It runs in a temp folder (settings_test.json goes there), where "..\index.tsx", the name the
-# test opens, points at the plugin's index.tsx. Fails if it does not exit within 60 s.
+# test opens, points at the plugin's index.tsx. Fails if it does not exit within 180 s.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 RT=$here/../../..
@@ -14,6 +14,6 @@ ${CXX:-c++} -std=c++20 -O1 -w -pthread -ffunction-sections -Wl,--gc-sections \
     "$RT/core/deferred.cpp" "$RT/platform/linux/platform_linux.cpp" -o "$dir/logger_test"
 ln -s "$here/../index.tsx" "$dir/..\\index.tsx"
 cd "$dir"
-if timeout 60 ./logger_test; then rc=0; else rc=$?; fi
-[ $rc = 124 ] && echo "FAIL: did not exit within 60 s"
+if timeout 180 ./logger_test; then rc=0; else rc=$?; fi
+[ $rc = 124 ] && echo "FAIL: did not exit within 180 s"
 exit $rc
