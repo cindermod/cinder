@@ -15,7 +15,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
-import { requestRedraw } from "@utils/misc";
+import { redrawChannelNames } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, RelationshipStore, SelectedChannelStore, TypingStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
@@ -92,11 +92,11 @@ let timer: any;
 function lookAgain(url: string) {
     const n = looks.get(url) ?? 0;
     if (n >= 20) return;
-    timer ??= setTimeout(() => { timer = undefined; requestRedraw(); }, 300);
+    timer ??= setTimeout(() => { timer = undefined; redrawChannelNames(); }, 300);
     looks.set(url, n + 1);
 }
 
-function onTypingChange() { requestRedraw(); }
+function onTypingChange() { redrawChannelNames(); }
 
 export default definePlugin({
     name: "TypingIndicator",
@@ -107,7 +107,7 @@ export default definePlugin({
     settings,
 
     start() { TypingStore.addChangeListener(onTypingChange); },
-    stop() { TypingStore.removeChangeListener(onTypingChange); clearTimeout(timer); timer = undefined; requestRedraw(); },
+    stop() { TypingStore.removeChangeListener(onTypingChange); clearTimeout(timer); timer = undefined; redrawChannelNames(); },
 
     channelListName(channel: any, name: string) {
         const channelId = channel.id;

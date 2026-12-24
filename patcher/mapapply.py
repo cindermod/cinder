@@ -189,7 +189,10 @@ def _write_atomic(path, data):
 
 # Revocations ship with the trusted client, never with the unsigned hosted index.
 # Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it.
-REVOKED_MAPS = frozenset()
+REVOKED_MAPS = frozenset({     # two maps with wrong functions
+    "bcd5756abb9c987be259454a6721c217e80f2a0ce5bace1e8398462fe7868640",   # ptb-linux-x64-2.0.101966
+    "eb8ff69aa184ada5af8eee15d03f8c7c71e14117069f389bf75ab00834c8b03d",   # canary-linux-x64-2.0.102033
+})
 # What a map's edits may be for, spelled exactly like this. "app-access" and "app-access-off" are missing on
 # purpose: only the user's own setting changes who Discord lets in.
 MAP_PATCHES = ("crash-reports-off", "krisp-host-check", "entry-loader")

@@ -8,14 +8,14 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.
 
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
-async function session(questions, { modal = true, bar = true, saves = true, missed = () => false, errors } = {}) {
+async function session(questions, { modal = true, draws = true, bar = true, saves = true, missed = () => false, errors } = {}) {
     const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [];
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
         pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
-        modalOpen: key => { const ok = typeof modal === "function" ? modal() : modal; if (ok) dialogs.push(key); return ok; },
+        modalOpen: key => { const ok = typeof modal === "function" ? modal() : modal; if (ok) { dialogs.push(key); if (draws) queueMicrotask(() => C.modalDrawn?.(key)); } return ok; },
         modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
         uiSet: (slot, json) => slots.set(slot, json),
         noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
@@ -78,6 +78,7 @@ check("no more questions", s.dialogs.length, 2);
 
 s = await session([fresh]);
 s.ready();
+await s.wait(0);
 globalThis.__native.modalClose("cinder-user-plugin");
 await s.wait(500);
 s.ready();
@@ -100,6 +101,32 @@ s.ready();
 await s.long();
 click(s, "Allow");
 ok("an answer that can't be saved: says that it stays off", s.toasts.at(-1)?.includes("stays off"), JSON.stringify(s.toasts));
+
+// Discord takes the window, but it is on the screen only later (its workspace isn't there yet)
+s = await session([fresh], { draws: false });
+s.ready();
+await s.pass(1600);
+click(s, "Allow (in a moment)");
+check("not on the screen yet: no yes, however long ago Discord took it", s.answers, []);
+s.C.modalDrawn?.("cinder-user-plugin");
+await s.pass(1000);
+click(s, "Allow (in a moment)");
+check("on the screen for 1 s: no yes", s.answers, []);
+s.C.modalDrawn?.("cinder-user-plugin");   // (said once more: the time doesn't start again)
+await s.pass(1000);
+click(s, "Allow");
+check("for 2 s: yes", s.answers, [["foo.js", "11", true]]);
+s = await session([fresh, changed], { draws: false });
+s.ready();
+for (let i = 0; i < 2; i++) { await s.pass(2200); s.C.modalClosed("cinder-user-plugin"); }
+await s.pass(200);
+check("dropped twice before it was on the screen: asked in the bar, no answer", [s.dialogs.length, s.notices.length, s.notices[0]?.message.includes("Run foo.js?"), s.answers], [2, 1, true, []]);
+await s.pass(500);
+check("... and the next question goes on", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [3, true]);
+{
+    const modal = fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8").replace(/\r\n/g, "\n");
+    check("ui/modal.cpp says so only for a tree that is in the frame, once", [/if \(built == 1\) \{ say_drawn\(id\); return out; \}/.test(modal), modal.split("say_drawn(").length - 1, modal.includes("|| it->second.drawn) return;")], [true, 2, true]);
+}
 
 // ---- why nothing runs
 s = await session([{ ...fresh, sha256: "", problem: "big" }, changed]);
@@ -155,6 +182,20 @@ check("the second half of a double click is no yes to that one, however long it 
 await s.long();
 s.C.noticeEvent(s.notices[3].id, "button");
 check("a click after it was shown long enough: yes", s.answers.at(-1), ["two.js", "33", true]);
+s = await session([fresh], { modal: false });
+s.ready();
+await s.pass(11000);
+s.C.noticeEvent(s.notices[0].id, "button");
+await s.pass(5000);
+globalThis.__native.noticeShow = () => false;
+s.C.noticeEvent(s.notices[1].id, "off");
+await s.wait(0);
+check("the bar goes off under the second one: a notification, no longer one whose click allows", [s.notifications.length, s.notifications[0]?.body.endsWith("(click: Decide)")], [1, true]);
+s.C.notificationClick(s.notifications[0].id);
+check("... a click brings the question", [s.answers, s.notifications[1]?.title], [[], "Allow foo.js?"]);
+await s.long();
+s.C.notificationClick(s.notifications[1].id);
+check("... and that one's click is the yes", s.answers, [["foo.js", "11", true]]);
 s = await session([fresh], { modal: false, bar: false });
 s.ready();
 await s.pass(11000);

@@ -15,6 +15,9 @@
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "ui/native_page.h"
+#ifdef __linux__
+void modal_redraw_any();   // ui/modal.cpp
+#endif
 #include <windows.h>
 #include "core/seh.h"
 #include "MinHook.h"
@@ -78,6 +81,11 @@ bool toast_install(uint8_t* /*exe*/) {
     g_show = (Show)cinder_symbol_opt("toast_show");
     uint8_t* current = cinder_symbol_opt("theme_current");
     if (!g_show || !current) { vp_log("toast: toast_show/theme_current not found on this build, toasts are logged only"); return false; }
+    if (!cinder_smolstr_can_make()) {
+        g_show = nullptr;
+        vp_log("toast: SmolStr::new not found on this build, toasts are logged only");
+        return false;
+    }
     MH_STATUS st = MH_CreateHook(current, (void*)&hook_current, (void**)&g_current_orig);
     if (st == MH_OK) st = cinder_enable_hook(current);
     vp_log("toast: hook %s", MH_StatusToString(st));
@@ -96,5 +104,9 @@ void toast_show(const std::string& text, int kind) {
         g_pending = true;
     }
     vp_log("toast: queued (kind %d, %zu bytes)", kind, text.size());
+#ifdef __linux__
+    modal_redraw_any();   // the UI thread renders (and so drains) on the next frame
+#else
     native_page_request_redraw();   // the UI thread renders (and so drains) on the next frame
+#endif
 }
