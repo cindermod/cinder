@@ -1337,6 +1337,19 @@ bool rename_in(const OpenFolder& home, const std::wstring& from, const std::wstr
     }
 }
 
+// What opens Cinder, and its line in Windows' list of apps. Only for one that is ready.
+void add_entries(const std::wstring& exe, const std::wstring& app, bool desktop, const std::wstring& version) {
+    post_status(L"Adding Cinder to the Start Menu...");
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    std::wstring desc = std::wstring(L"Discord") + kChannelSuffix[S.channel] + L" with Cinder";
+    make_shortcut(start_menu_lnk(), exe, app, desc);
+    if (desktop) make_shortcut(desktop_lnk(), exe, app, desc);
+    else DeleteFileW(desktop_lnk().c_str());
+    CoUninitialize();
+    register_uninstall(app + L"\\CinderInstaller.exe", version);
+    set_watcher_autostart(exe);
+}
+
 std::wstring install_app(bool desktop) {
     std::wstring elsewhere, wrong = check_home(true, OpenFolder(home_known() ? cinder_home() : L""), &elsewhere);
     if (!wrong.empty()) return L"!" + wrong + L" Nothing was changed.";
@@ -1478,16 +1491,8 @@ std::wstring install_app(bool desktop) {
     bool asks = set_update_check(script, script_size);
     home.close();               // (held until its settings are written)
 
-    post_status(L"Adding Cinder to the Start Menu...");
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    // Cinder gets ready first. What opens it comes after that, and only when it worked: a failure leaves the entries as they were.
     std::wstring exe = app + L"\\Cinder.exe";
-    std::wstring desc = std::wstring(L"Discord") + kChannelSuffix[S.channel] + L" with Cinder";
-    make_shortcut(start_menu_lnk(), exe, app, desc);
-    if (desktop) make_shortcut(desktop_lnk(), exe, app, desc);
-    else DeleteFileW(desktop_lnk().c_str());
-    CoUninitialize();
-    register_uninstall(app + L"\\CinderInstaller.exe", version);
-
     post_status(setup::Wait(0).says(L"", 0));
     DeleteFileW((cinder_home() + L"\\progress.txt").c_str());
     DeleteFileW((cinder_home() + L"\\progress-detail.txt").c_str());
@@ -1495,9 +1500,7 @@ std::wstring install_app(bool desktop) {
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only --allow-build --set-app-access " + (S.access ? L"on" : L"off");
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi)) {
-        DWORD why = GetLastError();
-        if (exists(exe)) set_watcher_autostart(exe);   // (the watcher finishes the setup at the next sign-in, if it starts then)
-        return not_started(exe, why);
+        return not_started(exe, GetLastError());
     }
     CloseHandle(pi.hThread);
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
@@ -1514,8 +1517,8 @@ std::wstring install_app(bool desktop) {
         if (std::wstring says = wait.says(step, pct); state == setup::Now::kWait && says != last) post_status(last = says);
     } while (state == setup::Now::kWait);
     post_percent(-1);
-    if (exists(exe)) set_watcher_autostart(exe);
     if (state == setup::Now::kBackground) {
+        if (exists(exe)) add_entries(exe, app, desktop, version);   // (now: nobody is there for it any more once this window is closed)
         // No watcher yet: it would find no build and ask about this Discord (install.ps1 -CheckUpdate) in the middle of the
         // setup, then wait for launcher.lock to build it. It starts when the setup has ended (worker), or at the next sign-in.
         static int installs = 0;
@@ -1527,6 +1530,7 @@ std::wstring install_app(bool desktop) {
     DWORD refused = 0;
     bool watcher = start_watcher(exe, app, code == 8 ? 5000 : 0, &refused);
     if (refused || !exists(exe)) return not_started(exe, refused);
+    if (code == 0 || code == 3 || code == 8) add_entries(exe, app, desktop, version);   // (ready, paused, or Discord is open: setup_said)
     return setup_said(code, watcher, awake, asks);
 }
 
