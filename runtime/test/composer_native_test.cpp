@@ -38,6 +38,8 @@ int cinder_js_pre_send(const std::string& text, uint64_t) { g_pre_asked.push_bac
 void cinder_set_composer_at_enter(bool) {}
 std::string ui_inject_draft() { return {}; }
 bool ui_inject_box_text(const void*, void*, std::string*) { return false; }
+bool ui_inject_pane_text(const void*, uint64_t, std::string*) { return false; }
+int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 
 // Phoenix's own: what it was given is what would be sent.
 static std::string g_sent;
@@ -62,6 +64,9 @@ MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void cinder_hooks_when_out(void*, void (*)()) {}
+void cinder_hooks_unit_begin() {}
+void cinder_hooks_unit_end() {}
+void cinder_hooks_unit_fail() {}
 
 using submit_t = void*(__fastcall*)(void*, void*, uint64_t, const char*, size_t, uint64_t, uint64_t);   // (two more than Phoenix has now)
 // Presses Enter with this text. True: it stays in the box; else Phoenix got it, unchanged.

@@ -6,8 +6,8 @@ import path from "node:path";
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.mjs";
 
 const saved = new Map();
-async function session(off, { bar = true } = {}) {
-    const ids = [], notices = [], notifications = [], started = [];
+async function session(off, { bar = true, useNative } = {}) {
+    const toasts = [], ids = [], notices = [], notifications = [], started = [];
     globalThis.startedHere = started;
     const C = bootCinder({
         now: () => 1000,
@@ -17,9 +17,11 @@ async function session(off, { bar = true } = {}) {
         settingGet: (p, k) => saved.get(p + "." + k),
         settingSet: (p, k, v) => { saved.set(p + "." + k, v); return true; },
         noticeShow: (id, text) => { if (bar) { notices.push(text); ids.push(id); } return bar; },
+        toast: text => { toasts.push(text); return true; },
         notify: (title, body, id) => { notifications.push(body); ids.push(id); },
     });
-    await bundle({ ts: `
+    const { Settings } = await bundle({ ts: `
+        export { Settings } from "@api/Settings";
         import definePlugin from "@utils/types";
         const start = name => () => { globalThis.startedHere.push(name); };
         definePlugin({ name: "Pins", description: "d", authors: [], start: start("Pins") });
@@ -29,10 +31,11 @@ async function session(off, { bar = true } = {}) {
         definePlugin({ name: "Fine", description: "d", authors: [], start: start("Fine") });
         definePlugin({ name: "NoTrack", description: "d", authors: [], required: true, start: start("NoTrack") });
     ` }, { imports: BOOT_IMPORTS });
+    if (useNative) Settings.notifications.useNative = useNative;
     C.sync();
     const page = Object.fromEntries(JSON.parse(C.describe()).map(p => [p.name, p]));
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "100000000000000001", username: "alice" } } }));
-    return { C, ids, notices, notifications, started, page, ready };
+    return { C, toasts, ids, notices, notifications, started, page, ready };
 }
 const fresh = (more = {}) => {
     saved.clear();
@@ -92,6 +95,11 @@ s = await session({ plugins: { Pins: "" } }, { bar: false });
 s.ready();
 ok("no notice bar: a notification", s.notifications.length === 1 && s.notifications[0].includes("Pins"));
 check("... told when it was clicked", [saved.get("Cinder.offTold"), (s.C.notificationClick(s.ids[0]), saved.get("Cinder.offTold"))], [undefined, '["Pins"]']);
+
+fresh();
+s = await session({ plugins: { Pins: "" } }, { bar: false, useNative: "never" });
+s.ready();
+check("only a toast is possible: told with it", [s.toasts.length, s.notifications.length, saved.get("Cinder.offTold")], [1, 0, '["Pins"]']);
 
 for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins: 1 } }, null]) {
     fresh();

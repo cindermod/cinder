@@ -20,6 +20,7 @@ pub const S_TEXT: usize = 1;
 pub const S_RODATA: usize = 2;
 pub const S_EH_HDR: usize = 3;
 pub const S_RELA: usize = 5;
+pub const S_GOT: usize = 6;
 
 pub struct F(pub Vec<u8>);
 

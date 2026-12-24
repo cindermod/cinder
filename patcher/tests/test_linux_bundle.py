@@ -34,7 +34,8 @@ def checkout(t, scanner, mode=0o755, library=LIBRARY, debug=linux_elf(library=Tr
     """A temp checkout with a built libcinder.so and cinder-scan, as --collect reads them."""
     for rel, data in (("runtime/out/libcinder.so", library), ("runtime/out/libcinder.so.debug", debug),
                       ("scanner/out/cinder-scan", scanner),
-                      ("LICENSE", b"license"), ("THIRD_PARTY_NOTICES.md", b"notices"), ("patcher/linux.py", b"#")):
+                      ("LICENSE", b"license"), ("THIRD_PARTY_NOTICES.md", b"notices"), ("patcher/linux.py", b"#"),
+                      ("launcher/updater.py", b"#")):
         path = os.path.join(t, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:

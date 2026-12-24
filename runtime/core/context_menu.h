@@ -48,7 +48,7 @@ bool context_menu_install();
 std::vector<MenuItem> context_menu_message_items(uint64_t message_id);
 
 // Phoenix icon enum value for a name, -1 if unknown.
-int phoenix_icon(const std::string& name);
+int phoenix_icon(const std::string& icon);
 
 // Turns a freshly built stock item (Phoenix's 0x210-byte menu item, with an Rc<dyn Fn> click closure
 // at +0x10) into `item`: label, id (at most 23 bytes, inline), icon, danger, disabled, and a click
@@ -60,8 +60,9 @@ bool context_menu_layout_known();
 // ui/nav_menus.cpp's item size on this build (0x210 on 2.0.101321, 0x218 on 2.0.101652): where the
 // items keep Phoenix's disabled flag.
 void context_menu_note_item_size(size_t size);
-// Label and id offsets proven on an item nav_menus.cpp made itself (see context_menu.cpp).
-bool context_menu_adopt_layout(size_t label, size_t id);
+// Label and id offsets proven on an item nav_menus.cpp made itself, and that item (`size` bytes,
+// nothing set on it yet), which tells the icon's offset (see context_menu.cpp).
+bool context_menu_adopt_layout(size_t label, size_t id, const uint8_t* fresh, size_t size);
 // Inside a menu item's action: the three arguments Phoenix passed to the click closure, so the
 // action can call Phoenix functions that need them. False outside a click.
 bool context_menu_click_args(void* args[3]);

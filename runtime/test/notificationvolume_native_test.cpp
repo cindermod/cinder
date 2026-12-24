@@ -40,6 +40,8 @@ void vp_log(const char* fmt, ...) {
     g_logs.push_back(buf);
 }
 const char* cinder_build() { return g_build.c_str(); }
+static int64_t g_ring_tag = 0;   // the map's sound_ring_tag, 0: not in it
+int64_t cinder_field_opt(const char* name, int64_t absent) { return g_ring_tag && !strcmp(name, "sound_ring_tag") ? g_ring_tag : absent; }
 uint8_t* cinder_symbol_opt(const char* name) { auto it = g_symbols.find(name); return it == g_symbols.end() ? nullptr : it->second; }
 static int g_reads = 0;                    // of the settings, the generation aside
 static void (*g_during_read)() = nullptr;  // what "another thread" does while the volume is read
@@ -344,6 +346,17 @@ int main() {
     enable(false);
     g_play_calls = 0;
     CHECK(forwards(p, 0.8f, &got) && bits(got) == bits(0.8f) && g_play_calls == 1);
+
+    // A map that says the ring's tag is 2 (2.0.102180's): that one and no other, Play's 3 and the old tag included.
+    enable(true);
+    g_ring_tag = 2;
+    reset("phoenix-2.0.101989");
+    cinder_install_native_patches(true);
+    for (uint64_t tag : {2ull, 0ull, 1ull, 3ull, 17ull, 0x8000000000000000ull, 0x8000000000000002ull}) {
+        std::vector<uint64_t> c = with(ring, 0x18, 0.8f);
+        c[0] = tag;
+        CHECK(sent(c, tag == 2 ? 0x18 : -1, &got) && (tag != 2 || got == 0.4f));
+    }
 
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;
