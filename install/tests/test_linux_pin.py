@@ -2,12 +2,13 @@
 
 Run with `python -m pytest install/tests` or `python install/tests/test_linux_pin.py`.
 """
-import json, os, re, sys
+import json, os, re, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "patcher"))
 import cinder_symbols  # noqa: E402
+import linux_discord  # noqa: E402
 
 
 def text(*path):
@@ -39,6 +40,12 @@ def test_a_newer_build_was_made_later():
     assert PIN == order[-1], "a listed build works longer than the pin"
 
 
+def test_the_note_names_the_day_the_build_ends():
+    for v, b in DOWNLOADS.items():
+        end = time.gmtime(b["built"] + linux_discord.LIFE)
+        assert f"on {end.tm_mday} {time.strftime('%B %Y', end)}." in b["note"], v
+
+
 def test_the_pin_has_a_reference_map():
     row = re.search(rf"^\| (linux-([0-9a-f]{{12}})\.json) \| stable {re.escape(PIN)} [^|]*\| (\2[0-9a-f]{{52}}) \|", text("scanner", "tests", "golden", "README.md"), re.M)
     assert row, f"scanner/tests/golden/README.md has no row for {PIN}"
@@ -49,7 +56,8 @@ def test_the_pin_has_a_reference_map():
 
 
 def test_the_docs_name_the_pin():
-    for path, words in (("docs/release-notes-draft.md", f"{PIN} on Linux"), ("docs/ROADMAP.md", f"Linux {PIN} is pinned")):
+    size = f"{DOWNLOADS[PIN]['size'] / 1e6:.0f} MB for {PIN}"
+    for path, words in (("docs/release-notes-draft.md", f"{PIN} on Linux"), ("docs/ROADMAP.md", f"Linux {PIN} is pinned"), ("docs/install.md", size)):
         assert words in text(*path.split("/")), f"{path} doesn't say \"{words}\""
 
 

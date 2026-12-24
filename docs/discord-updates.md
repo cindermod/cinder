@@ -521,6 +521,6 @@ fn 0x18c61fa0 (0x2824 bytes)
    - `install/compat.json`, "linux-x86_64": an entry with the package's `url`, `size` and `sha256`,
      a status and a note for users, then `pin`. `python3 patcher/linux_discord.py <discord-phoenix>`
      prints when the binary was made (`built`) and its `release`. Keep the older builds while
-     Discord still lets them in: people who have one get its own end from there.
+     Discord still lets them in: for people who have one, it then still counts as tested.
    - `scanner/tests/golden/`: the build's map and its row in the README.
    - The docs that name the build. `python3 install/tests/test_linux_pin.py` says what is left.
