@@ -236,6 +236,21 @@ Clicking avatars and banners is not ported; these are menu items.
 7. A profile's "..." menu, for a user with a banner: "View Avatar" and "View Banner". Opened in a server
    where they have a server banner: "View Server Banner" too. No banner looks stretched.
 
+## Vencord settings import
+
+Any platform with Cinder's page, with a test profile (a Cinder folder made for this check), not your own:
+step 5 renames `import-vencord.json` and replaces an `import-vencord.read.json` from before. Take a copy of
+settings.json first, and compare with it after each step.
+1. Import Settings with a Vencord export that changes at least one setting: under the buttons is what it would change. settings.json is
+   still the same. Long lists wrap and the page scrolls to the buttons at the end.
+2. "Cancel": the list is gone, settings.json is still the same.
+3. Again, "Import these settings": the page names the copy (`cinder-settings-before-import-*.json` in
+   Cinder's folder). What was listed is set, nothing else. After a restart the plugins are on.
+4. Import Settings with that copy: settings.json is as it was before.
+5. An export as `import-vencord.json` in Cinder's folder, then start Discord: a notice points to the page,
+   nothing is changed, and the file is now `import-vencord.read.json`.
+6. A file of more than 4 MB as `import-vencord.json`: a notice says it is too large, and the file keeps its name.
+
 ## Translate
 1. Message menu > "Translate" on a message in another language: the translation shows under the
    message with "Dismiss". Dismiss hides it.
@@ -356,3 +371,14 @@ embed links.
 4. With a reply and a file in the box: both are still there after "Cancel".
 5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
 6. A channel where links are shown, a direct message and an emoji of the same server: no question.
+
+## Redraws in Cinder's own windows (Linux)
+
+Linux, 2.0.101989. Don't switch windows during the steps: focusing Discord redraws everything, which
+hides a missing redraw.
+1. Open a plugin's settings from the Plugins page and flip a switch: it moves at once.
+2. Type in a text field there: every letter shows as it is typed, also when nothing in the chat moves.
+3. Close it: the Plugins page under it shows the change.
+4. Move the mouse slowly over the buttons of a Cinder window, then leave it still on one: each button
+   takes its hover colour when the mouse is on it and loses it when the mouse leaves.
+5. Hold a button down: the pressed colour shows while it is held. A copy button says that it copied.

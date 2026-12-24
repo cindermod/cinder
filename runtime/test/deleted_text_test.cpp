@@ -22,6 +22,8 @@ bool role_colors_names() { return false; }
 int32_t role_colors_name(const char*, const char*, size_t) { return -1; }
 bool shiki_active() { return false; }
 bool shiki_code_color(const float*, float*) { return false; }
+std::string themes_header_color(uint32_t) { return {}; }
+void native_page_request_redraw() {}
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 void* native_alloc(size_t, size_t) { return nullptr; }
@@ -189,7 +191,9 @@ int main() {
     for (const std::string& c : characters(shown(deleted("mark")))) if (selector(c)) mark = c;
     check(!mark.empty(), "one selector marks a word");
     if (mark.empty()) mark = "\U000E0100";
-    const std::string other = mark == "\U000E0150" ? "\U000E0151" : "\U000E0150";
+    std::string other;   // neither of the two marks of this run: they are picked at random
+    for (const char* c : {"\U000E0150", "\U000E0151", "\U000E0152"})
+        if (c != mark && c != word_mark::mark(word_mark::Deleted) && c != word_mark::mark(word_mark::Edited)) other = c;
 
     // ---- what other people write
     check(sent_as(persian, persian) && sent_as("\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9", "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9"),

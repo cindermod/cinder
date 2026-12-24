@@ -1,0 +1,261 @@
+"""Tests for tools/checks.py and tools/lint.py: python -m pytest tools/test_checks.py"""
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
+import json
+import os
+import re
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import checks  # noqa: E402
+import lint  # noqa: E402
+
+
+def picked(*files, gone=()):
+    return checks.pick(list(files), list(gone))[0]
+
+
+def test_a_change_picks_the_tests_that_reach_it():
+    assert "tools/test_version.py" in picked("tools/version.py")
+    assert "launcher/tests/test_updater.py" in picked("launcher/updater.py")
+    assert "patcher/tests/test_set_click.py" in picked("patcher/phxpatch.py")
+    assert "runtime/test/petpet_test.mjs" in picked("runtime/plugins/petpet/index.ts")
+    assert "installer/tests/newest_test.cmd" in picked("installer/newest.h")
+    assert "runtime/test/rest_test.cmd" in picked("runtime/test/rest_test.cpp")
+    assert "scanner/tests/query.rs" in picked("scanner/src/dis.rs")
+
+
+def test_one_plugin_leaves_the_others_out():
+    tests = picked("runtime/plugins/petpet/index.ts")
+    assert "runtime/test/spotifycontrols_test.mjs" not in tests
+    assert not [t for t in tests if checks.tests()[t] == "native"]
+
+
+def test_the_core_of_the_plugins_picks_every_js_test():
+    alone = {"runtime/test/" + n + "_test.mjs" for n in "url plugin_diagnostics progress_counts".split()}      # they start no Cinder
+    js = {t for t, k in checks.tests().items() if k == "js"} - alone
+    assert js <= set(picked("runtime/js/cinder.js")) and js <= set(picked("runtime/core/js.cpp"))
+
+
+@pytest.mark.parametrize("file", [".github/workflows/checks.yml", "conftest.py", "tools/checks.py", "runtime/test/harness.mjs",
+                                  "patcher/requirements-test.txt", "a-folder-nobody-knows/x.py"])
+def test_in_doubt_everything(file):
+    assert set(picked(file)) == set(checks.tests())
+
+
+def test_a_tool_that_builds_the_plugins_picks_every_js_test():
+    assert {t for t, k in checks.tests().items() if k == "js"} <= set(picked("runtime/tools/embed_js.py"))
+
+
+def test_a_deleted_file_picks_everything():
+    assert set(picked(gone=["launcher/gone.py"])) == set(checks.tests())
+
+
+def test_only_text_picks_only_what_reads_it():
+    readable = {t: f for t, f in picked("docs/the" + "mes.md").items() if t not in checks.UNREAD}
+    assert readable == {}   # (in two parts: this file would name it otherwise)
+    assert 0 < len(picked("docs/install.md")) < 40
+
+
+def test_a_sentence_is_no_import(monkeypatch):
+    """Words like "import" and "from" in a comment or a docstring connect nothing; what a file really uses does, however it names it."""
+    said = {"tools/a.py": '"""It imports from next to itself. tools/release.py checks it, docs/install.md says how."""\n# from tools/version.py\n',
+            "tools/b.py": 'def f():\n    import release\n    run([sys.executable, "tools/version.py"])\n    open(os.path.join(REPO, "docs", "install.md"))\n'
+                          'CL = "cl /nologo ..\\\\installer\\\\installer.cpp"\n',
+            "runtime/tools/a.mjs": '// import it from tools/progress-counts.mjs, see PROGRESS.md\nimport { x } from "./core_facts";\n'}
+    real = checks.text
+    monkeypatch.setattr(checks, "text", lambda path: said.get(path) or real(path))
+    found = {f: set(checks.reaches.__wrapped__(f, False)) for f in said}
+    assert found == {"tools/a.py": set(), "tools/b.py": {"tools/release.py", "tools/version.py", "docs/install.md", "installer/installer.cpp"},
+                     "runtime/tools/a.mjs": {"runtime/tools/core_facts.mjs"}}
+
+
+def test_a_page_counts_for_who_reads_it():
+    near = picked("docs/install.md")
+    assert "tools/test_release.py" in near          # it uses release.py, which reads the page
+    assert "tools/test_mapsign.py" not in near      # and this only something that names release.py
+    assert "tools/test_mapai.py" in picked("docs/ai-maps-guide.md") and "runtime/test/progress_counts_test.mjs" in picked("PROGRESS.md")
+    assert "patcher/tests/test_notices.py" in picked("THIRD_PARTY_NOTICES.md") and "tools/test_dl_page.py" in picked("docs/development.md")
+
+
+def test_a_deleted_text_picks_everything():
+    assert set(picked(gone=["docs/a-page-that-is-gone.md"])) == set(checks.tests())
+
+
+def test_a_first_push_has_nothing_to_compare_with(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert checks.changed("0" * 40) is None
+    assert checks.main(["pick", "--base", "0" * 40, "--only", "cargo"]) == 0
+    assert "Left out: 0." in capsys.readouterr().out
+
+
+def test_the_website_is_tested_when_what_it_shows_changes():
+    site = {t for t, k in checks.tests().items() if k == "website"}
+    for f in ("LICENSE", "runtime/plugins/petpet/index.ts", "runtime/js/@api/Http.js", "website/build.py"):
+        assert site & set(picked(f)), f
+    assert checks.commands("website", ["website/examples/test/wave_test.mjs"])[0][0] == "website examples"
+    assert [c[0] for c in checks.commands("website", sorted(site))] == ["website tests", "website examples"]
+
+
+def test_a_job_runs_every_test():
+    assert checks.nobody_runs(checks.tests()) == []
+    listed = set(checks.ELSEWHERE) | set(checks.NIGHTLY) | set(checks.SYSTEM)
+    assert listed <= set(checks.tests())          # and no entry outlives its test
+
+
+def test_a_test_that_no_job_runs_is_red(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.setitem(checks.JOBS, "website", ("linux", "js", False))
+    assert checks.main(["pick", "--files", "website/build.py"]) == 1
+    assert "FAILED: website/test_site.py" in capsys.readouterr().out
+
+
+def test_the_jobs_are_those_of_the_workflow():
+    jobs = re.split(r"^  ([\w-]+):[^\n]*\n", checks.text(".github/workflows/checks.yml").split("\njobs:\n")[1], flags=re.M)
+    found = {}
+    for name, body in zip(jobs[1::2], jobs[2::2]):
+        for only, windows_py in re.findall(r"checks\.py run --base \S+ --only (\S+)( --windows-py)?", body):
+            assert name not in found
+            found[name] = ("windows" if "runs-on: windows" in body else "linux", only, bool(windows_py))
+        minutes = re.search(r"checks\.py run .*--within (\d+)", body)
+        limit = re.search(r"timeout-minutes: (\d+)", body)
+        assert name not in found or minutes and limit and int(minutes[1]) + 7 <= int(limit[1]), name    # time for the steps before it
+    assert found == checks.JOBS
+    gate = dict(zip(jobs[1::2], jobs[2::2]))["checks"]
+    needs, green = re.search(r"needs: \[(.*)\]", gate), re.search(r'= "([a-z ]+)" \]', gate)
+    assert needs and needs[1].split(", ") == [n for n in jobs[1::2] if n != "checks"]
+    assert green and green[1].split() == ["success"] * (len(jobs[1::2]) - 1)
+
+
+@pytest.mark.parametrize("code, says, red", [(0, "3 passed in 0.1s", False), (0, "2 skipped in 0.1s", True), (5, "1 skipped in 0.1s", True),
+                                             (5, "no tests ran in 0.1s", True), (0, "1 passed, 2 skipped in 0.1s", False), (1, "1 failed, 1 passed in 1s", True)])
+def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
+    monkeypatch.setattr(checks, "commands", lambda kind, tests: [(t, [sys.executable, "-c", f"print({says!r}); raise SystemExit({code})"], None) for t in tests])
+    bad, not_run = checks.run(["tools/test_version.py"], 1)
+    assert bool(bad) == red and not not_run
+    capsys.readouterr()
+
+
+def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
+    """The first one leaves a program behind that keeps its output open: that must not hold us up."""
+    left = ("import subprocess, sys, time; print('so far', flush=True); "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']); time.sleep(20)")
+    monkeypatch.setattr(checks, "commands", lambda kind, tests: [(t, [sys.executable, "-c", left], None) for t in tests])
+    began = time.monotonic()
+    bad, _ = checks.run(["tools/test_version.py", "tools/test_checks.py"], 15, within=3 / 60)
+    assert time.monotonic() - began < 15
+    assert len(bad) == 2 and "stopped after" in bad[0] and "not started" in bad[1]
+    assert "so far" in capsys.readouterr().out
+
+
+def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
+    def built(on, *files):
+        monkeypatch.setattr(checks, "system", lambda: on)
+        return checks.needs_build(picked(*files), files)
+    assert built("windows", "runtime/core/js.cpp") and built("linux", "runtime/core/js.cpp")
+    assert built("windows", "runtime/build.cmd") and built("windows", "runtime/test/qjs_smoke.cmd")
+    assert not built("windows", "installer/newest.h") and not built("windows", "patcher/phxpatch.py") and not built("windows", "docs/install.md")
+    for f in ("runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
+        assert built("linux", f)
+    assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
+
+
+def test_every_test_file_has_a_kind():
+    """A new test in a shape that kind_of doesn't know would never run."""
+    looks = [f for f in checks.files() if not f.startswith("docs/") and re.search(r"(^|/)(test_\w+\.(py|ps1|sh)|\w+_test\.(mjs|cmd|sh|ps1))$", f)]
+    assert len(looks) > 300
+    assert [f for f in looks if checks.kind_of(f) is None] == []
+    for f in ("installer/mac/tests/uninstall_keeps.sh", "installer/mac/tests/uninstall_names.sh"):
+        assert f in picked("installer/mac/CinderInstaller.swift") and "by hand" in (checks.why_not(f, "sh") or "")
+
+
+def test_a_test_that_takes_its_helpers_from_another_one():
+    assert "patcher/linux_update.py" in checks.closure("patcher/tests/test_linux_sync.py")
+
+
+def test_away_from_github_nothing_that_deletes(monkeypatch):
+    for n in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
+        monkeypatch.delenv(n, raising=False)
+    for t in ("launcher/tests/test_updater.py", "install/tests/test_uninstall_files.ps1", "installer/tests/kept_test.cmd", "runtime/test/settings_test.cmd",
+              "runtime/plugins/messageLogger/test/build.cmd"):
+        assert checks.why_not(t, checks.tests()[t]), t
+    assert checks.ONLY_THERE <= set(checks.tests())
+
+
+def test_what_cannot_run_is_said():
+    assert "Discord" in (checks.why_not("patcher/tests/test_build_scans.py", "py") or "")
+
+
+# ---- lint.py
+
+OLD = {"a.py": {"F401": 2}}
+
+
+def found(n, path="a.py", rule="F401"):
+    return [(path, i, rule, "text") for i in range(n)]
+
+
+def test_only_more_findings_than_before_count():
+    assert lint.compare(found(2), OLD, {}) == []
+    assert lint.compare(found(1), OLD, {}) == []
+    assert lint.compare(found(3), OLD, {}) == [("a.py", "F401", 2, 3)]
+    assert lint.compare(found(1, rule="F811"), OLD, {}) == [("a.py", "F811", 0, 1)]
+    assert lint.compare(found(1, "b.py"), OLD, {}) == [("b.py", "F401", 0, 1)]
+    assert lint.compare(found(2, "b.py"), OLD, {"b.py": "a.py"}) == []
+
+
+def test_a_renamed_file_takes_its_findings_along(monkeypatch, tmp_path, capsys):
+    (tmp_path / "tools").mkdir()
+    own = tmp_path / lint.KNOWN
+    own.write_text(json.dumps({"ruff": OLD}), encoding="utf-8")
+    monkeypatch.setattr(lint, "REPO", str(tmp_path))
+    monkeypatch.setitem(lint.TOOLS, "ruff", lambda: found(2, "b.py") + found(1, "b.py", "F811"))
+    real = lint.known_list
+    monkeypatch.setattr(lint, "known_list", lambda base: ({"ruff": OLD}, {"b.py": "a.py"}) if base else real(None))
+    assert lint.main(["--only", "ruff", "--base", "x"]) == 1                      # F811 is new
+    assert lint.main(["--only", "ruff", "--base", "x", "--write"]) == 0
+    assert json.loads(own.read_text(encoding="utf-8")) == {"ruff": {"b.py": {"F401": 2}}}   # moved, and not longer
+    monkeypatch.setitem(lint.TOOLS, "ruff", lambda: found(2, "b.py"))
+    assert lint.main(["--only", "ruff", "--base", "x"]) == 0
+    own.write_text(json.dumps({"ruff": OLD}), encoding="utf-8")
+    assert lint.main(["--only", "ruff", "--base", "x"]) == 1                      # the next change would trip over it
+    assert "not up to date" in capsys.readouterr().out
+
+
+def test_the_list_only_gets_shorter(monkeypatch, tmp_path, capsys):
+    assert lint.longer({"ruff": OLD}, {"ruff": OLD}, {}) == []
+    assert lint.longer({"ruff": {"a.py": {"F401": 1}}}, {"ruff": OLD}, {}) == []
+    assert lint.longer({"ruff": {"b.py": {"F401": 2}}}, {"ruff": OLD}, {"b.py": "a.py"}) == []
+    assert lint.longer({"ruff": {"a.py": {"F401": 3}}}, {"ruff": OLD}, {})
+    assert lint.longer({"ruff": {**OLD, "b.py": {"F401": 2}}}, {"ruff": OLD}, {"b.py": "a.py"})     # counted twice
+    (tmp_path / "tools").mkdir()
+    (tmp_path / lint.KNOWN).write_text(json.dumps({"ruff": {"a.py": {"F401": 9}}}), encoding="utf-8")
+    monkeypatch.setattr(lint, "REPO", str(tmp_path))
+    monkeypatch.setitem(lint.TOOLS, "ruff", lambda: found(1))
+    real = lint.known_list
+    monkeypatch.setattr(lint, "known_list", lambda base: ({"ruff": OLD}, {}) if base else real(None))
+    assert lint.main(["--only", "ruff", "--base", "x"]) == 1
+    assert "may only get shorter" in capsys.readouterr().out
+
+
+def test_a_message_cannot_give_github_a_command(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    lint.say("a.py", 1, "x\n::set-output name=a::b")
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1 and "::set-output" not in out
+
+
+def test_warnings_of_both_compilers(tmp_path):
+    log = tmp_path / "log.txt"
+    log.write_text("core\\js.cpp(12,3): warning C4456: hides\ncore\\js.cpp(12,3): warning C4456: hides\n"
+                   "third_party\\json\\x.hpp(1): warning C4100: not ours\n", encoding="utf-8")
+    assert lint.compiler(str(log), "msvc") == [("runtime/core/js.cpp", 12, "C4456", "hides")]
+    log.write_text("core/js.cpp:12:3: warning: unused 'x' [-Wunused-variable]\n", encoding="utf-8")
+    assert lint.compiler(str(log), "gcc") == [("runtime/core/js.cpp", 12, "-Wunused-variable", "unused 'x'")]
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))

@@ -2,6 +2,7 @@
 // uses ShellExecute and IFileDialog). Folders open in Finder; the file panels are AppKit's, run on
 // the main queue after the click has been handled (as plat::pick_file does).
 #include "platform/mac/native_page_mac.h"
+#include "core/import_vencord.h"
 #include "core/platform.h"
 #include "core/settings.h"
 #include "core/json_get.h"
@@ -13,7 +14,6 @@
 #include <string>
 
 #include "core/log.h"
-int cinder_import_vencord(const std::string& text);   // core/import_vencord.cpp
 void native_page_request_redraw();
 
 namespace {
@@ -34,10 +34,13 @@ void write_export(const std::string& file) {
         : "Could not export settings. Check settings.json and choose a separate, writable file.");
 }
 
-// A Cinder backup replaces settings. A Vencord backup goes through the importer.
+// A Cinder backup replaces settings. Of a Vencord backup the page shows what it would change first
+// (js/cinder/vencordImport.js).
 void read_import(const std::string& text, bool ok) {
     nlohmann::json d = json_file(text);
-    if (!ok || !d.is_object()) {
+    if (!ok) {
+        set_status("That file could not be read. Nothing was changed.");
+    } else if (!d.is_object()) {
         set_status("That file is not a settings backup.");
     } else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1) {
         set_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
@@ -45,10 +48,7 @@ void read_import(const std::string& text, bool ok) {
         set_status(cinder_settings_import(d) ? "Settings imported."
             : "Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
     } else {
-        int n = cinder_import_vencord(text);
-        set_status(n < 0 ? "That file is not a Cinder or Vencord settings backup."
-                         : !cinder_settings_flush() ? "Could not save imported settings. Check the Cinder folder."
-                         : "Vencord settings imported into " + std::to_string(n) + " plugin(s).");
+        set_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
     }
 }
 }  // namespace

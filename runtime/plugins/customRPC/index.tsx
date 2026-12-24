@@ -81,6 +81,16 @@ export interface RpcProfile extends ActivityConfig {
     label: string;
 }
 
+// The settings from before there were profiles (migrateProfiles).
+const LEGACY_KEYS = [
+    "appID", "appName", "details", "detailsURL",
+    "state", "stateURL", "type", "streamLink",
+    "timestampMode", "startTime", "endTime", "imageBig",
+    "imageBigURL", "imageBigTooltip", "imageSmall", "imageSmallURL",
+    "imageSmallTooltip", "buttonOneText", "buttonOneURL", "buttonTwoText",
+    "buttonTwoURL", "partySize", "partyMaxSize",
+] as const;
+
 export const settings = definePluginSettings({
     enablePresence: {
         type: OptionType.BOOLEAN,
@@ -100,7 +110,7 @@ export const settings = definePluginSettings({
     profiles?: RpcProfile[];
     selectedProfileId?: string;
     externalAssets?: Record<string, string>;
-}>();
+}>(["activitySharing", "profiles", "selectedProfileId", "externalAssets", ...LEGACY_KEYS]);
 
 // Cinder: private settings (keys not in the definition) are read and written through
 // settings.store; settings.plain only has the defined ones.
@@ -113,16 +123,8 @@ function migrateProfiles() {
         return;
     }
 
-    const keys = [
-        "appID", "appName", "details", "detailsURL",
-        "state", "stateURL", "type", "streamLink",
-        "timestampMode", "startTime", "endTime", "imageBig",
-        "imageBigURL", "imageBigTooltip", "imageSmall", "imageSmallURL",
-        "imageSmallTooltip", "buttonOneText", "buttonOneURL", "buttonTwoText",
-        "buttonTwoURL", "partySize", "partyMaxSize",
-    ] as const;
     const config: ActivityConfig = {};
-    for (const key of keys) {
+    for (const key of LEGACY_KEYS) {
         const value = legacy[key];
         if (value !== undefined) {
             Object.assign(config, { [key]: value });

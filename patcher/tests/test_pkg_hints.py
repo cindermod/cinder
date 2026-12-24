@@ -4,7 +4,7 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import glob, hashlib, os, re, subprocess, sys, tempfile, unittest
+import hashlib, os, re, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -28,7 +28,9 @@ def stub_path(t, pm):
 
 def install_sh(path, script):
     """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
-    with open(os.path.join(REPO, "install", "install.sh")) as f:
+    if os.name == "nt":
+        raise unittest.SkipTest("runs install.sh with /bin/sh")
+    with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
         lib, entry = f.read().rstrip("\n").rsplit("\n", 1)
     if entry != 'main "$@"':
         raise AssertionError("install.sh must end with the call of main")
@@ -39,7 +41,7 @@ def install_sh(path, script):
 
 def install_linux_sh(path):
     """install-linux.sh's pkgs_for, on its own (the script itself builds and installs)."""
-    with open(os.path.join(REPO, "install-linux.sh")) as f:
+    with open(os.path.join(REPO, "install-linux.sh"), encoding="utf-8") as f:
         fn = re.search(r"^pkgs_for\(\) \{.*?^\}", f.read(), re.M | re.S).group(0)
     return subprocess.run(["/bin/sh", "-c", fn + "\npkgs_for"], capture_output=True, text=True,
                           env={"PATH": path}).stdout.strip()
@@ -197,11 +199,11 @@ def test_one_sha256_file():
 
 def test_patcher_hashes_keep_their_values():
     """One hasher, two file lists, each keying its own cache (symbols-cache.json; build.json): the
-    digests are what they were before the hasher was shared, so no install rescans or rebuilds."""
+    digests are plain SHA-256 over name, NUL, content, so another hasher is no reason to rescan or rebuild."""
     h = hashlib.sha256()
-    for path in sorted(glob.glob(os.path.join(PATCHER, "*.py"))):
-        with open(path, "rb") as f:
-            h.update(os.path.basename(path).encode() + b"\0" + f.read())
+    for name in linux.app_modules():
+        with open(os.path.join(PATCHER, name), "rb") as f:
+            h.update(name.encode() + b"\0" + f.read())
     saved = linux.scanner_binary
     try:
         linux.scanner_binary = lambda: None
