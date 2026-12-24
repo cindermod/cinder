@@ -41,13 +41,15 @@ open at the end. See [Modes](#modes) to override that choice.
   Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc.
 - About 1.4 GB free in your home folder if Cinder has to download Discord's new app. Afterwards it takes about 1 GB.
 - `curl` or `wget`, `tar` and Python 3.9 or newer. The installer looks for Python and `tar` itself. When one is missing, it
-  shows the command and asks before it runs it with `sudo`. To install them yourself first:
+  shows the command and asks before it runs it with `sudo`. A very small system can also lack `awk`, `find` or `gzip`: then it
+  stops and shows the command for them. To install everything yourself first:
 
 | System | Command |
 |---|---|
 | Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli openssh-client` |
 | Fedora | `sudo dnf install curl python3 tar brotli openssh` |
 | Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
+| openSUSE | `sudo zypper install curl python3 tar brotli openssh` |
 
 `ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
 

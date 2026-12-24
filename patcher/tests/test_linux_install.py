@@ -278,7 +278,8 @@ def test_the_check_before_a_start_gets_the_data_folder():
 
 
 def test_the_installer_names_everything_that_is_missing_at_once():
-    """A Linux with neither Python, tar nor a brotli decoder: one message, before anything is changed."""
+    """A Linux with neither Python, tar nor a brotli decoder: one message, before anything is changed. And one before that
+    for what the script itself needs."""
     if not sys.platform.startswith("linux"):
         return
     script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
@@ -286,7 +287,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
         tools, release = os.path.join(h.home, "bin"), os.path.join(h.home, "release")
         os.makedirs(tools)
         for n in ("sh", "awk", "sed", "grep", "cut", "head", "tail", "tr", "sort", "wc", "cat", "cp", "mv", "rm", "mkdir", "mktemp",
-                  "date", "uname", "dirname", "basename", "stat", "od", "sha256sum", "sleep", "find", "id", "chmod", "touch", "env"):
+                  "date", "uname", "dirname", "basename", "stat", "od", "sha256sum", "sleep", "find", "gzip", "id", "chmod", "touch", "env"):
             os.symlink(shutil.which(n), os.path.join(tools, n))
         for n in ("apt-get", "curl"):       # no package manager runs, and nothing is asked of the network
             write(os.path.join(tools, n), "#!/bin/sh\nexit 7\n", 0o755)
@@ -298,6 +299,55 @@ def test_the_installer_names_everything_that_is_missing_at_once():
         said = r.stdout + r.stderr
         assert r.returncode == 1 and "Cinder needs: python3 python3-venv tar. Install it with: sudo apt install python3 python3-venv tar" in said, said
         assert os.listdir(h.root) in ([], ["install.log"]), os.listdir(h.root)
+        for n in ("curl", "awk", "find", "gzip"):
+            os.remove(os.path.join(tools, n))
+        packages, last = "curl gawk findutils gzip", "apt-get"
+        for command, how in (("apt-get", f"Install it with: sudo apt install {packages}\n"), ("dnf", f"Install it with: sudo dnf install {packages}\n"),
+                             ("none", f"Please install {packages} with your distribution's package manager\n")):
+            os.rename(os.path.join(tools, last), os.path.join(tools, command))
+            last = command
+            r = subprocess.run([shutil.which("sh"), script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            said = r.stdout + r.stderr
+            assert r.returncode == 1 and "Cinder needs: curl awk find gzip. " + how in said and "not found" not in said, said
+
+
+def test_packages_install_without_hidden_questions():
+    """The output of the package manager goes into the log, so one that asks something would wait unseen. When it fails,
+    the message names the log that stays, not the one in the temporary folder."""
+    if not sys.platform.startswith("linux"):
+        return
+    import pty
+    with open(os.path.join(os.path.dirname(PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+        functions = f.read().rstrip("\n").rsplit("\n", 1)[0]
+    with temp_home() as h:
+        tools = os.path.join(h.home, "bin")
+        write(os.path.join(tools, "sudo"), '#!/bin/sh\n[ "$1" = sh ] && exec "$@"\n', 0o755)
+        write(os.path.join(tools, "apt-get"), f'#!/bin/sh\necho "$DEBIAN_FRONTEND $*" >>"{h.home}/ran"\nexit 1\n', 0o755)
+        script = write(os.path.join(h.home, "run.sh"), functions + f"""
+yes=1 verbose= dry_run= gui= win= os=linux state_dir='{h.root}' work='{h.home}' log='{h.home}/install.log'
+ui_setup
+pf_missing() {{ miss=' python3'; }}
+linux_preflight
+""")
+        env = {"HOME": h.home, "PATH": tools + os.pathsep + os.environ["PATH"], "TERM": "dumb"}
+        pid, terminal = pty.fork()          # (it asks and runs sudo only in a terminal of its own)
+        if pid == 0:
+            os.execve("/bin/sh", ["sh", script], env)
+        said = b""
+        while True:
+            try:
+                part = os.read(terminal, 4096)
+            except OSError:                 # (Linux says so when the other end is closed)
+                break
+            if not part:
+                break
+            said += part
+        os.close(terminal)
+        assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 1
+        said = said.decode()
+        with open(os.path.join(h.home, "ran"), encoding="utf-8") as f:
+            assert f.read().splitlines() == ["noninteractive install -y python3", "noninteractive update"], said
+        assert "could not install: python3. Try: sudo apt install python3" in said and f"{h.home}/install.log" not in said, said
 
 
 def test_undo_keeps_what_it_could_not_undo():

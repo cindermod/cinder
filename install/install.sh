@@ -874,6 +874,18 @@ detect_system() {
    # The installers' os-arch names: Linux uses aarch64, macOS arm64.
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
+   if [ "$os" = linux ]; then      # what every desktop has, but a small system may not: all of it in one message
+      dt_miss=
+      need curl || need wget || dt_miss=' curl'
+      for dt_t in awk find gzip; do need "$dt_t" || dt_miss="$dt_miss $dt_t"; done
+      if [ -n "$dt_miss" ]; then
+         # shellcheck disable=SC2086  # feature names, one word each
+         dt_h=$(pkg_hint $dt_miss)
+         case $dt_h in sudo*) dt_h="Install it with: $dt_h" ;; *) dt_h="Please $dt_h" ;; esac
+         die "Cinder needs: ${dt_miss# }. $dt_h
+  then run this installer again."
+      fi
+   fi
    if ! need curl; then
       need wget || die "needs curl or wget"
       # (an uninstall downloads nothing)
@@ -2219,6 +2231,7 @@ pkg_names() {
          *:tar) pn_p=tar ;;
          *:dialog) pn_p=zenity ;;
          *:brotli) pn_p=brotli ;;
+         *:curl) pn_p=curl ;; *:awk) pn_p=gawk ;; *:find) pn_p=findutils ;; *:gzip) pn_p=gzip ;;   # (only this script: detect_system)
          *) pn_p= ;;
       esac
       [ -n "$pn_p" ] && pn_out="$pn_out${pn_out:+ }$pn_p"
@@ -2265,11 +2278,12 @@ linux_preflight() {
       say "  Cinder needs$miss. The installer can run this command for you."
       say "    sudo $pf_cmd"
       if confirm "Install the required packages now? (sudo may ask for your Linux password)"; then
-         if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
+         # (its output goes into the log: a question of a package, such as tzdata's for the time zone, would wait unseen)
+         if sudo sh -c "export DEBIAN_FRONTEND=noninteractive; $pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
             pf_missing
             [ -z "$miss" ] && { say "  $c_ok$g_ok$c_reset installed"; return 0; }
          fi
-         die "could not install:$miss. Try: $h (details: $log)"
+         die "could not install:$miss. Try: $h"
       fi
    fi
    die "Cinder needs:$miss. Install it with: $h
@@ -2298,8 +2312,12 @@ pf_missing() {
    if need python3; then
       python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
    fi
-   if needs_brotli_venv && ! { need python3 && python3 -c 'import venv, ensurepip' 2>/dev/null; }; then
-      miss="$miss python3-venv"
+   if needs_brotli_venv; then
+      if need python3; then python3 -c 'import venv, ensurepip' 2>/dev/null || miss="$miss python3-venv"
+      else
+         pf_pm=$(pkg_mgr)
+         if [ -z "$pf_pm" ] || [ -n "$(pkg_names "$pf_pm" venv)" ]; then miss="$miss python3-venv"; fi   # (else it comes with Python)
+      fi
    fi
    need tar || miss="$miss tar"
 }
@@ -2361,7 +2379,7 @@ own_backup() { [ ! -L "$state_dir/backup" ] && [ ! -L "$state_dir/backup/bin" ];
 # saved; the caller then changes nothing.
 keep_same() {   # A B: the same file content, or links with the same text
    if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
-   else [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; fi
+   else [ -f "$1" ] && [ -f "$2" ] && ks=$($sha_cmd <"$1") && [ "$ks" = "$($sha_cmd <"$2")" ]; fi   # (small systems have no cmp)
 }
 keep_once() {
    if [ -n "$dry_run" ]; then vlog "would save $1 as $2 (never over another backup)"; return 0; fi
