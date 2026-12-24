@@ -158,6 +158,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("channel_list_item", "lists", lists::symbol),
     ("channel_list_label", "lists", lists::symbol),
     ("channel_list_click", "lists", lists::symbol),
+    ("click_event_now", "lists", lists::symbol),
     ("member_row_a", "lists", lists::symbol),
     ("member_row_b", "lists", lists::symbol),
     ("member_row_c", "lists", lists::symbol),
@@ -166,6 +167,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("voice_user_row", "lists", lists::symbol),
     ("voice_name_leaf", "lists", lists::symbol),
     ("role_text_color", "lists", lists::symbol),
+    ("voice_name_styled", "lists", lists::symbol),
     ("user_panels_child_call", "panels", lists::symbol),
     ("user_panels_child", "panels", lists::symbol),
     ("typing_dots_anim", "lists_more", lists::symbol),
@@ -559,11 +561,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_150() {
+    fn symbols_are_unique_and_152() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 150);
+        assert_eq!(n.len(), 152);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 150);
+        assert_eq!(n.len(), 152);
     }
 }

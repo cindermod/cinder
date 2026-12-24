@@ -192,6 +192,7 @@ DESCRIPTIONS = {
     "voice_user_row": "the voice channel user row",
     "voice_name_leaf": "the voice channel user name",
     "role_text_color": "the role colour of names",
+    "voice_name_styled": "the voice channel user name, in the channel list",
     # Notices
     "shown_notice_get": "the notice bar reader",
     "shown_notice_set": "the notice bar setter",
@@ -268,6 +269,7 @@ DESCRIPTIONS = {
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
     "channel_list_click": "clicks on channels",
+    "click_event_now": "the click being handled",
     # Opened spoilers
     "spoiler_is_open": "opened spoilers",
     # Native plugins

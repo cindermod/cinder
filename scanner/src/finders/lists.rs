@@ -8,13 +8,17 @@
 //!   - channel_list_label: the name label of a channel row, `(out, &ElementId, ArcInner<str>*, len)`,
 //!     called with the key "ch-name" by the row builder (the function with the row's buttons
 //!     "ch-chat-ix" and "ch-inv-ix").
-//!   - channel_list_click: what a click on such a row runs, `(&mut Window, &mut App, &row, &ClickEvent)`.
+//!   - channel_list_click: what a click on a voice or stage channel's row runs, `(&mut Window, &mut App,
+//!     &row, ..)`. Its fourth argument is not the event here; click_event_now, `(out Option<ClickEvent>)`,
+//!     gives the one being handled.
 //!   - member_row_a..d: the member rows' builders, `(out, &props, ...)`, in address order; fields
 //!     member_row_*_name, where each one's props hold the shown name.
 //!   - dm_row_render: `(out, &DmRowView, &row, &mut Window, &mut Context)`; fields dm_row_channel and
 //!     dm_row_name, the row's channel id and name (an Arc<str>).
 //!   - voice_user_row, voice_name_leaf, role_text_color: a voice row, the closure that styles its
 //!     name, and the Div::text_color that uses.
+//!   - voice_name_styled: what makes the name's element of the voice rows in the channel list,
+//!     `(out, &key, element, &style, ..)`; the style has the name's colours, the guild and the user.
 //!   - user_panels_child_call, user_panels_child: the call that puts the first card into the account
 //!     panel's host, and what it calls, a copy of ui_child_any.
 //!   - typing_dots_anim, typing_dots_anim_ret: gpui's animation driver as the typing dots call it.
@@ -44,7 +48,8 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     Ok(match name {
         "channel_list_item" => item(s)?.0,
         "channel_list_label" => label(s)?,
-        "channel_list_click" => click(s)?,
+        "channel_list_click" => click(s)?.0,
+        "click_event_now" => click(s)?.1,
         "member_row_a" | "member_row_b" | "member_row_c" | "member_row_d" => {
             let k = MEMBER_ROWS.iter().position(|n| *n == name).unwrap();
             let rows = member_rows(s)?;
@@ -57,6 +62,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "voice_user_row" => voice(s)?.0,
         "voice_name_leaf" => voice(s)?.1,
         "role_text_color" => voice(s)?.2,
+        "voice_name_styled" => voice_name_styled(s)?,
         "user_panels_child_call" => panels(s)?.0,
         "user_panels_child" => panels(s)?.1,
         "typing_dots_anim" => typing_dots(s)?.0,
@@ -236,8 +242,10 @@ fn label_call(run: &[Ins]) -> bool {
 
 /// The row's click. Its builder hands the click's captures, 0x30 bytes with the channel's id at
 /// +0x20, to a helper that boxes them; the closure's call only puts its arguments into another
-/// order, `(&captures, &event, window, app)` to `(window, app, &captures, &event)`, and jumps there.
-fn click(s: &Scan) -> R<u64> {
+/// order, `(&captures, x, window, app)` to `(window, app, &captures, x)`, and jumps there.
+fn click(s: &Scan) -> R<Arc<(u64, u64)>> { s.memo("_lx_channel_click", || find_click(s)) }
+
+fn find_click(s: &Scan) -> R<(u64, u64)> {
     const REORDER: [&str; 6] = ["rax, rsi", "r8, rdi", "rdi, rdx", "rsi, rcx", "rdx, r8", "rcx, rax"];
     let ins = s.lx_body(row_builder(s)?, None)?;
     let mut hits = BTreeSet::new();
@@ -258,11 +266,26 @@ fn click(s: &Scan) -> R<u64> {
     }
     let f = one(hits, "channel_list_click")?;
     if !s.lx_fn(f).is_some_and(|(b, _)| b == f) { miss!("channel_list_click: {f:#x} is not a function"); }
-    // gpui's ClickEvent: +0x2e is 2 for a click that is not the mouse's, else the mouse's count is at +8.
+    // With a key held, the click asks for the event at once, an Option whose None is 0xff at +0x2e.
+    let mut events = BTreeSet::new();
+    for c in small_callees(s, &s.lx_body(f, None)?, 0x800) {
+        if let Some(t) = event_getter(&s.lx_body(c, Some(0x80))?).and_then(|x| target(s, &x)) { events.insert(t); }
+    }
+    let event = one(events, "click_event_now")?;
+    // gpui's ClickEvent: +0x2e is 0 or 1 for the mouse's, whose count is at +8, 2 for a key's, 3 for a screen reader's.
     if s.lx_scan(r"\x80\x7e\x2e\x02\x74.\x48\x83\x7e\x08\x01", None, None).is_empty() {
         miss!("channel_list_click: the click event is not laid out as known");
     }
-    Ok(f)
+    Ok((f, event))
+}
+
+/// The call that fills an Option<ClickEvent>, looked at right after.
+fn event_getter(ins: &[Ins]) -> Option<Ins> {
+    ins.windows(4).find_map(|w| {
+        let m = rmatch(r"(r\w+), \[rsp \+ 0x[0-9a-f]+\]$", &w[0].op_str).filter(|_| w[0].mnemonic == "lea")?;
+        (is(&w[1], "mov", &format!("rdi, {}", &m[1])) && w[2].mnemonic == "call" && is(&w[3], "cmp", &format!("byte ptr [{} + 0x2e], 0xff", &m[1])))
+            .then(|| w[2].clone())
+    })
 }
 
 // ---- the member list
@@ -364,6 +387,42 @@ fn name_leaf(s: &Scan, ins: &[Ins]) -> R<Option<u64>> {
         if is_text_color(&s.lx_body(c, None)?) { return Ok(Some(c)); }
     }
     Ok(None)
+}
+
+/// The voice rows of the channel list are a view of their own, which gives the name's element a style:
+/// {.., +0x80 guild, +0x88 user, +0x90 / +0x94 / +0x98 the colours of a name that stands out, is under
+/// the mouse, or neither, +0x9c whether it stands out}.
+fn voice_name_styled(s: &Scan) -> R<u64> {
+    let row = voice(s)?.0;
+    let mut hits = BTreeSet::new();
+    for f in s.string_funcs("voice-user-name-leaf") {
+        if f == row { continue; }
+        let ins = s.lx_body(f, None)?;
+        for k in loads(s, &ins, "voice-user-name-leaf") {
+            if let Some(t) = style_call(&ins[k + 1..]).and_then(|x| target(s, x)) { hits.insert(t); }
+        }
+    }
+    let f = one(hits, "voice_name_styled")?;
+    let picks = s.lx_scan(r"\xbd\x90\x00\x00\x00\x80\xbe\x9c\x00\x00\x00\x00\x75.\xbd\x98\x00\x00\x00", None, None);
+    let mut same = 0;
+    for f in picks.into_keys() {
+        same += s.lx_body(f, None)?.iter().any(|x| x.mnemonic == "lea" && x.op_str == "rbp, [rax*4 + 0x94]") as u32;
+    }
+    if same != 1 { miss!("voice_name_styled: a name's colour is picked as known in {same} places, not one"); }
+    Ok(f)
+}
+
+/// After the name's key: the user's id (the key's third word) and the guild's put into the style, with
+/// its three colours, and the call given the style as its fourth argument.
+fn style_call(ins: &[Ins]) -> Option<&Ins> {
+    let user = ins.iter().take(8).filter_map(|x| rmatch(r"qword ptr \[rsp \+ 0x[0-9a-f]+\], (r\w+)$", &x.op_str)).nth(1)?[1].to_string();
+    let last = ins.iter().position(|x| is(x, "mov", &format!("qword ptr [rcx + 0x88], {user}")))?;
+    let style = ins[..last].iter().rposition(|x| x.mnemonic == "lea" && x.op_str.starts_with("rcx, [rsp"))?;
+    let set = |pat: &str| ins[style..last].iter().any(|x| x.mnemonic == "mov" && rmatch(pat, &x.op_str).is_some());
+    let colours = [0x90, 0x94, 0x98].iter().all(|o| set(&format!(r"dword ptr \[rcx \+ {o:#x}\], e\w+$")));
+    let guild = set(r"qword ptr \[rcx \+ 0x80\], r\w+$") && set(r"byte ptr \[rcx \+ 0x9c\], \w+$");
+    let call = ins[last..].iter().position(|x| x.mnemonic == "call")? + last;
+    (colours && guild && !ins[last..call].iter().any(|x| writes(x) == "rcx")).then(|| &ins[call])
 }
 
 /// Div::text_color(out, in, rgba): moves a Div of 0x88 bytes and sets its style's text colour.
@@ -851,6 +910,24 @@ mod tests {
         assert_eq!(dm_row_layout(&code(&row)).unwrap(), (0x58, 0x48));
         assert!(dm_row_layout(&code(&swap(&row, "lock inc qword ptr [r15]", "inc qword ptr [r15]"))).is_err());
         assert!(dm_row_layout(&code(&swap(&row, "mov r14, qword ptr [rcx + 0x50]", "mov r14, qword ptr [rcx + 0x60]"))).is_err());
+    }
+
+    #[test]
+    fn the_event_is_asked_for_by_the_click() {
+        let f = ["lea r12, [rsp + 0x40]", "mov rdi, r12", "call 0x1000", "cmp byte ptr [r12 + 0x2e], 0xff", "je 0x0"];
+        assert_eq!(event_getter(&code(&f)).unwrap().op_str, "0x1000");
+        assert!(event_getter(&code(&swap(&f, "cmp byte ptr [r12 + 0x2e], 0xff", "cmp byte ptr [r12 + 0x2e], 2"))).is_none());
+    }
+
+    #[test]
+    fn a_voice_rows_name_has_its_style_in_the_fourth_argument() {
+        let f = ["mov qword ptr [rsp + 0xb8], rax", "mov qword ptr [rsp + 0xc0], 0x14", "mov qword ptr [rsp + 0xc8], rbx", "call 0x1000", "lea rcx, [rsp + 0x790]",
+                 "mov byte ptr [rcx + 0x9c], al", "mov dword ptr [rcx + 0x90], edx", "mov dword ptr [rcx + 0x94], eax", "mov dword ptr [rcx + 0x98], eax",
+                 "mov qword ptr [rcx + 0x80], rax", "mov qword ptr [rcx + 0x88], rbx", "lea rsi, [rsp + 0xb8]", "call 0x2000"];
+        assert_eq!(style_call(&code(&f)).unwrap().op_str, "0x2000");
+        assert!(style_call(&code(&swap(&f, "mov dword ptr [rcx + 0x98], eax", "mov dword ptr [rcx + 0xa8], eax"))).is_none());
+        assert!(style_call(&code(&swap(&f, "lea rsi, [rsp + 0xb8]", "lea rcx, [rsp + 0xb8]"))).is_none());
+        assert!(style_call(&code(&swap(&f, "mov qword ptr [rcx + 0x88], rbx", "mov qword ptr [rcx + 0x88], rax"))).is_none());
     }
 
     #[test]

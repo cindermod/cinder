@@ -217,6 +217,7 @@ GROUPS = [
         ("voice_user_row", "wlm", ""),
         ("voice_name_leaf", "wlm", ""),
         ("role_text_color", "wlm", ""),
+        ("voice_name_styled", "l", ""),               # Linux: the names in the channel list's voice rows
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),
@@ -272,6 +273,7 @@ GROUPS = [
         ("channel_list_label", "wl", ""),
         ("channel_list_item", "wlm", ""),
         ("channel_list_click", "wl", ""),               # ui/channel_click.cpp
+        ("click_event_now", "l", ""),                 # Linux: the click being handled
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "wl", ""),                       # volumeBooster
@@ -375,6 +377,7 @@ LINUX_RUST_ONLY = (
     "channel_list_item",
     "channel_list_label",
     "channel_list_click",
+    "click_event_now",
     "member_row_a",
     "member_row_b",
     "member_row_c",
@@ -383,6 +386,7 @@ LINUX_RUST_ONLY = (
     "voice_user_row",
     "voice_name_leaf",
     "role_text_color",
+    "voice_name_styled",
     "user_panels_child_call",
     "user_panels_child",
     "typing_dots_anim",
