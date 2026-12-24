@@ -861,6 +861,7 @@ nav .install-link:hover { background:#ffd094 }
 }
 .course-editor > pre { border-width:1px }
 .course-editor pre { counter-reset:line; color:var(--text) }
+.code-box > pre { pointer-events:none }
 .course-editor .line { display:block; position:relative; padding:0 14px 0 46px }
 .course-editor .line::before {
   counter-increment:line; content:counter(line); position:absolute; left:0; width:32px; text-align:right;
@@ -870,7 +871,7 @@ nav .install-link:hover { background:#ffd094 }
 .course-editor .chosen { background:#2c2f58 }
 .course-editor .wrong { background:#4a2636; box-shadow:inset 4px 0 #ffa790 }
 .course-editor textarea {
-  padding-inline:46px 14px; resize:none; overflow:hidden; color:transparent; caret-color:white; background:none; outline:none; border-radius:0;
+  position:relative; padding-inline:46px 14px; resize:none; overflow:hidden; color:transparent; caret-color:white; background:none; outline:none; border-radius:0;
 }
 .course-editor textarea::selection { background:#8f8bff66 }
 .course-editor .tok-comment { color:#a0a9ce }
