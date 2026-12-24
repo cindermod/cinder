@@ -357,7 +357,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), `redrawChannelNames` (the same for `channelListName` only), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -698,8 +698,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
   inline as in decorators), or nothing. Asked when Phoenix draws the row (answers are cached
-  for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
-  list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
+  for a quarter second); call `redrawChannelNames()` from `@utils/misc` when your answer changes so
+  the list is drawn again (it does nothing where Cinder can't change channel rows yet: Linux and
+  macOS). TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
 - `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
   before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
@@ -723,9 +724,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   while another run in the channel still holds a file under the same option name is refused.
   The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
   values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name
-  typed in full. Enter sends a Cinder command even while Phoenix's command picker is open, except
-  when the picker shows a match for the name (it matches loosely: `/artist` lists `/gif`): then
-  Enter picks that match, so type a space after the name.
+  typed in full, also while Phoenix's command picker highlights another one (it matches loosely:
+  `/preview a` lists `/mix`). The bot's command is still there with the arrow keys, Tab or a click.
+  On a build where Cinder's log says "a highlighted bot command goes first", Enter picks the
+  highlighted row instead, and a space after the name does not change that: press Escape first.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its
