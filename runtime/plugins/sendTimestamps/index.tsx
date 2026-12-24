@@ -13,6 +13,7 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
+import { Button as UiButton } from "@components/Button";
 import { Devs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
@@ -105,14 +106,7 @@ function parseInput(text: string) {
 }
 
 function Button({ label, primary, onClick, width }: { label: string; primary?: boolean; onClick(): void; width?: number; }) {
-    return (
-        <div onClick={onClick} style={{
-            background: primary ? "#5865f2" : "#4e5058", color: "#ffffff", padding: "6px 12px", borderRadius: 4,
-            ...(width ? { width } : {}),
-        }}>
-            {label}
-        </div>
-    );
+    return <UiButton variant={primary ? "primary" : "secondary"} onClick={onClick} style={{ padding: "6px 12px", ...(width ? { width } : {}) }}>{label}</UiButton>;
 }
 
 function Stepper({ label, step, setTime }: { label: string; step: number; setTime(f: (t: number) => number): void; }) {

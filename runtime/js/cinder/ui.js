@@ -207,8 +207,10 @@ function convert(node, out, clicks) {
     if (typeof node.type === "function") { convert(node.type(p), out, clicks); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
         if (C.host?.full()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
-        const s = C.iconOf?.(node);
-        if (s) out.push({ t: "text", s });
+        // A colour named by a CSS variable goes with the text the icon is drawn in: that one is looked up in the theme.
+        const own = node.type === "svg" ? p.fill ?? p.color : p.color, colorv = C.colorVar?.(own), color = colorv && C.parseColor(own);
+        const s = C.iconOf?.(color ? { ...node, props: { ...p, fill: undefined, color: undefined } } : node);
+        if (s) out.push(color ? { t: "text", s, st: { color, colorv } } : { t: "text", s });
         return;
     }
     const type = String(node.type ?? "");
