@@ -285,8 +285,8 @@ class Pc:
     def delete(self, key):
         self.registry("delete", key)
 
-    def start(self, command, **env):
-        r = subprocess.run(command, env=dict(self.env, **env), capture_output=True, text=True, errors="replace", timeout=120, cwd=self.top)
+    def start(self, command, cwd=None, **env):
+        r = subprocess.run(command, env=dict(self.env, **env), capture_output=True, text=True, errors="replace", timeout=120, cwd=cwd or self.top)
         assert r.returncode == 0 and r.stdout.strip(), (r.returncode, r.stdout, r.stderr)
         return r.stdout.strip()
 
@@ -755,6 +755,14 @@ def test_the_script_deletes_only_in_the_folder_it_looked_at(pc, linked):
     finally:
         if os.path.lexists(pc.home) and os.path.realpath(pc.home) != os.path.abspath(pc.home) and linked:
             os.rmdir(pc.home)   # the link only
+
+
+def test_the_script_is_started_in_app(pc):
+    """As Cinder.exe starts it for the question about a new Discord: app is its own current folder too, and still goes."""
+    tree(pc.home, "app/Cinder.exe", "app/CinderInstaller.exe", "app/_internal/a.dll", "app/cinder-files.txt", "launcher.json", "check.lock", "settings.json")
+    pc.put("app/cinder-files.txt", "_internal/a.dll\n")
+    assert pc.steps("Remove-Cinder", cwd=os.path.join(pc.home, "app")) == "done"
+    assert files(pc.home) == ["settings.json"] and not os.path.exists(os.path.join(pc.home, "app"))
 
 
 def test_a_relative_dir_is_powershells(pc):

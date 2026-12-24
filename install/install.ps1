@@ -3264,6 +3264,8 @@ function Remove-Named([string]$In) {
     Remove-EmptyFolder $dir
 }
 function Remove-Cinder {
+    # A program's current folder can't be deleted. The question about a new Discord is started by Cinder.exe, whose folder is app
+    if (-not $DryRun) { [Environment]::CurrentDirectory = [Environment]::SystemDirectory }
     $script:NotOurs = @(); $script:KeptPhoenix = @()
     # (only when there is one to mark: it looks at every folder)
     if (@($script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) -and -not (Is-Marked $_) }).Count) { Mark-Recorded $script:CinderHome }

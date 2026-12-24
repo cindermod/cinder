@@ -64,6 +64,13 @@ def test_both_uninstallers_remove_the_same():
         assert [n for n in DATA if not any(fnmatch.fnmatchcase(example(n), p) for p in names)] == []
 
 
+def test_the_script_leaves_app_before_it_deletes():
+    """Cinder.exe starts it in app (check_update), and Windows deletes no folder that is a program's current one."""
+    body = PS[PS.index("\nfunction Remove-Cinder {"):]
+    body = body[:body.index("\n}\n")]
+    assert 0 < body.index("[Environment]::CurrentDirectory = [Environment]::SystemDirectory") < body.index("Remove-Item")
+
+
 def test_no_name_in_the_lists_takes_any_text():
     assert [n for n in FILES + DIRS + DATA if re.search(r"[*?\[\]]", example(n)) or "<" in example(n)] == []
     # both programs know the same parts, with the same characters
