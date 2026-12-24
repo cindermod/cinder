@@ -1,0 +1,416 @@
+"""Cinder's icon, its window's menu entry, and who opens discord:// links on Linux (linux_desktop.py, and linux.py
+around it), in a temp home with a stand-in for xdg-mime. install.sh's question about the links is here too.
+
+Run with `python -m pytest patcher/tests/test_linux_desktop.py`.
+"""
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import contextlib
+import io
+import os
+import re
+import subprocess
+import sys
+import types
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_linux_install as t  # noqa: E402
+
+linux, ld = t.linux, t.linux.linux_desktop
+REPO = os.path.dirname(t.PATCHER)
+pytestmark = pytest.mark.skipif(os.name != "posix" or sys.platform == "darwin", reason="about Linux, with its tools")
+REAL_CALL = subprocess.call
+DISCORD = "com.discord.libdiscord"
+OTHER = "discord.desktop"
+# As xdg-mime on a desktop it doesn't know: the first [Default Applications] line of mimeapps.list, else (as on
+# most systems) the entry of another Discord in the system's own list.
+XDG_MIME = """#!/bin/sh
+list=${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list
+echo "$*" >>"$HOME/xdg-mime.log"
+if [ "$1" = query ]; then
+   got=$(awk -F= -v s="$3" '/^\\[/ { d = ($0 == "[Default Applications]") } d && $1 == s { split($2, a, ";"); print a[1]; exit }' "$list" 2>/dev/null)
+   [ -n "$got" ] || got=$(cat "$HOME/system-default" 2>/dev/null)
+   [ -z "$got" ] || echo "$got"
+elif [ "$1" = default ]; then
+   touch "$list"
+   { awk -F= -v s="$3" -v n="$2" '
+      /^\\[/ { d = ($0 == "[Default Applications]") } d && $1 == s { next } { print }
+      $0 == "[Default Applications]" { print s "=" n; done = 1 }
+      END { if (!done) print "[Default Applications]\\n" s "=" n }' "$list"; } >"$list.new" && mv "$list.new" "$list"
+fi
+"""
+
+
+@pytest.fixture
+def h(monkeypatch):
+    with t.temp_home() as home:
+        t.write(os.path.join(home.home, "bin", "xdg-mime"), XDG_MIME, 0o755)
+        monkeypatch.setenv("PATH", os.path.join(home.home, "bin") + ":/usr/bin:/bin")
+        monkeypatch.setenv("XDG_DATA_DIRS", os.path.join(home.home, "usr", "share"))
+        subprocess.call = lambda cmd, *a, **k: REAL_CALL(cmd, *a, **k) if cmd[0] == "xdg-mime" else home.calls.append(cmd) or 0
+        yield home
+
+
+def install(h, desktop_id, links=None, version="0.9.0+test"):
+    linux.REPO = os.path.join(h.home, "bundle")
+    t.write(os.path.join(linux.REPO, "VERSION"), version + "\n")
+    t.write(os.path.join(linux.REPO, linux.SCANNER), t.ELF, 0o755)
+    t.write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
+    a = types.SimpleNamespace(runtime=t.write(os.path.join(h.home, "libcinder.so"), t.ELF), dev=False, bindir=None,
+                              phoenix=t.write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), t.ELF, 0o755),
+                              desktop_id=desktop_id, links=links)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        assert linux.install(a, h.root) == 0
+    return err.getvalue()
+
+
+def uninstall(h):
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert linux.uninstall(h.root, purge=True, force=True) == 0
+
+
+def apps(h):
+    d = linux.apps_dir()
+    return sorted(n for n in os.listdir(d) if n.endswith(".desktop")) if os.path.isdir(d) else []
+
+
+def entry(name):
+    with open(os.path.join(linux.apps_dir(), name)) as f:
+        return f.read()
+
+
+def mimeapps(h, text=None):
+    path = os.path.join(h.home, ".config", "mimeapps.list")
+    if text is not None:
+        t.write(path, text)
+    return open(path, newline="").read() if os.path.exists(path) else None
+
+
+def launcher(h):
+    with open(os.path.join(h.home, ".local", "bin", "cinder")) as f:
+        return f.read()
+
+
+# ------------------------------------------------------------------ the icon
+
+def test_the_icon_is_the_one_of_cinder_setup():
+    with open(os.path.join(REPO, "install", "linux-pkg", ld.NAME + ".svg"), encoding="utf-8") as f:
+        assert f.read() == ld.ICON
+    assert ld.MARK in ld.ICON
+
+
+@pytest.mark.parametrize("desktop_id", ["none", DISCORD])
+def test_the_icon_comes_and_goes(h, desktop_id):
+    path = os.path.join(h.home, ".local/share/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg")
+    install(h, desktop_id)
+    assert open(path).read() == ld.ICON and linux.load_conf(h.root)["icon"] == path
+    assert not [c for c in h.calls if c[0] == "gtk-update-icon-cache"]   # (no cache: a first one is not made)
+    install(h, desktop_id)
+    uninstall(h)
+    assert not os.path.exists(path)
+
+
+def test_somebodys_own_icon_stays(h):
+    path = t.write(ld.icon_path(), "<svg>mine</svg>")
+    install(h, "none")
+    assert linux.load_conf(h.root)["icon"] is None
+    uninstall(h)
+    assert open(path).read() == "<svg>mine</svg>"
+    os.remove(path)
+    target = t.write(os.path.join(h.home, "pictures", "ember.svg"), ld.ICON)
+    os.symlink(target, path)
+    install(h, "none")
+    uninstall(h)
+    assert os.path.islink(path) and os.path.exists(target)
+
+
+def test_no_icon_is_no_reason_to_stop(h):
+    t.write(os.path.join(h.home, ".local", "share", "icons"), "a file")
+    said = install(h, "none")
+    assert "could not write Cinder's icon" in said and linux.load_conf(h.root)["version"] == "0.9.0+test"
+    uninstall(h)
+
+
+def test_a_cache_that_is_there_is_renewed(h):
+    t.write(os.path.join(ld.theme(), "icon-theme.cache"), "x")
+    t.write(os.path.join(h.home, "bin", "gtk-update-icon-cache"), "#!/bin/sh\n", 0o755)
+    install(h, "none")
+    assert ["gtk-update-icon-cache", "-q", "-f", "-t", ld.theme()] in h.calls
+
+
+@pytest.mark.parametrize("where", [None, "usr/share/icons/hicolor/256x256/apps/com.discord.libdiscord.png",
+                                   ".local/share/icons/breeze/apps/48/com.discord.libdiscord.svg"])
+def test_an_entry_in_discords_place_has_discords_icon_where_there_is_one(h, where):
+    if where:
+        t.write(os.path.join(h.home, where), "x")
+    install(h, DISCORD)
+    want = DISCORD if where else ld.NAME
+    for name in (f"{DISCORD}.desktop", f"{DISCORD}.url-handler.desktop"):
+        assert f"\nIcon={want}\n" in entry(name)
+    assert f"\nStartupWMClass={DISCORD}\n" in entry(f"{DISCORD}.desktop")
+    assert f"CINDER_DESKTOP_ID={DISCORD} CINDER_DESKTOP_ICON={want} " in launcher(h)
+
+
+OLD_ENTRY = """[Desktop Entry]
+Type=Application
+Name=Cinder
+Icon=com.discord.libdiscord
+Categories=Network;InstantMessaging;
+Terminal=false
+X-Cinder=true
+"""
+
+
+def test_an_update_puts_the_first_releases_entry_right(h):
+    path = t.write(os.path.join(linux.apps_dir(), ld.NAME + ".desktop"), OLD_ENTRY)
+    install(h, "none")
+    assert open(path).read() == OLD_ENTRY.replace("Icon=com.discord.libdiscord\n", "Icon=dev.inimi.Cinder\nStartupWMClass=com.discord.libdiscord\n")
+    install(h, "none")
+    assert open(path).read().count("StartupWMClass=") == 1
+    mine = OLD_ENTRY.replace("X-Cinder=true\n", "")
+    t.write(path, mine)
+    install(h, "none")
+    assert open(path).read() == mine
+
+
+def test_the_runtime_writes_the_same_handler():
+    """platform/linux/os.cpp restores the handler while Discord runs: byte for byte what linux.py wrote."""
+    with open(os.path.join(REPO, "runtime", "platform", "linux", "os.cpp"), encoding="utf-8") as f:
+        cpp = re.search(r"std::string want =\n(.*?);   // same bytes", f.read(), re.S).group(1)
+    cpp = cpp.replace("(g_desktop_icon.empty() ? g_desktop_id : g_desktop_icon)", "icon")
+    out, i = "", 0
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|\b(launcher|icon)\b', cpp):
+        out += {"launcher": "/x/cinder", "icon": "an.icon"}[m.group(2)] if m.group(2) else m.group(1).replace("\\n", "\n").replace('\\"', '"')
+        i += 1
+    assert i > 5 and out == linux.URL_HANDLER.format(launcher="/x/cinder", icon="an.icon")
+
+
+# ------------------------------------------------------------------ discord:// links
+
+def test_next_to_another_discord_the_links_stay(h):
+    t.write(os.path.join(h.home, "system-default"), OTHER)
+    install(h, "none")
+    assert apps(h) == [] and mimeapps(h) is None
+    assert "CINDER_DESKTOP_ID='' " in launcher(h)
+    assert linux.relink(h.root, secs=0) == 0 and apps(h) == []
+    assert ld.default_handler() == OTHER
+
+
+def test_links_for_an_install_next_to_another_discord(h):
+    install(h, "none", links="on")
+    assert apps(h) == [ld.HANDLER] and ld.default_handler() == ld.HANDLER
+    text = entry(ld.HANDLER)
+    assert "MimeType=x-scheme-handler/discord;" in text and f'Exec="{h.home}/.local/bin/cinder" %u' in text
+    assert "Icon=dev.inimi.Cinder" in text and "NoDisplay=true" in text
+    install(h, "none")   # (an update: the answer stays)
+    assert apps(h) == [ld.HANDLER] and linux.load_conf(h.root)["links"] is True
+    uninstall(h)
+    assert apps(h) == [] and "discord" not in (mimeapps(h) or "")
+
+
+LIST = """[Added Associations]\r
+x-scheme-handler/discord=a.desktop;dev.inimi.Cinder.url-handler.desktop;b.desktop;\r
+text/plain=mine.desktop;
+# a remark; with x-scheme-handler/discord
+
+[Default Applications]
+text/html = firefox.desktop
+x-scheme-handler/discord=dev.inimi.Cinder.url-handler.desktop
+"""
+
+
+def test_the_list_of_apps_keeps_its_other_bytes(h):
+    mimeapps(h, LIST)
+    os.chmod(os.path.join(h.home, ".config", "mimeapps.list"), 0o640)
+    assert ld.drop(ld.HANDLER, linux.put_file) is True
+    got = open(os.path.join(h.home, ".config", "mimeapps.list"), "rb").read().decode()
+    assert got == LIST.replace("dev.inimi.Cinder.url-handler.desktop;b", "b", 1).replace("x-scheme-handler/discord=dev.inimi.Cinder.url-handler.desktop\n", "")
+    assert os.stat(os.path.join(h.home, ".config", "mimeapps.list")).st_mode & 0o777 == 0o640
+    before = os.stat(os.path.join(h.home, ".config", "mimeapps.list")).st_mtime_ns
+    assert ld.drop(ld.HANDLER, linux.put_file) is False
+    assert os.stat(os.path.join(h.home, ".config", "mimeapps.list")).st_mtime_ns == before
+
+
+def test_a_linked_list_stays_a_link(h):
+    real = t.write(os.path.join(h.home, "dots", "mimeapps.list"), f"[Default Applications]\n{ld.SCHEME}={ld.HANDLER};{OTHER};\n")
+    os.makedirs(os.path.join(h.home, ".config"))
+    os.symlink(real, os.path.join(h.home, ".config", "mimeapps.list"))
+    assert ld.drop(ld.HANDLER, linux.put_file) is True
+    assert os.path.islink(os.path.join(h.home, ".config", "mimeapps.list"))
+    assert open(real).read() == f"[Default Applications]\n{ld.SCHEME}={OTHER};\n"
+
+
+@pytest.mark.parametrize("desktop_id", ["none", DISCORD])
+def test_who_had_the_links_gets_them_back(h, desktop_id):
+    mimeapps(h, f"[Default Applications]\ntext/html=firefox.desktop\n{ld.SCHEME}={OTHER}\n")
+    install(h, desktop_id, links="on")
+    assert ld.default_handler() in apps(h) and linux.load_conf(h.root)["links_before"] == OTHER
+    install(h, desktop_id)   # (Cinder's own is not noted as the one before)
+    assert linux.load_conf(h.root)["links_before"] == OTHER
+    uninstall(h)
+    assert ld.default_handler() == OTHER and "Cinder" not in mimeapps(h) and "firefox.desktop" in mimeapps(h)
+
+
+def test_a_later_choice_stays(h):
+    mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n")
+    install(h, "none", links="on")
+    ld.set_default("vesktop.desktop")
+    uninstall(h)
+    assert ld.default_handler() == "vesktop.desktop"
+
+
+def test_the_users_own_handler_comes_back(h):
+    own = t.write(os.path.join(linux.apps_dir(), f"{DISCORD}.url-handler.desktop"), "[Desktop Entry]\nName=mine\n")
+    mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={DISCORD}.url-handler.desktop\n")
+    install(h, DISCORD)
+    uninstall(h)
+    assert open(own).read() == "[Desktop Entry]\nName=mine\n" and ld.default_handler() == f"{DISCORD}.url-handler.desktop"
+
+
+def links(h, on, capsys):
+    capsys.readouterr()
+    rc = linux.set_links(h.root, on)
+    return rc, "".join(capsys.readouterr())
+
+
+def test_cinder_links_on_and_off(h, capsys):
+    mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n")
+    install(h, "none")
+    rc, said = links(h, True, capsys)
+    assert rc == 0 and "open in Discord with Cinder now" in said and ld.default_handler() == ld.HANDLER
+    rc, said = links(h, False, capsys)
+    assert rc == 0 and f"They open with {OTHER}." in said and apps(h) == [] and ld.default_handler() == OTHER
+    assert "links_before" not in linux.load_conf(h.root)
+
+
+def test_links_off_in_discords_place(h, capsys):
+    install(h, DISCORD)
+    assert "MimeType=" in entry(f"{DISCORD}.desktop") and ld.default_handler() == f"{DISCORD}.url-handler.desktop"
+    rc, said = links(h, False, capsys)
+    assert rc == 0 and "nothing (no other app is set up for them)" in said
+    assert apps(h) == [f"{DISCORD}.desktop"] and "MimeType=" not in entry(f"{DISCORD}.desktop")
+    assert "CINDER_DESKTOP_ID='' " in launcher(h)   # (the runtime then leaves Discord's own handler alone)
+    install(h, DISCORD)
+    assert apps(h) == [f"{DISCORD}.desktop"]
+    assert links(h, True, capsys)[0] == 0 and len(apps(h)) == 2
+
+
+def test_links_without_xdg_mime_or_an_install(h, capsys):
+    with pytest.raises(SystemExit) as e:
+        linux.set_links(h.root, True)
+    assert "not installed" in str(e.value)
+    install(h, "none")
+    os.remove(os.path.join(h.home, "bin", "xdg-mime"))
+    os.environ["PATH"] = os.path.join(h.home, "bin")
+    with pytest.raises(SystemExit) as e:
+        linux.set_links(h.root, True)
+    assert "xdg-mime" in str(e.value) and "links" not in linux.load_conf(h.root)
+
+
+def test_a_desktop_that_does_not_take_it(h, capsys):
+    install(h, "none")
+    t.write(os.path.join(h.home, "bin", "xdg-mime"), f'#!/bin/sh\n[ "$1" = query ] && echo {OTHER}\n', 0o755)
+    rc, said = links(h, True, capsys)
+    assert rc == 1 and OTHER in said and "settings" in said
+
+
+def test_another_mode_has_its_own_default(h):
+    mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n")
+    install(h, DISCORD)
+    assert len(apps(h)) == 2
+    install(h, "none")
+    assert apps(h) == [] and ld.default_handler() == OTHER
+    install(h, "none", links="on")
+    install(h, DISCORD)
+    assert apps(h) == [f"{DISCORD}.desktop", f"{DISCORD}.url-handler.desktop"]
+    assert ld.default_handler() == f"{DISCORD}.url-handler.desktop" and "links" not in linux.load_conf(h.root)
+    uninstall(h)
+    assert ld.default_handler() == OTHER
+
+
+def test_the_doctor_says_how_to_change_it(h, capsys):
+    install(h, "none")
+    linux.doctor(h.root)
+    assert "--links on` opens them with Cinder" in capsys.readouterr().out
+    links(h, True, capsys)
+    linux.doctor(h.root)
+    assert f"  ok    discord:// links: {ld.HANDLER}\n" in capsys.readouterr().out
+
+
+def test_the_launcher_passes_it_on(h):
+    install(h, "none")
+    r = subprocess.run([os.path.join(h.home, ".local/bin/cinder"), "--links", "maybe"], capture_output=True, text=True, timeout=60)
+    assert "invalid choice" in r.stderr and "on" in r.stderr, r.stderr
+
+
+# ------------------------------------------------------------------ install.sh's question and menu entry
+
+def sh(tmp_path, script, answer=None, **given):
+    """install.sh's functions, then script; answer: typed at a terminal of its own."""
+    with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
+        lib = f.read().rstrip("\n").rsplit("\n", 1)[0]
+    values = {"os": "linux", "mode": "alongside", "action": "install", "links": "", "prev_mode": "", "home": tmp_path, "yes": "",
+              "state_dir": tmp_path / "data", "verbose": "", "win": "", "dry_run": "1"} | given
+    path = tmp_path / "run.sh"
+    path.write_text(lib + "\n" + "\n".join(f"{k}='{v}'" for k, v in values.items()) + f"\nui_setup\n{script}\n")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TERM": "dumb"}
+    if answer is None:
+        r = subprocess.run(["/bin/sh", str(path)], env=env | {"CINDER_TEST_NO_TTY": "1"}, capture_output=True, text=True, timeout=60)
+        return r.stdout + r.stderr
+    import pty
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execve("/bin/sh", ["sh", str(path)], env)
+        finally:
+            os._exit(127)
+    os.write(fd, (answer + "\n").encode())
+    out = b""
+    with contextlib.suppress(OSError):   # (Linux: the other end is closed)
+        while part := os.read(fd, 4096):
+            out += part
+    os.close(fd)
+    os.waitpid(pid, 0)
+    return out.decode()
+
+
+@pytest.mark.parametrize("answer,want", [("", "no"), ("n", "no"), ("what", "no"), ("y", "yes"), ("Yes", "yes")])
+def test_the_question_defaults_to_no(tmp_path, answer, want):
+    out = sh(tmp_path, 'if confirm_no "$LINKS_ASK"; then echo "[yes]"; else echo "[no]"; fi', answer)
+    assert f"[{want}]" in out and "Open discord:// links" in out and "[y/N]" in out, out
+
+
+def test_no_terminal_is_a_no(tmp_path):
+    assert "[no]" in sh(tmp_path, 'if confirm_no x; then echo "[yes]"; else echo "[no]"; fi')
+
+
+@pytest.mark.parametrize("given,asks", [({}, True), ({"mode": "replace"}, False), ({"links": "off"}, False), ({"links": "on"}, False),
+                                        ({"action": "update"}, False), ({"os": "macos"}, False),
+                                        ({"prev_mode": "alongside"}, True), ({"prev_mode": "replace", "saved": "1"}, True),
+                                        ({"prev_mode": "alongside", "saved": "1"}, False)])
+def test_when_it_is_asked(tmp_path, given, asks):
+    (tmp_path / "data").mkdir()
+    if given.pop("saved", ""):
+        (tmp_path / "data" / "linux.json").write_text('{\n "links": false\n}')
+    assert ("[asks]" in sh(tmp_path, 'ask_links && echo "[asks]"', **given)) == asks
+
+
+@pytest.mark.parametrize("links", ["", "on", "off"])
+def test_the_answer_goes_to_linux_py(tmp_path, links):
+    out = sh(tmp_path, 'scan_replay() { :; }\nact() { echo "[$*]"; }\nphx=/x work=/w; linux_install', links=links)
+    assert "--desktop-id none" + (f" --links {links}]" if links else "]") in out, out
+
+
+def test_the_menu_entry_next_to_another_discord():
+    """Its icon is the one linux.py puts there, and the id of Discord's window is in it."""
+    with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
+        text = re.search(r"Name=Cinder\nComment=.*?X-Cinder=true", f.read(), re.S).group(0)
+    assert f"\nIcon={ld.NAME}\n" in text and f"\nStartupWMClass={ld.WINDOW}\n" in text
+    assert "x-scheme-handler" not in text   # (that is the handler's, and only after a yes)
+    assert ld.WINDOW == linux.DEFAULT_DESKTOP_ID
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__]))

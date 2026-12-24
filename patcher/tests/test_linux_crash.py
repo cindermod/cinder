@@ -181,7 +181,7 @@ STOCK_HANDLER = "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nEx
 def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
     with temp_root() as h:
         conf, path = handler_home(h)
-        want = linux.URL_HANDLER.format(launcher=conf["launcher"], id=conf["desktop_id"])
+        want = linux.URL_HANDLER.format(launcher=conf["launcher"], icon=conf["desktop_id"])
         with open(path, "w") as f:
             f.write(STOCK_HANDLER)
         t = [0.0]

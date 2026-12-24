@@ -18,6 +18,8 @@
 #                       next to stock Discord (alongside). Without it Linux keeps the last install's
 #                       mode, else takes alongside when a regular Discord app is installed and replace
 #                       when not. macOS asks (replace is the default)
+#   --links on|off      Linux: do discord:// links open in Discord with Cinder? Replace takes them; next to
+#                       another Discord they stay with it unless you say on (the installer asks, default no)
 #   --phoenix PATH      use this Phoenix install
 #   --channel stable|ptb|canary   offer Discord's latest Phoenix build of this channel
 #   --dir DIR           where a downloaded Phoenix goes (Linux; default ~/.local/opt/cinder-phoenix;
@@ -53,7 +55,7 @@ main() {
    run_args="$*"
 
    # ------------------------------------------------------------------ options
-   action=install mode='' phoenix_arg='' channel='' dir_arg='' yes='' verbose='' dry_run='' purge='' keep_phoenix='' gui='' win=''
+   action=install mode='' phoenix_arg='' channel='' dir_arg='' yes='' verbose='' dry_run='' purge='' keep_phoenix='' gui='' win='' links=''
    while [ $# -gt 0 ]; do
       case $1 in
          --update) action=update ;;
@@ -62,6 +64,8 @@ main() {
          --check-update) action=check ;;
          --mode) mode=${2:-}; shift ;;
          --mode=*) mode=${1#--mode=} ;;
+         --links) links=${2:-none}; shift ;;
+         --links=*) links=${1#--links=} ;;
          --phoenix) phoenix_arg=${2:-}; shift ;;
          --phoenix=*) phoenix_arg=${1#--phoenix=} ;;
          --channel) channel=${2:-}; shift ;;
@@ -82,6 +86,7 @@ main() {
       shift
    done
    case $mode in '' | replace | alongside) ;; *) die "--mode is replace or alongside, not '$mode'" ;; esac
+   case $links in '' | on | off) ;; *) die "--links is on or off, not '$links'" ;; esac
    case $channel in '' | stable | ptb | canary) ;; *) die "--channel is stable, ptb or canary, not '$channel'" ;; esac
 
    ui_setup
@@ -92,6 +97,7 @@ main() {
    : >"$log"
 
    detect_system
+   [ -z "$links" ] || [ "$os" = linux ] || die "--links is for Linux"
    case $action in
       install | repair | update) do_install ;;
       uninstall) do_uninstall || exit 1 ;;
@@ -103,7 +109,8 @@ usage() {
    cat <<'EOF'
 Cinder installer (Linux and macOS) for Discord plugins
 
-  sh install.sh [--mode replace|alongside] [--phoenix PATH] [--channel stable|ptb|canary] [--dir DIR]
+  sh install.sh [--mode replace|alongside] [--links on|off] [--phoenix PATH]
+                [--channel stable|ptb|canary] [--dir DIR]
   sh install.sh --update | --repair | --check-update
   sh install.sh --uninstall [--purge] [--keep-phoenix]
 
@@ -112,6 +119,7 @@ Cinder installer (Linux and macOS) for Discord plugins
   --mode alongside   open Cinder separately and keep your usual Discord shortcuts
                      Without --mode: macOS asks; Linux takes alongside when a regular Discord app is
                      installed and replace otherwise; a reinstall keeps what you had.
+  --links on|off     Linux: open discord:// links in Discord with Cinder (alongside: asked, default off)
   --yes              no questions (defaults), --verbose every command, --dry-run change nothing
   --window           use the Linux graphical installer (zenity) without a terminal
   CINDER_BASE_URL    where releases come from (now: see the top of this script)
@@ -429,6 +437,14 @@ menu() {
    tty_saved=
    printf '\033[?25h'
    eval "$m_var=\$m_pick"
+}
+
+# confirm_no "question": 0 only for a yes typed at a terminal; no is the default.
+confirm_no() {
+   [ -n "$tty_in" ] || return 1
+   printf '\n%s%s%s %s[y/N]%s ' "$c_bold" "$1" "$c_reset" "$c_dim" "$c_reset"
+   read -r answer </dev/tty || answer=
+   case $answer in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
 }
 
 # confirm "question": 0 for yes (the default).
@@ -1934,6 +1950,10 @@ do_install() {
       fi
    fi
 
+   if [ -z "$win" ] && [ -n "$tty_in" ] && ask_links; then
+      if confirm_no "$LINKS_ASK"; then links=on; else links=off; fi
+   fi
+
    # ---- the plan
    steps=0
    [ -n "$want_phoenix" ] && { step "Download Discord's new app from Discord"; s_pdl=$steps; step "Set up Discord's new app"; s_pin=$steps; }
@@ -1974,8 +1994,15 @@ $need_note}
 Good to know: $win_gate${CINDER_SETUP_VERSION:+
 
 Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.}" --ok-label=Install --cancel-label=Cancel || die "cancelled"
+      if ask_links; then
+         # (closing the window is a no)
+         if win_dialog --question "$LINKS_ASK
+
+If you choose No, they keep opening as they do now." --default-cancel --ok-label=Yes --cancel-label=No; then links=on; else links=off; fi
+      fi
       win_open
    fi
+   [ -z "$links" ] || vlog "discord:// links open in Discord with Cinder: $links"
 
    draw_plan "Installing"
    if [ -n "$want_phoenix" ]; then
@@ -2176,6 +2203,15 @@ stock_discord() {
    return 1
 }
 
+# ask_links: with Cinder next to another Discord (alongside), who gets discord:// links? They stay where they are
+# unless the user says yes. Asked once, by a first install; linux.py keeps the answer (linux.json "links"), and
+# `cinder --links on|off` changes it.
+ask_links() {
+   [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$action" = install ] && [ -z "$links" ] || return 1
+   ! { [ "$prev_mode" = alongside ] && grep -q '"links":' "$state_dir/linux.json" 2>/dev/null; }
+}
+LINKS_ASK="Open discord:// links, such as invites from your browser, in Discord with Cinder?"
+
 # What will happen, in a few plain lines, before the one question.
 plain_plan() {
    section "Cinder will"
@@ -2183,6 +2219,7 @@ plain_plan() {
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
    if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
+   [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$links" = on ] && plan_line "open discord:// links"
    [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
@@ -2620,6 +2657,7 @@ linux_install() {
    # The mode's desktop id every time: linux.json keeps its own, and a switch that failed after
    # linux.py saved it (install.conf still names the old mode) would otherwise never be put right.
    if [ "$mode" = alongside ]; then set -- "$@" --desktop-id none; else set -- "$@" --desktop-id com.discord.libdiscord; fi
+   [ -z "$links" ] || set -- "$@" --links "$links"
    act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || { fail_step; return 1; }
    scan_replay
 }
@@ -2637,7 +2675,8 @@ patch_source() {
 }
 
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
-# uninstall). Alongside: a "Cinder" menu entry. Both are listed in installer-undo, which
+# uninstall). Alongside: a "Cinder" menu entry with the icon linux.py puts there; StartupWMClass is the id of
+# Discord's window, by which a dock shows it under this entry. Both are listed in installer-undo, which
 # `cinder --uninstall` and --uninstall here work through.
 
 # own_backup: is backup/bin, where the user's own `discord` waits, really in Cinder's folder? This script makes
@@ -2701,8 +2740,9 @@ Name=Cinder
 Comment=Discord with Cinder
 Exec=\"$launcher\" %U
 TryExec=$launcher
-Icon=com.discord.libdiscord
+Icon=dev.inimi.Cinder
 Categories=Network;InstantMessaging;
+StartupWMClass=com.discord.libdiscord
 Terminal=false
 X-Cinder=true" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
       need update-desktop-database && act update-desktop-database "$apps"
@@ -3063,7 +3103,7 @@ linux_uninstall() {
    # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
    # (linux.py APP_LAST), and a venv under a name only Cinder uses.
    if [ -z "$dry_run" ] && [ ! -L "$state_dir/app" ] && [ ! -L "$state_dir/app/patcher" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
-      for lu in patcher/keep.py patcher/buildinfo.py libcinder.so cinder-modules.txt; do
+      for lu in patcher/keep.py patcher/buildinfo.py patcher/linux_desktop.py libcinder.so cinder-modules.txt; do
          if [ -f "$state_dir/app/$lu" ]; then act rm -f "$state_dir/app/$lu" || { fail_step; return 1; }; fi
       done
       rmdir "$state_dir/app/patcher/__pycache__" "$state_dir/app/patcher" "$state_dir/app" 2>/dev/null

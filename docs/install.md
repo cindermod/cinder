@@ -85,7 +85,9 @@ Which one it is depends on the Discord you have:
 | None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
 
 Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
-stay as they are, and `discord://` links keep opening them.
+stay as they are, and `discord://` links (invites from your browser, for example) keep opening them. With Alongside the
+installer asks once whether Cinder should open these links instead. The answer is no unless you say yes. Change it at any
+time with `cinder --links on` or `cinder --links off`, which gives them back to the app that had them.
 
 ### If the terminal can't find `cinder`
 
@@ -179,7 +181,10 @@ sudo, and apt itself says when a system is too old. The libraries of single feat
   as the one-line installer:
   - a small "Checking for the newest Cinder..." window while the release list is fetched;
   - one question window: "Install Cinder <release>?", what Cinder will do (with the Discord version
-    it downloads, if any), the access-gate note, and which Cinder Setup installs which release;
+    it downloads, if any), what Discord's app is missing on this system, the access-gate note, and which Cinder Setup
+    installs which release;
+  - next to a regular Discord a second question, whether `discord://` links should open in Discord with Cinder (No is the
+    default);
   - a progress window with the whole step list (done ✓, current ▸, still to come ·). Under the current
     step it shows the download progress or the scan's live "Locating <function> (n of N)";
   - the result: the found count, how to open Discord, and an "Open Discord" (or "Open Cinder") button.
@@ -245,6 +250,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
+| `--links on\|off` | | Linux: do `discord://` links open in Discord with Cinder? Without it: yes in Replace, no in Alongside (asked in a first install, never with `--yes`). A reinstall in the same mode keeps the answer |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
 | `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (also the default in the menu. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. `--channel stable` starts with the tested build in install.sh; nothing is downloaded when that is the build Cinder already installed). CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut, sign-in entry and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder. install.ps1 takes no other folder in `%LOCALAPPDATA%\Cinder`, also not through a link: it asks for another one, or uses the default when it can't ask (`-Yes`, `-Update`) |
@@ -337,6 +343,14 @@ download. macOS still asks ("Open Cinder when you open Discord?").
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
 - **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
   `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
+  On Linux `discord://` links stay with it too, unless the user says yes (`--links on`): then `linux.py` writes the hidden entry
+  `dev.inimi.Cinder.url-handler.desktop` and makes it the default for them.
+
+On Linux both modes use Cinder's icon, `dev.inimi.Cinder.svg` in `~/.local/share/icons/hicolor/scalable/apps`: Discord's package for
+Linux has no icon. In Replace mode the entries keep Discord's icon when an icon theme has a `com.discord.libdiscord`. The entries name
+Discord's window (`StartupWMClass=com.discord.libdiscord`), so that a dock shows it under them. `linux.json` keeps who opened
+`discord://` links before Cinder (`links_before`). They get them back when Cinder gives the links up or is uninstalled, unless another app was
+chosen since, and Cinder's lines in `mimeapps.list` are taken out.
 
 Stock Discord files are never modified in either mode. Everything a mode changes is recorded
 (Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a

@@ -146,7 +146,7 @@ SHIM
    : >"$d/app/patcher/linux.py"; uninstall "$d/install.sh"; [ $? = 0 ] && [ ! -e "$d/install.sh" ]; ok $? "$case: the second try finishes"
 
    case="the rest of an app, and a file of the user's in it"; home_with rest; rm "$d/app/patcher/linux.py"
-   : >"$d/app/patcher/keep.py"; : >"$d/app/libcinder.so"; printf 'mine\n' >"$d/app/notes.txt"
+   : >"$d/app/patcher/keep.py"; : >"$d/app/patcher/linux_desktop.py"; : >"$d/app/libcinder.so"; printf 'mine\n' >"$d/app/notes.txt"
    uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log)" = ./app/notes.txt ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place"
    says "Cinder did not put it there: app/notes.txt"
 
