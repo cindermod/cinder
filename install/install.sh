@@ -2302,18 +2302,33 @@ pkg_auto() {
       dnf) echo "dnf install -y" ;; zypper) echo "zypper --non-interactive install" ;; esac
 }
 
+# fixed_system: "ostree" (Fedora Silverblue, Kinoite, Bazzite) or "ro" (SteamOS, for example) where the system's own
+# files are read-only, so that the package manager can't add anything; else nothing.
+fixed_system() {
+   if [ -e "${dsys:-}/run/ostree-booted" ]; then echo ostree
+   elif mounted_with ro /usr; then echo ro; fi
+}
+# pkg_line PM PACKAGES: what a person does to get them.
+pkg_line() {
+   case $(fixed_system) in
+      ostree) printf 'rpm-ostree install %s, then restart the computer' "$2" ;;
+      ro) printf "%s (this system's own files are read-only: its documentation says how to add packages)" "$2" ;;
+      *) printf '%s %s' "$(pkg_cmd "$1")" "$2" ;;
+   esac
+}
+
 # pkg_hint FEATURE...: how to install them on this distribution, for a message.
 pkg_hint() {
    ph_pm=$(pkg_mgr)
    ph_p=
    [ -n "$ph_pm" ] && ph_p=$(pkg_names "$ph_pm" "$@")
-   if [ -n "$ph_p" ]; then printf '%s %s' "$(pkg_cmd "$ph_pm")" "$ph_p"
+   if [ -n "$ph_p" ]; then pkg_line "$ph_pm" "$ph_p"
    else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
 }
 
 # can_sudo: may the installer offer to run a command as root? run_sudo CMD: does it (apt with a fresh list when it
 # fails with the old one).
-can_sudo() { [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; }
+can_sudo() { [ -z "$(fixed_system)" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; }
 run_sudo() { sudo sh -c "$1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1; }
 
 # Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a
@@ -2357,7 +2372,7 @@ preflight_cmds() {
    if [ -n "$pf_pm" ]; then
       # shellcheck disable=SC2086  # feature names, one word each
       pf_p=$(pkg_names "$pf_pm" $pf_f)
-      h="$(pkg_cmd "$pf_pm") $pf_p" pf_cmd="$(pkg_auto "$pf_pm") $pf_p"
+      h=$(pkg_line "$pf_pm" "$pf_p") pf_cmd="$(pkg_auto "$pf_pm") $pf_p"
    else
       h="your distribution's package manager" pf_cmd=
    fi
@@ -2482,37 +2497,37 @@ discord_can_run() {
    return 0
 }
 
-# noexec_at DIR: 0 when DIR (or the nearest folder above it that is there) is on a filesystem that runs no
-# programs, 1 when programs run there, 2 when that can't be told.
-noexec_at() {
-   ne_d=$1
+# mounted_with OPTION DIR: 0 when DIR (or the nearest folder above it that is there) is on a filesystem mounted
+# with OPTION (noexec: it runs no programs), 1 when without it, 2 when that can't be told.
+mounted_with() {
+   ne_d=$2
    while [ ! -d "$ne_d" ]; do
       ne_up=$(dirname "$ne_d")
       [ "$ne_up" != "$ne_d" ] || return 2
       ne_d=$ne_up
    done
    ne_d=$(cd "$ne_d" 2>/dev/null && pwd -P) || return 2
-   [ -r "$dsys/proc/self/mounts" ] || return 2
+   [ -r "${dsys:-}/proc/self/mounts" ] || return 2
    # The longest mount point above it; of several at one place the last one is on top.
-   NE_D=$ne_d awk '
-      BEGIN { d = ENVIRON["NE_D"] "/"; best = 0 }
+   NE_D=$ne_d NE_O=$1 awk '
+      BEGIN { d = ENVIRON["NE_D"] "/"; o = "," ENVIRON["NE_O"] ","; best = 0 }
       { p = $2; gsub(/\\040/, " ", p); gsub(/\\011/, "\t", p); gsub(/\\012/, "\n", p); gsub(/\\134/, "\\", p)
         if (p != "/") p = p "/"
-        if (index(d, p) == 1 && length(p) >= best) { best = length(p); no = ("," $4 ",") ~ /,noexec,/ } }
-      END { exit(best == 0 ? 2 : no ? 0 : 1) }' "$dsys/proc/self/mounts" 2>/dev/null
+        if (index(d, p) == 1 && length(p) >= best) { best = length(p); has = index("," $4 ",", o) } }
+      END { exit(best == 0 ? 2 : has ? 0 : 1) }' "${dsys:-}/proc/self/mounts" 2>/dev/null
 }
 
 # discord_folders: programs have to run where Discord's app and Cinder's own files go.
 discord_folders() {
    is_linux_here || return 0
    if [ -n "$want_phoenix" ]; then
-      noexec_at "$(dirname "$(phoenix_home)")"
+      mounted_with noexec "$(dirname "$(phoenix_home)")"
       case $? in
          0) cant_run "Discord's new desktop app can't start from $(tilde "$(phoenix_home)"): that is on a filesystem mounted noexec, which runs no programs. Pick another folder with --dir." ;;
          2) say "  Not checked: whether programs can run in $(tilde "$(phoenix_home)")." ;;
       esac
    fi
-   noexec_at "$state_dir"
+   mounted_with noexec "$state_dir"
    case $? in
       0) cant_run "Cinder can't run from $(tilde "$state_dir"): that is on a filesystem mounted noexec, which runs no programs. Set CINDER_DATA_DIR to a folder on another one." ;;
       2) say "  Not checked: whether programs can run in $(tilde "$state_dir")." ;;

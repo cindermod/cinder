@@ -51,7 +51,8 @@ open at the end. See [Modes](#modes) to override that choice.
 
 - What Discord's app itself uses: a Vulkan driver and a few libraries. Most desktops have them all. The installer looks before
   it downloads Discord, says in one message what is missing and which packages have it on Ubuntu, Debian, Fedora, openSUSE and
-  Arch, and offers to install them. `cinder --doctor` shows the same list later.
+  Arch, and offers to install them. `cinder --doctor` shows the same list later. On Silverblue, Kinoite and Bazzite it names the
+  `rpm-ostree` command instead. Where the system's own files are read-only, as on SteamOS, it only names the packages.
 
 Discord's app can't run on some systems, whatever you install. The installer then stops before the download and says why:
 

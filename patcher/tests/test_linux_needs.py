@@ -148,6 +148,33 @@ def test_both_name_the_same_packages(system, pm):
             assert len(words) == len(set(words)), words
 
 
+class Usr:
+    """statvfs of a /usr mounted read-only."""
+    f_flag = getattr(os, "ST_RDONLY", 1)
+
+
+@pytest.mark.parametrize("kind,pm,want", [
+    ("ostree", "dnf", "rpm-ostree install brotli libvulkan-x, then restart the computer"),
+    ("ro", "pacman", "brotli libvulkan-x (this system's own files are read-only: its documentation says how to add packages)")])
+def test_a_system_whose_own_files_are_read_only(system, monkeypatch, kind, pm, want):
+    """There `sudo dnf install` or `sudo pacman -S` fails: other words, and the installer doesn't offer to run it."""
+    want = want.replace("libvulkan-x", ln.PKGS[pm]["vulkan"])
+    system.tool(PM_EXE[pm], "exit 0")
+    system.tool("sudo", "exit 0")
+    asks = 'is_linux_here; [ -z "$(fixed_system)" ] && echo "[package manager]"; pkg_hint brotli vulkan; echo'
+    assert system.sh(asks)[1].splitlines()[0] == "[package manager]"
+    if kind == "ostree":
+        system.file("run/ostree-booted", "")
+    else:
+        system.file("proc/self/mounts", "/dev/a / ext4 rw 0 0\n/dev/b /usr ext4 ro,relatime 0 0\n")
+        monkeypatch.setattr(ln.os, "statvfs", lambda p: Usr() if p == system.root + "/usr" else os.stat(p))
+    assert system.sh(asks)[1].splitlines()[0] == want
+    out = system.sh("is_linux_here; miss=' tar'; preflight_cmds; echo \"$h\"; can_sudo || echo '[no offer]'")[1]
+    assert "sudo" not in out and "[no offer]" in out, out
+    system.use()
+    assert linux.install_hint(["brotli", "vulkan"]) == want
+
+
 def test_the_driver_is_the_one_for_the_graphics_card(system):
     system.file("sys/class/drm/card1/device/vendor", "0x1002\n")
     assert ln.packages("pacman", "vulkan-driver") == ["vulkan-radeon"]
@@ -300,14 +327,14 @@ def test_it_is_not_asked_elsewhere(system):
     ("", 2)])
 def test_noexec(system, mounts, want):
     system.file("proc/self/mounts", mounts.format(home=system.home))
-    assert system.sh("is_linux_here; noexec_at \"$home/not/there yet\"; echo \"rc=$?\"")[1].splitlines()[0] == f"rc={want}"
+    assert system.sh("is_linux_here; mounted_with noexec \"$home/not/there yet\"; echo \"rc=$?\"")[1].splitlines()[0] == f"rc={want}"
 
 
 def test_noexec_with_a_space_in_the_mount_point(system):
     folder = os.path.join(system.home, "my disk")
     os.makedirs(folder)
     system.file("proc/self/mounts", "/dev/a / ext4 rw 0 0\n/dev/b %s ext4 rw,noexec 0 0\n" % folder.replace(" ", "\\040"))
-    assert "rc=0" in system.sh('is_linux_here; noexec_at "$home/my disk/x"; echo "rc=$?"')[1]
+    assert "rc=0" in system.sh('is_linux_here; mounted_with noexec "$home/my disk/x"; echo "rc=$?"')[1]
 
 
 def test_a_folder_that_runs_nothing(system):

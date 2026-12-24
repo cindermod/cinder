@@ -95,6 +95,17 @@ def packages(pm, feature):
     return [name] if name else []
 
 
+def fixed_system():
+    """"ostree" or "ro" where the system's own files are read-only, so that its package manager can't add
+    anything, else "" (install.sh has the same)."""
+    if os.path.exists(ROOT + "/run/ostree-booted"):   # Fedora Silverblue, Kinoite, Bazzite
+        return "ostree"
+    try:
+        return "ro" if os.statvfs(ROOT + "/usr").f_flag & os.ST_RDONLY else ""   # (SteamOS, for example)
+    except (AttributeError, OSError):
+        return ""
+
+
 # ------------------------------------------------------------------ the checks
 
 def libc():

@@ -429,7 +429,11 @@ def install_hint(features):
     if not pm:
         return None
     pkgs = [p for f in features for p in ([PKGS[pm][f]] if f in PKGS[pm] else linux_needs.packages(pm, f)) if p]
-    return f"{INSTALL_CMD[pm]} {' '.join(dict.fromkeys(pkgs))}" if pkgs else None
+    names, fixed = " ".join(dict.fromkeys(pkgs)), linux_needs.fixed_system()
+    if names and fixed:   # (the same words as install.sh's pkg_line)
+        return f"rpm-ostree install {names}, then restart the computer" if fixed == "ostree" else \
+            f"{names} (this system's own files are read-only: its documentation says how to add packages)"
+    return f"{INSTALL_CMD[pm]} {names}" if names else None
 
 
 def scanner_binary(env=True):
