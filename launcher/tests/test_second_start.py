@@ -242,8 +242,14 @@ class World:
         """[(open, handed or crash, folder, arguments)] of every Discord that was started."""
         d, rows = os.path.join(self.dir, "seen"), []
         for n in sorted(x for x in os.listdir(d) if x.endswith(".txt")):
-            with open(os.path.join(d, n), encoding="utf-8") as f:
-                rows.append(tuple(f.read().split("|")))
+            for more in range(50)[::-1]:    # (Windows opens no file that is just being renamed or closed)
+                try:
+                    rows.append(tuple(read_text(os.path.join(d, n)).split("|")))
+                    break
+                except PermissionError:
+                    if not more:
+                        raise
+                    time.sleep(0.05)
         return [r for r in rows if not kinds or r[0] in kinds]
 
     def settled(self, n=1):

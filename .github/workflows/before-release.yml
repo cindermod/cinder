@@ -2,7 +2,7 @@
 # Started by hand before a beta (on develop) or a release (on main): builds the files from this commit, installs, updates and
 # uninstalls on a fresh Windows, and scans the final files with Windows Defender. It signs and publishes nothing, and there is
 # no key and no login here. The files are unsigned and anybody can download them, so they are kept for one day only.
-# Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/building.md).
+# Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/maintaining.md).
 # Discord itself is never downloaded here: the installer works with stand-ins. A real Discord is tested in our own machine.
 name: before-release
 
@@ -119,10 +119,12 @@ jobs:
           $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
           python install/tests/make_fixtures.py $fixtures
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($shell in 'pwsh', 'powershell.exe') {
-            pwsh -NoProfile -File install/tests/run_windows.ps1 -Fixtures $fixtures -Shell $shell
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bad = 0
+          foreach ($shell in 'pwsh', 'powershell.exe') {   # both, also when the first one finds something
+            pwsh -NoProfile -File install/tests/run_windows.ps1 -Fixtures $fixtures -Shell $shell -Quiet
+            if ($LASTEXITCODE) { $bad = 1 }
           }
+          exit $bad
       - name: The tests of the installer, the updater and the uninstaller
         run: python tools/checks.py run --all --only native,ps1,py --windows-py --within 60
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

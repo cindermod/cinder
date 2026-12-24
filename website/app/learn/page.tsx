@@ -1,6 +1,6 @@
 import Course from '../../components/Course';
-
-export const metadata = { title: 'Make your first plugin' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/learn');
 
 export default function Learn() {
   return (

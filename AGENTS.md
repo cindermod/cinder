@@ -1,7 +1,8 @@
 # Cinder for AI agents
 
-Read this first when you work on Cinder, write a plugin for it, or help somebody use it. It says what Cinder is, what belongs
-in it, where things are and how to check your work. It is short on purpose: follow the links for details, and trust the code
+Read this first when you work on Cinder, write a plugin for it, or help somebody use it. It is for the AI of anybody: a person
+with a fork of Cinder, their own computer and their own Discord. It says what Cinder is, what belongs in it, what you can do,
+where things are and how to check your work. It is short on purpose: follow the links for details, and trust the code
 over a text when they disagree.
 
 ## What Cinder is
@@ -37,14 +38,17 @@ Don't write these for Cinder, also not as an example or "only for testing":
 Not sure? Tell the person you work for, so they can ask in an issue or in the [Discord server](https://discord.gg/qjFwxh7JRA)
 before you build it. A security problem never goes there: [SECURITY.md](SECURITY.md) says how to report it.
 
-## Only people do these
+## What you can do
 
-- Signing patch maps or releases, and handling keys.
-- Publishing a release or the website, and accepting or merging a pull request.
-- Deciding what is in scope.
+- Write a plugin or a theme, or port one.
+- Fix something, or make a text, a test or a guide better.
+- Find a function in a new Discord build and improve the code that looks for it:
+  [make a map for a new Discord build](docs/patch-maps.md#make-a-map-for-a-new-discord-build).
+- Build Cinder from the checkout and try it on your person's computer, once they agree: Discord restarts for it, and client mods
+  are against Discord's terms.
+- Prepare a pull request against `develop`, and open it once your person wants one. The team reviews it and does the rest.
 
-Prepare the work, say what is ready, and stop there. Don't open an issue or a pull request, post anything or write to anybody
-unless the person you work for told you to.
+Don't open an issue or a pull request, post anything or write to anybody unless the person you work for told you to.
 
 ## Where things are
 
@@ -67,12 +71,25 @@ unless the person you work for told you to.
 | write a plugin for desktop and phone | [docs/portable-plugin/README.md](docs/portable-plugin/README.md) |
 | write a theme | [docs/themes.md](docs/themes.md) |
 | build Cinder | [docs/building.md](docs/building.md), [docs/development.md](docs/development.md) |
-| understand patch maps | [docs/patch-maps.md](docs/patch-maps.md) |
+| understand patch maps, or make one for a new Discord build | [docs/patch-maps.md](docs/patch-maps.md) |
 | help somebody install it | [docs/install.md](docs/install.md) |
 | send a change | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 Files in `docs/` with `research` or `plan` in their name are notes from the time they were written. Addresses and names in them
 may be old.
+
+## Get the source
+
+```sh
+git clone --recursive https://github.com/YOUR-NAME/cinder.git && cd cinder       # your person's fork
+git remote add upstream https://github.com/cindermod/cinder.git
+git fetch upstream
+git switch --no-track -c my-change upstream/develop
+git submodule update --init --recursive
+```
+
+New work starts from `develop`. A new fork often has only one branch, and it gets old, so take `develop` from
+`upstream`. Without a fork, clone `cindermod/cinder` itself: everything but the pull request works the same.
 
 ## Write a plugin
 
@@ -95,12 +112,12 @@ None of this needs Discord, an account or a C++ compiler. Then change the plugin
 ## Before you say it's done
 
 ```sh
-node runtime/test/<name>_test.mjs                          # the tests of what you changed
-node tools/commit-title.mjs --range origin/develop..HEAD   # titles: plugin(Name): add ...
-node tools/private-check.mjs --range origin/develop..HEAD  # nothing private, no AI lines
+node runtime/test/<name>_test.mjs                            # the tests of what you changed
+node tools/commit-title.mjs --range upstream/develop..HEAD   # titles: plugin(Name): add ...
+node tools/private-check.mjs --range upstream/develop..HEAD  # nothing private, no AI lines
 ```
 
-- Branch from `develop`. A pull request goes against `develop` too, once your person wants one.
+- A pull request goes against `develop`. [CONTRIBUTING.md](CONTRIBUTING.md) says what belongs in it.
 - No line that credits an AI or links to a session, in commits, pull requests, issues or reviews.
 - Say what you ran and what you didn't. A test with a made-up Discord doesn't show that it works in the real one: if nobody has
   tried it there, write that.

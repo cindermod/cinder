@@ -9,8 +9,8 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-**There is no public release yet**, so these commands don't work for now. Until then you can
-[build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
+These commands work as soon as the [install page](https://cinder.inimi.dev/install) shows a release
+for your system. You can also [build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
 
 `https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
@@ -87,7 +87,8 @@ after you sign in again if the folder is new. Until then, use the full path, for
   release supports it. That copy doesn't update itself, and Cinder doesn't look for new Discord
   builds in the background. A copy you installed yourself is yours to update.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
-  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well.
+  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
+  plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
@@ -129,6 +130,16 @@ If the compatibility check offers **Pause Cinder**, **Skip update** or **Uninsta
 choose **Pause Cinder** to keep using regular Discord while you wait for support. **Skip update**
 can keep a copy managed by the installer on its current build. Discord can still update its
 own installation. **Uninstall Cinder** removes Cinder.
+
+On Windows, a copy of Discord that runs from Cinder's folder doesn't update itself, and Discord builds stop
+working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
+and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
+Once your Discord is too old, it tries every hour.
+Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
+every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
+about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
+that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should
+update itself.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded only changes with `cinder --update`, or when you run
@@ -226,7 +237,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | (none) | (none) | Review the proposed Discord build and confirm the install. Linux can also offer to install missing prerequisites. See [Modes](#modes) for the shortcut defaults. |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to a newer build. install.sh: a stable one when the release's tested build is newer than it, a PTB or Canary one whenever its own channel has a newer build the release supports; never to another channel without `--channel`. install.ps1: to the pinned build when that is newer than it, never to a build the release was not tested with |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
-| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
+| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed. [`--purge`](#what---purge-deletes) also deletes your settings, plugins, themes, plugin data and logs |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
@@ -242,7 +253,30 @@ Passing flags through a pipe: `curl -fsSL .../install.sh | sh -s -- --mode along
 scope, so `irm | iex` leaves no functions, variables, strict mode or error preference behind and never
 closes the PowerShell window (the result is in `$LASTEXITCODE`).
 
-Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines and take the defaults.
+### What `--purge` deletes
+
+An uninstall keeps what is yours in Cinder's folder (`%LOCALAPPDATA%\Cinder`, `~/.local/share/cinder`,
+`~/Library/Application Support/Cinder`). `--purge` / `-Purge` deletes it too, and can't be undone:
+
+- **Settings**, with their backup copies.
+- **Plugins** you added: the whole `userplugins` folder.
+- **Themes:** the whole `themes` folder.
+- **Plugin data:** what plugins saved, such as messages MessageLogger wrote to a file and the notification log.
+- **Logs** of Cinder and its launcher.
+
+The scripts don't ask about this again; the installer windows do. Any other file in the folder stays. `install.ps1`, the
+Windows installer window and the Mac app name what they left. `install.sh` and `cinder --purge` may not show it, so look
+into the folder afterwards. Discord's own login and data stay. On Windows, Cinder for PTB or Canary uses the settings, plugins and themes
+of the Stable one: `-Purge` there deletes only its own files.
+
+### Output, log and data folder
+
+- `NO_COLOR` (set to anything), `--no-color` and `-NoColor` only take the colours away. The list of steps still updates
+  in place, and questions are still asked.
+- When the output is redirected (a file, a pipe, CI), both print plain lines, without colours. That alone doesn't answer the
+  questions: add `--yes` / `-Yes` to take the defaults.
+- Without a keyboard to ask on (no `/dev/tty`; on Windows, redirected input), both take the defaults as well.
+
 Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
 `curl | sh`. Every run's log goes on the end of `install.log` in the Cinder folder, under a header
 line with the time, the flags and how it ended (`install.log.1` holds older runs once it passes
@@ -585,150 +619,14 @@ python install/make_manifest.py --dist dist/ --out out/ [--compat install/compat
 `out/` then holds `<version>/<files>`, `install.sh` (LF), `install.ps1` (CRLF, ASCII checked),
 `manifest.json`, `manifest.txt` (tab-separated, for sh) and `SHA256SUMS`. Names are
 `(cinder|cindercore|CinderInstaller)-(windows|linux|macos)-(x86_64|aarch64|arm64).(zip|dll|exe|tar.gz)`;
-an os-arch without files is listed under `missing`.
+an os-arch without files is listed under `missing`. The team
+publishes the releases.
 
 `manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
 {status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?}}}}}`. `discord` comes from
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
 API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run.
-
-### Publishing a release
-
-See [Releasing](#releasing): `tools/release.py` runs make_manifest.py and makes the GitHub release
-assets from the same files.
-
-## Releasing
-
-Test the files you are going to publish on machines you can reset, for each system: a new install, an
-update from the last release, an update that is cut off halfway, and an uninstall. Discord's own app and
-the settings have to be there afterwards, and a damaged download has to be refused. Write down
-the commit, the Discord build and the result of each test. A maintainer then decides whether it goes out.
-
-`tools/release.py` turns the builds into the GitHub release assets and the `/dl` tree that
-https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT release at most, and
-the draft and the `/dl` upload are published by hand.
-
-1. **Build** every payload from the same commit on main (the version comes from the commit
-   titles, so builds of different commits carry different versions). On each machine,
-   `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
-   - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
-     `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
-     brotli is not frozen into Cinder.exe). The program that starts Cinder.exe is compiled here too, from
-     PyInstaller's source (`installer/starter.py`): the first build downloads that archive and checks its hash;
-     without a connection, put it into `installer/out/starter`. Gives `cinder-windows-x86_64.zip`, `cindercore-windows-x86_64.dll` and
-     `CinderInstaller-windows-x86_64.exe`.
-   - macOS (on a Mac): `bash runtime/platform/mac/build.sh`, then `installer/mac/build.sh`. Gives
-     `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
-     `.dmg` is not a release asset).
-   - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
-     floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
-     (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
-     Gives `cinder-linux-x86_64.tar.gz`. GitHub's `before-release` workflow does the same when it is started by hand
-     on main (Actions, before-release, Run workflow) and keeps the file for one day:
-     `gh run download <run id> -n unsigned-linux` (the run of the commit the other builds use).
-
-   Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
-   a draft needs a clean tree). A file can also be added as it is with
-   `--asset PATH`, or renamed on the way with `--asset PATH=NAME`
-   (`--asset CinderInstaller.zip=CinderInstaller-macos-arm64.zip`). Only the names in the table under
-   [What each system gets today](#what-each-system-gets-today) are taken; release.py reads them from
-   there.
-2. **Compat**: add the Discord builds tested against this release to `install/compat.json`.
-   Add `--min-updater X.Y.Z` to the release.py runs below when installed launchers older than
-   X.Y.Z must not install this release by themselves (it changes update.json, update-request.json
-   or `--apply-update`): they only say a release is out and the user runs the installer
-   (docs/updater.md). A release with [#288](https://github.com/cindermod/cinder/pull/288) in it needs `0.15.0`.
-3. **Dry run** (the default, no network). Capture the UTC timestamp once for a new candidate.
-   Keep the same `--released` value for retries and the draft so the manifest and checksums match, and the same
-   `--min-updater` if step 2 asks for one.
-
-   ```
-   RELEASED=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-   python tools/release.py --released "${RELEASED:?}" --dist ../rel/dist --out ../rel/dry --dl-out ../rel/dl
-   ```
-
-   It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
-   and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
-   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
-   `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
-   `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything) and, with
-   `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
-   The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
-   `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand. After the
-   first release, add `--older ../rel/online`, a copy of the tree that is online now, so that it lists the older
-   versions. Give the draft the same `--older`: `SHA256SUMS` covers the page.
-
-   Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
-   download yet.
-4. **Check** before the draft:
-   - no MISSING line and no Warnings. Every asset that records its build must say
-     `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
-     in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
-     installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
-     uncommitted changes has to be built again;
-   - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
-     ([before a release](patch-maps.md#before-a-release)). Stop when one is behind: it has to be signed and published
-     before the release;
-   - the notes read well (edit them on the draft if needed);
-   - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
-     (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
-     it with `CINDER_ALLOW_LOCAL=1` (see below).
-5. **Sign** the tested `/dl` folder (docs/updater.md, "Signing a release"): `python install/sign_release.py look ../rel/dl`
-   prints its code, `python install/sign_release.py sign ../rel/dl --tested CODE` signs it.
-6. **Draft**, from a clean worktree of main (the everyday checkout has untracked files, which stop a
-   draft), into a new out folder:
-
-   ```
-   git worktree add ../cinder-release origin/main && cd ../cinder-release
-   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --new-maps ../rel/maps --out ../rel/draft --draft --signed ../rel/dl --tested CODE
-   ```
-
-   It takes the time and `--min-updater` from the signed release, makes the release again and stops when a byte differs
-   from the signed one: another commit, other files, or another `--older`. When step 3's dry run had
-   `--older ../rel/online`, add the same here. `manifest.json`, `manifest.txt` and their signatures become assets
-   as well, so GitHub and `/dl` have the same list. An older CinderInstaller.exe finds the release through them.
-
-   The token needs Contents read and write on cindermod/cinder; it is read from the environment,
-   never printed and only sent to api.github.com and uploads.github.com. First it runs
-   `git fetch --tags` on origin's `main`, so the notes start at the newest tag. It stops
-   before anything is created when:
-   - `--signed` isn't the folder with that code, isn't signed with Cinder's key, or isn't the release made here;
-   - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
-     comes from the commit titles), or the version is 0.0.0;
-   - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
-     files excepted) or cannot run;
-   - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
-     github.com/cindermod/cinder;
-   - the commit is not on GitHub or not on `main` (`origin/main` after the fetch);
-   - the tag exists here or on GitHub, or any release or draft (every page) has it;
-   - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings;
-   - a published patch map is behind this commit's finders. Add `--new-maps DIR` with the maps made again from this
-     commit ([before a release](patch-maps.md#before-a-release)).
-
-   Then it creates a DRAFT
-   release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
-   one back to check its size and SHA-256. A mismatch names the file and exits 1: delete the draft on
-   GitHub and run it again.
-7. **Publish, by hand**:
-   - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
-     tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
-     The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 3.
-   - The one-line installers and Cinder's updater read only the `/dl` tree
-     (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`), so a release is
-     not out for existing installs until the `/dl` tree is uploaded. CinderInstaller.exe reads only the
-     newest published GitHub release (docs/updater.md). It doesn't see drafts and pre-releases.
-   - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
-     already published under a version are never replaced: a repair gets a new version.
-   - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
-     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless). HTTPS only. The folder has to be signed first (docs/updater.md, "Signing a release").
-   - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
-     version, and a one-line install on a test machine goes through.
-
-`make_manifest.py --flat` puts every file at the top of `out/`, each `url` its bare name. Cinder's releases don't
-use it: that list would be another one than `/dl`'s, with a signature of its own. `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
-`manifest.json` for the update notice (`docs/updater.md`).
 
 ## Tests (no system changes)
 
@@ -738,7 +636,7 @@ CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CI
   CINDER_TEST_HOME=OUT/home-linux-empty sh install/install.sh --dry-run --yes
 python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh --dry-run --yes   # asciicast + screen
 sh install/tests/run_sh.sh OUT                                                          # every sh scenario
-pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
+pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe] [-Quiet] # console runs, screens saved
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back

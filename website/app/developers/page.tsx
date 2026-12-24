@@ -1,7 +1,8 @@
 import { SiteText } from '../../components/Site';
 import CourseStart from '../../components/CourseStart';
 import content from '../../generated/content.json';
-export const metadata = { title: 'Developers' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/developers');
 
 export default function Developers() {
   return (

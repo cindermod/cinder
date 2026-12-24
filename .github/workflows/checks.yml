@@ -9,15 +9,17 @@ name: checks
 on:
   pull_request:
     branches: [main, develop]
-    types: [opened, synchronize, reopened, edited]   # edited: another base branch or title needs a new answer
+    types: [opened, synchronize, reopened, edited]   # edited: another base branch or title needs a new answer, see below
   push:
     branches: [main, develop]  # the merge itself: two changes that were fine alone can break each other
 
 permissions:
   contents: read
 
+# When only the description of a pull request changed, nothing is checked again. That run must not stop one that is going on (so it has
+# a group of its own), and it must not answer for it: its last job isn't called "checks". test_checks.py wants the same condition everywhere.
 concurrency:
-  group: checks-${{ github.event.pull_request.number || github.sha }}
+  group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -27,6 +29,7 @@ env:
 
 jobs:
   lint:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -57,6 +60,7 @@ jobs:
         run: python tools/lint.py --base "$BASE"
 
   linux:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -94,6 +98,7 @@ jobs:
           sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
 
   windows-python:      # side by side with windows-native: together they take longer than one job should
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -121,6 +126,7 @@ jobs:
         run: python tools/checks.py run --base $env:BASE --only py --windows-py --within 37
 
   windows-native:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -154,7 +160,42 @@ jobs:
       - name: Native tests and installer tests
         run: python tools/checks.py run --base $env:BASE --only native,ps1 --within 32
 
+  windows-install:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Did install.ps1 change, or what its dry runs need?
+        id: pick
+        run: python tools/checks.py pick --base $env:BASE --only ps1
+      - name: Install packages
+        if: steps.pick.outputs.install != 'false'      # without an answer they run
+        run: python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+      - name: Dry runs of install.ps1 with PowerShell 7 and with Windows' own
+        if: steps.pick.outputs.install != 'false'
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
+          python install/tests/make_fixtures.py $fixtures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bad = 0
+          foreach ($shell in 'pwsh', 'powershell.exe') {   # both, also when the first one finds something
+            pwsh -NoProfile -File install/tests/run_windows.ps1 -Fixtures $fixtures -Shell $shell -Quiet
+            if ($LASTEXITCODE) { $bad = 1 }
+          }
+          exit $bad
+
   website:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -184,15 +225,17 @@ jobs:
           python3 check_export.py
 
   checks:
+    name: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && 'only the description changed' || 'checks' }}
     if: always()
-    needs: [lint, linux, windows-python, windows-native, website]
+    needs: [lint, linux, windows-python, windows-native, windows-install, website]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every job above has passed
+        if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          [ "$RESULTS" = "success success success success success" ]
+          [ "$RESULTS" = "success success success success success success" ]

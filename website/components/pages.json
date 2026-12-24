@@ -1,0 +1,88 @@
+{
+  "/": {
+    "title": "Cinder for Discord Phoenix",
+    "description": "An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app. It’s still in testing.",
+    "picture": "og",
+    "released": {
+      "description": "An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app."
+    }
+  },
+  "/install": {
+    "title": "How to install Cinder",
+    "description": "How setting up Cinder, the plugin mod for Discord Phoenix, will work. Public installers aren’t available yet.",
+    "picture": "og-install",
+    "released": {
+      "description": "Set up Cinder, the plugin mod for Discord Phoenix: check your system, install it and fix common problems."
+    }
+  },
+  "/library": {
+    "title": "Plugins for Discord Phoenix",
+    "description": "Search the plugins that come with Cinder, the Discord Phoenix mod, and see how well each one works on your system.",
+    "picture": "og-plugins"
+  },
+  "/builds": {
+    "title": "Supported Discord Phoenix builds",
+    "description": "Check if Cinder, the plugin mod, has a patch map for your Discord Phoenix version, system and release channel.",
+    "picture": "og"
+  },
+  "/guide": {
+    "title": "Using Cinder on your computer",
+    "description": "Check your computer, choose how Discord Phoenix opens, bring your plugin settings and see what happens when Discord updates.",
+    "picture": "og"
+  },
+  "/developers": {
+    "title": "Make plugins for Discord Phoenix",
+    "description": "Learn to write Cinder plugins for Discord Phoenix in TypeScript, from a first example to native C++ helpers and tests.",
+    "picture": "og-developers"
+  },
+  "/learn": {
+    "title": "Make your first Discord plugin",
+    "description": "Build your own Cinder plugin for Discord Phoenix step by step in your browser. You can start without knowing how to program.",
+    "picture": "og-developers"
+  },
+  "/dev-first-plugin": {
+    "title": "Your first Discord Phoenix plugin",
+    "description": "Write a small Cinder plugin for Discord Phoenix that has a setting and changes the text you send.",
+    "picture": "og-developers"
+  },
+  "/dev-events": {
+    "title": "Plugin events and commands",
+    "description": "Listen to events in a Discord Phoenix plugin: count messages by channel and show the result with a command.",
+    "picture": "og-developers"
+  },
+  "/dev-menus": {
+    "title": "Plugin menus and Vencord ports",
+    "description": "Add a menu item to a Discord Phoenix plugin with TSX, and learn which Vencord APIs carry over to Cinder.",
+    "picture": "og-developers"
+  },
+  "/dev-native": {
+    "title": "Native C++ helpers for plugins",
+    "description": "Call C++ from a Cinder plugin for Discord Phoenix, pass data across and keep a fallback in JavaScript.",
+    "picture": "og-developers"
+  },
+  "/dev-platforms": {
+    "title": "Build Cinder on your desktop",
+    "description": "Compile and check Cinder, the plugin mod for Discord Phoenix, from its source on Windows, macOS or Linux.",
+    "picture": "og-developers"
+  },
+  "/dev-testing": {
+    "title": "Test and contribute plugins",
+    "description": "Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder.",
+    "picture": "og-developers"
+  },
+  "/project": {
+    "title": "About Cinder",
+    "description": "Meet the team behind Cinder, see how Vencord plugins get to Discord Phoenix and find the projects it builds on.",
+    "picture": "og"
+  },
+  "/security": {
+    "title": "Security of Cinder",
+    "description": "What the Cinder mod changes on your computer, what plugins can access in Discord Phoenix and how to report a problem.",
+    "picture": "og"
+  },
+  "/privacy": {
+    "title": "Privacy at Cinder",
+    "description": "What Cinder’s server sees when you visit this website, download the mod or use it, and how long that is kept.",
+    "picture": "og"
+  }
+}
