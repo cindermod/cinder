@@ -1077,7 +1077,9 @@
         colorPlugins = plugins.filter(x => typeof x.userColor === "function");
         hidden.set(p.name, hides);
         if (user || again) try { tellFields(p); } catch { }   // (a getter of the plugin's)
-        try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
+        // The core's default holds from its registration on, before its start. Only for one that has a part in it: asking
+        // about every plugin again for each of them was most of the time a start took.
+        if (old || user || again || protects(p.name)) try { noteGuarded(); } catch { }
     }
 
     // Plugin `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` and
@@ -2568,7 +2570,7 @@
         // (a protecting plugin's httpGuards can't be asked there: a message without files is refused
         // too in that moment, the rare cut before the first line of JavaScript)
         const mark = key => { out[key] = key.startsWith("block:") ? "block" : !key.startsWith("req:") ? "none" : refusable(key) ? "refuse" : key === SLOT_KEY ? "names" : "none"; };
-        for (const [name, p] of byName) if (protects(name) && (p.started || isEnabled(p))) {
+        for (const [name, p] of byName) if (p.protects != null && protects(name) && (p.started || isEnabled(p))) {
             for (const r of Object.keys(p.httpRequest ?? {})) mark("req:" + r);
             for (const r of Object.keys(p.httpBlock ?? {})) mark("block:" + r);
             for (const [r, field] of Object.entries(LISTENS)) if (typeof p[field] === "function") mark("req:" + r);
@@ -2840,7 +2842,7 @@
             // Its hooks aren't known and its fields may throw: nothing of it runs, not even stop(). (One that runs already can be
             // switched off.) What it protects is held back until it is off (down()).
             if (unread.has(name) && !p.started) { if (!isEnabled(p)) downCleared(p); return noteGuarded(); }
-            if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
+            if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started && protects(name)) noteGuarded(); return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
             startPlugin(p);
