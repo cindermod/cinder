@@ -111,6 +111,14 @@ export default function Privacy() {
                   of Discord. The log described above sees these requests.
                 </li>
                 <li>
+                  <strong>GitHub</strong>, when you open the Windows installer. It looks there for a newer
+                  version, and downloads it if you say so. GitHub sees your IP address then, and{' '}
+                  <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">
+                    its privacy statement
+                  </a>{' '}
+                  applies.
+                </li>
+                <li>
                   <strong>Discord’s servers</strong>, to download Discord, and as part of the Discord app you
                   use. <a href="https://discord.com/privacy">Discord’s privacy policy</a> covers what Discord
                   does.
@@ -125,8 +133,11 @@ export default function Privacy() {
               <h2>Plugins</h2>
               <p>
                 Some plugins need another service to work. Translate, for example, sends the text you translate
-                to a translation service. That service then sees the text and your IP address. No plugin is
-                turned on when you install Cinder. Check what one does before you turn it on.
+                to a translation service. That service then sees the text and your IP address.
+              </p>
+              <p>
+                Only three plugins run from the start: Settings, Updater and NoTrack. NoTrack removes most of
+                Discord’s own analytics. All others are off until you turn them on, so check what one does first.
               </p>
             </section>
             <section id="contact">

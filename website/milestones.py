@@ -15,13 +15,14 @@ SHOWN = 8
 
 
 def good(text):
-    return SHORTEST <= len(text) <= LONGEST and text.isprintable()
+    return SHORTEST <= len(text) <= LONGEST and text.isprintable() and '\ufffd' not in text
 
 
 def of_commits(repo):
     """[(day, commit, text)], the newest first."""
     def git(*args):
-        return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, encoding='utf-8').stdout
+        return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True,
+                              encoding='utf-8', errors='replace').stdout
     if git('rev-parse', '--is-shallow-repository').strip() != 'false':
         raise ValueError('The milestones need every commit: fetch the whole history (fetch-depth: 0)')
     out = git('log', '-z', '--no-show-signature', '--format=%H%x09%cs%x09%(trailers:key=X-Milestone,valueonly,unfold,separator=%x09)')

@@ -15,6 +15,7 @@ DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',
+    'https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement',
     'https://github.com/cindermod/cinder/commits/main/website/app/privacy/page.tsx',
 }
 

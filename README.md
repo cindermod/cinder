@@ -112,6 +112,7 @@ Cinder has no usage tracking of its own. Before you turn on any plugin, it conta
   updated. Turn the regular check off in the Updater plugin’s settings, or with `cinder --updates off` on Linux.
 - `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux. `CINDER_MAP_URL=off`
   turns it off.
+- GitHub, when you open the Windows installer: it looks there for a newer version, and downloads it if you say so.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix.
 
 These are plain downloads. The server sees your IP address, the name of the program and which file it asks for, and

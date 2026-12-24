@@ -95,9 +95,10 @@ export function checkMilestone(message) {
     if (found.length > 1) return ["more than one X-Milestone line"];
     const text = found[0].slice(found[0].indexOf(":") + 1).trim(), problems = [];
     if (!lines.includes("") || !last.some(isOne) || !last.every(l => /^([A-Za-z0-9-]+\s*:|\s)/.test(l))) problems.push("X-Milestone belongs in the last paragraph, with nothing but such lines");
+    if (/^\s/.test(lines[lines.lastIndexOf(found[0]) + 1] ?? "")) problems.push("X-Milestone has to fit on one line");
     if (text.length < 10 || text.length > 140) problems.push(`X-Milestone has ${text.length} characters: 10 to 140`);
     if (!/^[\p{Lu}\d]/u.test(text) || !/[.!]$/.test(text)) problems.push("X-Milestone is a sentence: a capital letter or a number first, a full stop at the end");
-    if (/[\u2013\u2014<>`]/.test(text)) problems.push("X-Milestone is plain text, without dashes, tags or backticks");
+    if (/[\u2013\u2014\ufffd<>`]/.test(text)) problems.push("X-Milestone is plain text, without dashes, tags or backticks");
     return problems;
 }
 
