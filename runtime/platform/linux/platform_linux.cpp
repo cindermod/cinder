@@ -116,8 +116,9 @@ bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::strin
     return true;
 }
 
+static bool thread_started(size_t stack, std::function<void()> fn);   // below
 void pick_file(const std::string& title, std::function<void(std::string, std::string, std::string)> done) {
-    start_thread(256 << 10, [title, done = std::move(done)] {
+    const bool started = thread_started(256 << 10, [title, done] {
         std::string name, error, bytes;
         std::string path = os_pick_file(title, error);
         if (!path.empty()) {
@@ -131,9 +132,10 @@ void pick_file(const std::string& title, std::function<void(std::string, std::st
         }
         done(std::move(name), std::move(error), std::move(bytes));
     });
+    if (!started) done("", "could not start the file dialog", "");   // (whoever asked waits for an answer)
 }
 
-void start_thread(size_t stack, std::function<void()> fn) {
+static bool thread_started(size_t stack, std::function<void()> fn) {
     auto* job = new std::function<void()>(std::move(fn));
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -151,7 +153,10 @@ void start_thread(size_t stack, std::function<void()> fn) {
         vp_log("platform: thread could not start (%d)", rc);
         delete job;
     }
+    return rc == 0;
 }
+
+void start_thread(size_t stack, std::function<void()> fn) { thread_started(stack, std::move(fn)); }
 
 bool open_url(const std::string& url) {
     const char* a[] = {"xdg-open", url.c_str(), nullptr};
