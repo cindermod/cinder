@@ -241,7 +241,7 @@ struct Curl {
 enum {
     CURLOPT_WRITEDATA = 10001, CURLOPT_URL = 10002, CURLOPT_POSTFIELDS = 10015, CURLOPT_USERAGENT = 10018,
     CURLOPT_HTTPHEADER = 10023, CURLOPT_HEADERDATA = 10029, CURLOPT_CUSTOMREQUEST = 10036,
-    CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_TIMEOUT = 13, CURLOPT_SSLVERSION = 32, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
+    CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_LOW_SPEED_LIMIT = 19, CURLOPT_LOW_SPEED_TIME = 20, CURLOPT_SSLVERSION = 32, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
     CURLOPT_MAXREDIRS = 68,
     CURLOPT_CONNECTTIMEOUT = 78, CURLOPT_NOSIGNAL = 99, CURLOPT_PROTOCOLS_STR = 10318, CURLOPT_REDIR_PROTOCOLS_STR = 10319,
     CURLOPT_PROTOCOLS = 181, CURLOPT_REDIR_PROTOCOLS = 182,
@@ -294,6 +294,12 @@ void log_refused(int option) {
     if (said.insert(option).second) vp_log("fetch: libcurl refused option %d, so requests that need it are not sent", option);
 }
 
+}  // namespace
+// A request has no limit in all (a large file on a slow line takes its time): it ends when nothing was sent
+// or received for this many seconds. (test/fetch_test.cpp sets it lower.)
+int cinder_fetch_stall_s = 60;
+namespace {
+
 FetchResult run(const std::string& method, const std::string& url,
                 const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
     FetchResult r;
@@ -309,7 +315,8 @@ FetchResult run(const std::string& method, const std::string& url,
     must(CURLOPT_URL, url.c_str());
     must(CURLOPT_NOSIGNAL, 1L);
     must(CURLOPT_CONNECTTIMEOUT, 10L);
-    must(CURLOPT_TIMEOUT, 60L);
+    must(CURLOPT_LOW_SPEED_LIMIT, 1L);   // less than a byte a second, for this long: nothing moves any more
+    must(CURLOPT_LOW_SPEED_TIME, (long)cinder_fetch_stall_s);
     must(CURLOPT_SSLVERSION, 6L);   // CURL_SSLVERSION_TLSv1_2: that or newer
     if (!limit_protocols(c, h, CURLOPT_PROTOCOLS_STR, "http,https", CURLOPT_PROTOCOLS, 1L | 2L)) refused = CURLOPT_PROTOCOLS;
     bool redirects = follow && fetch_can_follow(method, url, headers, body);
@@ -342,7 +349,8 @@ FetchResult run(const std::string& method, const std::string& url,
         c.easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
         r.status = (int)status;
     } else {
-        if (r.error.empty()) r.error = std::string("request failed (") + c.easy_strerror(rc) + ")";
+        if (r.error.empty()) r.error = rc == 28 ? "timed out"   // CURLE_OPERATION_TIMEDOUT (js/cinder.js says these words)
+                                                : std::string("request failed (") + c.easy_strerror(rc) + ")";
         r.status = 0;
     }
     if (hs) c.slist_free_all(hs);

@@ -726,8 +726,8 @@
         if (!f) return;
         fetches.delete(id);
         if (status === "0") {
-            // Only a reason of Cinder's own (core/js.cpp). The system's may have the address in it.
-            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^redirect: manual not supported on \w+$/.test(error) ? error : "failed"}`));
+            // Only a reason of Cinder's own (core/js.cpp, the host's fetch). The system's may have the address in it.
+            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^(redirect: manual not supported on \w+|timed out|libcurl not available|response too large)$/.test(error) ? error : "failed"}`));
         }
         const headers = new Headers();
         for (const line of rawHeaders.split("\r\n").slice(1)) {
