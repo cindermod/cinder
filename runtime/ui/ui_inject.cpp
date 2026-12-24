@@ -236,11 +236,13 @@ bool (*g_bar_note)(uint64_t cx) = nullptr;
 void (*g_bar_box)(uint8_t* div) = nullptr;
 thread_local bool t_bar_box = false;
 
+const nlohmann::json kBarBox = {{"t", "div"}, {"click", 1}, {"cursor", 0},
+                                {"st", {{"pos", 1}, {"inset", {-400, 0, -400, -8000}}}}};
+void bar_box_click(uint8_t* div, uint64_t) { g_bar_box(div); }
+
 bool bar_box_guarded(void* sret) {
-    static const nlohmann::json kBox = {{"t", "div"}, {"click", 1}, {"cursor", 0},
-                                         {"st", {{"pos", 1}, {"inset", {-400, 0, -400, -8000}}}}};
     SEH_TRY {
-        return native_tree_wrap(sret, kBox, false, [](uint8_t* div, uint64_t) { g_bar_box(div); }, true);
+        return native_tree_wrap(sret, kBarBox, false, &bar_box_click, true);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
