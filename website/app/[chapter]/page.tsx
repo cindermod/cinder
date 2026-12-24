@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import chapters from '../../generated/chapters.json';
 import Enhancements from '../../components/Enhancements';
+import { pageMetadata } from '../../components/metadata';
 
 type Props = { params: Promise<{ chapter: string }> };
 export const dynamicParams = false;
@@ -13,7 +14,7 @@ async function lesson({ params }: Props) {
   return chapters[chapter as keyof typeof chapters];
 }
 export async function generateMetadata(props: Props) {
-  return { title: (await lesson(props)).title };
+  return pageMetadata(`/${(await props.params).chapter}`);
 }
 export default async function Chapter(props: Props) {
   const { html } = await lesson(props);

@@ -217,6 +217,23 @@ def _cached(fn):
     return wrap
 
 
+# Element sizes the UI finders anchor on (memcpy and alloc sizes, the Div's style box). These are
+# the macOS build's; another target sets its own in c.memo["sizes"] (winarm64_symbols: Windows'
+# gpui has a larger Interactivity, Switch, Button and Select). A key it leaves out keeps this value.
+SIZES = {
+    "interactivity": 0x4F0,   # Div::new boxes it
+    "switch": 0x258,          # Switch, and its inner part
+    "switch_inner": 0x1E8,
+    "button": 0x330,
+    "select": 0x470,
+    "style_box": 0x410,       # Interactivity: the boxed StyleRefinement
+}
+
+
+def _sz(c, key):
+    return c.memo.get("sizes", {}).get(key, SIZES[key])
+
+
 # ============================================================================ settings
 
 @_cached
@@ -452,7 +469,7 @@ def settings_page_dispatch_base(c):
 def ui_div(c):
     """fn(location: x0, out: x8 = Div 0x88) -> Div::new (#[track_caller]). Anchor: the most-called
     function that memcpy's a 0x4f0-byte Interactivity (`mov w2, #0x4f0`); 20k+ callers."""
-    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x4F0 << 5, maxsize=0x400)
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | _sz(c, "interactivity") << 5, maxsize=0x400)
     return _top([(c.ncallers(f), f) for f in fs], "ui_div", ratio=3, floor=5000)
 
 
@@ -472,11 +489,11 @@ def _row_child(c):
     memcpy'ing the Switch (`mov w2, #0x258; bl memcpy; ...; bl child`)."""
     ins = c.ins(ui_switch_row(c))
     for k, x in enumerate(ins):
-        if x.mnemonic == "mov" and x.op_str == "w2, #0x258":
+        if x.mnemonic == "mov" and x.op_str == f"w2, #{_sz(c, 'switch'):#x}":
             bls = [y for y in ins[k + 1:k + 12] if y.mnemonic == "bl"]
             if len(bls) >= 2:
                 return c.resolve(int(bls[1].op_str[1:], 16))
-    raise M.MachOError("ui push: no call after the Switch row's 0x258 memcpy")
+    raise M.MachOError(f"ui push: no call after the Switch row's {_sz(c, 'switch'):#x} memcpy")
 
 
 @_cached
@@ -605,7 +622,7 @@ def _child_memcpy(c, size, what):
 
 def ui_child_button(c):
     """Div::child::<Button>: its into_any memcpy's a 0x330-byte Button."""
-    return _child_memcpy(c, 0x330, "ui_child_button")[1]
+    return _child_memcpy(c, _sz(c, "button"), "ui_child_button")[1]
 
 
 def ui_child_text_input(c):
@@ -616,26 +633,26 @@ def ui_child_text_input(c):
 def ui_select_into_any(c):
     """fn(out: x8, select: x0): AnyElement::new::<Select>, the into_any memcpy'ing a 0x470-byte Select
     (found through its Div::child copy)."""
-    return _child_memcpy(c, 0x470, "ui_select_into_any")[0]
+    return _child_memcpy(c, _sz(c, "select"), "ui_select_into_any")[0]
 
 
 def ui_child_switch(c):
     """Div::child::<Switch> (not used on Windows; the Switch row calls it): into_any memcpy's 0x258."""
-    return _child_memcpy(c, 0x258, "ui_child_switch")[1]
+    return _child_memcpy(c, _sz(c, "switch"), "ui_child_switch")[1]
 
 
 @_cached
 def ui_style_mut(c):
     """fn(div: x0) -> &mut StyleRefinement (x0): `ldr x8, [x0]; cbz ...; ldr x8, [x0, #8];
     ldr x0, [x8, #0x410]; ret`. Anchor: most-called <=0x40-byte function loading x0 from [x8, #0x410]."""
-    fs = c.scan(0xFFFFFFFF, 0xF9400000 | (0x410 // 8) << 10 | 8 << 5 | 0, maxsize=0x40)
+    fs = c.scan(0xFFFFFFFF, 0xF9400000 | (_sz(c, "style_box") // 8) << 10 | 8 << 5 | 0, maxsize=0x40)
     return _top([(c.ncallers(f), f) for f in fs], "ui_style_mut", floor=100)
 
 
 def _style_flag(c, off, what):
     """Div::<setter>(out: x8, div: x0): `ldr x9, [x9, #0x410]; strb #1, [x9, #off]` + 0x88 move."""
     fs = c.scan(0xFFFFFC00, 0x39000000 | off << 10, maxsize=0x100)
-    good = [f for f in fs if any(m == "ldr" and o.endswith(", #0x410]") for m, o in c.ops(f))
+    good = [f for f in fs if any(m == "ldr" and o.endswith(f", #{_sz(c, 'style_box'):#x}]") for m, o in c.ops(f))
             and any(m == "str" and o.endswith(", #0x80]") for m, o in c.ops(f))]
     return _top([(c.ncallers(f), f) for f in good], what, floor=500)
 
@@ -993,7 +1010,7 @@ def ui_switch_row(c):
         if c.size(f) > 0x200:
             continue
         cs = c.calls(f)
-        if len(cs) < 5 or cs[0] != div or 0x258 not in c.memcpy_sizes(f) or not _is_spacing(c, cs[3]):
+        if len(cs) < 5 or cs[0] != div or _sz(c, "switch") not in c.memcpy_sizes(f) or not _is_spacing(c, cs[3]):
             continue
         locs = [c.location_path(a) for _, a in c.adr_pairs(f, "x0")]
         if any(p and p.endswith(FORMS_RS) for p in locs):
@@ -1021,7 +1038,7 @@ def ui_switch_new(c):
     out+0x250 (`strb w20, [x19, #0x250]`), builds the id SharedString (tag 0x18) on the stack from
     x0/x1 and memcpy's the 0x1e8-byte inner part; the most called such function."""
     fs = c.scan(0xFFFFFC00, 0x39000000 | 0x250 << 10, maxsize=0x200)
-    good = [f for f in fs if ("stp", "x0, x1, [sp, #0x18]") in c.ops(f) and 0x1e8 in c.memcpy_sizes(f)]
+    good = [f for f in fs if ("stp", "x0, x1, [sp, #0x18]") in c.ops(f) and _sz(c, "switch_inner") in c.memcpy_sizes(f)]
     return _top([(c.ncallers(f), f) for f in good], "ui_switch_new", floor=50)
 
 
@@ -1035,7 +1052,7 @@ def _switch_inner(c, pred, what):
         n = 0
         for s in c.sites(f):
             nxt = c.img.disasm(s, s + 0x80)
-            if any(x.mnemonic == "mov" and x.op_str == "w2, #0x258" for x in nxt):
+            if any(x.mnemonic == "mov" and x.op_str == f"w2, #{_sz(c, 'switch'):#x}" for x in nxt):
                 n += 1
         scored.append((n, f))
     return _top(scored, what, floor=10)
@@ -1063,7 +1080,6 @@ def ui_button_new(c):
     return _top([(c.ncallers(f), f) for f in good], "ui_button_new", floor=200)
 
 
-BUTTON_SIZE = 0x330   # the Button ui_child_button moves (docs/mac-ui-abi.md)
 _STORE = {"strb": 1, "sturb": 1, "strh": 2, "sturh": 2, "str": 0, "stur": 0}
 _IMM = re.compile(r"^([wx])(\d+), #(-?0x[0-9a-f]+|-?\d+)$")
 _ADDSP = re.compile(r"^x(\d+), (sp|x29|x\d+), #(0x[0-9a-f]+|\d+)(, lsl #12)?$")
@@ -1137,7 +1153,7 @@ def _frame_stores(c, site, fend, out_reg="8"):
                     v = 0 if r[1:] == "zr" else consts.get(r[1:])
                     n = _STORE[x.mnemonic] or (8 if r[0] == "x" else 4)
                     for buf in bufs:
-                        if buf[0] == b[0] and 0 <= at - buf[1] < BUTTON_SIZE:
+                        if buf[0] == b[0] and 0 <= at - buf[1] < _sz(c, "button"):
                             if v is not None:
                                 out.append((at - buf[1], n, v & ((1 << 8 * n) - 1)))
                             break
@@ -1196,7 +1212,7 @@ def _button_style(c):
     scale = _top([(bytes_.get(o, Counter())[1], o) for o in twos], "ui_button_scale", ratio=2.0, floor=5)
     variant = _top([(len([v for v in vs if v < 16]), o) for o, vs in bytes_.items()], "ui_button_variant",
                    ratio=1.5, floor=4)
-    if len({icon, scale, variant}) < 3 or max(icon + 2, scale + 1, variant + 1) > BUTTON_SIZE:
+    if len({icon, scale, variant}) < 3 or max(icon + 2, scale + 1, variant + 1) > _sz(c, "button"):
         raise M.MachOError(f"button style fields overlap: icon {icon:#x}, scale {scale:#x}, variant {variant:#x}")
     return {"ui_button_icon": icon, "ui_button_scale": scale, "ui_button_variant": variant}
 
@@ -1204,7 +1220,7 @@ def _button_style(c):
 def _select_setter(c, off, what):
     """Select::<setter>(out: x8, select: x0, arg: x1): `add xN, xSelect, #off` early on, then the
     0x470-byte Select is memcpy'd to out. The most-called such setter per field offset."""
-    fs = c.scan(0xFFFFFFFF, 0x52800002 | 0x470 << 5, maxsize=0x200)
+    fs = c.scan(0xFFFFFFFF, 0x52800002 | _sz(c, "select") << 5, maxsize=0x200)
     good = [f for f in fs if any(m == "add" and re.match(rf"^x\d+, x\d+, #{off:#x}$", o) for m, o in c.ops(f)[:20])]
     return _top([(c.ncallers(f), f) for f in good], what, floor=10)
 
