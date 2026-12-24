@@ -432,8 +432,8 @@ public:
             const std::string name = text_of(p, "name");
             auto it = by_name.find(name);
             if (!ours.is_array() && it == by_name.end()) { add_own(std::move(p)); continue; }
-            // Another file's name is that file's, also before it runs: its switch is under it, and so is its card.
-            if ((it == by_name.end() || items[it->second].files.key != name || !items[it->second].ran) &&
+            // The name of a file that hasn't run, or of a plugin in it, is that file's: its switch is under it, and so is its card.
+            if (it != by_name.end() ? !items[it->second].ran :
                 std::any_of(items.begin(), items.end(), [&](const Item& u) { return u.files.key == name; })) continue;
             p.erase("fileName");
             if (p.contains("off") && !(host.may_be_off && host.may_be_off(name))) p.erase("off");   // (a card that is off has no switch)
@@ -450,7 +450,8 @@ public:
             if (!u.ran) continue;
             bool shown = std::any_of(by_name.begin(), by_name.end(), [&](const auto& n) { return n.second == i && users.count(n.first) > 0; });
             const json e = entry_of(record, u.files.key);
-            if (!shown && e.is_object() && e.contains("about") && e["about"].is_array()) for (const json& a : e["about"]) {
+            // (every name it is remembered by: one that is on keeps the file running, so its switch has to be there)
+            if (e.is_object() && e.contains("about") && e["about"].is_array()) for (const json& a : e["about"]) {
                 const std::string name = text_of(a, "name");
                 if (auto it = by_name.find(name); it != by_name.end() && it->second != i) continue;
                 if (!add_user(a, u.defined.count(name) > 0)) continue;
@@ -459,7 +460,7 @@ public:
             }
             if (shown) continue;
             // Nothing it is remembered by can be shown, so from now on it is remembered by its file's name.
-            add_user(file_card(u.files.key), true);
+            add_user(file_card(u.files.key), false);   // (js.cpp logs the name of what is loaded)
             const std::vector<std::string> names = names_of(e);
             if (std::any_of(names.begin(), names.end(), host.on)) host.set_switch(u.files.key, true);
             by_name[u.files.key] = i;

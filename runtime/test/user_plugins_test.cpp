@@ -381,6 +381,20 @@ int main() {
         check("one that ran before and now stops: the card it had", names(page(none), true) == List{"A"} && m.now["A"]);
         m.flip("A", false); m.end(); m.start();
         check("... whose switch keeps it from running", !m.ran("a.js"));
+        // two plugins in one file, and one of them isn't in the later list
+        fresh(); m.defines["a.js"] = {"A", "A2"}; m.start();
+        check("every name a file is remembered by has a card", names(page(json::array({entry("A")})), true) == List{"A", "A2"} && m.now["A"] && m.now["A2"]);
+        m.flip("A", false); m.flip("A2", false); m.end(); m.start();
+        check("... and all of them off keep it from running", !m.ran("a.js"));
+        // a plugin of another file that is off
+        fresh(); m.files["/u/b.js"] = "x"; m.start(); m.say("b.js", true); m.end(); m.start(); m.flip("B", false); m.end(); m.start();
+        list = page(json::array({entry("A"), entry("B"), entry("b.js")}));
+        check("a name of a file that is off: the card is that file's", m.ran("a.js") && !m.ran("b.js") && names(list, true) == List{"A", "B"} &&
+              card(list, "B")["loaded"] == false && !card(list, "B").contains("description"));
+        // everything it is remembered by is somebody else's
+        fresh(); m.start();
+        list = m.l.page(json::array({entry("A")}), none);
+        check("no name left: its file's name, which the log doesn't get", names(list, true) == List{"a.js"} && card(list, "a.js")["loaded"] == false && m.now["a.js"]);
         // names that aren't the file's to take: Cinder's own, one with a NUL, and another file's
         fresh(); m.files["/u/b.js"] = "x"; m.defines["a.js"] = {"Quiet", nul, "b.js"}; m.start();
         list = page(json::array({entry("Quiet"), entry(nul), entry("b.js")}));

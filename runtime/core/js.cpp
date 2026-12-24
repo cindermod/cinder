@@ -1435,9 +1435,15 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
         for (; !ec && it != end; it.increment(ec)) try {
             std::error_code ec2;
             const std::filesystem::path& p = it->path();
-            if (it->is_directory(ec2)) {
-                if (std::filesystem::exists(p / "index.js", ec2)) files.push_back(d.folder + "/" + ustr(p.filename()) + "/index.js");
-            } else if (p.extension() == ".js") files.push_back(d.folder + "/" + ustr(p.filename()));
+            const bool folder_of_one = it->is_directory(ec2);
+            if (folder_of_one ? !std::filesystem::exists(p / "index.js", ec2) : p.extension() != ".js") continue;
+            const std::string name = ustr(p.filename());
+            if (!userplugins::good_name(name)) {
+                failed++;
+                vp_log("js: a user plugin was left out, its file's name has a control character");
+                continue;
+            }
+            files.push_back(d.folder + "/" + name + (folder_of_one ? "/index.js" : ""));
         } catch (const std::exception&) {   // a name that can't be written as UTF-8 (never what(): it has the whole path)
             failed++;
             vp_log("js: a user plugin was left out");
