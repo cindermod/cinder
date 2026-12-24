@@ -2627,7 +2627,7 @@
             // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
             const notesIn = (p, field, first) => {
                 const out = first ? [first] : [];
-                let had = 0;
+                let had;
                 try {
                     const list = p[field];
                     if (!Array.isArray(list)) return null;
