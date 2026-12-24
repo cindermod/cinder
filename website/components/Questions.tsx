@@ -8,9 +8,8 @@ export default function Questions() {
       <details>
         <summary>Can I get banned?</summary>
         <p>
-          It’s possible. Using a modified client is against Discord’s Terms of Service and can put your account at
-          risk. That goes for every client mod, and nobody can take the risk away from you. If you can’t afford to
-          lose your account, don’t use Cinder with it.
+          It’s possible, with every client mod. Discord’s Terms of Service don’t allow modified clients, so your
+          account is at risk. If you can’t afford to lose it, don’t use Cinder with it.
         </p>
       </details>
       <details id="access">
@@ -20,12 +19,15 @@ export default function Questions() {
           signing in.
         </p>
         <p>
-          On Windows, both ways to install Cinder change that check in Cinder’s own copy of Discord, unless you say
-          no: untick “Let me in where Discord shows ‘No Access’” in the installer window, or answer no when the
-          PowerShell command asks. It doesn’t fit every version of Discord. Where it doesn’t, Cinder leaves the check
-          alone and can’t change what you see.
+          On Windows, Cinder changes that check in its own copy of Discord. This doesn’t fit every version of
+          Discord. Where it doesn’t, you still see “No Access”.
         </p>
-        <p>On Mac and Linux, Cinder doesn’t change it at all. Your regular Discord app keeps working either way.</p>
+        <p>Don’t want that? Say no while you install:</p>
+        <ul>
+          <li>In the installer window, untick “Let me in where Discord shows ‘No Access’”.</li>
+          <li>In PowerShell, answer no when it asks.</li>
+        </ul>
+        <p>On Mac and Linux, Cinder doesn’t change the check. Your regular Discord app keeps working either way.</p>
         <a className="textlink" href="/security">
           What changes on your computer
         </a>
