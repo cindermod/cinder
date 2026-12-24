@@ -359,7 +359,7 @@
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
         if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
-            lines.push(`Off here: it protects ${p.protects}, and not all of what it needs for that is in on this platform yet`);
+            lines.push(`Off here: it protects ${protects(p.name)}, and not all of what it needs for that is in on this platform yet`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
