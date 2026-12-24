@@ -571,9 +571,13 @@ int main() {
         create("3000", "45", "old");
         edit("3000", "45", "new");
         auto took = [] {
+            // for a while, not a number of times: a virtual machine's clock may move in steps of 20 ms
             const auto t0 = std::chrono::steady_clock::now();
-            for (int i = 0; i < 200; i++) msglog_entries_json("900"), msglog_history_ids("900");
-            return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 200;
+            double us = 0;
+            int calls = 0;
+            for (; us < 400000; us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count())
+                for (int i = 0; i < 50; i++, calls++) msglog_entries_json("900"), msglog_history_ids("900");
+            return us / calls;
         };
         cinder_defer_drain();
         const double few = took();
