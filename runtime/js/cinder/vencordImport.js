@@ -108,7 +108,7 @@ export function applyImport(plan, withOff) {
 // ---- the page ------------------------------------------------------------------------------------
 let shown = null;   // { text, plan, withOff, result, stale, problem }
 
-const SECRET = /key|token|secret|pass|auth|session|cookie|webhook|cred|login|private/i;
+const SECRET = /key|token|bearer|secret|pass|pwd|auth|session|cookie|webhook|cred|login|private/i;
 const ADDRESS = /^\s*([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/is;
 // An address can hold a name and password, or a key: only the server is shown.
 function serverOf(v) {
