@@ -89,14 +89,18 @@ static int official(const std::string& dir) {
         CHECK(starts(next) == launcher + "\n");      // restart to the update
         CHECK(starts(package) == launcher + "\n");   // the same through the package's launcher
         CHECK(starts(package, "--distribution=phoenix") == launcher + "\n");
-        CHECK(starts(package, "--distribution=electron") == package + "\n");   // back to the regular app: not Cinder's
+        CHECK(starts(package, "--distribution=app") == package + "\n");   // back to the regular app: not Cinder's
         CHECK(starts("/bin/true") == "/bin/true\n");
         CHECK(starts(root + "/phoenix-crash") == root + "/phoenix-crash\n");   // (no build)
         CHECK(starts(dir + "/gone") == dir + "/gone\n");
-        write(settings, "distribution = \"electron\"\n");
+        write(settings, "distribution = \"app\"\n");   // "Switch Back": Phoenix writes this, then restarts so
         CHECK(starts(package) == package + "\n");
         CHECK(starts(next) == launcher + "\n");
-        write(settings, "distribution = 'phoenix'");
+        for (const char* text : {"distribution = 'phoenix'", "[x]\ndistribution = \"phoenix\"\n"}) {   // the package's launcher doesn't take these
+            write(settings, text);
+            CHECK(starts(package) == package + "\n");
+        }
+        write(settings, "distribution=\"phoenix\" # chosen\r\n[x]\n");
         CHECK(starts(package) == launcher + "\n");
         unlink(settings.c_str());   // no choice made: the package's launcher runs the regular app
         CHECK(starts(package) == package + "\n");

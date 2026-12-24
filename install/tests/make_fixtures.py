@@ -325,7 +325,7 @@ def several_phoenix(h, how=None):
 
 # Builds of Discord's own package (official_discord). As text 2.0.99999 sorts after 2.0.101989, as a version before it.
 OFFICIAL_OLD, OFFICIAL_NEW = "2.0.99999", "2.0.101989"
-OFFICIAL = ("found", "last", "deleted", "garbled", "half", "electron", "channels", "canary")
+OFFICIAL = ("found", "last", "deleted", "garbled", "half", "electron", "table", "channels", "canary")
 
 
 def elf(version, whole=True):
@@ -371,6 +371,7 @@ def official_phoenix(h, how):
       "garbled"   a phoenix.toml that names nothing: the newest build by version.
       "half"      phoenix.toml names a build whose copy is not complete: the newest complete one.
       "electron"  Discord's launcher runs the regular app: not found by itself.
+      "table"     the same: the package's launcher doesn't read that line in a [table].
       "channels"  stable runs the regular app and PTB has no complete build: Canary's.
       "canary"    linux.json names Canary's old build, and stable has one too: Canary's new one."""
     h = h.replace("\\", "/")
@@ -382,12 +383,14 @@ def official_phoenix(h, how):
         official_discord(h, versions=(), half=(OFFICIAL_NEW,), folder="discordptb")
     bins = official_discord(h, nxt=b'\xff\xfenext = "2.0.\xff"\n[[' if how == "garbled" else "2.0.102170" if how == "half" else OFFICIAL_NEW,
                             half=("2.0.102170",) if how == "half" else (),
-                            distribution=None if how in ("electron", "channels") else "phoenix")
+                            distribution=None if how in ("electron", "table", "channels") else "phoenix")
+    if how == "table":
+        write(os.path.join(h, ".config", "discord", "launcher_settings.toml"), 'channel = "stable"\n[x]\ndistribution = "phoenix"\n')
     last = {"last": bins[OFFICIAL_OLD], "garbled": bins[OFFICIAL_OLD], "canary": canary.get(OFFICIAL_OLD),
             "deleted": bins[OFFICIAL_OLD].replace(OFFICIAL_OLD, "2.0.90000")}.get(how)
     if last:
         write(os.path.join(h, ".local", "share", "cinder", "linux.json"), json.dumps({"phoenix": last}, indent=2))
-    want = other if how == "electron" else os.path.relpath((canary or bins)[OFFICIAL_NEW], h)
+    want = other if how in ("electron", "table") else os.path.relpath((canary or bins)[OFFICIAL_NEW], h)
     return want.replace("\\", "/")
 
 

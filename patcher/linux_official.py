@@ -24,7 +24,8 @@ MAX_TOML = 64 * 1024
 # The launcher's sed (linux.py) and install.sh's read the same: the first line that names a build.
 NEXT = re.compile(rb'^[ \t]*next[ \t]*=[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"', re.M)
 NEXT_SED = r'^[[:blank:]]*next[[:blank:]]*=[[:blank:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*'
-SELECTED = re.compile(rb'^[ \t]*distribution[ \t]*=[ \t]*["\']phoenix["\'][ \t]*(?:#.*)?\r?$', re.M)
+# As Discord's launcher reads it (1.0.177): only in double quotes, and not in a [table].
+SELECTED = re.compile(rb'\A(?:(?![ \t]*\[).*\n)*?[ \t]*distribution[ \t]*=[ \t]*"phoenix"[ \t]*(?:#.*)?\r?(?:\n|\Z)')
 
 
 def config_dir():

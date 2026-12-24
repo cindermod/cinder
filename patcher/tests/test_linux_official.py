@@ -164,8 +164,11 @@ def test_the_regular_app_is_selected():
             assert picks(h) == (b[NEW], "last install")
             assert any("regular app" in x and lo.settings_file(h.cfg) in x for x in lo.notes(b[NEW]))
     with official() as (h, b):
-        for text, want in (("distribution = 'phoenix'   # chosen\n", True), ('distribution = "phoenix"\r\n', True),
-                           ('distribution = "phoenix-old"\n', False), ('# distribution = "phoenix"\n', False)):
+        # (as Discord's launcher reads them: single quotes and a line in a [table] don't count there)
+        for text, want in (('distribution = "phoenix"   # chosen\n', True), ('distribution="phoenix"\r\n', True),
+                           ('a = 1\n# b\n distribution = "phoenix"', True), ('distribution = "phoenix"\n[x]\n', True),
+                           ('distribution = "phoenix-old"\n', False), ('# distribution = "phoenix"\n', False),
+                           ("distribution = 'phoenix'\n", False), ('[x]\ndistribution = "phoenix"\n', False)):
             write(lo.settings_file(h.cfg), text)
             assert lo.selected(h.cfg) == want, text
 

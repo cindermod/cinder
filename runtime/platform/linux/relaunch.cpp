@@ -15,7 +15,8 @@
 //
 // The Phoenix of Discord's own package (~/.config/discord/phoenix-<version>/bin/discord-phoenix) is a new folder
 // after each update, and its restart may name that new build, or the package's launcher, which runs it. Both are
-// this Discord too, so they get Cinder's launcher as well, unless the launcher is to run the regular app.
+// this Discord too, so they get Cinder's launcher as well, unless the launcher is to run the regular app ("Switch
+// Back": Phoenix writes that choice into launcher_settings.toml first, and then restarts through the launcher).
 //
 // execvp runs in a forked child, where only async-signal-safe work is allowed: no allocation and no
 // dlsym there (libc's functions are looked up once, at load).
@@ -69,7 +70,8 @@ size_t official_root(const char* self) {
     return access(state, F_OK) == 0 ? (size_t)(build - self) : 0;
 }
 
-// Whether the package's launcher runs Phoenix: distribution = "phoenix" in Discord's launcher_settings.toml.
+// Whether the package's launcher runs Phoenix: distribution = "phoenix" in Discord's launcher_settings.toml, before any
+// [table], as that launcher reads it.
 bool phoenix_selected(const char* self, size_t root) {
     char buf[4096];
     if (!join(buf, self, root, "/launcher_settings.toml")) return false;
@@ -81,11 +83,12 @@ bool phoenix_selected(const char* self, size_t root) {
     buf[n] = 0;
     for (const char* line = buf; line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : nullptr) {
         const char* p = line + strspn(line, " \t");
+        if (*p == '[') return false;
         if (strncmp(p, "distribution", 12) != 0) continue;
         p += 12 + strspn(p + 12, " \t");
         if (*p != '=') continue;
         p += 1 + strspn(p + 1, " \t");
-        return strncmp(p, "\"phoenix\"", 9) == 0 || strncmp(p, "'phoenix'", 9) == 0;
+        return strncmp(p, "\"phoenix\"", 9) == 0;
     }
     return false;
 }
