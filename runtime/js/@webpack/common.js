@@ -87,11 +87,11 @@ export {
     Animations, Avatar, Clickable, ColorPicker, createRoot, Dialog, FocusLock, MaskedLink, OAuth2AuthorizeModal, Popout, RoleMemberPopout, ScrollerAuto, ScrollerNone, ScrollerThin, Slider, UserSummaryItem, useToken,
 } from "cinder/webpackComponents";
 export { Parser } from "cinder/markdown";
-// False, with a word to the user, when the text could not be copied (Linux without a way to).
+// False, with a word to the user, when the text could not be copied.
 export const Clipboard = {
     copy(text) {
         const done = N.copy(String(text)) !== false;
-        if (!done) Toasts.show({ message: "Could not copy the text. Install wl-clipboard or xclip.", type: Toasts.Type.FAILURE, id: Toasts.genId() });
+        if (!done) Toasts.show({ message: "Could not copy the text." + (C.host?.platform() === "linux" ? " Install wl-clipboard or xclip." : ""), type: Toasts.Type.FAILURE, id: Toasts.genId() });
         return done;
     },
     SUPPORTS_COPY: true,
