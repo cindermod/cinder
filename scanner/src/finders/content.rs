@@ -168,6 +168,11 @@ mod tests {
     fn the_text_builder_reads_the_id_behind_its_second_argument() {
         let f = ["mov r14, rsi", "mov rbx, rdi", "mov rax, qword ptr [rsi]", "cmp byte ptr [rax], 0", "je 0x10", "add r14, 8", "lea rax, [rsp + 0xd8]",
                  "mov rdi, rax", "mov rsi, r14", "rep movsq", "mov r13, qword ptr [rax]", "mov rsi, qword ptr [r13 + 0x1f8]"];
+        let code = |lines: &[&str]| {
+            let mut ins = code(lines);
+            for x in ins.iter_mut().filter(|x| x.mnemonic == "rep") { (x.mnemonic, x.op_str) = ("rep movsq".into(), String::new()); }
+            ins
+        };
         assert!(builds_text(&code(&f), 0x1f8));
         assert!(!builds_text(&code(&f), 0x200));
         let first: Vec<&str> = f.iter().map(|l| if *l == "add r14, 8" { "add r14, 0x10" } else { l }).collect();
