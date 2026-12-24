@@ -20,5 +20,7 @@ export default definePlugin({
     name: "ShowAllMessageButtons",
     description: "Always show all message buttons no matter if you are holding the shift key or not.",
     authors: [Devs.Nuckyz],
+    privacy: [],
+    security: [],
     tags: ["Chat", "Utility"],
 });

@@ -125,7 +125,7 @@ inline CinderLogStart cinder_log_start(std::string_view name, std::string_view t
     if (text.empty()) return CinderLogStart::empty;
     if (begins(text, "\xEF\xBB\xBF")) text.remove_prefix(3);
     name = name.substr(name.rfind('/') + 1);   // (npos + 1 is 0)
-    const bool launcher = begins(name, "launcher."), core = begins(name, "vpcore.") || begins(name, "cinder.");
+    const bool launcher = begins(name, "launcher."), core = begins(name, "cindercore.") || begins(name, "vpcore.") || begins(name, "cinder.");
     bool first = true;
     while (!text.empty()) {
         std::string_view line = text.substr(0, text.find('\n'));
@@ -146,7 +146,7 @@ inline CinderLogStart cinder_log_start(std::string_view name, std::string_view t
 // first start empties all that are from before, whoever writes them. As in patcher/buildinfo.py. fn(path under the folder)
 template <class F> void cinder_logs(F fn) {
     for (const char* folder : {"", "ptb/", "canary/"})
-        for (const char* name : {"vpcore", "cinder", "launcher", "redirect", "install"})
+        for (const char* name : {"cindercore", "vpcore", "cinder", "launcher", "redirect", "install"})
             for (const char* end : {".log", ".log.1"}) fn(std::string(folder) + name + end);
 }
 

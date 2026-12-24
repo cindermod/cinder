@@ -59,12 +59,17 @@ struct PluginDef {
     void (*start)() = nullptr;
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
-    bool file_name = false;   // a user plugin that has not run yet: its name is its file's, which the log must not have
+    bool file_name = false;   // a user plugin that has not run yet, or that names none: its name is its file's, which the log must not have
 #if defined(_M_ARM64)
     // Windows ARM64: why the plugin can't run here (js/cinder.js describe(): unusable, with its
     // notes), or nullptr. Its card says so and its switch stays off.
     const char* arm64_off = nullptr;
 #endif
+    // One sentence each, from the plugin's `privacy` and `security`: the page shows them under the description.
+    std::vector<const char*> privacy, security;
+    // Set: a plugin of the user's own, and the line that says nobody at Cinder checked it (core/plugin_notes.h). It
+    // stands above the description, where nothing the plugin says can push it away.
+    const char* unchecked = nullptr;
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);

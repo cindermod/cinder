@@ -1,5 +1,5 @@
 // Logs fatal-looking exceptions (access violations etc.) with the module and offset where they
-// happened, so a Phoenix crash caused by a hook leaves a trace in vpcore.log. First-chance:
+// happened, so a Phoenix crash caused by a hook leaves a trace in cindercore.log. First-chance:
 // handled exceptions (our own SEH_TRY blocks) are logged too, at most a few times.
 #include <windows.h>
 #include "core/seh.h"

@@ -5,7 +5,8 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import ast, contextlib, gc, hashlib, inspect, json, os, re, sys, threading, time, unittest
+import ast, contextlib, gc, hashlib, inspect, io, json, os, re, sys, threading, time, unittest
+from typing import Optional, Union
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -31,7 +32,7 @@ def windows_only(why):
         raise unittest.SkipTest(f"Windows only: {why}")
 
 
-def write(path, data: "bytes | str" = b""):
+def write(path, data: Union[bytes, str] = b""):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data if isinstance(data, bytes) else data.encode())
@@ -1427,7 +1428,7 @@ class _Stop(Exception):
     pass
 
 
-def _watch(tmp_path, rcs, rounds, cfg=None, bad=OSError("no network in a test"), passes=0):
+def _watch(tmp_path, rcs, rounds, cfg=None, bad: Union[OSError, set, list] = OSError("no network in a test"), passes=0):
     """Runs watch() for `rounds` looks at the folder; each child (a build, a check) exits with the next of rcs,
     or with what it returns when that is a function. rcs can also be one function, called with each command. bad: the versions the release's list calls bad.
     passes: seconds between two looks, while the PC's clock runs backwards."""
@@ -1722,11 +1723,11 @@ def test_every_result_has_a_number_of_its_own():
         for node in tree.body:
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and type(node.value.value) is int:
                 for x in node.targets:
-                    if re.fullmatch(r"EXIT_\w+|SWAP_\w+|NO_MAP|IN_USE|CHECK_ASKED|CHECK_FAILED", x.id):
+                    if re.fullmatch(r"EXIT_\w+|SWAP_\w+|NO_MAP|IN_USE|CHECK_ASKED|CHECK_FAILED|CHECK_STOPPED", x.id):
                         found[f"{name} {x.id}"] = node.value.value
     # one meaning, on both sides of the process: the launcher turns the first into the second
     assert found.pop("updater.py EXIT_IN_USE") == found["buildinfo.py IN_USE"] == cinder.updater.EXIT_IN_USE == buildinfo.IN_USE
-    assert set(found) == {"cinder.py EXIT_PAUSED", "cinder.py CHECK_ASKED", "cinder.py CHECK_FAILED", "updater.py EXIT_REPORTED",
+    assert set(found) == {"cinder.py EXIT_PAUSED", "cinder.py CHECK_ASKED", "cinder.py CHECK_FAILED", "cinder.py CHECK_STOPPED", "updater.py EXIT_REPORTED",
                           "update.py NO_MAP", "update.py SWAP_IN_USE", "update.py SWAP_FAILED", "buildinfo.py IN_USE"}
     assert len({0, 1, *found.values()}) == len(found) + 2, found      # (0: it worked, 1: anything else)
     # and what the installers read, in their own languages
@@ -2246,6 +2247,262 @@ def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
     assert any("--build-only" in c for c in calls)
 
 
+DAY = 86400
+
+
+def _newer(tmp_path, out: Union[tuple, Exception] = (2, 0, 9), age: float = 1, rc: Union[int, BaseException, None] = 0, rounds=1, up=1000,
+           state=None, own=False, cfg=None, record=None, paused=False, signed: Optional[float] = None):
+    """The watcher with a current build of Discord 2.0.7, while Discord's server says out. age: days since the download, signed:
+    days since Discord signed it (None: can't be told), own: it is Discord's own app. Returns (the looks install.ps1 was asked for, the notes, "newer_discord" afterwards)."""
+    src_dir, runtime, build = _setup(tmp_path)
+    source, script, looks, notes = os.path.dirname(src_dir), write(str(tmp_path / "install.ps1"), "#"), [], []
+    if not own:
+        marker = write(os.path.join(source, ".cinder-phoenix"), "2.0.7\npinned\n")
+        at = time.time() - age * DAY
+        os.utime(marker, (at, at))
+        if signed is not None:
+            write(os.path.join(src_dir, "Discord.exe"), _signed(_when(signed)))
+    statefile = str(tmp_path / "launcher-state.json")
+    write(statefile, json.dumps({"newer_discord": {"have": "phoenix-2.0.7", **state}} if state else {}))
+    write(str(tmp_path / "install.json"), json.dumps(record or {}))
+    asked = []
+
+    def server(channel, arm):
+        asked.append(channel)
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+    def check(path, look=None, **kw):
+        looks.append(look)
+        if isinstance(rc, BaseException):
+            raise rc
+        return rc
+    with mock.patch.object(cinder, "discord_out", server), mock.patch.object(cinder, "check_update", check), \
+            mock.patch.object(cinder, "DISCORD_FIRST", 0 if up else 300), mock.patch.object(cinder, "refresh_map", lambda *a: None), \
+            mock.patch.object(cinder, "check_build", lambda *a, **kw: None), \
+            mock.patch.object(cinder, "DISCORD_SOURCE", source if own else str(tmp_path / "other")), \
+            mock.patch.dict(globals(), _setup=lambda path: (src_dir, runtime, build)), \
+            mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")), \
+            mock.patch.object(cinder, "message_box", lambda text, flags: notes.append(text)):
+        _watch(tmp_path, lambda cmd: 1, rounds, bad=set(),
+               cfg={"check_update": script, **({"paused": "2.0.7"} if paused else {}), **(cfg or {})})
+        for t in threading.enumerate():
+            if t.name == "old-discord":
+                t.join(10)
+    return looks, notes, _json(statefile).get("newer_discord"), asked
+
+
+def test_the_watcher_gets_a_newer_discord_for_a_downloaded_one(tmp_path):
+    looks, notes, st, _ = _newer(tmp_path, rounds=3)
+    assert looks == ["quiet"] and not notes            # once, then not for 6 hours
+    assert 0 < st["next"] - time.time() <= 6 * 3600 and "told" not in st
+    st["next"] = int(time.time()) - 1
+    assert _newer(tmp_path, state=st)[0] == ["quiet"]
+
+
+def test_no_check_without_a_newer_discord(tmp_path):
+    looks, _, st, asked = _newer(tmp_path, out=(2, 0, 7), rounds=3)
+    assert looks == [] and len(asked) == 1 and "since" not in st
+    st["next"] = 0
+    looks, _, st, _ = _newer(tmp_path, out=OSError("offline"), state=st)
+    assert looks == [] and 0 < st["next"] - time.time() <= cinder.LIST_RETRY
+
+
+def test_the_first_look_leaves_discords_start_alone_but_an_expired_one_does_not_wait(tmp_path):
+    assert _newer(tmp_path, up=0)[3] == []
+    assert _newer(tmp_path, up=0, age=20)[0] == ["late"]       # the PC was off for weeks
+
+
+def test_the_user_is_asked_before_a_downloaded_discord_ends_but_once_a_day(tmp_path):
+    ago = lambda days: int(time.time() - days * DAY)
+    assert _newer(tmp_path, age=8, state={"since": ago(1)})[0] == ["quiet"]    # that one is only just out
+    assert _newer(tmp_path, age=6, state={"since": ago(5)})[0] == ["quiet"]    # there is time
+    looks, _, st, _ = _newer(tmp_path, age=8, state={"since": ago(4)})
+    assert looks == ["ask"] and time.time() - st["told"] < 60
+    st["next"] = 0
+    assert _newer(tmp_path, age=8, state=st)[0] == ["quiet"]
+    assert _newer(tmp_path, age=15, state=st)[0] == ["quiet"]
+    assert _newer(tmp_path, age=15, state={**st, "told": ago(1.1)})[0] == ["late"]
+    assert _newer(tmp_path, age=8, paused=True, state={"since": ago(4)})[0] == ["ask"]     # it ends without Cinder too
+
+
+def _when(days):
+    return time.strftime("%y%m%d%H%M%S", time.gmtime(time.time() - days * DAY)).encode()
+
+
+def _signed(*times, size=None, magic=b"\x0b\x02"):
+    """A made-up Discord.exe whose certificate table holds these signing times."""
+    table = b"\x30\x82" + b"".join(b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x05\x31\x0f\x17\x0d" + t + b"Z" for t in times) + b"\0" * 9
+    exe = bytearray(5000)
+    exe[:2], exe[0x3c:0x40], exe[0x80:0x84], exe[0x98:0x9a] = b"MZ", b"\x80\0\0\0", b"PE\0\0", magic
+    exe[0x80 + 168:0x80 + 176] = (5000).to_bytes(4, "little") + (len(table) if size is None else size).to_bytes(4, "little")
+    return bytes(exe) + table
+
+
+def test_when_discord_was_signed(tmp_path):
+    now = time.time()
+    at = lambda data, downloaded=now: cinder.signed_at(write(str(tmp_path / "Discord.exe"), data), downloaded)
+    assert abs(at(_signed(_when(3))) - (now - 3 * DAY)) < 5
+    assert abs(at(_signed(_when(3), _when(2))) - (now - 3 * DAY)) < 5     # the timestamp's own: the first one counts
+    good = _signed(_when(3))
+    for bad in (b"", b"MZ", b"x" * 6000, _signed(), _signed(_when(3), size=0), _signed(_when(3), size=99999), _signed(_when(3), size=2 << 20),
+                _signed(_when(3), magic=b"\x0b\x01"), good[:-30], good[:0x3c] + b"\xff" * 4 + good[0x40:], _signed(b"269999999999"),
+                _signed(_when(-2)), _signed(_when(3), _when(-2)), _signed(_when(90))):
+        assert at(bad) == 0, bad[-60:]
+    assert at(good, now - 5 * DAY) == 0         # signed after it was downloaded
+    assert cinder.signed_at(str(tmp_path / "gone.exe"), now) == 0
+
+
+def test_the_signing_date_says_when_a_downloaded_discord_ends(tmp_path):
+    known = {"since": int(time.time() - 4 * DAY)}
+    looks, _, st, _ = _newer(tmp_path, signed=7.5, state=known)
+    assert looks == ["quiet"] and abs(time.time() - 7.5 * DAY - st["signed"]) < 5      # its end is counted as day 13
+    assert _newer(tmp_path, signed=8.5, state=known)[0] == ["ask"]         # though it was downloaded only yesterday
+    assert _newer(tmp_path, signed=8.5, age=8, state=known)[0] == ["ask"]
+    assert _newer(tmp_path, signed=12.5, age=12, state=known)[0] == ["ask"]
+    assert _newer(tmp_path, signed=13.5, up=0)[0] == ["late"]
+    assert _newer(tmp_path, signed=-3, age=8, state=known)[0] == ["ask"]   # no real date: the download counts
+    with mock.patch.object(cinder, "signed_at", side_effect=AssertionError("read again")):
+        st["next"] = 0
+        assert _newer(tmp_path, state=st)[0] == ["quiet"]
+        assert _newer(tmp_path, state={**known, "signed": 0}, age=8)[0] == ["ask"]
+
+
+def test_a_failed_download_of_a_newer_discord_waits_for_hours(tmp_path):
+    """230 MB each time, while the Discord here works: every 6 hours, after the third time once a day."""
+    st = {}
+    for hours in (6, 6, 24, 24):
+        looks, _, st, _ = _newer(tmp_path, rc=cinder.CHECK_FAILED, rounds=3, state={**st, "next": 0})
+        assert looks == ["quiet"] and hours * 3600 - 60 < st["next"] - time.time() <= hours * 3600, (hours, st)
+    assert _newer(tmp_path, state=st)[0] == []              # the day counts after a restart too
+    looks, _, st, _ = _newer(tmp_path, rc=1, state={**st, "next": 0})       # offline: nothing was downloaded
+    assert looks == ["quiet"] and st["fails"] == 4 and st["next"] - time.time() <= cinder.LIST_RETRY
+    assert "fails" not in _newer(tmp_path, state={**st, "next": 0})[2]
+
+
+def test_a_discord_that_has_ended_waits_an_hour_at_most(tmp_path):
+    """Also when the user was asked today, which makes the look "quiet"."""
+    asked = {"told": int(time.time()) - 60}
+    for rc in (0, cinder.CHECK_ASKED, cinder.CHECK_FAILED, cinder.CHECK_STOPPED):
+        for state, look in (({}, "late"), (asked, "quiet")):
+            looks, _, st, _ = _newer(tmp_path, rc=rc, age=15, rounds=3, state={**state, "fails": 5})
+            assert looks == [look] and 3500 < st["next"] - time.time() <= 3600, (rc, st)
+    assert _newer(tmp_path, rc=1, age=15)[2]["next"] - time.time() <= cinder.LIST_RETRY
+    assert 3500 < _newer(tmp_path, out=(2, 0, 7), age=15)[2]["next"] - time.time() <= 3600     # nothing newer yet
+    st = {**asked, "next": int(time.time()) + 80000}       # after the third failure, and then it ended
+    assert _newer(tmp_path, age=13, state=st)[0] == [] and _newer(tmp_path, age=15, state=st)[0] == ["quiet"]
+
+
+def test_a_question_counts_as_asked_even_when_nobody_answers(tmp_path):
+    for rc, asked in ((0, True), (cinder.CHECK_ASKED, True), (cinder.CHECK_STOPPED, True), (cinder.CHECK_FAILED, False), (1, False), (None, False)):
+        looks, _, st, _ = _newer(tmp_path, rc=rc, age=15)
+        assert looks == ["late"] and ("told" in st) == asked, (rc, st)
+        assert _newer(tmp_path, age=15, state={**st, "next": 0})[0] == ["quiet" if asked else "late"], rc
+    with contextlib.suppress(SystemExit):
+        _newer(tmp_path, rc=SystemExit("the PC goes off"), age=15)
+        raise AssertionError("no check ran")
+    assert time.time() - _json(str(tmp_path / "launcher-state.json"))["newer_discord"]["told"] < 60     # saved before the question
+
+
+def test_a_look_that_cannot_read_or_do_anything(tmp_path):
+    assert _newer(tmp_path, cfg={"check_update": str(tmp_path / "gone.ps1")})[3] == []         # Discord's server isn't asked either
+    assert _newer(tmp_path, own=True, cfg={"check_update": None})[3] == []
+    real = os.path.getmtime
+
+    def getmtime(path):
+        if str(path).endswith(".cinder-phoenix"):
+            raise PermissionError(13, "Access is denied")
+        return real(path)
+    with mock.patch.object(cinder.os.path, "getmtime", getmtime):
+        assert _newer(tmp_path)[::3] == ([], [])
+
+
+def _patient(steps):
+    """patient_call with a made-up script. steps: per 30 seconds what it writes as its news (None: nothing), or its exit code.
+    Returns (the result, whether it was stopped, the minutes it took)."""
+    now, steps, news, killed = [0.0], iter(steps), [], []
+
+    class Script:
+        def __init__(self, cmd, env, **kw):
+            news.append(env["CINDER_CHECK_NEWS"])
+
+        def wait(self, timeout: float = 0):
+            if killed:
+                return 1
+            step = next(steps)
+            if isinstance(step, int):
+                return step
+            now[0] += timeout
+            if step:
+                write(news[0], step)
+                os.utime(news[0], (now[0], now[0]))
+            raise cinder.subprocess.TimeoutExpired("powershell", timeout)
+
+        def kill(self):
+            killed.append(True)
+    with mock.patch.object(cinder.subprocess, "Popen", Script), mock.patch.object(cinder.time, "monotonic", lambda: now[0]):
+        rc = cinder.patient_call(["powershell"], {})
+    assert not os.path.exists(news[0])
+    return rc, bool(killed), now[0] / 60
+
+
+def test_a_slow_download_goes_on_while_something_arrives():
+    assert _patient(["download"] * 600 + [0]) == (0, False, 300)            # five hours
+    assert _patient([None] * 60 + [5]) == (5, False, 30)
+    assert _patient(["download"] * 200 + [None] * 99) == (cinder.CHECK_FAILED, True, 120)     # 100 minutes, then 20 without news
+    assert _patient([None] * 999) == (cinder.CHECK_FAILED, True, 60)
+    assert _patient(["asked"] + [None] * 999) == (cinder.CHECK_STOPPED, True, 60)       # nobody answers
+    assert _patient(["asked"] * 300 + [0]) == (0, False, 150)               # answered, and then the download
+    assert _patient(["asked"] * 9 + [5]) == (cinder.CHECK_ASKED, False, 4.5)    # which failed: the user was asked all the same
+    assert _patient(["download"] * 9999) == (cinder.CHECK_FAILED, True, 12 * 60)        # not for ever
+    assert _patient(["asked"] * 9999) == (cinder.CHECK_STOPPED, True, 12 * 60)
+
+
+def test_the_script_and_the_launcher_agree_on_the_news():
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        text = f.read()
+    assert "WriteAllText($env:CINDER_CHECK_NEWS, $(if ($script:Asked) { 'asked' } else { 'download' }))" in text
+    assert "$script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip; Send-News }" in text
+
+
+def test_a_note_when_discords_own_app_stays_behind(tmp_path):
+    ago = lambda days: int(time.time() - days * DAY)
+    looks, notes, st, _ = _newer(tmp_path, own=True)
+    assert looks == [] and notes == [] and st["since"]         # only just out
+    old = {"since": ago(4)}
+    looks, notes, st, _ = _newer(tmp_path, own=True, state=old, record={"mode": "Replace"})
+    assert looks == [] and len(notes) == 1 and "--stock" in notes[0] and "2.0.9" in notes[0] and "2.0.7" in notes[0]
+    assert _newer(tmp_path, own=True, state={**st, "next": 0})[1] == []        # once a day
+    assert len(_newer(tmp_path, own=True, state={**st, "next": 0, "told": ago(1.1)})[1]) == 1
+    assert "--stock" not in _newer(tmp_path, own=True, state=old)[1][0]        # Alongside: the usual shortcut
+    assert _newer(tmp_path, own=True, state=old, paused=True)[3] == []         # paused: that app is the one that opens
+
+
+def test_what_discords_server_says(tmp_path):
+    def answer(text):
+        with mock.patch.object(cinder.updater, "open_url", lambda url, timeout: (urls.append(url), (io.BytesIO(text), url))[1]):
+            return cinder.discord_out("stable", False)
+    urls = []
+    assert answer(b'{"full": {"host_version": [2, 0, 102999]}}') == (2, 0, 102999)
+    assert "channel=stable&platform=win&arch=x64" in urls[0]
+    for bad in (b"", b"[]", b"{}", b'{"full": {"host_version": "2.0"}}', b'{"full": {"host_version": ["..", 0, 1]}}'):
+        try:
+            got = answer(bad)
+        except Exception:
+            continue
+        raise AssertionError(f"{bad} gave {got}")
+
+
+def test_the_check_is_told_that_it_is_about_a_newer_discord(tmp_path):
+    script, seen = write(str(tmp_path / "install.ps1"), "#"), []
+    with mock.patch.object(cinder.subprocess, "call", lambda cmd, **kw: seen.append(kw["env"]) or 0), \
+            mock.patch.object(cinder, "patient_call", lambda cmd, env: seen.append(env) or cinder.CHECK_STOPPED):
+        assert cinder.check_update(script) == 0
+        assert cinder.check_update(script, look="quiet") == cinder.CHECK_STOPPED
+    assert seen[0] is None and seen[1]["CINDER_NEWER_DISCORD"] == "quiet" and "CINDER_OPENS_DISCORD" not in seen[1]
+
+
 def test_watch_skips_a_paused_build(tmp_path):
     calls = _watch(tmp_path, [0], 2, cfg={"paused": "2.0.7"})
     assert calls == []
@@ -2707,7 +2964,7 @@ def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
 # How each log of Cinder's began before it had its first line.
 OLD = {"vpcore": "12:00:01.250 SECRET\nmore SECRET\n", "launcher": "2026-12-22 12:00:01,250 INFO SECRET\nmore SECRET\n",
        "install": "\n===== 2026-12-22T12:00:01  install.sh SECRET  (ok)\nmore SECRET\n"}
-OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["launcher"]
+OLD["cindercore"], OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["vpcore"], OLD["launcher"]
 
 
 def test_what_a_log_begins_with(tmp_path):
@@ -2742,9 +2999,9 @@ def test_what_a_log_begins_with(tmp_path):
 
 
 def test_every_log_from_before_is_started_again(tmp_path):
-    """Once, whichever of Cinder's programs starts first: vpcore.log and cinder.log too, the older halves, all channels."""
+    """Once, whichever of Cinder's programs starts first: cindercore.log, vpcore.log and cinder.log too, the older halves, all channels."""
     logs = [os.path.join(folder, name + end) for folder in ("", "ptb", "canary")
-            for name in ("vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
+            for name in ("cindercore", "vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
     for d in ("ptb", "canary"):
         os.makedirs(tmp_path / d)
     for p in logs:
@@ -2775,7 +3032,8 @@ def not_logs(folder):
         f.write("12:00 my own letter\n")
     same = lambda: open(letter).read() == "12:00 my own letter\n"
     os.link(letter, os.path.join(folder, "launcher.log"))
-    made["launcher.log"] = lambda: same() and os.stat(letter).st_nlink == 2
+    os.link(letter, os.path.join(folder, "cindercore.log"))
+    made["launcher.log"] = made["cindercore.log"] = lambda: same() and os.stat(letter).st_nlink == 3
     os.mkdir(os.path.join(folder, "redirect.log"))
     made["redirect.log"] = lambda: os.path.isdir(os.path.join(folder, "redirect.log")) and not os.listdir(os.path.join(folder, "redirect.log"))
     try:        # needs a privilege on Windows
@@ -3062,6 +3320,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         (fine / "install.log").write_text(OLD["install"])
         (fine / "launcher.log").write_text(OLD["launcher"])
         (fine / "vpcore.log").write_text("12:00 my own letter\n")
+        (fine / "cindercore.log").write_text("12:00 my own letter\n")
         folder_link(str(fine), str(root / "b" / "Cinder"))
         (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
         if shell == run_sh:
@@ -3087,7 +3346,7 @@ $DryRun = $true; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/log'; Keep-Log 'ok';
             assert untouched(), (shell, name, said)
         if "install.log" in made:
             assert "not logged" in said or "isn't logged" in said, (shell, said)
-        assert (fine / "vpcore.log").read_text() == "12:00 my own letter\n", (shell, said)
+        assert (fine / "vpcore.log").read_text() == (fine / "cindercore.log").read_text() == "12:00 my own letter\n", (shell, said)
         text = (fine / "install.log").read_text(encoding="utf-8")
         assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)  # private-check: ok, made up
         assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)  # private-check: ok, made up

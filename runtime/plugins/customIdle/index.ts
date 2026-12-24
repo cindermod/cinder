@@ -66,6 +66,10 @@ export default definePlugin({
     description: "Allows you to set the time before Discord goes idle (or disable auto-idle)",
     tags: ["Activity", "Customisation"],
     authors: [Devs.newwares],
+    privacy: [
+        { text: "Changes after how many minutes others see you as idle." },
+    ],
+    security: [],
     settings,
 
     start() { chosen = undefined; },
