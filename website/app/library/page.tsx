@@ -2,7 +2,8 @@ import { SiteText } from '../../components/Site';
 import content from '../../generated/content.json';
 import Directory from '../../components/Directory';
 import plugins from '../../generated/plugins.json';
-export const metadata = { title: 'Plugin directory' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/library');
 
 export default function Library() {
   return (

@@ -6,6 +6,8 @@ import re
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
+import seo
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
@@ -47,7 +49,7 @@ class PreviewCheck(HTMLParser):
         if 'download' in values:
             raise ValueError('Download control in pre-release preview')
         for attr in ('src', 'href'):
-            if attr in values:
+            if attr in values and values.get('rel') != 'canonical':   # (seo.py checks that one)
                 self.links.append((tag, attr, values[attr]))
 
 
@@ -96,6 +98,7 @@ def check_preview():
     for system in ('windows', 'mac', 'linux'):
         if not {system, system + '-primary', system + '-other'} <= pages['install.html'].ids:
             raise ValueError(f'Missing installer options for {system}')
+    seo.check(OUTPUT)
     for name, page in pages.items():
         # The header and the footer each have one.
         if page.links.count(('a', 'href', DISCORD)) < 2:

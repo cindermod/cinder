@@ -1,7 +1,8 @@
 import { SiteText } from '../../components/Site';
 import content from '../../generated/content.json';
 import Wave from '../../components/Wave';
-export const metadata = { title: 'Developer guide' };
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/developers');
 
 export default function Developers() {
   return (
