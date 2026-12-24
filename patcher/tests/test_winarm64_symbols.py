@@ -933,7 +933,7 @@ def test_x1_copies_real_words(between, want):
     (("strh w10, [sp, #0x10]",), set()),                 # the slot is overwritten in part
     (("bl",), FULL),                                     # no stack address in a register: the slot stays
     (("add x8, sp, #0x10", "bl"), set()),                # the callee gets the slot's address
-    (("add x8, sp, #0x18", "bl"), FULL),                 # ... or only what is above it
+    (("add x8, sp, #0x18", "bl"), set()),                # ... or any stack address: a call ends all slots then
 ])
 def test_x1_copies_stack_slots_real_words(between, want):
     # x1 is spilled through sp after a frame push and read back through x29: one slot
@@ -956,6 +956,61 @@ def test_x1_copies_made_up():
     stored = [("str", "x1, [sp, #8]"), ("str", "x9, [sp, x10]"), ("ldr", "x9, [sp, #8]")]  # a store we can't place
     assert W._x1_copies([*stored, ("ldr", "x8, [x9]"), ("str", "x8, [x0]")]) == set()
     assert W._x1_copies([("ldr", "x8, [x1]"), ("swp", "x2, x8, [x3]"), ("str", "x8, [x0]")]) == set()
+
+# What the review of the look-back helpers found (vector lanes, stores that leave a slot stale, calls).
+def test_written_vector_lanes_and_odd_writers():
+    assert W._written("ld1", "{v0.s}[1], [x3]") == {"v0"}
+    assert W._written("ld2", "{v0.s, v1.s}[1], [x3], #8") == {"v0", "v1", "r3"}
+    assert W._written("ld4", "{v4.b, v5.b, v6.b, v7.b}[0xc], [x0]") == {"v4", "v5", "v6", "v7"}
+    assert W._written("mov", "v0.b[0xa], w8") == {"v0"} and W._written("ins", "v3.h[0xf], w8") == {"v3"}
+    assert W._written("add", "z0.s, z1.s, z2.s") == {"v0"}
+    assert W._written("pacia1716", "") == {"r17"} and W._written("autib1716", "") == {"r17"}
+    assert W._written("paciasp", "") == {"r30"} and W._written("xpaclri", "") == {"r30"}
+    assert W._written("st64bv", "x21, x6, [x22]") == {"r21"} and W._written("st64bv0", "x2, x6, [x22]") == {"r2"}
+    assert W._written("cpyfp", "[x19]!, [x0]!, x21!") == {"r19", "r0", "r21"}
+    assert W._written("setp", "[x0]!, x1!, x2") == {"r0", "r1"}
+    assert W._written("dc", "zva, x10") == set() and W._writes_memory("dc", "zva, x10")
+    copied = [("ldr", "q0, [x1]"), ("mov", "v0.b[0xa], w8"), ("str", "q0, [x0]")]
+    assert W._x1_copies(copied) == set()
+    assert W._x1_copies([("ldr", "q0, [x1]"), ("ld1", "{v0.s}[1], [x3]"), ("str", "q0, [x0]")]) == set()
+
+
+def test_const_w_stops_at_a_jump_or_return():
+    for end in [("ret", ""), ("b", "#0x40"), ("br", "x16"), ("retaa", "")]:
+        assert W._const_w([("mov", "w8, #0xff"), end, ("strb", "w8, [x0]")], 2, "8") is None
+    assert W._const_w([("mov", "w8, #0xff"), ("b.ne", "#0x40"), ("strb", "w8, [x0]")], 2, "8") == 0xff
+    assert W._x1_copies([("ldr", "x8, [x1]"), ("ret", ""), ("str", "x8, [x0]")]) == set()
+
+
+SPILL = [("mov", "x19, x0"), ("ldr", "x8, [x1]"), ("str", "x8, [sp, #0x10]")]
+RELOAD = [("ldr", "x9, [sp, #0x10]"), ("str", "x9, [x19]")]
+
+
+@pytest.mark.parametrize("between", [
+    [("add", "x10, sp, #0x10"), ("swp", "x2, x3, [x10]")], [("swp", "x2, x3, [sp]")],
+    [("add", "x10, sp, #0x10"), ("ldadd", "x2, x3, [x10]")], [("add", "x10, sp, #0x10"), ("cas", "x2, x3, [x10]")],
+    [("add", "x10, sp, #0x10"), ("stxr", "w2, x3, [x10]")], [("add", "x10, sp, #0, lsl #12"), ("str", "x3, [x10, #0x10]")],
+    [("add", "x10, sp, x11"), ("str", "x3, [x10]")], [("add", "x10, sp, x11"), ("strb", "w3, [x10]")],
+    [("str", "x3, [x12]")], [("strh", "w3, [x12, #2]")], [("str", "z3, [x12]")],
+    [("str", "x3, [x29, #-0x10]")],                                   # through fp: sp's slots are gone
+    [("add", "x10, sp, #0"), ("dc", "zva, x10")], [("cpyfp", "[x19]!, [x0]!, x21!")],
+    [("add", "x0, sp, x11"), ("bl", "#0x7100")],                       # an address it can't follow
+    [("add", "x8, sp, #0x10"), ("str", "x8, [sp, #0x40]"), ("mov", "x8, #1"), ("add", "x0, sp, #0x40"), ("bl", "#0x7100")],
+    [("add", "x0, sp, #0x40"), ("bl", "#0x7100")], [("add", "x0, sp, #0, lsl #12"), ("bl", "#1")],
+    [("mov", "x10, sp"), ("bl", "#1")], [("add", "x0, sp, #0"), ("bl", "#1"), ("mov", "x8, #1"), ("bl", "#1")],
+])
+def test_x1_copies_a_slot_that_may_be_written(between):
+    assert W._x1_copies(SPILL + RELOAD) == {(i, i) for i in range(8)}
+    assert W._x1_copies(SPILL + between + RELOAD) == set()
+
+
+@pytest.mark.parametrize("between", [
+    [], [("bl", "#0x7100")], [("str", "x3, [x19, #8]")], [("swp", "x2, x3, [x19]")],   # x19 = x0: not the stack
+    [("str", "z3, [x1]")], [("str", "x3, [sp, #0x18]")], [("strb", "w3, [sp, #0x18]")],   # z3: no size, no KeyError [("ldrh", "w3, [sp, #0x10]")],
+    [("stp", "x29, x30, [sp, #-0x20]!"), ("mov", "x29, sp"), ("bl", "#1"), ("add", "sp, sp, #0x20")],
+])
+def test_x1_copies_a_slot_that_stays(between):
+    assert W._x1_copies(SPILL + between + RELOAD) == {(i, i) for i in range(8)}
 
 
 def sw_new(none_at=(0x2b8, 0x2d0)):
