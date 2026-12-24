@@ -16,6 +16,9 @@ bool native_page_widgets();
 // On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
 // AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
 bool native_page_build(int page, void* out, void* window, void* cx);
+// Whether what is typed in the search box of Discord's settings (not empty) finds that page: words about it, on
+// Plugins also a plugin's name.
+bool native_page_search_finds(int page, const std::string& query);
 // With only two pages (Cinder, Plugins), the themes go at the end of the Cinder page.
 void native_page_set_themes_inline(bool inline_);
 // The account sees Discord's staff pages (shows the "keep Experiments" switch).

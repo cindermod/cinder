@@ -88,6 +88,8 @@ GROUPS = [
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
         ("settings_subnav", "l", ""),                  # the rows under a page's own, none for Cinder's
+        ("settings_search_match", "l", ""),            # whether the search box finds a page
+        ("settings_search_results", "l", ""),          # what it found: "No search results found" or not
     ]),
     ("Native pages: Cinder's settings pages and plugin modals in gpui widgets (ui/native_page.cpp)", [
         ("ui_div", "wlm", ""),
@@ -382,6 +384,8 @@ LINUX_RUST_ONLY = (
     "clipboard_write_done",
     "clipboard_write_at",
     "settings_subnav",
+    "settings_search_match",
+    "settings_search_results",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -391,6 +395,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "settings_query_off",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

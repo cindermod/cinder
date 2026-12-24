@@ -160,6 +160,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("clipboard_write_done", "clipboard", clipboard::symbol),
     ("clipboard_write_at", "clipboard", clipboard::symbol),
     ("settings_subnav", "settings", settings::symbol),
+    ("settings_search_match", "settings", settings::symbol),
+    ("settings_search_results", "settings", settings::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -185,6 +187,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (settings::search_fields, Some("settings")),   // settings_query_off
 ];
 
 pub struct Found {
@@ -531,11 +534,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_127() {
+    fn symbols_are_unique_and_129() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 127);
+        assert_eq!(n.len(), 129);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 127);
+        assert_eq!(n.len(), 129);
     }
 }

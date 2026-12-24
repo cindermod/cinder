@@ -3036,6 +3036,19 @@ bool native_page_init(uint8_t* exe) {
 bool native_page_ready() { return g_ready; }
 bool native_page_widgets() { return g_ready && g_widgets; }
 
+bool native_page_search_finds(int page, const std::string& query) {
+    static const char* const kWords[] = {
+        "cinder settings vencord updater updates notification log backup restore import export",
+        "cinder settings plugins vencord extensions mods",
+        "cinder settings themes vencord css colours colors",
+    };
+    if (page < 0 || page > 2) return false;
+    if (contains_ci(kWords[page], query) || (page == 0 && g_themes_inline && contains_ci(kWords[2], query))) return true;
+    if (page != 1 || query.size() < 3) return false;   // a letter or two are in some plugin's name always
+    for (const PluginDef& p : cinder_plugins()) if (contains_ci(p.name, query)) return true;
+    return false;
+}
+
 void native_page_set_themes_inline(bool inline_) { g_themes_inline = inline_; }
 void native_page_set_staff_visible(bool visible) { g_staff_visible = visible; }
 
