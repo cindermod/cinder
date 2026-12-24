@@ -145,7 +145,12 @@ bool parse_number(const std::wstring& w, double& out) {
 }
 
 // ---- settings access
+#if defined(_M_ARM64)
+// A plugin that can't run on Windows ARM64 (yet) shows as off, whatever is saved (it stays saved).
+bool enabled_of(const PluginDef& p) { return !p.off && !p.arm64_off && cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
+#else
 bool enabled_of(const PluginDef& p) { return !p.off && cinder_setting_bool(p.name, "enabled", p.enabledByDefault); }
+#endif
 
 json value_of(const PluginDef& p, const PluginOption& o) {
     json v = cinder_setting(p.name, o.key);
@@ -345,17 +350,19 @@ void draw(HDC dc, int W, int H) {
         const int tx0 = x0 + ip, tx1 = x1 - ip - sw - px(44);   // text column; right side: chevron + switch
         std::string says = p.off ? std::string(p.off) + "\n" : "", by;
         if (p.unchecked) says += std::string(p.unchecked) + "\n";
-        std::wstring name = widen(plugin_notes::short_text(p.name, 60, 1)), desc = widen(says + p.description), meta = L"by ";
+        std::wstring name = widen(plugin_notes::short_name(p.name)), desc = widen(says + p.description), meta = L"by ";
         for (const char* t : p.security) desc += L"\n" + widen(t);
         if (cinder_setting_bool("Cinder", "privacyNotes", true))
             for (const char* t : p.privacy) desc += L"\n" + widen(t);
         for (size_t a = 0; a < p.authors.size(); a++) by += (a ? ", " : "") + std::string(p.authors[a]);
         meta += widen(plugin_notes::short_text(by, 200, 1));
+        if (p.more_authors) meta += L" and " + std::to_wstring(p.more_authors) + L" more";
         meta += L"  \x00b7  " + std::to_wstring(p.options.size()) + (p.options.size() == 1 ? L" setting" : L" settings");
 #if defined(_M_ARM64)
         // On every card, so nobody reports each plugin on its own (cindercore.log says the same once).
         meta += cinder_plugin_has_native(p.name) ? L"\nWindows ARM64: Discord hooks not ported yet, native part off"
                                                  : L"\nWindows ARM64: Discord hooks not ported yet";
+        if (p.arm64_off) meta += L"\nCan't be switched on here:\n" + widen(p.arm64_off);
 #endif
         const int nh = text_h(dc, S.name, name, tx1 - tx0), dh = text_h(dc, S.body, desc, tx1 - tx0),
                   mh = text_h(dc, S.caption, meta, tx1 - tx0);
@@ -606,6 +613,9 @@ void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, w
     bool ok = true;
     if (h.kind == kExpand) S.expanded[h.plugin] ^= 1;
     else if (h.kind == kEnable && p.off) ok = true;   // off for this version of Discord: the saved choice stays
+#if defined(_M_ARM64)
+    else if (h.kind == kEnable && p.arm64_off) {}   // can't run here: the card says why
+#endif
     else if (h.kind == kEnable) ok = cinder_setting_set_bool(p.name, "enabled", !enabled_of(p));
     else if (h.kind == kField) {
         if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h);

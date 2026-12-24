@@ -20,6 +20,9 @@ typedef unsigned long DWORD;
 #include <windows.h>
 #include "core/seh.h"
 #include "core/wpath.h"
+#if defined(_M_ARM64)
+#include "platform/win_arm64/abi_arm64.h"
+#endif
 #ifdef _WIN32
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -60,6 +63,7 @@ extern char** environ;
 #endif
 #include <unordered_map>
 #include <unordered_set>
+#include "core/plugin_authors.h"
 #include "core/plugins.h"
 #include "core/plugin_notes.h"
 #include "core/settings.h"
@@ -244,7 +248,7 @@ const std::string& intern(const std::string& s) {
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
 enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK };
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -820,16 +824,26 @@ void relaunch_now() {
 #endif
 }
 
-// ---- the banner's credit links: plain text with a press listener (ui_inject_add_press, routed
+// ---- the banner's credit links and a plugin's authors: plain text with a press listener (ui_inject_add_press, routed
 // here by native_page_press) and a hover listener for the hover colour.
 constexpr uint64_t kPressTag = 0xC1DE000000000000ull, kPressMask = 0xffff000000000000ull;
-std::atomic<int> g_link_hover{-1};
+std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without the tag)
 
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
     if (modal_ready() && modal_request_open(credit_key(i))) return;
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
+}
+
+// An author's Discord profile, in the browser: a click on this page has no way to open Phoenix's own (nav_open_user_profile).
+void open_author(size_t plugin, size_t author) {
+    const PluginDef* p = plugin_at(plugin);
+    if (!p || author >= p->author_ids.size()) return;
+    const std::string url = author_profile_url(p->author_ids[author]);
+    if (url.empty()) return;
+    vp_log("settings: opening an author's profile in the browser");
+    open_url_async(url);
 }
 
 void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
@@ -874,6 +888,9 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         vp_log("settings: credits: profile of %s %s", kCredits[i].name, ok ? "opened" : "not available");
         return;
     }
+    case K_AUTHOR:   // opt: the author
+        open_author(plugin_of(a), opt_of(a));
+        return;
     case K_LINK: {   // plugin: the credit; opt 0 GitHub, 1 website
         size_t i = plugin_of(a);
         if (i >= kCreditCount) return;
@@ -2126,24 +2143,26 @@ void credits_line(DivBuf& parent, uint32_t text) {
     DivBuf row;
     hrow(row, 0);
     add_label(row, "Made with \xe2\x99\xa5 by ", 14, 0, text);
-    int hover = g_link_hover.load();
+    int64_t hover = g_link_hover.load();
     for (size_t i = 0; i < kCreditCount; i++) {
         if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
-#ifdef __linux__
-        // No press listener for plain text checked on Linux: Phoenix's ghost button instead.
+#if defined(__linux__) || defined(_M_ARM64)
+        // Phoenix's ghost button instead: plain text gets no press listener on Linux (none was
+        // checked there) or on Windows ARM64 (click_actions isn't installed there yet).
         add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
                    action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
-        continue;
-#endif
+#else
         DivBuf link;
         column(link, 0);
         add_text(link, kCredits[i].name);
-        st_text(link, 14, 700, hover == (int)i ? 0x05254fff : 0x0b4fa8ff);   // link blue, darker under the mouse
+        st_text(link, 14, 700, hover == (int64_t)i ? 0x05254fff : 0x0b4fa8ff);   // link blue, darker under the mouse
         ui_inject_add_press(link.b, kPressTag | i);
         ui_inject_add_hover(link.b, kPressTag | i);
         if (uint8_t* S = style_of(link)) S[kCursor] = 5;   // pointer
         add_div(row, link);
+#endif
     }
+    (void)hover;   // (Linux and Windows ARM64: the button shows it)
     add_div(parent, row);
 }
 
@@ -2394,7 +2413,7 @@ void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
 }
 
 // A name is one line on its card: a plugin's own can be as long as it likes.
-const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_text(p.name, 60, 1)); }
+const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_name(p.name)); }
 
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
@@ -2436,15 +2455,57 @@ void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
     add_div(c, head);
 }
 
+// A plugin's authors. A name that came with a Discord id opens that profile when it is clicked; nothing is looked up before.
+// Anybody can write any name and id into a plugin, so next to the ids of one that isn't Cinder's it says so.
+void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
+    const bool links = std::any_of(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; });
+    // Above the names, where they can't push it away.
+    if (links && p.unchecked)
+        add_label(parent, std::count_if(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; }) == 1 ? "The plugin's own file names this profile. Cinder hasn't checked it."
+                                                                                       : "The plugin's own file names these profiles. Cinder hasn't checked them.", 13, 0, g_look.muted);
+    if (!links) {
+        std::string names;
+        for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
+        add_label(parent, pooled(plugin_notes::short_text(names, 200, 1)), 14, 0, g_look.muted);
+    }
+    const int64_t hover = g_link_hover.load();
+    for (size_t at = 0, n; links && (n = authors_on_line(p.authors, at, 60)); at += n) {
+        DivBuf row;
+        hrow(row, 0);
+        for (size_t k = at; k < at + n; k++) {
+            const uint64_t link = p.author_ids[k] ? author_link(i, k) : 0;
+            if (!link) add_label(row, p.authors[k], 14, 0, g_look.muted);
+            else {
+#if defined(__linux__) || defined(_M_ARM64)
+                // (as credits_line: a button where plain text gets no press listener)
+                add_button(row, pooled("cinder-author-" + std::to_string(i) + "-" + std::to_string(k)), p.authors[k], action(K_AUTHOR, i, k), {BV_GHOST, BS_SMALL, -1});
+#else
+                DivBuf name;
+                column(name, 0);
+                add_text(name, p.authors[k]);
+                st_text(name, 14, 600, hover == (int64_t)link ? g_look.text : themes_token(g_app, "text-link", 0x76aff6ff));
+                ui_inject_add_press(name.b, kPressTag | link);
+                ui_inject_add_hover(name.b, kPressTag | link);
+                if (uint8_t* S = style_of(name)) S[kCursor] = 5;   // pointer
+                add_div(row, name);
+#endif
+            }
+            if (k + 1 < p.authors.size()) add_label(row, ", ", 14, 0, g_look.muted);
+        }
+        add_div(parent, row);
+    }
+    (void)hover;   // (Linux and Windows ARM64: the button shows it)
+    if (p.more_authors) add_label(parent, pooled("and " + std::to_string(p.more_authors) + " more"), 14, 0, g_look.muted);
+    if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
+}
+
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
-        std::string names;
-        for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
         add_label(a, "Authors", 16, 600, g_look.text);
-        add_label(a, pooled(plugin_notes::short_text(names, 200, 1)), 14, 0, g_look.muted);
+        plugin_authors(a, p, i);
         add_div(c, a);
     }
     if (!p.options.empty() || !p.components.empty()) {
@@ -2904,10 +2965,16 @@ bool native_page_init(uint8_t* exe) {
     if (!win_dims()) return false;
 #endif
     int from_map = 0;
+#if defined(_M_ARM64)
+    // The thunks (abi_arm64.cpp, 64 for all of Cinder) are taken only after the loop, once every
+    // function the pages need is known to be there: a map with gaps gives up here without using any.
+    bool thunk[F_COUNT] = {};
+#endif
     for (int i = 0; i < F_COUNT; i++) {
         char sym[64];
         snprintf(sym, sizeof sym, "ui_%s", kFns[i]);
         uint8_t* p = cinder_symbol_opt(sym);
+        const bool phoenix = p != nullptr;   // Phoenix's own function (not a stand-in of Cinder's)
         if (p) {
             from_map++;
 #ifndef _WIN32
@@ -2924,9 +2991,14 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&div_flex_col;
         } else if (i == F_ALLOC && (g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc"))) {
             p = (uint8_t*)&win_alloc;
+#if defined(_M_ARM64)
+        } else if (i == F_WNDPROC) {
+            // Only the x64 baseline reads the redraw token off it; on ARM64 the redraws need the
+            // map's fields (ui_redraw_msg, ui_redraw_token) and the pages work without them.
+#endif
 #endif
         } else if (i == F_SW_LABEL && (g_sw_inner_label = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_label"))) {
-            p = (uint8_t*)&sw_label_inlined;
+            p = (uint8_t*)&sw_label_inlined;   // (ARM64: its thunk comes after the loop)
         } else if (i == F_SW_DESC && (g_sw_inner_desc = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_description"))) {
             p = (uint8_t*)&sw_desc_inlined;
         } else if (i == F_SPACING) {
@@ -2948,10 +3020,43 @@ bool native_page_init(uint8_t* exe) {
 #endif
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i]);
+#if defined(_M_ARM64)
+            g_sw_inner_label = g_sw_inner_desc = nullptr;   // not thunked yet: never to be called as they are
+            for (int k = 0; k < i; k++) g_fn[k] = nullptr;
+#endif
             return false;
         }
+#if defined(_M_ARM64)
+        // Windows ARM64: Phoenix's functions return their value through x8 (as on macOS), the calls
+        // here pass the out pointer first: a thunk in between. Not for the ones that return a plain
+        // value (C ABI), nor the window procedure, which is only read.
+        const bool c_abi = i == F_SPACING || i == F_ENTITY_GET || i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL ||
+                           i == F_ALLOC || i == F_WNDPROC;
+        thunk[i] = phoenix && !c_abi;
+#else
+        (void)phoenix;
+#endif
         g_fn[i] = p;
     }
+#if defined(_M_ARM64)
+    {
+        int want = (g_sw_inner_label ? 1 : 0) + (g_sw_inner_desc ? 1 : 0);
+        for (int i = 0; i < F_COUNT; i++) want += thunk[i];
+        const int left = arm64_sret_thunks_left();
+        bool ok = want <= left;
+        if (!ok) vp_log("native page: %d call thunks needed, %d left, native pages off", want, left);
+        for (int i = 0; ok && i < F_COUNT; i++)
+            if (thunk[i]) ok = (g_fn[i] = (uint8_t*)arm64_sret_thunk(g_fn[i])) != nullptr;
+        if (ok && g_sw_inner_label) ok = (g_sw_inner_label = (SwInnerStr)arm64_sret_thunk((void*)g_sw_inner_label)) != nullptr;
+        if (ok && g_sw_inner_desc) ok = (g_sw_inner_desc = (SwInnerStr)arm64_sret_thunk((void*)g_sw_inner_desc)) != nullptr;
+        if (!ok) {
+            if (want <= left) vp_log("native page: out of call thunks, native pages off");   // taken meanwhile
+            for (int i = 0; i < F_COUNT; i++) g_fn[i] = nullptr;
+            g_sw_inner_label = g_sw_inner_desc = nullptr;
+            return false;
+        }
+    }
+#endif
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
     g_text_fields = g_fn[F_FIELD_NEW] && g_fn[F_FIELD_TEXT] && g_fn[F_INPUT_NEW] && g_fn[F_INPUT_PLACEHOLDER] &&
                     g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
@@ -2960,7 +3065,11 @@ bool native_page_init(uint8_t* exe) {
     // the entity and the placeholder for each size they write. 0x310 when the map has no field
     // (maps made before the field existed); 0x328 on canary 2.0.102155 (grown at the end).
     if (g_text_fields) {
+#if defined(_M_ARM64)
+        int64_t ti = cinder_field_opt("ui_text_input_size", -1);   // no older maps here: the field or nothing
+#else
         int64_t ti = cinder_field_opt("ui_text_input_size", (int64_t)kInput);
+#endif
         if (!text_input_size_ok(ti)) {
             vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields",
                    (unsigned long long)ti);
@@ -3309,13 +3418,16 @@ std::string cinder_notif_log_json() {
 // platform/mac/ui_inject_mac.cpp, before JS sees it): true when the id was Cinder's.
 bool native_page_press(uint64_t id, int button) {
     if ((id & kPressMask) != kPressTag) return false;
-    if (button == 0) open_credit((size_t)(id & 0xffff));
+    const uint64_t link = id & ~kPressMask;
+    if (button != 0) return true;
+    if (is_author_link(link)) open_author(author_link_plugin(link), author_link_author(link));
+    else open_credit((size_t)link);
     return true;
 }
 bool native_page_hover(uint64_t id, bool on) {
     if ((id & kPressMask) != kPressTag) return false;
-    int i = (int)(id & 0xffff);
-    int cur = g_link_hover.load();
+    int64_t i = (int64_t)(id & ~kPressMask);
+    int64_t cur = g_link_hover.load();
     if (on) g_link_hover = i;
     else if (cur == i) g_link_hover = -1;
     if (g_link_hover.load() != cur) native_page_request_page_redraw();
