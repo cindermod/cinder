@@ -29,7 +29,8 @@ RUN = {T + n for n in """
     fetch_win_test gateway_events_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     page_parts_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
-    sent_frames_test session_marker_test theme_table_test token_guard_test typing_runs_test user_plugins_test
+    sent_frames_test session_marker_test symbols_reloc_test theme_table_test token_guard_test typing_runs_test
+    user_plugins_test
 """.split()}
 # Only with --vm, and why.
 VM = {
