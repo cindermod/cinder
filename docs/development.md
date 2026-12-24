@@ -67,7 +67,7 @@ in place.
    failed builds until an input changes or you retry with `--retry`.
 
 Look in `%LOCALAPPDATA%\Cinder\launcher.log` if startup fails. Open **Cinder** in User
-Settings or press **Ctrl+Shift+F10**. Settings live in `%LOCALAPPDATA%\Cinder\settings.json`.
+Settings or press **Ctrl+Shift+F10** (Windows only). Settings live in `%LOCALAPPDATA%\Cinder\settings.json`.
 **Backup & Restore** can export a backup or import one from Cinder or Vencord.
 
 ### Launcher options

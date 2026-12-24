@@ -43,7 +43,7 @@ CINDER_PLUGIN_DEV=1 cinder
 
 (On Windows run `set CINDER_PLUGIN_DEV=1` in a Command Prompt and start Cinder from there. On macOS put the variable in front of
 the command that starts Cinder, as on Linux.) Cinder asks whether the plugin may run. Say yes, and it says hello. If it is
-listed but off, switch it on: Discord's User Settings, Cinder, Plugins (or Ctrl+Shift+F10).
+listed but off, switch it on: Discord's User Settings, Cinder, Plugins (or Ctrl+Shift+F10 on Windows).
 
 **4. Change something.** Edit the `showToast` line in `index.tsx` and save. A moment later the new version runs, without
 a restart. The window with `dev` shows what happens:

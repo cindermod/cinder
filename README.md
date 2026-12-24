@@ -24,7 +24,7 @@ and wait for the first installer.
 | Build from source | What works today |
 | --- | --- |
 | [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes don’t work yet on Phoenix 2.0.101989, the newest version. |
-| [Linux x86-64](docs/development.md#linux) | Plugins, themes, menus, slash commands, message decorations and keyboard shortcuts work. LoadingQuotes and replacing Discord's own icons don't yet. |
+| [Linux x86-64](docs/development.md#linux) | Plugins, themes, menus, slash commands, message decorations and keyboard shortcuts work. LoadingQuotes and replacing Discord's own icons don't yet. [Every plugin on Linux](docs/linux-status.md). |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
 Windows ARM64, iOS and Android have no installable builds on this branch.

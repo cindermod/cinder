@@ -15,6 +15,9 @@ Most need another account to test with: "the other account" below.
 
 ## Seen live on Linux
 
+Every feature and plugin, with how it compares with Windows, is in [linux-status.md](linux-status.md). This is the longer record of the
+checks that took more than a look.
+
 In Discord's own Linux client with Cinder, logged in to a made-up account on the [live rig](../runtime/test/live/README.md):
 offline, X11, drawn by the CPU. "Both" is 2.0.102170 and 2.0.101989. What isn't in this table was not seen, and a
 Windows check below is not done by it.
@@ -25,7 +28,9 @@ Windows check below is not done by it.
 | Notices (text, button, close, queue, after channel changes), instant delivery of Cinder's own events | both |
 | Cinder's slash commands at Enter, the "/" picker, a refused message stays in the box | both |
 | Text and dates put in the message box; StickerPaste, GifPaste, CharacterCounter, NoMaskedUrlPaste | both |
-| FavoriteEmojiFirst, NoServerEmojis; BetterUploadButton's menu (the upload itself only up to Discord's file dialog) | 2.0.102170; the menu both |
+| FavoriteEmojiFirst, NoServerEmojis; BetterUploadButton's menu | 2.0.102170; the menu both |
+| Files through a dialog (zenity): BetterUploadButton, AddAttachments, VoiceMessages, exporting and importing the settings | both |
+| BetterSessions' new session as a desktop notification (dunst), ValidUser, PauseInvitesForever, FakeProfileThemes, ShowHiddenThings | both |
 | Message decorations, ShowMeYourName, IrcColors, ReplyTimestamp, ShowAllMessageButtons, pictures in text | both |
 | RevealAllSpoilers (Ctrl+click), DontRoundMyTimestamps | 2.0.101989 |
 | ImageLink in messages (both) and replies; AlwaysTrust's download check; NoUnblockToJump from a reply | 2.0.102170 |
@@ -49,7 +54,7 @@ are kept (8 MB, or five minutes), and MessageLogger keeps messages. Cinder as in
 
 Not seen: anything one hears (NotificationVolume, SecretRingToneEnabler, VolumeBooster above 200 %), SpotifyCrack
 and SpotifyControls with a real player, NoSystemBadge in a real tray, a real graphics card, compact message display, message
-requests, Cinder's keys on Wayland, a file picked through a desktop's file dialog.
+requests, Cinder's keys on Wayland, kdialog.
 
 ## NoOnboardingDelay (stock: nothing to check in Cinder)
 

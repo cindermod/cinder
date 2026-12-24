@@ -1,6 +1,6 @@
 """Short descriptions when the upstream description promises more than the port."""
 NOTES = {
-    'AccountPanelServerProfile': 'Opens your server profile from the account panel. Disabled on build 2.0.101989.',
+    'AccountPanelServerProfile': 'Opens your server profile from the account panel.',
     'AlwaysTrust': 'Suppresses some link and file warnings. This removes a safety check when opening unfamiliar content.',
     'AutoDNDWhilePlaying': 'Changes your status during a detected game and restores it afterwards. Still needs a live check.',
     'BetterGifPicker': 'Starts the GIF picker on favourites. Still needs a live check.',
@@ -8,7 +8,7 @@ NOTES = {
     'BetterSearch': 'Accepts extra search filters typed by hand. No autocomplete for those filters.',
     'BlurNSFW': 'Makes attachments in age-restricted channels click-to-reveal. Hover reveal is unavailable.',
     'CallTimer': 'Shows call duration in the voice panel. The member hover card has no timer.',
-    'CustomIdle': 'Can prevent automatic idle status. Custom times work on supported Windows builds only. Still needs a live check.',
+    'CustomIdle': 'Can prevent automatic idle status. Custom times work on Windows and Linux.',
     'CustomRPC': 'Displays a custom activity starting with the next presence update.',
     'ExpressionManager': 'Copies emoji and stickers through a dialog. Some sticker actions are missing.',
     'FakeProfileThemes': 'Shows profile colours. There is no editor yet.',
@@ -31,7 +31,7 @@ NOTES = {
     'ReviewDB': 'Shows user and server reviews in read-only mode.',
     'RoleColorEverywhere': 'Colours mentions, voice lists and role headers. Polls and reactions keep their usual colours.',
     'ShikiCodeblocks': 'Themes the built-in code highlighting. Language icons are missing.',
-    'ShowHiddenThings': 'Shows timeout information. Other indicators are unavailable.',
+    'ShowHiddenThings': 'Shows timeouts, and paused invites in the server menu. There is no mod view yet.',
     'SpotifyCrack': 'Prevents automatic pausing. Other features of the original plugin are unavailable.',
     'TypingIndicator': 'Shows typing dots on voice rows. Most text rows still lack indicators.',
     'TypingTweaks': 'Adds role colours and avatars to typing indicators. On macOS only colours work.',

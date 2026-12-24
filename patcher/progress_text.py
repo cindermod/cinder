@@ -262,7 +262,7 @@ DESCRIPTIONS = {
     "menu_chain_set_click": "the emoji menu click setter",
     "menu_chain_push": "the add-an-emoji-menu-item helper",
     "menu_chain_alloc": "the emoji menu memory helper",
-    "menu_emoji_records_build": "the emoji picker's right-click menu",
+    "menu_emoji_records_build": "the emoji picker's own menu",
     "menu_emoji_records_click": "clicks in the emoji picker's menu",
     "menu_emoji_records_click_2": "clicks in the other emoji menu",
     "menu_role_item": "the role menu item",
