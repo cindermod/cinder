@@ -16,10 +16,14 @@ import linux  # noqa: E402
 KEY = "100 1700000000 42|200 1700000000 43"   # a stamp as the shell launcher writes it
 
 
+# a helper of the launcher can still be writing when the test is over
+LATE = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}
+
+
 @contextlib.contextmanager
 def temp_root():
     saved = dict(os.environ)
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         os.environ["HOME"] = os.environ["USERPROFILE"] = t
         os.environ.pop("XDG_DATA_HOME", None)
         os.environ.pop("XDG_CONFIG_HOME", None)
@@ -231,6 +235,8 @@ def test_exited_from_the_command_line():
 def handler_home(h, desktop_id="com.discord.libdiscord"):
     conf = {"launcher": os.path.join(h.home, ".local", "bin", "cinder"), "desktop_id": desktop_id}
     linux.save_conf(h.root, conf)
+    os.makedirs(os.path.dirname(conf["launcher"]), exist_ok=True)
+    open(conf["launcher"], "w").close()
     apps = linux.apps_dir()
     os.makedirs(apps, exist_ok=True)
     path = os.path.join(apps, f"{desktop_id}.url-handler.desktop")
@@ -260,6 +266,21 @@ def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
         assert open(path).read() == want
         assert err.getvalue().count("pointed back") == 2, err.getvalue()
         assert t[0] == 10.0 and not os.path.exists(path + ".cinder")
+
+
+def test_relink_ends_with_an_uninstall():
+    """It runs for two minutes: a Cinder uninstalled meanwhile must not get its link handler back."""
+    with temp_root() as h:
+        conf, path = handler_home(h)
+        t = [0.0]
+
+        def sleep(s):
+            t[0] += s
+            for gone in (conf["launcher"], path):
+                if os.path.exists(gone):
+                    os.remove(gone)
+        assert linux.relink(h.root, secs=10, poll=2.0, sleep=sleep, clock=lambda: t[0]) == 0
+        assert t[0] == 2.0 and not os.path.exists(path)
 
 
 def test_relink_does_nothing_without_menu_entries():

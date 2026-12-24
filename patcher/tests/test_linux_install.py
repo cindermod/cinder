@@ -4,7 +4,7 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time, types
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time, types, unittest.mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -13,11 +13,15 @@ import linux  # noqa: E402
 ELF = b"\x7fELF" + b"\0" * 60
 
 
+# a helper of the launcher can still be writing when the test is over
+LATE = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}
+
+
 @contextlib.contextmanager
 def temp_home():
     """A temp home with Cinder's data folder; the environment and linux.REPO come back after."""
     saved_env, saved_repo, saved_call = dict(os.environ), linux.REPO, subprocess.call
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         os.environ["HOME"] = os.environ["USERPROFILE"] = t   # (expanduser reads USERPROFILE on Windows)
         for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER", "CINDER_SCAN"):
             os.environ.pop(k, None)
@@ -526,6 +530,23 @@ def test_the_menu_does_not_get_two_discords():
         assert "\nName=Discord (Cinder)\n" in text and linux.is_ours(entry)
         # keys of the entry itself come before its first action
         assert text.index("Actions=safe;") < text.index("[Desktop Action safe]") and '\nExec="/bin/cinder" --safe\n' in text
+
+
+def test_the_menu_entry_has_an_icon():
+    """Discord's new app brings none: its name alone would show as an empty square."""
+    def icon():
+        linux.write_desktop(h.root, "/bin/cinder", {})
+        text = open(os.path.join(linux.apps_dir(), "com.discord.libdiscord.desktop")).read()
+        return text.split("\nIcon=")[1].split("\n")[0]
+    with temp_home() as h, unittest.mock.patch.dict(os.environ, {"XDG_DATA_DIRS": os.path.join(h.home, "usr")}):
+        ours = os.path.join(linux.app_dir(h.root), linux.ICON)
+        assert icon() == "com.discord.libdiscord"
+        write(ours, "<svg/>")
+        assert icon() == ours and ours in linux.our_files(linux.app_dir(h.root))
+        write(os.path.join(h.home, "usr", "pixmaps", "discord.png"), "")
+        assert icon() == "discord"
+        write(os.path.join(os.path.dirname(linux.apps_dir()), "icons", "hicolor", "256x256", "apps", "com.discord.libdiscord.png"), "")
+        assert icon() == "com.discord.libdiscord"
 
 
 def test_links_stay_with_the_regular_discord_alongside():

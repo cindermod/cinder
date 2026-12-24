@@ -1274,6 +1274,8 @@ def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monoto
     want = URL_HANDLER.format(launcher=launcher_path(conf), id=desktop_id(conf))
     end = clock() + secs
     while True:
+        if not os.path.isfile(launcher_path(conf)):   # uninstalled meanwhile: the link handler went with it
+            return 0
         try:
             with open(path) as f:
                 have = f.read()
@@ -1612,7 +1614,7 @@ Name={name}
 Comment=Discord with Cinder
 Exec="{launcher}" %U
 TryExec={launcher}
-Icon={id}
+Icon={icon}
 Categories=Network;InstantMessaging;
 StartupWMClass={id}
 MimeType=x-scheme-handler/discord;
@@ -1684,6 +1686,9 @@ def git_version(src):
 LICENSE_TEXTS = ("LICENSE", "THIRD_PARTY_NOTICES.md")   # in the bundle and the checkout, next to patcher/
 
 
+ICON = "dev.inimi.Cinder.svg"   # in the bundle; in the checkout in install/linux-pkg
+
+
 def copy_app(root, runtime, scanner):
     """libcinder.so, cinder-scan and the patcher (app_modules) into <root>/app, replaced as a whole."""
     app = app_dir(root)
@@ -1714,6 +1719,9 @@ def copy_app(root, runtime, scanner):
     for name in LICENSE_TEXTS:   # they belong with the programs: the bundle they came in is deleted
         if os.path.isfile(os.path.join(REPO, name)):
             shutil.copy2(os.path.join(REPO, name), new)
+    icon = next((p for p in (os.path.join(REPO, ICON), os.path.join(REPO, "install", "linux-pkg", ICON)) if os.path.isfile(p)), None)
+    if icon:
+        shutil.copy2(icon, new)
     old = app + ".old"
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(app):
@@ -1967,6 +1975,19 @@ def give_back_links(conf, names):
         log(f"{path} still names {', '.join(sorted(gone.intersection(apps)))} for discord:// links: {e}")
 
 
+def menu_icon(root, name):
+    """The menu entry's icon: Discord's own when an installed Discord brought one, else Cinder's. The new desktop app
+    comes without one, and a name nobody knows shows as an empty square."""
+    data = [os.path.dirname(apps_dir()), *(os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]
+    for icon in (name, "discord"):
+        for d in data:
+            if d and (glob.glob(os.path.join(glob.escape(d), "icons", "*", "*", "apps", icon + ".*"))
+                      or glob.glob(os.path.join(glob.escape(d), "pixmaps", icon + ".*"))):
+                return icon
+    ours = os.path.join(app_dir(root), ICON)
+    return ours if os.path.isfile(ours) else name
+
+
 def write_desktop(root, launcher, conf):
     """The menu entry and the discord:// handler under Phoenix's own desktop id, so they replace
     Phoenix's; files Cinder did not write are saved in <root>/backup first (keep.py): the first one is what
@@ -1984,7 +2005,8 @@ def write_desktop(root, launcher, conf):
             keep.keep(path, own_backup(root, "applications"), name)
     for name in names:
         put_file(os.path.join(apps, name),
-                 (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf), name=name_shown))
+                 (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf), name=name_shown,
+                                                                                      icon=menu_icon(root, desktop_id(conf))))
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
     if shutil.which("xdg-mime"):
@@ -2377,7 +2399,7 @@ def our_files(folder):
         if os.path.isdir(folder) and not os.path.islink(folder):
             names = [n for n in sorted(os.listdir(folder)) if RUNTIME_SAID.fullmatch(n)] + names
     else:
-        names = [SCANNER, "VERSION", *LICENSE_TEXTS]
+        names = [SCANNER, "VERSION", *LICENSE_TEXTS, ICON]
         modules, cache = our_modules(folder), os.path.join(folder, "patcher", "__pycache__")
         names += [f"patcher/{m}.py" for m in sorted(modules)]
         if os.path.isdir(cache) and not os.path.islink(cache):
@@ -2714,6 +2736,9 @@ def status(root):
 _OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|do not match this build")
 
 
+OFF_SHOWN = 8
+
+
 def print_health(root):
     """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp)
     for hooks and failed lookups, and the lines of the last start's log that turn a part off."""
@@ -2748,9 +2773,12 @@ def print_health(root):
     except OSError:
         return
     if lines:
-        print(f"  off        {len(lines)} parts off at the last start (vpcore.log):")
-        for line in dict.fromkeys(lines):
+        print(f"  off        {len(lines)} parts that this Discord build doesn't have, or where Cinder isn't sure (vpcore.log):")
+        said = list(dict.fromkeys(lines))
+        for line in said[:OFF_SHOWN]:
             print(f"             {line[:140]}")
+        if len(said) > OFF_SHOWN:
+            print(f"             ... {len(said) - OFF_SHOWN} more there. A plugin that needs one of them says so on its settings page")
 
 
 def doctor_helpers():
