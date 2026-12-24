@@ -75,7 +75,7 @@ check("native side keyed to the plugin, its setting and its helper",
     [true, true, true, true]);
 for (const sym of ["emoji_search", "emoji_rows_drop"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
-        [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "w", "")`)], [true, true]);
+        [native.includes(`cinder_symbol_opt("${sym}")`), decls.includes(`("${sym}", "wl", "")`)], [true, true]);
 check("rows of another shape: still cut to the limit", /if \(!read_rows\(ptr, len, kinds\.data\(\), ids\.data\(\)\)\) return truncate\(v, len, ptr, limit\);/.test(native), true);
 check("currentServer: the search's 3rd argument (its channel) picks the server", /filter\(\(RVec\*\)a1, shown, a3,/.test(native) && /nse::current\(g_guilds, channel\)/.test(native), true);
 check("the search runs without its row limit, then the filter applies it", /g_orig\(a1, a2, a3, a4, a5, a6, a7, a8, a9, 0, a11, a12\);\s+filter\(\(RVec\*\)a1, shown, a3, \(size_t\)a10\)/.test(native), true);

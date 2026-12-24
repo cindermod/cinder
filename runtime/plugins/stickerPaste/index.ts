@@ -8,7 +8,7 @@
  * Cinder port of Vencord's StickerPaste (Devs.ImBanana).
  *
  * Vencord patches Discord's "attach this sticker or send it now?" check; here Cinder's
- * stickerToDraft hook answers the same check in Phoenix (ui/composer_sticker.cpp, Windows only for
+ * stickerToDraft hook answers the same check in Phoenix (ui/composer_sticker.cpp, Windows and Linux for
  * now). Where the hook is not there the sticker is sent at once, as without the plugin.
  */
 

@@ -76,12 +76,16 @@ static uint64_t ask(uint64_t source, uint64_t answer, bool js) {
 }
 
 int main() {
+#ifdef CINDER_TEST_CHECKED_BUILDS   // Windows: only the builds compared; Linux: where the scanner has the symbol
     for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
         g_build = other;
         CHECK(!composer_sticker_install());
         CHECK(g_hooks.empty());
     }
     g_build = "phoenix-2.0.101989";
+#else
+    g_build = "linux-000000000000";
+#endif
     g_symbol = false;
     CHECK(!composer_sticker_install() && g_hooks.empty());
     g_symbol = true;

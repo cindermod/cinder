@@ -2280,7 +2280,7 @@
         } catch { }
     }
 
-    // A Cinder command typed on a desktop core without the Enter hook (Linux): Phoenix sends its text as a message,
+    // A Cinder command typed on a desktop core without the Enter hook (a Linux build where it is not found): Phoenix sends its text as a message,
     // for everybody to read. It runs from that request, which is refused (REFUSED above), so Phoenix shows the text as
     // not sent, to this user only. Never on a core with the hook: Enter had the text already.
     // The same request again (its nonce: Phoenix tries once more, or the user presses Retry) runs nothing twice.

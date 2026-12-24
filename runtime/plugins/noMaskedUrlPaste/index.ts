@@ -12,7 +12,7 @@
  * selection-is-expanded branch of its paste handler; on Phoenix the rich text editor's
  * paste-a-link hook is told the pasted text is not a link, so the paste goes in as it is).
  * The editor is Phoenix's native UI, so the work is in this plugin's native.cpp (Cinder's
- * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled. Windows only
+ * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled. Windows and Linux
  * for now.
  */
 
