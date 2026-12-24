@@ -25,7 +25,7 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 
 # Harmless on any PC: they write at most into runtime\out.
 RUN = {T + n for n in """
-    broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test fetch_policy_test
+    broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test features_test fetch_policy_test
     fetch_win_test gateway_events_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     oneko_test page_parts_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
@@ -63,7 +63,7 @@ ELSEWHERE = {T + n for n in """
     accountpanel_native_test authorcolor_native_test channelclick_native_test composer_native_test
     composersticker_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test
-    hook_stack_args_test hover_colors_test http_guard_test image_policy_test js_budget_test js_lock_test json_get_test
+    hook_stack_args_test hover_colors_test http_guard_test image_policy_test js_budget_test js_lacks_test js_lock_test json_get_test
     json_head_test key_settle_test linux_image_test linux_minhook_test linux_modes_test linux_notify_test linux_spawn_test
     linux_vcnarrator_test log_clean_test log_file_test menu_item_style_test modal_queue_test name_colors_test
     nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
