@@ -66,7 +66,7 @@ ELSEWHERE = {T + n for n in """
     linux_modes_test linux_notify_test linux_spawn_test linux_vcnarrator_test log_clean_test log_file_test
     modal_queue_test name_colors_test nopendingcount_native_test notice_id_test notice_native_test
     notificationvolume_native_test overrideforumdefaults_native_test refresh_gate_test relaunch_test render_lines_test
-    secretringtone_native_test seh_test spoilers_native_test symbols_test user_modules_test utf8_text_test
+    safe_mode_test secretringtone_native_test seh_test spoilers_native_test symbols_test user_modules_test utf8_text_test
 """.split()}
 # Not tests of their own: parts of others, and the website's example (website/check_examples.py runs it).
 NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", "website/examples/test/byteCount_test.cpp"}

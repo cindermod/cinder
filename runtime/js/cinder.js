@@ -341,6 +341,8 @@
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && onByDefault(p));
     }
+    // In a start without plugins (core/safe_mode.h): those the user has on that would protect something.
+    const savedProtectors = () => plugins.filter(p => !requiredOf(p) && protects(p.name) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
     // nothing is missing (always on a desktop core).
     function hostNotes(p) {
@@ -358,7 +360,7 @@
     const host = {
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
-        usable: hostUsable, notes: hostNotes, offWanted,
+        usable: hostUsable, notes: hostNotes, offWanted, savedProtectors,
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------

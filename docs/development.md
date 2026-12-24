@@ -155,6 +155,7 @@ if Phoenix changes it.
 | `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
+| `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
 
 ### Startup and recovery
 
@@ -162,9 +163,9 @@ Cinder loads its shared library with `LD_PRELOAD` in the main process only. The 
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
 
-A scan failure or a two-minute timeout starts regular Discord. Two failed scans of the
-same build, or two crashes within 90 seconds of startup, can keep Cinder off until
-an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
+A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
+seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the
+same build fail, Cinder stays off until an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
 reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
 update Phoenix first. The next launch checks the new build.
 

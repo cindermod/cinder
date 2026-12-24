@@ -467,9 +467,17 @@ and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of P
 runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
 and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
 the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
-remembered). At the limit (2 in a row) `linux.py` writes `runtime/stock` (the stamp and why), which
-the script reads without Python: Discord starts without Cinder, with one notification a day
-(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. There is no question
+remembered). What a start that ended leads to is one table, `decide` in `patcher/linux_crash.py`:
+
+- 2 crashes in a row: Discord starts again at once with `CINDER_SAFE_MODE=crashed`, which is safe mode: the
+  runtime loads, but no user plugin, no theme, and of the built-in plugins only those Cinder needs
+  (`cinder_broken_needed_plugin`: Settings, Updater, NoTrack). `cinder --safe` asks for the same (`CINDER_SAFE_MODE=asked`). Nothing is
+  written to the settings. A start in safe mode that lasts leaves the count one below the limit.
+- a crash in safe mode: `linux.py` writes `runtime/stock` (the stamp and why), which
+  the script reads without Python: Discord starts without Cinder, with one notification a day
+  (`runtime/told`), until the stamp changes or `cinder --retry` deletes both.
+
+There is no question
 as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
@@ -533,7 +541,7 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 
 Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), and a
 rollback after a release that installs and scans fine but crashes at start (the crash fallback
-starts Discord without Cinder instead).
+above applies instead).
 
 ## macOS
 

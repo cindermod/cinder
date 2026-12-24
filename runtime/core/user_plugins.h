@@ -319,6 +319,8 @@ struct Host {
     std::function<std::string(const std::string& name)> why;         // ... and the reason, or ""
     std::function<bool(const std::string& text)> write_record;
     std::function<void()> changed;                                   // questions() has something new
+    bool safe = false;                                               // every plugin is off for this start (core/safe_mode.h)
+    std::function<bool(const std::string& name)> saved_on;           // ... and what its switch says: on isn't asked then
 };
 
 // Which user plugins run, what the user is asked, and what is remembered. Used on the JS thread or, before it
@@ -344,6 +346,7 @@ public:
         record = std::move(s.record);
         for (auto& [files, what] : s.plugins) items.push_back({std::move(files), what, {}});
         for (Item& u : items) {
+            if (host.safe) u.what = Load::Held;   // none runs, none is asked about, and nothing is written about them
             if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
             if (u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
             const nlohmann::json e = entry_of(record, u.files.key);
@@ -356,7 +359,8 @@ public:
             for (nlohmann::json& a : about) {
                 std::string name = text_of(a, "name");
                 a.erase("off");
-                if (u.what == Load::Held) a["off"] = off_text(u);
+                if (host.safe) a["enabledByDefault"] = flag_of(e, "allowed") && (flag_of(e, "fresh") || flag_of(e, "turnOn"));   // on without a switch of its own yet
+                else if (u.what == Load::Held) a["off"] = off_text(u);
                 any = any || host.on(name);
                 by_name.emplace(name, &u - items.data());
                 stubs.push_back(a);
@@ -365,10 +369,11 @@ public:
             if (u.what == Load::Ask) {
                 ask(u);
                 if (u.files.hash.empty()) record.plugins[u.files.key] = {{"big", true}};
-            } else vp_log("js: user plugin %d is %s", number(u), u.what == Load::Held ? "off in this version of Discord, not loaded"
+            } else vp_log("js: user plugin %d is %s", number(u), host.safe ? "off for this start, not loaded"
+                          : u.what == Load::Held ? "off in this version of Discord, not loaded"
                           : u.what == Load::Off ? "off, not loaded" : "not allowed, not loaded");
         }
-        if (s.keep && dump(record) != d.record) save();
+        if (!host.safe && s.keep && dump(record) != d.record) save();
     }
 
     // Before the plugin of this name starts or stops: one whose code has not run is loaded or asked about when it is switched on.
@@ -376,6 +381,10 @@ public:
         auto it = by_name.find(name);
         if (it == by_name.end()) return;
         Item& u = items[it->second];
+        if (host.safe) {
+            if (host.has_switch(name) && !host.saved_on(name)) kept_off(u);
+            return;
+        }
         if (host.on(name)) seen_on.insert(name);
         else if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
         if (u.ran || u.allowed_now || u.what == Load::Held) return;
@@ -446,6 +455,16 @@ private:
         if (!flag_of(e, "fresh") && !flag_of(e, "turnOn")) return;
         record.plugins[u.files.key].erase("fresh");
         record.plugins[u.files.key].erase("turnOn");
+        save();
+    }
+
+    // Switched off while no plugin runs. One that was allowed but never got through its first run has no switch that
+    // the next start would look at, so its yes goes: switched on again, it is asked about.
+    void kept_off(Item& u) {
+        const nlohmann::json e = entry_of(record, u.files.key);
+        if (!names_of(e).empty()) return switched_off(u);
+        if (!flag_of(e, "allowed")) return;
+        record.plugins[u.files.key]["allowed"] = false;
         save();
     }
 

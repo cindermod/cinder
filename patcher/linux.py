@@ -31,6 +31,7 @@ The `cinder` launcher:
   cinder --rescan      scan Discord again (normally automatic after a Discord update)
   cinder --update      rebuild and reinstall from the checkout it was installed from
   cinder --uninstall   remove the launcher and menu entries (settings stay; --purge removes them)
+  cinder --safe        start Discord with Cinder's plugins and themes off, this once (nothing saved changes)
   cinder --retry       forget crashes at start and failed scans, then start Discord with Cinder
   cinder --update-now  a release install: check for a new Cinder now; it goes in at the next start
   cinder --updates M   a release install: auto (install new releases), notify (default) or off
@@ -44,8 +45,9 @@ At each start the launcher compares Phoenix and the runtime with the last scan (
 starts Discord right away when nothing changed. After a Discord update it scans the new binary once
 (cinder-scan, the Rust scanner in ../scanner; a few seconds, with a notification) and caches the
 result per binary hash. Discord runs as the launcher's child: if it crashes within CRASH_SECS of
-the start CRASH_LIMIT times in a row, or the scan fails in itself FAIL_LIMIT times in a row, later
-starts go without Cinder (with one notification a day) until Discord or Cinder changes.
+the start CRASH_LIMIT times in a row, it starts again with plugins and themes off. If it crashes like that too, or the scan fails in itself
+FAIL_LIMIT times in a row, later starts go without Cinder (with one notification a day) until Discord
+or Cinder changes.
 
 PATH (--phoenix) is the Phoenix folder (the one with discord-packaging.json) or any executable in
 it. Without it: $CINDER_PHOENIX, then the install chosen last time, then the folder install.sh
@@ -60,6 +62,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 import keep  # noqa: E402  (backups: written once, never over another)
+import linux_crash  # noqa: E402  (what a crash at start leads to: a small table)
 from keep import PART  # noqa: E402
 from buildinfo import sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
@@ -74,13 +77,15 @@ PHOENIX_LOG = os.path.expanduser("~/.local/state/discord-phoenix/logs/discord-de
 EXIT_RELOCATED = 3   # --scan-only: the launcher was rewritten for a moved Phoenix; run it again
 EXIT_SCAN_FAILED = 4   # --scan-only: cinder-scan ran and failed on this Discord build (ScanFailed)
 EXIT_STOCK = 5         # --exited: Discord crashed at start once too often; start it without Cinder now
+EXIT_SAFE = 7          # --exited: start it again now with plugins and themes off
 # Crash at start (docs/updater.md "Crash loop"): the launcher runs Discord as its child and reports
 # how it ended (--exited). Gone within CRASH_SECS by a crash counts one crash for the stamp (this
-# Phoenix and this runtime); CRASH_LIMIT in a row and Discord starts without Cinder until either
-# changes or `cinder --retry`. A scan that fails in itself the same way FAIL_LIMIT times in a row is
-# remembered the same way, so the next start does not scan for up to SCAN_TIMEOUT to fail again.
+# Phoenix and this runtime); linux_crash.py says what CRASH_LIMIT in a row lead to. In the end Discord
+# starts without Cinder until either changes or `cinder --retry`. A scan that fails in itself the same way
+# FAIL_LIMIT times in a row is remembered the same way, so the next start does not scan for up to
+# SCAN_TIMEOUT to fail again.
 CRASH_SECS = 90
-CRASH_LIMIT = 2
+CRASH_LIMIT = linux_crash.CRASH_LIMIT
 FAIL_LIMIT = 2
 STATE = "launcher-state.json"   # {"crashes": {stamp: {"count"}}, "failed": {stamp: {"count", "why"}}}
 STOCK = "stock"                 # <data>/runtime/stock: "stamp\nwhy\n", read by the shell launcher
@@ -971,38 +976,45 @@ def exit_kind(rc):
     return "exit"
 
 
-def exited(root, key, rc, secs, tell=None):
+def exited(root, key, rc, secs, tell=None, safe=False):
     """--exited: the shell launcher's report on the Discord with Cinder it started (stamp key, exit
-    status rc, after secs seconds). Ended within CRASH_SECS by a crash: one more crash in a row for
-    key; at CRASH_LIMIT, runtime/stock makes later starts go without Cinder and EXIT_STOCK asks for
-    Discord without Cinder now. A run of CRASH_SECS or more, or any other exit, clears the count; a
-    kill leaves it. Counts of other stamps (an older Discord or Cinder) are dropped."""
+    status rc, after secs seconds; safe: with plugins and themes off). Ended within CRASH_SECS by a crash:
+    one more crash in a row for key; linux_crash.decide says what follows. EXIT_SAFE and EXIT_STOCK ask
+    for another start now, with plugins off or without Cinder (runtime/stock then keeps later starts so).
+    A run of CRASH_SECS or more, or any other exit, ends the count; a kill leaves it. Counts of other stamps (an older Discord or Cinder) are dropped."""
     st = load_state(root)
     kind = "good" if secs >= CRASH_SECS else exit_kind(rc)
     old = st["crashes"].get(key, {}).get("count", 0)
-    st["crashes"] = {key: {"count": old}} if old else {}
+    act, n = linux_crash.decide(kind, old, safe=safe)
+    st["crashes"] = {key: {"count": n, **({"at": int(time.time())} if kind == "crash" else {})}} if n else {}
     st["failed"] = {}   # Discord started with Cinder for key: its scan worked
-    if kind == "killed":
-        log(f"Discord was ended from outside (exit {rc}) after {secs} s; crash count unchanged")
-        save_state(root, st)
-        return 0
-    if kind != "crash":
-        if old:
-            log(f"Discord with Cinder ran {secs} s (exit {rc}): crash count cleared")
-        st["crashes"] = {}
-        save_state(root, st)
-        return 0
-    n = old + 1
-    st["crashes"] = {key: {"count": n, "at": int(time.time())}}
     save_state(root, st)
-    log(f"Discord with Cinder crashed at start (exit {rc} after {secs} s, {n} of {CRASH_LIMIT}); see vpcore.log")
-    if n < CRASH_LIMIT:
+    if act == linux_crash.KEEP:
+        log(f"Discord was ended from outside (exit {rc}) after {secs} s; crash count unchanged")
+        return 0
+    if act == linux_crash.FINE:
+        if old:
+            log(f"Discord with Cinder{' (plugins off)' if safe else ''} ran {secs} s (exit {rc}): "
+                + ("one more crash turns plugins off again" if n else "crash count cleared"))
+        return 0
+    log(f"Discord with Cinder{' (plugins off)' if safe else ''} crashed at start (exit {rc} after {secs} s, "
+        f"{n} in a row); see vpcore.log")
+    if act == linux_crash.COUNT:
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
+    tell = tell or notify
+    if act == linux_crash.SAFE:
+        log(f"{why}: it starts again with plugins and themes off")
+        tell("Cinder's plugins and themes are off this time",
+             f"{why}. In Cinder's settings, turn off what you added or changed last, then restart Discord.")
+        return EXIT_SAFE
+    if safe:
+        why += ", also with plugins off"
     write_stock(root, key, why)
     retry = cinder_command(load_conf(root)) + " --retry"
     log(f"{why}: it starts without Cinder until Discord or Cinder updates ({retry} to try again)")
-    (tell or notify)("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates; now: {retry}")
+    tell("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates. To try now: right-click its "
+         f"icon in the app menu, or run {retry}")
     return EXIT_STOCK
 
 
@@ -1091,6 +1103,7 @@ if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
       --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --safe) shift ;;
    esac
    notify-send -a Cinder "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder." 2>/dev/null
    exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
@@ -1100,6 +1113,17 @@ case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    --retry) shift; rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json" ;;
+   # Plugins and themes off for this one start (CINDER_SAFE_MODE: runtime/core/safe_mode.h). CINDERLAUNCH_SAFE stays
+   # over this script's own exec, until unlock. The crashes counted so far stay: another one now means without Cinder.
+   --safe)
+      shift
+      if CINDER_DATA_DIR="$data" "$py" "$cli" --running </dev/null 2>/dev/null; then
+         echo "cinder: Discord is still running. Quit it completely, then try again." >&2
+         notify-send -a Cinder "Discord is still running" "Quit it completely, then start it with plugins off again." 2>/dev/null
+         exit 1
+      fi
+      rm -f "$rt/stock" "$rt/told"
+      export CINDERLAUNCH_SAFE=asked ;;
 esac
 # Discord without Cinder, by Cinder's choice (paused, a failed scan, crashes at start). Discord then
 # points discord:// at itself; `linux.py --relink` points it back at this script while it starts,
@@ -1146,7 +1170,8 @@ want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/d
 unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
    [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
    exec 9>&-
-   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED
+   safe="${{CINDERLAUNCH_SAFE:-}}"
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_SAFE
 }}
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
@@ -1200,7 +1225,7 @@ fi
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
-      notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates; now: $cinder --retry" 2>/dev/null
+      notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: right-click its icon in the app menu, or run $cinder --retry" 2>/dev/null
       : >"$rt/told"
    fi
    stock "$@"
@@ -1232,9 +1257,18 @@ pre=
 # (docs/updater.md "Crash loop"); signals to this script go on to it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
 t0=$(date +%s)
-CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
+CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} CINDER_SAFE_MODE="$safe" \\
    "$bin" "$@" &
 pid=$!
+# Crashes counted: a start that lasts ends that right then, not when Discord closes, because a
+# logout or a power cut can end this script without a word.
+watch=
+if [ -f "$data/launcher-state.json" ]; then
+   ( sleep {crash_secs}
+     kill -0 $pid 2>/dev/null || exit 0
+     said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" 0 {crash_secs} $safe >"$said" 2>&1; say "$said" ) </dev/null >/dev/null 2>&1 &
+   watch=$!
+fi
 trap 'kill -s TERM $pid 2>/dev/null' TERM
 trap 'kill -s HUP $pid 2>/dev/null' HUP
 trap 'kill -s TERM $pid 2>/dev/null' INT
@@ -1244,15 +1278,17 @@ while :; do
    kill -0 $pid 2>/dev/null || break   # (a trapped signal ends the wait, not Discord)
 done
 trap - TERM HUP INT
+[ -n "$watch" ] && kill $watch 2>/dev/null
 # linux.py counts it (launcher-state.json): only after a start that ended within {crash_secs} s with
 # something other than 0 (0: a second Discord handed its link to the first), or to clear a count.
 secs=$(($(date +%s) - t0))
 if {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher-state.json" ]; then
    said=$(note)
-   CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" "$rc" "$secs" </dev/null >"$said" 2>&1
+   CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" "$rc" "$secs" $safe </dev/null >"$said" 2>&1
    told=$?
    say "$said"
    [ $told = {exit_stock} ] && stock "$@"   # the crash limit: Discord without Cinder now
+   [ $told = {exit_safe} ] && [ -f "$0" ] && CINDERLAUNCH_SAFE=crashed exec "$0" "$@"   # before that: plugins and themes off
 fi
 exit $rc
 """
@@ -1268,7 +1304,17 @@ Categories=Network;InstantMessaging;
 StartupWMClass={id}
 MimeType=x-scheme-handler/discord;
 Terminal=false
-""" + MARK + "\n"
+Actions=cinder-safe;cinder-retry;
+""" + MARK + """
+
+[Desktop Action cinder-safe]
+Name=Start with Cinder's plugins off
+Exec="{launcher}" --safe
+
+[Desktop Action cinder-retry]
+Name=Try again with Cinder
+Exec="{launcher}" --retry
+"""
 # Byte for byte what the runtime writes back while Discord runs (platform/linux/os.cpp
 # restore_url_handler), since Phoenix rewrites this file at every start.
 URL_HANDLER = """[Desktop Entry]
@@ -1392,7 +1438,7 @@ def write_launcher(conf, root):
                            linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
-                           crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
+                           crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK, exit_safe=EXIT_SAFE,
                            relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
@@ -1812,7 +1858,7 @@ MODULE_LIST = "cinder-modules.txt"   # <app>: the modules copy_app put into patc
 APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libcinder.so", MODULE_LIST)   # (the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_crash linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
@@ -2158,7 +2204,8 @@ def status(root):
         print(f"  stock      Discord starts WITHOUT Cinder: {marker[1]}")
         print(f"             until Discord or Cinder updates; `{cinder_command(conf)} --retry` tries again now")
     for e in st["crashes"].values():
-        print(f"  crashes    {e['count']} of {CRASH_LIMIT} right after the start (cleared by a start that lasts {CRASH_SECS} s)")
+        print(f"  crashes    {e['count']} right after the start (cleared by a start that lasts {CRASH_SECS} s); {CRASH_LIMIT} in a row: "
+              "Discord starts with plugins and themes off, then without Cinder")
     for e in st["failed"].values():
         print(f"  scan       failed {e['count']} time(s) in a row: {str(e.get('why', ''))[:120]}")
     upd = os.path.join(root, "update.json")
@@ -2349,7 +2396,8 @@ def main():
     ap.add_argument("--scan-only", action="store_true", help="write the symbol map, don't start Discord")
     ap.add_argument("--rescan", action="store_true", help="ignore the symbol cache")
     ap.add_argument("--refresh-map", action="store_true", help=argparse.SUPPRESS)   # the launcher's background look
-    ap.add_argument("--exited", nargs=3, metavar=("STAMP", "RC", "SECS"), help=argparse.SUPPRESS)   # the launcher
+    ap.add_argument("--exited", nargs="+", metavar="STAMP RC SECS [SAFE]", help=argparse.SUPPRESS)   # the launcher
+    ap.add_argument("--running", action="store_true", help=argparse.SUPPRESS)      # the launcher: 0 while Discord runs
     ap.add_argument("--relink", action="store_true", help=argparse.SUPPRESS)                        # the launcher
     ap.add_argument("--update-now", action="store_true", help="a release install: check for a new Cinder now and "
                     "download it; it goes in at the next start of Discord")
@@ -2383,9 +2431,12 @@ def main():
     if a.exited:
         try:
             rc, secs = int(a.exited[1]), int(a.exited[2])
-        except ValueError:
+        except (IndexError, ValueError):
             return 0
-        return exited(root, a.exited[0], rc, secs)
+        return exited(root, a.exited[0], rc, secs, safe=len(a.exited) > 3)
+    if a.running:
+        ph = load_conf(root).get("phoenix")
+        return 0 if ph and discord_running(ph) else 1
     if a.relink:
         return relink(root)
     if a.update_check or a.apply_staged or a.update_now or a.updates:
