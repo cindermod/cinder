@@ -61,7 +61,7 @@ PROGRAMS = {
 ELSEWHERE = {T + n for n in """
     accountpanel_native_test authorcolor_native_test channelclick_native_test composer_native_test
     composersticker_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
-    fetch_mac_test fetch_test flux_slices_test gateway_main_test guarded_test http_guard_test image_policy_test
+    fetch_mac_test fetch_test file_writer_test flux_slices_test gateway_main_test guarded_test http_guard_test image_policy_test
     js_budget_test js_lock_test json_get_test json_head_test key_settle_test linux_image_test linux_minhook_test
     linux_modes_test linux_notify_test linux_spawn_test linux_vcnarrator_test log_clean_test log_file_test
     modal_queue_test name_colors_test nopendingcount_native_test notice_id_test notice_native_test

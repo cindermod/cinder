@@ -70,6 +70,7 @@ extern char** environ;
 #include "core/context_menu.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
+#include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/utf8_text.h"
 
@@ -500,16 +501,20 @@ std::deque<NotifEntry> g_notifs;
 bool g_notifs_loaded = false;
 uint32_t g_notif_next = 1;
 
-std::filesystem::path notif_path() {
-    std::filesystem::path d = plat::data_dir();
-    return d.empty() ? d : d / "notification-log.json";
+const std::filesystem::path& notif_path() {   // (asked for once: it looks at the folder)
+    static const std::filesystem::path p = [] {
+        const std::filesystem::path d = plat::data_dir();
+        return d.empty() ? d : d / "notification-log.json";
+    }();
+    return p;
 }
-void notif_load_locked() {
+std::string notif_read() {
+    std::string text;
+    return !notif_path().empty() && plat::read_file(notif_path(), text) ? text : std::string();
+}
+void notif_parse_locked(const std::string& text) {
     if (g_notifs_loaded) return;
     g_notifs_loaded = true;
-    std::string text;
-    std::filesystem::path p = notif_path();
-    if (p.empty() || !plat::read_file(p, text)) return;
     nlohmann::json a = json_file(text);
     if (!a.is_array()) return;
     for (const auto& e : a) {
@@ -522,14 +527,20 @@ void notif_load_locked() {
         g_notifs.push_back(std::move(n));
     }
 }
+// At the start, on a thread of its own, so that neither Discord's UI thread nor the plugins' wait for the disk later.
+void notif_preload() {
+    const std::string text = notif_read();
+    std::lock_guard<std::mutex> lk(g_notif_mu);
+    notif_parse_locked(text);
+}
+void notif_load_locked() { if (!g_notifs_loaded) notif_parse_locked(notif_read()); }
 nlohmann::json notif_json_locked() {
     nlohmann::json a = nlohmann::json::array();
     for (const auto& n : g_notifs) a.push_back({{"title", n.title}, {"body", n.body}, {"timestamp", n.ts}, {"id", std::to_string(n.ts)}});
     return a;
 }
 void notif_save_locked() {
-    std::filesystem::path p = notif_path();
-    if (!p.empty()) plat::write_file_atomic(p, notif_json_locked().dump());
+    if (!notif_path().empty()) cinder_file_put(notif_path(), notif_json_locked().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 void notif_delete(uint32_t id) {
     std::lock_guard<std::mutex> lk(g_notif_mu);
@@ -675,6 +686,16 @@ void logv_load() {
     g_logv = std::move(lines);
     g_logv_bottom = 4;
 }
+// Up to 512 KB of a file: read on a thread of its own, and shown when it is there.
+void logv_load_soon() {
+    plat::start_thread(256 << 10, [] {
+        logv_load();
+#ifdef _WIN32
+        modal_refresh_soon();
+#endif
+        native_page_request_redraw();
+    });
+}
 std::vector<std::string> logv_snapshot() {
     std::lock_guard<std::mutex> lk(g_logv_mu);
     return g_logv;
@@ -784,6 +805,7 @@ void relaunch_now() {
     CloseHandle(pi.hProcess);
     vp_log("settings: relaunch via the patched Discord.exe, pid %lu waits for %lu", pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
+    cinder_files_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)
     std::string app = relaunch_app();
@@ -797,6 +819,7 @@ void relaunch_now() {
     }
     vp_log("settings: relaunch via open -n");
     cinder_settings_flush();
+    cinder_files_flush();
     _exit(0);
 #else
     const char* launcher = getenv("CINDER_LAUNCHER");
@@ -806,6 +829,7 @@ void relaunch_now() {
     }
     vp_log("settings: relaunch via the launcher");
     cinder_settings_flush();
+    cinder_files_flush();
     _exit(0);
 #endif
 }
@@ -830,7 +854,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         return;
     case K_MODAL:   // opt: ModalId; plugin: the credit for M_CREDIT
         if (opt_of(a) == M_CREDIT) { open_credit(plugin_of(a)); return; }
-        if (opt_of(a) == M_LOGS) logv_load();
+        if (opt_of(a) == M_LOGS) logv_load_soon();
         modal_request_open(opt_of(a) == M_NOTIFS ? std::string(kNotifModal) : std::string(kLogsModal));
         return;
     case K_MODAL_CLOSE:
@@ -846,8 +870,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         redraw_after_change(app);
         return;
     case K_LOG_REFRESH:
-        logv_load();
-        redraw_after_change(app);
+        logv_load_soon();
         return;
     case K_LOG_COPY: {
         std::string all;
@@ -898,8 +921,6 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     }
     if (kind_of(a) == K_THEME_RELOAD) {
         themes_reload();
-        themes_apply(app);
-        native_page_request_redraw();
         return;
     }
     size_t pi = plugin_of(a);
@@ -910,20 +931,17 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
         if (opt_of(a) == 2) dir = themes_dir();
-        if (opt_of(a) == 3) dir = log_path().wstring();
-        else CreateDirectoryW(dir.c_str(), nullptr);
-        // Off the UI thread: Explorer can take a moment to answer.
-        wchar_t* copy = _wcsdup(dir.c_str());
-        HANDLE t = CreateThread(nullptr, 0, [](LPVOID d) -> DWORD {
+        const bool folder = opt_of(a) != 3;
+        if (!folder) dir = log_path().wstring();
+        // Off the UI thread: the disk and Explorer can take a moment to answer.
+        plat::start_thread(256 << 10, [dir, folder] {
+            if (folder) CreateDirectoryW(dir.c_str(), nullptr);
 #ifdef _WIN32
-            ShellExecuteW(nullptr, L"open", (wchar_t*)d, nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
-            cinder_open_url_direct(cinder_utf8(std::wstring((wchar_t*)d)));   // xdg-open opens folders too
+            cinder_open_url_direct(cinder_utf8(dir));   // xdg-open opens folders too
 #endif
-            free(d);
-            return 0;
-        }, copy, 0, nullptr);
-        if (t) CloseHandle(t); else free(copy);
+        });
         return;
     }
 #elif defined(__APPLE__)
@@ -2958,6 +2976,7 @@ bool native_page_init(uint8_t* exe) {
 #else
     vp_log("native page: ready");   // Linux redraws through modal_redraw_request
 #endif
+    plat::start_thread(512 << 10, notif_preload);
     g_ready = true;
     return true;
 }
@@ -3025,6 +3044,7 @@ bool native_page_init(uint8_t* exe) {
     read_button_styles();
     if (!button_styles()) vp_log("native page: button style fields not in the map, text buttons");
     vp_log("native page: ready (redraw %s)", mac_redraw_init() ? "through App::notify" : "off: ui_app_notify not found");
+    plat::start_thread(512 << 10, notif_preload);
     g_ready = true;
     return true;
 }
@@ -3253,7 +3273,7 @@ void cinder_notif_log_add(const std::string& json, int limit) {
 std::string cinder_notif_log_json() {
     std::lock_guard<std::mutex> lk(g_notif_mu);
     notif_load_locked();
-    return notif_json_locked().dump();
+    return notif_json_locked().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 // A press or hover on one of the settings pages' own text links (ui/ui_inject.cpp, macOS

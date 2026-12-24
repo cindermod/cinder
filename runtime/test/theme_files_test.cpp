@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -22,7 +23,10 @@ static std::wstring g_dir;
 static nlohmann::json g_enabled = nlohmann::json::array();
 std::wstring native_page_cinder_dir() { return g_dir; }
 void native_page_request_redraw() {}
-bool modal_run_ui(std::function<void(const void*, void*, void*)>) { return false; }
+static int g_applied = 0;
+bool modal_run_ui(std::function<void(const void*, void*, void*)>) { g_applied++; return true; }
+static std::vector<std::thread> g_threads;
+void plat::start_thread(size_t, std::function<void()> fn) { g_threads.emplace_back(std::move(fn)); }
 nlohmann::json cinder_setting(const char*, const char*) { return g_enabled; }
 bool cinder_setting_set(const char*, const char*, const nlohmann::json& v) { g_enabled = v; return true; }
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
@@ -91,6 +95,23 @@ int main() {
     CHECK(g_file_over[0].size() == 2 && g_file_over[1].empty());    // good.json's colour and the one with a number as its id
     for (const auto& [file, t] : by)
         CHECK(g_log.find(file) == std::string::npos);   // a theme's name is somebody's own text
+
+    // A theme is turned on or off (Discord's UI thread does that) from what was read, whatever is in the folder by now.
+    fs::remove(dir / "good.css");
+    themes_set_enabled("good.css", true);
+    themes_set_enabled("good.json", false);
+    by.clear();
+    for (const auto& t : themes_list()) by[t.file] = t;
+    CHECK(by.size() == 18 && by["good.css"].enabled && !by["good.json"].enabled);
+    CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x010203ff);
+    // Reload Themes reads it again, on a thread of its own, and then has Discord's windows drawn anew
+    g_ready = true;
+    themes_reload();
+    CHECK(g_threads.size() == 1);
+    for (auto& t : g_threads) t.join();
+    by.clear();
+    for (const auto& t : themes_list()) by[t.file] = t;
+    CHECK(by.size() == 17 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
 
     fs::remove_all(root);
     printf("%d checks, %d failed\n", g_checks, g_failed);

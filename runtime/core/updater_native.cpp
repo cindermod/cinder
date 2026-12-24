@@ -6,6 +6,7 @@
 // Windows only for now: Linux and macOS have no self-update yet (docs/updater.md), so there the
 // natives say {supported: false} and do nothing.
 #include "core/updater_native.h"
+#include "core/file_writer.h"
 #include "core/platform.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -260,6 +261,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
     vp_log("updater ui: closing Discord so the launcher installs Cinder %s and starts it again",
            str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
+    cinder_files_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #endif
     return JS_FALSE;

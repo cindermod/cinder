@@ -65,6 +65,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/gateway_events.h"
 #include "core/user_plugins.h"
 #include "core/health.h"
+#include "core/file_writer.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
@@ -802,7 +803,7 @@ JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s;
     std::filesystem::path path = g_user_dir.parent_path() / "datastore.json";
-    if (!read_file(path, s)) {
+    if (!cinder_file_pending(path, s) && !read_file(path, s)) {
         std::error_code ec;
         if (!std::filesystem::exists(path, ec) && !ec) return JS_NULL;   // none yet
         return JS_ThrowPlainError(ctx, "datastore.json exists but cannot be read");
@@ -824,11 +825,12 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
     return JS_NewStringLen(ctx, name.data(), name.size());
 }
+// Not written here: this runs under the JS lock, which menus, clicks and the gateway wait for. When the file can't be
+// written, core/file_writer.cpp says so and goes on trying.
 JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
-    std::string s = arg_str(ctx, argv[0]);
-    bool ok = plat::write_file_atomic(g_user_dir.parent_path() / "datastore.json", s);
-    return JS_NewBool(ctx, ok);
+    cinder_file_put(g_user_dir.parent_path() / "datastore.json", arg_str(ctx, argv[0]));
+    return JS_TRUE;
 }
 // notify(title, body, id): a Windows notification; clicking it calls __cinder.notificationClick(id).
 JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {

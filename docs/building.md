@@ -139,6 +139,10 @@ can have an id. Four places do that the same way: `runtime/core/log_clean.h`, `p
 launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. A change
 goes into all four, and the number in the first line of a log goes up with it (`Cinder's log (2).`).
 
+Discord's threads and code under the JS lock don't write files: plugins' data goes through
+`runtime/core/file_writer.h`, settings through `runtime/core/settings.cpp`. `runtime/test/disk_waits_test.mjs` has the list of
+who may wait for the disk.
+
 That first line says what isn't in the log. Whichever of Cinder's programs starts first empties every log that begins with
 another line, with the older half beside it (`.log.1`), so the line is true for all of it.
 

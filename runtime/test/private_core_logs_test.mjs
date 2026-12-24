@@ -25,6 +25,7 @@ const KNOWN = {
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     // what: maybe_recover() is only called with the literals "missed" and "partial"
     // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
+    "core/file_writer.cpp": ["name.c_str()"],   // of one of Cinder's own files
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
