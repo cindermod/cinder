@@ -2475,11 +2475,6 @@ def _win_select(img):
     return img._win_select
 
 
-_REG64 = {n: r[0] for r in ([f"r{x}x", f"e{x}x", f"{x}x", f"{x}l", f"{x}h"] for x in "abcd") for n in r} | \
-    {n: r[0] for r in ([f"r{x}", f"e{x}", x, f"{x}l"] for x in ("si", "di", "bp", "sp")) for n in r} | \
-    {f"r{k}{x}": f"r{k}" for k in range(8, 16) for x in ("", "d", "w", "b")}
-
-
 def _select_option_takes_label(ins):
     """Whether a constructor of Select's options is the one Cinder calls, new(out, value: *const u8,
     len, label: &SharedString): its one call makes the value (rdx and r8 as they came in), and the
@@ -2490,7 +2485,11 @@ def _select_option_takes_label(ins):
     import re
     volatile = {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
     operand = re.compile(r"(xmm|q)word ptr \[(\w+)(?: \+ (0x[0-9a-f]+))?\]$")
-    label, out, lo, hi = {"r9"}, {"rcx"}, set(), set()     # where each is; lo, hi: the label's halves
+    # Where each is; lo, hi: the label's halves
+    label: set[str] = {"r9"}
+    out: set[str] = {"rcx"}
+    lo: set[str] = set()
+    hi: set[str] = set()
     calls, stored = 0, set()
     for x in ins:
         dst, _, src = x.op_str.partition(", ")
@@ -2500,7 +2499,7 @@ def _select_option_takes_label(ins):
             continue
         if x.mnemonic in ("cmp", "test", "push"):
             continue
-        reg = _REG64.get(dst, dst)
+        reg: str = _X86_REG64.get(dst) or dst
         if calls == 0 and reg in ("rdx", "r8"):
             return False    # the value is not handed on as it came in
         to, of = operand.match(dst), operand.match(src)
