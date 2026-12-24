@@ -163,6 +163,16 @@ __attribute__((constructor)) void find_libc() {
 
 }  // namespace
 
+// Whether that program is this Discord: this executable, or what official_app takes for it (autostart.cpp).
+bool starts_this_discord(const char* path) {
+    char self[4096];
+    const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n <= 0) return false;
+    self[n] = 0;
+    char* const argv[] = {(char*)path, nullptr};
+    return strcmp(path, self) == 0 || official_app(argv, 0, self);
+}
+
 extern "C" __attribute__((visibility("default"))) int posix_spawnp(
         pid_t* pid, const char* file, const posix_spawn_file_actions_t* actions, const posix_spawnattr_t* attr,
         char* const argv[], char* const envp[]) {

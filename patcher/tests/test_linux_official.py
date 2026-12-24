@@ -458,6 +458,20 @@ def test_one_discord_in_the_menu():
         assert install()[0] == ["discord.desktop"] and "Name=Mine" in open(mine).read()
 
 
+def test_the_start_at_login_is_discords_again():
+    """While Cinder runs, that entry opens Cinder's launcher (runtime/platform/linux/autostart.cpp)."""
+    with official() as (h, b):
+        apps = os.path.join(linux.config_dir(), "autostart")
+        ours = write(os.path.join(apps, "discord.desktop"),
+                     '[Desktop Entry]\nExec="/x/cinder" --start-minimized\nX-Cinder-Exec=/usr/share/discord/discord --start-minimized\nIcon=discord\n')
+        other = write(os.path.join(apps, "other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n")
+        installed(h, b[NEW])
+        with contextlib.redirect_stderr(io.StringIO()):
+            linux.uninstall(h.root, False, False)
+        assert open(ours).read() == "[Desktop Entry]\nExec=/usr/share/discord/discord --start-minimized\nIcon=discord\n"
+        assert open(other).read() == "[Desktop Entry]\nExec=/usr/bin/other\n" and len(os.listdir(apps)) == 2
+
+
 def test_discords_files_are_only_read():
     with official() as (h, b):
         def snapshot():

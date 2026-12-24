@@ -1602,6 +1602,20 @@ def write_desktop(root, launcher, conf):
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def restore_autostart():
+    """Discord's own program again in the entries that open Discord at login (runtime/platform/linux/autostart.cpp)."""
+    for path in glob.glob(os.path.join(config_dir(), "autostart", "*.desktop")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            kept = re.search(r"(?m)^X-Cinder-Exec=(.*)\n?", text)
+            if kept:
+                text = text[:kept.start()] + text[kept.end():]
+                put_file(path, re.sub(r"(?m)^Exec=.*$", lambda _: "Exec=" + kept[1], text, count=1))
+        except (OSError, ValueError) as e:   # (ValueError: not UTF-8)
+            log(f"could not change {path} back: {e}. It opens Cinder's launcher at login: turn that off in Discord's settings")
+
+
 def is_old_scanner_venv(venv):
     """<data>/venv as the Python scanner left it: a venv (pyvenv.cfg) with its numpy and capstone.
     A folder of that name that is anything else is not Cinder's to delete."""
@@ -1678,6 +1692,8 @@ def install(a, root):
                 log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
     if old_desktop != desktop_files(conf):
         remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
+        if not desktop_files(conf):
+            restore_autostart()
     try:
         write_desktop(root, launcher, conf)
     except OSError as e:
@@ -2070,6 +2086,7 @@ def uninstall(root, purge, force):
     if remove_desktop(root, names, conf_lost=not conf):   # only this program can: it stays
         sys.exit("cinder: not uninstalled yet: a menu entry of Discord's could not be put back (above). "
                  "Then uninstall again. Settings, backups and Cinder itself were not deleted.")
+    restore_autostart()
     left = []
     here = set(os.listdir(root)) if os.path.isdir(root) else set()
     ours = our_folders(root)

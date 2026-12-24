@@ -104,6 +104,8 @@ Discord's new app (Phoenix), that app is already there, and Cinder uses it inste
 - **Updates**: Discord downloads each new build into a folder of its own, `~/.config/discord/phoenix-<version>`. Close
   Discord and open it again: Cinder sees the new build, checks it and starts it. `cinder --status` shows when an update waits
   or the old build is still open. A build that is not completely there yet is left alone.
+- **Restart**: Ctrl+R, a restart after an update and "Open Discord" at login start Cinder too (at login until
+  `cinder --uninstall`). Discord's **Switch Back** opens the regular app, without Cinder.
 - **App menu**: Cinder's **Discord** takes the place of the package's while Cinder is installed, and
   `cinder --uninstall` gives you the package's back. With `--mode alongside` both stay.
 - **Discord hasn't finished downloading**: the installer says so. Start Discord once, wait until it opens, then run the
