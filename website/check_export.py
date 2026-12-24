@@ -6,6 +6,9 @@ import re
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
+import build
+import seo
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
@@ -47,7 +50,7 @@ class PreviewCheck(HTMLParser):
         if 'download' in values:
             raise ValueError('Download control in pre-release preview')
         for attr in ('src', 'href'):
-            if attr in values:
+            if attr in values and values.get('rel') != 'canonical':   # (seo.py checks that one)
                 self.links.append((tag, attr, values[attr]))
 
 
@@ -65,6 +68,22 @@ def check_names(page, text, names):
         raise ValueError(f'{page}: contains the plugin author name {found[1]}')
 
 
+def check_ids(page, text, ids):
+    # Authors may put their Discord id into a plugin, for the app. The site only names people.
+    if any(number in ids for number in re.findall(r'\d{17,20}', text)):
+        raise ValueError(f'{page}: contains the Discord id of a plugin author')
+
+
+def check_discord_ids():
+    ids = build.discord_ids()
+    if not ids:
+        raise ValueError('No author ids in the source: check build.discord_ids')
+    for folder in (OUTPUT, HERE / 'generated'):
+        for page in folder.rglob('*'):
+            if page.suffix in ('.html', '.txt', '.json', '.js', '.css', '.svg', '.xml', '.map'):
+                check_ids(page.name, page.read_text(encoding='utf-8'), ids)
+
+
 def check_authors():
     names = set(json.loads((HERE / 'generated/authors.json').read_text(encoding='utf-8')).values())
     # The team introduces itself on the About page, and the project's own name is everywhere.
@@ -78,6 +97,7 @@ def check_authors():
 
 def check_preview():
     check_authors()
+    check_discord_ids()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()
@@ -96,6 +116,7 @@ def check_preview():
     for system in ('windows', 'mac', 'linux'):
         if not {system, system + '-primary', system + '-other'} <= pages['install.html'].ids:
             raise ValueError(f'Missing installer options for {system}')
+    seo.check(OUTPUT)
     for name, page in pages.items():
         # The header and the footer each have one.
         if page.links.count(('a', 'href', DISCORD)) < 2:

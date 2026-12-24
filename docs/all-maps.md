@@ -33,7 +33,7 @@ Builds nobody has a map for come first, then the systems most people use. One fa
 | Windows x64 | yes | yes |
 | Linux x64 | yes, with `cinder-scan` (or the slow Python scan) | yes |
 | Mac arm64 | yes | yes |
-| Windows arm64 | not yet: its scan is in [#242](https://github.com/cindermod/cinder/pull/242) | not yet |
+| Windows arm64 | yes | not yet |
 | Mac x64 | not yet: its scan is in [#261](https://github.com/cindermod/cinder/pull/261) | not yet |
 | Linux arm64 | Discord doesn't offer it | - |
 | Discord's "development" channel | shown when the feed has it, never downloaded | no such channel in Cinder |
@@ -52,7 +52,7 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 
 | | |
 | --- | --- |
-| `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json`, and `finders.txt`: which finders made them, for the check [before a release](patch-maps.md#before-a-release) |
+| `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json`, and `finders.txt`: which finders made them, for the team's check before a release |
 | `experimental/` | maps that failed the static check or lack a must-have |
 | `waiting/`, `rejected/`, `finder-patches/` | with `--ai`: maps no AI has answered yet, maps it said no to, and its changes to the finders |
 | `excerpts/` | a little code around each symbol, to compare the next build with |
@@ -78,7 +78,7 @@ Everything that comes from the internet is treated as if somebody else could hav
 - **Unpacking** counts as it goes. It stops at 20 times the package's size or 4 GB, at a file of 2 GB, and at 100,000 files. Discord's largest package today is 0.36 GB and unpacks to 1.0 GB. Only ordinary files are written, never outside the folder. A package with parts that Discord's don't have is refused.
 - **Nothing from a package is started.** The scan reads the files.
 
-Only https protects the manifest itself: Discord doesn't sign it. Somebody who controls Discord's servers can give you a wrong package. So look at what a report says before you sign.
+Only https protects the manifest itself: Discord doesn't sign it. Somebody who controls Discord's servers can give you a wrong package. So look at what a report says before you trust a map.
 
 `report.json`, `report.md`, `state.json` and `logs/` say `<root>`, `<cinder>` and `~` instead of the real folders, so they can be passed on without your user name. The files in `work/` have the real paths.
 
@@ -93,11 +93,7 @@ python tools/allmaps.py clean --older-than 7d --yes       # for a timer
 
 It deletes the folders of runs and packages whole, with everything in them, so don't keep files of your own in there. It only takes folders that carry the tool's marker with their own random name.
 
-**The maps are unsigned.** The maintainer signs all of them at once:
-
-```
-python tools/mappipeline.py sign --all <root>/maps
-```
+**The maps are unsigned.** The team signs the ones that go out. The report ends with a line about that, which is for the team.
 
 Nothing in `allmaps.py` signs, publishes or knows a key. It never touches the Discord or Cinder installed on the machine.
 

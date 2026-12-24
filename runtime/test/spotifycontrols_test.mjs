@@ -1,7 +1,7 @@
 // Node test: SpotifyControls' player store (plugins/spotifyControls/SpotifyStore.ts), which polls
 // Spotify's Web API with the Spotify connection's token. A poll answered after stop() or after a
 // command (play/pause) is dropped instead of bringing back the old state, and while nothing plays
-// the player is asked every 10 s instead of every 2 s.
+// the player is asked every 10 s instead of every 2 s. After an account switch the store starts over.
 // Run: node runtime/test/spotifycontrols_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
@@ -10,17 +10,26 @@ const realNow = Date.now;
 Date.now = () => now;   // the store times its idle polls with Date.now
 const fetches = [];     // Spotify requests waiting for an answer: { id, method, url }
 const stored = new Map();
+let account = "A", held = false;           // whose connections Discord answers with; two accounts connected, or one just left
+const spotifyOf = { A: "accA", B: "accB" };
+let holdRest = false;
+const asked = [], waitingRest = [];       // Discord requests: all, and those not answered yet
 const C = bootCinder({
+    changesHeld: () => held,
     now: () => now, pluginEnabled: () => false,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url) => {
-        const body = url === "/users/@me/connections" ? [{ type: "spotify", id: "acc" }] : { access_token: "tok" };
-        setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(body), ""));
+        const mine = spotifyOf[account];
+        const body = url === "/users/@me/connections" ? mine ? [{ type: "spotify", id: mine }] : [] : { access_token: `tok-${url.split("/").at(-2)}` };
+        const answer = () => globalThis.__cinderRestDone(id, "200", JSON.stringify(body), "");
+        asked.push(url);
+        if (holdRest) waitingRest.push(answer);
+        else setImmediate(answer);
         return true;
     },
-    fetch: (id, method, url) => { fetches.push({ id, method, url }); return true; },
+    fetch: (id, method, url, headers) => { fetches.push({ id, method, url, token: /tok-\w+/.exec(JSON.stringify(headers))?.[0] }); return true; },
 });
-const { SpotifyStore: S } = await bundle("plugins/spotifyControls/SpotifyStore.ts");
+const [{ SpotifyStore: S }, { default: Plugin }] = await bundle(["plugins/spotifyControls/SpotifyStore.ts", "plugins/spotifyControls/index.tsx"]);
 
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 const after = async ms => { for (let t = 0; t < ms; t += 500) { now += Math.min(500, ms - t); C.tick(); await flush(); } };
@@ -45,6 +54,7 @@ const answerCommands = async () => {
 };
 const polls = () => fetches.filter(f => f.method === "GET").length;
 
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "A" }, session_id: "s", guilds: [] } }));
 S.start();
 await answerPoll(player(true));
 check("playing: shown", [S.isPlaying, S.track?.name], [true, "Song"]);
@@ -92,6 +102,168 @@ S.setPlaying(true);   // the hover controls are gone, but a click may still be o
 await answerCommands();
 await after(1000);
 check("stopped: no poll after a command", polls(), 0);
+
+// ---- an account switch
+const shown = () => [S.track?.name ?? null, S.device?.id ?? null, S.isPlaying];
+const NOTHING = [null, null, false];
+const answer = async (f, status, state) => {
+    fetches.splice(fetches.indexOf(f), 1);
+    globalThis.__cinderFetchDone(f.id, String(status), "", `HTTP/1.1 ${status} X\r\n`, state ? JSON.stringify(state) : "");
+    await flush();
+};
+const song = name => { const p = player(true); p.item.name = name; return p; };
+// The stores hear of a login; the plugin only once its READY handler runs, a moment later.
+const login = who => {
+    account = who;
+    C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: who === "A" ? "1" : who === "B" ? "2" : "3", username: who }, session_id: `s-${who}`,
+        users: [], guilds: [], relationships: [], private_channels: [], read_state: { entries: [], partial: false }, sessions: [] } }));
+};
+const ready = async who => {
+    login(who);
+    Plugin.flux.READY();
+    await flush();
+};
+// A's player is shown, with nothing on its way.
+const showA = async () => {
+    held = holdRest = false;
+    fetches.length = asked.length = waitingRest.length = 0;
+    S.stop();
+    await ready("A");
+    S.start();
+    await flush();
+    await answer(fetches[0], 200, song("Song A"));
+};
+
+await showA();
+check("account A: its player, with its token", [shown(), fetches.length], [["Song A", "d1", true], 0]);
+asked.length = 0;
+await ready("A");
+check("the same account connects again: still shown, nothing asked", [shown(), asked, fetches.length], [["Song A", "d1", true], [], 0]);
+
+await ready("B");
+check("another account: A's player is gone at once", [shown(), S.volume, S.position], [NOTHING, 0, 0]);
+check("B's own Spotify is asked for, with B's token", [asked, fetches.map(f => f.token)],
+    [["/users/@me/connections", "/users/@me/connections/spotify/accB/access-token"], ["tok-accB"]]);
+await answer(fetches[0], 200, song("Song B"));
+check("and shown", shown(), ["Song B", "d1", true]);
+
+// A poll of A's on its way: its answer isn't shown for B, and doesn't keep B's poll from going out.
+await showA();
+await after(2000);
+const late = fetches[0];
+await ready("B");
+check("B is asked for while A's poll waits", fetches.map(f => f.token), ["tok-accA", "tok-accB"]);
+await answer(late, 200, song("Song A"));
+check("A's late answer is dropped", shown(), NOTHING);
+await after(2000);
+check("and B's poll still counts as on its way: no second one", fetches.map(f => f.token), ["tok-accB"]);
+await answer(fetches[0], 200, song("Song B"));
+check("B's answer is shown", shown(), ["Song B", "d1", true]);
+
+// A command of A's on its way.
+await showA();
+const volume = S.setVolume(80), seek = S.seek(5000), next = S.next();
+await flush();
+const commands = fetches.filter(f => f.method !== "GET");
+check("three commands with A's token", commands.map(f => f.token), ["tok-accA", "tok-accA", "tok-accA"]);
+await ready("B");
+await answer(commands[0], 204);
+await answer(commands[1], 204);
+await answer(commands[2], 401);
+await Promise.all([volume, seek, next]);
+check("their answers change nothing for B", [S.volume, S.position, shown()], [0, 0, NOTHING]);
+check("a refused one isn't sent again with B's token", fetches.filter(f => f.method !== "GET").length, 0);
+
+// Refused, and the switch comes while a new token is asked for.
+await showA();
+holdRest = true;
+const refused = S.next();
+await flush();
+await answer(fetches[0], 401);
+check("a refused command: a new token is asked for", waitingRest.length, 1);
+holdRest = false;
+await ready("B");
+waitingRest.shift()();
+await refused;
+await flush();
+check("the command isn't sent again with B's token", fetches.map(f => [f.method, f.token]), [["GET", "tok-accB"]]);
+
+// A volume picked right before the switch.
+await showA();
+S.setVolumeSoon(80);
+await ready("B");
+await after(1000);
+check("a volume picked right before the switch isn't sent to B's", fetches.map(f => [f.method, f.token]), [["GET", "tok-accB"]]);
+await showA();
+S.setVolumeSoon(70);
+S.setVolumeSoon(80);
+await after(1000);
+check("without a switch: sent once", fetches.filter(f => f.method === "PUT").map(f => /volume_percent=(\d+)/.exec(f.url)[1]), ["80"]);
+
+// B signs in, its READY isn't there yet: Discord already answers for B.
+await showA();
+S.stop();
+await ready("C");
+await ready("A");
+C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "t" } }));
+account = "B";
+asked.length = 0;
+S.start();
+await after(4000);
+check("while B signs in: no token is asked for", [asked, fetches.length], [[], 0]);
+await ready("B");
+check("then B's", fetches.map(f => f.token), ["tok-accB"]);
+
+// The token request of A's on its way.
+await showA();
+S.stop();
+await ready("B");
+await ready("A");
+holdRest = true;
+S.start();
+await flush();
+check("A's connections are asked for", waitingRest.length, 1);
+holdRest = false;
+const lateRest = waitingRest.shift();
+await ready("B");
+lateRest();
+await flush();
+check("the late answer gives no token: only B's is used", [asked.filter(u => u.includes("accA")).length, fetches.map(f => f.token)], [1, ["tok-accB"]]);
+
+// Switched while the plugin was off.
+await showA();
+S.stop();
+login("B");
+S.start();
+await flush();
+check("turned on after the switch: B's token", fetches.map(f => f.token), ["tok-accB"]);
+
+// Pressed before the store heard of the switch: not for B's player.
+await showA();
+login("B");
+await S.setPlaying(false);
+await flush();
+check("a command for A's player isn't sent to B's", fetches.map(f => [f.method, f.token]), [["GET", "tok-accB"]]);
+
+// Two accounts are connected, or A has just left: Discord may still answer for A.
+await showA();
+asked.length = 0;
+held = true;
+await ready("B");
+await after(6000);
+check("not sure yet whose answers come: nothing shown, nothing asked", [shown(), asked, fetches.length], [NOTHING, [], 0]);
+held = false;
+await after(2000);
+check("sure again: B's token", fetches.map(f => f.token), ["tok-accB"]);
+
+// An account without Spotify, and back.
+await showA();
+await ready("C");
+await after(10_000);
+check("no Spotify: nothing shown, Discord asked once", [shown(), asked.filter(u => u.endsWith("/connections")).length, fetches.length], [NOTHING, 2, 0]);
+await ready("B");
+check("the next account doesn't wait for that", fetches.map(f => f.token), ["tok-accB"]);
+S.stop();
 
 Date.now = realNow;
 done();

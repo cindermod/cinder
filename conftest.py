@@ -32,6 +32,7 @@ def _made_up_maps(request, monkeypatch):
 # What was refused outside of any test, mostly while a test file was imported. The code there may have caught the error.
 
 def pytest_sessionfinish(session, exitstatus):
+    testguard.refused += testguard.changed()
     if testguard.refused and exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
