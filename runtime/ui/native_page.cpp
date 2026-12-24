@@ -20,6 +20,9 @@ typedef unsigned long DWORD;
 #include <windows.h>
 #include "core/seh.h"
 #include "core/wpath.h"
+#if defined(_M_ARM64)
+#include "platform/win_arm64/abi_arm64.h"
+#endif
 #ifdef _WIN32
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -2960,10 +2963,16 @@ bool native_page_init(uint8_t* exe) {
     if (!win_dims()) return false;
 #endif
     int from_map = 0;
+#if defined(_M_ARM64)
+    // The thunks (abi_arm64.cpp, 64 for all of Cinder) are taken only after the loop, once every
+    // function the pages need is known to be there: a map with gaps gives up here without using any.
+    bool thunk[F_COUNT] = {};
+#endif
     for (int i = 0; i < F_COUNT; i++) {
         char sym[64];
         snprintf(sym, sizeof sym, "ui_%s", kFns[i]);
         uint8_t* p = cinder_symbol_opt(sym);
+        const bool phoenix = p != nullptr;   // Phoenix's own function (not a stand-in of Cinder's)
         if (p) {
             from_map++;
 #ifndef _WIN32
@@ -2980,9 +2989,14 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&div_flex_col;
         } else if (i == F_ALLOC && (g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc"))) {
             p = (uint8_t*)&win_alloc;
+#if defined(_M_ARM64)
+        } else if (i == F_WNDPROC) {
+            // Only the x64 baseline reads the redraw token off it; on ARM64 the redraws need the
+            // map's fields (ui_redraw_msg, ui_redraw_token) and the pages work without them.
+#endif
 #endif
         } else if (i == F_SW_LABEL && (g_sw_inner_label = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_label"))) {
-            p = (uint8_t*)&sw_label_inlined;
+            p = (uint8_t*)&sw_label_inlined;   // (ARM64: its thunk comes after the loop)
         } else if (i == F_SW_DESC && (g_sw_inner_desc = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_description"))) {
             p = (uint8_t*)&sw_desc_inlined;
         } else if (i == F_SPACING) {
@@ -3004,10 +3018,43 @@ bool native_page_init(uint8_t* exe) {
 #endif
         } else {
             vp_log("native page: %s not found on this build, native pages off", kFns[i]);
+#if defined(_M_ARM64)
+            g_sw_inner_label = g_sw_inner_desc = nullptr;   // not thunked yet: never to be called as they are
+            for (int k = 0; k < i; k++) g_fn[k] = nullptr;
+#endif
             return false;
         }
+#if defined(_M_ARM64)
+        // Windows ARM64: Phoenix's functions return their value through x8 (as on macOS), the calls
+        // here pass the out pointer first: a thunk in between. Not for the ones that return a plain
+        // value (C ABI), nor the window procedure, which is only read.
+        const bool c_abi = i == F_SPACING || i == F_ENTITY_GET || i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL ||
+                           i == F_ALLOC || i == F_WNDPROC;
+        thunk[i] = phoenix && !c_abi;
+#else
+        (void)phoenix;
+#endif
         g_fn[i] = p;
     }
+#if defined(_M_ARM64)
+    {
+        int want = (g_sw_inner_label ? 1 : 0) + (g_sw_inner_desc ? 1 : 0);
+        for (int i = 0; i < F_COUNT; i++) want += thunk[i];
+        const int left = arm64_sret_thunks_left();
+        bool ok = want <= left;
+        if (!ok) vp_log("native page: %d call thunks needed, %d left, native pages off", want, left);
+        for (int i = 0; ok && i < F_COUNT; i++)
+            if (thunk[i]) ok = (g_fn[i] = (uint8_t*)arm64_sret_thunk(g_fn[i])) != nullptr;
+        if (ok && g_sw_inner_label) ok = (g_sw_inner_label = (SwInnerStr)arm64_sret_thunk((void*)g_sw_inner_label)) != nullptr;
+        if (ok && g_sw_inner_desc) ok = (g_sw_inner_desc = (SwInnerStr)arm64_sret_thunk((void*)g_sw_inner_desc)) != nullptr;
+        if (!ok) {
+            if (want <= left) vp_log("native page: out of call thunks, native pages off");   // taken meanwhile
+            for (int i = 0; i < F_COUNT; i++) g_fn[i] = nullptr;
+            g_sw_inner_label = g_sw_inner_desc = nullptr;
+            return false;
+        }
+    }
+#endif
     vp_log("native page: %d of %d functions from the symbol map", from_map, (int)F_COUNT);
     g_text_fields = g_fn[F_FIELD_NEW] && g_fn[F_FIELD_TEXT] && g_fn[F_INPUT_NEW] && g_fn[F_INPUT_PLACEHOLDER] &&
                     g_fn[F_CHILD_INPUT] && g_fn[F_ENTITY_GET];
@@ -3016,7 +3063,11 @@ bool native_page_init(uint8_t* exe) {
     // the entity and the placeholder for each size they write. 0x310 when the map has no field
     // (maps made before the field existed); 0x328 on canary 2.0.102155 (grown at the end).
     if (g_text_fields) {
+#if defined(_M_ARM64)
+        int64_t ti = cinder_field_opt("ui_text_input_size", -1);   // no older maps here: the field or nothing
+#else
         int64_t ti = cinder_field_opt("ui_text_input_size", (int64_t)kInput);
+#endif
         if (!text_input_size_ok(ti)) {
             vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields",
                    (unsigned long long)ti);
