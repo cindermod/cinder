@@ -691,7 +691,7 @@ the draft and the `/dl` upload are published by hand.
 
    The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
-   `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
+   `git fetch --tags` on origin's `main`, so the notes start at the newest tag. It stops
    before anything is created when:
    - `--signed` isn't the folder with that code, isn't signed with Cinder's key, or isn't the release made here;
    - `--version`, `--build`, `CINDER_VERSION` or `CINDER_BUILD_HASH` is given (a draft's version always
@@ -700,7 +700,7 @@ the draft and the `/dl` upload are published by hand.
      files excepted) or cannot run;
    - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
      github.com/cindermod/cinder;
-   - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
+   - the commit is not on GitHub or not on `main` (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings;
    - a published patch map is behind this commit's finders. Add `--new-maps DIR` with the maps made again from this

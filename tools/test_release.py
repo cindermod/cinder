@@ -689,7 +689,7 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
             page = int(m[1])
             return self._json(200, s["existing"][(page - 1) * 100:page * 100])
         if self.path == "/repos/o/r":
-            return self._json(200, {"full_name": "o/r", "default_branch": "main"})
+            return self._json(200, {"full_name": "o/r", "default_branch": "develop"})
         if self.path.startswith("/repos/o/r/git/ref/tags/"):
             return self._json(200 if self.path.endswith("/" + s.get("tag", "")) else 404, {"message": "Not Found"})
         m = re.fullmatch(r"/repos/o/r/releases/assets/(\d+)", self.path)
@@ -973,7 +973,7 @@ def test_draft_refuses_on_github(tmp_path):
         with fake_github(head=second, tag="v0.9.0") as (st, api):
             p = release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main")
         assert p == ["o/r already has a tag v0.9.0"], p
-        # pushed, but not on the default branch
+        # pushed, but not on main
         git("update-ref", "refs/remotes/origin/main", first)
         with fake_github(head=second) as (st, api):
             p = release.remote_problems(clean, args, release.GitHub("o/r", TOKEN, api=api), "main")
@@ -985,7 +985,7 @@ def test_draft_refuses_on_github(tmp_path):
         assert "release" not in st
 
 
-def test_default_branch_fetches(tmp_path):
+def test_the_release_branch_is_fetched(tmp_path):
     root = str(tmp_path)
     with scratch_repo(root) as (git, first, second):
         origin = os.path.join(root, "o", "r.git").replace(os.sep, "/")
@@ -995,21 +995,20 @@ def test_default_branch_fetches(tmp_path):
         git("update-ref", "-d", "refs/remotes/origin/main")
         args = types.SimpleNamespace(repo="o/r")
         real_origin_is = release.origin_is
-        with fake_github() as (st, api):
-            try:
-                release.origin_is = lambda url, repo: url.strip() == origin and repo == "o/r"   # a local stand-in
-                assert release.default_branch(release.GitHub("o/r", TOKEN, api=api), args) == "main"
-            finally:
-                release.origin_is = real_origin_is
-            assert git("rev-parse", "refs/remotes/origin/main") == second
-            assert git("rev-parse", "v0.8.0") == first   # tags fetched: the notes start there
-            assert release.previous_tag() == "v0.8.0"
-            git("remote", "set-url", "origin", "https://github.com/someone/else.git")
-            try:
-                release.default_branch(release.GitHub("o/r", TOKEN, api=api), args)
-                raise AssertionError("no error")
-            except release.GitHubError as e:
-                assert "is not github.com/o/r" in str(e)
+        try:
+            release.origin_is = lambda url, repo: url.strip() == origin and repo == "o/r"   # a local stand-in
+            assert release.fetch_release_branch(args) == "main"
+        finally:
+            release.origin_is = real_origin_is
+        assert git("rev-parse", "refs/remotes/origin/main") == second
+        assert git("rev-parse", "v0.8.0") == first   # tags fetched: the notes start there
+        assert release.previous_tag() == "v0.8.0"
+        git("remote", "set-url", "origin", "https://github.com/someone/else.git")
+        try:
+            release.fetch_release_branch(args)
+            raise AssertionError("no error")
+        except release.GitHubError as e:
+            assert "is not github.com/o/r" in str(e)
 
 
 def test_collect_stamps_the_windows_zip(tmp_path):

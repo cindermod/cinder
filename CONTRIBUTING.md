@@ -3,6 +3,11 @@
 Questions before you start? Ask in our [Discord server](https://discord.gg/qjFwxh7JRA) or write to
 [contact@inimi.dev](mailto:contact@inimi.dev). For a security problem, follow [SECURITY.md](SECURITY.md) instead.
 
+## Where changes go
+
+Start your branch from `develop` and open the pull request against it. `main` is what gets released, and it only takes what
+the next release still needs. The tests run by themselves on every pull request, and it can be merged when `checks` is green.
+
 ## Commit and PR titles
 
 Titles follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject`.
@@ -46,7 +51,7 @@ To check by hand:
 
 ```
 node tools/commit-title.mjs "plugin(PinDMs): sort by last message"
-node tools/commit-title.mjs --range origin/main..HEAD
+node tools/commit-title.mjs --range origin/develop..HEAD
 ```
 
 ## Nothing private
@@ -75,7 +80,7 @@ fine with their surname or their own address. The README says how Cinder is made
 
 ### The check
 
-`node tools/private-check.mjs --range origin/main..HEAD` looks at every commit of your branch for the most common slips
+`node tools/private-check.mjs --range origin/develop..HEAD` looks at every commit of your branch for the most common slips
 (user folders, mail addresses, real Discord ids, private addresses, tokens) and for AI lines. It names the place, never what
 it found. `--message FILE` checks a description before you post it. The `commit-msg` hook runs it on what you commit; in a
 merge only what you add yourself counts. If a line is fine on purpose, write `private-check: ok` and the reason into it. The

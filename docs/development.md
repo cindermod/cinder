@@ -27,9 +27,11 @@ output out of git. This includes `_ref/`, `analysis/`, `build/` and `sandbox-out
 Install Git and clone the repository with its submodules.
 
 ```sh
-git clone --recursive https://github.com/cindermod/cinder.git
+git clone --recursive --branch main https://github.com/cindermod/cinder.git
 cd cinder
 ```
+
+`main` is what gets released. To work on Cinder, leave `--branch main` out: you get `develop`, where new work goes first.
 
 If you already have a checkout, run `git submodule update --init --recursive` at its root.
 Start with a working Phoenix installation for your account. Check
