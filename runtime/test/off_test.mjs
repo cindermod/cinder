@@ -115,6 +115,10 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
     check("a user plugin's name can't push the rest away", offText([{ name: `A\u202e${"\u200b".repeat(9)}${"\u0301".repeat(50)}${"x".repeat(500)}`, protects: "" }]),
         `This version of Discord broke A${"\u0301".repeat(3)}${"x".repeat(56)}..., so it is off for now and comes back by itself.`);
     const { shownName, protects } = globalThis.__cinder;
+    const accents = [...shownName(`A${"\u0301\u200d".repeat(50)}b`)].filter(c => c === "\u0301");
+    check("... nor can accents with joiners between them", accents.length, 3);
+    const burmese = "\u1019\u103c\u103d\u103e\u1031\u1037 \u1000\u103b\u103d\u1014\u103a";
+    check("... Burmese keeps all its signs", shownName(burmese), burmese);
     await bundle({ ts: `
         import definePlugin from "@utils/types";
         definePlugin({ name: "Known", description: "d", authors: [], protects: ["file names", "message text", "typing", "tracking", "activities"] });

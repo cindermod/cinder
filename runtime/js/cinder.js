@@ -2125,9 +2125,12 @@
         tracking: "your activity from Discord's analytics", activities: "what you play or listen to" };
     // A user plugin's own words in one of Cinder's notes: no signs that can't be seen or that turn the text around, no towers
     // of accents, and not so long that they push the note's own text away (as core/plugin_notes.h does on the pages).
+    // Three accents on a letter, also with joiners between them. In Burmese more than three signs on one are ordinary writing.
+    const ACCENT = "(?![\\u1000-\\u109f\\ua9e0-\\ua9ff\\uaa60-\\uaa7f]|\\ufe0f)\\p{M}(?:\\u200c|\\u200d|\\ufe0f)*";
+    const TOWER = new RegExp(`((?:${ACCENT}){3})(?:${ACCENT})+`, "gu");
     const shownName = name => {
         const clean = [...String(name).replace(/[\s\p{Cc}\u2800]+/gu, " ").replace(/(?!\u200c|\u200d|\ufe0f)[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
-            .replace(/((?:\u200c|\u200d|\ufe0f){2})(?:\u200c|\u200d|\ufe0f)+/g, "$1").replace(/(\p{M}{3})\p{M}+/gu, "$1").trim()];
+            .replace(/((?:\u200c|\u200d|\ufe0f){2})(?:\u200c|\u200d|\ufe0f)+/g, "$1").replace(TOWER, "$1").trim()];
         return clean.length > 60 ? clean.slice(0, 60).join("").trimEnd() + "..." : clean.join("") || "?";
     };
     const shownNames = ps => ps.slice(0, 5).map(p => shownName(p.name)).join(", ") + (ps.length > 5 ? ` and ${ps.length - 5} more` : "");
