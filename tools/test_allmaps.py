@@ -454,13 +454,14 @@ def test_check_writes_nothing(tmp_path, monkeypatch):
 
 def test_worker_answers_for_a_scan_that_fails(tmp_path, monkeypatch):
     spec = {"platform": "win", "arch": "x64", "name": "n", "stock": str(tmp_path / "stock"),
-            "channel": "stable", "cinder_min": "1", "out": str(tmp_path / "out"), "scratch": str(tmp_path / "scan")}
+            "channel": "stable", "cinder_min": "1", "out": str(tmp_path / "out"), "scratch": str(tmp_path / "scan"), "before": ["maps", "waiting"]}
     spec_path = str(tmp_path / "spec.json")
     (tmp_path / "spec.json").write_text(json.dumps(spec))
     win = type(am.mapplatforms.PLATFORMS["win"])
     monkeypatch.setattr(win, "available", lambda self: (True, ""))
 
     def scan(*a, **kw):
+        assert kw["before"] == ["maps", "waiting"]        # the maps this one replaces: what they remove stays removed
         os.makedirs(tmp_path / "scan" / "phoenix-2.0.9")
         (tmp_path / "scan" / "phoenix-2.0.9" / "build.json").write_text(
             json.dumps({"errors": [{"patch": "symbol:x", "error": "expected 1, found 2"}]}))

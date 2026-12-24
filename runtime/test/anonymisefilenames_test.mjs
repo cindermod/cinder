@@ -20,4 +20,33 @@ const [random] = upload(["Anna 12.05.90"]);
 check("random letters only", [/^[0-9a-z]{7}$/.test(random), send(["Anna 12.05.90"]).attachments[0].filename === random], [true, true]);
 store.method = 2;
 check("the time only", /^\d+$/.test(upload(["Arztbrief 03.12.24"])[0]), true);
+// settings.json can hold anything (edited by hand, an import, a newer or older version): what isn't known is Random, never the file's own name.
+const raw = (key, text) => text === undefined ? saved.delete(`AnonymiseFileNames.${key}`) : saved.set(`AnonymiseFileNames.${key}`, text);
+const made = /^[0-9bdfhjkmnpqrstvwxz]{7}\.pdf$/;
+let n = 0;
+for (const [key, texts] of [
+    ["method", ["3", "7", "-1", "0.5", "1e400", '"Random"', '"1"', '"2"', '""', "null", "true", "false", "[]", "[1]", "{}", undefined]],
+    ["randomisedLength", ["0", "-5", '"many"', '""', "null", "false", "{}", undefined]],
+    ["anonymiseByDefault", ["true", "0", "1", '""', '"false"', '"off"', "null", "[]", undefined]],
+]) {
+    raw("method", "0"); raw("randomisedLength", undefined); raw("anonymiseByDefault", undefined);
+    for (const text of texts) {
+        raw(key, text);
+        const own = `Letter Alice ${n++}.pdf`, [up, marked] = upload([own, `SPOILER_${own}`]);
+        const sent = send([own]).attachments[0].filename, held = Plugin.httpGuards["POST /channels/:id/attachments"]({ files: [{ filename: own }] });
+        check(`${key} ${text ?? "missing"}: a random name, in the upload and in the message`, [made.test(up), marked.startsWith("SPOILER_") && made.test(marked.slice(8)), sent === up, held], [true, true, true, true]);
+    }
+    raw(key, undefined);
+}
+raw("method", "1");
+for (const text of ["7", "{}", "true", '""']) {
+    raw("consistent", text);
+    check(`consistent ${text}: a random name`, made.test(upload([`Letter Alice ${n++}.pdf`])[0]), true);
+}
+raw("method", "0"); raw("randomisedLength", "1000000000");
+check("a length nobody can want ends at 200", upload(["Letter Alice.txt"])[0].length, 204);
+raw("randomisedLength", "3");
+check("a length of 3 is kept", /^[0-9a-z]{3}\.txt$/.test(upload(["Letter Alice.txt"])[0]), true);
+raw("anonymiseByDefault", "false");
+check("switched off, the name stays", [upload(["Letter Alice.pdf"])[0], Plugin.httpGuards["POST /channels/:id/attachments"]({ files: [{ filename: "a" }] })], ["Letter Alice.pdf", false]);
 done();
