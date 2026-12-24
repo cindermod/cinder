@@ -74,7 +74,8 @@ export default function Install() {
                 autoComplete="off"
               />
               <label htmlFor="windows-primary">
-                Windows installer<small>Recommended</small>
+                PowerShell
+                <small>Works for everyone. It also gets Discord’s new app if you don’t have it.</small>
               </label>
               <input
                 className="sr"
@@ -84,14 +85,77 @@ export default function Install() {
                 autoComplete="off"
               />
               <label htmlFor="windows-other">
-                PowerShell<small>Command line</small>
+                Windows installer<small>Only if you already have Discord’s new app.</small>
               </label>
               <div className="method-main">
+                <ol>
+                  <li>
+                    <h3>Open PowerShell</h3>
+                    <p>
+                      Open the Start menu, type <strong>PowerShell</strong> and press <kbd>Enter</kbd>. You won’t need
+                      administrator rights.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Paste the command</h3>
+                    {windows ? (
+                      <>
+                        <p>
+                          Copy this, paste it into the PowerShell window with <kbd>Ctrl</kbd> <kbd>V</kbd> and press{' '}
+                          <kbd>Enter</kbd>.
+                        </p>
+                        <Copy text={release.powershell} label="Copy the PowerShell command" />
+                      </>
+                    ) : (
+                      <p>
+                        Once it’s available, start the official <code>install.ps1</code> installer.
+                      </p>
+                    )}
+                  </li>
+                  <li>
+                    <h3>Answer the questions</h3>
+                    <p>
+                      If you don’t have Discord’s new app, the installer downloads it from Discord. <kbd>Enter</kbd>{' '}
+                      takes the suggested answer.
+                    </p>
+                    <p className="note">
+                      <strong>It also asks about “No Access”.</strong> The suggested answer is yes: Cinder then changes
+                      that check in its own copy of Discord. Choose no if you don’t want that.{' '}
+                      <a href="/#access">What that means</a>.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Open Cinder</h3>
+                    <p>
+                      It’s in your Start menu. After a first Stable install, your Discord shortcut opens Cinder, too. If
+                      Discord’s new app is new to you, log in there once.
+                    </p>
+                  </li>
+                </ol>
+                <details>
+                  <summary>For PTB, Canary or separate shortcuts</summary>
+                  <p>
+                    Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
+                  </p>
+                  {windows && <Option text={withOptions}>Start with this longer command. Put the options behind it.</Option>}
+                  <Option text="-Channel ptb">For Discord PTB. It always installs alongside Stable.</Option>
+                  <Option text="-Channel canary">For Discord Canary. It always installs alongside Stable, too.</Option>
+                  <Option text="-Mode Alongside">To keep the shortcuts of Discord and Cinder separate.</Option>
+                  <Option text="-Mode Replace">
+                    To open Cinder from your Discord shortcut. A first Stable install does this by default.
+                  </Option>
+                </details>
+              </div>
+              <div className="method-alt">
                 <ol>
                   <li>
                     <h3>Open Discord’s new app once</h3>
                     <p>
                       Have it installed and opened once before. The installer finds the Discord apps on your PC.
+                    </p>
+                    <p className="note">
+                      <strong>Don’t have it?</strong> <a href="#windows-primary">Use the PowerShell way</a>. It gets the
+                      app for you.
                     </p>
                   </li>
                   <li>
@@ -99,7 +163,8 @@ export default function Install() {
                     <p>
                       {windows ? (
                         <>
-                          <a href={release.installer}>Download the installer</a> and open it.
+                          <a href={release.installer}>Download the installer</a> and open it. It’s on{' '}
+                          <a href={release.github}>GitHub’s release page</a>, too.
                         </>
                       ) : (
                         <>
@@ -139,51 +204,6 @@ export default function Install() {
                     You can. This installer adds a separate Cinder shortcut to the Start menu. Use your existing
                     Discord shortcut for regular Discord.
                   </p>
-                </details>
-              </div>
-              <div className="method-alt">
-                <ol>
-                  <li>
-                    {windows ? (
-                      <>
-                        <h3>Paste this into PowerShell</h3>
-                        <Copy text={release.powershell} label="Copy the PowerShell command" />
-                      </>
-                    ) : (
-                      <>
-                        <h3>Open PowerShell</h3>
-                        <p>
-                          Once it’s available, start the official <code>install.ps1</code> installer.
-                        </p>
-                      </>
-                    )}
-                  </li>
-                  <li>
-                    <h3>Answer the questions</h3>
-                    <p>The installer checks for Discord and can offer Phoenix if it’s missing.</p>
-                    <p className="note">
-                      <strong>It also asks about “No Access”.</strong> If you agree, Cinder changes that check in its
-                      own copy of Discord. Answer no if you don’t want that.{' '}
-                      <a href="/#access">What that means</a>.
-                    </p>
-                  </li>
-                  <li>
-                    <h3>Open Discord</h3>
-                    <p>After a first Stable install, your Discord shortcut opens Cinder.</p>
-                  </li>
-                </ol>
-                <details>
-                  <summary>For PTB, Canary or separate shortcuts</summary>
-                  <p>
-                    Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
-                  </p>
-                  {windows && <Option text={withOptions}>Start with this longer command. Put the options behind it.</Option>}
-                  <Option text="-Channel ptb">For Discord PTB. It always installs alongside Stable.</Option>
-                  <Option text="-Channel canary">For Discord Canary. It always installs alongside Stable, too.</Option>
-                  <Option text="-Mode Alongside">To keep the shortcuts of Discord and Cinder separate.</Option>
-                  <Option text="-Mode Replace">
-                    To open Cinder from your Discord shortcut. A first Stable install does this by default.
-                  </Option>
                 </details>
               </div>
             </fieldset>
@@ -488,18 +508,18 @@ export default function Install() {
           <details id="repair">
             <summary>Repair a broken installation</summary>
             <div data-system="windows">
-              <h3>Windows</h3>
-              <ol>
-                <li>Open Cinder Installer and choose your Discord channel.</li>
-                <li>
-                  Select <strong>Repair</strong>.
-                </li>
-              </ol>
+              <h3>Windows, with PowerShell</h3>
+              {windows && <Option text={withOptions}>Start with this command. Put one of the options behind it.</Option>}
+              <Option text="-Repair">Reinstalls the current release.</Option>
+              <Option text="-Update">Installs the newest one.</Option>
               <details>
-                <summary>With PowerShell</summary>
-                {windows && <Option text={withOptions}>Start with this command. Put one of the options behind it.</Option>}
-                <Option text="-Repair">Reinstalls the current release.</Option>
-                <Option text="-Update">Installs the newest one.</Option>
+                <summary>With the installer window</summary>
+                <ol>
+                  <li>Open Cinder Installer and choose your Discord channel.</li>
+                  <li>
+                    Select <strong>Repair</strong>.
+                  </li>
+                </ol>
               </details>
             </div>
             <div data-system="mac">

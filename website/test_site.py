@@ -30,18 +30,21 @@ class SiteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'before the release'):
                 check_release('install.html', early, plan)
         plan['released'] = True
-        check_release('index.html', both, plan)
+        command = '<code>irm https://example.org/i.ps1 | iex</code>'
+        check_release('index.html', command, plan)
         check_release('install.html', both, plan)
+        with self.assertRaisesRegex(ValueError, 'offers'):   # the .exe alone isn't enough for most people
+            check_release('index.html', both, plan)
         check_release('guide.html', '<p>Steps</p>', plan)
         with self.assertRaisesRegex(ValueError, 'after the release'):
             check_release('guide.html', '<p>It’s currently in testing.</p>', plan)
         with self.assertRaisesRegex(ValueError, 'offers'):
             check_release('install.html', '<p>Steps</p>', plan)
-        for wrong in ('<p>Coming soon</p>', both + plan['shell']):
+        for wrong in ('<p>Coming soon</p>', command + plan['shell']):
             with self.assertRaisesRegex(ValueError, 'offers'):
                 check_release('index.html', wrong, plan)
         plan['systems'].append('linux')
-        check_release('index.html', both + plan['shell'], plan)
+        check_release('index.html', command + plan['shell'], plan)
 
     def test_unfinished_parts_are_counted(self):
         page = PreviewCheck()

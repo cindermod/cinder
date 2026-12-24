@@ -90,7 +90,8 @@ EARLY = re.compile(r'In testing</strong>|(?:still|currently) in testing|installe
 def check_release(page, text, release):
     # Before the release nobody gets a button or a command that doesn't work yet. After it, they have to be there.
     text = unescape(text)
-    names = ['installer', 'powershell'] + ['shell'] * ('linux' in release['systems'])
+    # The .exe needs Discord's new app, so only the install page has it, next to the sentence that says so.
+    names = ['installer'] * (page == 'install.html') + ['powershell'] + ['shell'] * ('linux' in release['systems'])
     offered = [name for name in ('installer', 'powershell', 'shell') if release[name] in text]
     if offered and not release['released']:
         raise ValueError(f'{page}: offers the {offered[0]} before the release')
@@ -136,8 +137,7 @@ def check_preview(preview=False):
             if tag == 'a' and attr == 'href':
                 if link == DISCORD:
                     continue
-                if RELEASE['released'] and (link == RELEASE['installer'] and name in ('index.html', 'install.html')
-                                            or link == RELEASE['github'] and name == 'index.html'):
+                if RELEASE['released'] and name == 'install.html' and link in (RELEASE['installer'], RELEASE['github']):
                     continue
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue

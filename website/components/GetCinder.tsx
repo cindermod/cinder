@@ -128,22 +128,16 @@ export default function GetCinder() {
             {out('windows') ? (
               <>
                 <p className="get-text">For Windows on a 64-bit PC (x64). No administrator rights needed.</p>
-                <p className="first">
-                  <strong>Before you start:</strong> install Discord’s new app and open it once. The installer looks
-                  for it.
-                </p>
-                <a className="big-button" href={release.installer}>
-                  Download the installer
+                <a className="big-button" href="/install#windows-primary">
+                  Install Cinder
                 </a>
-                <p className="fine">
-                  Or get it from <a href={release.github}>GitHub’s release page</a>.
-                </p>
+                <p className="fine">The guide shows every step. Discord’s new app comes along if you don’t have it.</p>
                 <Risk />
-                <p className="or">Or paste this into PowerShell:</p>
+                <p className="or">Know PowerShell? Paste this:</p>
                 <Copy text={release.powershell} label="Copy the PowerShell command" />
                 <p className="fine">
-                  This way also gets Discord’s new app if you don’t have it, and your usual Discord
-                  shortcut opens Cinder afterwards.
+                  Your usual Discord shortcut opens Cinder afterwards. If you already have Discord’s new app, there’s
+                  also <a href="/install#windows-other">an installer window</a>.
                 </p>
               </>
             ) : (
@@ -156,8 +150,11 @@ export default function GetCinder() {
           <InstallerWindow />
           <ol className="steps">
             <li>
-              <h4>Choose your Discord</h4>
-              <p>The installer finds the new app once you have opened it. Stable is the regular one.</p>
+              <h4>Start the install</h4>
+              <p>
+                The PowerShell command gets Discord’s new app, too. The window shown here is for people who already
+                have that app.
+              </p>
             </li>
             <li>
               <h4>Wait a moment</h4>

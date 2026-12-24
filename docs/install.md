@@ -25,7 +25,8 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 | **Alongside** | Open **Cinder**. | Quit Cinder and use your usual Discord shortcut. |
 | **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `sh ~/.local/share/cinder/install.sh --repair --mode alongside`. |
 
-The Windows graphical installer creates a separate Cinder shortcut. In PowerShell, a first
+The Windows graphical installer needs Discord's new app on the PC already and creates a separate Cinder
+shortcut. The PowerShell command can download that app. There, a first
 Stable install defaults to Replace. Choose `-Mode Alongside` to keep your usual shortcut.
 PTB and Canary always install alongside Stable.
 
