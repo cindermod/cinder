@@ -825,6 +825,7 @@ void cinder_linux_start_main() {
     g_start_main = false;
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
+    else vp_log("cinder: its thread could not be started; Discord runs without Cinder");
 }
 
 // Preloaded into every process started from Phoenix's environment too (its crash handler,

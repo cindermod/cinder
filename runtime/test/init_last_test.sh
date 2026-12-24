@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 lib=$PWD/out/libcinder.so
 [ -f "$lib" ] || { echo "run the runtime build first ($lib is missing)" >&2; exit 2; }
 dir=$(mktemp -d "${TMPDIR:-/tmp}/cinder-init-last.XXXXXX")
+dir=$(cd "$dir" && pwd -P)   # CINDER_TARGET is compared with the program's real path
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 130' INT TERM
 fail=0
@@ -33,6 +34,7 @@ cat >"$dir/slow.cpp" <<'CPP'
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 static bool in_main = false, early = false;
 // The library's threads come through here. One made before main() gets a head start of half a second.
@@ -42,11 +44,18 @@ extern "C" __attribute__((visibility("default"))) int pthread_create(pthread_t* 
     if (!in_main && !early) { early = true; usleep(500000); }
     return r;
 }
-int main() {
+int main(int, char** argv) {
     in_main = true;
     puts(early ? "main, thread made before" : "main, no thread");
     fflush(stdout);
-    usleep(300000);
+    for (int i = 0; early && i < 200; i++) {   // until the thread has written its line to the log; at most 20 seconds
+        char line[4096];
+        if (FILE* f = fopen(argv[1], "r")) {
+            while (fgets(line, sizeof line, f)) if (strstr(line, "crash log on")) _exit(0);
+            fclose(f);
+        }
+        usleep(100000);
+    }
     _exit(0);
 }
 CPP
@@ -58,10 +67,10 @@ mkdir -m 700 "$dir/data" "$dir/home"   # (Cinder takes no folder that others can
 ulimit -c 0
 r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
 said=$(cd "$dir" && timeout 60 env -i PATH=/usr/bin:/bin HOME="$dir/home" ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD="$SAN_PRELOAD$lib" CINDER_TARGET="$dir/slow" \
-  CINDER_DATA_DIR="$dir/data" "$dir/slow" 2>"$dir/err") || r=$?
+  CINDER_DATA_DIR="$dir/data" "$dir/slow" "$dir/data/cindercore.log" 2>"$dir/err") || r=$?
 ok $r "a slow main thread at start doesn't crash (exit $r) $(tail -c 300 "$dir/err")"
 [ "$said" = "main, thread made before" ] && r=0 || r=1
 ok $r "Cinder's thread ran before main() ($said)"
-grep -q "crash log on" "$dir"/data/*.log 2>/dev/null && r=0 || r=1
+grep -q "crash log on" "$dir/data/cindercore.log" 2>/dev/null && r=0 || r=1
 ok $r "and got past opening its files"
 exit $fail
