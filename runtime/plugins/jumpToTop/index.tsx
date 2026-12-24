@@ -35,7 +35,7 @@ export async function jumpToTop(channelId: string) {
 }
 
 const UpArrowIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
-    <svg width={width} height={height} viewBox="0 0 24 24" color="#b5bac1">
+    <svg width={width} height={height} viewBox="0 0 24 24" color="currentColor">
         <path fill="currentColor" d="M12 3.5 4.3 11.2l1.4 1.4L11 7.3V20.5h2V7.3l5.3 5.3 1.4-1.4L12 3.5Z" />
     </svg>
 );

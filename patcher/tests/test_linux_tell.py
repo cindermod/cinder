@@ -10,7 +10,7 @@ import contextlib, io, os, subprocess, sys, tempfile, time, unittest
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
-from test_linux_crash import shell_home, temp_root  # noqa: E402
+from test_linux_crash import LATE, shell_home, temp_root  # noqa: E402
 
 TITLE, TEXT = "Cinder's \"title\"", "A back\\slash, 'quotes' and $HOME"
 
@@ -57,7 +57,7 @@ def test_a_notification_takes_the_first_way_that_works():
             ({"gdbus": NOTE, "kdialog": NOTE, "zenity": NOTE}, screen, f"kdialog|--title|{TITLE}|--passivepopup|{TEXT}|15|"),
             ({"gdbus": "exit 1", "zenity": NOTE}, {**bus, **screen}, f"zenity|--info|--title={TITLE}|--text={TEXT}|"),
             ({"gdbus": NOTE, "zenity": NOTE}, {}, "")):     # neither a bus nor a screen
-        with tempfile.TemporaryDirectory() as t:
+        with tempfile.TemporaryDirectory(**LATE) as t:
             d = tools(t, mv='exec /bin/mv "$@"', basename='exec /usr/bin/basename "$@"', **scripts)
             subprocess.run(["sh", "-c", linux.NOTIFY, "sh", TITLE, TEXT], env={"PATH": d, "T": t, **env}, capture_output=True, timeout=20)
             said = open(os.path.join(t, "said")).read() if os.path.exists(os.path.join(t, "said")) else ""
@@ -67,7 +67,7 @@ def test_a_notification_takes_the_first_way_that_works():
 def test_python_and_the_launcher_say_it_the_same_way_and_wait_for_nobody():
     if not sys.platform.startswith("linux"):
         raise unittest.SkipTest("Linux")
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         saved = dict(os.environ)
         os.environ.update(PATH=tools(t, notify_send="sleep 4; echo x >\"$T/said\""), T=t)
         try:
@@ -78,7 +78,7 @@ def test_python_and_the_launcher_say_it_the_same_way_and_wait_for_nobody():
         finally:
             os.environ.clear()
             os.environ.update(saved)
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         linux.write_stock(s.root, s.key, "the reason")
         os.remove(os.path.join(s.root, "runtime", "told"))
@@ -105,7 +105,7 @@ def in_terminal(cmd, env):
 
 
 def test_in_a_terminal_the_reason_is_printed():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         linux.write_stock(s.root, s.key, "Discord closed 2 times")
         os.remove(os.path.join(s.root, "runtime", "told"))
@@ -191,7 +191,7 @@ def test_an_expired_discord_is_said_once_and_the_next_start_asks_for_a_new_one()
 
 
 def test_the_launcher_looks_once_discord_is_up():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = expired_home(t, owned=False)
         cli = os.path.join(t, "cli.py")
         with open(cli, "w") as f:

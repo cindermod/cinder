@@ -57,7 +57,7 @@ open at the end. See [Modes](#modes) to override that choice.
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
 
-Some plugins use small programs that most desktops have: `notify-send`, `xdg-open`, `wl-copy` or `xclip`, and `zenity` or `kdialog`.
+Some plugins use small programs that most desktops have: `notify-send`, `xdg-open`, and `zenity` or `kdialog`.
 The installer names the ones that are missing at the end, with the command that adds them.
 
 ### Install
@@ -394,7 +394,8 @@ when a Phoenix the script installed is older than the tested pin, the script off
 
 Only `https://<host>.dl2.discordapp.net/distro/phoenix/...` and `https://dl.discordapp.net/distro/phoenix/...` URLs are
 accepted: Discord names either server for the same package. A build with another address is left out, and the installer
-says so. The download is its own
+says so. When one server can't be reached (some networks block one) or sends something else, `install.sh`
+takes the package from the other: the size and SHA-256 asked for stay the same. The download is its own
 step with a progress bar, then size and SHA-256 are checked. A `.distro` is a brotli-compressed tar
 whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
 after a brotli decoder:
@@ -417,7 +418,7 @@ It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 Discord's own install. On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 (tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
 half done:
-- The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
+- The package (336 MB) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
   (the folder to `.old`, the new one in its place). Each rename is checked. When the first fails
@@ -560,9 +561,11 @@ an os-arch without files is listed under `missing`.
 
 `manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
-{status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?}}}}}`. `discord` comes from
+{status: ok|partial, cinder: <min version>, gate: bool, release?, url?, sha256?, size?}}}}}`. `discord` comes from
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
-API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run.
+API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run. On Linux also give `release`, the id in the binary
+(`strings bin/discord-phoenix | grep -o 'discord-desktop-phoenix@[0-9.]*'`), and add it to `RELEASES` in
+`patcher/linux.py`: the binary doesn't have its build number, so `cinder --status` can only name builds listed there.
 
 ### Publishing a release
 

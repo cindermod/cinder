@@ -79,6 +79,7 @@ bool modal_request_open(const std::string& key);      // ui/modal.cpp
 bool modal_request_close(const std::string& key);     // ui/modal.cpp
 void modal_capture(void* window, void* app);          // ui/modal.cpp
 #include "core/log.h"
+void* modal_app();   // ui/modal.cpp
 extern bool cinder_log_refused();                // something else is where vpcore.log should be (core/vpcore.cpp)
 extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/vpcore.cpp)
 bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // core/js.cpp
@@ -90,6 +91,7 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file);   // co
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+bool click_actions_can_press();                                                   // ui/click_actions.cpp
 bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
@@ -2107,10 +2109,11 @@ void credits_line(DivBuf& parent, uint32_t text) {
     for (size_t i = 0; i < kCreditCount; i++) {
         if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
 #ifdef __linux__
-        // No press listener for plain text checked on Linux: Phoenix's ghost button instead.
-        add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
-                   action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
-        continue;
+        if (!click_actions_can_press()) {   // Phoenix's ghost button instead
+            add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
+                       action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
+            continue;
+        }
 #endif
         DivBuf link;
         column(link, 0);
@@ -3033,6 +3036,19 @@ bool native_page_init(uint8_t* exe) {
 bool native_page_ready() { return g_ready; }
 bool native_page_widgets() { return g_ready && g_widgets; }
 
+bool native_page_search_finds(int page, const std::string& query) {
+    static const char* const kWords[] = {
+        "cinder settings vencord updater updates notification log backup restore import export",
+        "cinder settings plugins vencord extensions mods",
+        "cinder settings themes vencord css colours colors",
+    };
+    if (page < 0 || page > 2) return false;
+    if (contains_ci(kWords[page], query) || (page == 0 && g_themes_inline && contains_ci(kWords[2], query))) return true;
+    if (page != 1 || query.size() < 3) return false;   // a letter or two are in some plugin's name always
+    for (const PluginDef& p : cinder_plugins()) if (contains_ci(p.name, query)) return true;
+    return false;
+}
+
 void native_page_set_themes_inline(bool inline_) { g_themes_inline = inline_; }
 void native_page_set_staff_visible(bool visible) { g_staff_visible = visible; }
 
@@ -3403,6 +3419,15 @@ void set_gap(DivBuf& d, float px) {
 }
 
 void tree_style(DivBuf& d, const nlohmann::json& st);   // below
+// A colour of a description, 0xRRGGBBAA. "<key>v" next to it names the CSS variable it was written as: then it is the
+// one the current theme (Discord's, or one of Cinder's) has for that, and the number is for when that isn't known.
+uint32_t tree_colour(const nlohmann::json& of, const char* key, const char* var) {
+    uint32_t c = of[key].get<uint32_t>();
+#ifndef __APPLE__
+    if (auto v = of.find(var); v != of.end() && v->is_string()) return themes_css_colour(modal_app(), v->get_ref<const std::string&>(), c);
+#endif
+    return c;
+}
 
 // Text inputs in element trees ({"t":"input","id":..,"ph":..,"v":..}): one Phoenix text field per
 // id, made the first time the id is drawn and kept (like the settings fields). Every build compares
@@ -3513,7 +3538,7 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
         if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id))
-            tree_style(out, nlohmann::json{{"bg", *h}});
+            tree_style(out, nlohmann::json{{"bg", tree_colour(n, "hbg", "hbgv")}});
 #endif
     }
 }
@@ -3545,7 +3570,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
     if (!S) return;
     float v;
-    if (num(st, "color", v)) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, st["color"].get<uint32_t>()); }
+    if (num(st, "color", v)) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, tree_colour(st, "color", "colorv")); }
     if (num(st, "size", v)) put_len(S + kFontSize, 0, v);
     if (num(st, "weight", v)) put_len(S + kFontWeight, 1, v);   // Option<f32>: tag 1 = Some
     edges(S, kPadding, st, "p");
@@ -3555,7 +3580,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "h", v)) put_len(S + kHeight, 0, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
-        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
+        put_hsla(S + kBackground + 8, tree_colour(st, "bg", "bgv"));
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
     if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }

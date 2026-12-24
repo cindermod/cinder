@@ -325,7 +325,7 @@ const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
     return (
         <ChatBarButton tooltip="Open Translate Modal" onClick={openTranslateModal} onContextMenu={toggle} buttonProps={{ "aria-haspopup": "dialog" }}>
             {/* Vencord colours the icon green while Auto Translate is on */}
-            <TranslateIcon color={autoTranslate ? "#23a55a" : "#b5bac1"} />
+            <TranslateIcon color={autoTranslate ? "#23a55a" : "currentColor"} />
         </ChatBarButton>
     );
 };

@@ -87,6 +87,9 @@ GROUPS = [
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
+        ("settings_subnav", "l", ""),                  # the rows under a page's own, none for Cinder's
+        ("settings_search_match", "l", ""),            # whether the search box finds a page
+        ("settings_search_results", "l", ""),          # what it found: "No search results found" or not
     ]),
     ("Native pages: Cinder's settings pages and plugin modals in gpui widgets (ui/native_page.cpp)", [
         ("ui_div", "wlm", ""),
@@ -336,6 +339,12 @@ GROUPS = [
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
     ]),
+    ("Clipboard: text that plugins copy (core/clipboard.cpp)", [
+        ("clipboard_item_new", "l", ""),
+        ("clipboard_write", "l", ""),
+        ("clipboard_write_done", "l", ""),
+        ("clipboard_write_at", "l", ""),               # the instruction with the Location clipboard_write_done takes
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -471,6 +480,13 @@ LINUX_RUST_ONLY = (
     "dm_sort_key",
     "dm_order_update",
     "dm_order_rebuild",
+    "clipboard_item_new",
+    "clipboard_write",
+    "clipboard_write_done",
+    "clipboard_write_at",
+    "settings_subnav",
+    "settings_search_match",
+    "settings_search_results",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -511,6 +527,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "dm_key_flag",
     "dm_key_channel",
     "dm_order_version",
+    "settings_query_off",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

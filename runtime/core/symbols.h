@@ -31,6 +31,8 @@ bool cinder_hook(const char* name, void* detour, void** orig);
 constexpr const char* kCinderBaseline = "phoenix-2.0.101321";
 // The Phoenix version of the symbol map ("phoenix-2.0.101321"), "" if unknown.
 const char* cinder_build();
+// The same for people: Discord's build number where the map has it ("name", patcher/linux.py), else cinder_build().
+const char* cinder_build_name();
 bool cinder_is_baseline();
 // Whether `build` is a Linux one ("linux-<build id>"). A plugin that names the Windows builds its functions were
 // compared on needs no such list there: cinder-scan checks the code it relies on in each build it scans.

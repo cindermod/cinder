@@ -452,6 +452,7 @@ std::string apps_dir() {
 std::string g_desktop_id = "com.discord.libdiscord";
 
 void restore_url_handler(const std::string& dir, const std::string& launcher) {
+    if (access(launcher.c_str(), X_OK) != 0) return;   // Cinder was uninstalled while Discord ran
     std::string path = dir + "/" + g_desktop_id + ".url-handler.desktop";
     std::string want =
         "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nNoDisplay=true\n"

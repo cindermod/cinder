@@ -33,6 +33,15 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     if name == "icon_names" {
         return icon_names(s);
     }
+    if name == "settings_subnav" {
+        return subnav(s);
+    }
+    if name == "settings_search_match" {
+        return search_match(s);
+    }
+    if name == "settings_search_results" {
+        return Ok(search_results(s)?.0);
+    }
     let t = find(s)?;
     Ok(match name {
         "settings_page_title" => t.title,
@@ -62,6 +71,137 @@ pub fn icon_names(s: &Scan) -> R<u64> {
     let hits = s.strings("A Accessibility Achievements Activities ");
     let Some(&h) = hits.first() else { miss!("icon_names: icon name list not found") };
     Ok(h + 2)
+}
+
+/// The rows a page has under its own in the sidebar ("Overrides" and "Logging" under Developer Options), only in
+/// cinder-scan: subnav(out, state, page: dl, ..), the one function with the ids of several pages' lists. It takes pages
+/// from 1 and answers "none" for any other: `movzx eax, dl; ..; dec eax; cmp eax, last; ja none`.
+fn subnav(s: &Scan) -> R<u64> {
+    let of = |id: &str| -> R<BTreeSet<u64>> { Ok(s.funcs_referencing(id)?.into_iter().map(|f| f.0).collect()) };
+    let f = one(of("us-developer-options-subnav")?.intersection(&of("us-gift-subnav")?).copied(), "settings subnav")?;
+    let (b, e) = s.func_of(f)?;
+    if !takes_page_from_one(&s.disasm(b, e)?) {
+        miss!("settings subnav: the page argument is not recognised");
+    }
+    Ok(f)
+}
+
+fn takes_page_from_one(ins: &[Ins]) -> bool {
+    let mut steps = ["movzx eax, dl", "dec eax", "cmp eax, ", "ja 0x"].iter().peekable();
+    for x in ins.iter().take(32) {
+        let line = format!("{} {}", x.mnemonic, x.op_str);
+        if steps.peek().is_some_and(|want| line.starts_with(**want)) {
+            steps.next();
+            if steps.peek().is_none() {
+                return true;
+            }
+        } else if line.starts_with("call") || line.starts_with('j') {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether a page stays in the sidebar while something is typed in its search box, only in cinder-scan:
+/// search_match(&{state, &SmolStr query}, page: sil). The filter of the sidebar's rows asks it, then jumps to
+/// page_visible: `call search_match; test al, al; je; ..; jmp visible`. It compares the query with the page's title.
+fn search_match(s: &Scan) -> R<u64> {
+    let t = find(s)?;
+    let mut hits = BTreeSet::new();
+    for at in s.rel32_sites(0xE9, t.visible) {
+        let Some((b, e)) = s.lx_fn(at) else { continue };
+        if e - b > 0x80 { continue; }
+        let ins = s.disasm(b, e)?;
+        for k in 0..ins.len().saturating_sub(2) {
+            if ins[k].mnemonic != "call" || (ins[k + 1].mnemonic.as_str(), ins[k + 1].op_str.as_str()) != ("test", "al, al") || ins[k + 2].mnemonic != "je" { continue; }
+            let Some(f) = parse_int(&ins[k].op_str).map(|v| v as u64) else { continue };
+            let Some((fb, fe)) = s.lx_fn(f) else { continue };
+            let body = s.disasm(fb, fe)?;
+            let Some(as_str) = takes_state_and_query(&body) else { continue };
+            let Some((ab, ae)) = s.lx_fn(as_str) else { continue };
+            if fb == f && ae - ab < 0x80 && is_smol_as_str(&s.disasm(ab, ae)?) && callees(s, f)?.contains(&t.title) {
+                hits.insert(f);
+            }
+        }
+    }
+    one(hits, "settings search: the check of one page")
+}
+
+/// What the search box found, only in cinder-scan: search_results(out, state, cx) and the offset of the query (a
+/// SmolStr) in the state. The sidebar calls it and says "No search results found" when the byte at out + 0x61 is set:
+/// `lea rdi, [rsp + O]; ..; call f; cmp byte ptr [rsp + O + 0x61], 0; je; ..; lea .., "No search results found"`.
+fn search_results(s: &Scan) -> R<(u64, u64)> {
+    let mut hits = BTreeSet::new();
+    for (b, e) in s.funcs_referencing("No search results found")? {
+        let ins = s.disasm(b, e)?;
+        let texts: BTreeSet<u64> = s.strings("No search results found").into_iter().collect();
+        for k in 0..ins.len() {
+            if ins[k].mnemonic != "lea" || !rip_target(&ins[k]).is_some_and(|t| texts.contains(&t)) { continue; }
+            let Some(f) = result_call(&ins[k.saturating_sub(60)..k]) else { continue };
+            let Some((fb, fe)) = s.lx_fn(f) else { continue };
+            if fb != f { continue; }
+            if let Some(q) = query_offset(&s.disasm(fb, fe)?) {
+                hits.insert((f, q));
+            }
+        }
+    }
+    one(hits, "settings search: the results")
+}
+
+/// `[r.. + off]` as (register, off).
+fn mem(op: &str) -> Option<(String, i64)> {
+    let c = rmatch(r"(?:byte ptr )?\[(r\w+) \+ (0x[0-9a-f]+)\]$", op)?;
+    Some((c[1].to_string(), parse_int(&c[2])?))
+}
+
+/// The last `lea rdi, [rsp + O]; ..; call f; cmp byte ptr [rsp + O + 0x61], 0; je` of these: f.
+fn result_call(ins: &[Ins]) -> Option<u64> {
+    let k = (4..ins.len().saturating_sub(1)).rev().find(|&k| {
+        ins[k].mnemonic == "cmp" && ins[k].op_str.starts_with("byte ptr [rsp + ") && ins[k - 1].mnemonic == "call" && ins[k + 1].mnemonic == "je"
+    })?;
+    let (flag, zero) = ins[k].op_str.split_once(", ")?;
+    let out = ins[k - 4..k - 1].iter().find(|x| x.mnemonic == "lea" && x.op_str.starts_with("rdi, "))?;
+    let (o, x) = (mem(out.op_str.strip_prefix("rdi, ")?)?, mem(flag)?);
+    (zero == "0" && o.0 == "rsp" && x.1 == o.1 + 0x61).then(|| parse_int(&ins[k - 1].op_str).map(|v| v as u64)).flatten()
+}
+
+/// The query's offset in search_results: `mov OUT, rdi; ..; cmp byte ptr [STATE + off], 0x19` (the tag of a shared text, before a clone) with
+/// STATE from rsi, and `mov byte ptr [OUT + 0x60], 1` (something is searched for) next to one to [OUT + 0x61].
+fn query_offset(ins: &[Ins]) -> Option<u64> {
+    let head = &ins[..ins.len().min(20)];
+    let copy = |from: &str| head.iter().find(|x| x.mnemonic == "mov" && x.op_str.ends_with(from)).map(|x| x.op_str.trim_end_matches(from).to_string());
+    let (out, state) = (copy(", rdi")?, copy(", rsi")?);
+    let off = head.iter().filter(|x| x.mnemonic == "cmp").find_map(|x| {
+        let (r, o) = mem(x.op_str.strip_suffix(", 0x19")?)?;
+        (r == state).then_some(o)
+    })?;
+    let writes = |at: &str, v: Option<&str>| ins.iter().any(|x| x.mnemonic == "mov"
+        && x.op_str.strip_prefix(&format!("byte ptr [{out} + {at}], ")).is_some_and(|w| v.is_none_or(|v| v == w)));
+    (writes("0x60", Some("1")) && writes("0x61", None)).then_some(off as u64)
+}
+
+pub fn search_fields(s: &Scan) -> R<Fields> {
+    Ok(vec![("settings_query_off".into(), search_results(s)?.1 as i64)])
+}
+
+/// `mov X, esi; mov Y, [rdi]; mov rdi, [rdi + 8]; call f; ..; cmp byte ptr [Y + 0x60], 1`: f, which the second capture
+/// goes to. The byte in the first says that something is searched for.
+fn takes_state_and_query(ins: &[Ins]) -> Option<u64> {
+    let k = ins.iter().take(16).position(|x| x.mnemonic == "call")?;
+    let has = |p: &str| ins[..k].iter().any(|x| x.mnemonic == "mov" && rmatch(p, &x.op_str).is_some());
+    let state = ins[..k].iter().find(|x| x.mnemonic == "mov" && rmatch(r"r\w+, qword ptr \[rdi\]$", &x.op_str).is_some())?.op_str.split(',').next()?;
+    let typed = format!("byte ptr [{state} + 0x60], 1");
+    if !ins[k..].iter().take(4).any(|x| x.mnemonic == "cmp" && x.op_str == typed) { return None; }
+    (ins[k - 1].mnemonic == "mov" && ins[k - 1].op_str == "rdi, qword ptr [rdi + 8]"
+        && has(r"(e[a-z]+|r\d+d), esi$"))
+        .then(|| parse_int(&ins[k].op_str).map(|v| v as u64)).flatten()
+}
+
+/// SmolStr::as_str(rdi): the tag at 0 (up to 0x17: the length of the text behind it), else ptr at 8 and len at 0x10.
+fn is_smol_as_str(ins: &[Ins]) -> bool {
+    let has = |m: &str, p: &str| ins.iter().any(|x| x.mnemonic == m && rmatch(p, &x.op_str).is_some());
+    has("movzx", r"e\w+, byte ptr \[rdi\]$") && has("lea", r"r\w+, \[r\w+ - 0x17\]$") && has("cmp", r"r\w+, 0x18$")
+        && has("mov", r"rdx, qword ptr \[r\w+ \+ 0x10\]$") && has("mov", r"rax, qword ptr \[r\w+ \+ 8\]$") && has("add", r"rax, 0x10$")
 }
 
 /// `_linux_settings(img)`, cached like Python's (see `jump_raised`).
@@ -325,4 +465,62 @@ fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> 
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ins(text: &str) -> Vec<Ins> {
+        text.split("; ").map(|l| {
+            let (m, o) = l.split_once(' ').unwrap_or((l, ""));
+            Ins { address: 0, size: 1, mnemonic: m.into(), op_str: o.into() }
+        }).collect()
+    }
+
+    #[test]
+    fn search_match_and_its_query() {
+        // 2.0.102170's
+        const MATCH: &str = "push rbx; sub rsp, 0x148; mov ebp, esi; mov rbx, qword ptr [rdi]; mov rdi, qword ptr [rdi + 8]; \
+            call 0x16764220; mov r14b, 1; cmp byte ptr [rbx + 0x60], 1";
+        assert_eq!(takes_state_and_query(&ins(MATCH)), Some(0x16764220));
+        for (from, to) in [("[rdi + 8]", "[rdi + 0x10]"), ("ebp, esi", "ebp, edx"), ("[rdi];", "[rsi];"), ("+ 0x60]", "+ 0x61]"), ("call 0x", "call rax; call 0x")] {
+            assert_eq!(takes_state_and_query(&ins(&MATCH.replacen(from, to, 1))), None, "{from} -> {to}");
+        }
+        const AS_STR: &str = "mov rax, rdi; movzx edx, byte ptr [rdi]; lea rsi, [rdx - 0x17]; xor ecx, ecx; cmp rdx, 0x18; cmovae rcx, rsi; \
+            test rcx, rcx; je 0x47; cmp ecx, 1; jne 0x4b; mov rdx, qword ptr [rax + 0x10]; mov rax, qword ptr [rax + 8]; ret; inc rax; ret; \
+            mov rdx, qword ptr [rax + 0x10]; mov rax, qword ptr [rax + 8]; add rax, 0x10; ret";
+        assert!(is_smol_as_str(&ins(AS_STR)));
+        for (from, to) in [("- 0x17]", "- 0x16]"), ("rdx, 0x18", "rdx, 0x19"), ("add rax, 0x10", "add rax, 0x18")] {
+            assert!(!is_smol_as_str(&ins(&AS_STR.replacen(from, to, 1))), "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn search_results_and_their_query() {
+        // 2.0.102170's
+        const CALL: &str = "mov r12b, 1; lea rdi, [rsp + 0x1420]; mov rsi, qword ptr [rsp + 0x18]; mov rdx, qword ptr [rsp + 0x58]; \
+            call 0xb09dab7; cmp byte ptr [rsp + 0x1481], 0; je 0xb0c7b52; mov r12b, 1";
+        assert_eq!(result_call(&ins(CALL)), Some(0xb09dab7));
+        for (from, to) in [("0x1481", "0x1480"), ("lea rdi", "lea rsi"), ("je ", "jne "), ("], 0;", "], 1;")] {
+            assert_eq!(result_call(&ins(&CALL.replacen(from, to, 1))), None, "{from} -> {to}");
+        }
+        const RESULTS: &str = "push rbp; mov r12, rdx; mov r14, rsi; mov rbx, rdi; add rsi, 0x198; cmp byte ptr [r14 + 0x198], 0x19; je 0x40; \
+            mov byte ptr [rbx + 0x60], 1; mov byte ptr [rbx + 0x61], bpl";
+        assert_eq!(query_offset(&ins(RESULTS)), Some(0x198));
+        for (from, to) in [("[r14", "[r13"), (", 0x19;", ", 0x18;"), ("0x60], 1", "0x60], cl"), ("[rbx + 0x61]", "[rbx + 0x62]")] {
+            assert_eq!(query_offset(&ins(&RESULTS.replacen(from, to, 1))), None, "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn subnav_takes_pages_from_one() {
+        // 2.0.102170's
+        const SUBNAV: &str = "push rbx; sub rsp, 0x1e8; mov rbx, rdi; movzx eax, dl; mov r12d, 0x20; dec eax; cmp eax, 0x1d; \
+            ja 0xb09b7eb; mov r13, r8; jmp rax";
+        assert!(takes_page_from_one(&ins(SUBNAV)));
+        for (from, to) in [("eax, dl", "eax, sil"), ("dec eax; ", ""), ("ja 0x", "je 0x"), ("mov rbx, rdi", "call 0x1000")] {
+            assert!(!takes_page_from_one(&ins(&SUBNAV.replacen(from, to, 1))), "{from} -> {to}");
+        }
+    }
 }

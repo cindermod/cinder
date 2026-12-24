@@ -905,5 +905,5 @@ ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$fix/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
-has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
+has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan"
 exit $fail

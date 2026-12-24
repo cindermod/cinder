@@ -94,6 +94,21 @@ def test_install_ps1(shell):
     assert not wrong([x == "True" for x in out.split()])
 
 
+def test_fetch_phoenix_other_server(tmp_path, monkeypatch, capsys):
+    for url in GOOD[:3]:
+        assert dm.allowed(fetch_phoenix.other_server(url), dm.PACKAGE_URL) and fetch_phoenix.other_server(url) != url
+        assert fetch_phoenix.other_server(fetch_phoenix.other_server(url)) == url
+    asked = []
+
+    def one(url, *_):
+        asked.append(url)
+        if "dl2" in url:
+            raise OSError("blocked")
+    monkeypatch.setattr(fetch_phoenix, "download", one)
+    fetch_phoenix.fetch(GOOD[0], "x", 1, "")
+    assert asked == [GOOD[0], "https://dl.discordapp.net" + PKG] and "trying https://dl.discordapp.net/" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
 def test_install_sh():
     out, _ = run_sh(sh_function("discord_url_ok") + '\nset -- '

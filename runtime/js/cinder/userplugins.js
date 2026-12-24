@@ -1,6 +1,7 @@
 // Asks before a file of the user plugins folder runs for the first time, or again after it changed
 // (core/user_plugins.h decides, core/js.cpp keeps the answers). One question at a time. Closing it is
 // no answer: the plugin stays off, and Cinder asks at the next start or when it is switched on.
+import { Button } from "@components/Button";
 import { FluxDispatcher, showToast, Toasts } from "@webpack/common";
 import { hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { NoticeColors, showNotice } from "@api/Notices";
@@ -63,8 +64,8 @@ function Question({ q, reply }) {
             q.dev && h("span", {}, DEV),
             q.number && h("span", { style: { fontSize: 12, color: "var(--text-muted)" } }, `Cinder's log only calls it "${q.number}".`)),
         h(ModalFooter, {},
-            h("button", { onClick: () => reply(true) }, "Allow"),
-            h("button", { onClick: () => reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));
+            h(Button, { variant: "secondary", onClick: () => reply(true) }, "Allow"),
+            h(Button, { onClick: () => reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));
 }
 
 function next() {

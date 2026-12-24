@@ -73,6 +73,9 @@ DESCRIPTIONS = {
     "settings_category_header": "the settings category headings",
     "settings_page_dispatch": "the settings page loader",
     "settings_category_table": "the settings category table",
+    "settings_subnav": "the rows under a settings page",
+    "settings_search_match": "the search in the settings",
+    "settings_search_results": "the search in the settings",
     "settings_page_dispatch_table": "the settings page loader table",
     "settings_page_dispatch_base": "the settings page loader start",
     # Native pages: the widgets Cinder's own settings pages are built from
@@ -308,6 +311,11 @@ DESCRIPTIONS = {
     "forum_default_sort": "the forum default sort order",
     # Checks only
     "client_mods_false": "a request setting",
+    # Clipboard
+    "clipboard_item_new": "a text to copy",
+    "clipboard_write": "copying text",
+    "clipboard_write_done": "the end of a copy",
+    "clipboard_write_at": "where a copy is logged",
 }
 
 # The binary patches (phxpatch.PATCHES and OPTIONAL_PATCHES), plus the loader update.py adds.
@@ -369,6 +377,7 @@ GROUPS = [
     ("server requests", ("rest_", "tokio_")),
     ("navigation", ("deep_link_",)),
     ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
+    ("copying", ("clipboard_",)),
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
     ("taskbar", ("tray_",)),

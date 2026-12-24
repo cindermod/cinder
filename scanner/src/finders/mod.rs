@@ -6,6 +6,7 @@ pub mod clicks;
 pub mod composer;
 pub mod deferred;
 pub mod content;
+pub mod clipboard;
 pub mod footer;
 pub mod gateway;
 pub mod gifs;
@@ -259,6 +260,13 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("dm_sort_key", "dm_order", lists::symbol),
     ("dm_order_update", "dm_order", lists::symbol),
     ("dm_order_rebuild", "dm_order", lists::symbol),
+    ("clipboard_item_new", "clipboard", clipboard::symbol),
+    ("clipboard_write", "clipboard", clipboard::symbol),
+    ("clipboard_write_done", "clipboard", clipboard::symbol),
+    ("clipboard_write_at", "clipboard", clipboard::symbol),
+    ("settings_subnav", "settings", settings::symbol),
+    ("settings_search_match", "settings", settings::symbol),
+    ("settings_search_results", "settings", settings::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -300,6 +308,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (lists::member_fields, Some("lists")),    // member_row_a_name .. member_row_d_name
     (lists::dm_row_fields, Some("lists")),    // dm_row_channel, dm_row_name
     (lists::dm_order_fields, Some("dm_order")), // dm_key_flag, dm_key_channel, dm_order_version
+    (settings::search_fields, Some("settings")),   // settings_query_off
 ];
 
 pub struct Found {

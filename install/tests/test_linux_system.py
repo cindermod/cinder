@@ -133,24 +133,22 @@ def test_the_check_comes_before_a_missing_program(tmp_path):
 def test_missing_helpers_are_named_with_one_command(tmp_path):
     note = "os=linux action=install; helpers_note"
     nothing = tools(tmp_path / "none", apt_get="")
-    for env, features in (({}, ["notify", "x11-clip", "dialog", "open"]),
-                          ({"WAYLAND_DISPLAY": "wayland-0"}, ["notify", "wayland-clip", "dialog", "open"])):
-        out = functions(nothing, note, **env).stdout
-        assert "(notifications, copying, choosing files, opening links)" in " ".join(out.split())
-        os.environ["PATH"], saved = nothing, os.environ["PATH"]
-        try:
-            assert linux.install_hint(features) in out, out
-        finally:
-            os.environ["PATH"] = saved
-    all_there = tools(tmp_path / "all", notify_send="", xsel="", kdialog="", xdg_open="")
+    out = functions(nothing, note).stdout
+    assert "(notifications, choosing files, opening links)" in " ".join(out.split())   # (copying: Discord does it)
+    os.environ["PATH"], saved = nothing, os.environ["PATH"]
+    try:
+        assert linux.install_hint(["notify", "dialog", "open"]) in out, out
+    finally:
+        os.environ["PATH"] = saved
+    all_there = tools(tmp_path / "all", notify_send="", kdialog="", xdg_open="")
     assert functions(all_there, note).stdout == ""
     assert functions(nothing, "os=linux action=update; helpers_note").stdout == ""
 
 
 @pytest.mark.parametrize("pm", linux.PKGS)
 def test_the_helpers_packages_are_linux_pys(pm):
-    names = functions(os.environ["PATH"], f"for f in notify wayland-clip x11-clip dialog open; do pkg_names {pm} $f; echo; done").stdout
-    assert names.split() == [linux.PKGS[pm][f] for f in ("notify", "wayland-clip", "x11-clip", "dialog", "open")]
+    names = functions(os.environ["PATH"], f"for f in notify dialog open; do pkg_names {pm} $f; echo; done").stdout
+    assert names.split() == [linux.PKGS[pm][f] for f in ("notify", "dialog", "open")]
 
 
 def test_a_note_finds_another_way_without_notify_send(tmp_path):
@@ -241,10 +239,38 @@ def test_the_downloaded_discord_takes_its_folder_along(tmp_path):
         assert r.returncode == 0 and not phoenix.exists() and opt.exists() == neighbour, r.stdout + r.stderr
 
 
+def test_a_package_comes_from_the_other_server(tmp_path):
+    """One of Discord's two package servers can be blocked: the same file from the other, checked the same way."""
+    path = "/distro/phoenix/ptb/linux/x64/2.0.1/full.distro"
+    one, two = "https://ptb.dl2.discordapp.net" + path, "https://dl.discordapp.net" + path
+    good = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"   # hello
+    run = """sha_cmd=sha256sum work="{tmp}" log="{tmp}/log" verbose=1 color= tty_out= plan_drawn= c_dim= c_reset= g_spin=x dry_run= die_log= state_dir=
+redraw() {{ :; }}; status_line() {{ :; }}; win_step() {{ :; }}; end_plan() {{ :; }}; st_title_1=Get
+fetch() {{ echo "GET $1" >>"{tmp}/got"; case $1 in {bad}) {fails} ;; *) printf hello >"$2" ;; esac; }}
+download 1 "{url}" "{tmp}/dest" 5 {good}; echo done"""
+    for i, (url, bad, fails, rc, gets) in enumerate((
+            (one, one, "return 7", 0, [one, two]), (two, two, "return 7", 0, [two, one]), (one, one, 'printf portal >"$2"', 0, [one, two]),
+            (one, "none", ":", 0, [one]), (one, "*", "return 7", 1, [one, two]),
+            ("https://cinder.example/x.zip", "*", "return 7", 1, ["https://cinder.example/x.zip"]))):
+        tmp = tmp_path / str(i)
+        tmp.mkdir()
+        r = functions(os.environ["PATH"], run.format(tmp=tmp, url=url, bad=bad, fails=fails, good=good))
+        assert (tmp / "got").read_text().split() == [w for g in gets for w in ("GET", g)], (i, r.stdout + r.stderr)
+        assert r.returncode == rc and ("done" in r.stdout) == (rc == 0) == (tmp / "dest").exists(), (i, r.stdout + r.stderr)
+
+
+def test_the_build_number_of_a_release_id(tmp_path):
+    (tmp_path / "manifest.txt").write_text("compat\tlinux-x86_64\t2.0.102170\tpartial\t0.21.2\t0\t2.0.20261217224052.109\n"
+                                           "compat\tlinux-x86_64\t2.0.5\tok\t0.21.2\t0\n")
+    for man, given, says in ((True, "2.0.20261217224052.109", "2.0.102170"), (True, "2.0.7", "2.0.7"), (True, "", ""), (False, "2.0.7", "2.0.7")):
+        r = functions(os.environ["PATH"], f'osarch=linux-x86_64; {"man=" + str(tmp_path / "manifest.txt") if man else ":"}; build_of_release "{given}"')
+        assert r.stdout == says, r.stderr
+
+
 def test_the_install_notes_fit_the_terminal(tmp_path):
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "patch-source.txt").write_text(
-        "Cinder scanned this Discord build itself (experimental: no signed patch map for it; saved earlier)\n")
+        "Cinder found Discord's functions in this build itself (there is no signed patch map for it, and none is needed; saved earlier)\n")
     r = functions(os.environ["PATH"], f'cols_cache=80 action=install dry_run= c_bold= c_reset= state_dir="{tmp_path}"; gate_note; patch_source; echo "$win_gate"')
     *shown, window = r.stdout.splitlines()
     assert all(len(line) <= 80 and line.startswith("  ") for line in shown[2:]), r.stdout

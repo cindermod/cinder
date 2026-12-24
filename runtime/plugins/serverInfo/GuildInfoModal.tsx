@@ -69,7 +69,7 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
                                 width: 512,
                             })}
                         />
-                        : <div style={{ width: 48, height: 48, borderRadius: 24, background: "#1e1f22", color: "#f2f3f5", fontSize: 16, display: "flex", justifyContent: "center", alignItems: "center" }}>
+                        : <div style={{ width: 48, height: 48, borderRadius: 24, background: "var(--background-tertiary, #1e1f22)", color: "var(--header-primary, #f2f3f5)", fontSize: 16, display: "flex", justifyContent: "center", alignItems: "center" }}>
                             {getGuildAcronym(guild)}
                         </div>
                     }
@@ -134,7 +134,7 @@ function Owner({ owner }: { owner: any; }) {
                 style={{ width: 20, height: 20, borderRadius: "50%" }}
                 onClick={() => openImageModal({ url: avatarUrl(owner, 512), height: 512, width: 512 })}
             />
-            <span style={{ background: "rgba(88, 101, 242, 0.3)", color: "#c9cdfb", borderRadius: 3, padding: "0 2px" }}>
+            <span style={{ background: "var(--mention-background, rgba(88, 101, 242, 0.3))", color: "var(--mention-foreground, #c9cdfb)", borderRadius: 3, padding: "0 2px" }}>
                 @{owner.globalName ?? owner.global_name ?? owner.username}
             </span>
         </div>

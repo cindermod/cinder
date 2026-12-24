@@ -7,7 +7,7 @@ test_linux_scan.py's.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_maps.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import base64, contextlib, hashlib, io, json, os, platform, subprocess, sys, tempfile, time, unittest
+import base64, contextlib, hashlib, io, json, os, platform, subprocess, sys, tempfile, time, unittest, unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -21,7 +21,7 @@ from test_linux_scan import fake_phoenix, runs, runs_scanner  # noqa: E402
 SEED = hashlib.sha256(b"made-up test key, not Cinder's").digest()
 PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
 MAP_SOURCE = "Cinder used the signed patch map for this Discord build"
-SCAN_SOURCE = "Cinder scanned this Discord build itself"
+SCAN_SOURCE = "Cinder found Discord's functions in this build itself"
 
 
 def sign(m, seed=SEED):
@@ -187,6 +187,9 @@ def test_a_signed_map_starts_cinder_with_no_scanner():
             assert entry["patch_map"] is True and entry["modules"] == linux.modules_hash()
             first = source(root)
             assert first == MAP_SOURCE + " (supported)", first
+            with unittest.mock.patch.object(linux, "build_name", lambda p: "2.0.5"):   # for the Updater page
+                linux.prepare(phoenix, os.path.join(t, "libcinder.so"), root)
+            assert json.load(open(os.path.join(root, "runtime", "vp-symbols.json"))) == {"name": "2.0.5", **vp}
 
             os.remove(os.path.join(root, "maps", "stable-linux-x64-2.0.101989.json"))
             os.remove(os.path.join(root, "runtime", "stamp"))
@@ -274,7 +277,7 @@ def test_a_refused_map_falls_back_to_the_scan():
             root = os.path.dirname(cache)
             put_map(root, refused_maps(phoenix)[case])
             root, err = start(t, phoenix, cache)
-            assert "patch map refused" in err and "scanning" in err, (case, err)
+            assert "patch map not used" in err and "scanning" in err, (case, err)
             assert runs(t) == 1, case
             assert source(root).startswith(SCAN_SOURCE) and "saved earlier" not in source(root), (case, source(root))
             entry = json.load(open(cache))[linux.sha256_file(phoenix)]

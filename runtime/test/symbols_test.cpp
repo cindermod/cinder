@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
                     "no_head": {"rva": 32},
                     "zero": {"rva": 0, "head": "55"},
                     "odd": {"rva": 16, "head": "554"}}})", g_image);
-    CHECK(std::string(cinder_build()) == "phoenix-2.0.999");
+    CHECK(std::string(cinder_build()) == "phoenix-2.0.999" && std::string(cinder_build_name()) == "phoenix-2.0.999");
     CHECK(cinder_symbol("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol_opt("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol("moved") == nullptr);               // bytes differ on this build
@@ -174,6 +174,8 @@ int main(int argc, char** argv) {
     // The baseline build: a field the map lacks is the caller's baseline value.
     CHECK(cinder_is_baseline());
     CHECK(cinder_field("absent", 42) == 42);
+    cinder_symbols_load(R"({"name": "2.0.5", "version": "linux-0123456789ab", "symbols": {}})", g_image);
+    CHECK(std::string(cinder_build()) == "linux-0123456789ab" && std::string(cinder_build_name()) == "2.0.5");
     // Not JSON: no symbols, no crash.
     cinder_symbols_load("{\"symbols\": {\"a\": ", g_image);
     CHECK(cinder_symbol_opt("a") == nullptr);

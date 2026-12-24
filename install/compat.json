@@ -7,6 +7,8 @@
     "https://dl.discordapp.net/distro/phoenix/...).",
     "builds.<version>.status: ok (tested, everything works), partial (tested, some features off).",
     "builds.<version>.cinder: the oldest Cinder version that works with it.",
+    "builds.<version>.release: the id that build has in its binary (after discord-desktop-phoenix@), which says nothing",
+    "to people: with it the installer and cinder --status name the build. Linux only; patcher/linux.py RELEASES has the same.",
     "builds.<version>.gate: true when Cinder's app-access patch opens Discord's access gate on it.",
     "A Discord build missing here counts as not supported yet (install.sh --check-update pauses Cinder).",
     "unlisted: what --check-update does with a Discord build missing here: pause (default) or try (start it with Cinder; the launcher scans it and falls back to stock Discord when the scan fails)."
@@ -55,15 +57,26 @@
     }
   },
   "linux-x86_64": {
-    "pin": "2.0.101989",
+    "pin": "2.0.102170",
     "unlisted": "try",
     "note": "the launcher scans each build at its first start; builds not listed here are tried and fall back to stock Discord when the scan fails",
     "builds": {
+      "2.0.102170": {
+        "status": "partial",
+        "cinder": "0.21.2",
+        "gate": false,
+        "release": "2.0.20261217224052.109",
+        "note": "the build Discord asks everybody to have since 2026-12-23. cinder-scan finds the same symbols and fields as on 2.0.101989 (only addresses moved), every hook goes in, 130 plugins load. What is off is off on 2.0.101989 too (vpcore.log lists each). The Linux launcher never touches the access gate.",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.102170/full.distro",
+        "sha256": "deaa23ebb9bb86e46d3d02751051ce7ac01cc5a94f564ff36e528914309ffeef",
+        "size": 336407189
+      },
       "2.0.101989": {
         "status": "partial",
         "cinder": "0.21.2",
         "gate": false,
-        "note": "live-tested on the stock stable build: the scan finds 87 of 89 symbols, 98 plugins load, icons draw in text. Off on this build: toasts (logged only), message header and top decorations, DM row and member row decorators, the plugin message menu, message clicks, slash commands, RestAPI, voice colours and several plugins' own hooks (vpcore.log lists each). The Linux launcher never touches the access gate.",
+        "release": "2.0.20261217224052.105",
+        "note": "live-tested on the stock stable build: the scan finds 120 of 122 symbols, 130 plugins load. vpcore.log lists what is off on it. The Linux launcher never touches the access gate.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.101989/full.distro",
         "sha256": "8db3777b002af772e2d6240ce61cb8360a52ab2f3bd8ba2e8caeed51e3862a6e",
         "size": 336413424

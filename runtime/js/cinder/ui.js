@@ -40,9 +40,9 @@ function styleOf(type, p) {
     const s = p.style ?? {};
     const st = {};
     const color = C.parseColor?.(s.color);
-    if (color) st.color = color;
+    if (color) { st.color = color; st.colorv = C.colorVar?.(s.color); }
     const bg = C.parseColor?.(s.background ?? s.backgroundColor);
-    if (bg) st.bg = bg;
+    if (bg) { st.bg = bg; st.bgv = C.colorVar?.(s.background ?? s.backgroundColor); }
     const size = px(s.fontSize);
     if (size) st.size = size;
     const weight = BOLD.has(type) ? 700 : parseInt(s.fontWeight);
@@ -169,7 +169,7 @@ function handlers(p, clicks) {
     clickFns.set(click, fns);
     clicks.push(click);
     const own = { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
-    if (N.hoverEnd) return { ...own, hbg: fns.hoverBg || undefined };
+    if (N.hoverEnd) return { ...own, hbg: fns.hoverBg || undefined, hbgv: fns.hoverBg ? C.colorVar?.(p.hoverBackground) : undefined };
     return { ...own, bg: fns.hoverBg && hovered.has(fns.hkey) ? fns.hoverBg : 0 };
 }
 
@@ -207,8 +207,10 @@ function convert(node, out, clicks) {
     if (typeof node.type === "function") { convert(node.type(p), out, clicks); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
         if (C.host?.full()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
-        const s = C.iconOf?.(node);
-        if (s) out.push({ t: "text", s });
+        // A colour named by a CSS variable goes with the text the icon is drawn in: that one is looked up in the theme.
+        const own = node.type === "svg" ? p.fill ?? p.color : p.color, colorv = C.colorVar?.(own), color = colorv && C.parseColor(own);
+        const s = C.iconOf?.(color ? { ...node, props: { ...p, fill: undefined, color: undefined } } : node);
+        if (s) out.push(color ? { t: "text", s, st: { color, colorv } } : { t: "text", s });
         return;
     }
     const type = String(node.type ?? "");
@@ -229,7 +231,7 @@ function convert(node, out, clicks) {
     if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
-    if (hd?.bg) st.bg = hd.bg;
+    if (hd?.bg) { st.bg = hd.bg; delete st.bgv; }
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
     if (INLINE.has(type) && !click && kids.every(k => k.t === "text" && !k.icon)) {
         // One run of text, styled; nested runs keep their own style.
@@ -254,7 +256,7 @@ function convert(node, out, clicks) {
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, hbgv: hd?.hbgv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
 // An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)

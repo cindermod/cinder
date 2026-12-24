@@ -24,6 +24,7 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("Navigation menus", "Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)"),
     ("Channel list", "Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)"),
     ("Native plugins", "Native plugins: each turns off alone (plugins/<name>/native.cpp)"),
+    ("Clipboard", "Clipboard: text that plugins copy (core/clipboard.cpp)"),
 ];
 
 /// Each Linux symbol (cinder_symbols.declared("l")) in declaration order: (name, its group in
@@ -60,6 +61,9 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("settings_page_visible", 5, true),
     ("settings_category_header", 5, true),
     ("settings_page_dispatch", 5, true),
+    ("settings_subnav", 5, false),
+    ("settings_search_match", 5, false),
+    ("settings_search_results", 5, false),
     ("ui_div", 6, false),
     ("ui_flex", 6, false),
     ("ui_flex_col", 6, false),
@@ -246,4 +250,8 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("jump_rejection_for_message", 20, false),
     ("experiment_eval_bool", 20, false),
     ("idle_timer_poll", 20, false),
+    ("clipboard_item_new", 21, false),
+    ("clipboard_write", 21, false),
+    ("clipboard_write_done", 21, false),
+    ("clipboard_write_at", 21, false),
 ];

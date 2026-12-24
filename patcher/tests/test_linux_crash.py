@@ -16,10 +16,14 @@ import linux  # noqa: E402
 KEY = "100 1700000000 42|200 1700000000 43"   # a stamp as the shell launcher writes it
 
 
+# a helper of the launcher can still be writing when the test is over
+LATE = {"ignore_cleanup_errors": True} if sys.version_info >= (3, 10) else {}
+
+
 @contextlib.contextmanager
 def temp_root():
     saved = dict(os.environ)
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         os.environ["HOME"] = os.environ["USERPROFILE"] = t
         os.environ.pop("XDG_DATA_HOME", None)
         os.environ.pop("XDG_CONFIG_HOME", None)
@@ -231,6 +235,8 @@ def test_exited_from_the_command_line():
 def handler_home(h, desktop_id="com.discord.libdiscord"):
     conf = {"launcher": os.path.join(h.home, ".local", "bin", "cinder"), "desktop_id": desktop_id}
     linux.save_conf(h.root, conf)
+    os.makedirs(os.path.dirname(conf["launcher"]), exist_ok=True)
+    open(conf["launcher"], "w").close()
     apps = linux.apps_dir()
     os.makedirs(apps, exist_ok=True)
     path = os.path.join(apps, f"{desktop_id}.url-handler.desktop")
@@ -260,6 +266,21 @@ def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
         assert open(path).read() == want
         assert err.getvalue().count("pointed back") == 2, err.getvalue()
         assert t[0] == 10.0 and not os.path.exists(path + ".cinder")
+
+
+def test_relink_ends_with_an_uninstall():
+    """It runs for two minutes: a Cinder uninstalled meanwhile must not get its link handler back."""
+    with temp_root() as h:
+        conf, path = handler_home(h)
+        t = [0.0]
+
+        def sleep(s):
+            t[0] += s
+            for gone in (conf["launcher"], path):
+                if os.path.exists(gone):
+                    os.remove(gone)
+        assert linux.relink(h.root, secs=10, poll=2.0, sleep=sleep, clock=lambda: t[0]) == 0
+        assert t[0] == 2.0 and not os.path.exists(path)
 
 
 def test_relink_does_nothing_without_menu_entries():
@@ -295,7 +316,7 @@ def test_launcher_text():
     """The shell launcher: --retry forgets, Discord runs as its child, stock starts relink."""
     conf = {"python": "/usr/bin/python3", "cli": "/a/linux.py", "phoenix": "/p/discord", "runtime": "/a/libcinder.so",
             "launcher": "/tmp/x/cinder", "desktop_id": "com.discord.libdiscord"}
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         conf["launcher"] = os.path.join(t, "cinder")
         text = open(linux.write_launcher(conf, t)).read()
     assert '\n      rm -f "$rt/stock" "$rt/told" "$data/launcher-state.json"\n' in text
@@ -361,7 +382,7 @@ def start(s, mode, *args):
 
 
 def test_shell_crashes_then_stock_then_retry():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         rc, runs = start(s, "segv", "discord://-/channels/1")
         assert rc == 128 + signal.SIGSEGV and len(runs) == 1 and "preload=none" not in runs[0], (rc, runs)
@@ -381,7 +402,7 @@ def test_shell_crashes_then_stock_then_retry():
 
 def test_shell_discord_opens_in_every_fallback_on_a_disk_that_cannot_be_written():
     """Folders where the launcher writes its files: every write fails, as on a read-only or full disk (also for root)."""
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         rt = os.path.join(s.root, "runtime")
         linux.write_stock(s.root, s.key, "why")
@@ -391,13 +412,13 @@ def test_shell_discord_opens_in_every_fallback_on_a_disk_that_cannot_be_written(
         os.utime(os.path.join(rt, "told"), (old, old))
         rc, runs = start(s, "ok", "link")
         assert rc == 0 and runs == ["ran preload=none args=link"], (rc, runs)
-    with tempfile.TemporaryDirectory() as t:    # the first crash can't be counted: Discord opens without Cinder
+    with tempfile.TemporaryDirectory(**LATE) as t:    # the first crash can't be counted: Discord opens without Cinder
         s = shell_home(t)
         os.makedirs(os.path.join(s.root, linux.STATE + ".new"))
         for _ in range(2):
             rc, runs = start(s, "segv", "link")
             assert rc == 0 and len(runs) == 2 and runs[1] == "ran preload=none args=link", (rc, runs)
-    with tempfile.TemporaryDirectory() as t:    # nor when the report fails altogether
+    with tempfile.TemporaryDirectory(**LATE) as t:    # nor when the report fails altogether
         s = shell_home(t)
         text = open(s.launcher).read()
         with open(s.launcher, "w") as f:
@@ -409,7 +430,7 @@ def test_shell_discord_opens_in_every_fallback_on_a_disk_that_cannot_be_written(
 
 
 def test_shell_retry_copies_a_damaged_runtime_again():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         copy, stamp = (os.path.join(s.root, "runtime", n) for n in ("libcinder.so", "stamp"))
         start(s, "ok", "--retry")
@@ -421,7 +442,7 @@ def test_shell_retry_copies_a_damaged_runtime_again():
 
 
 def test_shell_passes_the_exit_status_and_clears_the_count():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         start(s, "segv")
         rc, runs = start(s, "exit3")
@@ -432,7 +453,7 @@ def test_shell_passes_the_exit_status_and_clears_the_count():
 
 
 def test_shell_forwards_sigterm_and_keeps_the_count():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         start(s, "segv")
         with open(os.path.join(s.t, "mode"), "w") as f:
@@ -448,7 +469,7 @@ def test_shell_forwards_sigterm_and_keeps_the_count():
 
 
 def test_shell_a_stock_marker_for_another_stamp_is_ignored():
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(**LATE) as t:
         s = shell_home(t)
         linux.write_stock(s.root, "something older", "old")
         rc, runs = start(s, "ok")

@@ -27,6 +27,8 @@
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
+#include <string>
+#include <string_view>
 #include "core/context_menu.h"
 #include "core/settings_entry.h"
 #include "ui/native_page.h"
@@ -224,6 +226,56 @@ void* hook_dispatch(void* out, uint32_t id, void** caps) {
 }
 #endif
 
+#ifndef _WIN32
+// The rows Phoenix shows under a page's own in the sidebar, for the parts of a long page. Developer Options has some
+// ("Overrides", "Logging"), which are no parts of Cinder's page in its place. There is no page 0: it has none.
+using Subnav = void* (*)(void* out, void* state, uint8_t page, void* cx, void* more);
+Subnav g_subnav = nullptr;
+void* hook_subnav(void* out, void* state, uint8_t page, void* cx, void* more) {
+    return g_subnav(out, state, ours() && index_of(page) >= 0 ? 0 : page, cx, more);
+}
+
+// Which pages stay in the sidebar while something is typed in its search box: Discord's own index knows nothing of
+// Cinder's pages. Asked for every page in every frame of the sidebar, so the last answers are kept.
+using SearchMatch = bool (*)(const uint8_t* const* caps, uint8_t page);   // caps: {state, SmolStr* query}
+SearchMatch g_search_match = nullptr;
+std::string_view smol_view(const uint8_t* s) {
+    if (s[0] <= 23) return {(const char*)s + 1, s[0]};
+    const char* p = *(const char* const*)(s + 8);
+    return {s[0] == 24 ? p : p + 16, *(const size_t*)(s + 16)};   // 24: static, else an Arc<str> behind its two counts
+}
+// Whether Cinder's page i is found. UI thread only. No query: false.
+bool search_finds(const uint8_t* query, int i) {
+    static std::string asked;
+    static bool finds[kMaxPages];
+    std::string_view q = smol_view(query);
+    while (!q.empty() && q.front() == ' ') q.remove_prefix(1);
+    while (!q.empty() && q.back() == ' ') q.remove_suffix(1);
+    if (q.empty()) return false;
+    if (q != asked) {
+        asked = q;
+        for (int k = 0; k < g_npages; k++) finds[k] = native_page_search_finds(k, asked);
+    }
+    return finds[i];
+}
+bool hook_search_match(const uint8_t* const* caps, uint8_t page) {
+    const int i = ours() ? index_of(page) : -1;
+    if (i < 0 || caps[0][0x60] != 1) return g_search_match(caps, page);   // 0x60: something is typed
+    return search_finds(caps[1], i);
+}
+// What the search found: the byte at 0x61 has the sidebar say "No search results found", nothing else reads it.
+using SearchResults = void* (*)(uint8_t* out, const uint8_t* state, void* cx);
+SearchResults g_search_results = nullptr;
+uint32_t g_query_off = 0;
+void* hook_search_results(uint8_t* out, const uint8_t* state, void* cx) {
+    void* r = g_search_results(out, state, cx);
+    const uint8_t* query = state + g_query_off;
+    if (ours() && out[0x60] == 1 && out[0x61] == 1 && query[0] <= 25)
+        for (int i = 0; i < g_npages; i++) if (search_finds(query, i)) { out[0x61] = 0; break; }
+    return r;
+}
+#endif
+
 #ifdef _WIN32
 // `mov byte ptr [rcx + disp32], dl` in set_page gives the page offset; `cmp cl, byte ptr
 // [rbx + disp32]` after `mov cl, byte ptr [rbx + page]` in on_page_changed the previous page.
@@ -396,5 +448,15 @@ void settings_entry_install() {
     if (native_page_init(cinder_exe_base()) &&
         !cinder_hook("settings_page_dispatch", (void*)&hook_dispatch, dispatch_orig))
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
+#ifndef _WIN32
+    if (!cinder_symbol("settings_subnav") || !cinder_hook("settings_subnav", (void*)&hook_subnav, (void**)&g_subnav))
+        vp_log("settings entry: Discord's own rows stay under one of Cinder's in the sidebar");
+    if (!cinder_symbol("settings_search_match") || !cinder_hook("settings_search_match", (void*)&hook_search_match, (void**)&g_search_match))
+        vp_log("settings entry: Discord's search in the settings does not find Cinder's pages");
+    g_query_off = (uint32_t)cinder_field("settings_query_off", 0);
+    if (!g_search_match || !g_query_off || !cinder_symbol("settings_search_results") ||
+        !cinder_hook("settings_search_results", (void*)&hook_search_results, (void**)&g_search_results))
+        vp_log("settings entry: the search says there are no results also when it finds Cinder's pages");
+#endif
     g_active = true;
 }

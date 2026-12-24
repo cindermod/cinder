@@ -438,6 +438,26 @@ def tell_expired(root, tell=None):
     return 0
 
 
+# The number people know a build by (Discord's update feed and Cinder's docs), for the release id in its binary:
+# the binary doesn't have it. Only for showing. install/compat.json has the same (test_make_manifest.py compares them).
+RELEASES = {
+    "2.0.20261217224052.105": "2.0.101989",
+    "2.0.20261217224052.109": "2.0.102170",
+}
+
+
+def build_name(phoenix):
+    """What to call this Phoenix: its build number (from the folder's .cinder-phoenix when the installer
+    downloaded it, else RELEASES), else its release id, or "" for one without."""
+    with contextlib.suppress(OSError):
+        with open(os.path.join(phoenix_root(phoenix) or "", ".cinder-phoenix"), errors="replace") as f:
+            line = f.readline().strip()
+            if re.fullmatch(r"\d+(\.\d+){2,3}", line):
+                return line
+    release = phoenix_release(phoenix)
+    return RELEASES.get(release, release)
+
+
 def phoenix_release(phoenix):
     """Discord's release id of a Phoenix binary (discord-desktop-phoenix@2.0.<date>.<n>, e.g.
     2.0.20261217224052.105 for stable 989), as install.sh linux_phoenix_build reads it, or "".
@@ -473,19 +493,19 @@ def distro():
 PKGS = {
     "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": None, "notify": "libnotify-bin",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
     "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "rust", "notify": "libnotify",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "curl"},
     "dnf":    {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl"},
     "zypper": {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify-tools",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
 }
 INSTALL_CMD = {"apt": "sudo apt install", "pacman": "sudo pacman -S --needed", "dnf": "sudo dnf install",
@@ -762,9 +782,9 @@ def signed_map(phoenix, exe_sha, root, **kw):
     it is cached in <root>/maps; docs/patch-maps.md). kw: for mapapply.find_map."""
     found, where, why = _find_signed(phoenix, exe_sha, root, hosted=True, cache_dir=os.path.join(root, "maps"), **kw)
     for w in why:
-        log(f"patch map refused: {w}")
+        log(f"patch map not used: {w}")
     if found is None:
-        PATCH_SOURCE[:] = ["Cinder scanned this Discord build itself (experimental: no signed patch map for it)"]
+        PATCH_SOURCE[:] = ["Cinder found Discord's functions in this build itself (there is no signed patch map for it, and none is needed)"]
         return None
     log(f"using the signed patch map {where} ({found.get('status')}); no scan")
     PATCH_SOURCE[:] = [f"Cinder used the signed patch map for this Discord build ({found.get('status')})"]
@@ -869,7 +889,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
                 report.miss(name, why.get(name, "not in this Discord build"), optional=name in optional)
         report.done()
         PATCH_SOURCE[:] = ["Cinder used the signed patch map for this Discord build (saved earlier)" if hit.get("patch_map")
-                           else "Cinder scanned this Discord build itself (experimental: no signed patch map for it; saved earlier)"]
+                           else "Cinder found Discord's functions in this build itself (there is no signed patch map for it, and none is needed; saved earlier)"]
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
 
@@ -1035,7 +1055,8 @@ def prepare(phoenix, runtime, root, rescan=False):
     os.replace(so + ".new", so)
     write_preload(rt, so, says)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
-        json.dump(m, f, indent=2)
+        name = build_name(phoenix)   # (what the Updater page calls this Discord)
+        json.dump({**({"name": name} if name else {}), **m}, f, indent=2)
     sync(os.path.join(rt, "vp-symbols.json.new"))
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     sync(rt)   # before the stamp, which says that both are good: a power cut must not leave only that
@@ -1254,6 +1275,8 @@ def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monoto
     want = URL_HANDLER.format(launcher=launcher_path(conf), id=desktop_id(conf))
     end = clock() + secs
     while True:
+        if not os.path.isfile(launcher_path(conf)):   # uninstalled meanwhile: the link handler went with it
+            return 0
         try:
             with open(path) as f:
                 have = f.read()
@@ -1592,7 +1615,7 @@ Name={name}
 Comment=Discord with Cinder
 Exec="{launcher}" %U
 TryExec={launcher}
-Icon={id}
+Icon={icon}
 Categories=Network;InstantMessaging;
 StartupWMClass={id}
 MimeType=x-scheme-handler/discord;
@@ -1664,6 +1687,9 @@ def git_version(src):
 LICENSE_TEXTS = ("LICENSE", "THIRD_PARTY_NOTICES.md")   # in the bundle and the checkout, next to patcher/
 
 
+ICON = "dev.inimi.Cinder.svg"   # in the bundle; in the checkout in install/linux-pkg
+
+
 def copy_app(root, runtime, scanner):
     """libcinder.so, cinder-scan and the patcher (app_modules) into <root>/app, replaced as a whole."""
     app = app_dir(root)
@@ -1694,6 +1720,9 @@ def copy_app(root, runtime, scanner):
     for name in LICENSE_TEXTS:   # they belong with the programs: the bundle they came in is deleted
         if os.path.isfile(os.path.join(REPO, name)):
             shutil.copy2(os.path.join(REPO, name), new)
+    icon = next((p for p in (os.path.join(REPO, ICON), os.path.join(REPO, "install", "linux-pkg", ICON)) if os.path.isfile(p)), None)
+    if icon:
+        shutil.copy2(icon, new)
     old = app + ".old"
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(app):
@@ -1947,6 +1976,19 @@ def give_back_links(conf, names):
         log(f"{path} still names {', '.join(sorted(gone.intersection(apps)))} for discord:// links: {e}")
 
 
+def menu_icon(root, name):
+    """The menu entry's icon: Discord's own when an installed Discord brought one, else Cinder's. The new desktop app
+    comes without one, and a name nobody knows shows as an empty square."""
+    data = [os.path.dirname(apps_dir()), *(os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]
+    for icon in (name, "discord"):
+        for d in data:
+            if d and (glob.glob(os.path.join(glob.escape(d), "icons", "*", "*", "apps", icon + ".*"))
+                      or glob.glob(os.path.join(glob.escape(d), "pixmaps", icon + ".*"))):
+                return icon
+    ours = os.path.join(app_dir(root), ICON)
+    return ours if os.path.isfile(ours) else name
+
+
 def write_desktop(root, launcher, conf):
     """The menu entry and the discord:// handler under Phoenix's own desktop id, so they replace
     Phoenix's; files Cinder did not write are saved in <root>/backup first (keep.py): the first one is what
@@ -1964,7 +2006,8 @@ def write_desktop(root, launcher, conf):
             keep.keep(path, own_backup(root, "applications"), name)
     for name in names:
         put_file(os.path.join(apps, name),
-                 (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf), name=name_shown))
+                 (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf), name=name_shown,
+                                                                                      icon=menu_icon(root, desktop_id(conf))))
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
     if shutil.which("xdg-mime"):
@@ -2357,7 +2400,7 @@ def our_files(folder):
         if os.path.isdir(folder) and not os.path.islink(folder):
             names = [n for n in sorted(os.listdir(folder)) if RUNTIME_SAID.fullmatch(n)] + names
     else:
-        names = [SCANNER, "VERSION", *LICENSE_TEXTS]
+        names = [SCANNER, "VERSION", *LICENSE_TEXTS, ICON]
         modules, cache = our_modules(folder), os.path.join(folder, "patcher", "__pycache__")
         names += [f"patcher/{m}.py" for m in sorted(modules)]
         if os.path.isdir(cache) and not os.path.islink(cache):
@@ -2620,7 +2663,7 @@ def status(root):
     if ok:
         ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
-        print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
+        print(f"             Discord build {build_name(ph) or 'sha256-' + ph_hash[:12]}")
         if phoenix_expired(ph):
             print(f"             EXPIRED: Discord says this build has expired and no longer connects. {expiry_advice(root)}")
         try:
@@ -2694,6 +2737,9 @@ def status(root):
 _OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|do not match this build")
 
 
+OFF_SHOWN = 8
+
+
 def print_health(root):
     """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp)
     for hooks and failed lookups, and the lines of the last start's log that turn a part off."""
@@ -2728,17 +2774,17 @@ def print_health(root):
     except OSError:
         return
     if lines:
-        print(f"  off        {len(lines)} parts off at the last start (vpcore.log):")
-        for line in dict.fromkeys(lines):
+        print(f"  off        {len(lines)} parts that this Discord build doesn't have, or where Cinder isn't sure (vpcore.log):")
+        said = list(dict.fromkeys(lines))
+        for line in said[:OFF_SHOWN]:
             print(f"             {line[:140]}")
+        if len(said) > OFF_SHOWN:
+            print(f"             ... {len(said) - OFF_SHOWN} more there. A plugin that needs one of them says so on its settings page")
 
 
 def doctor_helpers():
-    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
-    return [
+    return [   # (not for copying: Discord does that for Cinder, runtime/core/clipboard.cpp)
         ("Notifications", "notify", "notifications from plugins", ["notify-send"]),
-        ("Clipboard", "wayland-clip" if wayland else "x11-clip", "copying to the clipboard",
-         ["wl-copy"] if wayland else ["xclip", "xsel"]),
         ("Dialogs", "dialog", "file pickers (backup import/export, uploads)", ["zenity", "kdialog"]),
         ("Open links", "open", "opening links and folders", ["xdg-open"]),
     ]

@@ -1722,6 +1722,8 @@
         "--background-primary": "#313338", "--background-secondary": "#2b2d31", "--background-secondary-alt": "#232428",
         "--background-tertiary": "#1e1f22", "--background-modifier-accent": "#3f4147",
     };
+    // The variable's name in "var(--name...)", for the native side to look up in the theme Discord shows; else undefined.
+    const colorVar = c => typeof c === "string" ? c.trim().match(/^var\(\s*--([\w-]+)\s*[,)]/)?.[1] : undefined;
     function parseColor(c) {
         if (typeof c === "number") return c >>> 0;
         if (typeof c !== "string") return 0;
@@ -2677,7 +2679,7 @@
                 dropKeyCmds("the channel changed");
             return runFlux(type, () => ({ type, ...action }));
         },
-        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
+        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, colorVar,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, defaultOf, fieldProblems, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, httpWatchers, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when

@@ -544,8 +544,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #endif
     if (!hooks_ready()) { vp_log("MH_Initialize failed"); return 0; }
-    vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
-           cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+    vp_log("vpcore: Phoenix %s (%s)%s", *cinder_build() ? cinder_build() : "(unknown version)", cinder_build_name(),
+           cinder_is_baseline() ? "" : ": found its functions by their code. What it could not find is listed below");
 #if defined(_M_ARM64)
     // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
     // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
@@ -637,6 +637,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
     // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.
     { extern bool toast_install(uint8_t*); cinder_feature("toast", toast_install(exe)); }
+#ifdef __linux__
+    { extern bool clipboard_install(); clipboard_install(); }
+#endif
     // Message header: header_time_build keeps 20 arguments with the visible time String moved in as
     // argument 10, and the name producer takes (id, ArcInner*, len) on both builds (port_symbols
     // match, argument use compared). Both hooks check the values and turn themselves off otherwise.

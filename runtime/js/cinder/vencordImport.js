@@ -6,6 +6,7 @@
 import { FormSwitch } from "@components/FormSwitch";
 import { Button } from "@components/Button";
 import { NoticeColors, showNotice } from "@api/Notices";
+import { closeModal, hasModalOpen, ModalContent, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
 
 const C = globalThis.__cinder;
@@ -179,18 +180,28 @@ function confirm() {
     renderAll();
 }
 const page = C.unowned(() => h(ImportPage));
+const DIALOG = "vencord-import";
 function hide() {
     shown = null;
     removeSlotRenderer(SLOT, page);
+    closeModal(DIALOG);
+}
+// The same in a dialog, for who asked for it in the welcome: no way to the page to find first.
+function dialog(app) {
+    return h(ModalRoot, { size: ModalSize.MEDIUM },
+        h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, `Your ${app} settings`)),
+        h(ModalContent, {}, shown ? h(ImportPage) : null));
 }
 
 // From the native side: a file picked with Import Settings that isn't Cinder's own ("page"), or
-// import-vencord.json found at the start ("file": nobody is looking at the page then).
-C.previewVencordImport = (text, from) => {
+// import-vencord.json found at the start ("file": nobody is looking at the page then). `app`: from the welcome, whose
+// settings these are; returns whether they are shown in a dialog.
+C.previewVencordImport = (text, from, app) => {
     hide();
     shown = { text, plan: planImport(text), withOff: false, result: null, stale: false };
     addSlotRenderer(SLOT, page);
     renderAll();
+    if (app) return hasModalOpen(openModal(() => dialog(app), { modalKey: DIALOG, onCloseCallback: () => shown && hide() }));
     if (from === "file") showNotice({
         message: "Cinder found a Vencord settings file. See what it would change in User Settings → Cinder, under Backup & Restore. Later, choose import-vencord.read.json there with Import Settings.",
         color: NoticeColors.BRAND, buttonText: "OK", callback: ({ dismiss }) => dismiss(),

@@ -350,6 +350,13 @@ own check before they ship.
   them on without the flag (live, 0.35.6: the channel shows). With two accounts signed in, each
   sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
 
+## 2.0.102170 (Linux)
+
+Since 2026-12-23 Discord asks everybody to have this build. On Linux nothing had to change in Cinder: `cinder-scan`
+finds the same symbols and fields as on 2.0.101989. All addresses moved, and four fields that are addresses
+themselves (tables and a source location); no struct changed. Every hook of the scan goes in, and what is off is off on
+2.0.101989 too. It is the Linux pin in `install/compat.json`; Windows and macOS wait for a check of their own builds.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron
