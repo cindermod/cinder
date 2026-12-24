@@ -24,6 +24,8 @@ fields() works out struct sizes the runtime needs from the code that uses them:
 - settings_page_off, settings_prev_off: the page byte set_page's conversion stores, and the one
   page_changed compares it with.
 - settings_jump_width: the body dispatcher's table entries, 1 or 2 bytes.
+- ws_message_tag: the tag of gateway_ws_next's Ready(Message) result, from the select's jump table
+  in gateway_poll (the one branch whose own code calls gateway_decode_text).
 
 Each locator takes the mac_ui_symbols context (c.img is the PeArm64Image) and returns an rva or
 raises MachOError. find() runs the ones the mac finders left out.
@@ -291,6 +293,102 @@ def gateway_ws_next(c):
     if c.caller_funcs(f) != {poll}:
         raise M.MachOError(f"gateway_ws_next: {f:#x} has callers besides gateway_poll")
     return f
+
+
+WS_CASE_MAX = 0x400     # bytes of a select branch's own code that are read for its calls
+
+
+def _ws_dispatch(c, ws):
+    """(poll, base B, branches N, cases): the jump on gateway_ws_next's result in gateway_poll. After
+    the one `bl ws` and its Pending test (`cmn xT, #2`): `sub xA, xT, #B`, `cmp xT, #B-1`,
+    `mov wN, #N`, `csel xD, xA, xN, gt` (branch k is tag B + k for k < N), then the table
+    (adrp/add), `adr xL, #base`, `ldrh wE, [table, xD, lsl #1]` (u16) or `ldrb wE, [table, xD]` (u8),
+    `add xL, xL, xE, lsl #2` and `br xL`: branch k's code is at base + 4 * table[k]."""
+    poll = _one(c.caller_funcs(ws), "gateway_poll (the caller of gateway_ws_next)")
+    ins = c.ins(poll)
+    sites = [k for k, x in enumerate(ins) if x.mnemonic == "bl" and x.op_str.startswith("#")
+             and c.resolve(int(x.op_str[1:], 16)) == ws]
+    k = _one(sites, "ws_message_tag: the call of gateway_ws_next in gateway_poll")
+    cmp = next((j for j in range(k + 1, min(k + 5, len(ins)))
+                if ins[j].mnemonic == "cmn" and ins[j].op_str.endswith(", #2")), None)
+    if cmp is None:
+        raise M.MachOError("ws_message_tag: gateway_ws_next's result is not tested for Pending")
+    reg = ins[cmp].op_str.split(",")[0]
+    window = []
+    for y in ins[cmp + 1:cmp + 49]:
+        window.append(y)
+        if y.mnemonic == "br":
+            break
+    else:
+        raise M.MachOError("ws_message_tag: no jump on gateway_ws_next's result")
+    ops = [(y.mnemonic, y.op_str) for y in window]
+    subs = {U._imm(o): o.split(",")[0] for m, o in ops if m == "sub" and re.match(rf"^x\d+, {reg}, #(0x[0-9a-f]+|\d+)$", o)}
+    found = []
+    for j, (m, o) in enumerate(ops):
+        mm = re.match(r"^(x\d+), (x\d+), x(\d+), gt$", o) if m == "csel" else None
+        if not mm:
+            continue
+        b = next((v for v, a in subs.items() if a == mm.group(2)), None)
+        ns = [U._imm(o2) for m2, o2 in ops[:j] if m2 == "mov" and re.match(rf"^w{mm.group(3)}, #(0x[0-9a-f]+|\d+)$", o2)]
+        cmps = {U._imm(o2) for m2, o2 in ops[:j] if m2 == "cmp" and re.match(rf"^{reg}, #(0x[0-9a-f]+|\d+)$", o2)}
+        if b is None or not ns or b - 1 not in cmps:
+            continue
+        found.append((j, mm.group(1), b, ns[-1]))
+    j, idx, base_tag, n = _one(found, "ws_message_tag: the select mapping of gateway_ws_next's result")
+    if not 6 <= n <= 16:
+        raise M.MachOError(f"ws_message_tag: {n} branches")
+    tbl = label = width = None
+    for q in range(j + 1, len(window)):
+        y = window[q]
+        if y.mnemonic == "adrp" and tbl is None:
+            tbl = _adr_target(window, q)
+        elif y.mnemonic == "adr":
+            label = U._imm(y.op_str)
+        elif y.mnemonic == "ldrh" and y.op_str.endswith(f", {idx}, lsl #1]"):
+            width = 2
+        elif y.mnemonic == "ldrb" and re.match(rf"^w\d+, \[x\d+, {idx}\]$", y.op_str):
+            width = 1
+        elif y.mnemonic.startswith("ldr") and re.search(rf"\[x\d+, {idx}(, lsl #\d)?\]$", y.op_str):
+            raise M.MachOError(f"ws_message_tag: a table load this finder doesn't read ({y.mnemonic} {y.op_str})")
+    if None in (tbl, label, width):
+        raise M.MachOError("ws_message_tag: the jump table on gateway_ws_next's result is not read as expected")
+    o = c.img.rva_to_off(tbl)
+    raw = bytes(c.img.data[o:o + width * n])
+    beg, end = c.img.func_of(poll)
+    cases = [label + 4 * int.from_bytes(raw[i:i + width], "little") for i in range(0, width * n, width)]
+    if len(cases) != n or any(not beg <= t < end for t in cases):
+        raise M.MachOError("ws_message_tag: a branch of the select lies outside gateway_poll")
+    return poll, base_tag, n, cases
+
+
+def _case_calls(c, poll, at):
+    """Resolved bl targets of one branch's own code: from at up to its first `b`, `br` or `ret`
+    (a branch that only jumps elsewhere goes on in a shared tail, not its own code)."""
+    ins = c.ins(poll)
+    k = next((i for i, x in enumerate(ins) if x.address == at), None)
+    if k is None:
+        raise M.MachOError(f"ws_message_tag: no instruction at {at:#x}")
+    out = set()
+    for x in ins[k:]:
+        if x.address >= at + WS_CASE_MAX or x.mnemonic in ("b", "br", "ret"):
+            break
+        if x.mnemonic == "bl" and x.op_str.startswith("#"):
+            out.add(c.resolve(int(x.op_str[1:], 16)))
+    return out
+
+
+def ws_message_tag(c, ws=None):
+    """The tag of gateway_ws_next's Ready(Message) result, which the runtime writes when it injects
+    (gateway_arm64.cpp): B + k for the one numbered branch k whose own code calls
+    gateway_decode_text (27 = 0x18 + 3 on stable 2.0.102170, as x64 2.0.101989). Exactly one such
+    branch, else MachOError and no field."""
+    ws = gateway_ws_next(c) if ws is None else ws
+    poll, base_tag, n, cases = _ws_dispatch(c, ws)
+    dec = U.gateway_decode_text(c)
+    msg = [k for k, t in enumerate(cases) if dec in _case_calls(c, poll, t)]
+    if len(msg) != 1:
+        raise M.MachOError(f"ws_message_tag: expected 1 branch of {n} calling gateway_decode_text, found {msg}")
+    return base_tag + msg[0]
 
 
 # --- the websocket
@@ -818,6 +916,15 @@ def fields(img, syms, problems):
     if "settings_set_page" in syms:     # the page byte and the one page_changed compares it with
         try:
             _, _, out["settings_page_off"], out["settings_prev_off"] = _page_change(c)
+        except M.MachOError as e:
+            problems.append(f"fields: win arm64: {e}")
+    if "gateway_ws_next" in syms:     # the Ready(Message) tag the runtime writes when it injects
+        try:
+            ws = gateway_ws_next(c)
+            if ws != int(syms["gateway_ws_next"]):
+                raise M.MachOError(f"ws_message_tag: the map's gateway_ws_next {int(syms['gateway_ws_next']):#x} "
+                                   f"is not the select poll {ws:#x}")
+            out["ws_message_tag"] = ws_message_tag(c, ws)
         except M.MachOError as e:
             problems.append(f"fields: win arm64: {e}")
     if "settings_page_dispatch_table" in syms:     # what the runtime writes into it: u8 or u16 entries

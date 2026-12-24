@@ -450,3 +450,66 @@ def test_settings_dispatch_width(monkeypatch):
         W._dispatch(disp(("ldrh", "w11, [x9, x8, lsl #1]"), [171, 0, 0, 0, 0, 0, 0x74, 0x52] + [0] * 54, 1))
     with pytest.raises(M.MachOError, match="page 1's case"):
         W._dispatch(disp(("ldrb", "w11, [x9, x8]"), [0, 9] + [0] * 29, 1))
+
+
+# --- ws_message_tag: gateway_poll's jump on gateway_ws_next's result
+
+WS, POLL, DEC, OTHER, TBL, LABEL = 0x3000, 0x1000, 0x4000, 0x5000, 0x9000, 0x1038
+
+
+def ws_select(msg=(3,), load=("ldrh", "w11, [x9, x8, lsl #1]"), width=2, cmp="x23, #0x17", tail_first=(),
+              outside=None):
+    """gateway_poll at 0x1000: the bl of ws_next, its Pending test, the select mapping (base 0x18, 8
+    branches), the u16 (or u8) table at 0x9000 and the 8 branches at 0x1038 + 8 * k, two
+    instructions each: a bl (gateway_decode_text for the cases in msg) and a b."""
+    head = [("bl", f"#{WS:#x}"), ("ldr", "x23, [x19, #0x2a0]"), ("cmn", "x23, #2"), ("b.eq", "#0x1200"),
+            ("sub", "x8, x23, #0x18"), ("cmp", cmp), ("mov", "w9, #8"), ("csel", "x8, x8, x9, gt"),
+            ("adrp", f"x9, #{TBL:#x}"), ("add", "x9, x9, #0"), ("adr", f"x10, #{LABEL:#x}"), load,
+            ("add", "x10, x10, x11, lsl #2"), ("br", "x10")]
+    cases = []
+    for k in range(8):
+        call = ("bl", f"#{DEC if k in msg else OTHER:#x}")
+        cases += [("b", "#0x1000"), call] if k in tail_first else [call, ("b", "#0x1000")]
+    f = Fake({POLL: (0x1000, head + cases), WS: (0x100, [("ret", "")]), DEC: (0x40, [("ret", "")]),
+              OTHER: (0x40, [("ret", "")])})
+    entries = [2 * k for k in range(8)]
+    if outside is not None:
+        entries[outside] = 0x800
+    raw = b"".join(e.to_bytes(width, "little") for e in entries)
+    f.img = SimpleNamespace(rva_to_off=lambda r: r - TBL, data=raw, func_of=lambda a: (POLL, POLL + 0x100))
+    return f
+
+
+def test_ws_message_tag(monkeypatch):
+    monkeypatch.setattr(W.U, "gateway_decode_text", lambda c: DEC)
+    assert W.ws_message_tag(ws_select(), WS) == 27                                   # stable 2.0.102170
+    assert W.ws_message_tag(ws_select(msg=(0,)), WS) == 0x18
+    assert W.ws_message_tag(ws_select(load=("ldrb", "w11, [x9, x8]"), width=1), WS) == 27
+
+
+def test_ws_message_tag_refuses(monkeypatch):
+    """Exactly one answer or none: every doubt is a MachOError, so the map gets no field."""
+    monkeypatch.setattr(W.U, "gateway_decode_text", lambda c: DEC)
+    bad = {
+        "expected 1 branch": [dict(msg=()), dict(msg=(3, 5)), dict(tail_first=(3,))],   # none, two, only in a shared tail
+        "select mapping": [dict(cmp="x23, #0x16")],                                      # cmp not B - 1
+        "doesn't read": [dict(load=("ldrsh", "w11, [x9, x8, lsl #1]"))],                  # a signed table
+        "not read as expected": [dict(load=("ldrh", "w11, [x9, x7, lsl #1]"))],           # not the branch index
+        "outside gateway_poll": [dict(outside=5)],
+    }
+    for why, kws in bad.items():
+        for kw in kws:
+            with pytest.raises(M.MachOError, match=why):
+                W.ws_message_tag(ws_select(**kw), WS)
+
+
+def test_ws_message_tag_field(monkeypatch):
+    """fields(): the tag only when the map's gateway_ws_next is the select poll; else a problem and no field."""
+    monkeypatch.setattr(W.U, "gateway_decode_text", lambda c: DEC)
+    monkeypatch.setattr(W, "gateway_ws_next", lambda c: WS)
+    c = ws_select()
+    img = SimpleNamespace(_ui_ctx=c)
+    problems = []
+    assert W.fields(img, {"gateway_ws_next": WS}, problems) == {"ws_message_tag": 27} and problems == []
+    assert W.fields(img, {"gateway_ws_next": WS + 4}, problems) == {}
+    assert problems and "is not the select poll" in problems[0]
