@@ -257,8 +257,8 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Every job above has passed
-        if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+      - name: Every job above has passed      # always(): also when this run is stopped while the job is going on
+        if: ${{ always() && !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |

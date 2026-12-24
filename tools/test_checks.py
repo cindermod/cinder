@@ -154,7 +154,7 @@ def test_only_a_new_description_tests_nothing_and_stops_nothing():
         first = "    if: ${{ !(" + only + ") }}\n" if name != "checks" else "    if: always()\n"
         assert body.startswith(first), name
     steps = jobs[-1].split("    steps:\n")[1].split("      - ")[1:]
-    assert ["        if: ${{ !(" + only + ") }}\n" in s for s in steps] == [True, False, False]
+    assert ["        if: ${{ always() && !(" + only + ") }}\n" in s for s in steps] == [True, False, False]
     assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, True]
     assert "$RESULTS" in steps[0] and steps[2].endswith("        run: python3 tools/checks_answer.py\n") and "continue-on-error" not in whole
     assert not re.search(r"^    name:", jobs[-1], flags=re.M)       # the rules ask for "checks", in every run
