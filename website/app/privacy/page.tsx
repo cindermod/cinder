@@ -1,0 +1,139 @@
+import { SiteText } from '../../components/Site';
+import Enhancements from '../../components/Enhancements';
+export const metadata = { title: 'Privacy' };
+
+export default function Privacy() {
+  return (
+    <>
+      <Enhancements />
+      <article className="inner rail handbook">
+        <h1>
+          <SiteText field="">Privacy</SiteText>
+        </h1>
+        <p className="lead">
+          Cinder has no accounts, no ads and no tracking. This page says what our server sees when you visit
+          this website, download Cinder or use it.
+        </p>
+        <div className="notice">
+          <strong>In short:</strong> our server keeps a log with IP addresses for 14 days. Your messages, your
+          settings and your Discord account never reach us.
+        </div>
+        <div className="reader">
+          <aside aria-label="Privacy topics">
+            <a href="#who">Who runs this</a>
+            <a href="#server">What the server sees</a>
+            <a href="#website">This website</a>
+            <a href="#cinder">Cinder on your computer</a>
+            <a href="#plugins">Plugins</a>
+            <a href="#contact">When you write to us</a>
+            <a href="#rights">Your rights</a>
+          </aside>
+          <div>
+            <section id="who">
+              <h2>Who runs this</h2>
+              <p>
+                Inimi runs cinder.inimi.dev and is responsible for the data described here. For anything about
+                your data, write to <a href="mailto:contact@inimi.dev">contact@inimi.dev</a>.
+              </p>
+            </section>
+            <section id="server">
+              <h2>What the server sees</h2>
+              <p>
+                Opening a page here, downloading Cinder, looking for an update and fetching a patch map are all
+                requests to our server. It writes a line to its log for most of them:
+              </p>
+              <ul>
+                <li>your IP address</li>
+                <li>the date and time</li>
+                <li>what was requested, whether it worked and how large the answer was</li>
+                <li>the page you came from, if your browser says so</li>
+                <li>the name your browser or program gives itself, often with your operating system</li>
+              </ul>
+              <p>
+                <strong>Why.</strong> To keep the server running, find errors and stop attacks. The law calls
+                this a legitimate interest (Article 6(1)(f) of the GDPR).
+              </p>
+              <p>
+                <strong>How long.</strong> The log is deleted after 14 days. Requests from before 24 December
+                2026 are in an older log, and the last of those are gone by the middle of February 2027.
+              </p>
+              <p>
+                <strong>Who else.</strong> The server is in the EU, at Amazon Web Services. Requests reach it
+                through Cloudflare, which protects it from attacks. Both handle this data for us, and
+                Cloudflare can do so outside the EU. Read{' '}
+                <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare’s privacy policy</a>. We don’t
+                sell the data or give it to advertisers.
+              </p>
+            </section>
+            <section id="website">
+              <h2>This website</h2>
+              <p>
+                Our pages set no cookies for visitors. Only the team’s sign-in for editing the site uses them.
+                Cloudflare may set a cookie of its own when it checks that a visitor isn’t a bot.
+              </p>
+              <p>Links to GitHub, Discord and other sites lead to services with their own privacy rules.</p>
+            </section>
+            <section id="cinder">
+              <h2>Cinder on your computer</h2>
+              <p>
+                Your settings, plugin data and logs stay on your computer. Cinder doesn’t send us usage data,
+                crash reports, messages or anything about your Discord account. By itself it contacts:
+              </p>
+              <ul>
+                <li>
+                  <strong>our server</strong>, for new Cinder versions and for patch maps that fit your version
+                  of Discord. The log described above sees these requests.
+                </li>
+                <li>
+                  <strong>Discord’s servers</strong>, to download Discord, and as part of the Discord app you
+                  use. <a href="https://discord.com/privacy">Discord’s privacy policy</a> covers what Discord
+                  does.
+                </li>
+              </ul>
+              <p>
+                The <a href="https://github.com/cindermod/cinder#privacy">README</a> lists when that happens
+                and how to turn it off.
+              </p>
+            </section>
+            <section id="plugins">
+              <h2>Plugins</h2>
+              <p>
+                Some plugins need another service to work. Translate, for example, sends the text you translate
+                to a translation service. That service then sees the text and your IP address. No plugin is
+                turned on when you install Cinder. Check what one does before you turn it on.
+              </p>
+            </section>
+            <section id="contact">
+              <h2>When you write to us</h2>
+              <p>
+                If you send an email, we use your address and your message to answer you. We delete them when
+                they are no longer needed. Ask us if you want that sooner. What you post on GitHub or in our
+                Discord server is stored there, under the rules of those services.
+              </p>
+            </section>
+            <section id="rights">
+              <h2>Your rights</h2>
+              <p>
+                You can ask what we have about you, get a copy, and have it corrected or deleted. You can also
+                ask us to limit how we use it, or object to it. Write to{' '}
+                <a href="mailto:contact@inimi.dev">contact@inimi.dev</a>. To find you in the server’s log we need
+                the IP address and roughly the time, because it holds no names.
+              </p>
+              <p>
+                If you think we handle your data wrongly, you can complain to the data protection authority of
+                the country you live in.
+              </p>
+              <p>
+                When this page changes, the old versions stay readable in{' '}
+                <a href="https://github.com/cindermod/cinder/commits/main/website/app/privacy/page.tsx">
+                  its history on GitHub
+                </a>
+                .
+              </p>
+            </section>
+          </div>
+        </div>
+      </article>
+    </>
+  );
+}
