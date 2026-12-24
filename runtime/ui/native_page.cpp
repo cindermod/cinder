@@ -69,6 +69,8 @@ extern char** environ;
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
+#include "ui/text_pool.h"
+#include "core/smolstr.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
@@ -229,15 +231,9 @@ using UpdateEntity = void (*)(void* app, const void* entity, const char* type_na
 
 template <class T> T fn(Fn f) { return (T)g_fn[f]; }
 
-// Strings handed to Phoenix as &'static str must outlive every frame: interned, never freed.
-std::mutex g_pool_mu;
-std::unordered_set<std::string> g_pool_keys;
-const std::string& intern(const std::string& s) {
-    std::lock_guard<std::mutex> lk(g_pool_mu);
-    auto it = g_pool_keys.find(s);
-    if (it != g_pool_keys.end()) return *it;   // unordered_set nodes are stable
-    return *g_pool_keys.insert(s).first;
-}
+// Strings handed to Phoenix as &'static str must outlive every frame: kept, never freed.
+TextPool g_pool;
+const std::string& intern(const std::string& s) { return g_pool.keep(s); }
 
 // ------------------------------------------------------------------ callbacks
 
@@ -1130,12 +1126,12 @@ void column(DivBuf& out, float gap_token) {
     }
 }
 
-void add_text(DivBuf& parent, const char* s) {
+void add_text(DivBuf& parent, SStr str) {   // Phoenix takes str over
     DivBuf t;
-    SStr str = sstr(s);
     fn<DivChild>(F_CHILD_STR)(t.b, parent.b, &str);
     memcpy(parent.b, t.b, kDiv);
 }
+void add_text(DivBuf& parent, const char* s) { add_text(parent, sstr(s)); }
 
 void add_div(DivBuf& parent, DivBuf& child) {
     DivBuf t;
@@ -3540,15 +3536,12 @@ void native_page_request_page_redraw() {
 // built from the same Div functions as the pages.
 namespace {
 
-size_t g_tree_strings = 0;
-const char* tree_text(const std::string& s) {
-    // Every distinct text is kept for the session (Phoenix holds &'static str); a plugin that
-    // renders ever-changing text stops getting new text past the cap instead of growing forever.
-    if (g_tree_strings > 20000) return "";
-    size_t before = g_pool_keys.size();
-    const char* p = pooled(s);
-    if (g_pool_keys.size() != before) g_tree_strings++;
-    return p;
+// A plugin's text. A plugin can render ever-changing text (a clock), so only so many are kept; one past that is
+// Phoenix's own string, which it frees with the element. For an argument that Phoenix takes over (a moved SharedString).
+SStr tree_text(const std::string& s) {
+    if (const std::string* kept = g_pool.keep_some(s)) return sstr(kept->c_str());
+    SStr own{};
+    return cinder_smolstr_make(&own, s.c_str(), strlen(s.c_str())) ? own : sstr("");
 }
 
 void bare_row(DivBuf& out) {
@@ -3619,7 +3612,7 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     }
     InputBuf a, b;
     fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
-    SStr phs = sstr(tree_text(ph));
+    SStr phs = tree_text(ph);
     fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
     DivBuf box, t;
     column(box, 0);
