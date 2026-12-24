@@ -214,8 +214,9 @@ check("a host that knows where the pointer is: the hover ends", [enters, leaves]
 pointerInside = undefined;   // nobody can tell
 pointerAsked = 0;
 C.uiClick(hoverId, 3);
-await after(900);
+for (let i = 0; i < 4; i++) await after(250);
 check("a host that doesn't know is asked once, not five times a second", pointerAsked, 1);
+check("... which doesn't end the hover", [enters, leaves], [2, 1]);
 C.uiClick(hoverId, 4);
 check("... and the hover ends with the next move in the window", [enters, leaves], [2, 2]);
 pointerInside = true;
