@@ -25,17 +25,18 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 
 # Harmless on any PC: they write at most into runtime\out.
 RUN = {T + n for n in """
-    broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test fetch_policy_test
-    fetch_win_test gateway_events_test hook_batch_test hook_names_test http_private_test http_url_test
+    arm64_reasons_test broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test fetch_policy_test
+    fetch_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
-    oneko_test page_parts_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
-    sent_frames_test session_marker_test settings_visible_test theme_table_test token_guard_test typing_runs_test user_plugins_test
+    oneko_test page_parts_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
+    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_table_test token_guard_test typing_runs_test user_plugins_test
 """.split()}
 # Only with --vm, and why.
 VM = {
     T + "data_dir_test": "makes and deletes folders and a junction in the temporary folder",
     T + "display_name_test": "makes and deletes a folder in the temporary folder",
     T + "minhook_detours_test": "a stress test: changes its own code while other threads run it",
+    T + "minhook_far_test": "changes its own code; ARM64 only (an x64 machine only builds it)",
     T + "settings_test": "writes and deletes many settings files",
     T + "theme_start_test": "makes and deletes a folder in the temporary folder",
     I + "kept_test": "makes and deletes folders in the temporary folder",
@@ -56,6 +57,7 @@ PROGRAMS = {
     LOGGER: L + "logger_test.exe", SETTINGS_UI: T + "settings_ui_test.exe",
     T + "broken_test": "runtime/out/broken_test_*/broken_test.exe",
     T + "minhook_detours_test": "runtime/test/out/mhd/minhook_detours_test.exe",
+    T + "minhook_far_test": "runtime/test/out/mhf-arm64/minhook_far_test.exe",
     I + "kept_test": None, I + "newest_test": None, I + "pe_test": None, I + "phoenix_test": None, I + "wait_test": None,
 }
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.

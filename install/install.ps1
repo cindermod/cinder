@@ -1590,8 +1590,10 @@ function Find-Decoder {
 # A pwsh from the Store can be there and still be refused ("Access is denied"), or never get ready.
 function Pwsh-Starts([string]$Exe, [int]$Wait = 30000) {
     try {
-        $p = Start-Process $Exe -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '"exit 7"' -NoNewWindow -PassThru -ErrorAction Stop
-        $null = $p.Handle   # (see Wait-Process-Ticking)
+        # not Start-Process: Windows PowerShell opens the process again after that, and has no exit code when it has already ended
+        $how = New-Object Diagnostics.ProcessStartInfo $Exe, '-NoProfile -NonInteractive -Command "exit 7"'
+        $how.UseShellExecute = $false
+        $p = [Diagnostics.Process]::Start($how)
         if (-not $p.WaitForExit($Wait)) {
             try { $p.Kill() } catch { }
             $why = "no answer in $($Wait / 1000) seconds"

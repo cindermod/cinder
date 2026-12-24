@@ -2,7 +2,9 @@ import { SiteText } from '../../components/Site';
 import content from '../../generated/content.json';
 import Directory from '../../components/Directory';
 import plugins from '../../generated/plugins.json';
-export const metadata = { title: 'Plugin directory' };
+import notes from '../../generated/notes.json';
+import { pageMetadata } from '../../components/metadata';
+export const metadata = pageMetadata('/library');
 
 export default function Library() {
   return (
@@ -26,7 +28,7 @@ export default function Library() {
             without a progress entry is “Unrated”.
           </p>
         </details>
-        <Directory records={plugins} date={content.date} />
+        <Directory records={plugins} said={notes} date={content.date} />
         <a className="textlink" href="#content">
           Back to search
         </a>
