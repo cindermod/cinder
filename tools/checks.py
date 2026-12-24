@@ -427,7 +427,9 @@ def main(argv=None):
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
     a = ap.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(line_buffering=True)     # a log that is watched shows each line at once
+        # A log that is watched shows each line at once. A sign that Windows' code page lacks is a "?" there: what a test
+        # said must not stop the others, nor the list of what failed.
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:
