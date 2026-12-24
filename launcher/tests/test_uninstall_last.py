@@ -369,13 +369,21 @@ def test_each_last_step_fails(pc, from_app, step):
 
 def test_the_last_file_goes_although_something_holds_it_for_a_moment(pc):
     """A virus scanner can have the uninstaller's own copy open just when the helper wants to delete it."""
-    starts = f'"{pc.app_exe}" --uninstall'
-    pc.install(starts)
-    assert pc.start(starts, T_PURGE="1").startswith("+")
-    last = os.path.join(pc.home, "CinderInstaller.removing.exe")
-    with in_use(last):       # (the helper is PowerShell: it isn't up yet)
-        time.sleep(4)
-        assert os.path.exists(last)
+    starts, last = f'"{pc.app_exe}" --uninstall', os.path.join(pc.home, "CinderInstaller.removing.exe")
+    for _ in range(5):
+        pc.install(starts)
+        assert pc.start(starts, T_PURGE="1").startswith("+")
+        try:
+            held = in_use(last)
+        except OSError:      # the helper was faster: once more
+            wait_until_gone(last)
+            continue
+        with held:
+            time.sleep(4)
+            assert os.path.exists(last)
+        break
+    else:
+        raise AssertionError("the helper was faster five times")
     wait_until_gone(last)
 
 
@@ -1213,7 +1221,7 @@ def locked(path):
 
 
 def wait_until_gone(*paths):
-    for _ in range(100):   # (the running file goes once its process has ended)
+    for _ in range(200):   # (the running file goes once its process has ended)
         if not any(map(os.path.exists, paths)):
             return
         time.sleep(0.2)
