@@ -62,7 +62,7 @@ jobs:
   linux:
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,7 +91,7 @@ jobs:
         if: steps.pick.outputs.build == 'true'
         run: sh runtime/build.sh
       - name: JS, Python, Linux and scanner tests   # --within: it stops and lists what failed before the job's limit does
-        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo --within 30
+        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo --within 45
       - name: Dry runs of install.sh
         run: |
           python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"

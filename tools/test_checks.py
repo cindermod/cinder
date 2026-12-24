@@ -192,6 +192,10 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert not built("windows", "installer/newest.h") and not built("windows", "patcher/phxpatch.py") and not built("windows", "docs/install.md")
     for f in ("runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
         assert built("linux", f)
+    # a change to only a test (or its source) that links or loads what was built
+    for f in ("runtime/test/data_path_test.cpp", "runtime/test/js_native_test.sh", "runtime/test/release_lib_test.sh"):
+        assert built("linux", f), f
+    assert not built("linux", "runtime/test/smolstr_test.cpp")
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
 
 
@@ -215,6 +219,14 @@ def test_away_from_github_nothing_that_deletes(monkeypatch):
               "runtime/plugins/messageLogger/test/build.cmd"):
         assert checks.why_not(t, checks.tests()[t]), t
     assert checks.ONLY_THERE <= set(checks.tests())
+
+
+def test_files_for_one_system_run_there_only():
+    def says(t):
+        return [checks.why_not(t, "py", on) for on in ("linux", "mac", "windows")]
+    assert says("patcher/tests/test_install_linux_sh.py") == [None, "for Linux", "for Linux"]
+    assert says("install/tests/test_linux_system.py") == [None, None, "for Linux and the Mac"]
+    assert says("launcher/tests/test_app_swap.py") == ["for Windows", "for Windows", None]
 
 
 def test_what_cannot_run_is_said():

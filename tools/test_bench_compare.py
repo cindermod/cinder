@@ -7,6 +7,8 @@ import random
 import subprocess
 import sys
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "runtime", "test", "bench_compare.py")
 sys.path.insert(0, os.path.dirname(SCRIPT))
@@ -50,6 +52,7 @@ def test_show_prints_what_a_file_has(tmp_path):
     assert "-50%" in row["library_bytes"]
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="starts programs with sh, and needs Linux's date")
 def test_a_start_says_whether_main_was_reached(tmp_path):
     env = {"HOME": str(tmp_path), "BENCH_OUT": str(tmp_path), "PATH": os.environ["PATH"]}
     (tmp_path / "main").write_text("1.0")   # of an earlier start
@@ -59,5 +62,4 @@ def test_a_start_says_whether_main_was_reached(tmp_path):
 
 
 if __name__ == "__main__":
-    import pytest
     sys.exit(pytest.main([__file__, "-q"]))
