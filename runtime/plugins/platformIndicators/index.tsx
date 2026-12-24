@@ -249,7 +249,9 @@ export default definePlugin({
     description: "Adds platform indicators (Desktop, Mobile, Web...) to users",
     tags: ["Appearance"],
     authors: [Devs.kemo, Devs.TheSun, Devs.Nuckyz, Devs.Ven],
-    privacy: [],
+    privacy: [
+        { text: "Shows which kinds of device others are using." },
+    ],
     security: [],
     dependencies: ["MessageDecorationsAPI", "MemberListDecoratorsAPI"],
     settings,

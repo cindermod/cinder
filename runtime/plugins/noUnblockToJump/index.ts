@@ -37,5 +37,7 @@ export default definePlugin({
     tags: ["Utility"],
     authors: [Devs.Rini],
     privacy: [],
-    security: [],
+    security: [
+        { text: "Skips Discord's question before you jump to messages of blocked or ignored people and likely spammers." },
+    ],
 });

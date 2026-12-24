@@ -463,7 +463,10 @@ export default definePlugin({
     name: "Updater",
     description: "Shows Cinder's version and updates, with the changelog; Cinder updates itself from its launcher",
     authors: [Devs.Ven, Devs.Inimi],
-    privacy: [],
+    privacy: [
+        { text: "Asks Cinder's own server for new versions, unless updates are off in launcher.json.",
+          contacts: ["cinder.inimi.dev"] },
+    ],
     security: [],
     required: true,
     settings,

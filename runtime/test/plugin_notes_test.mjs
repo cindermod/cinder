@@ -28,6 +28,13 @@ const NOT_CONTACTED = {
     SpotifyShareCommands: { "open.spotify.com": "a link in the message that you send" },
 };
 
+// Contacts that a plugin reaches through another part of Cinder, and the file that names the host. Only these: a plugin's
+// other contacts have to be in its own code.
+const THROUGH = {
+    SpotifyShareCommands: { "api.spotify.com": "runtime/js/cinder/stores.js" },   // SpotifyStore looks the song up
+    Updater: { "cinder.inimi.dev": "launcher/updater.py" },   // the launcher checks for updates, the plugin only shows it
+};
+
 const { transform } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 const C = bootCinder({ now: () => 1000, pluginEnabled: () => false, nativeHelpers: plugin => JSON.stringify(NATIVE_HELPERS[plugin] ?? []) });
 
@@ -56,11 +63,14 @@ for (const d of dirs) {
     if (p.privacy?.length || p.security?.length) noted++;
     const contacts = contactsOf(p), known = NOT_CONTACTED[name] ?? {}, { all, hosts } = await codeOf(path.join(R, "plugins", d));
     for (const h of hosts) if (Object.hasOwn(known, h)) used.add(`${name} ${h}`); else if (!contacts.includes(h)) silent.push(`${name}: ${h}`);
-    for (const h of contacts) if (!all.replaceAll("\\.", ".").includes(h)) idle.push(`${name}: ${h}`);
+    for (const h of contacts) if (THROUGH[name]?.[h]) {
+        used.add(`${name} ${h}`);
+        if (all.includes(h) || !fs.readFileSync(path.join(R, "..", THROUGH[name][h]), "utf8").includes(`//${h}/`)) idle.push(`${name}: ${h} isn't reached through ${THROUGH[name][h]}`);
+    } else if (!all.replaceAll("\\.", ".").includes(h)) idle.push(`${name}: ${h}`);
 }
 check("every plugin has both lists, and every note is one short sentence", wrong, []);
 check("a host in a plugin's code is one of its contacts, or NOT_CONTACTED says why not", silent, []);
 check("a contact that no code names is out of date", idle, []);
-check("the same goes for NOT_CONTACTED", Object.entries(NOT_CONTACTED).flatMap(([n, hosts]) => Object.keys(hosts).map(h => `${n} ${h}`)).filter(x => !used.has(x)), []);
+check("the same goes for NOT_CONTACTED and THROUGH", [NOT_CONTACTED, THROUGH].flatMap(Object.entries).flatMap(([n, hosts]) => Object.keys(hosts).map(h => `${n} ${h}`)).filter(x => !used.has(x)), []);
 ok(`${noted} plugins have a note`, noted > 20 && noted < dirs.length);
 done();
