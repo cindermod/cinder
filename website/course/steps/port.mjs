@@ -1,5 +1,5 @@
 const GRACE = `/*
- * Shrug, a made-up plugin in Vencord's style
+ * Shrug, a made-up plugin for Vencord
  * Copyright (c) 2024 Grace
  * SPDX-License-Identifier: GPL-3.0-or-later
  */

@@ -155,12 +155,12 @@ export default function CourseBench({ level, i, step, start, saved, onCode, onDo
   async function check(withChat = chat, text = code, kept = file) {
     setBusy(true);
     const answer = await checkStep(step, runner, text, { chat: withChat, start, saved: kept === text });
-    loaded.current = null;
     if (!active.current) return;
-    setBusy(false);
     setResult(answer);
     if (answer.ok) onDone();
     else setMisses((n) => n + 1);
+    await load(text); // afresh, without what the check has done to it
+    if (active.current) setBusy(false);
   }
 
   async function show() {
