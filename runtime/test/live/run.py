@@ -297,10 +297,15 @@ class Rig:
             places.update({d["with"][0]: f"@me/{d['id']}" for d in world["dms"] if len(d["with"]) == 1})
             place = places.get(a.open) or fail(f"no channel {a.open}: there are {', '.join(places)}")
             a.args = [f"discord://-/channels/{place}"]
-        if a.cinder:
+        if a.installed:
+            command = [os.path.join(env["HOME"], ".local", "bin", "cinder"), "--", *a.args]
+        elif a.cinder:
             command = [sys.executable, os.path.join(a.repo, "patcher", "linux.py"), "--phoenix", binary, "--runtime", os.path.abspath(a.runtime or os.path.join(a.repo, "runtime", "out", "libcinder.so")), "--", *a.args]
         else:
             command = [binary, *a.args]
+        # its password is no secret: it guards the made-up token in this folder
+        keyring = "printf rig | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; " if a.keyring else ""
+        command = ["sh", "-c", keyring + 'date +%s%3N > "$0"; exec "$@"', os.path.join(self.folder, "started"), *command]     # (when it began: bench.py)
         return self.spawn("client", [*self.net, sys.executable, os.path.abspath(__file__), "--inside", sock, "--", "dbus-run-session", "--", *command], env=env, cwd=env["HOME"])
 
     def sign_in(self):
@@ -420,6 +425,8 @@ def main():
     ap.add_argument("--wayland", action="store_true", help="the client in weston, which fills the display")
     ap.add_argument("--control", type=int, default=0, help="the control port; default: any free one, see rig.json")
     ap.add_argument("--no-cinder", dest="cinder", action="store_false", help="Discord alone")
+    ap.add_argument("--installed", action="store_true", help="start the Cinder that linux.py --install put into the folder's home, by its launcher")
+    ap.add_argument("--keyring", action="store_true", help="with a keyring (needs gnome-keyring), so the login is kept in the folder")
     ap.add_argument("--repo", default=REPO, help="the Cinder checkout to run; default: this one")
     ap.add_argument("--runtime", help="default: the checkout's runtime/out/libcinder.so")
     ap.add_argument("--open", default="general", metavar="CHANNEL", help="what to open first: a channel's or friend's name, or friends")

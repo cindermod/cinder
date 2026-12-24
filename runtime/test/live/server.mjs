@@ -199,6 +199,14 @@ const CONTROL = {
         return { clients: gateway.dispatch(b.t, b.d ?? {}) };
     },
     "POST /message": (q, { channel, author, content = "", ...more }, { world, rest }) => rest.send(place(world, channel), find(world, author), content, more),
+    // older messages, before all others of the channel: something to scroll through. The client isn't told
+    "POST /history": (q, { channel, count = 1000 }, { world }) => {
+        const c = place(world, channel), list = world.messages.get(c.id) ?? [], first = list[0] ? Date.parse(list[0].timestamp) : Date.now();
+        const old = Array.from({ length: Math.min(count, 20000) }, (_, i) => world.message(c, world.others[(i >> 2) % 9], `${i + 1}: ${SMALL_TALK[i % SMALL_TALK.length]}. `.repeat(1 + i % 5).trim(), {}, first - (count - i) * 60000));
+        world.messages.set(c.id, [...old, ...list]);
+        if (!list.length) c.last_message_id = old.at(-1)?.id;
+        return { messages: old.length + list.length };
+    },
     "POST /typing": (q, { channel, author }, { world, gateway }) => typing(world, gateway, place(world, channel), find(world, author)),
     "POST /reaction": (q, { channel, message, author, emoji = "👍", remove = false }, { world, rest }) => rest.react({ id: place(world, channel).id, mid: message ?? world.messages.get(place(world, channel).id).at(-1).id, emoji }, find(world, author), !remove),
     "POST /presence": (q, { user, ...change }, { world, gateway }) => {

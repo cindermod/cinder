@@ -199,6 +199,11 @@ try {
     same((await control("/state", null, { host: "example.com" })).status, 403, "not under another name");
     same((await control("/nothing")).status, 404);
     same((await control("/message", { channel: "no such" })).status, 400);
+    const had = (await control("/messages?channel=general&limit=100000")).json;
+    same((await control("/history", { channel: "general", count: 120 })).json, { messages: had.length + 120 });
+    const has = (await control("/messages?channel=general&limit=100000")).json;
+    ok(has.every((m, i) => !i || BigInt(has[i - 1].id) < BigInt(m.id)), "older messages, in order");
+    same(has.at(-1).id, had.at(-1).id, "after them the ones it had");
     await control("/event", { t: "RIG_TEST", d: { x: 1 } });
     same(await g.event("RIG_TEST"), { x: 1 });
     await control("/message", { channel: "general", author: "Pixel Pancake", content: "hi" });
