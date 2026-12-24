@@ -234,7 +234,10 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
 std::string cinder_gateway_event_name(const uint8_t* p, size_t len) { return event_name(p, len); }
 const std::string* cinder_gateway_frame(const uint8_t* ptr, size_t len) { return on_frame(ptr, len); }
 void cinder_gateway_set_injecting(bool on) { g_injecting = on; }
-void cinder_gateway_hooks_in(uint64_t now_ms) { g_hooks_in_ms = now_ms; }
+void cinder_gateway_hooks_in(uint64_t now_ms) {
+    uint64_t none = 0;
+    g_hooks_in_ms.compare_exchange_strong(none, now_ms);
+}
 bool cinder_gateway_ready_missed() { return g_ready_missed; }
 bool cinder_gateway_ready_partial() { return g_ready_partial; }
 void cinder_gateway_identify_watched() {

@@ -200,6 +200,9 @@ static void* utf8_hook(void* out, const uint8_t* ptr, size_t len) {
 // Both gateway parse paths through from_utf8's GOT slot (symbol gateway_utf8_got: the slot, its
 // "head" the bytes it holds, i.e. from_utf8's rva) and the two call sites' return addresses.
 static void utf8_install(uint8_t* exe) {
+    static bool done = false;
+    if (done) return;
+    done = true;
     uint8_t* slot = cinder_symbol_unchecked("gateway_utf8_got");
     uint8_t* ra = cinder_symbol_opt("gateway_utf8_ret_a");
     uint8_t* rb = cinder_symbol_opt("gateway_utf8_ret_b");
@@ -428,8 +431,9 @@ static void load_map_early() {
 static uint64_t g_started_ms = 0;   // vp_main's start (Linux: session_hooks'), for the log's timings
 
 // The hooks through which Discord's session passes go in first, before anything else is looked up
-// or hooked. Batch "gateway": inbound events (parse_a/parse_b), outgoing commands (ws_buffer_frame_a/b:
-// IDENTIFY and presence; Linux has both in already, session_hooks below) and injection (on_message, ws_next). Phoenix
+// or hooked. Batch "gateway": inbound events (parse_a/parse_b, Linux: from_utf8), outgoing commands
+// (ws_buffer_frame_a/b: IDENTIFY and presence) and injection (on_message, ws_next). Linux has the first two in already
+// (session_hooks below); this puts them in if that didn't come to it. Phoenix
 // identifies about a second after Cinder's start on a slow machine: an IDENTIFY that leaves before
 // ws_buffer_frame is in keeps the client's cached versions (the hook makes it ask for everything:
 // core/identify_state.h identify_full), and Discord answers with a READY without most channels; a READY handled before parse_a/_b is lost to the
@@ -449,10 +453,14 @@ static void gateway_hooks(uint8_t* exe) {
         cinder_hook("gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
         cinder_hook("gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
     }
+#else
+    // Linux: the from_utf8 hook sees parse_a's frames too (its ret_a site is inside parse_a), so
+    // hooking parse_a as well would hand every ordinary frame to the plugins twice.
+    utf8_install(exe);
+#endif
     // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
     // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
     gateway_out_install();
-#endif
     // Injection: Phoenix's own decode_text turns our frame into an event; the websocket result tags
     // (Pending -2, Binary 3) and on_message's None are the same on 2.0.101321, 2.0.101652 and
     // 2.0.101989 (only the transport's own fields moved, which we pass through untouched); the
@@ -478,9 +486,7 @@ static void gateway_hooks(uint8_t* exe) {
     }
     int in = cinder_hooks_apply();
     const uint64_t t1 = plat::now_ms();
-#ifdef _WIN32
     cinder_gateway_hooks_in(t1);
-#endif
     vp_log("hooks: gateway hooks in (%d), %llu ms after Cinder started, %llu ms for this step", in,
            (unsigned long long)(t1 - g_started_ms), (unsigned long long)(t1 - t0));
     // Phoenix's REST client: the request side (rest_request's arguments, the future's path and
@@ -540,6 +546,13 @@ static const std::filesystem::path& linux_data_dir() {
 #endif
 
 #if !defined(_WIN32) && !defined(__APPLE__)
+// Whether hooks may go in, with the hook library up. (The conditions are those for every hook, in vp_main.)
+static bool hooks_allowed() {
+    if (!g_map_early || !g_crash_off) return false;
+    const MH_STATUS st = MH_Initialize();   // (already done: here, or by platform/linux/keys.cpp on Wayland)
+    return g_mh_ready = st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED;
+}
+
 // What Discord's session passes through, both ways, before Phoenix's main() runs: from the library's last constructor, on
 // Phoenix's own thread. On a thread of Cinder's this was a race: a READY that Phoenix read first was lost to the plugins
 // until the next session, and an IDENTIFY sent first asked for less. Only what the hooks need to be right is read before
@@ -554,13 +567,7 @@ static void session_hooks(const std::filesystem::path& dir) {
     vp_log("vpcore: crash log on");
     cinder_js_expect();
     cinder_broken_apply(dir);   // (load_map_early read the map)
-    // The same conditions as for every hook (vp_main).
-    if (!g_map_early || !g_crash_off) return;
-    const MH_STATUS st = MH_Initialize();
-    if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;   // (already: platform/linux/keys.cpp)
-    g_mh_ready = true;
-    // The from_utf8 hook sees parse_a's frames too (its ret_a site is inside parse_a), so hooking parse_a as well would
-    // hand every ordinary frame to the plugins twice.
+    if (!hooks_allowed()) return;
     utf8_install(cinder_exe_lo());
     cinder_hooks_begin("session");
     gateway_out_install();
@@ -640,9 +647,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // below still start: the tip shows the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
 #else
-        // Linux: session_hooks did all that. The rest of the gateway's and the REST hooks go in now, while JS and the
-        // plugins below still start.
-        if (g_mh_ready) gateway_hooks(exe);
+#ifndef __APPLE__
+        // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
+        // filtered) and what it receives (session_hooks has both in already), then the rest. Every plugin is compiled
+        // below, and a READY that came before the hook would be lost to them until the next session.
+        if (hooks_allowed()) gateway_hooks(exe);
+#endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
@@ -692,7 +702,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_js_start();
     return 0;
 #endif
-    gateway_hooks(exe);   // first (Windows: in early_hooks already; Linux: above)
+    gateway_hooks(exe);   // first (normally in already: above, and in early_hooks on Windows)
     // Everything else in one batch (core/hook_batch.h), written before the plugins start.
     const uint64_t t_rest = plat::now_ms();
     cinder_hooks_begin("Cinder");

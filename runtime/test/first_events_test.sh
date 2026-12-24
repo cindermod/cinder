@@ -185,32 +185,44 @@ export default definePlugin({
 });
 JS
 ulimit -c 0
-run() {   # $1: ready or older
-    at=$dir/$1
+run() {   # $1: ready or older, $2: a name for the run, $3: broken, when its files are
+    at=$dir/$2
     mkdir -m 700 "$at" "$at/data" "$at/home"   # (Cinder takes no folder that others can look into)
+    if [ "${3:-}" = broken ]; then mkdir "$at/data/settings.json"; echo '{"broken' >"$at/data/broken.json"; fi
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
     said=$(cd "$dir" && timeout 120 env -i PATH=/usr/bin:/bin HOME="$at/home" ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD="$SAN_PRELOAD$dir/lib/libcinder.so" \
       CINDER_TARGET="$dir/first" CINDER_DATA_DIR="$at/data" CINDER_JS_DIR="$dir/js" "$dir/first" "$1" "$log" 2>"$at/err") || r=$?
     got=$(sed -n 's/.*first events: //p' "$log" 2>/dev/null || true)
-    ok $r "$1: the program ends by itself (exit $r) $(tail -c 300 "$at/err")"
+    ok $r "$2: the program ends by itself (exit $r) $(tail -c 300 "$at/err")"
 }
 says() { case $said in *"$1"*) r=0 ;; *) r=1 ;; esac; ok $r "$2"; }
 in_log() { grep -q "$1" "$log" && r=0 || r=1; ok $r "$2"; }
 
-run ready
+line() { grep -n -m1 "$1" "$log" | cut -d: -f1; }
+before() { a=$(line "$1"); b=$(line "$2"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && r=0 || r=1; ok $r "$3"; }
+
+check_ready() {
 says "hooked in: 1 1 1" "what Discord sends and gets is hooked before main()"
 says "asked for everything: 1" "the first sign-in asks for everything"
 says "INITIAL_GUILD went on: 1" "the first event waits for the plugins"
 says "READY as a plugin changed it: 1" "a plugin can change READY"
 [ "$got" = "INITIAL_GUILD READY $(seq -s ' ' 40) asked-for-at-start" ] && r=0 || r=1
 ok $r "each event once, in order ($got)"
+for hook in "hook gateway_utf8 @ .*MH_OK" "hook ws_buffer_frame_a @ .*MH_OK" "hook ws_buffer_frame_b @ .*MH_OK" "hooks: REST hooks in"; do
+    before "$hook" "js: runtime " "before the plugins are compiled: $hook"
+done
 in_log "gateway: READY, " "the log says that READY came"
 grep -q "READY MISSED\|READY PARTIAL" "$log" && r=1 || r=0
 ok $r "and not that it was missed: $(grep 'gateway: READY' "$log" || true)"
+}
+run ready ready
+check_ready
+run ready "with files that can't be read" broken
+check_ready
 [ $fail = 0 ] || tail -n 30 "$log"
 
-run older
+run older older
 says "before the plugins were loaded: 1" "events that wait for nothing pass while the plugins are being loaded"
 [ "$got" = "$(seq -s ' ' 240) asked-for-at-start" ] && r=0 || r=1
 ok $r "the plugins get each once, in order ($got)"
