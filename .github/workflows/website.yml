@@ -1,16 +1,6 @@
 name: Website
+# Only by hand (Actions, Website, Run workflow): what the website says is decided before it is published.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'website/**'
-      - 'PROGRESS.md'
-      - 'LICENSE'
-      - 'THIRD_PARTY_NOTICES.md'
-      - 'install/compat.json'
-      - 'runtime/plugins/*/index.*'
-      - 'runtime/ui/native_page.cpp'
-      - '.github/workflows/website.yml'
   workflow_dispatch:
 
 permissions:
@@ -39,8 +29,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: npm
-          cache-dependency-path: website/package-lock.json
       - name: Test and build the Next.js site
         run: |
           cd website

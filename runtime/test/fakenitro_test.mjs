@@ -11,7 +11,7 @@ const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
-const { default: FakeNitro } = await bundle("plugins/fakeNitro/index.ts");
+const [{ default: FakeNitro }, { UserStore }] = await bundle(["plugins/fakeNitro/index.ts", "@webpack/common"]);
 C.sync();
 
 const set = (key, value) => { FakeNitro.settings.store[key] = value; };
@@ -93,6 +93,23 @@ set("emojiSize", 48);
 check("other server's sticker: link with the name form-encoded, sticker removed",
     send("c1", "look", ["202"]), { content: "look [dog's day! (ok)](https://media.discordapp.net/stickers/202.png?size=160&name=dog%27s+day%21+%28ok%29&lossless=true)", sticker_ids: [] });
 check("GIF sticker: .gif link", send("c1", "", ["203"]), { content: "[spin](https://media.discordapp.net/stickers/203.gif?size=160&name=spin&lossless=true)", sticker_ids: [] });
+
+// A server with all its members can be megabytes: Discord must not wait until its stickers are read.
+// (Text that is no JSON would be reported if anybody parsed it here.)
+check("servers and their stickers aren't read before Discord gets them",
+    ["GUILD_CREATE", "INITIAL_GUILD", "GUILD_STICKERS_UPDATE"].map(t => C.intercept(t, "{")), ["", "", ""]);
+const linked = id => send("c1", "", [id]).content.match(/^\[(.*?)\]/)?.[1];
+gateway("GUILD_CREATE", { id: "g8", stickers: [{ id: "801", name: "eight", format_type: 1 }], channels: [] });
+gateway("INITIAL_GUILD", { id: "g9", stickers: [{ id: "901", name: "nine", format_type: 1 }, { id: "902", name: "gone", format_type: 1 }], channels: [] });
+check("but they are known afterwards", ["801", "901", "902"].map(linked), ["eight", "nine", "gone"]);
+gateway("GUILD_STICKERS_UPDATE", { guild_id: "g9", stickers: [{ id: "901", name: "new name", format_type: 1 }] });
+check("also after a server's list changes", ["801", "901", "902"].map(linked), ["eight", "new name", undefined]);
+gateway("GUILD_UPDATE", { id: "g9", properties: { stickers: [{ id: "903", name: "in properties", format_type: 1 }] } });
+check("or comes in its properties", ["901", "903"].map(linked), [undefined, "in properties"]);
+gateway("GUILD_DELETE", { id: "g9", unavailable: true });
+gateway("GUILD_DELETE", { id: "g8" });
+check("a server you left: its stickers go, not those of one that is only unavailable", ["801", "903"].map(linked), [undefined, "in properties"]);
+
 check("own server's sticker stays", send("c1", "", ["201"]), { content: "", sticker_ids: ["201"] });
 check("Discord's own sticker stays", send("c1", "", ["301"]), { content: "", sticker_ids: ["301"] });
 
@@ -142,5 +159,19 @@ check("transformEmojis off", receive({ content: party }).content, party);
 set("transformEmojis", true);
 const history = JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify([{ id: "1", content: party, embeds: [], attachments: [] }])));
 check("message history is transformed too", history[0].content, "<a:party:104>");
+
+// ---- another account ----------------------------------------------------------------------------
+// The stickers are the new account's, and so is the tier that the stores keep.
+const account = (id, premium_type, stickers) => gateway("READY", { user: { id, username: "me", premium_type }, private_channels: [{ id: "dm", type: 1, recipient_ids: ["8"] }],
+    guilds: [{ id: "g5", owner_id: "9", roles: [{ id: "g5", permissions: String(1n << 10n) }], channels: [{ id: "c5", type: 0 }], stickers }] });
+account("2", 0, [{ id: "501", name: "five", format_type: 1 }]);
+check("another account: its stickers, and none of the one before", ["202", "501", "903"].map(linked), [undefined, "five", undefined]);
+gateway("GUILD_STICKERS_UPDATE", { guild_id: "g5", stickers: [{ id: "502", name: "later", format_type: 1 }] });
+check("its server's list changes", ["501", "502"].map(linked), [undefined, "later"]);
+check("no Nitro: the stores know the real tier", UserStore.getCurrentUser().premium_type, 0);
+account("3", 2, [{ id: "502", name: "later", format_type: 1 }]);
+check("an account with Nitro: the same sticker stays one", [send("dm", "", ["502"]).sticker_ids, UserStore.getCurrentUser().premium_type], [["502"], 2]);
+gateway("USER_UPDATE", { id: "3", premium_type: 0 });
+check("its Nitro ends: a link", [linked("502"), UserStore.getCurrentUser().premium_type], ["later", 0]);
 
 done();

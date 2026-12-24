@@ -99,6 +99,7 @@ export default definePlugin({
     description: 'Fixes "Message could not be loaded" upon hovering over the reply',
     tags: ["Chat", "Utility"],
     authors: [Devs.newwares],
+    requires: ["gateway.inject"],
 
     stop() {
         resolved.clear();

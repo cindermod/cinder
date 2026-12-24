@@ -1,0 +1,9 @@
+{
+    "include": ["."],
+    "exclude": ["**/node_modules", "**/out", "**/third_party", "**/target", "build", "_ref", "analysis"],
+    "extraPaths": ["launcher", "patcher", "tools", "install", "runtime/tools"],
+    "typeCheckingMode": "basic",
+    "pythonVersion": "3.9",
+    "reportMissingImports": "none",
+    "reportMissingModuleSource": "none"
+}

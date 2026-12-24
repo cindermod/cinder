@@ -15,11 +15,15 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/json_get.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
+#include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
+#include "core/hook_batch.h"
 extern std::wstring native_page_cinder_dir();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
 
@@ -305,7 +309,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
     for (auto& t : entries) {
         if (!t.is_object() || !t.contains("colors") || !t["colors"].is_object()) continue;
         std::vector<int> bases;
-        std::string b = t.value("base", t.value("id", std::string()));
+        std::string b = json_str(t, "base", json_str(t, "id"));   // a number there is no name of a base
         int id = base_id(b);
         if (id == 1) bases = {1};
         else if (id >= 0) bases = {id};
@@ -348,7 +352,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         if (p == std::string::npos) return std::string();
         p += strlen(tag);
         size_t e = raw.find('\n', p);
-        return trim(raw.substr(p, e == std::string::npos ? std::string::npos : e - p));
+        return utf8_repair(trim(raw.substr(p, e == std::string::npos ? std::string::npos : e - p)));   // shown by Phoenix
     };
     if (!meta("@name").empty()) info.name = meta("@name");
     info.author = meta("@author");
@@ -453,9 +457,9 @@ void load_all() {
     std::vector<ThemeInfo> themes;
     std::vector<Compiled> compiled;
     std::wstring dir = themes_dir();
-    CreateDirectoryW(dir.c_str(), nullptr);
+    if (!dir.empty()) CreateDirectoryW(dir.c_str(), nullptr);
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    HANDLE h = dir.empty() ? INVALID_HANDLE_VALUE : FindFirstFileW((dir + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
@@ -493,27 +497,13 @@ void load_all() {
 
 // ------------------------------------------------------------------ writing tables
 
-bool writable(void* p, size_t n) {
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
-    DWORD w = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;   // (Linux: see VirtualQuery in platform/linux)
-    return (mi.Protect & w) && (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize;
-}
-
-// Live colour table behind a handle {tag, ptr}: 0 = the table, 1 = Arc<ThemeDef>, 2 = Arc<Tokens>.
-uint32_t* table_of(uint64_t tag, uint8_t* p, bool pin) {
-    if (!p) return nullptr;
-    if (tag == 0) return (uint32_t*)p;
-    if (tag != 1 && tag != 2) return nullptr;
-    if (pin) InterlockedIncrement64((volatile LONG64*)p);   // keep it alive: we may write to it later
-    return (uint32_t*)(p + (tag == 1 ? 0x10 + kTableOff : 0x10));
-}
+uint32_t* table_of(uint64_t tag, uint8_t* p) { return theme_table::at(tag, p, kTableOff); }
 
 // Restores what we changed in a table, then writes the base's current overrides (g_mu held).
 void patch_table(uint32_t* t, int base) {
     if (!t || base < 0 || base >= kBases || g_tokens.empty()) return;
     size_t n = g_tokens.size();
-    if (!writable(t, n * 4)) return;   // checked memory: plain writes from here on
+    if (!theme_table::writable(t, n * 4)) return;   // checked memory: plain writes from here on
     {
         auto it = g_tables.find(t);
         if (it != g_tables.end()) {
@@ -529,6 +519,17 @@ void patch_table(uint32_t* t, int base) {
             t[idx] = rgba;
         }
     }
+}
+
+// The table behind a handle, ready to be written to: kept alive the first time (g_tables remembers
+// it). Null when that isn't possible: Phoenix could free such a table while we still know its address.
+uint32_t* live_table(uint64_t tag, uint8_t* p) {
+    uint32_t* t = table_of(tag, p);
+    if (!t || tag == 0 || g_tables.count(t)) return t;
+    if (theme_table::pin(tag, p, kTableOff, g_tokens.size() * 4)) return t;
+    static bool said = false;   // g_mu held
+    if (!said) { said = true; vp_log("themes: the current theme's colours aren't where they are expected, left as they are"); }
+    return nullptr;
 }
 
 int base_of_theme(uint8_t* theme) {
@@ -566,11 +567,7 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     if (!r) return r;
     int base = base_of_theme(theme);
     g_last_base = base;
-    uint64_t tag = r[0];
-    uint8_t* p = (uint8_t*)r[1];
-    uint32_t* t = table_of(tag, p, false);
-    if (t && !g_tables.count(t) && tag != 0) table_of(tag, p, true);   // pin once
-    patch_table(t, base);
+    patch_table(live_table(r[0], (uint8_t*)r[1]), base);
     return r;
 }
 
@@ -598,7 +595,10 @@ bool repaint(void* app) {
 
 }  // namespace
 
-std::wstring themes_dir() { return native_page_cinder_dir() + L"\\themes"; }
+std::wstring themes_dir() {
+    std::wstring base = native_page_cinder_dir();
+    return base.empty() ? base : base + L"\\themes";
+}
 
 bool themes_init(uint8_t* /*exe*/) {
     for (int i = 0; i < T_COUNT; i++) {
@@ -617,7 +617,7 @@ bool themes_init(uint8_t* /*exe*/) {
     g_id_off = (size_t)id_off;
     load_all();
     MH_STATUS st = MH_CreateHook(g_fn[T_RESOLVE], (void*)&hook_resolve, (void**)&g_resolve_orig);
-    if (st == MH_OK) st = MH_EnableHook(g_fn[T_RESOLVE]);
+    if (st == MH_OK) st = cinder_enable_hook(g_fn[T_RESOLVE]);
     if (st != MH_OK) { vp_log("themes: resolver hook failed (%s), themes off", MH_StatusToString(st)); return false; }
     size_t n = 0;
     for (auto& t : g_themes) n += t.enabled;
@@ -631,7 +631,7 @@ bool themes_ready() { return g_ready; }
 // Guarded read of one token of the current theme's table (no C++ objects here: C2712 on Windows).
 static uint32_t read_token(uint64_t tag, uint8_t* p, size_t idx, uint32_t fallback) {
     SEH_TRY {
-        uint32_t* t = table_of(tag, p, false);
+        uint32_t* t = table_of(tag, p);
         return t ? t[idx] : fallback;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return fallback;
@@ -663,9 +663,7 @@ void themes_apply(void* app) {
         uint8_t* p = nullptr;
         uint8_t* theme = current_handle(app, tag, p);
         if (theme) {
-            uint32_t* t = table_of(tag, p, false);
-            if (t && !g_tables.count(t) && tag != 0) table_of(tag, p, true);
-            patch_table(t, base_of_theme(theme));
+            patch_table(live_table(tag, p), base_of_theme(theme));
         } else {
             vp_log("themes: reading the current theme faulted");
         }

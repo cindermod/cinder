@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // PinDMs: pinned private channels at the top of Phoenix's DM list.
 //
 // Phoenix (2.0.101321) orders the DM list by a key per channel, made by dm_sort_key(out: &mut Key,
@@ -30,6 +33,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -129,9 +133,9 @@ void start() {
     g_flag = flag, g_channel = channel, g_changed = changed;
     g_rebuild = (rebuild_t)reb;
     MH_STATUS st = MH_CreateHook(key, (void*)&key_hook, (void**)&g_key_orig);
-    if (st == MH_OK) st = MH_EnableHook(key);
+    if (st == MH_OK) st = cinder_enable_hook(key);
     if (st == MH_OK) st = MH_CreateHook(upd, (void*)&update_hook, (void**)&g_update_orig);
-    if (st == MH_OK) st = MH_EnableHook(upd);
+    if (st == MH_OK) st = cinder_enable_hook(upd);
     vp_log("PinDMs: hooks %s", MH_StatusToString(st));
 }
 

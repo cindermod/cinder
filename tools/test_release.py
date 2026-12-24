@@ -2,8 +2,10 @@
 
 Fake assets (shaped like install/tests/make_fixtures.py's), a real run of release.py --dry-run
 --dl-out, and --draft against a fake GitHub on 127.0.0.1. No network, no token needed."""
-import contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
-import tempfile, threading, types, zipfile
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
+import base64, contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
+import plistlib, tempfile, threading, types, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -15,11 +17,44 @@ import make_manifest  # noqa: E402  (release.py put install/ on the path)
 import make_fixtures  # noqa: E402
 
 TOKEN = "ghp_TESTTOKEN_must_never_be_printed"
-NAMES = ["cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
+NAMES = ["cinder-windows-x86_64.zip", "cindercore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
          "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"]
 VERSION, BUILD, RELEASED = "0.9.0", "0.9.0+fake", "2026-12-18T00:00:00Z"
 HEAD = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
 BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this release, this commit
+
+
+def linux_elf(template=make_fixtures.ELF_X64, *, library=False, machine=62, interp=False, needed=False,
+              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13"):
+    """Inert ELF64 fixture. Keep any build marker after the fixture's header."""
+    data = bytearray(template[:64])
+    dynamic = library or needed
+    count = 1 + dynamic + interp
+    struct.pack_into("<HHI", data, 16, 3 if dynamic else 2, machine, 1)
+    struct.pack_into("<Q", data, 32, 64)
+    struct.pack_into("<HHH", data, 52, 64, 56, count)
+    data += bytes(56)  # executable PT_LOAD, filled after the final size is known
+    base = 0x400000
+    if dynamic:
+        offset = 64 + count * 56
+        strings = b"\0" + versions + b"\0"
+        table = struct.pack("<QQQQQQ", 5, base + offset + 48, 10, len(strings), int(needed), 0)
+        data += struct.pack("<IIQQQQQQ", 2, 4, offset, base + offset, 0, len(table), len(table), 8)
+    if interp:
+        data += struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 1, 1, 1)
+    if dynamic:
+        data += table + strings
+    data += template[len(make_fixtures.ELF_X64):]
+    struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, base, 0, len(data), len(data), 4096)
+    return bytes(data)
+
+
+def linux_extras():
+    files = {"LICENSE": b"license", "THIRD_PARTY_NOTICES.md": b"notices", "cinder-scan": linux_elf()}
+    for n in os.listdir(os.path.join(REPO, "patcher")):
+        if n.endswith(".py") and n != "linux.py":
+            files["patcher/" + n] = b"# fixture\n"
+    return files
 
 
 def sha(data):
@@ -62,7 +97,7 @@ def qjs_mark(commit):
 def installer_fixture(commit):
     # A launcher containing another mark must not be mistaken for the runtime.
     raw = bytearray(b"CNDRPAK1")
-    for name, data in [(b"Cinder.exe", qjs_mark(QJS)), (b"vpcore.dll", b"MZ" + qjs_mark(commit))]:
+    for name, data in [(b"Cinder.exe", qjs_mark(QJS)), (b"cindercore.dll", b"MZ" + qjs_mark(commit))]:
         raw += struct.pack("<I", len(name)) + name + struct.pack("<Q", len(data)) + data
     raw += bytes(4)
     if os.name == "nt":
@@ -81,13 +116,13 @@ def test_runtime_stamp_reads_the_real_packer_output(tmp_path):
     app.mkdir()
     (app / "Cinder.exe").write_bytes(qjs_mark(QJS))
     dll = qjs_mark("deadbeef" * 5)
-    (app / "vpcore.dll").write_bytes(dll)
+    (app / "cindercore.dll").write_bytes(dll)
     archive = tmp_path / "payload.bin"
     assert pack(app, archive) == 2
     raw = archive.read_bytes()
     assert installer_runtime.packed_dll(raw) == dll
     assert installer_runtime.runtime_stamp(raw, b"compressed")[32:] == dll.strip(b"\0")
-    for broken in (raw[:-1], raw + b"x", raw.replace(b"vpcore.dll", b"vpcore.tmp"), raw[:-4] + raw[8:]):
+    for broken in (raw[:-1], raw + b"x", raw.replace(b"cindercore.dll", b"cindercore.tmp"), raw[:-4] + raw[8:]):
         try:
             installer_runtime.packed_dll(broken)
         except (ValueError, struct.error):
@@ -131,20 +166,23 @@ def fake_dist(root, names=NAMES, built=None, qjs=QJS):
             with tarfile.open(fileobj=buf, mode="w:gz") as t:
                 for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs)), ("patcher/linux.py", b"# fake\n"),
                                 ("VERSION", f"{built}\n".encode())):
+                    if n == "libcinder.so":
+                        data = linux_elf(data, library=True)
                     info = tarfile.TarInfo(n)
                     info.size = len(data)
                     t.addfile(info, io.BytesIO(data))
+                for n, data in linux_extras().items():
+                    info = tarfile.TarInfo(n)
+                    info.size = len(data)
+                    info.mode = 0o755 if n == "cinder-scan" else 0o644
+                    t.addfile(info, io.BytesIO(data))
         elif name == "CinderInstaller-macos-arm64.zip":
-            with zipfile.ZipFile(buf, "w") as z:
-                z.writestr("Cinder Installer.app/Contents/MacOS/CinderInstaller", b"fake installer")
-                z.writestr("Cinder Installer.app/Contents/Info.plist", make_fixtures.PLIST.format(v=built))
-                z.writestr("Cinder Installer.app/Contents/Resources/Cinder.app/Contents/Resources/libcinder.dylib",
-                           b"\xcf\xfa\xed\xfe fake dylib" + qjs_mark(qjs))
+            mac_zip(buf, mac_files(built, qjs_mark(qjs)))
         elif name == "CinderInstaller-windows-x86_64.exe":
             _, payload, stamp = installer_fixture(qjs)
             buf.write(fake_pe(built.encode(), payload, stamp))
         else:
-            buf.write(b"MZ fake " + name.encode() + (qjs_mark(qjs) if name.startswith("vpcore-") else b""))
+            buf.write(b"MZ fake " + name.encode() + (qjs_mark(qjs) if name.startswith("cindercore-") else b""))
         with open(os.path.join(dist, name), "wb") as f:
             f.write(buf.getvalue())
     compat = os.path.join(root, "compat.json")
@@ -160,6 +198,199 @@ def run_release(*args, token=None):
         env["GITHUB_TOKEN"] = token
     return subprocess.run([sys.executable, os.path.join(HERE, "release.py"), *args],
                           capture_output=True, text=True, env=env, timeout=300)
+
+
+def test_linux_elf_boundaries():
+    # Version-like text outside .dynstr and a QuickJS marker are inert.
+    mark = b"\0CINDER-QUICKJS-COMMIT:" + b"a" * 40 + b"\0GLIBC_9.99\0"
+    lib = linux_elf(make_fixtures.ELF_X64 + mark, library=True)
+    assert lib.endswith(mark)
+    release.check_linux_elf(lib, "libcinder.so")
+    for data, error in (
+            (lib[:4] + b"\x01" + lib[5:], "64-bit"),
+            (lib[:5] + b"\x02" + lib[6:], "little-endian"),
+            (lib[:100], "header table"),
+            (lib[:-1], "truncated"),
+            (linux_elf(), "shared library"),
+            (linux_elf(library=True, versions=b"GLIBCXX_3.4.30"), "no GLIBC"),
+            (linux_elf(library=True, versions=b"GLIBC_2.35\0GLIBCXX_3.4.31"), "GLIBCXX_3.4.31"),
+            (linux_elf(library=True, versions=b"GLIBC_2.35\0CXXABI_1.3.14"), "CXXABI_1.3.14")):
+        try:
+            release.check_linux_elf(data, "libcinder.so")
+        except ValueError as e:
+            assert error in str(e), e
+        else:
+            raise AssertionError(f"expected rejection for {error}")
+
+
+def test_incomplete_linux_assets_stop_before_output(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    bundle = dist / "cinder-linux-x86_64.tar.gz"
+    out, dl = tmp_path / "out", tmp_path / "dl"
+    members = {**linux_extras(), "libcinder.so": linux_elf(library=True), "patcher/linux.py": b"# fake\n",
+               "VERSION": BUILT.encode()}
+    for bad, replacement in (("cinder-scan", None), ("cinder-scan", b"text"), ("libcinder.so", b""),
+                             ("patcher/linux.py", None), ("cinder-scan", "link"), ("cinder-scan", "duplicate"),
+                             ("patcher/buildinfo.py", None), ("patcher/mapapply.py", None), ("VERSION", None),
+                             ("patcher/buildinfo.py", "hardlink"), ("LICENSE", "duplicate"),
+                             ("LICENSE", None), ("THIRD_PARTY_NOTICES.md", None), ("libcinder.so", b"placeholder"),
+                             ("cinder-scan", b"\x7fELF" + b"junk" * 30), ("cinder-scan", linux_elf(machine=183)),
+                             ("libcinder.so", linux_elf(library=True, machine=183)),
+                             ("cinder-scan", linux_elf(interp=True)), ("cinder-scan", linux_elf(needed=True)),
+                             ("libcinder.so", linux_elf(library=True, versions=b"GLIBC_2.38")),
+                             ("archive", None)):
+        with tarfile.open(bundle, "w:gz") as t:
+            for name, data in members.items():
+                if name == bad:
+                    data = replacement
+                if data is None:
+                    continue
+                info = tarfile.TarInfo("./" + name)
+                if data == "duplicate":
+                    t.addfile(tarfile.TarInfo(name))
+                    data = members[name]
+                if data in ("link", "hardlink"):
+                    info.type = tarfile.SYMTYPE if data == "link" else tarfile.LNKTYPE
+                    info.linkname = "libcinder.so"
+                    data = b""
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        if bad == "archive":
+            bundle.write_bytes(b"broken")
+        source = ("--dist", str(dist)) if replacement is None else ("--asset", str(bundle))
+        r = run_release("--dry-run", *source, "--version", VERSION, "--build", BUILD,
+                        "--out", str(out), "--dl-out", str(dl))
+        assert r.returncode and bad in r.stderr and bundle.name in r.stderr, r.stderr
+        assert "Traceback" not in r.stderr and not out.exists() and not dl.exists()
+
+
+def test_staged_linux_bundle_is_checked_again(tmp_path, monkeypatch):
+    dist, compat = fake_dist(str(tmp_path))
+    copy = shutil.copy2
+
+    def replaced(source, target):
+        staged = copy(source, target)
+        if os.path.basename(staged) == "cinder-linux-x86_64.tar.gz":
+            with open(staged, "wb") as stream:
+                stream.write(b"changed during staging")
+        return staged
+
+    monkeypatch.setattr(shutil, "copy2", replaced)
+    try:
+        release.main(["--dry-run", "--dist", dist, "--compat", compat, "--version", VERSION,
+                      "--build", BUILD, "--out", str(tmp_path / "out"), "--dl-out", str(tmp_path / "dl")])
+    except SystemExit as exc:
+        assert "cannot read Linux archive" in str(exc)
+    else:
+        raise AssertionError("replacement accepted")
+    assert not (tmp_path / "dl").exists()
+
+
+MAC_INSTALLER = "Cinder Installer.app/Contents/"
+MAC_APP = MAC_INSTALLER + "Resources/Cinder.app/Contents/"
+MAC_LINK = MAC_APP + "Helpers/Cinder Link.app/Contents/"
+
+
+def mac_files(built, stamp=b""):
+    """Inert arm64 headers and the three bundles laid out by installer/mac/build.sh."""
+    def header(kind):
+        return struct.pack("<8I", 0xfeedfacf, 0x0100000c, 0, kind, 1, 8, 0, 0) + bytes(8)
+
+    files = {MAC_APP + "MacOS/CinderUI": header(2),
+             MAC_APP + "Resources/libcinder.dylib": header(6) + stamp}
+    for path, exe, bundle_id in ((MAC_INSTALLER, "CinderInstaller", "dev.inimi.cinder.installer"),
+                                 (MAC_APP, "Cinder", "dev.inimi.cinder"),
+                                 (MAC_LINK, "CinderLink", "dev.inimi.cinder.link")):
+        files[path + "Info.plist"] = plistlib.dumps({"CFBundleExecutable": exe, "CFBundleIdentifier": bundle_id,
+                                                     "CFBundleShortVersionString": built, "CFBundleVersion": built})
+        files[path + "MacOS/" + exe] = header(2)
+    return files
+
+
+def mac_zip(target, files, modes=None):
+    with zipfile.ZipFile(target, "w") as z:
+        for path, data in files.items():
+            info = zipfile.ZipInfo(path)
+            info.create_system = 3
+            info.external_attr = (modes or {}).get(path, 0o100755 if "/MacOS/" in path else 0o100644) << 16
+            z.writestr(info, data)
+
+
+def test_mac_bundle_preflight(tmp_path):
+    name = "CinderInstaller-macos-arm64.zip"
+    archive = tmp_path / name
+    files = mac_files(BUILT)
+    mac_zip(archive, files)
+    release.check_mac_bundle(archive, name)
+
+    def rejected(bad, expected, modes=None):
+        mac_zip(archive, bad, modes)
+        try:
+            release.check_mac_bundle(archive, name)
+        except SystemExit as exc:
+            assert expected in str(exc), exc
+        else:
+            raise AssertionError(f"accepted invalid {expected}")
+
+    for key in files:
+        rejected({k: v for k, v in files.items() if k != key}, key)
+    exe = MAC_INSTALLER + "MacOS/CinderInstaller"
+    lib = MAC_APP + "Resources/libcinder.dylib"
+    rejected(files, exe, {exe: 0o100644})
+    rejected(files, lib, {lib: 0o120777})
+    rejected({**files, lib: b""}, lib)
+    rejected({**files, exe: files[lib]}, exe)
+    rejected({**files, lib: files[lib].replace(b"\x0c", b"\x07", 1)}, lib)
+    rejected({**files, exe: files[exe][:32]}, exe)
+    plist = MAC_APP + "Info.plist"
+    rejected({**files, plist: b"bad plist"}, plist)
+    rejected({**files, plist: b"<?xml version='1.0'?><plist>"}, plist)
+    for field in ("CFBundleVersion", "CFBundleShortVersionString", "CFBundleExecutable", "CFBundleIdentifier"):
+        info = plistlib.loads(files[plist])
+        info[field] = "stale"
+        rejected({**files, plist: plistlib.dumps(info)}, plist)
+    helper = MAC_LINK + "Info.plist"
+    rejected({**files, helper: mac_files("0.1.0+old")[helper]}, helper)
+    import warnings
+    with warnings.catch_warnings(), zipfile.ZipFile(archive, "a") as z:
+        warnings.simplefilter("ignore", UserWarning)
+        z.writestr(exe, files[exe])
+    try:
+        release.check_mac_bundle(archive, name)
+    except SystemExit as exc:
+        assert "duplicate" in str(exc) and exe in str(exc)
+    else:
+        raise AssertionError("duplicate installer accepted")
+
+
+def test_mac_plist_only_rejected_before_output_and_after_copy(tmp_path):
+    from unittest.mock import patch
+    name = "CinderInstaller-macos-arm64.zip"
+    dist, compat = fake_dist(str(tmp_path), names=[name])
+    path = os.path.join(dist, name)
+    plist = MAC_INSTALLER + "Info.plist"
+    partial = {plist: mac_files(BUILT)[plist]}
+    copy = shutil.copy2
+
+    def replaced(source, target):
+        staged = copy(source, target)
+        if os.path.basename(staged) == name:
+            mac_zip(staged, partial)
+        return staged
+
+    for at_copy in (False, True):
+        mac_zip(path, mac_files(BUILT) if at_copy else partial)
+        with patch.object(shutil, "copy2", replaced):
+            try:
+                release.main(["--dry-run", "--dist", dist, "--compat", compat, "--version", VERSION,
+                              "--out", str(tmp_path / "out"), "--dl-out", str(tmp_path / "dl")])
+            except SystemExit as exc:
+                assert "MacOS/CinderInstaller" in str(exc), exc
+            else:
+                raise AssertionError("plist-only Mac installer accepted")
+        assert not (tmp_path / "dl").exists()
+        assert (tmp_path / "out").exists() == at_copy
 
 
 def test_asset_names_from_docs():
@@ -225,12 +456,29 @@ def _tree(root):
     return sorted(out)
 
 
+def test_the_same_released_time_gives_the_same_files(tmp_path):
+    """The draft has to match the tree that was tested and signed."""
+    root = str(tmp_path)
+    dist, compat = fake_dist(root)
+    same = ("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--min-updater", "0.15.0")
+    got = []
+    for n, when in enumerate((RELEASED, RELEASED, "2026-12-19T00:00:00Z")):
+        dl = os.path.join(root, f"dl{n}")
+        r = run_release(*same, "--out", os.path.join(root, f"out{n}"), "--dl-out", dl, "--released", when)
+        assert r.returncode == 0, r.stdout + r.stderr
+        got.append({n: open(os.path.join(dl, n), "rb").read() for n in _tree(dl)})
+    assert got[0] == got[1] and got[0]["manifest.json"] != got[2]["manifest.json"]
+    for bad in (RELEASED + "\r", "", "2026-12-18", "now"):     # \r: $(python -c ...) on Windows
+        r = run_release(*same, "--out", os.path.join(root, "bad"), "--released", bad)
+        assert r.returncode == 2 and "must be a UTC time" in r.stderr, (bad, r.stderr)
+
+
 def test_dry_run_and_dl_out(tmp_path):
     root = str(tmp_path)
     dist, compat = fake_dist(root)
     out, dl_out = os.path.join(root, "out"), os.path.join(root, "dl")
     r = run_release("--dist", dist, "--compat", compat, "--out", out, "--dl-out", dl_out,
-                    "--version", VERSION, "--build", BUILD, "--released", RELEASED)
+                    "--version", VERSION, "--build", BUILD, "--released", RELEASED, "--min-updater", "0.15.0")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Dry run: nothing was sent anywhere" in r.stdout and "MISSING" not in r.stdout
     assert "Warnings:" not in r.stdout, r.stdout
@@ -251,14 +499,15 @@ def test_dry_run_and_dl_out(tmp_path):
 
     # the /dl tree: what make_manifest.py writes for the same inputs, and --dl-out is a copy of it
     # (with a Linux bundle among the assets, make_manifest.py also writes the .deb: install/linux-pkg)
-    want = ["SHA256SUMS", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
+    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
     # release.py adds the changelog the updater shows (from the commits since the last tag)
     got = json.load(open(os.path.join(dl_out, "manifest.json"), encoding="utf-8"))
+    assert got["min_updater"] == "0.15.0"
     assert got["notes_url"] == f"https://github.com/cindermod/cinder/releases/tag/v{VERSION}"
     make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED, notes=got.get("notes"),
-                       notes_url=got["notes_url"])
+                       notes_url=got["notes_url"], min_updater="0.15.0")
     for rel in want:
         assert filecmp.cmp(os.path.join(ref, rel), os.path.join(dl_out, rel), shallow=False), rel
         assert filecmp.cmp(os.path.join(out, "dl", rel), os.path.join(dl_out, rel), shallow=False), rel
@@ -271,7 +520,16 @@ def test_dry_run_and_dl_out(tmp_path):
     assert b"\r\n" in open(os.path.join(dl_out, "install.ps1"), "rb").read()
     assert "CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl" in open(os.path.join(dl_out, "install.sh"), encoding="utf-8").read()
     notes = open(os.path.join(out, "notes.md"), encoding="utf-8").read()
-    assert notes.startswith(f"Cinder {VERSION}.") and "SHA256SUMS" in notes
+    assert notes.startswith(f"Cinder {VERSION}.") and "`manifest.json` and `manifest.txt` are signed." in notes and "not signed" not in notes
+
+    # --older: a page that lists the versions which are online
+    old = os.path.join(root, "online")
+    make_manifest.make(dist, old, compat, version="0.0.1", build="0.0.1+abc", now=RELEASED)
+    r = run_release("--dist", dist, "--compat", compat, "--out", os.path.join(root, "next"), "--older", old,
+                    "--version", VERSION, "--build", BUILD, "--released", RELEASED)
+    assert r.returncode == 0, r.stdout + r.stderr
+    page = open(os.path.join(root, "next", "dl", "index.html"), encoding="utf-8").read()
+    assert "<summary>Cinder 0.0.1" in page and "0.0.1/" in page
 
 
 def test_missing_and_wrong_names(tmp_path):
@@ -303,7 +561,7 @@ def test_embedded_versions(tmp_path):
     good, _ = fake_dist(os.path.join(root, "good"))
     found = {n: os.path.join(good, n) for n in NAMES}
     for n in NAMES:
-        want = None if n.startswith("vpcore") else BUILT
+        want = None if n.startswith("cindercore") else BUILT
         assert release.embedded_version(found[n], n) == want, n
     assert release.version_warnings(found, VERSION, HEAD) == []
 
@@ -328,6 +586,38 @@ def test_embedded_versions(tmp_path):
     assert len(w) == 1 and "does not say which Cinder build" in w[0], w
 
 
+def test_probes_are_refused(tmp_path):
+    from pathlib import Path
+    names = [n for n in NAMES if release.runtime_binaries(os.path.join(fake_dist(str(tmp_path / "a"))[0], n), n)]
+    assert len(names) == 4
+    d, _ = fake_dist(str(tmp_path / "b"))
+    release.refuse_probes({n: os.path.join(d, n) for n in NAMES})
+    dll = os.path.join(d, "cindercore-windows-x86_64.dll")
+    good = Path(dll).read_bytes()
+    for mark in (b"probes.txt", "/probes.txt".encode("utf-16-le")):
+        Path(dll).write_bytes(good + mark)
+        try:
+            release.refuse_probes({n: os.path.join(d, n) for n in NAMES})
+            raise AssertionError("not refused")
+        except ValueError as e:
+            assert str(e).startswith("cindercore-windows-x86_64.dll was built with the research probes"), e
+    # what is built without the define has none of it, and only the build for research sets it
+    runtime = Path(REPO, "runtime")
+    for f in [p for d in ("core", "ui", "plugins", "platform") for p in (runtime / d).rglob("*") if p.suffix in (".cpp", ".h", ".mm") and p.name != "probe.h"]:
+        kept, depth = [], 0
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if depth or line.startswith("#ifdef CINDER_PROBES"):
+                depth += line.startswith("#if") - line.startswith("#endif")
+                if depth == 1 and line.startswith("#else"):
+                    depth = 0
+                continue
+            kept.append(line.split("//")[0])
+        assert not re.search(r"probes\.txt|probes_install|probe\.h", "\n".join(kept)), f
+    build = (runtime / "build.cmd").read_text(encoding="utf-8")
+    assert build.count("CINDER_PROBES") == 1 and '"%TARGET%"=="probes" (set O=out\\probes& set DEFS= /DCINDER_PROBES&' in build
+    assert "CINDER_PROBES" not in (runtime / "build.sh").read_text(encoding="utf-8")
+
+
 def test_quickjs_commits(tmp_path):
     root = str(tmp_path)
 
@@ -340,7 +630,7 @@ def test_quickjs_commits(tmp_path):
     # Windows standalone and bundled DLLs, Linux library and macOS library
     w = warns("deadbeef" * 5)
     assert len(w) == 4 and all("was built with QuickJS deadbeefdead, the submodule is " + QJS[:12] in x for x in w), w
-    assert any(x.startswith("vpcore-windows-x86_64.dll ") for x in w)
+    assert any(x.startswith("cindercore-windows-x86_64.dll ") for x in w)
     assert any("libcinder.so" in x for x in w) and any("libcinder.dylib" in x for x in w)
     w = warns(QJS + "-dirty")
     assert len(w) == 4 and all("local changes in QuickJS" in x for x in w), w
@@ -364,6 +654,9 @@ def test_draft_needs_token(tmp_path):
     # a draft takes its version from the commit titles: overrides stop it before any network
     r = run_release("--dist", dist, "--compat", compat, "--version", VERSION, "--draft", token=TOKEN)
     assert r.returncode == 1 and "--version / --build are for dry runs" in r.stderr, r.stderr
+    # and it goes out signed, or not at all
+    r = run_release("--dist", dist, "--compat", compat, "--draft", token=TOKEN)
+    assert r.returncode == 2 and "--draft needs --signed" in r.stderr, r.stderr
     assert TOKEN not in r.stdout + r.stderr
 
 
@@ -492,15 +785,88 @@ def test_draft_against_fake_github(tmp_path):
         assert any(p.startswith("/storage/") for p, _ in st["auth"])
         assert TOKEN not in out.getvalue()
 
-    with fake_github(head=plan["head"], corrupt="vpcore-windows-x86_64.dll") as (st, api):
+    with fake_github(head=plan["head"], corrupt="cindercore-windows-x86_64.dll") as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
-        assert len(bad) == 1 and bad[0].startswith("vpcore-windows-x86_64.dll: downloaded back"), bad
+        assert len(bad) == 1 and bad[0].startswith("cindercore-windows-x86_64.dll: downloaded back"), bad
 
     # an upload that fails does not stop the others; the draft exists, so every file is accounted for
     with fake_github(head=plan["head"], fail_upload="cinder-linux-x86_64.tar.gz") as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
         assert bad == ["cinder-linux-x86_64.tar.gz: POST /uploads/repos/o/r/releases/1/assets: HTTP 500 Server Error"], bad
         assert [n for n, _ in st["assets"]] == [n for n in NAMES + ["SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
+
+
+def test_draft_takes_the_signed_folder(tmp_path):
+    """--signed: only the tested folder with Cinder's signature, and only when the release made again is that one.
+    Its manifests and signatures become assets, which is where CinderInstaller.exe looks. A made-up key."""
+    saved = make_manifest.HERE, release.REPO
+    try:
+        _draft_takes_the_signed_folder(tmp_path)
+    finally:
+        make_manifest.HERE, release.REPO = saved
+
+
+def _draft_takes_the_signed_folder(tmp_path):
+    from pathlib import Path
+    S = release.sign_release
+
+    @contextlib.contextmanager
+    def refused(words):
+        try:
+            yield
+        except ValueError as e:
+            assert words in str(e), e
+        else:
+            raise AssertionError("no error: " + words)
+
+    root, seed = tmp_path / "checkout", b"a made-up key for these tests 01"
+    key = "ssh-ed25519 " + base64.b64encode(S.updater._ssh_string(b"ssh-ed25519")
+                                            + S.updater._ssh_string(S.ed25519.public_key(seed))).decode()
+    shutil.copytree(os.path.join(REPO, "install"), root / "install", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    (root / "launcher").mkdir()
+    shutil.copyfile(os.path.join(REPO, "launcher", "updater.py"), root / "launcher" / "updater.py")
+    S.pins(root, key)
+    make_manifest.HERE, release.REPO = str(root / "install"), str(root)
+    (tmp_path / "first").mkdir()
+    plan, args = _plan(str(tmp_path / "first"), names=NAMES[:3])
+    signed = tmp_path / "signed"
+    shutil.copytree(plan["dl"], signed)
+    args.signed, args.tested, args.released, args.min_updater = str(signed), S.look(root, signed), None, None
+
+    with refused("not signed"):
+        release.use_signed_options(args)
+    S.write_signatures(signed, seed, key)
+    release.use_signed_options(args)
+    assert args.released == RELEASED          # the tested release's own time, without typing it again
+    args.released = "2027-01-01T00:00:00Z"
+    with refused("--released is not what"):
+        release.use_signed_options(args)
+    args.released, args.tested = RELEASED, "0" * 64
+    with refused("not the one that was tested"):
+        release.use_signed_options(args)
+
+    args.out = str(tmp_path / "again")
+    again = release.build(args)
+    args.tested = S.look(root, signed)
+    good = (signed / "manifest.txt.sig").read_bytes()
+    (signed / "manifest.txt.sig").write_bytes((signed / "manifest.json.sig").read_bytes())   # changed since the first check
+    with refused(""):
+        release.add_signed(again, args.signed, args.tested)
+    (signed / "manifest.txt.sig").write_bytes(good)
+    assert len(again["assets"]) == 4       # nothing was added
+    release.add_signed(again, args.signed, args.tested)
+    names = ["manifest.json", "manifest.json.sig", "manifest.txt", "manifest.txt.sig"]
+    assert [r["name"] for r in again["assets"]] == NAMES[:3] + ["SHA256SUMS"] + names
+    with fake_github(head="a" * 40) as (st, api):
+        rel, bad = release.make_draft(dict(again, head="a" * 40), args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
+        assert bad == [] and [n for n, _ in st["assets"]][-4:] == names
+        assert all(data == (signed / n).read_bytes() for n, data in st["assets"][-4:])   # the same list as /dl's
+
+    # another file, or another commit: not what was signed
+    (Path(args.dist) / NAMES[1]).write_bytes(b"MZ built again" + qjs_mark(QJS))
+    args.out = str(tmp_path / "other")
+    with refused("not the signed one"):
+        release.add_signed(release.build(args), args.signed, args.tested)
 
 
 @contextlib.contextmanager
@@ -650,7 +1016,7 @@ def test_collect_stamps_the_windows_zip(tmp_path):
     root = str(tmp_path)
     app = os.path.join(root, "installer", "out", "pyi", "dist", "Cinder")
     os.makedirs(os.path.join(app, "_internal"))
-    for n, data in (("Cinder.exe", b"MZ"), ("vpcore.dll", b"MZ dll"), ("_internal/x.pyd", b"x")):
+    for n, data in (("Cinder.exe", b"MZ"), ("cindercore.dll", b"MZ dll"), ("vpcore.dll", b"MZ left over"), ("_internal/x.pyd", b"x")):
         open(os.path.join(app, n), "wb").write(data)
     open(os.path.join(root, "installer", "out", "version.txt"), "w").write(BUILT)
     saved = make_manifest.REPO
@@ -661,7 +1027,8 @@ def test_collect_stamps_the_windows_zip(tmp_path):
     finally:
         make_manifest.REPO = saved
     z = os.path.join(root, "dist", NAMES[0])
-    assert sorted(zipfile.ZipFile(z).namelist()) == ["Cinder.exe", "VERSION", "_internal/x.pyd"]
+    assert sorted(zipfile.ZipFile(z).namelist()) == ["Cinder.exe", "VERSION", "_internal/x.pyd", "cinder-files.txt"]
+    assert zipfile.ZipFile(z).read("cinder-files.txt") == b"Cinder.exe\n_internal/x.pyd\ncindercore.dll\n"
     assert release.embedded_version(z, NAMES[0]) == BUILT
 
 

@@ -25,6 +25,6 @@ const native = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.
 ok("native reads notificationVolume, 100 when unset", /cinder_setting\(kPlugin, "notificationVolume"\)/.test(native) && /double pct = 100\.0;/.test(native) && /if \(v\.is_number\(\)\) pct = v\.get<double>\(\)/.test(native));
 ok("native checks the plugin under its name", /kPlugin = "NotificationVolume"/.test(native) && /NativePatch reg\{"NotificationVolume"/.test(native));
 ok("off: a factor of 1, which is Phoenix's own call", /if \(cinder_plugin_enabled\(kPlugin, false\)\) \{/.test(native) && /if \(f == 1\.0f\) return g_play_orig\(a1, a2, a3, volume, a5, a6, a7, a8\)/.test(native));
-ok("the symbols native.cpp asks for are the patcher's", native.includes('cinder_symbol_opt("sound_play")') && native.includes('{"sound_send", "voice_sound_play", "voice_sound_loop"}'));
+ok("the symbols native.cpp asks for are the patcher's, and only the two where a sound starts", JSON.stringify([...native.matchAll(/cinder_symbol_opt\("(\w+)"\)/g)].map(m => m[1]).sort()) === '["sound_play","sound_send"]');
 
 done();
