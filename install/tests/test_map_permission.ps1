@@ -41,6 +41,7 @@ function Discord-InApp { return $(if ($script:InWay) { 'X\app' } else { '' }) }
 function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Latest = 'stable'; Version = $script:Newest } }
 function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
 function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
+function Send-News { }
 function Gui-Choice($Text, $Try, $Skip) { $script:Asked1 = $Text; $script:Skip1 = $Skip; $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
 
 $Gui = $true

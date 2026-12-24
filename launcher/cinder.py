@@ -56,7 +56,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; the watcher puts Cinder's handler back.
 """
-import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
+import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -1647,6 +1647,7 @@ DISCORD_SPARE = 86400       # Discord signs a build some hours after it made it,
 DISCORD_OLD = 7 * 86400     # the same without that date: so long after the download (it wasn't new any more then)
 DISCORD_OUT = 3 * 86400     # a newer one has been out for so long, as far as this PC knows, before anything is said
 DISCORD_EVERY = 6 * 3600    # seconds between looks for a newer Discord
+DISCORD_FAILED = 86400      # the same after the third download in a row that failed
 DISCORD_FIRST = 300         # seconds after the watcher's start until the first one: Discord may be starting then too
 DISCORD_LATEST = "https://discord.com/api/updates/distributions/phoenix/manifests/latest"
 
@@ -1694,20 +1695,24 @@ def look_for_discord(a, cfg, up):
         return None
     channel, marker = CHANNEL, os.path.join(a.source, ".cinder-phoenix")
     ours = os.path.isfile(marker)
+    if not cfg.get("check_update") or not os.path.isfile(cfg["check_update"]):
+        return None
     if ours:
-        with open(marker, encoding="utf-8", errors="replace") as f:
-            said = f.read(200).split("\n")[1:2]
+        try:
+            with open(marker, encoding="utf-8", errors="replace") as f:
+                said = f.read(200).split("\n")[1:2]
+            downloaded = os.path.getmtime(marker)
+        except OSError as e:
+            log.info("watch: %s can't be read: %s", marker, e)
+            return None
         if said and said[0].strip() in ("ptb", "canary"):     # (else "pinned" or "stable")
             channel = said[0].strip()
-        if not cfg.get("check_update"):
-            return None
     elif is_paused(cfg, have) or os.path.normcase(os.path.abspath(a.source)) != os.path.normcase(os.path.abspath(DISCORD_SOURCE)):
         return None     # (paused: Discord's own app is the one that opens)
     st = load_state().get("newer_discord")
     st = st if isinstance(st, dict) and st.get("have") == have else {"have": have}
     old = late = False
     if ours:
-        downloaded = os.path.getmtime(marker)
         if not isinstance(st.get("signed"), int):
             st["signed"] = signed_at(app_exe_path(os.path.join(a.source, have)), downloaded)
         if st["signed"]:
@@ -1716,7 +1721,7 @@ def look_for_discord(a, cfg, up):
         else:       # an estimate: Discord made it some days before the download, so it stops working earlier
             old, late = now >= downloaded + DISCORD_OLD, now >= downloaded + DISCORD_LASTS
     since = lambda k: now - st[k] if isinstance(st.get(k), (int, float)) and st[k] <= now else None
-    if up < DISCORD_FIRST and not late or isinstance(st.get("next"), (int, float)) and 0 <= st["next"] - now <= DISCORD_EVERY:
+    if up < DISCORD_FIRST and not late or isinstance(st.get("next"), (int, float)) and 0 <= st["next"] - now <= DISCORD_FAILED:
         return None
     st["next"] = int(now + LIST_RETRY)
     try:
@@ -1733,9 +1738,10 @@ def look_for_discord(a, cfg, up):
     out, told = since("since"), since("told")
     say = new and out is not None and (late or out >= DISCORD_OUT and (old or not ours)) \
         and (told is None or told >= 86400)
-    if say and not ours:
+    if say:         # before the question: nobody may answer it, or the PC goes off meanwhile
         st["told"] = int(now)
-        old_discord_note(have, new)
+        if not ours:
+            old_discord_note(have, new)
     update_state(lambda s: s.__setitem__("newer_discord", st))
     if not ours or not new or out is None:
         return None
@@ -1743,14 +1749,25 @@ def look_for_discord(a, cfg, up):
     return ("late" if late else "ask") if say else "quiet"
 
 
-def discord_looked(look, rc, wait):
-    """After the check that look_for_discord asked for: when the next one is, and that the user was asked."""
+def discord_looked(look, rc):
+    """After the check that look_for_discord asked for: when the next one is. The one here works, so a download that failed
+    (some 230 MB) has time. And when the check didn't get to its question, the user wasn't asked."""
     def change(st):
-        s, now = st.get("newer_discord"), time.time()
-        if isinstance(s, dict):
-            s["next"] = int(now + (DISCORD_EVERY if rc == 0 else wait or LIST_RETRY))
-            if look != "quiet" and rc in (0, CHECK_ASKED):
-                s["told"] = int(now)
+        s = st.get("newer_discord")
+        if not isinstance(s, dict):
+            return
+        wait = DISCORD_EVERY
+        if rc == 0:
+            s.pop("fails", None)
+        elif rc in (CHECK_ASKED, CHECK_FAILED, CHECK_STOPPED):
+            s["fails"] = (s["fails"] if isinstance(s.get("fails"), int) else 0) + 1
+            wait = DISCORD_EVERY if s["fails"] < 3 else DISCORD_FAILED
+        else:       # (offline, or another check was running: nothing was downloaded)
+            wait = LIST_RETRY
+        s["next"] = int(time.time() + wait)
+        if look != "quiet" and rc not in (0, CHECK_ASKED, CHECK_STOPPED):
+            s.pop("told", None)
+        log.info("watch: the next look for a newer Discord is in %d minutes", wait // 60)
     update_state(change)
 
 
@@ -1862,7 +1879,7 @@ def watch(a):
                 cfg = load_config()
             elif name and not waits and (look := look_for_discord(a, cfg, time.monotonic() - began)):
                 rc = run_check_update(cfg["check_update"], look=look)
-                discord_looked(look, rc, wait_after(name, rc) if rc in (CHECK_ASKED, CHECK_FAILED) else None)
+                discord_looked(look, rc)
                 cfg = load_config()
                 if pick_build(a.source, cfg) != name:   # it is there: checked and built at once, not a round later
                     continue
@@ -2217,6 +2234,8 @@ CHECK_TIMEOUT = 3600   # seconds an install.ps1 -CheckUpdate may take, with its 
 CHECK_ASKED = 4        # its exit code when the user answered, but what they chose failed (a download, a full disk)
 ASK_AGAIN = 3600       # seconds until the watcher checks again after that, and so asks again
 CHECK_FAILED = 5       # its exit code when a download or the unpacking failed without a question, also when it took too long
+CHECK_STOPPED = 12     # not from the script: nobody answered its question, so it was stopped (patient_call)
+CHECK_SILENT = 1200    # seconds without news from a download, after which it is stopped (CHECK_TIMEOUT is over by then)
 DOWNLOAD_AGAIN = 300, 900, 3600   # seconds until the watcher tries that again: the first time, the second, every later one
 
 
@@ -2238,6 +2257,40 @@ def run_check_update(script, busy=None, opens=False, look=None):
         return check_update(script, **({"opens": True} if opens else {}), **({"look": look} if look else {})) if script else None
 
 
+def patient_call(cmd, env):
+    """The check for look_for_discord. Its download may take longer than CHECK_TIMEOUT, as long as something still arrives:
+    a slow line would start from zero for ever. install.ps1 (Send-News) says so in a file, and there whether it has asked
+    the user. Returns the exit code; CHECK_STOPPED or CHECK_FAILED when it was stopped."""
+    fd, news = tempfile.mkstemp(prefix="cinder-check-")
+    os.close(fd)
+    try:
+        p = subprocess.Popen(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env={**env, "CINDER_CHECK_NEWS": news})
+        began = moved = time.monotonic()
+        last = None
+        while True:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                return p.wait(30)
+            now = time.monotonic()
+            with contextlib.suppress(OSError):
+                at = os.stat(news).st_mtime_ns
+                if at != last:
+                    last, moved = at, now
+            if now - began >= CHECK_TIMEOUT and now - moved >= CHECK_SILENT:
+                break
+        p.kill()
+        p.wait()
+        with contextlib.suppress(OSError), open(news, encoding="utf-8", errors="replace") as f:
+            if f.read(20).startswith("asked"):
+                log.info("watch: nobody answered the question about Discord; it was closed")
+                return CHECK_STOPPED
+        log.error("watch: update check stopped: nothing arrived for %d minutes", CHECK_SILENT // 60)
+        return CHECK_FAILED
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(news)
+
+
 def check_update(script, opens=False, look=None):
     """install.ps1 -CheckUpdate -Gui: asks with a window when no Cinder release supports the new build.
     Returns its exit code: 0 when the check worked, whatever it said; None when it didn't run.
@@ -2252,10 +2305,13 @@ def check_update(script, opens=False, look=None):
            *(["-Channel", CHANNEL] if CHANNEL != "stable" else [])]
     log.info("watch: %s", " ".join(cmd))
     try:
+        if look:
+            rc = patient_call(cmd, {**os.environ, "CINDER_NEWER_DISCORD": look})
+            log.info("watch: update check exited %d", rc)
+            return rc
         rc = subprocess.call(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CHECK_TIMEOUT,
-                             env={**os.environ, **({"CINDER_OPENS_DISCORD": "1"} if opens else {}),
-                                  **({"CINDER_NEWER_DISCORD": look} if look else {})} if opens or look else None)
+                             env={**os.environ, "CINDER_OPENS_DISCORD": "1"} if opens else None)
         log.info("watch: update check exited %d", rc)
         return rc
     except subprocess.TimeoutExpired as e:      # (it was stopped, perhaps in the middle of a slow download)

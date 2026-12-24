@@ -1129,6 +1129,11 @@ function Head-Size([string]$Url) {
 
 # Download-Step INDEX URL DEST SIZE SHA256: progress bar in the status line, then size and SHA-256
 # checks; a file that fails them is deleted.
+# For the watcher (launcher/cinder.py patient_call), which stops a check without news: that it goes on, and whether the user was asked.
+function Send-News {
+    if ($env:CINDER_CHECK_NEWS) { try { [IO.File]::WriteAllText($env:CINDER_CHECK_NEWS, $(if ($script:Asked) { 'asked' } else { 'download' })) } catch { } }
+}
+
 function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [string]$Sha) {
     Run-Step $I {
         $src = Resolve-Source $Url
@@ -1145,7 +1150,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
         $out = [IO.File]::Create($Dest)
         $hasher = [Security.Cryptography.SHA256]::Create()
         $buf = New-Object byte[] 262144
-        $got = [long]0; $lastGot = [long]0; $lastMs = 0; $speed = 0.0
+        $got = [long]0; $lastGot = [long]0; $lastMs = 0; $speed = 0.0; $newsMs = -30000
         $sw = [Diagnostics.Stopwatch]::StartNew()
         try {
             while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
@@ -1154,6 +1159,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
                 $got += $n
                 $ms = $sw.ElapsedMilliseconds
                 if ($ms - $lastMs -ge 500) { $speed = ($got - $lastGot) * 1000.0 / ($ms - $lastMs); $lastGot = $got; $lastMs = $ms }
+                if ($ms - $newsMs -ge 30000) { Send-News; $newsMs = $ms }
                 Tick (Bar $got $Size $speed)
             }
             [void]$hasher.TransformFinalBlock($buf, 0, 0)
@@ -3470,7 +3476,7 @@ function Do-CheckUpdate {
         'late' { 'Skip: keep this Discord with Cinder. It may not work any more.' }
         default { 'Skip: keep this Discord with Cinder. It will stop working soon.' }
     }
-    if ($Gui) { $choice = Gui-Choice $q $try $skip; $script:Asked = $true } else {
+    if ($Gui) { $script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip } else {
         Say $q
         $choice = Menu 'How should Cinder handle this update?' 1 @(@(
             "Update Discord, pause Cinder until it supports $target (recommended)",

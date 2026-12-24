@@ -1558,11 +1558,11 @@ def test_every_result_has_a_number_of_its_own():
         for node in tree.body:
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and type(node.value.value) is int:
                 for x in node.targets:
-                    if re.fullmatch(r"EXIT_\w+|SWAP_\w+|NO_MAP|IN_USE|CHECK_ASKED|CHECK_FAILED", x.id):
+                    if re.fullmatch(r"EXIT_\w+|SWAP_\w+|NO_MAP|IN_USE|CHECK_ASKED|CHECK_FAILED|CHECK_STOPPED", x.id):
                         found[f"{name} {x.id}"] = node.value.value
     # one meaning, on both sides of the process: the launcher turns the first into the second
     assert found.pop("updater.py EXIT_IN_USE") == found["buildinfo.py IN_USE"] == cinder.updater.EXIT_IN_USE == buildinfo.IN_USE
-    assert set(found) == {"cinder.py EXIT_PAUSED", "cinder.py CHECK_ASKED", "cinder.py CHECK_FAILED", "updater.py EXIT_REPORTED",
+    assert set(found) == {"cinder.py EXIT_PAUSED", "cinder.py CHECK_ASKED", "cinder.py CHECK_FAILED", "cinder.py CHECK_STOPPED", "updater.py EXIT_REPORTED",
                           "update.py NO_MAP", "update.py SWAP_IN_USE", "update.py SWAP_FAILED", "buildinfo.py IN_USE"}
     assert len({0, 1, *found.values()}) == len(found) + 2, found      # (0: it worked, 1: anything else)
     # and what the installers read, in their own languages
@@ -2109,6 +2109,8 @@ def _newer(tmp_path, out=(2, 0, 9), age=1, rc=0, rounds=1, up=1000, state=None, 
 
     def check(path, look=None, **kw):
         looks.append(look)
+        if isinstance(rc, BaseException):
+            raise rc
         return rc
     with mock.patch.object(cinder, "discord_out", server), mock.patch.object(cinder, "check_update", check), \
             mock.patch.object(cinder, "DISCORD_FIRST", 0 if up else 300), mock.patch.object(cinder, "refresh_map", lambda *a: None), \
@@ -2201,12 +2203,85 @@ def test_the_signing_date_says_when_a_downloaded_discord_ends(tmp_path):
         assert _newer(tmp_path, state={**known, "signed": 0}, age=8)[0] == ["ask"]
 
 
-def test_a_failed_download_of_a_newer_discord_waits_as_the_others(tmp_path):
-    looks, _, st, _ = _newer(tmp_path, rc=cinder.CHECK_FAILED, rounds=3)
-    assert looks == ["quiet"] and 0 < st["next"] - time.time() <= cinder.DOWNLOAD_AGAIN[0]
-    st["next"] = 0
-    looks, _, st, _ = _newer(tmp_path, rc=1, age=15, state=st)      # it never came to the question: not asked yet
-    assert looks == ["late"] and "told" not in st and st["next"] - time.time() <= cinder.LIST_RETRY
+def test_a_failed_download_of_a_newer_discord_waits_for_hours(tmp_path):
+    """230 MB each time, while the Discord here works: every 6 hours, after the third time once a day."""
+    st = {}
+    for hours in (6, 6, 24, 24):
+        looks, _, st, _ = _newer(tmp_path, rc=cinder.CHECK_FAILED, rounds=3, state={**st, "next": 0})
+        assert looks == ["quiet"] and hours * 3600 - 60 < st["next"] - time.time() <= hours * 3600, (hours, st)
+    assert _newer(tmp_path, state=st)[0] == []              # the day counts after a restart too
+    looks, _, st, _ = _newer(tmp_path, rc=1, state={**st, "next": 0})       # offline: nothing was downloaded
+    assert looks == ["quiet"] and st["fails"] == 4 and st["next"] - time.time() <= cinder.LIST_RETRY
+    assert "fails" not in _newer(tmp_path, state={**st, "next": 0})[2]
+
+
+def test_a_question_counts_as_asked_even_when_nobody_answers(tmp_path):
+    for rc, asked in ((0, True), (cinder.CHECK_ASKED, True), (cinder.CHECK_STOPPED, True), (cinder.CHECK_FAILED, False), (1, False), (None, False)):
+        looks, _, st, _ = _newer(tmp_path, rc=rc, age=15)
+        assert looks == ["late"] and ("told" in st) == asked, (rc, st)
+        assert _newer(tmp_path, age=15, state={**st, "next": 0})[0] == ["quiet" if asked else "late"], rc
+    with contextlib.suppress(SystemExit):
+        _newer(tmp_path, rc=SystemExit("the PC goes off"), age=15)
+        raise AssertionError("no check ran")
+    assert time.time() - _json(str(tmp_path / "launcher-state.json"))["newer_discord"]["told"] < 60     # saved before the question
+
+
+def test_a_look_that_cannot_read_or_do_anything(tmp_path):
+    assert _newer(tmp_path, cfg={"check_update": str(tmp_path / "gone.ps1")})[3] == []         # Discord's server isn't asked either
+    assert _newer(tmp_path, own=True, cfg={"check_update": None})[3] == []
+    real = os.path.getmtime
+
+    def getmtime(path):
+        if str(path).endswith(".cinder-phoenix"):
+            raise PermissionError(13, "Access is denied")
+        return real(path)
+    with mock.patch.object(cinder.os.path, "getmtime", getmtime):
+        assert _newer(tmp_path)[::3] == ([], [])
+
+
+def _patient(steps):
+    """patient_call with a made-up script. steps: per 30 seconds what it writes as its news (None: nothing), or its exit code.
+    Returns (the result, whether it was stopped, the minutes it took)."""
+    now, steps, news, killed = [0.0], iter(steps), [], []
+
+    class Script:
+        def __init__(self, cmd, env, **kw):
+            news.append(env["CINDER_CHECK_NEWS"])
+
+        def wait(self, timeout=None):
+            if killed:
+                return 1
+            step = next(steps)
+            if isinstance(step, int):
+                return step
+            now[0] += timeout
+            if step:
+                write(news[0], step)
+                os.utime(news[0], (now[0], now[0]))
+            raise cinder.subprocess.TimeoutExpired("powershell", timeout)
+
+        def kill(self):
+            killed.append(True)
+    with mock.patch.object(cinder.subprocess, "Popen", Script), mock.patch.object(cinder.time, "monotonic", lambda: now[0]):
+        rc = cinder.patient_call(["powershell"], {})
+    assert not os.path.exists(news[0])
+    return rc, bool(killed), now[0] / 60
+
+
+def test_a_slow_download_goes_on_while_something_arrives():
+    assert _patient(["download"] * 600 + [0]) == (0, False, 300)            # five hours
+    assert _patient([None] * 60 + [5]) == (5, False, 30)
+    assert _patient(["download"] * 200 + [None] * 99) == (cinder.CHECK_FAILED, True, 120)     # 100 minutes, then 20 without news
+    assert _patient([None] * 999) == (cinder.CHECK_FAILED, True, 60)
+    assert _patient(["asked"] + [None] * 999) == (cinder.CHECK_STOPPED, True, 60)       # nobody answers
+    assert _patient(["asked"] * 300 + [0]) == (0, False, 150)               # answered, and then the download
+
+
+def test_the_script_and_the_launcher_agree_on_the_news():
+    with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
+        text = f.read()
+    assert "WriteAllText($env:CINDER_CHECK_NEWS, $(if ($script:Asked) { 'asked' } else { 'download' }))" in text
+    assert "$script:Asked = $true; Send-News; $choice = Gui-Choice" in text
 
 
 def test_a_note_when_discords_own_app_stays_behind(tmp_path):
@@ -2239,9 +2314,10 @@ def test_what_discords_server_says(tmp_path):
 
 def test_the_check_is_told_that_it_is_about_a_newer_discord(tmp_path):
     script, seen = write(str(tmp_path / "install.ps1"), "#"), []
-    with mock.patch.object(cinder.subprocess, "call", lambda cmd, **kw: seen.append(kw["env"]) or 0):
-        cinder.check_update(script)
-        cinder.check_update(script, look="quiet")
+    with mock.patch.object(cinder.subprocess, "call", lambda cmd, **kw: seen.append(kw["env"]) or 0), \
+            mock.patch.object(cinder, "patient_call", lambda cmd, env: seen.append(env) or cinder.CHECK_STOPPED):
+        assert cinder.check_update(script) == 0
+        assert cinder.check_update(script, look="quiet") == cinder.CHECK_STOPPED
     assert seen[0] is None and seen[1]["CINDER_NEWER_DISCORD"] == "quiet" and "CINDER_OPENS_DISCORD" not in seen[1]
 
 
