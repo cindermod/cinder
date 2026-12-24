@@ -15,6 +15,7 @@
 //!   - composer_sticker_draft: the check whether a picked sticker goes in the box.
 //!   - char_counter_*: the counter's props and render under the "char-count-host" element.
 //!   - emoji_query, emoji_search, emoji_rows_drop; masked_link_paste; deep_link_open.
+//!   - gif_picker_chat_pick: the chat box's handler for a GIF picked in the GIF picker.
 //!
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{esc, le32, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, DESKTOP_SRC, R};
@@ -49,6 +50,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "emoji_rows_drop" => emoji(s)?.rows_drop,
         "masked_link_paste" => masked_link(s)?,
         "deep_link_open" => deep_link(s)?,
+        "gif_picker_chat_pick" => gif_pick(s)?,
         _ => return Err(Miss::Error(format!("composer has no {name}"))),
     })
 }
@@ -538,6 +540,65 @@ fn ends_in_rule(s: &Scan, ins: &[Ins]) -> R<bool> {
     Ok(any < zero && zero < one && ops[any..zero].iter().any(|x| x.0 == "jne") && ops[zero + 1].0 == "je" && ops[one + 1].0 == "jne")
 }
 
+// ---------------------------------------------------------------- picked GIFs
+
+/// picked(pane, url, _, _, bool insert, window, cx), the pane's handler for a picked GIF
+/// (phxpatch._gif_paste): without `insert` it calls the one function that sends the GIF's link
+/// (submit_classify's other caller), with it it updates the message box with a closure that inserts a
+/// space and the link, and sends nothing. GifPaste (runtime/plugins/gifPaste) sets `insert`.
+fn gif_pick(s: &Scan) -> R<u64> {
+    let p = send(s)?;
+    let update = super::native::symbol(s, "ui_update_entity")?;
+    let mut hits = BTreeSet::new();
+    for sender in callers(s, p.classify).into_iter().filter(|&f| f != p.send) {
+        let sites = s.lx_callers(sender);
+        let [site] = sites[..] else { continue };
+        let Some((b, e)) = s.lx_fn(site) else { continue };
+        let ins = s.disasm(b, e)?;
+        let Some(path) = insert_path(&ins, site, p.composer) else { continue };
+        if calls_to(path, update).len() != 1 { continue; }
+        let links = path.iter().filter(|x| x.mnemonic == "lea").filter_map(rip_target)
+            .filter(|&v| v % 8 == 0 && s.qword(v + 16) == 8 && is_start(s, s.qword(v + 32)));
+        let mut inserts = 0;
+        for v in links {
+            if inserts_link(s, &s.lx_body(s.qword(v + 32), Some(0x200))?) { inserts += 1; }
+        }
+        if inserts == 1 { hits.insert(b); }
+    }
+    one(hits, "gif_picker_chat_pick (a picked GIF: sent, or its link put in the message box)")
+}
+
+/// The handler's way with `insert` set, which has the message box in it and leaves before the send at
+/// `site`; None when it is no such handler. The flag's only other use is handing it to the callback that
+/// opened the picker (`movzx ecx, flag`), and there is one argument on the stack (cx).
+fn insert_path(ins: &[Ins], site: u64, composer: i64) -> Option<&[Ins]> {
+    let flag = keeper(ins, "r8")?;
+    let pane = keeper(ins, "rdi")?;
+    if stack_words(ins) != BTreeSet::from([1]) { return None; }
+    let is_flag = |x: &Ins| x.op_str.split(|c: char| !c.is_ascii_alphanumeric()).any(|r| !r.is_empty() && wide(r) == flag);
+    let test = ins.iter().position(|x| x.mnemonic == "test" && is_flag(x))?;
+    if ins[..test].iter().skip_while(|x| x.mnemonic != "call").filter(|x| is_flag(x)).any(|x| x.mnemonic != "movzx" || wide(dest(x)) != "rcx") { return None; }
+    let send = ins.iter().position(|x| x.address == site)?;
+    if ins[test + 1].mnemonic != "je" { return None; }
+    let to = ins.iter().position(|x| Some(x.address as i64) == parse_int(&ins[test + 1].op_str))?;
+    if to <= test || send < to || ins[to..send].iter().any(|x| matches!(x.mnemonic.as_str(), "ret" | "jmp")) { return None; }
+    // the insert's way out is before the send's block
+    let path = until_ret(&ins[test + 2..to]);
+    let boxed = path.iter().any(|x| x.mnemonic == "lea" && x.op_str.ends_with(&format!(", [{pane} + {composer:#x}]")));
+    (boxed && path.last()?.mnemonic == "ret").then_some(path)
+}
+
+/// Whether the closure inserts " " and then, with the same function, another text.
+fn inserts_link(s: &Scan, ins: &[Ins]) -> bool {
+    let body = until_ret(ins);
+    (0..body.len()).any(|k| {
+        body[k].mnemonic == "call" && passed_number(body, k, "rdx") == Some(1)
+            && body[..k].iter().rev().take_while(|x| x.mnemonic != "call").find(|x| x.mnemonic == "lea" && x.op_str.starts_with("rsi, "))
+                .and_then(rip_target).is_some_and(|v| *s.img.read(v, 1) == *b" ")
+            && target(&body[k]).is_some_and(|f| calls_to(&body[k + 1..], f).len() == 1)
+    })
+}
+
 // ---------------------------------------------------------------- the character counter
 
 struct Counter { props: u64, render: u64, number_call: u64, fields: [i64; 5] }
@@ -819,6 +880,19 @@ mod tests {
         assert_eq!(clears(&but(&CLEAR, "lea rdi, [rsp + 0x10]", "lea rdi, [rsp + 8]"), type_id), None);
         assert_eq!(clears(&but(&CLEAR, "mov qword ptr [rsp], rbx", "nop"), type_id), None);          // no app in the context
         assert_eq!(clears(&code(&CLEAR), type_id + 0x10), None);
+    }
+
+    const PICK: [&str; 18] = ["push rbp", "sub rsp, 0x100", "mov r13, r9", "mov r15d, r8d", "mov r12, rdi", "call 0x1000", "mov rbp, qword ptr [rsp + 0x110]",
+        "movzx ecx, r15b", "call 0x2000", "test r15b, r15b", "je 0x0000000f", "lea rsi, [r12 + 0x1a90]", "call 0x3000", "call 0x4000", "ret ",
+        "mov rdi, r12", "call 0x5000", "ret "];
+
+    #[test]
+    fn a_picked_gif_is_put_in_the_box_with_the_flag_set() {
+        assert_eq!(insert_path(&code(&PICK), 16, 0x1a90).map(|p| p.len()), Some(4));
+        assert!(insert_path(&code(&PICK), 16, 0x1aa8).is_none());                                       // another box
+        assert!(insert_path(&code(&PICK), 12, 0x1a90).is_none());                                       // the send is on the flag's way
+        assert!(insert_path(&but(&PICK, "movzx ecx, r15b", "cmp r15b, 2"), 16, 0x1a90).is_none());      // the flag decides something else
+        assert!(insert_path(&but(&PICK, "mov rbp, qword ptr [rsp + 0x110]", "mov rbp, qword ptr [rsp + 0x118]"), 16, 0x1a90).is_none());
     }
 
     const COUNTS: [&str; 27] = ["push rbx", "sub rsp, 0x28", "mov r14, rcx", "mov rbx, rdi", "mov rdi, rsi", "mov rsi, rdx", "call 0x1000",

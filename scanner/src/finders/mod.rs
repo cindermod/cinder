@@ -172,6 +172,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("emoji_rows_drop", "composer", composer::symbol),
     ("masked_link_paste", "composer", composer::symbol),
     ("deep_link_open", "composer", composer::symbol),
+    ("gif_picker_chat_pick", "composer", composer::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -294,6 +295,7 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("net") => 250,
         Some("settings") => 230,
         Some("misc") => 200,
+        Some("composer") => 150,
         Some("modal") => 130,
         Some("themes") => 100,
         Some("menus") => 100,

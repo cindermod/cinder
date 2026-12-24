@@ -159,6 +159,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("char_counter_render", 15, false),
     ("char_counter_number_call", 15, false),
     ("char_counter_props", 15, false),
+    ("gif_picker_chat_pick", 15, false),
     ("emoji_query", 15, false),
     ("emoji_search", 15, false),
     ("emoji_rows_drop", 15, false),
