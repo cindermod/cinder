@@ -535,10 +535,14 @@ def want(root, lx, opener=None, tell=None):
         return 1
     if st.get("state") == "staged":
         print(f"Cinder {st.get('latest')} is ready: it goes in the next time Discord starts.")
+        if st.get("error"):   # an older one waits, and what this check found was refused or not reached
+            print(f"Cinder: {st['error']}")
+            return 1
     elif st.get("state") == "idle" and not st.get("error"):
         print(f"Cinder {st.get('current')} is up to date.")
     else:
         print(f"Cinder: {st.get('error') or st.get('state')}")
+        return 1
     return 0
 
 

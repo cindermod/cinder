@@ -2283,6 +2283,8 @@ DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MIL
               *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
 DATA_FOLDERS = ("userplugins", "themes")
+# in maps/, the hosted patch maps signed_map keeps: mapapply.map_name, and what its _write_atomic left when cut short
+MAP_FILES = re.compile(rf"[a-z]+-linux-\w+-[\d.]+\.json|tmp{EIGHT}")
 
 
 def is_menu_entry(path):
@@ -2421,7 +2423,7 @@ def not_ours(root):
     def unreadable(e):
         if not isinstance(e, (FileNotFoundError, NotADirectoryError)):
             found.append(f"{os.path.relpath(e.filename, root)} (could not look into it)")
-    for f in (*APP_FOLDERS, "runtime", "updates"):
+    for f in (*APP_FOLDERS, "runtime", "updates", "maps"):
         top = os.path.join(root, f)
         if os.path.islink(top):
             continue
@@ -2463,7 +2465,7 @@ def remove_folder(root, name, left):
 
 
 # The folders Cinder itself makes in its data folder, inner ones first. Only these are ever removed for being empty.
-FOLDERS = ("backup/applications", "backup/bin", "backup", "runtime", "updates",
+FOLDERS = ("backup/applications", "backup/bin", "backup", "runtime", "updates", "maps",
            *(d + sub for d in APP_FOLDERS for sub in ("/patcher/__pycache__", "/patcher", "")))
 
 
@@ -2475,6 +2477,17 @@ def remove_empty(root, name=""):
         if (not name or folder.split("/")[0] == name) and not os.path.islink(top) and not os.path.islink(os.path.dirname(path)):
             with contextlib.suppress(OSError):   # something is in it, or it isn't there
                 os.rmdir(path)
+
+
+def remove_maps(root, left):
+    """The patch maps kept from the server, and their folder when nothing else is in it. Never through a link."""
+    folder = os.path.join(root, "maps")
+    if os.path.isdir(folder) and not os.path.islink(folder):
+        with contextlib.suppress(OSError):   # (one that can't be read is named by not_ours)
+            stayed = []
+            remove_ours(folder, {n for n in os.listdir(folder) if MAP_FILES.fullmatch(n)}, stayed)
+            left += [os.path.join("maps", n) for n in stayed]
+        remove_empty(root, "maps")
 
 
 def remove_parts(root, entries):
@@ -2523,6 +2536,7 @@ def uninstall(root, purge, force, keep_phoenix=False):
     for name in sorted(ours - {"app"}):
         remove_folder(root, name, left)
     remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in OURS_FILES)} - keep - SECOND_TRY, left)
+    remove_maps(root, left)
     if purge:
         remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
         remove_ours(root, set(DATA_FOLDERS), left, folders=True)
@@ -3013,7 +3027,10 @@ def main():
         return EXIT_RELOCATED if relocated else 0
 
     env = dict(os.environ)
-    env["LD_PRELOAD"] = ":".join(p for p in [so, env.get("LD_PRELOAD", "")] if p)
+    first = ""   # libasan for a runtime built with it, as in the launcher (write_preload)
+    with contextlib.suppress(OSError), open(os.path.join(os.path.dirname(so), "preload")) as f:
+        first = f.read().strip().rstrip(":")
+    env["LD_PRELOAD"] = ":".join(p for p in [first, so, env.get("LD_PRELOAD", "")] if p)
     env["CINDER_TARGET"] = phoenix
     env["CINDER_DATA_DIR"] = root
     env.setdefault("CINDER_LAUNCHER", launcher_path(conf))

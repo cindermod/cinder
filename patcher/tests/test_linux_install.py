@@ -9,6 +9,7 @@ import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time, types,
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+import mapapply  # noqa: E402
 
 ELF = b"\x7fELF" + b"\0" * 60
 
@@ -740,6 +741,31 @@ def test_only_what_cinder_makes_is_deleted():
         assert code is None and sorted(os.listdir(h.root)) == ["backup", "keys", "notes.txt", "venv"]
         assert "backup, keys, notes.txt, venv" in said
         assert os.path.isfile(outside) and os.path.isfile(os.path.join(h.root, "backup", "unknown", "x"))
+
+
+def test_the_patch_maps_from_the_server_go():
+    """signed_map keeps them in maps/: only a cache, so a plain uninstall deletes them too. Other files there stay and are named."""
+    for purge in (False, True):
+        for more in (False, True):
+            with temp_home() as h:
+                write(os.path.join(h.root, "linux.json"), "{}")
+                folder = os.path.join(h.root, "maps")
+                name = mapapply.map_name({"channel": "stable", "platform": "linux", "arch": "x64", "build": "2.0.102170"})
+                for n in (name, "tmpab12_xyz"):
+                    write(os.path.join(folder, n), "{}")
+                if more:
+                    write(os.path.join(folder, "my-map.json"), "{}")
+                code, said = quiet_uninstall(h, purge)
+                assert code is None
+                assert (os.listdir(folder) if more else os.path.lexists(folder)) == (["my-map.json"] if more else False)
+                assert (os.path.join("maps", "my-map.json") in said) == more, said
+        if os.name != "nt":
+            with temp_home() as h:   # a link: nothing behind it is touched
+                write(os.path.join(h.root, "linux.json"), "{}")
+                away = write(os.path.join(h.home, "elsewhere", "stable-linux-x64-2.0.102170.json"), "{}")
+                os.symlink(os.path.dirname(away), os.path.join(h.root, "maps"))
+                quiet_uninstall(h, purge)
+                assert os.path.isfile(away)
 
 
 def test_only_cinders_own_unfinished_backups_are_deleted():

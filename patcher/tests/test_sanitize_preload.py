@@ -6,7 +6,8 @@ and a launcher that starts a stand-in Phoenix which reports its LD_PRELOAD. Need
 (skipped without). Run with `python -m pytest patcher/tests` or `python patcher/tests/test_sanitize_preload.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import atexit, os, shutil, subprocess, sys, tempfile, unittest
+import atexit, contextlib, io, os, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -84,6 +85,25 @@ def test_launcher_starts_an_asan_runtime_with_libasan_first():
     preload = out.strip().split("preload=", 1)[1].split(":")
     assert os.path.basename(preload[0]).startswith("libasan.so"), out
     assert preload[1] == os.path.join(rt, "libcinder.so"), out
+
+
+def test_linux_py_started_directly_puts_libasan_first_too():
+    """Without the launcher, as the live rig starts it."""
+    for which, first in (("asan", "libasan.so"), ("plain", "libcinder.so")):
+        root = tmpdir("cinder-data-")
+        so = os.path.join(root, "runtime", "libcinder.so")
+        os.makedirs(os.path.dirname(so))
+        linux.write_preload(os.path.dirname(so), libs()[which])
+        got = {}
+
+        def execve(path, args, env):
+            got.update(env)
+        argv = ["linux.py", "--phoenix", "/bin/true", "--runtime", libs()[which]]
+        with mock.patch.object(linux, "prepare", lambda *a: so), mock.patch.object(os, "execve", execve), mock.patch.object(sys, "argv", argv), \
+                mock.patch.dict(os.environ, {"CINDER_DATA_DIR": root, "LD_PRELOAD": "/their.so"}), contextlib.redirect_stderr(io.StringIO()):
+            linux.main()
+        parts = got["LD_PRELOAD"].split(":")
+        assert os.path.basename(parts[0]).startswith(first) and parts[-2:] == [so, "/their.so"], (which, parts)
 
 
 def test_without_the_preload_asan_refuses_to_start():

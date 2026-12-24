@@ -854,6 +854,26 @@ def test_update_now_and_the_mode_from_the_command_line():
         raise AssertionError("a checkout install was offered a release")
 
 
+def test_update_now_that_got_nothing_ends_with_an_error():
+    """A changed file, and a manifest that was changed after signing while an older release waits for the next start."""
+    def now(h, web):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            return LU.want(h.root, h.lx(), opener=web.open, tell=lambda *a: None), out.getvalue()
+    h, bad = Home("notify"), Web()
+    bad.files["cinder-linux-x86_64.tar.gz"] += b"x"
+    rc, said = now(h, bad)
+    assert rc == 1 and "ready" not in said and h.state()["error"] in said, said
+    assert now(h, Web())[0] == 0 and h.state()["state"] == "staged"
+
+    class Changed(Web):
+        def open(self, url, timeout=60):
+            got, at = super().open(url, timeout)
+            return (io.BytesIO(got.read().replace(b"0.16.0", b"0.16.1")), at) if url.endswith("/manifest.json") else (got, at)
+    rc, said = now(h, Changed(version="0.16.0", build="0.16.0+ghi"))
+    assert rc == 1 and "0.15.0 is ready" in said and h.state()["error"] in said, said
+
+
 def test_one_round_at_a_time():
     h = Home("auto")
     w = Web()
