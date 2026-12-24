@@ -1,5 +1,8 @@
 # Contributing
 
+Questions before you start? Ask in our [Discord server](https://discord.gg/qjFwxh7JRA) or write to
+[contact@inimi.dev](mailto:contact@inimi.dev). For a security problem, follow [SECURITY.md](SECURITY.md) instead.
+
 ## Commit and PR titles
 
 Titles follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): subject`.
@@ -45,6 +48,38 @@ To check by hand:
 node tools/commit-title.mjs "plugin(PinDMs): sort by last message"
 node tools/commit-title.mjs --range origin/main..HEAD
 ```
+
+## Nothing private
+
+Everything that goes to GitHub shows only what the change itself needs. This counts for branch names, code, comments, tests
+and example data, commit messages, titles, descriptions, reviews, screenshots, recordings and logs.
+
+- **Leave out:** names of private machines, servers, folders and users, real accounts, ids, messages, servers and friends,
+  mail and IP addresses, tokens, links to private pages, and where or on whose computer something was found.
+- **Make examples up:** `Alice`, `100000000000000001`, `C:\Users\you`, `example.com`. Never copy from your own Discord.
+- **Pictures** show only the part they are about. Crop everything else away (the server list, friends, DMs, other windows,
+  names) and save it as a new picture: some programs keep the cut part in the old file, and a blur can sometimes be undone.
+- **If something private has to be visible** to make the point, don't post it yet: ask the person it belongs to first. An AI
+  asks its owner, and the owner decides.
+- **Security problems** don't go into an issue, a pull request or a review. [SECURITY.md](SECURITY.md) says how to report them.
+- **Your own mail address** is in every commit you make. GitHub can give you a noreply address for that (Settings, Emails).
+- **It's there already?** Say so to a maintainer before you delete or rewrite anything: old commits and old versions of a text
+  can stay readable.
+
+### No AI lines
+
+No commit, pull request, issue, review or comment credits an AI tool or links to its session or chat: no co-author line for an
+AI, no session line, no "Generated with ...". Many tools add such lines by themselves, so turn that off, and read the message
+before you commit. People who worked on a change can be co-authors as usual. Someone who shares a first name with an AI is
+fine with their surname or their own address. The README says how Cinder is made.
+
+### The check
+
+`node tools/private-check.mjs --range origin/main..HEAD` looks at every commit of your branch for the most common slips
+(user folders, mail addresses, real Discord ids, private addresses, tokens) and for AI lines. It names the place, never what
+it found. `--message FILE` checks a description before you post it. The `commit-msg` hook runs it on what you commit; in a
+merge only what you add yourself counts. If a line is fine on purpose, write `private-check: ok` and the reason into it. The
+check can't judge a picture or a sentence, so read your change once as a stranger would.
 
 ## Progress
 

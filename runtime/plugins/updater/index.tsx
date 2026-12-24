@@ -20,7 +20,7 @@
  * rollback.
  */
 
-import { showNotice } from "@api/Notices";
+import { removeNotices, showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
@@ -76,7 +76,7 @@ export interface View {
     build?: string;          // the exact build of latest (update.json latest_build)
     notes?: string;
     notesUrl?: string;
-    last?: { version: string; result: string; at?: string; why?: string; };
+    last?: { version: string; result: string; at?: string; why?: string; kept?: string; left?: string; };
 }
 
 // A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
@@ -88,6 +88,8 @@ export const REQUEST_STALE_MS = 2 * 60 * 1000;
 export const BUSY_WATCHER_MS = 40 * 60 * 1000;
 // An install (patch at most 30 min, then the rollback) running this long has stopped.
 export const APPLYING_STALE_MS = 45 * 60 * 1000;
+// The buttons, also as the texts name them: a text never names one that isn't there.
+const LABELS = { check: "Check for Updates", install: "Update now", restart: "Restart" };
 const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
 
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
@@ -113,12 +115,13 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const waited = waiting && info.requestedSince ? now - info.requestedSince : 0;
     const ignored = waited > (info.watcher ? BUSY_WATCHER_MS : REQUEST_STALE_MS);
     const busyWatcher = !ignored && info.watcher === true && waited > REQUEST_STALE_MS;
-    const notTaken = { status: "The launcher did not take the request.", detail: "Check for Updates starts it again; if this stays, sign out and in again or run the Cinder installer.", action: check, busy: false };
+    const notTaken = (action: Action) => ({ status: "The launcher did not take the request.",
+        detail: `${action ? `Select ${LABELS[action]} to try again. ` : ""}If this stays, sign out and in again or run the Cinder installer.`, action, busy: false });
     const applyingAt = Date.parse(st.applying?.at ?? "");
     switch (st.state) {
         case "checking":
         case "downloading":
-            if (stale) return { ...base, status: "The last update check did not finish.", detail: "If updates are enabled, select Check for Updates to try again.", action: check, busy: false };
+            if (stale) return { ...base, status: "The last update check did not finish.", detail: off ? OFF : "Select Check for Updates to try again.", action: check, busy: false };
             return st.state === "checking"
                 ? { ...base, status: "Checking for updates...", action: null, busy: true }
                 : { ...base, status: `Downloading ${name}...`, action: null, busy: true };
@@ -138,15 +141,20 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             // it needs the installer...): say why, no button that cannot work.
             return error
                 ? { ...base, status: `${name} is available.`, detail: error, action: check, busy: false }
-                : ignored ? { ...base, ...notTaken, action: "install" as Action }
+                : ignored ? { ...base, ...notTaken("install") }
                 : { ...base, status: `${name} is available.`, detail: info.mode === "auto" ? "It is downloading in the background." : undefined, action: "install", busy: info.mode === "auto" || info.requested };
         case "failed":
             return { ...base, status: "The last update check failed.", detail: error, action: check, busy: false };
         default:
-            if (ignored) return { ...base, ...notTaken };
+            if (ignored) return { ...base, ...notTaken(check) };
             if (busyWatcher) return { ...base, status: "Waiting for the launcher...", detail: "Close any open Cinder launcher dialogs. If the launcher is preparing a new version of Discord, it will check for updates when it finishes.", action: null, busy: true };
             if (waiting) return { ...base, status: "Checking for updates...", action: null, busy: true };
-            return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
+            // Up to date only after a look that found nothing newer: not before the first one, and not when
+            // the newest release was taken back (its line below says why).
+            if (error && !last?.why) return { ...base, status: "Cinder cannot check for updates yet.", detail: error, action: check, busy: false };
+            if (latest && last?.version === latest && (last.result === "rolled-back" || last.result === "not-installed"))
+                return { ...base, status: `${name} could not be installed.`, detail: "You still have the previous version. Cinder offers the next release, or this one again after a Discord update.", action: check, busy: false };
+            return { ...base, status: checkedAt ? "Cinder is up to date." : "Cinder has not checked for updates yet.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }
 }
 
@@ -156,8 +164,8 @@ const isOff = () => readInfo()?.mode === "off";
 // The page and the notices ask the launcher to act. "failed": the request could not be written;
 // "off": install and restart are refused with updates off (an older notice or page), said here.
 export type Sent = "sent" | "off" | "failed";
-// The release a button or notice shows, sent with Update now and Restart: the release manifest is
-// not signed yet, so the launcher installs only that release and build (a check may have found
+// The release a button or notice shows, sent with Update now and Restart: the launcher
+// installs only that release and build (a check may have found
 // another one by the time it reads the request; then nothing goes in and the new one is shown).
 export interface Offer { version: string; build: string; }
 export const offerOf = (view: View): Offer | undefined =>
@@ -211,7 +219,7 @@ const settings = definePluginSettings({
         description: "Updater",
         component: () => <UpdaterPage />,
     },
-    seen: {   // the last update result and the last release a notice was shown for
+    seen: {   // the last update result that was told, and the last release whose notice the user closed or answered
         type: OptionType.STRING,
         description: "",
         default: "",
@@ -252,7 +260,7 @@ export function UpdaterPage() {
         else showToast("Cinder will try to restart Discord to install the update.", Toasts.Type.MESSAGE);
         N.requestRedraw?.();
     };
-    const label = view.action === "restart" ? "Restart" : view.action === "install" ? "Update now" : "Check for Updates";
+    const label = LABELS[view.action ?? "check"];
     const canSwitch = !!info?.installed && info.mode !== "off";
     return (
         <section>
@@ -264,7 +272,7 @@ export function UpdaterPage() {
             <Heading tag="h4" className={Margins.top16}>Updates</Heading>
             <Paragraph size="md" weight="medium">{view.status}</Paragraph>
             {view.detail && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{view.detail}</Paragraph>}
-            {view.last && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{lastLine(view.last)}</Paragraph>}
+            {view.last && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{lastLine(view.last)}{filesLine(view.last)}</Paragraph>}
             <Flex gap={8} className={Margins.top8}>
                 {view.action && <Button size="small" onClick={() => act(view.action!)}>{label}</Button>}
                 {view.action === "restart" && <Button size="small" variant="secondary" onClick={() => act("check")}>Check for Updates</Button>}
@@ -276,7 +284,7 @@ export function UpdaterPage() {
                     title="Automatically update"
                     description={info?.mode === "off"
                         ? "Updates are off in launcher.json (\"updates\": \"off\")."
-                        : "Download and install updates automatically. Leave this off to have Cinder ask first. This is the default until releases are signed."}
+                        : "Download and install updates automatically. With this off, as it is by default, Cinder tells you about an update and installs it only after you select Update now."}
                     value={info?.mode === "auto"}
                     disabled={!canSwitch}
                     onChange={(v: boolean) => {
@@ -290,6 +298,11 @@ export function UpdaterPage() {
     );
 }
 
+// What the launcher found in Cinder's app folder that isn't Cinder's (launcher/updater.py set_aside): never deleted.
+export function filesLine(last: NonNullable<View["last"]>) {
+    return (last.kept ? ` The files in Cinder’s app folder that aren’t Cinder’s are now in ${last.kept}.` : "") +
+        (last.left ? ` Some files of yours are still in ${last.left}. Cinder tries to move them again with the next update.` : "");
+}
 function lastLine(last: NonNullable<View["last"]>) {
     if (last.result === "ok") return `Last update: Cinder ${last.version} installed.`;
     if (last.result === "rolled-back") return `Cinder ${last.version} couldn’t prepare Discord. Your previous version of Cinder was restored.`;
@@ -323,7 +336,7 @@ export interface Seen { result?: string; notice?: string; }
 const readSeen = (): Seen => { try { return JSON.parse(settings.store.seen || "{}"); } catch { return {}; } };
 const writeSeen = (s: Seen) => { settings.store.seen = JSON.stringify(s); };
 
-// What to tell now, given the state and what was told before. Pure: tested.
+// What to tell now, given the state and what was told before (seen: what that is once the user has seen it). Pure: tested.
 export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: string; ok: boolean; }; notice?: { key: string; text: string; button: string; action: Action; offer?: Offer; }; seen: Seen; } {
     const out: ReturnType<typeof tell> = { seen: { ...seen } };
     if (!info?.supported || !info.installed) return out;
@@ -363,45 +376,63 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
     return out;
 }
 
-export function notificationClick(action: Action, pagesReady: boolean, offer?: Offer) {
+export function notificationClick(action: Action, pagesReady: boolean, offer?: Offer): Sent {
     if (action === "restart" && pagesReady) {
         showToast("Open User Settings → Cinder Settings → Plugins → Updater and select Restart to install the update.", Toasts.Type.MESSAGE);
-        return;
+        return "sent";
     }
     const sent = request("install", offer);   // (the release the notice showed)
     if (sent === "failed") showToast("Cinder couldn’t send the request to the launcher. Try again or check Cinder’s log.", Toasts.Type.FAILURE);
-    if (sent !== "sent") return;
+    if (sent !== "sent") return sent;
     showToast(action === "restart" ? "The Cinder update installs when you close Discord."
         : "Cinder will download the update and install it when you close Discord.", Toasts.Type.MESSAGE);
+    return sent;
 }
 
 let tellTimer: any = null;
+// The notices of this session: each comes once per start, until the user closed it or pressed its button.
+const toldNow = new Set<string>();
+// Takes back the notices that offer something else than key; that one may be told again.
+const takeBack = (key?: string) => removeNotices((n: any) =>
+    n.updateKey !== undefined && n.updateKey !== key && (toldNow.delete(n.updateKey), true));
+// A check that runs or failed, or a state that can't be read, says nothing about the release on offer.
+const isUnsettled = (info: UpdateInfo | null) => !info?.state?.state || ["checking", "downloading", "failed"].includes(info.state.state);
 export function tellNow(given?: UpdateInfo | null) {
     const info = given !== undefined ? given : readInfo();
     const seen = readSeen();
     const t = tell(info, seen);
-    if (soonTimer && t.notice?.action === "install") {   // Update now was just clicked: it is downloading
-        t.notice = undefined;
-        t.seen.notice = seen.notice;
-    }
-    if (JSON.stringify(t.seen) !== JSON.stringify(seen)) writeSeen(t.seen);
+    // What a notice would offer now. Not while Update now was just clicked: it is downloading.
+    const now = tell(info, { ...seen, notice: undefined }).notice;
+    const offered = soonTimer && now?.action === "install" ? undefined : now?.key;
+    if (offered || soonTimer || !isUnsettled(info)) takeBack(offered);   // (one that still offers what is no longer so)
+    if (t.seen.result !== seen.result) writeSeen({ ...seen, result: t.seen.result });
     if (t.toast) showToast(t.toast.text, t.toast.ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
     // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
     // opens Plugins > Updater would otherwise never hear of an update.
-    if (t.notice) {
-        const { action, offer } = t.notice;
-        showNotice({
+    if (t.notice && t.notice.key === offered && !toldNow.has(t.notice.key)) {
+        const { action, offer, key } = t.notice;
+        toldNow.add(key);
+        const answered = () => writeSeen({ ...readSeen(), notice: key });
+        const notice = {
             message: t.notice.text,
             buttonText: t.notice.button,
+            updateKey: key,
+            everyAccount: true,
+            onClosed: answered,
             callback: ({ dismiss }: any) => {
-                if (request(action!, offer) === "failed") showToast("Cinder couldn’t send the request to the launcher. Try again or check Cinder’s log.", Toasts.Type.FAILURE);
+                if (request(action!, offer) === "failed")   // (the notice stays, to try again)
+                    return showToast("Cinder couldn’t send the request to the launcher. Try again or check Cinder’s log.", Toasts.Type.FAILURE);
+                answered();
                 dismiss?.();
             },
             // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
             // that click never closes Discord. It asks for the install (a download; it goes in when
             // Discord closes), or with the settings pages, says where to act.
-            onNotificationClick: () => notificationClick(action, !!info?.pagesReady, offer),
-        });
+            onNotificationClick: () => {
+                if (notificationClick(action, !!info?.pagesReady, offer) !== "failed") answered();
+            },
+        };
+        showNotice(notice);
     }
 }
 

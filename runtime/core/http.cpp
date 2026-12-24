@@ -22,9 +22,15 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include "core/guarded.h"
 #include "core/js.h"
 #include "core/http_url.h"
+#include "core/platform.h"
+#include "core/request_opts.h"
+#include "core/rest_hold.h"
+#include "core/settings.h"
 #include "core/symbols.h"
+#include "core/token_guard.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/log.h"
 #include "core/log_clean.h"
@@ -260,11 +266,11 @@ std::string read_query(const uint8_t* self, const std::string& route, uint8_t** 
 }
 #endif
 
+// A body that says it is bigger than this is not one: the Bytes is not where it is read on this build.
+constexpr size_t kMaxBody = size_t(256) << 20;
 bool copy_bytes(const uint64_t* b, std::string* s) {
-    SEH_TRY {
-        s->assign((const char*)b[1], (size_t)b[2]);
-        return true;
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    uint64_t v[3];   // vtable, ptr, len
+    return guarded_copy(v, b, sizeof v) && guarded_string((const void*)v[1], (size_t)v[2], kMaxBody, s);
 }
 
 #ifndef __linux__
@@ -332,6 +338,7 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
     size_t oq = r->url.find('?');
     std::string old_query = oq == std::string::npos ? std::string() : r->url.substr(oq);
     bool new_path = path != r->path, new_query = query != old_query;
+    if (token_guard::route_is_private(r->method, path)) return refuse("a sign-in route");
     std::vector<std::pair<std::string, std::string>> pairs;
     if (new_query && !opts) return refuse("its query could not be read");
     // RequestOpts has a flag for adding the query to the URL at all (+0x295 on 2.0.101321, not
@@ -368,6 +375,8 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
 }
 #endif
 
+constexpr uint32_t kRestHoldMs = 10000;   // as long as a READY waits for the plugins (core/js_lock.h)
+
 void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
     const Req* req = nullptr;
     {
@@ -380,6 +389,16 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         Req r;
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
+            // A request that a protecting plugin guards, while the plugins still start: it waits for
+            // them (at most kRestHoldMs), and is blocked if they still haven't started by then.
+            // Only this Phoenix worker waits, holding no lock of Cinder's (core/rest_hold.h).
+            bool held_back = false;
+            if (rest_hold_for(r.route, [](const char* n) { return cinder_plugin_enabled(n, false); }) && cinder_js_starting()) {
+                const uint64_t t0 = plat::now_ms();
+                held_back = !cinder_js_wait_started(kRestHoldMs);
+                vp_log("http: %s held %llu ms for the plugins to start%s", cinder_log_route(r.route).c_str(),
+                       (unsigned long long)(plat::now_ms() - t0), held_back ? "; they haven't: blocked" : "");
+            }
             std::string bkey = "block:" + r.route;
 #ifndef __linux__
             // URL rewrites: GET only (the only use; other methods carry Phoenix's body to the path).
@@ -392,7 +411,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             // Only GETs carry a query here; other hooked requests (a message sent) skip it.
             uint8_t* opts = nullptr;
             r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route, &opts) : r.path;
-            r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
+            r.blocked = held_back || (cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK");
             static std::atomic<int> logged{0};
             if (r.blocked && logged++ < 3) vp_log("http: blocked %s", cinder_log_route(r.route).c_str());
             Req* kept = nullptr;
@@ -428,7 +447,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
 
     if (out[0] != -1) {   // Ready(Ok(response))
         std::string key = "res:" + req->route;
-        bool js = cinder_js_wants(key);
+        bool js = cinder_js_wants(key) && !token_guard::key_is_private(key, req->url);   // (not even copied then)
         if (js || req->limit_from) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             int status = *(uint16_t*)((uint8_t*)out + 0x60);
@@ -444,7 +463,10 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
                         vp_log("http: %s page cut back to limit=%ld%s", cinder_log_route(req->route).c_str(), req->limit_from, req->limit_tail ? " (oldest)" : "");
                     res = std::move(cut);
                 }
-                if (!res.empty()) set_bytes(body, res);
+                if (!res.empty() && !set_bytes(body, res)) {
+                    static std::atomic<int> failed{0};
+                    if (failed++ < 5) vp_log("http: ERROR %s: the answer Cinder said could not be put in; Phoenix gets it as it came", cinder_log_route(req->route).c_str());
+                }
             }
         }
     }
@@ -466,9 +488,14 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     const Req* req = t_cur;
     if (!req || out[0] != -1) return r;
     std::string key = "req:" + req->route;
-    // A message sent or edited: checked by MessageLogger's guard even when no plugin listens.
-    bool message = req->route == "PATCH /channels/:id/messages/:id" || req->route == "POST /channels/:id/messages";
+    // A message sent or edited, or a new post: checked by MessageLogger's guard even when no plugin listens.
+    bool message = req->route == "PATCH /channels/:id/messages/:id" || req->route == "POST /channels/:id/messages" ||
+                   req->route == "POST /channels/:id/threads";   // (a forum post brings its first message)
     bool js = cinder_js_wants(key);
+    if (js && token_guard::key_is_private(key, req->url)) {   // its body isn't even copied; that somebody logs out is told
+        if (token_guard::key_is_logout(key, req->url)) cinder_js_http(key, req->url, 0, std::string());
+        js = false;
+    }
     if (!js && !message) return r;
     if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
         if (js) cinder_js_http(key, req->url, 0, std::string());
@@ -483,7 +510,12 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
         if (!clean.empty()) res = std::move(clean);
     }
-    if (!res.empty()) set_bytes(body, res);
+    // (not replaced: the request goes as Phoenix built it. Rare (set_bytes logs why); an error in
+    // the log, never silent. Failing the request instead needs the layout of encode's error.)
+    if (!res.empty() && !set_bytes(body, res)) {
+        static std::atomic<int> failed{0};
+        if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", cinder_log_route(req->route).c_str());
+    }
     return r;
 }
 }  // namespace
@@ -559,7 +591,7 @@ void http_install() {
         int opts = d10 > d11 ? s10 : s11;
         int64_t opts_size = cinder_field("rest_opts_size", 0);   // unsized: no rewrites
         if (s8 == 0x20 && s9 == 0x28 && d10 && d11 && d10 != d11 && opts >= 0x08 && opts < 0x40 && !(opts & 7) &&
-            opts != 0x20 && opts != 0x28 && (opts_size == 0x2a0 || opts_size == 0x2b8))
+            opts != 0x20 && opts != 0x28 && request_opts::known(opts_size))
             g_opts_off = (size_t)opts;
         g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc");
         g_url_rewrites = g_opts_off && g_rust_alloc;

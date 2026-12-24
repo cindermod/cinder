@@ -21,7 +21,7 @@
 // Uninstall runs `Cinder --takeover off` (puts all of that back), then removes
 // ~/Applications/Cinder.app, the Dock entry and Cinder's Discord copies
 // (~/Library/Application Support/Cinder/builds). Settings, plugin data and themes stay unless
-// "Also delete my settings" is ticked. Discord's app bundles are never touched.
+// "also delete all data" is ticked. Discord's app bundles are never touched.
 //
 // The same binary is Cinder.app/Contents/Helpers/Cinder Link.app (bundle id dev.inimi.cinder.link),
 // the discord:// handler: it passes the URL to Cinder.app and quits.
@@ -220,6 +220,35 @@ func takeoverChoice() -> Bool? {
 
 func takeoverEnabled() -> Bool { takeoverChoice() ?? false }
 
+/// Discord's login items (LaunchAgents com.discord.launcher*.plist) that open Cinder now.
+func loginItemsTaken() -> [String] {
+    let dir = home + "/Library/LaunchAgents"
+    let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
+    return names.filter { n in
+        guard n.hasPrefix("com.discord.launcher"), n.hasSuffix(".plist"),
+              let d = NSDictionary(contentsOfFile: dir + "/" + n),
+              let args = d["ProgramArguments"] as? [Any] else { return false }
+        return args.contains { ($0 as? String).map { $0 == installedApp || $0 == installedApp + "/" } ?? false }
+    }
+}
+
+/// discord:// opens Cinder Link now.
+func linksTaken() -> Bool {
+    guard let u = URL(string: "discord://"), let app = NSWorkspace.shared.urlForApplication(toOpen: u) else { return false }
+    return Bundle(url: app)?.bundleIdentifier == "dev.inimi.cinder.link"
+}
+
+/// Something of Discord's is still Cinder's: by the record (mac_takeover.py takeover_off empties it), or,
+/// as a record can be broken or missing, by what really points at Cinder. A record that cannot be read
+/// counts as something left.
+func takeoverLeft() -> Bool {
+    if !loginItemsTaken().isEmpty || linksTaken() { return true }
+    guard exists(takeoverState) else { return false }
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: takeoverState)),
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return true }
+    return o["enabled"] as? Bool == true || ["url_prev", "dock", "login_items"].contains { o[$0] != nil }
+}
+
 /// The redirect watcher runs from Cinder.app: stop it before the app is replaced or removed.
 func stopWatcher() { runTool("/bin/launchctl", ["bootout", "gui/\(getuid())/\(agentLabel)"]) }
 
@@ -396,30 +425,94 @@ func firstBuildOutcome(dock: Bool) -> String {
     return "+Cinder is installed. Start \"Cinder\" from your Applications folder" + (dock ? " or the Dock." : ".")
 }
 
+/// What the launcher and this installer make in Cinder's folder, and with "purge" what the runtime keeps
+/// there (as linux.py's DATA_NAMES). Nothing else is deleted: a file Cinder does not know is somebody's.
+let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userplugins", "themes"]
+// The names with something that changes are exactly as Cinder writes them, so that no name somebody gave a file matches:
+// .log.<6 letters or digits> (install.sh, mktemp), takeover.json.broken-<1 to 99> and datastore.json.bad-<unix time>.
+let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: "[0-9A-Za-z]", count: 6), "progress-detail.txt",
+                "stock-allowed", "takeover.json", "takeover.json.tmp", "takeover.json.broken", "takeover.json.broken-[1-9]",
+                "takeover.json.broken-[1-9][0-9]", "build-result.txt", "wait-cancel", "launcher.lock"]
+// settings.json.damaged-<unix time in milliseconds>-<0 to 99> is what the runtime keeps of settings it can't read.
+let damaged = "settings.json.damaged-" + String(repeating: "[0-9]", count: 13)
+let dataNames = ["settings.json", "settings.json.tmp", damaged + "-[0-9]", damaged + "-[1-9][0-9]",
+                 "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp",
+                 "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "notification-log.json",
+                 "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "user-plugins.json",
+                 "user-plugins.json.tmp", "import-vencord.json",
+                 "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log", "launcher.log.1", "install.log",
+                 "install.log.1", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page",
+                 "cinder.log", "cinder.log.1", "redirect.log", "redirect.log.1", "debug-cmd.txt"]
+
+/// Removes the files of Cinder's folder with these names, and these folders. A folder with the name of a file (or the
+/// other way round) is not Cinder's and stays. A link goes itself, never what it points at.
+func removeNamed(_ patterns: [String], folders: [String], _ failed: inout [String]) {
+    for name in ((try? fm.contentsOfDirectory(atPath: cinderHome)) ?? []).sorted()
+        where folders.contains(name) || patterns.contains(where: { fnmatch($0, name, 0) == 0 }) {
+        let kind = (try? fm.attributesOfItem(atPath: cinderHome + "/" + name))?[.type] as? FileAttributeType
+        if kind != .typeSymbolicLink && (kind == .typeDirectory) != folders.contains(name) { continue }
+        do { try fm.removeItem(atPath: cinderHome + "/" + name) } catch { failed.append(cinderHome + "/" + name) }
+    }
+}
+
+/// The signed patch maps the launcher kept (cinder_mac.py MAPS_DIR), and their folder when nothing else is in it.
+func removeMaps(_ failed: inout [String]) {
+    let dir = cinderHome + "/maps"
+    guard (try? fm.attributesOfItem(atPath: dir))?[.type] as? FileAttributeType == .typeDirectory else { return }
+    for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where fnmatch("stable-osx-arm64-[0-9]*.json", name, 0) == 0 {
+        do { try fm.removeItem(atPath: dir + "/" + name) } catch { failed.append(dir + "/" + name) }
+    }
+    rmdir(dir)
+}
+
 func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Giving Discord back its Dock tile, links and login item...")
     var failed: [String] = []
-    // Only when it was ever switched on: an older Cinder has no --takeover.
-    if exists(cinderExe) && (exists(takeoverState) || exists(agentPlist)) {
+    // First, and nothing is removed before it worked: only the installed Cinder can give these back,
+    // from its record (takeover.json) and backups (takeover/), all of which go below.
+    // Only when there is a sign it was ever switched on: an older Cinder has no --takeover.
+    let backups = cinderHome + "/takeover"
+    if exists(cinderExe) && (exists(takeoverState) || exists(agentPlist) || exists(backups) || takeoverLeft()) {
         let (ok, out) = setTakeover(false)
-        if !ok { failed.append("Open Cinder when Discord opens (\(out.split(separator: "\n").joined(separator: "; ")))") }
+        let still = loginItemsTaken()   // an older Cinder does not look when its record is broken
+        if !ok || !still.isEmpty {
+            let lines = out.split(separator: "\n").map(String.init)
+            var left = lines.filter { $0.hasPrefix("! ") }.map { String($0.dropFirst(2)) }
+            if ok { for n in still { left.append("login item \(n) still opens Cinder: turn \"open at login\" off in Discord") } }
+            return "!Cinder is still installed: not everything could be given back to Discord.\n"
+                + (left.isEmpty ? lines : left).map { "- " + $0 }.joined(separator: "\n")
+                + "\nThen uninstall again. Nothing was deleted."
+        }
+    } else if !exists(cinderExe) && takeoverLeft() {
+        return "!Discord's links, Dock tile or login item still belong to Cinder, and Cinder.app, which gives them "
+            + "back, is missing. Install Cinder again, then uninstall it. Nothing was deleted."
     }
     stopWatcher()   // also when Cinder.app is already gone
     if exists(agentPlist) { try? fm.removeItem(atPath: agentPlist) }
     if exists(linkApp) { runTool(lsregisterPath, ["-u", linkApp]) }
     r.status("Removing Cinder...")
     removeFromDock()
-    for p in [installedApp, buildsDir, progressPath, cinderHome + "/install.tmp", cinderHome + "/install.old",
-              cinderHome + "/takeover", cinderHome + "/stock-allowed", takeoverState]
-        where exists(p) {
-        do { try fm.removeItem(atPath: p) } catch { failed.append(p) }
+    removeNamed(ourNames, folders: ourFolders, &failed)
+    removeMaps(&failed)
+    rmdir(backups)   // only when empty: a backup that is still there was not given back
+    if purge { removeNamed(dataNames, folders: dataFolders, &failed) }
+    // The app last: a second try starts from it.
+    if failed.isEmpty && exists(installedApp) {
+        // Another program can be called Cinder too.
+        if Bundle(path: installedApp)?.bundleIdentifier == "dev.inimi.cinder" {
+            do { try fm.removeItem(atPath: installedApp) } catch { failed.append(installedApp) }
+        } else {
+            failed.append(installedApp + " (not known to be this Cinder: look at it, then delete it yourself)")
+        }
     }
-    if purge && exists(cinderHome) {
-        // Settings, plugin data, themes and logs: everything under Cinder.
-        do { try fm.removeItem(atPath: cinderHome) } catch { failed.append(cinderHome) }
+    var note = ""
+    if purge {
+        rmdir(cinderHome)
+        let left = ((try? fm.contentsOfDirectory(atPath: cinderHome)) ?? []).filter { $0 != ".DS_Store" }.sorted()
+        if !left.isEmpty { note = " Left in \(cinderHome), as they are not Cinder's or still needed: " + left.joined(separator: ", ") + "." }
     }
-    if !failed.isEmpty { return "!Some files could not be removed: " + failed.joined(separator: ", ") }
-    return "+Cinder is uninstalled. Discord opens by itself again."
+    if !failed.isEmpty { return "!Cinder is not completely uninstalled. These could not be removed: " + failed.joined(separator: ", ") + ". Then uninstall again." + note }
+    return "+Cinder is uninstalled. Discord opens by itself again." + note
 }
 
 func launchCinder() -> Bool {
@@ -588,7 +681,7 @@ final class InstallerView: FlippedView {
         rects[.dock] = NSRect(x: m, y: y, width: 250, height: 26)
         check(.dock, dock, "Add to the Dock")
         rects[.purge] = NSRect(x: m + 260, y: y, width: w - m - (m + 260), height: 26)
-        check(.purge, purge, "Uninstall: also delete my settings")
+        check(.purge, purge, "Uninstall: also delete all data")
         y += 42
 
         if busy {
@@ -716,8 +809,8 @@ final class InstallerView: FlippedView {
                 : "!Discord is not installed for this Mac user. Install it from discord.com, open it once, then run this again.")
             return
         }
-        if !install && !confirm(purge ? "Uninstall Cinder and delete its settings and plugin data?"
-                                      : "Uninstall Cinder? Your settings are kept.", ok: "Uninstall") { return }
+        if !install && !confirm(purge ? "Uninstall Cinder and delete all its data?\n\nThis deletes the settings, plugins, themes, plugin data and logs in \(cinderHome). Other files of yours in it stay."
+                                      : "Uninstall Cinder? Your settings, plugins, themes and plugin data stay in \(cinderHome).", ok: "Uninstall") { return }
         if !cinderDiscordPids().isEmpty {
             if !confirm("Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?", ok: "Close Discord") { return }
             if !quitCinderDiscord() { setStatus("!Discord with Cinder could not be closed."); return }

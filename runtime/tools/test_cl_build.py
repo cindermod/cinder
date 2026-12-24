@@ -12,13 +12,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cl_build  # noqa: E402
 
 FAKE_CL = r'''
-import hashlib, json, os, re, sys
+import hashlib, json, os, re, sys, tempfile
 args = sys.argv[1:]
 dep = args[args.index("/sourceDependencies") + 1]
 obj = next(a[3:] for a in args if a.startswith("/Fo"))
 src = args[-1]
 inc = [a[2:] for a in args if a.startswith("/I")]
-with open(os.environ["FAKE_CL_LOG"], "a") as f:
+# a file each: on Windows, of two that append to one file at once, one can lose its line
+with os.fdopen(tempfile.mkstemp(dir=os.environ["FAKE_CL_LOG"])[0], "w") as f:
     f.write(src + "\n")
 oom = os.environ.get("FAKE_CL_OOM", "")   # a file that marks "the next cl runs out of memory"
 if oom:
@@ -70,17 +71,18 @@ def tree(tmp_path, monkeypatch):
     fake = tmp_path / "fake_cl.py"
     fake.write_text(FAKE_CL)
     log = tmp_path / "cl.log"
+    log.mkdir()
     monkeypatch.setenv("FAKE_CL_LOG", str(log))
     monkeypatch.delenv("CINDER_JOBS", raising=False)
     cl = f'"{sys.executable}" "{fake}"'
 
     def build(dev=True, flags="/O2", jobs=2):
-        log.write_text("")
+        before = set(log.iterdir())
         args = ["--root", str(root), "--cl", cl, "--obj", os.path.join("out", "obj"),
                 "--rsp", os.path.join("out", "obj", "objs.rsp"), "--flags", flags, "--jobs", str(jobs),
                 os.path.join("core", "*.cpp"), os.path.join("ui", "*.cpp")]
         code = cl_build.main((["--dev"] if dev else []) + args)
-        compiled = sorted(os.path.basename(l) for l in log.read_text().splitlines())
+        compiled = sorted(os.path.basename(l) for f in set(log.iterdir()) - before for l in f.read_text().splitlines())
         return code, compiled
 
     build.root = root

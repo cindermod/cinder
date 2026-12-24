@@ -36,11 +36,13 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/guarded.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);   // core/js.cpp
 
@@ -255,7 +257,8 @@ void decorate_name(u64 a3, u64 channel, u64 user) {
 u64 __fastcall row_hook(ARGS8) {
     // a4: the Window, a5: the Context (App* first). DM rows draw on the home screen, where the
     // chat bar (the other capture point) may not have been drawn yet this session.
-    if (a4 >= 0x10000 && a5 >= 0x10000) modal_capture((void*)a4, *(void**)a5);
+    void* app = nullptr;
+    if (a4 >= 0x10000 && a5 >= 0x10000 && guarded_copy(&app, (const void*)a5, sizeof app)) modal_capture((void*)a4, app);
     u64 channel = 0, user = 0;
     bool ids = a2 >= 0x10000 && read_ids((const uint8_t*)a2, &channel, &user) && channel >= (1ull << 32);
     if (ids && !g_failed && a3 >= 0x10000) decorate_name(a3, channel, user);
@@ -281,7 +284,7 @@ bool dm_row_install() {
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     if (!row || !g_dealloc) { vp_log("dm row: renderer not found on this build, DM decorators off"); return false; }
     MH_STATUS st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
-    if (st == MH_OK) st = MH_EnableHook(row);
+    if (st == MH_OK) st = cinder_enable_hook(row);
     vp_log("dm row: hook @ +%#llx: %s", (unsigned long long)(row - exe), MH_StatusToString(st));
     uint8_t* keys = cinder_symbol_opt("dm_list_keys");
     uint8_t* heights = cinder_symbol_opt("dm_list_heights");
@@ -290,8 +293,8 @@ bool dm_row_install() {
     } else if (st == MH_OK && keys && heights) {
         MH_STATUS a = MH_CreateHook(keys, (void*)&keys_hook, (void**)&g_keys_orig);
         MH_STATUS b = MH_CreateHook(heights, (void*)&heights_hook, (void**)&g_heights_orig);
-        if (a == MH_OK) a = MH_EnableHook(keys);
-        if (b == MH_OK) b = MH_EnableHook(heights);
+        if (a == MH_OK) a = cinder_enable_hook(keys);
+        if (b == MH_OK) b = cinder_enable_hook(heights);
         g_heights_on = a == MH_OK && b == MH_OK;
         vp_log("dm row: list heights @ +%#llx / +%#llx: %s, %s", (unsigned long long)(keys - exe),
                (unsigned long long)(heights - exe), MH_StatusToString(a), MH_StatusToString(b));

@@ -9,7 +9,8 @@ pin. The package (a brotli-compressed tar) is unpacked into <dest> with its file
 root; --only keeps just the paths given and what is under them (Discord.exe, or
 Discord.app/Contents/MacOS/Discord and Discord.app/Contents/Info.plist for a check), to save disk.
 The download is kept as <dest>.distro until it has been checked and unpacked. Only
-https://*.dl2.discordapp.net/distro/phoenix/ URLs are fetched, as install.sh does. Needs Python's
+https://*.dl2.discordapp.net/distro/phoenix/ and https://dl.discordapp.net/distro/phoenix/ URLs are
+fetched, as install.sh does. Needs Python's
 brotli module, the brotli command or node to unpack.
 """
 import hashlib
@@ -19,11 +20,12 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import urllib.parse
 import urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPAT = os.path.join(REPO, "install", "compat.json")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import discord_manifests as dm  # noqa: E402
 
 
 def entry(osarch, version=None):
@@ -40,8 +42,7 @@ def entry(osarch, version=None):
 
 
 def allowed(url):
-    u = urllib.parse.urlparse(url)
-    return u.scheme == "https" and (u.hostname or "").endswith(".dl2.discordapp.net") and u.path.startswith("/distro/phoenix/")
+    return dm.allowed(url, dm.PACKAGE_URL)
 
 
 def download(url, path, size, sha256):
@@ -49,11 +50,14 @@ def download(url, path, size, sha256):
         raise SystemExit(f"{url}: not one of Discord's Phoenix download URLs")
     h, n = hashlib.sha256(), 0
     req = urllib.request.Request(url, headers={"User-Agent": "cinder-fetch-phoenix"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as f:
-        while chunk := r.read(1 << 20):
-            h.update(chunk)
-            n += len(chunk)
-            f.write(chunk)
+    try:
+        with dm._open(req) as r, open(path, "wb") as f:      # a redirect too only goes to Discord's package servers
+            while n <= size and (chunk := r.read(min(1 << 20, size + 1 - n))):
+                h.update(chunk)
+                n += len(chunk)
+                f.write(chunk)
+    except dm.Refused as e:
+        raise SystemExit(str(e)) from None
     if n != size or h.hexdigest() != sha256:
         os.remove(path)
         raise SystemExit(f"{url}: got {n} bytes, sha256 {h.hexdigest()}; compat.json says {size} bytes, {sha256}")

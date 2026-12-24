@@ -3,11 +3,12 @@
 On code made up here: the lookup is the function the bundle descriptor is passed to in rdx, a
 function start that keeps out (rcx) and the bundle (rdx), reads the bundle's entries at +0x10,
 stores 0xfffffffffffffffe in out[0] for a missing path and a Vec {cap, ptr, len} for a found one.
-On the Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, the installed
-101989, or PHX_EXE_<build>): the bundle that holds mana/status-online.svg and the lookup read by
+On the Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, or
+PHX_EXE_<build>): the bundle that holds mana/status-online.svg and the lookup read by
 hand on each.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_asset_embedded_get.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -101,7 +102,7 @@ REFS = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REFS, "phoenix-2.0.101321", "Discord.exe"), 0x15266098, 0x151dbe40, 0xfdeefea),
     "101652": (os.path.join(REFS, "phoenix-2.0.101652", "Discord.exe"), 0x168019b0, 0x1677a8c8, 0x11f397b3),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x17e4d1d0, 0x17dc5cf8, 0x1268e03b),
+    "101989": (os.path.join(REFS, "phoenix-2.0.101989", "Discord.exe"), 0x17e4d1d0, 0x17dc5cf8, 0x1268e03b),
 }
 
 

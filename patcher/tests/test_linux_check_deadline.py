@@ -4,16 +4,20 @@ notify-send, in a temp home. Linux only; no request leaves the machine.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_check_deadline.py`.
 """
-import contextlib, io, os, subprocess, sys, tempfile, time, unittest
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import base64, contextlib, io, os, subprocess, sys, tempfile, time, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PATCHER)
-import linux  # noqa: E402
+sys.path[:0] = [PATCHER] + [os.path.join(os.path.dirname(PATCHER), d) for d in ("launcher", "install")]
+import linux, sign_release  # noqa: E402
 
 LINK = "discord://-/channels/1/2"
 SECS = 4        # the deadline here (CHECK_NET_SECS)
 MANIFEST = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
     f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nunlisted\tlinux-{a}\tpause\n" for a in ("x86_64", "aarch64"))
+SEED = os.urandom(32)       # a made-up release key
+KEY = "ssh-ed25519 " + base64.b64encode(b"".join(len(x).to_bytes(4, "big") + x for x in (
+    b"ssh-ed25519", sign_release.ed25519.public_key(SEED)))).decode()
 SCAN = """#!/bin/sh
 # The launcher runs the log cleaner with the same interpreter as the scan.
 if [ "$1" = "$PATCHER/buildinfo.py" ]; then exec "$PYTHON" "$@"; fi
@@ -33,8 +37,9 @@ TRICKLE = "while :; do printf x; sleep 0.2; done"
 FAIL = "exit 6"
 # curl and wget: the answers per host in $T/cinder and $T/discord; -o or -O names the file.
 NET = """#!/bin/sh
+case " $* " in *" --version "*) exit 0 ;; esac   # (install.sh asks whether wget knows its options)
 echo "net $(basename "$0") $*" >>"$T/net"
-for x; do case $x in https://cinder*) a=cinder ;; https://discord*) a=discord ;; esac; done
+for x; do case $x in https://cinder*) a=cinder url=$x ;; https://discord*) a=discord url=$x ;; esac; done
 while [ $# -gt 1 ]; do case $1 in -o | -O) out=$2 ;; esac; shift; done
 . "$T/$a.net" >"$out"
 """
@@ -46,6 +51,7 @@ class World:
         data = os.path.join(tmp, "home/.local/share/cinder")      # where the installer looks
         for d in ("bin", os.path.join(data, "runtime"), "phoenix", "tmp"):
             os.makedirs(os.path.join(tmp, d))
+        os.chmod(data, 0o700)      # (HOME is another one here, so it counts as a custom folder)
         os.symlink(data, os.path.join(tmp, "data"))
         for name, text in {"phoenix/discord": DISCORD, "python": SCAN, "libcinder.so": "", "result": "ok",
                            "phoenix/discord-packaging.json": "{}", "bin/curl": NET, "bin/wget": NET,
@@ -54,6 +60,8 @@ class World:
         with open(os.path.join(os.path.dirname(PATCHER), "install", "install.sh"), encoding="utf-8") as f:
             sh = f.read()
         assert "\nCHECK_NET_SECS=10 " in sh
+        pinned = sign_release.pin_in(sh, "release_key")
+        sh = sh[:pinned.start(1)] + KEY + sh[pinned.end(1):]
         self.write("data/install.sh", sh.replace("\nCHECK_NET_SECS=10 ", f"\nCHECK_NET_SECS={SECS} "))
         self.write("data/install.conf", f"version=1.0.0\nphoenix={self.path('phoenix')}\ndiscord_build=2.0.0\n")
         self.launcher = linux.write_launcher({"python": self.path("python"), "cli": os.path.join(PATCHER, "linux.py"), "phoenix": self.path("phoenix/discord"),
@@ -190,12 +198,13 @@ def test_an_answer_clears_the_note_and_discords_own_list_has_the_same_deadline()
     def start():
         with world() as w:
             w.write("manifest", MANIFEST)
+            w.write("manifest.sig", sign_release.signature(SEED, MANIFEST.encode(), b"cinder-release-text").decode())
             # the installer's own Phoenix: Discord is asked for a newer build, and doesn't answer
             w.write("phoenix/.cinder-phoenix", "2.0.1\nstable\n")
             os.makedirs(w.path("phoenix/bin"))
             w.write("phoenix/bin/discord-phoenix", "\x7fELF")
             w.write("data/runtime/check-failed", "old\n")
-            w.net('sleep 2.5; cat "$T/manifest"', STALL)
+            w.net('case $url in *.sig) cat "$T/manifest.sig" ;; *) sleep 2.5; cat "$T/manifest" ;; esac', STALL)
             secs = w.start()
             assert secs >= SECS - 1
             assert "discord.com" in w.read("net") and not w.note
