@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or help
+    url: https://github.com/cindermod/cinder/discussions/categories/q-a
+    about: Ask here when you need help or aren't sure that it's a bug.
+  - name: Idea or missing plugin
+    url: https://github.com/cindermod/cinder/discussions/categories/ideas
+    about: Tell us what you miss, or vote for what others named.
+  - name: Security problem
+    url: https://github.com/cindermod/cinder/security/policy
+    about: Please don't open an issue. This page says how to tell us privately.
+  - name: Discord server
+    url: https://discord.gg/qjFwxh7JRA
+    about: Chat with us and other people who use Cinder.

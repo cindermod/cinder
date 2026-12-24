@@ -213,7 +213,7 @@ def test_the_date_is_read_once_per_file():
         assert LD.end_of(h.binary, st) == NOW + 2 * DAY
         with mock.patch.object(LD, "build_time", side_effect=AssertionError):
             assert LD.end_of(h.binary, st) == NOW + 2 * DAY
-        h.put("opt/cinder-phoenix/bin/discord-phoenix", program(NEW, NOW), 0o755)
+        os.utime(h.put("opt/cinder-phoenix/bin/discord-phoenix", program(NEW, NOW), 0o755), (NOW, NOW))     # (its size is the same)
         assert LD.end_of(h.binary, st) == NOW + LD.LIFE
 
 
