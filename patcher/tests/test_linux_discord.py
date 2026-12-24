@@ -519,18 +519,23 @@ def test_a_new_cinder_scans_the_waiting_discord_again():
         assert h.here() == OLD and h.beside() == [] and h.state["state"] == ""
 
 
+def runs(folder):
+    """A program from this folder that runs until it is killed. (A copy of sh: sleep may be one that goes by its name.)"""
+    path = os.path.join(folder, "bin", "helper")
+    shutil.copy(shutil.which("sh"), path)
+    return subprocess.Popen([path, "-c", "read x"], stdin=subprocess.PIPE)
+
+
 def test_a_running_discord_is_never_touched():
-    sleep = shutil.which("sleep")
     with home(mode="auto") as h:
         h.server.offer(NEW, fresh(NEW))
-        shutil.copy(sleep, os.path.join(h.folder, "bin", "helper"))
-        p = subprocess.Popen([os.path.join(h.folder, "bin", "helper"), "60"])
+        p = runs(h.folder)
         try:
             h.look()
             assert h.state["state"] == LD.READY and h.start() == 0 and h.here() == OLD
         finally:
             p.kill()
-            p.wait()
+            p.communicate()
         assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
 
 
@@ -642,15 +647,14 @@ def test_a_new_discord_that_runs_ends_the_trial():
 
 def test_how_long_it_runs():
     with home() as h:
-        shutil.copy(shutil.which("sleep"), os.path.join(h.folder, "bin", "helper"))
         assert LD.running_for(h.folder) == 0
-        p = subprocess.Popen([os.path.join(h.folder, "bin", "helper"), "60"])
+        p = runs(h.folder)
         try:
             time.sleep(1.1)
             assert 1 <= LD.running_for(h.folder) < 40
         finally:
             p.kill()
-            p.wait()
+            p.communicate()
 
 
 # ---------------------------------------------------------------- builds known not to work
@@ -821,7 +825,7 @@ def test_the_launcher_looks_while_discord_runs():
 
 def test_swap_crash_and_way_back_with_the_real_programs():
     """The real launcher and linux.py: a new Discord goes in, ends with an error twice, and the old one starts again."""
-    with open(shutil.which("true"), "rb") as f:
+    with open(shutil.which("sh"), "rb") as f:                # (ends at once: nothing to read)
         good = f.read()
     with open(shutil.which("false"), "rb") as f:
         broken = f.read()
