@@ -31,6 +31,8 @@
 // were found (2.0.101989 on), and only when its height is fixed; the row's own box keeps Phoenix's
 // height and the row is drawn under the slot, in the room added below it.
 #include <windows.h>
+#include "core/session_marker.h"
+#include "core/utf8_text.h"
 #include "core/seh.h"
 #include <atomic>
 #include <cstdint>
@@ -199,11 +201,7 @@ std::string decoration_for(u64 channel, u64 user) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!asked) { auto it = g_decos.find(channel); return it != g_decos.end() ? it->second.text : std::string(); }
     if (g_decos.size() > 2000) g_decos.clear();
-    if (text.size() > 200) {   // cut on a UTF-8 character boundary
-        size_t cut = 200;
-        while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
-        text.resize(cut);
-    }
+    text = utf8_cut(text, session_marker::decoration_max);
     g_decos[channel] = {text, now, gen};
     return text;
 }

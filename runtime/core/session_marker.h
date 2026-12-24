@@ -13,6 +13,8 @@ namespace session_marker {
 enum Kind { Icon, Image };   // a message's own text: core/word_mark.h
 inline constexpr char separator[] = "\xe2\x80\x8c";  // U+200C
 inline constexpr size_t digit_bytes = 4 + sizeof(separator) - 1;
+// The most bytes a row's decorators may add to a name. One icon takes about 100 (slot, tag, tooltip, spaces).
+inline constexpr size_t decoration_max = 800;
 inline void append_digit(std::string& out, unsigned digit) {
     out += "\xf3\xa0";
     out += char(0x84 + digit / 64);

@@ -4,12 +4,12 @@
 
 int main() {
     using namespace session_marker;
-    for (auto kind : {Icon, Image, Edited, Deleted}) {
+    for (auto kind : {Icon, Image}) {
         const auto& text = tag(kind);
         auto p = reinterpret_cast<const uint8_t*>(text.data());
         assert(matches(p, text.size(), 0, kind));
         for (size_t n = 0; n < text.size(); ++n) assert(!matches(p, n, 0, kind));
-        for (auto other : {Icon, Image, Edited, Deleted})
+        for (auto other : {Icon, Image})
             if (other != kind) assert(!matches(p, text.size(), 0, other));
 
         // A preceding slot and following tooltip must never touch a tag selector.
@@ -26,5 +26,6 @@ int main() {
             bytes.remove_prefix(sizeof(separator) - 1);
         }
         assert(bytes.empty());
+        assert(6 * (3 + 4 + text.size() + digit_bytes + 3) < decoration_max);   // several plugins' icons on one row
     }
 }

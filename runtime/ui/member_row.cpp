@@ -23,6 +23,8 @@
 #include <string>
 #include <unordered_map>
 #include "MinHook.h"
+#include "core/session_marker.h"
+#include "core/utf8_text.h"
 #include "core/guarded.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -88,11 +90,7 @@ std::string decoration_for(u64 guild, u64 user, bool owner) {
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) { auto it = g_decos.find(k); return it != g_decos.end() ? it->second.text : std::string(); }
     if (g_decos.size() > 4000) g_decos.clear();
-    if (text.size() > 200) {   // cut on a UTF-8 character boundary
-        size_t cut = 200;
-        while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
-        text.resize(cut);
-    }
+    text = utf8_cut(text, session_marker::decoration_max);
     g_decos[k] = {text, now, gen};
     return text;
 }
