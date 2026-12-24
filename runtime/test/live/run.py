@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""Starts the real Linux client, with Cinder, against a made-up Discord on this machine (server.mjs).
+
+    run.py --phoenix DIR                     start; Ctrl+C ends it
+    run.py --phoenix DIR --shot a.png --once start, wait for the server list, take a picture, end
+    run.py --shot b.png                      a picture of the one that runs
+    run.py --send '{"t": "TYPING_START", ...}'   a gateway event to the one that runs
+    run.py --ask /state                      what the control port says
+
+For testing Cinder offline. It never talks to Discord: the client runs in a network namespace of its own that
+holds nothing but the made-up server. See README.md for the rest. Needs node 22.15+, openssl, dbus-run-session,
+Xvfb, xdotool and ImageMagick's import; openbox and weston are optional.
+"""
+import argparse
+import fcntl
+import json
+import os
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+NAMES = ["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media"]
+INSIDE_PORT = 8443
+
+
+def fail(text):
+    sys.exit(f"rig: {text}")
+
+
+# ---- inside the client's network namespace -----------------------------------------------------------------------
+
+def inside(path, command):
+    """Brings the loopback up, joins 127.0.0.1:INSIDE_PORT to the server's Unix socket, and runs the command."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        name = struct.pack("16sH14s", b"lo", 0x1 | 0x40, b"")      # IFF_UP | IFF_RUNNING
+        fcntl.ioctl(s, 0x8914, name)                                # SIOCSIFFLAGS
+    server = socket.create_server(("127.0.0.1", INSIDE_PORT), backlog=64)
+
+    def copy(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        for s, how in ((b, socket.SHUT_WR), (a, socket.SHUT_RD)):
+            try:
+                s.shutdown(how)
+            except OSError:
+                pass
+
+    def join(client):
+        with client, socket.socket(socket.AF_UNIX) as up:
+            try:
+                up.connect(path)
+            except OSError:
+                return
+            back = threading.Thread(target=copy, args=(up, client), daemon=True)
+            back.start()
+            copy(client, up)
+            back.join()
+
+    def serve():
+        while True:
+            threading.Thread(target=join, args=(server.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    child = subprocess.Popen(command)
+    signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    return child.wait()
+
+
+# ---- outside ------------------------------------------------------------------------------------------------------
+
+def certificates(folder):
+    """A certificate authority for this folder only; the client trusts no other."""
+    at = lambda name: os.path.join(folder, name)
+    if all(os.path.isfile(at(n)) for n in ("ca.pem", "cert.pem", "key.pem")) and time.time() - os.path.getmtime(at("cert.pem")) < 20 * 86400:
+        return
+    def openssl(*args):
+        r = subprocess.run(["openssl", *args], capture_output=True, text=True)
+        if r.returncode:
+            fail(f"openssl: {r.stderr.strip()[-300:]}")
+    names = ",".join(f"DNS:{n},DNS:*.{n}" for n in NAMES) + ",DNS:discord-attachments-uploads-prd.storage.googleapis.com"
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=Cinder test rig, not a real authority", "-keyout", at("ca.key"), "-out", at("ca.pem"),
+            "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=discord.com", "-keyout", at("key.pem"), "-out", at("cert.csr"))
+    with open(at("cert.ext"), "w") as f:
+        f.write(f"subjectAltName={names}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n")
+    openssl("x509", "-req", "-in", at("cert.csr"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-CAcreateserial", "-days", "30", "-extfile", at("cert.ext"), "-out", at("cert.pem"))
+    for name in ("ca.key", "cert.csr", "cert.ext"):
+        os.remove(at(name))
+
+
+def namespace_command():
+    """The words that give a program a network of its own, or None."""
+    if not shutil.which("unshare"):
+        return None
+    for words in (["unshare", "-n"], ["unshare", "-n", "--map-current-user"]):
+        if subprocess.run([*words, "true"], capture_output=True).returncode == 0:
+            return words
+    return None
+
+
+def ask(rig, path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{rig['control']}{path}", data=data)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=10) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        fail(f"{path}: {e.read().decode().strip()}")
+
+
+def running(folder):
+    try:
+        with open(os.path.join(folder, "rig.json")) as f:
+            rig = json.load(f)
+        os.kill(rig["pid"], 0)
+        return rig
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def shot(rig, path):
+    r = subprocess.run(["import", "-display", rig["display"], "-window", "root", path], capture_output=True, text=True)
+    if r.returncode:
+        fail(f"no picture: {r.stderr.strip()}")
+    print(f"rig: picture in {path}")
+
+
+def display_up(display):
+    return os.path.exists(f"/tmp/.X11-unix/X{display.lstrip(':').split('.')[0]}")
+
+
+class Rig:
+    def __init__(self, a):
+        self.a = a
+        self.folder = a.folder
+        self.procs = []
+        self.short = tempfile.mkdtemp(prefix="cinder-rig-")      # a Unix socket's path may have 107 bytes
+        self.say = lambda text: print(f"rig: {text}", flush=True)
+
+    def spawn(self, name, command, **kw):
+        out = open(os.path.join(self.folder, f"{name}.log"), "wb")
+        p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=kw.pop("stdout", out), stderr=out, start_new_session=True, **kw)
+        out.close()
+        self.procs.append((name, p))
+        return p
+
+    def start_server(self):
+        certificates(self.folder)
+        node = os.environ.get("NODE") or shutil.which("node") or fail("no node: put it in PATH or name it in $NODE")
+        sock = os.path.join(self.short, "proxy")
+        p = self.spawn("server-errors", [node, os.path.join(HERE, "server.mjs"), "--folder", self.folder, "--socket", sock, "--control", str(self.a.control), *(["--quiet"] if self.a.quiet else [])], stdout=subprocess.PIPE)
+        line = p.stdout.readline()
+        if not line:
+            fail(f"the server didn't start: see {self.folder}/server-errors.log")
+        return sock, json.loads(line)
+
+    def start_display(self):
+        a = self.a
+        if a.display == "auto":
+            a.display = next(f":{n}" for n in range(200, 400) if not display_up(f":{n}"))
+        if not display_up(a.display):
+            self.spawn("xvfb", ["Xvfb", a.display, "-screen", "0", f"{a.size}x24", "-nolisten", "tcp"])
+            self.wait(lambda: display_up(a.display), 10, "Xvfb didn't start")
+            if shutil.which("openbox"):
+                self.spawn("openbox", ["openbox"], env=dict(self.env, DISPLAY=a.display))
+
+    def wait(self, ready, secs, text):
+        end = time.time() + secs
+        while not ready():
+            if time.time() > end:
+                fail(text)
+            time.sleep(0.1)
+
+    def environment(self):
+        a, f = self.a, self.folder
+        home, run = os.path.join(f, "home"), os.path.join(f, "run")
+        os.makedirs(home, exist_ok=True)
+        os.makedirs(run, mode=0o700, exist_ok=True)
+        os.chmod(run, 0o700)
+        # a short list, so nothing of the developer's own (keys, proxies, folders) reaches the client
+        keep = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "TZ", "USER", "LOGNAME", "RUST_LOG", "RUST_BACKTRACE") or k.startswith(("CINDER_", "DISCORD_DESKTOP_"))}
+        proxy = f"http://127.0.0.1:{INSIDE_PORT}"
+        return {"LANG": "C.UTF-8", **keep, "HOME": home, "XDG_RUNTIME_DIR": run, "SSL_CERT_FILE": os.path.join(f, "ca.pem"), "CURL_CA_BUNDLE": os.path.join(f, "ca.pem"), "SSL_CERT_DIR": run,
+                "HTTPS_PROXY": proxy, "https_proxy": proxy, "HTTP_PROXY": proxy, "http_proxy": proxy, "ALL_PROXY": proxy,
+                "LIBGL_ALWAYS_SOFTWARE": "1", "LIBDISCORD_FAKE_AUDIO": "1", "CINDER_DATA_DIR": os.path.join(home, ".local", "share", "cinder"),
+                **dict(e.split("=", 1) for e in a.env)}
+
+    def cinder_settings(self):
+        a = self.a
+        root = self.env["CINDER_DATA_DIR"]
+        path = os.path.join(root, "settings.json")
+        if not a.plugins and not a.settings:
+            return
+        try:
+            with open(path) as f:
+                s = json.load(f)
+        except (OSError, ValueError):
+            s = {}
+        if a.settings:
+            with open(a.settings) as f:
+                for k, v in json.load(f).items():
+                    s[k] = {**s[k], **v} if isinstance(v, dict) and isinstance(s.get(k), dict) else v
+        for name in filter(None, (a.plugins or "").split(",")):
+            on = not name.startswith("-")
+            s.setdefault("plugins", {}).setdefault(name.lstrip("-"), {})["enabled"] = on
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(s, f, indent=2)
+
+    def client(self, sock):
+        a = self.a
+        binary = next((p for p in (a.phoenix, os.path.join(a.phoenix, "bin", "discord-phoenix"), os.path.join(a.phoenix, "discord-phoenix")) if os.path.isfile(p)), None) or fail(f"no Phoenix in {a.phoenix}")
+        env = dict(self.env)
+        if a.wayland:
+            weston = ["weston", "--backend=x11-backend.so", "--socket=rig", "--idle-time=0", f"--width={int(a.size.split('x')[0]) - 20}", f"--height={int(a.size.split('x')[1]) - 40}"]
+            self.spawn("weston", weston, env=dict(self.env, DISPLAY=a.display))
+            self.wait(lambda: os.path.exists(os.path.join(env["XDG_RUNTIME_DIR"], "rig")), 10, "weston didn't start")
+            env["WAYLAND_DISPLAY"] = "rig"
+            env["XDG_SESSION_TYPE"] = "wayland"
+        else:
+            env["DISPLAY"] = a.display
+            env["XDG_SESSION_TYPE"] = "x11"
+        if a.open != "friends" and not a.args:
+            world = ask(self.rig, "/world")
+            places = {name: f"{g['id']}/{id}" for g in reversed(world["guilds"]) for name, id in g["channels"].items()}
+            places.update({d["with"][0]: f"@me/{d['id']}" for d in world["dms"] if len(d["with"]) == 1})
+            place = places.get(a.open) or fail(f"no channel {a.open}: there are {', '.join(places)}")
+            a.args = [f"discord://-/channels/{place}"]
+        if a.cinder:
+            command = [sys.executable, os.path.join(a.repo, "patcher", "linux.py"), "--phoenix", binary, "--runtime", os.path.abspath(a.runtime or os.path.join(a.repo, "runtime", "out", "libcinder.so")), "--", *a.args]
+        else:
+            command = [binary, *a.args]
+        net = namespace_command() or fail("no network namespace here (unshare -n, also as a user): without one the client could reach the network, so it isn't started")
+        return self.spawn("client", [*net, sys.executable, os.path.abspath(__file__), "--inside", sock, "--", "dbus-run-session", "--", *command], env=env, cwd=env["HOME"])
+
+    def sign_in(self):
+        """Fills in the login form. The client keeps no session here (there is no keyring), so this is once per start."""
+        def x(*args):
+            return subprocess.run(["xdotool", *args], env=dict(self.env, DISPLAY=self.a.display), capture_output=True, text=True).stdout
+        with open(os.path.join(self.folder, "client.log"), "rb") as f:
+            if b"first screen (login)" not in f.read():
+                return
+        time.sleep(1)
+        window = x("search", "--onlyvisible", "--name", "^(Discord|Weston.*)$").split()
+        if not window:
+            return
+        at = dict(line.split("=") for line in x("getwindowgeometry", "--shell", window[-1]).split() if "=" in line)
+        # the name field, in both shapes the form has (with and without its "Go back")
+        x("mousemove", str(int(at["X"]) + int(at["WIDTH"]) // 2 - 152), str(int(at["Y"]) + int(at["HEIGHT"]) // 2 - 31), "click", "1")
+        for text in ("rig.tester@example.invalid", "any password will do"):
+            x("key", "ctrl+a")
+            x("type", "--delay", "8", text)
+            x("key", "Tab" if "@" in text else "Return")
+            time.sleep(0.2)
+
+    def main(self):
+        a = self.a
+        os.makedirs(self.folder, exist_ok=True)
+        self.env = self.environment()
+        self.start_display()
+        sock, ports = self.start_server()
+        if a.cinder:
+            self.cinder_settings()
+        self.rig = {"pid": os.getpid(), "display": a.display, "control": ports["control"], "folder": self.folder, "home": self.env["HOME"]}
+        with open(os.path.join(self.folder, "rig.json"), "w") as f:
+            json.dump(self.rig, f)
+        client = self.client(sock)
+        self.say(f"display {a.display}, control http://127.0.0.1:{ports['control']}, folder {self.folder}")
+        begun, told, out, tried = time.time(), False, a.shot, 0
+        while client.poll() is None:
+            time.sleep(0.25)
+            if not told and not a.login and time.time() - tried > 4 and not any(p["path"].endswith("/auth/login") for p in ask(self.rig, "/requests?path=/auth/login")):
+                self.sign_in()
+                tried = time.time()
+            if not told and ask(self.rig, "/state")["loggedIn"]:
+                told, begun = True, time.time()
+                self.say("the client is logged in")
+            if told and out and time.time() - begun > a.wait:
+                shot(self.rig, out)
+                out = None
+                if a.once:
+                    break
+            if a.secs and time.time() - begun > a.secs or a.once and not told and time.time() - begun > 90:
+                if not told:
+                    self.say("the client never logged in")
+                break
+        code = client.poll()
+        if code is not None:
+            self.say(f"the client ended with {code}: see {self.folder}/client.log")
+        missing = ask(self.rig, "/state")["missing"]
+        if missing:
+            self.say(f"asked for and not here ({len(missing)}): " + "; ".join(missing[:12]))
+        return 0 if told else 1
+
+    def end(self):
+        for name, p in reversed(self.procs):
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)       # (its own group: only what this run started)
+                    p.wait(5)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+        shutil.rmtree(self.short, ignore_errors=True)
+        try:
+            os.remove(os.path.join(self.folder, "rig.json"))
+        except OSError:
+            pass
+
+
+def main():
+    if sys.argv[1:2] == ["--inside"]:
+        return inside(sys.argv[2], sys.argv[4:])
+    ap = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__)
+    ap.add_argument("--phoenix", help="the Phoenix folder or its executable; without it the options act on the rig that runs in --folder")
+    ap.add_argument("--folder", default=os.path.join(tempfile.gettempdir(), f"cinder-live-{os.getuid()}"), help="everything of this run: home, logs, certificates. One rig per folder")
+    ap.add_argument("--display", default="auto", help="the X display, such as :91. Started (Xvfb) if it isn't there; default: a free one from :200")
+    ap.add_argument("--size", default="1400x900", help="of a started display")
+    ap.add_argument("--wayland", action="store_true", help="the client in weston, as a window on the display")
+    ap.add_argument("--control", type=int, default=0, help="the control port; default: any free one, see rig.json")
+    ap.add_argument("--no-cinder", dest="cinder", action="store_false", help="Discord alone")
+    ap.add_argument("--repo", default=REPO, help="the Cinder checkout to run; default: this one")
+    ap.add_argument("--runtime", help="default: the checkout's runtime/out/libcinder.so")
+    ap.add_argument("--open", default="general", metavar="CHANNEL", help="what to open first: a channel's or friend's name, or friends")
+    ap.add_argument("--plugins", metavar="A,-B", help="plugins to switch on, and off with a minus; kept in the folder's settings.json")
+    ap.add_argument("--settings", metavar="FILE", help="a settings.json to put over the folder's")
+    ap.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="for the client")
+    ap.add_argument("--login", action="store_true", help="stay at the login form (any name and password work) instead of filling it in")
+    ap.add_argument("--quiet", action="store_true", help="nobody types or writes on their own")
+    ap.add_argument("--shot", metavar="FILE", help="a picture of the display")
+    ap.add_argument("--wait", type=float, default=8, help="seconds between the login and --shot")
+    ap.add_argument("--once", action="store_true", help="end after --shot")
+    ap.add_argument("--secs", type=float, help="end this long after the login")
+    ap.add_argument("--send", metavar="JSON", help="{\"t\": EVENT, \"d\": {...}} to the rig that runs")
+    ap.add_argument("--ask", metavar="PATH", help="a control path of the rig that runs, with --body a POST")
+    ap.add_argument("--body", metavar="JSON")
+    ap.add_argument("--stop", action="store_true", help="end the rig that runs in --folder")
+    ap.add_argument("args", nargs="*", help="for the client, after --")
+    a = ap.parse_args()
+    a.folder = os.path.abspath(a.folder)
+    rig = running(a.folder)
+    if not a.phoenix:
+        if not rig:
+            fail(f"nothing runs in {a.folder}: start it with --phoenix DIR")
+        if a.send:
+            print(json.dumps(ask(rig, "/event", json.loads(a.send))))
+        if a.ask:
+            print(json.dumps(ask(rig, a.ask, None if a.body is None else json.loads(a.body)), indent=1, ensure_ascii=False))
+        if a.shot:
+            shot(rig, a.shot)
+        if a.stop:
+            os.kill(rig["pid"], signal.SIGTERM)
+            end = time.time() + 20
+            while running(a.folder) and time.time() < end:
+                time.sleep(0.1)
+        return 0
+    if rig:
+        fail(f"one already runs in {a.folder} (pid {rig['pid']}): --stop it or use another --folder")
+    r = Rig(a)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        return r.main()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        r.end()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
