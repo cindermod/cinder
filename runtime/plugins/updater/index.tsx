@@ -98,7 +98,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     // Linux: no sign-in watcher; each request starts one check, and a release goes in when Discord starts
     const linux = info.platform === "linux";
     if (!info.installed) return linux
-        ? { status: "This Cinder updates with `cinder --update`.", detail: "It is installed from a checkout (or by hand), not by the one-line installer.", action: null, busy: false }
+        ? { status: "This Cinder updates with cinder --update.", detail: "It is installed from a checkout (or by hand), not by the one-line installer.", action: null, busy: false }
         : { status: "This Cinder is not an installed copy (a development build).", detail: "Nothing to update here.", action: null, busy: false };
     const st = info.state ?? {};
     const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;

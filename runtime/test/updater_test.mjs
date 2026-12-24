@@ -81,7 +81,7 @@ check("linux: staged in auto mode installs at the next start", U.describe(mk({ s
 check("windows: staged in auto mode installs when Discord closes", U.describe(mk({ state: "staged", latest: "0.5.0" })).detail,
     "It installs when you close Discord, or now with Restart.");
 check("linux: a checkout install says cinder --update", [U.describe(mk({}, { ...lx, installed: false })).status, U.describe(mk({}, { ...lx, installed: false })).action],
-    ["This Cinder updates with `cinder --update`.", null]);
+    ["This Cinder updates with cinder --update.", null]);
 check("linux: a request nobody took points at launcher.log",
     /launcher\.log/.test(U.describe(mk({ state: "idle" }, { ...lx, requested: true, requestedSince: 1 }), 10 * 60e3).detail), true);
 check("linux: an install that did not finish says the next start puts it back",
