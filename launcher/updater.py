@@ -1939,6 +1939,8 @@ def _apply(paths, version, run, procs, discord_build):
             raise OSError("could not record the swap")
         was_paused = unpause(paths, s, st)
         rc = run([app_exe, "--build-only"])
+        if rc == 0 and not os.path.isfile(app_exe):   # (moved away by something else meanwhile)
+            raise FileNotFoundError(f"{app_exe} is gone")
     except Exception as e:   # the patch's own process could not run, or ran too long
         _warn("--build-only: %s", e)
         rc = -1
