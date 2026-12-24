@@ -2379,7 +2379,7 @@ own_backup() { [ ! -L "$state_dir/backup" ] && [ ! -L "$state_dir/backup/bin" ];
 # saved; the caller then changes nothing.
 keep_same() {   # A B: the same file content, or links with the same text
    if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
-   else [ -f "$1" ] && [ -f "$2" ] && ks=$($sha_cmd <"$1") && [ "$ks" = "$($sha_cmd <"$2")" ]; fi   # (small systems have no cmp)
+   else [ -f "$1" ] && [ -f "$2" ] && ks=$(${sha_cmd:-sha256sum} <"$1") && [ -n "$ks" ] && [ "$ks" = "$(${sha_cmd:-sha256sum} <"$2")" ]; fi   # (small systems have no cmp)
 }
 keep_once() {
    if [ -n "$dry_run" ]; then vlog "would save $1 as $2 (never over another backup)"; return 0; fi

@@ -149,8 +149,9 @@ def test_the_same_file_is_known_without_cmp():
         for name, text in (("a", "one"), ("b", "one"), ("c", "two")):
             with open(os.path.join(t, name), "w") as f:
                 f.write(text)
-        out = install_sh(path, f"sha_cmd=sha256sum; cd '{t}'; for f in a b c none; do keep_same a $f && echo $f; keep_same none $f && echo no; done")
-        assert out == "a\nb\n", out
+        out = install_sh(path, f"sha_cmd=sha256sum; cd '{t}'; for f in a b c none; do keep_same a $f && echo $f; keep_same none $f && echo no; done; "
+                               "sha_cmd=; keep_same a b && echo b; keep_same a c && echo no; sha_cmd=true; keep_same a b && echo no; :")
+        assert out == "a\nb\nb\n", out
 
 
 def test_a_late_discord_download_checks_for_venv_first():
