@@ -862,6 +862,36 @@ def test_a_backup_takes_the_place_of_nothing_but_a_failed_record(tmp_path):
     assert e.started == [e.stock] and os.path.isfile(os.path.join(e.build, "somebody's file"))
 
 
+def test_the_record_of_a_failed_build_stays_when_the_backup_cannot_move(tmp_path):
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    backup, record = os.path.join(e.out, "phoenix-2.0.7.old-1700000000"), os.path.join(e.build, "build.json")
+    text = json.dumps({"status": "failed"})
+    for name in ("rename", "rmdir"):        # a scanner has the backup open, or the folder of the record
+        write(record, text)
+        with mock.patch.object(cinder.os, name, side_effect=PermissionError(13, "in use")), mock.patch.object(cinder.time, "sleep"):
+            try:
+                cinder.put_back(backup, e.build)
+                raise AssertionError(f"{name}: no error")
+            except PermissionError:
+                pass
+        assert os.listdir(e.build) == ["build.json"] and open(record).read() == text, name
+        assert os.path.isfile(os.path.join(backup, "Discord.exe"))
+
+
+def test_a_backup_that_crashed_is_not_offered_again(tmp_path):
+    """Its crashes were counted under the name it had, and no folder has that name now."""
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    e.patch_record = False
+    backup = os.path.join(e.out, "phoenix-2.0.7.old-1700000000")
+    key = "|".join((cinder.run_key(e.build).split("|", 1)[0], cinder.run_key(backup).split("|", 1)[1]))
+    gone = cinder.run_key(os.path.join(e.out, "phoenix-2.0.6"))
+    write(e.state, json.dumps({"crashes": {key: {"count": 2}, gone: {"count": 2}}}))
+    assert not os.path.exists(e.build)
+    e.run()
+    assert e.started == [e.stock] and "used before" not in e.boxes[0]
+    assert list(e.state_now()["crashes"]) == [key]         # a build without a backup is forgotten, as before
+
+
 def test_a_backup_that_loses_files_of_discord_is_not_whole(tmp_path):
     e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
     write(os.path.join(e.src_dir, "modules", "voice.node"), "x")
