@@ -333,10 +333,10 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
               />
             </div>
           )}
+          {words}
           <p className="sr" role="status">
             {left ? 'Tab leaves the code now.' : ''}
           </p>
-          {words}
         </>
       )}
       {trouble && <p className="trouble">{trouble}</p>}

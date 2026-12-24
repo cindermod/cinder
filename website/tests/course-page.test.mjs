@@ -399,6 +399,12 @@ test('the list of names: it opens while typing, and arrows, Enter, Tab and Escap
   await writeOwn(id);
   await letters('message.');
   await browser.until(`${entries(id)}.join() === 'content,author,id,channel_id'`, 4000);
+  // The explanation stands beside its line, also in the middle of the code.
+  await browser.until(`(() => {
+    const line = ${inStep(id, '.cm-line.chosen')}[0]?.getBoundingClientRect(), note = ${inStep(id, '.bench-live .line-note')}[0].getBoundingClientRect();
+    const code = ${inStep(id, '.code-box')}[0].getBoundingClientRect();
+    return line && note.left > code.right && note.top <= line.top && note.bottom >= line.bottom && (note.top > code.top + 20 || note.height > code.height - 40);
+  })()`, 4000);
   // For a screen reader: the field names its list and the entry that is chosen, and each entry has its sentence.
   const { role, names, active, said } = await browser.run(`(() => {
     const field = document.activeElement, list = document.getElementById(field.getAttribute('aria-controls'));
