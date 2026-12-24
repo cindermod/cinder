@@ -11,9 +11,11 @@
  * string, number, built_in, macro, comment, diff additions). Vencord replaces Discord's code block
  * with Shiki's; here the tokens stay Phoenix's and get the chosen VS Code theme's colours: the theme
  * JSON is fetched from the same URLs Vencord uses, its TextMate scopes are resolved to those classes,
- * and native.cpp recolours the text runs at paint time. The block's background is the theme's
- * (editor.background at bgOpacity, as Vencord's), through Phoenix's background-code theme token, so
- * light themes work too; that token is inline code's background as well, which Vencord leaves alone.
+ * and Phoenix's own theme tokens for code (text-code, text-code-keyword, ...) get their colours. The
+ * block's background is the theme's (editor.background at bgOpacity, as Vencord's), through
+ * background-code. text-code and background-code are inline code's as well, which Vencord leaves alone.
+ * Where Cinder can't change the theme (macOS, some Windows versions) native.cpp recolours the text runs
+ * at paint time instead; it knows them by the colours of Discord's "darker" theme only.
  * Language icons (useDevIcon) are not ported.
  */
 
@@ -189,11 +191,39 @@ function scopeColor(theme: ShikiTheme, scopes: string[]) {
     return null;
 }
 
+const foreground = (theme: ShikiTheme) => theme.colors?.["editor.foreground"] ?? theme.colors?.foreground ?? theme.fg
+    ?? (theme.tokenColors ?? theme.settings ?? []).find(r => !r.scope && r.settings?.foreground)?.settings?.foreground ?? null;
+
 function palette(theme: ShikiTheme) {
-    const fg = theme.colors?.["editor.foreground"] ?? theme.colors?.foreground ?? theme.fg
-        ?? (theme.tokenColors ?? theme.settings ?? []).find(r => !r.scope && r.settings?.foreground)?.settings?.foreground ?? null;
+    const fg = foreground(theme);
     return CLASS_SCOPES.map((scopes, i) => i === 0 ? fg : scopeColor(theme, scopes));
 }
+
+// The same for Phoenix's theme tokens for code. A scope the theme says nothing about is drawn as plain text, as in VS Code.
+const TOKEN_SCOPES: Record<string, string[]> = {
+    "text-code-keyword": ["keyword.control", "keyword", "storage.type"],
+    "text-code-operator": ["keyword.operator"],
+    "text-code-title": ["entity.name.function", "support.function"],
+    "text-code-type": ["entity.name.type", "support.type", "support.class"],
+    "text-code-builtin": ["support.class", "entity.name.type", "support.type"],
+    "text-code-string": ["string.quoted", "string"],
+    "text-code-regexp": ["string.regexp", "string"],
+    "text-code-escape": ["constant.character.escape", "constant.character", "string"],
+    "text-code-number": ["constant.numeric", "constant"],
+    "text-code-variable": ["variable.other", "variable"],
+    "text-code-property": ["variable.other.property", "support.type.property-name", "variable"],
+    "text-code-comment": ["comment"],
+    "text-code-tag": ["entity.name.tag"],
+    "text-code-attribute": ["entity.other.attribute-name"],
+    "text-code-namespace": ["entity.name.namespace", "entity.name.type"],
+    "text-code-decorator": ["entity.name.function.decorator", "entity.name.function", "support.function"],
+    "text-code-section": ["markup.heading", "entity.name.section"],
+    "text-code-bullet": ["punctuation.definition.list", "markup.list"],
+    "text-code-link": ["markup.underline.link", "string"],
+    "text-code-addition": ["markup.inserted", "string"],
+    "text-code-deletion": ["markup.deleted"],
+    "text-code-error": ["invalid.illegal", "invalid"],
+};
 
 // VS Code themes are often JSON with comments and trailing commas (Material Candy is).
 function parseTheme(text: string): ShikiTheme {
@@ -204,45 +234,66 @@ function parseTheme(text: string): ShikiTheme {
     return JSON.parse(clean);
 }
 
-// The block background as Vencord's: the theme's editor.background at bgOpacity, 0xRRGGBBAA (a
-// colour's own alpha kept under the opacity); null when the theme has none (Phoenix's stays).
-export function background(theme: ShikiTheme, bgOpacity: number) {
-    const raw = theme.colors?.["editor.background"] ?? theme.bg;
+// "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa" as 0xRRGGBBAA, its alpha times `opacity`.
+function rgba(raw: string | null | undefined, opacity = 1) {
     const m = /^#([0-9a-f]{3,8})$/i.exec(raw?.trim() ?? "");
     if (!m) return null;
     let h = m[1];
     if (h.length === 3 || h.length === 4) h = [...h].map(c => c + c).join("");
     if (h.length !== 6 && h.length !== 8) return null;
     const a = h.length === 8 ? parseInt(h.slice(6), 16) : 255;
-    const alpha = Math.round(a * Math.max(0, Math.min(100, bgOpacity ?? 100)) / 100);
-    return ((parseInt(h.slice(0, 6), 16) << 8 | alpha) >>> 0);
+    return ((parseInt(h.slice(0, 6), 16) << 8 | Math.round(a * opacity)) >>> 0);
 }
 
-// Phoenix's code block background (background-code) in every theme; null puts Phoenix's back.
-// False while Cinder's themes aren't ready (tried again on the next tick).
-function setBackground(rgba: number | null) {
-    const colours = rgba == null ? {} : { "background-code": rgba };
-    const n = N.themePluginColors?.("ShikiCodeblocks", JSON.stringify(rgba == null ? {} : { dark: colours, light: colours }));
-    return n !== undefined && n >= 0;
+// The block background as Vencord's: the theme's editor.background at bgOpacity (a colour's own
+// alpha kept under the opacity); null when the theme has none (Phoenix's stays).
+export const background = (theme: ShikiTheme, bgOpacity: number) =>
+    rgba(theme.colors?.["editor.background"] ?? theme.bg, Math.max(0, Math.min(100, bgOpacity ?? 100)) / 100);
+
+// Every theme token of Phoenix's that the block needs.
+export function tokens(theme: ShikiTheme, bgOpacity: number) {
+    const fg = foreground(theme), out: Record<string, number> = {};
+    const set = (token: string, colour: number | null) => { if (colour != null) out[token] = colour; };
+    set("background-code", background(theme, bgOpacity));
+    set("text-code", rgba(fg));
+    for (const token in TOKEN_SCOPES) set(token, rgba(scopeColor(theme, TOKEN_SCOPES[token])) ?? rgba(fg));
+    return out;
 }
 
+const WAIT = 5;   // seconds for Cinder's themes to get ready, before the runs are recoloured instead
 const themeCache = new Map<string, ShikiTheme>();
-let applied = "", bgApplied = "", timer: ReturnType<typeof setInterval> | undefined;
+let applied = "", shown = "", waited = 0, painted = false, timer: ReturnType<typeof setInterval> | undefined;
+
+function paint(theme: ShikiTheme | null) {
+    if (!theme && !painted) return;
+    Native.setPalette(theme && palette(theme));
+    painted = !!theme;
+}
+
+// The block in the theme's colours, in every theme of Phoenix's; null puts Phoenix's back. False while
+// Cinder's themes aren't ready (tried again on the next tick; some versions never are).
+function show(theme: ShikiTheme | null) {
+    const colours = theme ? tokens(theme, settings.store.bgOpacity) : {};
+    const n = N.themePluginColors?.("ShikiCodeblocks", JSON.stringify(theme ? { dark: colours, light: colours } : {})) ?? -1;
+    if (n < 0 && theme && ++waited > WAIT && !painted) paint(theme);
+    if (n >= 0 || !theme) paint(null);
+    return n >= 0;
+}
 
 async function apply() {
     const { theme, customTheme, tryDiscordHighlighter, bgOpacity } = settings.store;
     const url = (customTheme || theme || themes.DarkPlus) as string;
     const key = `${url}|${tryDiscordHighlighter}`;
-    const bgKey = `${key}|${bgOpacity}`;
+    const all = () => `${key}|${settings.store.bgOpacity}`;
     if (key === applied) {
-        // Only the opacity changed, or the background still waits for Cinder's themes.
+        // Only the opacity changed, or the colours still wait for Cinder's themes.
         const t = themeCache.get(url);
-        if (bgKey !== bgApplied && t && tryDiscordHighlighter !== HighlighterSetting.Always && setBackground(background(t, bgOpacity))) bgApplied = bgKey;
+        if (`${key}|${bgOpacity}` !== shown && t && tryDiscordHighlighter !== HighlighterSetting.Always && show(t)) shown = all();
         return;
     }
     applied = key;
-    bgApplied = "";
-    if (tryDiscordHighlighter === HighlighterSetting.Always) { Native.setPalette(null); setBackground(null); bgApplied = bgKey; return; }
+    shown = "";
+    if (tryDiscordHighlighter === HighlighterSetting.Always) { show(null); return; }
     try {
         let t = themeCache.get(url);
         if (!t) {
@@ -250,8 +301,8 @@ async function apply() {
             themeCache.set(url, t);
         }
         if (applied !== key) return;   // the settings changed while it loaded
-        Native.setPalette(palette(t));
-        if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
+        if (painted) paint(t);
+        if (show(t)) shown = all();
     } catch (e) {
         console.error("ShikiCodeblocks: could not load the theme", e);
         setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
@@ -267,14 +318,14 @@ export default definePlugin({
 
     start() {
         applied = "";
+        waited = 0;
         apply();
         // Settings change on Cinder's settings page as well as through settings.store.
         timer = setInterval(apply, 1000);
     },
     stop() {
         clearInterval(timer);
-        applied = bgApplied = "";
-        Native.setPalette(null);
-        setBackground(null);
+        applied = shown = "";
+        show(null);
     },
 });
