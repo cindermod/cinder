@@ -33,6 +33,8 @@ export default definePlugin({
     name: "ReplyTimestamp",
     description: "Shows a timestamp on replied-message previews",
     authors: [Devs.Kyuuhachi],
+    privacy: [],
+    security: [],
     tags: ["Chat", "Appearance"],
 
     // For hosts that ask for the name above a reply: phones. On desktop native.cpp does it.

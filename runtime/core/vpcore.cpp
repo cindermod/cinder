@@ -63,7 +63,7 @@ static void log_write(const char* text, size_t n) { cinder_log_put(g_log_fd, tex
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 
-// Something else is where vpcore.log should be (core/log_file.h): the log viewer says so.
+// Something else is where cindercore.log should be (core/log_file.h): the log viewer says so.
 static bool g_log_refused = false;
 bool cinder_log_refused() { return g_log_refused; }
 
@@ -95,7 +95,7 @@ static void log_start() {
 static void open_log(const std::wstring& dir, CinderLogUse use) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
-    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
+    g_log = cinder_log_open(wpath(dir), "cindercore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
     if (g_log) {
 #ifdef _WIN32

@@ -1,4 +1,4 @@
-// Node test: what the C++ core and the plugins' C++ write into the log (vpcore.log, cinder.log on a Mac). People share
+// Node test: what the C++ core and the plugins' C++ write into the log (cindercore.log, cinder.log on a Mac). People share
 // it when they ask for help. Ids, links and the user's name in a path are taken out of every line as it is written
 // (core/log_clean.h, tested in log_clean_test.cpp). Names and texts can't be recognised there. So here every text that a
 // line puts in must be a fixed one, or be on the list below.

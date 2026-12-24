@@ -5,11 +5,13 @@ import re
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import build
 import build_coverage as coverage
 import handbook
-from check_export import PreviewCheck, check_names
+import publish
+from check_export import PreviewCheck, check_ids, check_names
 
 
 class SiteTests(unittest.TestCase):
@@ -37,6 +39,37 @@ class SiteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'author name'):
             check_names('project.html', '<p>Based on work by <b>x</b> and Alice.</p>', names)
         check_names('project.html', '<p aria-label="x">Malice’s</p><script>Alice.x()</script>', names)
+
+    def test_author_discord_ids(self):
+        # Optional in a plugin, in each form the runtime reads. The names go on, the ids don't.
+        forms = {
+            'one': '{ name: "Alice", id: 100000000000000001n }', 'two': '{ name: "Bob", id: "100000000000000002" }',
+            'three': '{ name: "Carol" }', 'four': 'Devs.Dave, {\n        name: "Eve",\n        id: 100000000000000005n,\n    },',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'plugins'
+            for name, authors in forms.items():
+                (source / name).mkdir(parents=True)
+                (source / name / 'index.ts').write_text(f'export default definePlugin({{\n    authors: [{authors}],\n}});\n')
+            constants = Path(tmp) / 'js/@utils/constants.js'
+            constants.parent.mkdir(parents=True)
+            constants.write_text('const known = {\n    Dave: { name: "Dave", id: 100000000000000004n },\n};\n')
+            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
+                authors, credited = build.plugin_authors([(name, '', {}) for name in forms])
+                ids = build.discord_ids()
+        self.assertEqual(set(authors.values()), {'Alice', 'Bob', 'Carol', 'Dave', 'Eve'})
+        self.assertEqual(ids, {f'10000000000000000{n}' for n in (1, 2, 4, 5)})
+        check_ids('authors.json', json.dumps([authors, credited]), ids)
+        for leak in ('"100000000000000001"', '<a href="https://discord.com/users/100000000000000002">Bob</a>', r'\"id\":100000000000000004'):
+            with self.assertRaisesRegex(ValueError, 'Discord id'):
+                check_ids('library.html', leak, ids)
+        check_ids('library.html', '1100000000000000001 or 10000000000000001', ids)
+
+    def test_real_data_has_no_discord_ids(self):
+        ids = build.discord_ids()
+        self.assertTrue(ids)
+        plugins = build.catalog()
+        check_ids('plugins.json', json.dumps([plugins, build.plugin_authors(plugins), build.team()]), ids)
 
     def test_public_ratings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -83,3 +116,16 @@ class SiteTests(unittest.TestCase):
                     plain = unescape(re.sub(r'<[^>]+>', '', code))
                     self.assertEqual(plain, (examples / name).read_text(encoding='utf-8').strip())
         self.assertFalse(remaining, f'Examples missing from the guide: {remaining}')
+
+    def test_for_agents(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build.for_agents(Path(folder))
+            guide = (Path(folder) / 'agents.txt').read_text(encoding='utf-8')
+            index = (Path(folder) / 'llms.txt').read_text(encoding='utf-8')
+            self.assertTrue(all(publish.allowed(p.name) for p in Path(folder).iterdir()))
+        # Every link works away from the repository, and the index names each document once.
+        self.assertFalse(re.findall(r'\]\((?!https://)', guide + index))
+        links = re.findall(r'\((https://raw[^)]+)\)', index)
+        self.assertIn(build.RAW + 'docs/writing-plugins.md', links)
+        self.assertEqual(len(links), len(set(links)))
+        self.assertIn('## Out of scope', guide)

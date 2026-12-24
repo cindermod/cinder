@@ -55,6 +55,8 @@ function imageLinks(message: any): string[] {
 export default definePlugin({
     name: "ImageFilename",
     authors: [Devs.Ven],
+    privacy: [],
+    security: [],
     description: "Display the file name of images & GIFs under them",
     tags: ["Media", "Utility"],
     settings,

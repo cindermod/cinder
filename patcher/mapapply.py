@@ -252,7 +252,7 @@ def check_map(m, expect, pubkey=None):
     if not pub:
         raise MapError("no public key to check the map's signature with")
     if not check_signature(m, pub):
-        raise MapError("the signature doesn't verify")
+        raise MapError("it isn't signed with the key this Cinder trusts")
     if m.get("status") not in ("verified-static", "verified", "supported"):
         raise MapError("unapproved map status")
     if _version(m.get("cinder_min")) > _client_version():
@@ -381,13 +381,21 @@ FINDERS = {"win": "w", "linux": "l", "osx": "m", "ios": "m", "android": "m"}
 NOT_LOOKED_FOR = "the signed patch map was made before Cinder looked for it"
 
 
+def not_needed(m):
+    """The names in the map's not_in_this_build ({symbol: why Cinder doesn't need it there}). The reasons are
+    for people. Signing and publishing check them; here anything odd counts as nothing, never as an error."""
+    why = m.get("not_in_this_build")
+    return set(why) if isinstance(why, dict) else set()
+
+
 def not_looked_for(m):
     """The symbols this Cinder's finders look for on the map's platform that the finders behind the
     map never did, sorted; the map is stale when there are any. A map says what became of every
-    symbol its finders knew: found (symbols) or not in this build (missing). One in neither wasn't
-    known yet. crash_reports_gate_branch_2 and up don't count (a build has as many as it has)."""
+    symbol its finders knew: found (symbols) or not in this build (missing, or not_in_this_build with
+    the reason). One in none of them wasn't known yet. crash_reports_gate_branch_2 and up don't count
+    (a build has as many as it has)."""
     import cinder_symbols                # plain data
-    known = set(m.get("symbols") or {}) | set(m.get("missing") or ())
+    known = set(m.get("symbols") or {}) | set(m.get("missing") or ()) | not_needed(m)
     letter = FINDERS.get((m.get("discord") or {}).get("platform"))
     return sorted(n for n in (cinder_symbols.declared(letter) if letter else ())
                   if n not in known and not n.startswith("crash_reports_gate_branch_"))
@@ -410,7 +418,7 @@ def supersedes(m, than_made, than_lacks):
 
 def build_record(m, where):
     """What build.json says about a build made from the map: its symbols, what the map lists as
-    missing, and patch_map, from which refresh_build tells a stale build and a newer map."""
+    missing (not what it says Cinder doesn't need), and patch_map, from which refresh_build tells a stale build and a newer map."""
     return {
         "symbols": {n: {"rva": hex(_int(s["rva"])), "head": s["head"]} for n, s in m.get("symbols", {}).items()},
         "warnings": [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in m.get("missing", [])],

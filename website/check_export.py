@@ -6,10 +6,20 @@ import re
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
+import build
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
+
+
+PRIVACY_LINKS = {
+    'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
+    'https://github.com/cindermod/cinder#privacy',
+    'https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement',
+    'https://github.com/cindermod/cinder/commits/main/website/app/privacy/page.tsx',
+}
 
 
 class PreviewCheck(HTMLParser):
@@ -57,6 +67,22 @@ def check_names(page, text, names):
         raise ValueError(f'{page}: contains the plugin author name {found[1]}')
 
 
+def check_ids(page, text, ids):
+    # Authors may put their Discord id into a plugin, for the app. The site only names people.
+    if any(number in ids for number in re.findall(r'\d{17,20}', text)):
+        raise ValueError(f'{page}: contains the Discord id of a plugin author')
+
+
+def check_discord_ids():
+    ids = build.discord_ids()
+    if not ids:
+        raise ValueError('No author ids in the source: check build.discord_ids')
+    for folder in (OUTPUT, HERE / 'generated'):
+        for page in folder.rglob('*'):
+            if page.suffix in ('.html', '.txt', '.json', '.js', '.css', '.svg', '.xml', '.map'):
+                check_ids(page.name, page.read_text(encoding='utf-8'), ids)
+
+
 def check_authors():
     names = set(json.loads((HERE / 'generated/authors.json').read_text(encoding='utf-8')).values())
     # The team introduces itself on the About page, and the project's own name is everywhere.
@@ -70,6 +96,7 @@ def check_authors():
 
 def check_preview():
     check_authors()
+    check_discord_ids()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()
@@ -80,7 +107,7 @@ def check_preview():
             raise ValueError(f'{page.name}: {exc}') from exc
         pages[page.name] = parser
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','guide.html','builds.html'}
+                'security.html','privacy.html','guide.html','builds.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -101,7 +128,9 @@ def check_preview():
                     continue
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
                     continue
-                if name == 'project.html' and link == 'mailto:contact@inimi.dev':
+                if name in ('project.html', 'privacy.html') and link == 'mailto:contact@inimi.dev':
+                    continue
+                if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
                 if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):

@@ -33,7 +33,7 @@ function splitPatterns(input: string): string[] {
 }
 
 type Pattern = { pattern: string; regex?: RegExp; error?: string; };
-let made: { key: string; patterns: Pattern[]; } | null = null;
+let made: { key: string; words: unknown; patterns: Pattern[]; } | null = null;
 
 // What is typed counts a second after the last key, or once the settings close: "c" on the way to
 // "cinder" would block every message with a "c" in it.
@@ -47,21 +47,27 @@ function wordsTyped() {
 function applyTyped() {
     clearTimeout(typing);
     typing = null;
-    patterns();
+    patterns(true);
     (globalThis as any).__cinder.uiSchedule?.();
 }
 
 // (\b knows a-z, 0-9 and _ only)
 const wholeWord = (word: string) => `(?<![\\p{L}\\p{N}_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`;
 
-// The settings' patterns, made again only when a setting changed.
-function patterns(): Pattern[] {
+// The settings' patterns, made again only when a setting changed. now: other words count at once.
+function patterns(now = false): Pattern[] {
     if (typing !== null && made) return made.patterns;
     const { blockedWords, useRegex, caseSensitive } = settings.store;
     const key = JSON.stringify([blockedWords, useRegex, caseSensitive]);
     if (made?.key !== key) {
+        // A message can come between a key and its onChange: the wait starts here then.
+        if (made && !now && made.words !== blockedWords) {
+            wordsTyped();
+            return made.patterns;
+        }
         made = {
             key,
+            words: blockedWords,
             patterns: splitPatterns(blockedWords ?? "").map(pattern => {
                 const source = useRegex ? pattern : wholeWord(pattern);
                 try { return { pattern, regex: new RegExp(source, (caseSensitive ? "" : "i") + (useRegex ? "" : "u")) }; } catch (e: any) { return { pattern, error: String(e?.message ?? e) }; }
@@ -149,6 +155,8 @@ export default definePlugin({
     description: "Blocks messages containing specific user-defined keywords, as if the user sending them was blocked.",
     tags: ["Appearance", "Customisation", "Privacy"],
     authors: [EquicordDevs.catcraft, EquicordDevs.secp192k1],
+    privacy: [],
+    security: [],
     settings,
 
     start: applyTyped,   // (reads the words, so that there are some to go by while new ones are typed)
