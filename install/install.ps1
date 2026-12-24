@@ -30,8 +30,8 @@
 #   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
 #                  scan's missing functions (the live step list stays; -Verbose includes this)
 #
-# By default it says what matters in plain words and asks one question ("Install Cinder?"); the
-# detail is always written to install.log.
+# By default it says what matters in plain words and asks "Install Cinder?", the first time also whether
+# plugins should show privacy notes; the detail is always written to install.log.
 #
 # Everything comes from CINDER_BASE_URL over HTTPS and is checked against the manifest's SHA-256;
 # Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/ and https://dl.discordapp.net/distro/phoenix/,
@@ -124,7 +124,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
+$script:WantPhoenix = $false; $script:Takeover = @(); $script:NotesOff = $false; $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:Away = $null; $script:OwnDir = $null   # Linked-Elsewhere's answer; -Dir as a full path
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
@@ -1869,6 +1869,7 @@ function Do-Install {
     $script:GateNow = $gate
     $script:GateMaybe = $gateWorks -ne $false
     Log "mode: $mode; gate: $gate; gate patch for $v`: $(if ($null -eq $gateWorks) { 'unknown' } else { $gateWorks })"
+    $script:NotesOff = $fresh -and (Ask-NotesOff)
 
     # ---- the plan
     $script:Steps.Clear()
@@ -1911,7 +1912,7 @@ function Do-Install {
     Download-Step $sRt (Join-Url $rt.url) $dll $rt.size $rt.sha256
     $ps1 = Join-Path $script:Work 'install.ps1'
     Download-Step $sSelf (Join-Url $self.url) $ps1 $self.size $self.sha256
-    Run-Step $sPut { Put-App $zip $dll $ps1 }
+    Run-Step $sPut { Put-App $zip $dll $ps1; Save-NotesOff }
     Run-Step $sLnk { Set-EntryPoints $mode $desk }
     Run-Step $sReg { Register-Cinder $mode $gate $desk }
     Run-Step $sBuild { First-Build }
@@ -1987,6 +1988,34 @@ function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     }
     Say-Para $t
     Say-Para "Client mods are against Discord's Terms of Service and can put your account at risk."
+}
+
+# The question about privacy notes: only at the first install, and only with a person there. A settings.json, or the runtime's
+# copy of the last good one, means that Cinder was here before: what is in there counts, and nothing is asked. $true: no notes.
+# The same words are in install.sh, installer.cpp and CinderInstaller.swift (tools/test_notes_question.py).
+$NotesQuestion = 'Do you want to see privacy notes on plugins?'
+$NotesText = "Each plugin then says if it contacts another service, sends something about you or keeps data on this computer. You can change this later in Cinder's settings."
+function Notes-File { return Join-Path (Join-Path $script:LocalAppData 'Cinder') 'settings.json' }   # (PTB and Canary use it too)
+function Ask-NotesOff {
+    if (-not $script:Interactive -or $script:InstalledVersion -or $env:CINDER_DATA_DIR) { return $false }
+    if ((Is-There (Notes-File)) -or (Is-There ((Notes-File) + '.last-good.json'))) { return $false }
+    Section $NotesQuestion
+    Say-Para $NotesText
+    return (Menu 'Show privacy notes?' 1 @('Yes (recommended)', 'No')) -eq 2
+}
+# Only a "no" is written: without a setting Cinder shows them. Never over a file that is there by now.
+function Save-NotesOff {
+    if (-not $script:NotesOff) { return }
+    $file = Notes-File
+    Act "write $file (privacy notes on plugins: off)" {
+        $text = [Text.Encoding]::ASCII.GetBytes('{"plugins":{"Cinder":{"privacyNotes":false}}}' + "`n")
+        try { $f = New-Object IO.FileStream $file, ([IO.FileMode]::CreateNew) }
+        catch { Log "the answer about privacy notes was not saved, so they show: $_"; return }
+        $ok = $false
+        try { $f.Write($text, 0, $text.Length); $f.Flush($true); $ok = $true }
+        catch { Log "the answer about privacy notes was not saved, so they show: $_" }
+        finally { $f.Dispose(); if (-not $ok) { try { [IO.File]::Delete($file) } catch { } } }
+    }
 }
 
 # TEXT as lines of at most 92 characters, indented by two spaces.
