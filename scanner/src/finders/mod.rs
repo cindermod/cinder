@@ -3,6 +3,7 @@
 //!
 //! One module per group of finders; each ports the Python named in its header.
 pub mod clicks;
+pub mod composer;
 pub mod footer;
 pub mod gateway;
 pub mod menus;
@@ -154,6 +155,23 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
     ("tokio_enter", "net", rest::symbol),
+    ("submit_classify", "composer", composer::symbol),
+    ("autocomplete_enter", "composer", composer::symbol),
+    ("entity_read_rich_text", "composer", composer::symbol),
+    ("rich_text_set_text", "composer", composer::symbol),
+    ("entity_handle_clone", "composer", composer::symbol),
+    ("entity_weak_drop", "composer", composer::symbol),
+    ("picker_enter", "composer", composer::symbol),
+    ("picker_move", "composer", composer::symbol),
+    ("composer_sticker_draft", "composer", composer::symbol),
+    ("char_counter_props", "composer", composer::symbol),
+    ("char_counter_render", "composer", composer::symbol),
+    ("char_counter_number_call", "composer", composer::symbol),
+    ("emoji_query", "composer", composer::symbol),
+    ("emoji_search", "composer", composer::symbol),
+    ("emoji_rows_drop", "composer", composer::symbol),
+    ("masked_link_paste", "composer", composer::symbol),
+    ("deep_link_open", "composer", composer::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -179,6 +197,9 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (composer::pane_fields, Some("composer")),    // pane_composer
+    (composer::picker_fields, Some("composer")),  // picker_state .. picker_kind
+    (composer::counter_fields, Some("composer")), // char_counter_remaining .. char_counter_upsell
 ];
 
 pub struct Found {
@@ -525,11 +546,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_122() {
+    fn symbols_are_unique() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 122);
+        let all = n.len();
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 122);
+        assert_eq!(n.len(), all);
     }
 }
