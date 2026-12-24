@@ -51,7 +51,7 @@ broken.
 | Replacing Discord's own icons (`@api/Assets`) | off, says so | - | - | **Only on Windows** |
 | Sentences on the loading screen | off, says so | - | - | **Only on Windows** |
 | Sounds, speech, tray | not testable here | no sound card, no tray | - | Written for both |
-| Updates | not seen | there is no release to update to; the Updater page names the command | - | Linux: `cinder --update`. Windows: checks every 6 hours and asks |
+| Updates | not seen | there is no release to update to; the Updater page names the command | - | Both check every 6 hours and ask, on Linux when Discord starts. Installed from a checkout: `cinder --update` |
 | `cinder --doctor` | works | names the helpers that are missing (zenity, xdg-open) | any | Windows has its own |
 
 ## Plugins
@@ -179,7 +179,7 @@ broken.
 | Unindent | works | the code is moved left | 2.0.102170 | Same |
 | UnitConverter | works | Convert Units in the menu, then the converted line | 2.0.102170 | Same code. Not checked on Windows |
 | UnsuppressEmbeds | works | both ways | both | Same |
-| Updater | partly | its page with the version. No release exists to update to | 2.0.102170 | Other way: Linux updates with `cinder --update` |
+| Updater | partly | its page with the version. No release exists to update to | 2.0.102170 | Same for a release: it asks, or updates by itself. Installed from a checkout: `cinder --update` |
 | UpsideDownText | works | sent upside down | 2.0.102170 | Same code. Not checked on Windows |
 | UserMessagesPronouns | works | after the time | 2.0.102170 | Same code. Not checked on Windows |
 | UserVoiceShow | works | the icon in the member list and DMs | both | Same |

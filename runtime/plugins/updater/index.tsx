@@ -257,7 +257,7 @@ function Notes({ view }: { view: View; }) {
     // (headings bold, list dashes kept).
     const lines = (view.notes ?? "").split(/\r?\n/).filter((l, i, a) => l.trim() || (i > 0 && a[i - 1].trim()));
     return (
-        <Card className={Margins.top16}>
+        <Card defaultPadding className={Margins.top16}>
             <Heading tag="h5">{`What's new in Cinder ${view.latest}`}</Heading>
             <Flex flexDirection="column" gap={2} className={Margins.top8}>
                 {lines.map((l, i) => /^#+\s/.test(l)
@@ -283,7 +283,6 @@ export function UpdaterPage() {
         N.requestRedraw?.();
     };
     const label = LABELS[view.action ?? "check"];
-    const canSwitch = !!info?.installed && info.mode !== "off";
     return (
         <section>
             <Heading tag="h4">Version</Heading>
@@ -301,21 +300,21 @@ export function UpdaterPage() {
             </Flex>
             <Notes view={view} />
 
-            <div className={Margins.top16}>
+            {info?.installed && <div className={Margins.top16}>
                 <FormSwitch
                     title="Automatically update"
-                    description={info?.mode === "off"
+                    description={info.mode === "off"
                         ? "Updates are off in launcher.json (\"updates\": \"off\")."
                         : `Download updates automatically and install them ${installsWhen(info)}. With this off, as it is by default, Cinder tells you about an update and installs it only after you select Update now.`}
-                    value={info?.mode === "auto"}
-                    disabled={!canSwitch}
+                    value={info.mode === "auto"}
+                    disabled={info.mode === "off"}
                     onChange={(v: boolean) => {
                         if (!N.updateSetMode?.(v ? "auto" : "notify")) showToast("Cinder couldn’t save your update preference in launcher.json. Check Cinder’s log for details.", Toasts.Type.FAILURE);
                         N.requestRedraw?.();
                     }}
                     hideBorder
                 />
-            </div>
+            </div>}
         </section>
     );
 }
