@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // ShowAllMessageButtons: always show the message hover bar's extra buttons, as if Shift were held.
 //
 // Phoenix (2.0.101321): HoverBar::render (0xa11fd35)(props, window, ...) draws the bar. Its extra
@@ -19,6 +22,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 bool cinder_js_message_extra_kinds(std::string& out);   // core/js.cpp
 
 namespace {
@@ -101,7 +105,7 @@ void start() {
     g_vec = ptr - 8;   // RawVec: cap, then the pointer and the length
     g_delete_only = del;
     MH_STATUS st = MH_CreateHook(p, (void*)&render_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p);
     vp_log("ShowAllMessageButtons: hover bar hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
 }
 

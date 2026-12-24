@@ -12,6 +12,7 @@
 // RequestOpts (0x2a0 bytes) has the Windows layout and defaults: checked against the typing
 // route's inline initialisation on mac-2.0.101652.
 #include "core/platform.h"
+#include "core/js.h"
 #include "core/rest.h"
 #include "core/symbols.h"
 #include "platform/mac/guard_mac.h"
@@ -30,6 +31,7 @@
 #include <string>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 void cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);   // platform/mac/http_mac.cpp
 const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
@@ -55,7 +57,6 @@ std::atomic<bool> g_ready{false};
 std::atomic<bool> g_broken{false};
 Handle g_handle = {2, nullptr};
 std::atomic<void*> g_client{nullptr};
-void* g_client_slot = nullptr;
 std::mutex g_capture_mu;
 
 struct Job {
@@ -63,6 +64,7 @@ struct Job {
     std::string path, body;
     RestDone done;
     std::string content_type;   // "" for JSON; read by Phoenix while the request runs
+    uint64_t may_change = 0, asked_ms = 0;
 };
 std::mutex g_mu;
 std::condition_variable g_cv;
@@ -145,9 +147,10 @@ void log_fault(const char* what) {
     int exc;
     unsigned long long pc, addr;
     mac_guard_last_fault(&exc, &pc, &addr);
-    uint8_t* base = cinder_exe_base();
-    vp_log("rest: %s faulted (exception %d at +%#llx, address %#llx), REST off", what, exc,
-           base && pc >= (unsigned long long)base ? pc - (unsigned long long)base : pc, addr);
+    const unsigned long long lo = (unsigned long long)cinder_exe_base(), hi = (unsigned long long)cinder_exe_end();
+    char at[32] = "outside Discord's program";
+    if (lo && pc >= lo && pc < hi) snprintf(at, sizeof at, "at +%#llx", pc - lo);
+    vp_log("rest: %s faulted (exception %d %s, %s), REST off", what, exc, at, addr < 0x10000 ? "near address 0" : "elsewhere");
 }
 
 // Err payload of an API error (variant 1): i64 code at +0x10, message String {cap, ptr, len} at
@@ -180,25 +183,45 @@ std::string json_str(const char* s) {
 void finish(Job& j, int status, std::string body, std::string error) {
     if (j.done) j.done(status, std::move(body), std::move(error));
 }
+bool finished(Job& j, int status, std::string body, std::string error) {
+    finish(j, status, std::move(body), std::move(error));
+    return true;
+}
 
-void run(Job& j) {
-    if (g_broken) return finish(j, 0, {}, "REST is off after an earlier failure");
-    if (!g_client.load()) return finish(j, 0, {}, "Phoenix has not sent a request yet");
-    if (g_get_only && j.method != 1) return finish(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
+// False: nothing was done, as an account began to sign in just now.
+bool run(Job& j) {
+    if (g_broken) return finished(j, 0, {}, "REST is off after an earlier failure");
+    if (!g_client.load()) return finished(j, 0, {}, "Phoenix has not sent a request yet");
+    if (g_get_only && j.method != 1) return finished(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
     uint8_t method[24] = {};
     method[0] = (uint8_t)j.method;
     uint8_t* opts = (uint8_t*)malloc(kOptsSize);
-    if (!opts) return finish(j, 0, {}, "out of memory");
+    if (!opts) return finished(j, 0, {}, "out of memory");
     default_opts(opts);
     if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
         free(opts);
-        return finish(j, 0, {}, "no body support");
+        return finished(j, 0, {}, "no body support");
+    }
+    // What the request reads the client through (rest_request's &Client): it keeps this address, and reads it at every poll
+    // and try. So each request has its own, which rest_capture doesn't change, and it lives as long as the request: that is
+    // polled and freed here, and one that faulted is never touched again.
+    void* client;
+    ChangeTurn turn;
+    {
+        std::lock_guard<std::mutex> lk(g_capture_mu);
+        client = g_client.load();
+        turn = rest_turn(j, plat::now_ms());   // (it waited, and the accounts may have changed meanwhile)
+    }
+    if (turn != ChangeTurn::go) {
+        free(opts);
+        if (turn == ChangeTurn::wait) return false;
+        return finished(j, 0, {}, kRestHeld);
     }
     uint8_t* fut = nullptr;
-    if (!mac_guarded([&] { fut = g_request(&g_client_slot, method, j.path.data(), j.path.size(), nullptr, opts); }) || !fut) {
+    if (!mac_guarded([&] { fut = g_request(&client, method, j.path.data(), j.path.size(), nullptr, opts); }) || !fut) {
         g_broken = true;
         log_fault("rest_request");
-        return finish(j, 0, {}, "request failed");   // opts leaked on purpose: the future may hold it
+        return finished(j, 0, {}, "request failed");   // opts leaked on purpose: the future may hold it
     }
     int64_t out[0x12] = {};
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -254,9 +277,9 @@ void run(Job& j) {
         log_fault("freeing a request");
     }
     if (ok && !g_broken) free(opts);   // after the future: it borrowed opts
-    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, j.path.substr(0, j.path.find('?')).c_str(), status, body.size(),
+    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
            error.empty() ? "" : ", ", error.c_str());
-    finish(j, status, std::move(body), std::move(error));
+    return finished(j, status, std::move(body), std::move(error));
 }
 
 void worker() {
@@ -276,11 +299,15 @@ void worker() {
         Job j;
         {
             std::unique_lock<std::mutex> lk(g_mu);
-            g_cv.wait(lk, [] { return !g_jobs.empty(); });
-            j = std::move(g_jobs.front());
-            g_jobs.pop_front();
+            size_t i;
+            while (g_cv.wait(lk, [] { return !g_jobs.empty(); }), (i = rest_next(g_jobs, plat::now_ms())) == g_jobs.size())
+                g_cv.wait_for(lk, std::chrono::milliseconds(50));   // all of them wait for a login
+            j = std::move(g_jobs[i]);
+            g_jobs.erase(g_jobs.begin() + (std::ptrdiff_t)i);
         }
-        run(j);
+        if (run(j)) continue;
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_jobs.push_front(std::move(j));
     }
 }
 
@@ -296,10 +323,11 @@ void* read_client(const uint8_t* future) {
 // From http_mac.cpp's poll hook, on a Phoenix tokio worker (see core/rest.cpp).
 void rest_capture(const uint8_t* future) {
     if (!g_ready) return;
+    const uint64_t accounts = cinder_js_accounts_epoch();
     void* inner = read_client(future);
-    if (!inner || inner == g_client.load()) return;
-    std::lock_guard<std::mutex> lk(g_capture_mu);
-    if (inner == g_client.load()) return;
+    if (!inner) return;
+    std::lock_guard<std::mutex> lk(g_capture_mu);   // the client and what is known about it change together (run)
+    if (inner == g_client.load()) return cinder_js_rest_client_seen(accounts, inner);
     if (g_handle.tag == 2) {
         Handle h = {2, nullptr};
         cinder_call_sret(g_try_current, &h, nullptr, 0);
@@ -307,9 +335,9 @@ void rest_capture(const uint8_t* future) {
         g_handle = h;   // a clone: that reference is ours to keep
     }
     __atomic_fetch_add((int64_t*)inner, 1, __ATOMIC_RELAXED);   // ArcInner strong count; never released
-    g_client_slot = inner;
     void* was = g_client.exchange(inner);
     vp_log("rest: %s Phoenix's REST client", was ? "switched to another" : "captured");
+    cinder_js_rest_client_seen(accounts, inner);
 }
 
 void rest_mac_install() {
@@ -340,7 +368,7 @@ bool path_ok(const std::string& p) {
 }
 
 void cinder_rest(int method, const std::string& path, const std::string& body, RestDone done,
-                 const std::string& content_type) {
+                 const std::string& content_type, uint64_t may_change) {
     if (!g_ready || !path_ok(path)) {
         if (done) done(0, {}, g_ready ? "bad path" : "RestAPI is not available");
         return;
@@ -358,6 +386,6 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
         if (done) done(0, {}, "too many requests queued");
         return;
     }
-    g_jobs.push_back({method, path, body, std::move(done), content_type});
+    g_jobs.push_back({method, path, body, std::move(done), content_type, may_change, plat::now_ms()});
     g_cv.notify_one();
 }

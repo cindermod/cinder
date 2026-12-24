@@ -331,6 +331,90 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     [a, b, c].map(view); await wait(0);
     check("no longer excluded: asked for, also the one whose answer came while it was", [asked(), answers.length], [[idOf(c), idOf(c)], 1]);
 
+    // Cinder's MessageStore keeps deleted messages, and a row can still hold the message as it was before.
+    await again();
+    const [queued, pending, shared] = links.slice(12, 15);
+    const remove = m => gw("MESSAGE_DELETE", { channel_id: m.channel_id, id: m.id });
+    for (const m of [queued, pending, shared]) gw("MESSAGE_CREATE", m);
+    view(queued); view(pending);
+    await wait(0);
+    check("only the newest request is in flight", asked(), [idOf(pending)]);
+    remove(queued); remove(pending);
+    await reply();
+    check("discard the reply after the source was deleted", messageCache.has(`${GEN}:${idOf(pending)}`), false);
+    await wait(1500);
+    check("skip the queued link when its source is deleted", asked(), [idOf(pending)]);
+
+    await again();
+    const other = msg("430000000000000002", GEN, shared.content);
+    view(shared); view(other);
+    remove(shared);
+    await wait(0);
+    check("a second live source still needs the preview", asked(), [idOf(shared)]);
+    await reply();
+    check("the live source has a preview", view(other)?.text.includes("linked"), true);
+    check("and so has the deleted one, where MessageLogger keeps it", view(MessageStore.getMessage(GEN, shared.id))?.text.includes("linked"), true);
+
+    await again();
+    const late = links[15];
+    gw("MESSAGE_CREATE", late); remove(late);
+    view(late); view(MessageStore.getMessage(GEN, late.id));
+    await wait(0);
+    check("a message that is drawn after it was deleted asks for nothing", asked(), []);
+
+    // A moderator deletes many at once: one event for all.
+    await again();
+    const [waiting, sent] = [msg("430000000000000003", GEN, links[16].content), msg("430000000000000004", GEN, links[17].content)];
+    for (const m of [waiting, sent]) { gw("MESSAGE_CREATE", m); view(m); }
+    await wait(0);
+    gw("MESSAGE_DELETE_BULK", { channel_id: GEN, ids: [waiting.id, sent.id, "1"] });
+    await reply();
+    check("deleted with others: the answer isn't kept", messageCache.size, 0);
+    await wait(1500);
+    check("and the link that waited isn't asked for", asked().length, 1);
+    gw("MESSAGE_DELETE_BULK", { channel_id: GEN });   // never seen, but must not break the store
+
+    // The store keeps the newest 100 messages of a chat: older ones that are still drawn can be deleted too.
+    const BUSY = "100000000000000013";
+    gw("CHANNEL_CREATE", { id: BUSY, type: 0, name: "busy", guild_id: G });
+    let newest = 440000000000000000n;
+    const evict = () => { for (let i = 0; i < 101; i++) gw("MESSAGE_CREATE", msg(String(newest++), BUSY, "newer")); };
+    let source = 410000000000000000n;
+    for (const [how, gone] of [["one by one", ms => ms.forEach(remove)], ["at once", ms => gw("MESSAGE_DELETE_BULK", { channel_id: BUSY, ids: ms.map(m => m.id) })]]) {
+        await again();
+        C.setSelected(BUSY);
+        const [waits, sends, twice] = [19, 20, 21].map(i => msg(String(source++), BUSY, links[i].content));
+        const lives = msg(String(source++), BUSY, twice.content);
+        for (const m of [twice, lives, waits, sends]) { gw("MESSAGE_CREATE", m); view(m); }
+        await wait(0);
+        evict();
+        check(`the store dropped them, then they are deleted ${how}`, [waits, sends, twice].map(m => MessageStore.getMessage(BUSY, m.id)), [undefined, undefined, undefined]);
+        gone([waits, sends, twice]);
+        await reply();
+        check("the answer isn't kept", [asked(), messageCache.size], [[idOf(sends)], 0]);
+        view(waits); view(sends);              // their rows are drawn once more before they go
+        await wait(1500);
+        check("the one that waited isn't asked for, one that another message links is", asked(), [idOf(sends), idOf(twice)]);
+        await reply();
+        check("and that one has its preview", view(lives)?.text.includes("linked"), true);
+        await wait(1500);
+        check("nothing else is asked for", asked().length, 2);
+        C.setSelected(GEN);
+    }
+
+    // The same link in a message that comes while the request is under way.
+    await again();
+    const first = msg("430000000000000005", GEN, links[18].content), second = msg("430000000000000006", GEN, links[18].content);
+    for (const m of [first, second]) gw("MESSAGE_CREATE", m);
+    view(first);
+    await wait(0);
+    view(second);
+    remove(first);
+    await reply();
+    check("the message that came later has the preview", view(second)?.text.includes("linked"), true);
+    await wait(1500);
+    check("asked for once", asked().length, 1);
+
     // ---- the same link in two chats ----
     await again();
     globalThis.__native.rest = rest;
@@ -349,5 +433,30 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     C.setSelected(DM); view(there); C.setSelected(GEN);
     await wait(3000);
     check("wanted by both, back in the first: asked for", [asked().length, view(here)?.text.includes("linked")], [2, true]);
+}
+// Pictures marked as spoilers: covered, and not even loaded, until they are clicked.
+{
+    const png = (n, extra = {}) => ({ id: n, content_type: "image/png", filename: `${n}.png`, url: `https://cdn.discordapp.com/attachments/1/2/${n}.png`, width: 400, height: 200, ...extra });
+    const shows = id => view(msg("4000000000000009" + id, GEN, link(GEN, "4100000000000000" + id)));
+    const cover = v => v.text.filter(t => t.includes("Spoiler, click to show")).length;
+    const pics = v => v.img.filter(u => u.includes("/attachments/") || u.includes("example.com"));
+    const click = el => {
+        if (el == null || typeof el !== "object") return false;
+        if (Array.isArray(el)) return el.some(click);
+        if (typeof el.type === "function") return click(el.type(el.props ?? {}));
+        if (el.props?.onClick) { el.props.onClick(); return true; }
+        return click(el.props?.children);
+    };
+    gw("MESSAGE_CREATE", msg("410000000000000011", GEN, "", { attachments: [png("open"), png("flag", { flags: 8 }), png("name", { filename: "SPOILER_name.png" })] }));
+    check("a spoiler by its flag and one by its name are covered, the open one is not", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png"], 2]);
+    const el = Plugin.renderMessageAccessory({ message: msg("400000000000000911", GEN, link(GEN, "410000000000000011")) });
+    check("a click", click(el), true);
+    check("shows that one and leaves the other covered", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png", "flag.png"], 1]);
+    const embed = url => ({ type: "image", url, thumbnail: { url, width: 100, height: 100 } });
+    gw("MESSAGE_CREATE", msg("410000000000000012", GEN, "look ||https://example.com/a.png|| and https://example.com/b.png", { embeds: [embed("https://example.com/a.png"), embed("https://example.com/b.png")] }));
+    check("a picture from a link in hidden text is covered, the other link's is not", [pics(shows("12")), cover(shows("12"))], [["https://example.com/b.png"], 1]);
+    stored.set("MessageLinkEmbeds.automodEmbeds", JSON.stringify("always"));
+    gw("MESSAGE_CREATE", msg("410000000000000013", GEN, "", { attachments: [png("small", { flags: 8 })] }));
+    check("the small preview covers it too", [pics(shows("13")), cover(shows("13"))], [[], 1]);
 }
 done();

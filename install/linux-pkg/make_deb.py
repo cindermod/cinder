@@ -28,7 +28,7 @@ INSTALL_SH = os.path.join(os.path.dirname(HERE), "install.sh")
 PACKAGE = "cinder-setup"
 # brotli: Discord ships Phoenix brotli-compressed. With a decoder there install.sh never needs a
 # venv (python3-venv), and the scanner is cinder-scan, so Python needs no packages at all.
-DEPENDS = "python3 (>= 3.9), python3-brotli | brotli, curl | wget, tar, zenity"
+DEPENDS = "python3 (>= 3.9), python3-brotli | brotli, curl | wget, openssh-client, tar, zenity"
 MTIME = 0   # fixed, so the same inputs give the same .deb
 
 

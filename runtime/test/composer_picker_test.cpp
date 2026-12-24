@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include "core/hook_batch.h"
 #include "core/symbols.h"
 
 bool composer_install();
@@ -32,10 +33,14 @@ void vp_log(const char*, ...) {}
 uint8_t* cinder_exe_base() { return g_exe; }
 uint8_t* cinder_symbol_opt(const char* name) { auto i = g_symbols.find(name); return i == g_symbols.end() ? nullptr : g_exe + i->second; }
 int64_t cinder_field_opt(const char* name, int64_t absent) { auto i = g_fields.find(name); return i == g_fields.end() ? absent : i->second; }
-bool cinder_js_run_command(const std::string&, uint64_t) { return false; }
+int cinder_js_run_command(const std::string&, uint64_t) { return 0; }
+bool cinder_js_too_long_command(const std::string&) { return false; }
+int cinder_js_pre_send(const std::string&, uint64_t) { return 0; }
+void cinder_set_composer_at_enter(bool) {}
 bool cinder_js_refuse_send(const std::string&, uint64_t) { return false; }
 bool cinder_js_has_command(const std::string& t) { return t == "/preview" || t.rfind("/preview ", 0) == 0; }
 std::string ui_inject_draft() { return "/preview stale"; }   // must not be what decides
+bool ui_inject_box_text(const void*, void*, std::string*) { return false; }
 bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
     g_reads++;
     if (!g_readable || pane != g_pane || cx != kCx) return false;
@@ -65,7 +70,9 @@ static uint64_t __fastcall phoenix_move(uint8_t* pane, int64_t delta, uint64_t c
 }
 
 static std::map<void*, std::pair<void*, bool>> g_hooks;
+static const char* g_refuse = "";   // the hook MinHook doesn't make
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
+    if (target == cinder_symbol_opt(g_refuse)) return MH_ERROR_MEMORY_ALLOC;
     g_hooks[target] = {detour, false};
     if (target == cinder_symbol_opt("picker_enter")) *orig = (void*)&phoenix_enter;
     if (target == cinder_symbol_opt("picker_move")) *orig = (void*)&phoenix_move;
@@ -73,6 +80,13 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
 }
 MH_STATUS WINAPI MH_EnableHook(LPVOID target) { g_hooks.at(target).second = true; return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "status"; }
+MH_STATUS cinder_enable_hook(void* target, const char*) { return MH_EnableHook(target); }
+void cinder_hooks_when_out(void*, void (*)()) {}
+// The two hooks of the picker are one unit, broken when one of them couldn't be made.
+static int g_unit = 0, g_units = 0, g_broken = 0;
+void cinder_hooks_unit_begin() { g_unit++; g_units++; }
+void cinder_hooks_unit_end() { g_unit--; }
+void cinder_hooks_unit_fail() { g_broken += g_unit > 0; }
 
 static bool hooked(const char* name) {
     auto i = g_hooks.find(cinder_symbol_opt(name));
@@ -109,6 +123,16 @@ int main() {
     g_fields = fields;
     CHECK(composer_install());
     CHECK(hooked("picker_enter") && hooked("picker_move"));
+    CHECK(g_units == 1 && g_unit == 0 && g_broken == 0);
+    for (const char* refused : {"picker_enter", "picker_move"}) {
+        g_hooks.clear();
+        g_broken = 0;
+        g_refuse = refused;
+        CHECK(composer_install() && g_broken == 1 && !hooked("picker_enter") && !hooked("picker_move"));
+    }
+    g_refuse = "";
+    g_hooks.clear();
+    CHECK(composer_install() && hooked("picker_enter") && hooked("picker_move"));
 
     // A Cinder command typed in full goes before the row Phoenix highlighted by itself (#406).
     type("/preview a");

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // AlwaysExpandRoles: profile role lists start expanded, with a working "Collapse Roles" button, as
 // Vencord's (it defaults the expanded state to true).
 //
@@ -18,14 +21,21 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
 using u64 = uint64_t;
 #define ARGS12 u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12
 #define PASS12 a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12
-using fn_t = u64(__fastcall*)(ARGS12);
-fn_t g_count_orig = nullptr, g_section_orig = nullptr;
+// The section takes 13 (2.0.101321 to 2.0.102154): with 12 the last one only arrived where the
+// compiler made the call a jump. 16 leaves room (phxpatch.HOOK_ARGS refuses a section with more).
+#define ARGS16 ARGS12, u64 a13, u64 a14, u64 a15, u64 a16
+#define PASS16 PASS12, a13, a14, a15, a16
+using count_t = u64(__fastcall*)(ARGS12);
+using section_t = u64(__fastcall*)(ARGS16);
+count_t g_count_orig = nullptr;
+section_t g_section_orig = nullptr;
 thread_local bool t_armed = false;
 
 
@@ -40,12 +50,12 @@ u64 __fastcall count_hook(ARGS12) {
     return g_count_orig(PASS12);
 }
 
-u64 __fastcall section_hook(ARGS12) {
+u64 __fastcall section_hook(ARGS16) {
     if (t_armed) {
         t_armed = false;
         if ((a10 & 0xff) <= 1) a10 ^= 1;
     }
-    return g_section_orig(PASS12);
+    return g_section_orig(PASS16);
 }
 
 void start() {
@@ -54,11 +64,13 @@ void start() {
     uint8_t* count = cinder_symbol_opt("profile_roles_count");
     uint8_t* section = cinder_symbol_opt("profile_roles_section");
     if (!count || !section) { vp_log("AlwaysExpandRoles: profile roles not found on this build"); return; }
-    // The section hook first, so the helper never arms a flag nobody clears.
+    // The section hook first, so the helper never arms a flag nobody clears; in the start's batch
+    // the two go in together or not at all.
+    HookUnit unit;
     MH_STATUS st = MH_CreateHook(section, (void*)&section_hook, (void**)&g_section_orig);
-    if (st == MH_OK) st = MH_EnableHook(section);
+    if (st == MH_OK) st = cinder_enable_hook(section);
     if (st == MH_OK) st = MH_CreateHook(count, (void*)&count_hook, (void**)&g_count_orig);
-    if (st == MH_OK) st = MH_EnableHook(count);
+    if (st == MH_OK) st = cinder_enable_hook(count);
     vp_log("AlwaysExpandRoles: hooks %s", MH_StatusToString(st));
 }
 

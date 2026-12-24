@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaults, settings } from './settings.mjs';
 
@@ -28,7 +29,16 @@ export function server({ owner, file, request = fetch }) {
   // Backfill new fields on history and preserve them for older editor clients.
   function upgrade(value, base = defaults) {
     const { mapReviews, announcementType, announcementTitle, announcementEnabled } = base;
-    return settings({ mapReviews, announcementType, announcementTitle, announcementEnabled, ...value });
+    const { pluginAuthors, pluginCredits } = base;
+    return settings({
+      mapReviews,
+      announcementType,
+      announcementTitle,
+      announcementEnabled,
+      pluginAuthors,
+      pluginCredits,
+      ...value,
+    });
   }
   for (const record of history) record.settings = upgrade(record.settings);
   const api = createServer(async (req, res) => {
@@ -52,10 +62,16 @@ export function server({ owner, file, request = fetch }) {
       const get = req.method === 'GET';
       if (get && pathname === '/api/site') {
         const { revision, at, settings: site } = history[0];
-        const settings =
-          site.announcementEnabled && site.announcement.trim()
-            ? site
-            : { ...site, announcement: '', announcementTitle: '' };
+        const settings = { ...site };
+        if (!site.announcementEnabled || !site.announcement.trim())
+          Object.assign(settings, { announcement: '', announcementTitle: '' });
+        // The editor keeps the name and link of an author who isn't shown. Nobody else gets them.
+        settings.pluginAuthors = Object.fromEntries(
+          Object.entries(site.pluginAuthors).map(([id, author]) => [
+            id,
+            author.show === 'shown' ? author : { name: '', link: '', show: author.show },
+          ]),
+        );
         return send(200, { revision, at, settings });
       }
       if (get && pathname === '/api/auth/login') {
@@ -173,7 +189,8 @@ export function server({ owner, file, request = fetch }) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  server({ owner: process.env.CINDER_OWNER_ID, file: '/var/lib/site/history.json' }).listen(
+  // systemd sets STATE_DIRECTORY for a service with StateDirectory=.
+  server({ owner: process.env.CINDER_OWNER_ID, file: join(process.env.STATE_DIRECTORY, 'history.json') }).listen(
     37194,
     '127.0.0.1',
   );

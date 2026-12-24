@@ -1,0 +1,133 @@
+# Only started when Inimi says so, or whoever coordinates the release for him.
+# Started by hand before a beta (on develop) or a release (on main): builds the files from this commit, installs, updates and
+# uninstalls on a fresh Windows, and scans the final files with Windows Defender. It signs and publishes nothing, and there is
+# no key and no login here. The files are unsigned and anybody can download them, so they are kept for one day only.
+# Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/building.md).
+# Discord itself is never downloaded here: the installer works with stand-ins. A real Discord is tested in our own machine.
+name: before-release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: before-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  build-windows:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build
+        shell: cmd
+        run: |
+          call npm ci --no-audit --no-fund --prefix runtime/tools || exit /b 1
+          python -m pip install --disable-pip-version-check -r installer/requirements-build.txt || exit /b 1
+          python tools\version.py --full || exit /b 1
+          call runtime\build.cmd || exit /b 1
+          python installer\build.py || exit /b 1
+          python install\make_manifest.py --collect dist || exit /b 1
+      - name: Their hashes
+        shell: pwsh
+        run: Get-ChildItem dist -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  build-linux:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Build (Phoenix's glibc floor, and the static scanner)
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          sh runtime/tools/build_linux_release.sh
+          sh scanner/build_release.sh
+          python3 install/make_manifest.py --collect dist
+          sha256sum dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-linux
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    needs: build-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025-vs2026, windows-11-vs2026-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: The runtime builds   # qjs_smoke links what it made
+        shell: cmd
+        run: runtime\build.cmd
+      - name: Install, update, repair and uninstall with stand-ins for Discord
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'install-fixtures'
+          python install/tests/make_fixtures.py $fixtures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($shell in 'pwsh', 'powershell.exe') {
+            pwsh -NoProfile -File install/tests/run_windows.ps1 -Fixtures $fixtures -Shell $shell
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: The tests of the installer, the updater and the uninstaller
+        run: python tools/checks.py run --all --only native,ps1,py --windows-py --within 60
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-windows
+          path: final
+      - name: The final files and Windows Defender
+        run: ./install/tests/check_defender.ps1 -Folder final
