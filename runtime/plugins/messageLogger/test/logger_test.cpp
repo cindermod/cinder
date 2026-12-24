@@ -41,6 +41,7 @@ static json entry(const char* channel, const char* id) {
     return e.is_object() && e.contains(id) ? e[id] : json();
 }
 static void settings(const char* opts) {
+    Sleep(50);     // Cinder's own write may be as young as a tick of the file clock: the same time would look like no change
     FILE* f = _wfopen(L"settings_test.json", L"wb");
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
