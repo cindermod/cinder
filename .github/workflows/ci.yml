@@ -1,14 +1,17 @@
-# The suites that need no Discord: JS plugin tests, Python tests and installer dry runs (tests, about
-# a minute, on every PR and push to main), and the Linux runtime build with its C++ tests (on pushes
-# to main and by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Kept small to save
-# Actions minutes. Phoenix itself is never downloaded here. linux-runtime also keeps the Linux
-# release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's glibc floor) as an artifact for
-# 14 days, with the static cinder-scan in it: `gh run download <run> -n cinder-linux-x86_64`
-# (docs/install.md, Releasing).
+# The suites that need no Discord: JS plugin tests, Python tests and installer dry runs (tests, on
+# every PR and push to main), and the Linux runtime build with its C++ tests (on pushes to main and
+# by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Logs and artifacts are public:
+# no secrets here, and a step prints no environment. Phoenix itself is never downloaded here.
+# linux-runtime also keeps the Linux release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's
+# glibc floor) as an artifact for 14 days, with the static cinder-scan in it:
+# `gh run download <run> -n cinder-linux-x86_64` (docs/install.md, Releasing).
 name: ci
 
-# Manual-only until 2027-01-01 (Actions minutes); restore push/pull_request triggers after.
+# pull_request, not pull_request_target: code from a fork runs without secrets and with a read-only token.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:

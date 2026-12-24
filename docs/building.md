@@ -183,11 +183,11 @@ starts get the same folders in their environment, but nothing stops them from wr
 The patcher tests that can check a real Discord build look for it in `_ref/` or where
 `PHX_EXE_<build>` says, never at the installed one.
 
-`.github/workflows/ci.yml` runs them in three jobs. Until 2027-01-01 it only runs when started by hand
-(Actions → ci → Run workflow), to save Actions minutes, so run the tests yourself before a PR:
-- **tests**: the JS, Python and installer tests (about a minute);
-- **linux-runtime**: the Linux build and the C++ tests;
-- **linux-runtime-sanitize**: the same under `CINDER_SANITIZE=address,undefined`.
+`.github/workflows/ci.yml` runs them in three jobs. All three can also be started by hand (Actions → ci →
+Run workflow). Its logs are public, so a test must not print anything private:
+- **tests**: the JS, Python and installer tests, on every PR and every push to main;
+- **linux-runtime**: the Linux build and the C++ tests, on every push to main;
+- **linux-runtime-sanitize**: the same under `CINDER_SANITIZE=address,undefined`, only by hand.
 
 Commit titles aren't checked in CI; run `node tools/commit-title.mjs --range origin/main..HEAD`
 before pushing.

@@ -77,8 +77,8 @@ Milestones overlap; within each, items are in priority order.
 5. **CI**: `run_all`, `qjs_smoke`, `test_symbol_decls` and later `tsc` on every PR.
    `check` runs on stored builds where licensing and size allow.
    *Status:* `.github/workflows/ci.yml` (#110) has the JS, Python and installer tests, the Linux
-   runtime build with every C++ test, and a build under ASan and UBSan. Until 2027-01-01 it only
-   runs when started by hand, to save Actions minutes. See docs/building.md.
+   runtime build with every C++ test, and a build under ASan and UBSan. The first group runs on
+   every PR. See docs/building.md.
 6. **Safe mode**: two quick crashes in a row start Discord with plugins off, and say so; also
    `cinder --safe`.
    *Status:* #93 (merged) falls back to plain Discord after a crash loop or a known-failed build;
