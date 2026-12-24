@@ -360,7 +360,7 @@ class Env:
         self.stock, self.cinder = os.path.join(self.src_dir, "Discord.exe"), os.path.join(self.build, "Discord.exe")
         self.started, self.boxes, self.patcher_calls = [], [], []
         self.answer = cinder.IDYES
-        self.patch_result = (True, "")
+        self.patch_result: "tuple[bool, str]" = (True, "")
         self.patch_record = True   # a failure the patcher itself reports (build.json status failed)
 
     def args(self, *extra):
