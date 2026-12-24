@@ -60,7 +60,7 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Python files that are only for one system as a whole. Any other one in which every test is skipped is red.
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
-          **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
+          **{"install/tests/test_" + n + ".py": "unix" for n in "distros no_terminal ready_message real_wget update_channel".split()},
           "patcher/tests/test_linux_launcher_recovery.py": "unix", "tools/test_own_cinder.py": "unix"}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
 JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
