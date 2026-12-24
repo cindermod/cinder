@@ -72,7 +72,7 @@ def run_ps(shell, script, data):
     r = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", "-"], input=script + "\n", env=env,
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and not r.stderr.strip(), r.stderr
-    return r.stdout
+    return re.sub(r"\x1b\[\?1[hl]", "", r.stdout)     # (PowerShell on Linux switches the keypad on and off in between)
 
 
 def run_sh(script):
