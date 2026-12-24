@@ -276,6 +276,18 @@ const about = JSON.parse(s.C.endUser());
 ok("a built-in plugin's name can't be taken", caught.includes("duplicate"), caught);
 check("endUser: only what the file defined", about.map(p => [p.name, p.flux]), [["Pushy", ["READY"]]]);
 check("not required, not on by default, not hidden", [about[0].required, about[0].enabledByDefault, about[0].hidden], [false, false, false]);
+const UNCHECKED = "Not checked by Cinder. It can read your messages and act as you.", SILENT = "Doesn't say what it does with your data.";
+check("its page says that nobody checked it, and that it says nothing about data", [about[0].security, about[0].privacy], [[UNCHECKED], [SILENT]]);
+s.C.beginUser();
+s.C.definePlugin({ name: "Honest", authors: [], privacy: [], security: [{ text: "Opens a port." }] });
+check("what it says itself comes after that", JSON.parse(s.C.endUser()).map(p => [p.security, p.privacy]), [[[UNCHECKED, "Opens a port."], []]]);
+s.C.beginUser();
+s.C.definePlugin({ name: "Loud", authors: [], privacy: [5, {}, "\u200b"], security: [UNCHECKED, "One.", UNCHECKED, "Two.", "Three.", "Four.", "Five."] });
+check("the line is there once and first, and counts as one of five; a list without a text says nothing",
+    JSON.parse(s.C.endUser()).map(p => [p.security, p.privacy]), [[[UNCHECKED, "One.", "Two.", "Three.", "Four."], [SILENT]]]);
+s.C.beginUser();
+s.C.definePlugin({ name: "Mute", authors: [], privacy: [{}, null, "\u200b"], security: [] });
+check("... also when it isn't empty", JSON.parse(s.C.endUser()).map(p => p.privacy), [[SILENT]]);
 check("a built-in one keeps all of that", JSON.parse(s.C.describe()).filter(p => p.name === "BuiltIn").map(p => [p.required, p.enabledByDefault]), [[true, true]]);
 s.C.sync();
 check("off until the user switches it on", started, []);
@@ -291,10 +303,25 @@ check("one defined later, from a timer, is a user's as well", started, ["Pushy"]
 s = await session([], { errors: /Broken/ });
 s.C.beginUser();
 s.C.definePlugin({ name: "Broken", required: true, enabledByDefault: true, get description() { throw new Error("no"); } });
-check("one that can't be described isn't on by itself either", JSON.parse(s.C.endUser()).map(p => [p.name, p.required, p.enabledByDefault]), [["Broken", false, false]]);
+check("one that can't be described isn't on by itself either", JSON.parse(s.C.endUser()).map(p => [p.name, p.required, p.enabledByDefault, p.security]), [["Broken", false, false, [UNCHECKED]]]);
 
 // ---- core/js.cpp: a user plugin's code comes from what the user allowed, and the engine never gets its path
 const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n");
+// core/plugin_notes.h says it itself (user_plugins_test.cpp runs that), and goes by the file, not by describe().
+{
+    const src = f => fs.readFileSync(path.join(R, f), "utf8").replace(/\r\n/g, "\n"), notes = src("core/plugin_notes.h"), registers = core.slice(core.indexOf("\nvoid register_plugins() {"));
+    ok("the core has the same two lines", notes.includes(`kUnchecked = "${UNCHECKED}"`) && notes.includes(`kSilent = "${SILENT}"`));
+    // (userplugins::Loader::page decides which plugins are the user's: user_plugins_test.cpp runs it)
+    ok("Cinder's own plugins are described before the user's files run", /describe_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
+    ok("the loader makes the page, and an entry it doesn't mark counts as a user's", /list = g_user_plugins\.page\(g_own_plugins, now\);/.test(registers) && registers.includes('plugin_notes::read(p, p.value("user", true))'));
+    ok("a file whose name has a control character is left out", /if \(!userplugins::good_name\(name\)\) \{[^}]*continue;/.test(core.slice(core.indexOf("\nvoid load_user_plugins("))));
+    ok("no note is read as text before it is known to be one", !/\["(?:privacy|security)"\]/.test(registers));
+    const page = src("ui/native_page.cpp"), part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
+    for (const [what, text] of [["card", part("void plugin_card(", "\n}\n")], ["open plugin", part("void plugin_head(", "\n}\n")]])
+        ok(`${what}: the line stands above the description`, text.indexOf("p.unchecked") > 0 && text.indexOf("p.unchecked") < text.indexOf("p.description"));
+    ok("the old window as well", /if \(p\.unchecked\) says \+=[^]*widen\(says \+ p\.description\)/.test(src("ui/settings_ui.cpp")));
+    ok("a long description is cut", /d\.description = keep\(plugin_notes::short_text\(/.test(registers));
+}
 const body = start => { const from = core.indexOf(start); return from < 0 ? "" : core.slice(from, core.indexOf("\n}\n", from)); };
 const loader = body("JSModuleDef* module_loader("), run = body("userplugins::Host user_plugin_host()");
 check("an import is looked up in the allowed files, never on the disk", [loader.includes("g_user_files.find("), /read_file|upath/.test(loader)], [true, false]);
