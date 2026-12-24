@@ -65,6 +65,8 @@ HWND front() {
     if (!w || !GetWindowThreadProcessId(w, &pid) || pid != GetCurrentProcessId()) return nullptr;
     HWND root = GetAncestor(w, GA_ROOTOWNER);
     if (root) w = root;
+    wchar_t cls[32] = {};   // (not a window of Cinder's own)
+    if (!GetClassNameW(w, cls, 32) || wcscmp(cls, L"Zed::Window") != 0) return nullptr;
     return IsWindowVisible(w) && !IsIconic(w) ? w : nullptr;
 }
 
@@ -102,6 +104,7 @@ DWORD WINAPI walk(void* arg) {
             if (w == WAIT_OBJECT_0 || w == WAIT_FAILED) break;
             MSG m;
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+            if (!IsWindow(win)) break;   // something closed it: the next "on" makes a new one
             if (w != WAIT_TIMEOUT) continue;
             HWND discord = front();
             RECT area;
