@@ -103,6 +103,7 @@ has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
 has linux-uninstall-purge "A real run would also delete settings, plugins, themes and logs."
 lacks linux-uninstall-purge "were deleted"
 has linux-no-phoenix "Cinder works with this version of Discord"
+lacks linux-no-phoenix "privacy notes"   # nobody is there to ask
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
 has linux-no-phoenix "Discord shows \"No Access\" after you log in"
@@ -820,6 +821,9 @@ has linux-window "Install Cinder 0."
 has linux-window "Cinder will:"
 has linux-window "Good to know: Cinder runs on Discord's new desktop app"
 has linux-window "--ok-label=Install"
+# the stand-in presses the OK button, which says "No" there
+has linux-window "Do you want to see privacy notes on plugins?"
+has linux-window "--ok-label=No --cancel-label=Yes --default-cancel"
 has linux-window "ZENITY --progress --pulsate --title=Cinder --width=420 --text=Checking for the newest Cinder..."
 has linux-window "download Discord's new desktop app (2.0."
 # the progress window shows the whole list: done, the current step with its detail line, and the rest
@@ -836,6 +840,7 @@ lacks linux-window "ZENITY --error"
 with_env ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
 has linux-window-cancel " cancelled"
 lacks linux-window-cancel "ZENITY --error"
+lacks linux-window-cancel "privacy notes"
 lacks linux-window-cancel "ZENITY --progress --title=Cinder --width=520"
 wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
