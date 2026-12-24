@@ -846,6 +846,7 @@ nav .install-link:hover { background:#ffd094 }
 }
 .step-bar ol a[aria-current] { color:#28182a; background:#ffb467; border-color:#ffb467 }
 .step-bar > a { display:inline-flex; align-items:center; min-height:44px; margin-left:auto }
+.step-bar .quiet { font-size:inherit; font-weight:inherit }
 .step-body { display:grid; grid-template-columns:minmax(0,1fr); gap:28px }
 .step-text { max-width:78ch }
 .step-text h2:first-child { margin-top:0 }
@@ -964,11 +965,28 @@ li[aria-selected] > .code-said { color:white }
 .place li code { padding:1px 6px; background:#1d2244; border-radius:6px }
 .place small { display:block; color:var(--sub); font-size:.94rem }
 .copy { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 6px }
-.copy code { white-space:nowrap; overflow-x:auto; max-width:100% }
+.copy code, .todo .copy code { white-space:nowrap; overflow-x:auto; max-width:100% }
 .course-fields { display:grid; gap:12px; margin-bottom:16px }
 .course-fields label { color:var(--sub); font-size:.94rem }
 .course-fields input { margin-top:5px }
-.turn-buttons { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px }
+.course-fields small { display:block; margin-top:5px }
+.course-fields .bad { color:#ffc2b0 }
+.turn-buttons { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:16px }
+.turn-buttons .reference { display:inline-flex; align-items:center; min-height:44px; padding:0 8px }
+.choices { display:grid; gap:10px; min-width:0; margin:0 0 18px; padding:0; border:0 }
+.choices legend { margin-bottom:12px; padding:0; font-size:1.12rem; font-weight:680 }
+.choices label { display:flex; align-items:center; gap:14px; min-height:44px; padding:14px 18px; color:var(--sub); background:var(--panel); border:1px solid var(--line); border-radius:14px; cursor:pointer }
+.choices label:hover { background:#222548 }
+.choices label:has(:checked) { border-color:#99eed5; background:#1c3a44 }
+.choices label:has(:focus-visible) { outline:3px solid #ffdc87; outline-offset:2px }
+.choices input { flex:none; width:18px; min-width:0; min-height:0; height:18px; margin:0; accent-color:var(--peach) }
+.choices strong { display:block; color:var(--text); font-size:1.06rem }
+.picked { margin:-4px 0 20px; color:#99eed5 }
+.todo { margin:12px 0; padding-left:26px }
+.todo li { padding:3px 0 5px 4px; line-height:1.6 }
+.todo li::marker { color:var(--peach); font-weight:700 }
+.todo code { padding:1px 6px; background:#1d2244; border-radius:6px; overflow-wrap:anywhere }
+.tabs.lost pre { width:100%; margin:0; padding:14px; box-sizing:border-box; background:#090e22; border-radius:10px; overflow-x:auto }
 .learned { margin-top:46px; padding-top:4px; border-top:1px solid var(--line) }
 .learned .chapter-links { margin-top:18px; padding-top:0; border:0 }
 .course-steps { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:0; padding:0; list-style:none; counter-reset:step }

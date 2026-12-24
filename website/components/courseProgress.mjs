@@ -36,30 +36,41 @@ export function canSave() {
 
 // What the reader decided about their plugin: its name, its sentence, the author, and what it should do. Every step of
 // every level uses it.
-export const ownOf = ({ own }) =>
-  Object.fromEntries(Object.entries(own && typeof own === 'object' ? own : {}).filter(([, value]) => typeof value === 'string'));
+const texts = (all) => Object.fromEntries(Object.entries(all && typeof all === 'object' ? all : {}).filter(([, value]) => typeof value === 'string'));
+export const ownOf = ({ own }) => texts(own);
 
-// What another tab has just written into a step, or null. `event` is the browser's storage event.
-export function fromOtherTab({ key, oldValue, newValue }, level, id) {
+// What another tab has just written into the code of a step, or null. `event` is the browser's storage event.
+export function fromOtherTab({ key, oldValue, newValue }, level, { id, aside }) {
   if (key !== KEY) return null;
-  const text = progressOf(parse(newValue), level).code[id];
-  return text === undefined || text === progressOf(parse(oldValue), level).code[id] ? null : text;
+  const codeOf = (text) => {
+    const { project, code } = progressOf(parse(text), level);
+    return aside ? code[id] : project;
+  };
+  const text = codeOf(newValue);
+  return text === undefined || text === codeOf(oldValue) ? null : text;
 }
 
+// One level: where the reader is, what is done, and their code. `project` is the plugin that grows through the steps,
+// `reached` names the steps whose lines are in it, and `code` has the plugins of the steps beside it. `before` is what a step
+// opened with, and `kept` is what the reader had before our version took its place, for each step.
 export function progressOf(saved, level) {
-  const { at, done, code } = saved[level] ?? {};
+  const { at, done, code, project, reached, before, kept } = saved[level] ?? {};
+  const list = (value) => (Array.isArray(value) ? value.filter((one) => typeof one === 'string') : undefined);
   return {
     at: typeof at === 'string' ? at : null,
-    done: Array.isArray(done) ? done : [],
-    code: Object.fromEntries(Object.entries(code ?? {}).filter(([, text]) => typeof text === 'string')),
+    done: list(done) ?? [],
+    code: texts(code),
+    ...(typeof project === 'string' && { project, reached: list(reached) ?? [] }),
+    before: texts(before),
+    kept: texts(kept),
   };
 }
 
-// `change` gets what is saved now, so that another tab's steps stay as they are. `own` is new for all levels.
+// `change` gets what is saved now, so that another tab's steps stay as they are. `own` does the same for what all levels share.
 export function saveProgress(level, change, own) {
   const saved = kept ?? readProgress();
   const now = progressOf(saved, level);
-  const next = { ...saved, ...(own && { own }), level, [level]: { ...now, ...(typeof change === 'function' ? change(now) : change) } };
+  const next = { ...saved, ...(own && { own: own(ownOf(saved)) }), level, [level]: { ...now, ...(typeof change === 'function' ? change(now) : change) } };
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch {

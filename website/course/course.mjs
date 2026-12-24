@@ -1,4 +1,5 @@
 import { words } from './words.mjs';
+import plan from './steps/plan.mjs';
 import start from './steps/start.mjs';
 import name from './steps/name.mjs';
 import credit from './steps/credit.mjs';
@@ -16,27 +17,39 @@ import feature from './steps/feature.mjs';
 import take from './steps/take.mjs';
 import { known } from './steps/lines.mjs';
 
-const all = [start, name, credit, send, setting, api, condition, button, event, tidy, trouble, port, test, feature, take];
+const all = [plan, start, name, credit, send, setting, api, condition, button, event, tidy, trouble, port, test, feature, take];
 
 // Each level has its own way through the steps. A step belongs to a level if it has a text for it.
 export const levels = {
   first: {
     answer: 'I’ve barely written code',
-    make: 'You make a greeter: it turns o/ into a greeting that you pick, and it counts who waves. Every new word is explained.',
+    make: 'You make a plugin that changes what you write, has a button and a setting, and counts what others write. Every new word is explained.',
+    words: { from: 'o/', to: '👋' },
   },
   some: {
     answer: 'I know some programming',
     make: 'You make a message helper with settings, a menu button and an eye on new messages. We skip what a function is and look at how Cinder works.',
+    words: { from: '->', to: '→' },
   },
   often: {
     answer: 'I write code often',
-    make: 'You make a plugin that holds back unfinished messages, port one from Vencord and test it. It is about what is different in Discord Phoenix.',
+    make: 'You get goals and the reference: hold back unfinished messages, port a plugin from Vencord and test one. It is about what is different in Discord Phoenix.',
+    words: { from: 'o/', to: '👋' },
   },
 };
 for (const [level, info] of Object.entries(levels))
-  info.steps = all.filter((step) => step.levels[level]).map((step) => ({ id: step.id, known: known[level], ...step.levels[level] }));
+  info.steps = all.filter((step) => step.levels[level]).map((step) => ({ id: step.id, known: known[level], usual: info.words, ...step.levels[level] }));
 
 export { words };
+
+// What the reader wants to change: { from, to }. As long as it isn't complete, our example stands in for it.
+export function wordsFor(level, { from, to } = {}) {
+  const ours = levels[level].words;
+  const theirs = { from: from ?? ours.from, to: to ?? ours.to };
+  return theirs.from.trim() && theirs.to.trim() && theirs.from !== theirs.to ? theirs : ours;
+}
+// A text of a step can depend on that.
+export const told = (text, words) => (typeof text === 'function' ? text(words) : text);
 
 // The address of a step, such as #first-credit. Anything else is no step.
 export const address = (level, id) => `${level}-${id}`;
@@ -67,50 +80,84 @@ const shapes = {};
 export function given(level, line) {
   shapes[level] ??= new Set(
     levels[level].steps.flatMap((step, i) => {
-      const code = step.aside ? step.code() : step.code(ours(level, i));
-      return `${code}\n${step.show?.code ? shownCode(level, i, code) : ''}`.split('\n').map(shape);
+      const code = ours(level, i);
+      const kits = step.ideas ?? [undefined];
+      return [code, ...(step.show?.code ? kits.map((kit) => step.show.code(code, levels[level].words, kit)) : [])].join('\n').split('\n').map(shape);
     }),
   );
   return shapes[level].has(shape(line));
 }
 
-// Our own answer to a step. It is written for the code we expect, so it may not fit the reader's.
-const answered = (step, code) => step.show.code?.(code, step.words?.start) ?? code;
-function ours(level, i) {
+// Our own answer to a step. It is written for the code we expect, so it may not fit the reader's. For the reader's own idea
+// there is none.
+const answered = (step, code, words) => (step.free ? code : (step.show?.code?.(code, words) ?? code));
+// Our own code at the start of a step.
+export function ours(level, i, words = levels[level].words) {
+  const { steps } = levels[level];
+  if (steps[i].aside) return steps[i].code();
   let code;
-  for (const step of levels[level].steps.slice(0, i)) if (!step.aside) code = answered(step, step.code(code));
-  return code;
+  for (const step of steps.slice(0, i)) if (!step.aside) code = answered(step, step.code(code, words), words);
+  return steps[i].code(code, words);
 }
 
-// The code a step starts with: the reader's own from the last step they wrote in, with what came since then and the new
-// lines in it. An aside has code of its own and leaves the reader's alone.
-export function startCode(level, i, own = {}) {
+// The reader has one project for all steps. `reached` names the steps whose lines are in it. In what the first version of
+// the course has saved, each step had a code of its own: then the last one counts.
+export function projectOf(level, { project, reached = [], code = {} } = {}) {
+  if (typeof project === 'string') return { project, reached };
+  const steps = levels[level].steps.filter(({ aside }) => !aside);
+  const k = steps.findLastIndex(({ id }) => typeof code[id] === 'string');
+  return k < 0 ? { reached: [] } : { project: code[steps[k].id], reached: steps.slice(0, k + 1).map(({ id }) => id) };
+}
+// What stands in the project once somebody has written in step i.
+export const reachedBy = (level, i, reached) => [
+  ...new Set([...reached, ...levels[level].steps.slice(0, i + 1).filter(({ aside }) => !aside).map(({ id }) => id)]),
+];
+
+// The code that a step opens with: the reader's project, with our lines for the steps in between that they have left out,
+// and with the new lines of this one. `lost`: there is no place for the new lines, so the project is as it was.
+// An aside has a code of its own and leaves the project alone.
+export function startOf(level, i, progress = {}, words = levels[level].words) {
   const { steps } = levels[level];
   const step = steps[i];
-  if (step.aside) return step.code();
-  let k = steps.slice(0, i).findLastIndex(({ id, aside }) => !aside && own[id] !== undefined);
-  if (k >= 0) {
-    let code = own[steps[k].id];
-    while (code && ++k < i) if (!steps[k].aside) code = answered(steps[k], steps[k].code(code) ?? '');
-    const mine = code && step.code(code);
-    if (mine) return mine;
+  if (step.aside) return { code: progress.code?.[step.id] ?? step.code() };
+  const { project, reached } = projectOf(level, progress);
+  if (project === undefined) return { code: ours(level, i, words) };
+  let code = project;
+  for (const between of steps.slice(0, i)) {
+    if (between.aside || reached.includes(between.id)) continue;
+    const next = between.code(code, words);
+    if (next) code = answered(between, next, words);
   }
-  return step.code(ours(level, i));
+  const next = step.code(code, words);
+  return next ? { code: next } : { code, lost: true };
+}
+export const startCode = (level, i, progress, words) => startOf(level, i, progress, words).code;
+
+// If the lines of a step are in the code, or have a place there.
+export const fits = (step, code, words) => step.aside || step.code(code, words) !== null;
+// What somebody has to add themselves if they aren't.
+export function newPart(level, i, words) {
+  const code = ours(level, i, words);
+  const news = newLines(levels[level].steps[i], code);
+  return code.split('\n').filter((_, n) => news[n]).join('\n');
 }
 
 // If an explanation of 330 pixels has its place beside the code on a screen of 1280.
 export const leavesRoom = (code) => code.split('\n').every((line) => line.length <= 84);
 
-// What "Show me" puts into the editor.
-export function shownCode(level, i, start, words) {
-  const step = levels[level].steps[i];
-  const wanted = words ?? step.words?.start;
-  const code = step.show.code(start, wanted);
-  return code && code !== start ? code : step.show.code(step.code(ours(level, i)), wanted);
+// Our answer, in the reader's code if it finds its place there. `idea` is the one that the reader has picked, if there are some.
+export function shownCode(level, i, start, words = levels[level].words, idea = undefined) {
+  const { show, ideas } = levels[level].steps[i];
+  const answer = (code) => show.code(code, words, idea ?? ideas?.[0]);
+  for (const one of [start].flat()) {
+    const code = one && answer(one);
+    if (code && code !== one) return code;
+  }
+  return answer(ours(level, i, words));
 }
 
 const SYNTAX = [
-  [/['"]<['"]/, 'Code in < > is JSX. A plugin file of your own is plain JavaScript, so write Menu.MenuItem({ ... }) here.'],
+  [/['"]<['"]/, 'A file of your own can’t have JSX, so write Menu.MenuItem({ }) instead of code in < >.'],
   [/unterminated|invalid or unexpected token|string literal contains/i, 'A quotation mark may be missing: each text needs one before it and one after it.'],
   [/missing \) after argument|unexpected end|missing \}|end of (input|script)/i, 'A closing bracket may be missing: each { needs a } and each ( needs a ).'],
   [/unexpected string/i, 'Something is missing before the text in quotation marks: a colon, or a comma at the end of the line above.'],
@@ -132,7 +179,7 @@ export function troubleText({ kind, text = '', line }) {
 }
 
 // Runs the check of a step. `runner` runs code, `more` is what the reader did so far: the chat, and if the file was saved.
-export async function checkStep(step, runner, code, { chat = [], saved = false, start = '', words } = {}) {
+export async function checkStep(step, runner, code, { chat = [], saved = false, start = '', words, want, taken } = {}) {
   const loaded = await runner.load(code);
   if (loaded.error) return { say: troubleText(loaded.error), number: loaded.error.line };
   let trouble = null;
@@ -147,7 +194,7 @@ export async function checkStep(step, runner, code, { chat = [], saved = false, 
       },
     ]),
   );
-  const result = await step.check({ ...asks, plugin: loaded.plugin, code, start, chat, saved, words: words ?? step.words?.start });
+  const result = await step.check({ ...asks, plugin: loaded.plugin, code, start, chat, saved, words: words ?? step.usual, want, taken });
   if (trouble) return { say: troubleText(trouble), number: trouble.line };
   const at = result.line ? code.split('\n').findIndex((line) => line.trim().startsWith(result.line)) : -1;
   return { ...result, number: at < 0 ? (result.number ?? null) : at + 1 };

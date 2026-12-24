@@ -1,20 +1,9 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { getText } from '../course/edit.mjs';
+import { Copy } from './CourseText';
 
 export const fileNameOf = (code) => `${getText(code, 'name')?.replace(/[^\w-]/g, '') || 'my-plugin'}.js`;
-
-function Copy({ text }) {
-  const [done, setDone] = useState(false);
-  return (
-    <span className="copy">
-      <code>{text}</code>
-      <button type="button" onClick={() => navigator.clipboard?.writeText(text).then(() => setDone(true), () => {})}>
-        {done ? 'Copied' : 'Copy'}
-      </button>
-    </span>
-  );
-}
 
 const SYSTEMS = {
   windows: {
@@ -85,7 +74,7 @@ export default function CoursePlace({ code, id }) {
             </li>
           </ol>
           <details>
-            <summary>I use Discord PTB or Canary</summary>
+            <summary>If you use Discord PTB or Canary</summary>
             <p>
               They have a folder of their own. In step 3, open <code>ptb</code> or <code>canary</code> first, and then{' '}
               <code>userplugins</code> in there.
@@ -93,22 +82,25 @@ export default function CoursePlace({ code, id }) {
           </details>
           {system !== 'windows' && (
             <details>
-              <summary>The question looks different on my computer</summary>
+              <summary>If the question looks different</summary>
               <p>It can come as a bar at the top or as a notification. Press Decide there, and then Allow.</p>
             </details>
           )}
         </div>
       ))}
       <details>
-        <summary>Why does Cinder ask?</summary>
+        <summary>If you wonder why Cinder asks</summary>
         <p>
           A plugin can read your messages and write in your name, and anybody could have put a file there. This one is yours, so you can
           allow it. “Keep it off” leaves it off.
         </p>
       </details>
       <details>
-        <summary>I changed the file later</summary>
-        <p>Then Cinder asks again, because it only allowed the file as it was. Choose Allow, close Discord and open it again.</p>
+        <summary>When you change the file later</summary>
+        <ol className="todo">
+          <li>Cinder asks again, because you only allowed the file as it was. Choose Allow.</li>
+          <li>Close Discord completely and open it again.</li>
+        </ol>
       </details>
     </section>
   );

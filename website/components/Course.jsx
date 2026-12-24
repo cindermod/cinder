@@ -1,11 +1,13 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { address, levels, startCode, stepAt } from '../course/course.mjs';
+import { address, levels, projectOf, reachedBy, startOf, stepAt, told, wordsFor } from '../course/course.mjs';
 import { ownIn, withOwn } from '../course/edit.mjs';
+import { wants } from '../course/wants.mjs';
 import CourseBench from './CourseBench';
 import CoursePlace from './CoursePlace';
 import { ReadOnly } from './CourseEditor';
-import { Text, Words } from './CourseText';
+import { Choices } from './CourseHelp';
+import { Text, Texts, Words } from './CourseText';
 import { canSave, fromOtherTab, ownOf, progressOf, readProgress, saveProgress } from './courseProgress.mjs';
 
 // Every step is in the page, so it can be read without JavaScript. night.css shows the one that the address names.
@@ -40,7 +42,7 @@ export default function Course() {
   useEffect(() => {
     function changed(event) {
       setSaved(readProgress());
-      const text = now && fromOtherTab(event, now.level, levels[now.level].steps[now.i].id);
+      const text = now && fromOtherTab(event, now.level, levels[now.level].steps[now.i]);
       if (typeof text === 'string') setOther(text);
     }
     window.addEventListener('storage', changed);
@@ -48,9 +50,9 @@ export default function Course() {
   }, [now]);
 
   function startOver(level) {
-    if (!window.confirm('Start this course over? Your code and your ticks for it will be gone, and also the name, the sentence and the author of your plugin.')) return;
+    if (!window.confirm('Start this course over? Your code and your ticks for it will be gone, and also what you have chosen and the name, the sentence and the author of your plugin.')) return;
     const { id } = levels[level].steps[0];
-    setSaved(saveProgress(level, { at: id, done: [], code: {} }, {}));
+    setSaved(saveProgress(level, { at: id, done: [], code: {}, project: undefined, reached: undefined, before: {}, kept: {} }, () => ({})));
     // On the first step the address stays the same, and nobody would tell us.
     setNow({ level, i: 0 });
     setRound(round + 1);
@@ -114,10 +116,12 @@ function Question({ saved }) {
 
 function Step({ level, i, step, live, own, round, other, setOther, keeps, progress, save, startOver }) {
   const { steps } = levels[level];
-  const first = startCode(level, i, progress.code);
-  const mine = (code) => (step.aside || code === undefined ? code : withOwn(code, own));
-  const start = mine(first);
+  const words = wordsFor(level, own);
+  const opened = startOf(level, i, progress, words);
+  const code = step.aside ? opened.code : withOwn(opened.code, own);
   const next = steps[i + 1];
+  const { [step.id]: before = projectOf(level, progress).reached.includes(step.id) ? '' : code } = progress.before;
+  const say = (text) => told(text, words);
   return (
     <section className="step" id={address(level, step.id)}>
       <div className="step-bar">
@@ -136,11 +140,17 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
           ))}
         </ol>
         <a href="#level">Switch level</a>
+        {live && (
+          <button type="button" className="quiet" onClick={startOver}>
+            Start over
+          </button>
+        )}
       </div>
       {/* Only one step is shown at a time, so its title is the page's. For search engines a page has one h1: the question. */}
       <h2 className="step-title" aria-level={1} tabIndex={-1}>
         {step.title}
       </h2>
+      {live && wants[own.want]?.step[level] === step.id && <p className="picked">This is the part that you picked at the start: {wants[own.want].title.toLowerCase()}.</p>}
       <div className="step-body">
         <div className="step-text">
           <h2>What we do</h2>
@@ -149,18 +159,16 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
           </p>
           <h2>Why</h2>
           <p>
-            <Text>{step.why}</Text>
+            <Text>{say(step.why)}</Text>
           </p>
-          <h2>The code</h2>
+          <h2>{step.quiet ? 'How it goes on' : 'The code'}</h2>
           <p>
             <Text>{step.about}</Text>
           </p>
           {step.more?.map(([title, text]) => (
             <details key={title}>
               <summary>{title}</summary>
-              <p>
-                <Text>{text}</Text>
-              </p>
+              <Texts>{text}</Texts>
             </details>
           ))}
         </div>
@@ -171,25 +179,38 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
               level={level}
               i={i}
               step={step}
-              start={start}
-              saved={mine(progress.code[step.id])}
+              opened={code}
+              before={step.aside ? step.code() : before}
+              lost={opened.lost}
+              kept={progress.kept[step.id]}
+              onKeep={(text) => save(({ kept }) => ({ kept: { ...kept, [step.id]: text } }))}
               keeps={keeps}
-              words={{ from: own.from ?? step.words?.start.from, to: own.to ?? step.words?.start.to }}
-              onWords={(words) => save({}, { ...own, ...words })}
+              own={own}
+              onOwn={(change) => save({}, (now) => ({ ...now, ...change }))}
               other={other}
               onOther={() => setOther(null)}
-              onCode={(text) => save(({ code }) => ({ code: { ...code, [step.id]: text } }), step.aside ? undefined : ownIn(text, first, own))}
+              onCode={(text, opening) =>
+                step.aside
+                  ? save(({ code }) => ({ code: { ...code, [step.id]: text } }))
+                  : save(
+                      (now) => ({
+                        project: text,
+                        reached: reachedBy(level, i, projectOf(level, now).reached),
+                        before: step.id in now.before ? now.before : { [step.id]: opening },
+                      }),
+                      (now) => ownIn(text, opened.code, now),
+                    )
+              }
               done={progress.done.includes(step.id)}
               onDone={() => save(({ done }) => ({ done: [...new Set([...done, step.id])] }))}
             />
           ) : (
             <>
-              <ReadOnly level={level} step={step} code={start} />
+              {step.plan && <Choices own={own} />}
+              {!step.quiet && <ReadOnly level={level} step={step} code={code} />}
               <div className="turn">
                 <h2>Your turn</h2>
-                <p>
-                  <Text>{step.task}</Text>
-                </p>
+                <Texts>{say(step.task)}</Texts>
                 <noscript>
                   <p>To write and try code here, your browser needs JavaScript. You can read all steps without it.</p>
                 </noscript>
@@ -198,7 +219,7 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
           )}
         </div>
       </div>
-      {step.place && <CoursePlace code={mine(progress.code[step.id]) ?? start} id={level} />}
+      {step.place && <CoursePlace code={code} id={level} />}
       <div className="learned">
         <h2>You just learned</h2>
         <p>{step.learned}</p>
@@ -210,11 +231,6 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
           <p>
             You are through! If you want to go on, <a href="#level">the other two courses</a> make another plugin each.
           </p>
-        )}
-        {live && (
-          <button type="button" className="quiet" onClick={startOver}>
-            Start over
-          </button>
         )}
       </div>
     </section>

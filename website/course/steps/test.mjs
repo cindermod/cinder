@@ -22,7 +22,7 @@ export default {
       title: 'Test it without Discord',
       what: 'You repair a plugin until it passes a list of cases, and see how the same is done on your own computer.',
       why: 'Starting Discord for every change is slow, and you only see the case you thought of. Cinder’s tests run a plugin against a practice Discord in a second, as this page does.',
-      about: 'Two things surprise people. Cinder runs plugins in QuickJS and not in a browser, so parts of `Intl` are missing, and a call at the top level stops the whole file from loading. And JavaScript counts an emoji as two characters, so `slice` can cut one in half.',
+      about: 'Two things surprise people. Cinder runs plugins in QuickJS and not in a browser, so parts of `Intl` are missing. And JavaScript counts an emoji as two characters, so `slice` can cut one in half.',
       code: () => SHORT,
       isNew: () => true,
       lines: [
@@ -31,9 +31,10 @@ export default {
         ['const all', 'Array.from takes whole characters, so an emoji counts as one.'],
         ['message.content =', 'Cuts every message, not only those with !short.'],
       ],
-      task: 'Make all four cases pass: `!short` and a long text gives its first 20 characters. A long message without `!short` stays as it is, also when `!short` is somewhere in the middle. 25 emoji after `!short` become 20 whole ones.',
+      reference: ['Testing in the reference', 'testing'],
+      task: ['`!short` and a long text gives the first 20 characters of the text.', 'A message without `!short` stays as it is.', 'It also stays as it is when `!short` is somewhere in the middle.', '25 emoji after `!short` become 20 whole ones.'],
       hint: 'Array.from(text) splits into whole characters without Intl. startsWith decides which messages are yours.',
-      fuller: 'Delete the line with Intl.Segmenter. In the hook, `if (!message.content.startsWith("!short ")) return;` leaves all other messages alone. Then take the rest with `message.content.slice(7)`, make a list of characters from it with `Array.from(...)`, and assign `list.slice(0, 20).join("")` to `message.content`.',
+      fuller: 'Delete the line with Intl.Segmenter. Return early if the message doesn’t start with `"!short "`. Then make a list with `Array.from(message.content.slice(7))`, and assign `list.slice(0, 20).join("")` to `message.content`.',
       show: {
         code: () =>
           SHORT.replace('const letters = new Intl.Segmenter("en");\n\n', '').replace(
@@ -44,14 +45,16 @@ export default {
       },
       more: [
         [
-          'The same on your computer',
-          'You need Node.js and a copy of [Cinder’s repository](https://github.com/cindermod/cinder). In its folder, `npm ci --prefix runtime/tools` fetches the tools. `node runtime/tools/new-plugin.mjs ShortNote --author Ada` makes a plugin and its test, and `node runtime/test/shortNote_test.mjs` runs it. No account and no C++ needed.',
+          'When you want to run tests on your own computer',
+          [
+            'You need Node.js and a copy of [Cinder’s repository](https://github.com/cindermod/cinder). The commands run in its folder.',
+            { say: 'Fetch the tools:', copy: 'npm ci --prefix runtime/tools' },
+            { say: 'Make a plugin and its test:', copy: 'node runtime/tools/new-plugin.mjs ShortNote --author Ada' },
+            { say: 'Run the test:', copy: 'node runtime/test/shortNote_test.mjs' },
+          ],
         ],
-        [
-          'A quick check for one file',
-          '`node runtime/tools/check-plugin.mjs FILE` loads any plugin file in made-up versions of Discord on Windows, macOS, Linux and phones, and says where it starts and what it misses.',
-        ],
-        ['What to test', 'The case it is for, the message it should leave alone, an empty one, one with emoji, and what is left after switching it off.'],
+        ['When you only want to check one file', [{ say: 'This loads it in made-up versions of Discord for computers and phones, and says where it starts and what it misses:', copy: 'node runtime/tools/check-plugin.mjs FILE' }]],
+        ['Before you call it tested', 'Try the case it is for, the message it should leave alone, an empty one and one with emoji. Then switch it off and look at what is left.'],
       ],
       async check({ send }) {
         const line = 'message.content =';

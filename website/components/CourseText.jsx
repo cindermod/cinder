@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { newLines, words } from '../course/course.mjs';
 import links from './links.json';
 
@@ -48,6 +49,38 @@ export function Text({ children }) {
   return [...out, children.slice(last)];
 }
 
+// A path or a command, with a button that copies it.
+export function Copy({ text }) {
+  const [done, setDone] = useState(false);
+  return (
+    <span className="copy">
+      <code>{text}</code>
+      <button type="button" onClick={() => navigator.clipboard?.writeText(text).then(() => setDone(true), () => {})}>
+        {done ? 'Copied' : 'Copy'}
+      </button>
+    </span>
+  );
+}
+
+// One text, or a list of them with numbers: things to do, one at a time.
+export function Texts({ children }) {
+  if (!Array.isArray(children))
+    return (
+      <p>
+        <Text>{children}</Text>
+      </p>
+    );
+  return (
+    <ol className="todo">
+      {children.map((item, i) => (
+        <li key={i}>
+          <Text>{item.say ?? item}</Text>
+          {item.copy && <Copy text={item.copy} />}
+        </li>
+      ))}
+    </ol>
+  );
+}
 // One explanation for each word. The browser opens and closes them, also without JavaScript.
 export function Words() {
   return Object.entries(words).map(([word, meaning]) => (

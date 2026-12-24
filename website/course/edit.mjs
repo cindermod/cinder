@@ -3,14 +3,20 @@
 
 const withComma = (line) => (/[,{([]\s*$/.test(line) ? line : line.replace(/\s*$/, ','));
 
-// Adds lines after the line that starts with `name`, such as "description:".
-export function addAfter(code, name, text) {
+// Adds lines after the line that starts with `name`, such as "description:". `fact`: it is a fact in a list, so it needs a comma.
+export function addAfter(code, name, text, fact = true) {
   const lines = code.split('\n');
   const i = lines.findIndex((line) => line.trim().startsWith(name));
-  if (i < 0 || /\[\s*$/.test(lines[i])) return null; // not there, or it goes on in the next line
-  lines[i] = withComma(lines[i]);
+  if (i < 0 || /[[(]\s*$/.test(lines[i])) return null; // not there, or it goes on in the next line
+  if (fact) lines[i] = withComma(lines[i]);
   lines.splice(i + 1, 0, text);
   return lines.join('\n');
+}
+
+// Adds lines as the first ones of a function whose head stands in one line.
+export function addWithin(code, name, text) {
+  const line = code.split('\n').find((one) => one.trim().startsWith(name));
+  return line && /\{\s*$/.test(line) ? addAfter(code, name, text) : null;
 }
 
 // Adds lines at the end of the plugin, before the closing "});".
@@ -18,7 +24,10 @@ export function addAtEnd(code, text) {
   const end = code.lastIndexOf('\n});');
   if (end < 0) return null;
   const lines = code.slice(0, end).trimEnd().split('\n');
-  lines.push(withComma(lines.pop()), '', text);
+  const last = lines.findLastIndex((line) => line.trim() && !line.trim().startsWith('//')); // a note takes no comma
+  if (last < 0) return null;
+  lines[last] = withComma(lines[last]);
+  lines.push('', text);
   return lines.join('\n') + code.slice(end);
 }
 
@@ -85,15 +94,43 @@ export function ownIn(code, first, own) {
   return next;
 }
 
-// Puts a building block into the empty place, or behind what was built there before. `at` is that line, if there is one.
-export function putBlock(code, gap, at, block) {
+const indentOf = (line) => line.slice(0, line.length - line.trimStart().length);
+const inset = (text, by) => text.split('\n').map((line) => (line ? by + line : line));
+
+// Puts lines in the place of a note such as "// your line goes here". Without that note nothing changes.
+export function fill(code, gap, text) {
   const lines = code.split('\n');
-  const empty = lines.findIndex((line) => line.trim() === gap);
-  if (empty >= 0) {
-    lines[empty] = lines[empty].slice(0, lines[empty].indexOf(gap)) + block.trimStart();
-    return { code: lines.join('\n'), at: empty };
+  const at = lines.findIndex((line) => line.trim() === gap);
+  if (at < 0) return code;
+  lines.splice(at, 1, ...inset(text, indentOf(lines[at])));
+  return lines.join('\n');
+}
+
+// Puts a building block where it belongs: { code, at }, or null if there is no such place any more. `at` says which
+// line is being built, as { line, by }. A step has either a `slot`, which is a place inside of a line, or a `gap`, which is a line of its own.
+// With `rows` each block is a line, else they are pieces of one.
+export function putBlock({ slot, single, gap, rows, once, isNew }, code, at, [block, , own]) {
+  if (slot) {
+    const found = code.match(slot);
+    if (!found) return null;
+    const text = single || found[2].trim() === gap ? block.trim() : found[2] + block;
+    return { code: code.replace(slot, (_, before, old, after) => before + text + after), at: null };
   }
-  if (at === null || lines[at] === undefined) return null;
-  lines[at] = lines[at].trim() ? lines[at] + block : lines[at] + block.trimStart();
-  return { code: lines.join('\n'), at };
+  const lines = code.split('\n');
+  const empty = lines.findIndex((line) => line.trim() === (own ?? gap));
+  if (own && empty < 0) return null;
+  const put = (from, gone, by) => {
+    const text = inset(rows ? block : block.trimStart(), by);
+    lines.splice(from, gone, ...text);
+    return { code: lines.join('\n'), at: { line: from + text.length - 1, by } };
+  };
+  if (empty >= 0) return put(empty, 1, indentOf(lines[empty]));
+  if (at && lines[at.line] !== undefined) {
+    if (rows) return put(at.line + 1, 0, at.by);
+    lines[at.line] += lines[at.line].trim() ? block : block.trimStart();
+    return { code: lines.join('\n'), at };
+  }
+  // No empty place left: a new line at the top of the function that is new here.
+  const head = once ? -1 : lines.findLastIndex((line) => isNew?.(line.trim()) && /\) \{\s*$/.test(line));
+  return head < 0 ? null : put(head + 1, 0, `${indentOf(lines[head])}    `);
 }

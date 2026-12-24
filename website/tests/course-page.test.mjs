@@ -7,8 +7,9 @@ import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildEngine } from '../course/build.mjs';
 import { collectNames } from '../course/names.mjs';
-import { address, explain, leavesRoom, levels, shownCode, startCode } from '../course/course.mjs';
+import { address, explain, leavesRoom, levels, reachedBy, shownCode, startCode } from '../course/course.mjs';
 import { browserPath, openBrowser, serve } from './browser.mjs';
+import { catalogNames } from './catalog.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 let skip = false;
@@ -38,7 +39,7 @@ async function buildPage() {
         name: 'made-by-the-build',
         setup(build) {
           build.onResolve({ filter: /(generated\/course(-names)?|links)\.json$/ }, ({ path }) => ({ path, namespace: 'made' }));
-          build.onLoad({ filter: /.*/, namespace: 'made' }, ({ path }) => ({ contents: path.includes('names') ? JSON.stringify(collectNames()) : '{"version":"test"}', loader: 'json' }));
+          build.onLoad({ filter: /.*/, namespace: 'made' }, ({ path }) => ({ contents: path.includes('names') ? JSON.stringify(collectNames()) : JSON.stringify({ version: 'test', plugins: catalogNames() }), loader: 'json' }));
         },
       },
     ],
@@ -129,7 +130,7 @@ async function use(width) {
 }
 
 for (const [level, { steps }] of Object.entries(levels))
-  for (const [step, without] of [[steps[0], true], [steps[0], false], [steps[4], false]])
+  for (const [step, without] of [[steps[1], true], [steps[1], false], [steps[4], false]])
     test(`pressing a line explains it, and it can be changed: ${level}, ${step.id}${without ? ', without the editor' : ''}`, { skip, timeout: 150000 }, async (t) => {
       plain = without;
       t.after(() => (plain = false));
@@ -139,7 +140,7 @@ for (const [level, { steps }] of Object.entries(levels))
         await use(width);
         await open(id);
         assert.equal(await browser.run('innerWidth'), width);
-        assert.ok(await browser.run(`!!${inStep(id, LINES)}.find((line) => line.matches('.new.chosen'))`), 'the first new line is chosen');
+        if (!step.reference) assert.ok(await browser.run(`!!${inStep(id, LINES)}.find((line) => line.matches('.new.chosen'))`), 'the first new line is chosen');
         const chosen = (n) => browser.until(`${inStep(id, LINES)}[${n}].classList.contains('chosen')`, 4000);
         await pressOn(`${inStep(id, LINES)}[0]`, touch);
         await chosen(0);
@@ -209,8 +210,7 @@ test('a plugin of their own, with help in stages and values that stay', { skip, 
 
 test('the name goes through all steps and levels', { skip, timeout: 60000 }, async () => {
   await use(1366);
-  await browser.run('localStorage.clear()');
-  await open('first-name');
+  await fresh('first-name');
   const name = 'Ä "quoted" 🙂 ' + 'long '.repeat(18);
   await pressOn(`${inStep('first-name', '.course-fields input')}[0]`);
   await browser.run('document.activeElement.select()');
@@ -223,15 +223,142 @@ test('the name goes through all steps and levels', { skip, timeout: 60000 }, asy
   }
 });
 
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const saved = () => browser.run("JSON.parse(localStorage.getItem('cinder-course'))");
+const answer = (id, good) => browser.until(`!!${inStep(id, good ? '.answer.good' : '.answer:not(.good)')}[0]`, 45000);
+async function fresh(id, state) {
+  if ((await browser.run('location.origin')) === 'null') await open(id); // the first page of all: no storage yet
+  await browser.run(`localStorage.clear(), ${state ? `localStorage.setItem('cinder-course', ${JSON.stringify(JSON.stringify(state))})` : 0}`);
+  await open(id);
+}
+const go = async (id) => {
+  await browser.run(`location.hash = '#${id}'`);
+  await browser.until(`!!document.getElementById('${id}')?.querySelector('.bench-live')`, 8000);
+  await browser.run(`document.getElementById('${id}').querySelector('.code-box').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+  await browser.until(`!!document.getElementById('${id}').querySelector('.bench-live [data-state="ready"]') && !${inStep(id, '.code-box:not(.live)')}.length`, 20000);
+};
+const write = (id, from, to) => browser.run(`(() => {
+  const { view } = document.getElementById('${id}').querySelector('.cm-content').cmTile.root, at = view.state.doc.toString().indexOf(${JSON.stringify(from)});
+  view.dispatch({ changes: { from: at, to: at + ${from.length}, insert: ${JSON.stringify(to)} } });
+  return at;
+})()`);
+
+test('the first step gives the plugin its name, and all levels know it', { skip, timeout: 90000 }, async () => {
+  await use(1366);
+  await fresh('first-plan');
+  await pressOn(`${inStep('first-plan', '.choices input[value=button]')}[0]`);
+  await answer('first-plan', true);
+  assert.match(await browser.run(`${inStep('first-plan', '.bench-live')}[0].textContent`), /main part comes in step 8/);
+  await go('first-name');
+  assert.match(await browser.run(`${view('first-name')}.text`), /name: "HandyCopy"/);
+  // A name that Cinder has already is said at once.
+  await pressOn(`${inStep('first-name', '.course-fields input')}[0]`);
+  await browser.run('document.activeElement.select()');
+  await browser.call('Input.insertText', { text: catalogNames()[3] });
+  await browser.until(`${inStep('first-name', '.course-fields .bad')}[0]?.textContent.includes('already has a plugin')`, 4000);
+  await browser.run('document.activeElement.select()');
+  await browser.call('Input.insertText', { text: 'Mine' });
+  await go('first-button');
+  assert.match(await browser.run(`${inStep('first-button', '.picked')}[0].textContent`), /picked at the start/);
+  await go('some-plan');
+  const text = await browser.run(`${view('some-plan')}.text`);
+  assert.match(text, /name: "Mine"/);
+  // Another choice changes our sentence, but not their name.
+  await pressOn(`${inStep('some-plan', '.choices input[value=react]')}[0]`);
+  await browser.until(`${view('some-plan')}.text.includes('certain word')`, 4000);
+  assert.match(await browser.run(`${view('some-plan')}.text`), /name: "Mine"/);
+});
+
+test('a change in an earlier step reaches the later ones, and nothing is lost on the way', { skip, timeout: 120000 }, async () => {
+  await use(1366);
+  const project = startCode('first', 8);
+  await fresh('first-event', { level: 'first', first: { at: 'event', project, reached: reachedBy('first', 8, []) } });
+  await write('first-event', '// your message goes here', 'showToast(count + " times");');
+  await go('first-send');
+  // The whole plugin is there, with the line from the later step.
+  assert.match(await browser.run(`${view('first-send')}.text`), /count \+ " times"/);
+  await write('first-send', 'const settings', '// mine\nconst settings');
+  await go('first-event');
+  const both = await browser.run(`${view('first-event')}.text`);
+  assert.ok(both.includes('// mine') && both.includes('count + " times"'), both);
+  // The solution takes the place of their code, and theirs comes back with one press, also after a reload.
+  await write('first-event', 'showToast(count + " times");', '// your message goes here');
+  for (const name of ['Help me', 'Show me the building blocks', 'Write the beginning']) await pressOn(button('first-event', name));
+  const theirs = await browser.run(`${view('first-event')}.text`);
+  await pressOn(button('first-event', 'Show me a solution'));
+  await answer('first-event', true);
+  assert.match(await browser.run(`${view('first-event')}.text`), /mine[\s\S]*showToast\("So far: " \+ count\)/, 'the rest of their code stays');
+  assert.match(await browser.run(`${inStep('first-event', '.turn')}[0].textContent`), /This step is done/);
+  await open('first-event');
+  await pressOn(button('first-event', 'Bring my code back'));
+  await browser.until(`${view('first-event')}.text === ${JSON.stringify(theirs)}`, 4000);
+  // And the other way round: ours is kept as well.
+  await pressOn(button('first-event', 'Bring my code back'));
+  await browser.until(`${view('first-event')}.text !== ${JSON.stringify(theirs)}`, 4000);
+});
+
+test('code without a place for the new lines: the reader decides, and theirs is kept', { skip, timeout: 90000 }, async () => {
+  const theirs = 'export default { their: "own way" }';
+  for (const width of [1366, 390]) {
+    await use(width);
+    const touch = width === 390;
+    await fresh('first-send', { level: 'first', first: { at: 'send', project: theirs, reached: ['name', 'credit'] } });
+    const text = () => browser.run(`${inStep('first-send', LINES)}.map((line) => line.textContent.replace(/\\n$/, '')).join('\\n')`);
+    assert.equal(await text(), theirs);
+    await pressOn(button('first-send', 'Keep mine and show me'), touch);
+    await browser.until(`${inStep('first-send', '.lost pre')}[0]?.textContent.includes('onBeforeMessageSend')`, 4000);
+    assert.equal(await text(), theirs);
+    assert.equal(await browser.run('document.documentElement.scrollWidth'), width);
+    await pressOn(button('first-send', 'Start this step from our version'), touch);
+    await browser.until(`!${inStep('first-send', '.lost')}.length`, 4000);
+    assert.match(await text(), /your line goes here/);
+    assert.equal((await saved()).first.kept.send, theirs);
+    await pressOn(button('first-send', 'Bring my code back'), touch);
+    await browser.until(`!!${inStep('first-send', '.lost')}.length`, 4000);
+    assert.equal(await text(), theirs);
+  }
+});
+
+test('an idea gets its place, and starting over asks first', { skip, timeout: 120000 }, async () => {
+  await use(1366);
+  await fresh('some-feature');
+  const id = 'some-feature';
+  const text = () => browser.run(`${view(id)}.text`);
+  await pressOn(button(id, 'A quiet night'));
+  await browser.until(`/MESSAGE_CREATE.*\\n *\\/\\/ your idea goes here/.test(${view(id)}.text)`, 4000);
+  await pressOn(button(id, 'How long is it?'));
+  await browser.until(`/message\\(children.*\\n *\\/\\/ your idea goes here/.test(${view(id)}.text)`, 4000);
+  assert.equal((await text()).split('your idea goes here').length, 2, 'only one place at a time');
+  for (const name of ['Help me', 'Show me the building blocks']) await pressOn(button(id, name));
+  for (const n of [0, 1]) {
+    await pressOn(`${inStep(id, '.block-row button')}[${n}]`);
+    await pressOn(button(id, 'Put it in'));
+    await wait(100);
+  }
+  await pressOn(button(id, 'Check'));
+  await answer(id, true);
+  const mine = await text();
+  // "No" keeps all of it.
+  for (const accept of [false, true]) {
+    const asked = browser.run('window.confirm = (text) => ((window.askedFor = text), ' + accept + ')');
+    await asked;
+    await pressOn(`${inStep(id, '.step-bar button')}[0]`);
+    assert.match(await browser.run('window.askedFor'), /will be gone/);
+    if (!accept) assert.equal(await text(), mine);
+  }
+  await browser.until("location.hash === '#some-plan'", 4000);
+  const { some, own } = await saved();
+  assert.deepEqual([some.project, some.done, own], [undefined, [], {}]);
+});
+
 test('no line of ours is wider than the box', { skip, timeout: 150000 }, async () => {
   // The longest line of the steps with the explanation beside the code, and of those with it below.
   const longest = {};
   for (const [level, { steps }] of Object.entries(levels)) {
-    const own = {};
     for (const [i, step] of steps.entries()) {
-      const start = startCode(level, i, own);
+      if (step.quiet) continue;
+      const start = startCode(level, i);
       const shown = step.show?.code ? shownCode(level, i, start) : start;
-      if (!step.aside) own[step.id] = shown;
       const place = leavesRoom(`${start}\n${shown}`) ? 'beside' : 'below';
       for (const { length } of `${start}\n${shown}`.split('\n')) if (length > (longest[place]?.length ?? 0)) longest[place] = { length, id: address(level, step.id) };
     }
@@ -242,7 +369,7 @@ test('no line of ours is wider than the box', { skip, timeout: 150000 }, async (
     for (const [place, { length, id }] of Object.entries(longest)) {
       await open(id);
       const { room, letter, beside } = await browser.run(`(() => {
-        const box = ${inStep(id, '.bench-live .code-box')}[0], number = getComputedStyle(box.querySelector('.cm-lineNumbers .new')).width;
+        const box = ${inStep(id, '.bench-live .code-box')}[0], number = getComputedStyle(box.querySelector('.cm-lineNumbers .cm-gutterElement')).width;
         const note = ${inStep(id, '.bench-live .line-note')}[0].getBoundingClientRect();
         return {
           room: box.clientWidth - parseFloat(number) - 14, letter: parseFloat(getComputedStyle(box.querySelector('.cm-scroller')).fontSize) * 0.62,

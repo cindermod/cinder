@@ -78,7 +78,13 @@ export function openerOf(lines, i) {
 }
 
 // { text, own, opens }: what to say about line i, if the reader wrote it, and which line it closes.
+// Our examples have made-up IDs: a 1 and zeros.
+const MADE_UP = /\b10{14,}\d+n?\b/;
 export function about(level, step, lines, i) {
+  const { text, ...rest } = meant(level, step, lines, i);
+  return { ...rest, text: MADE_UP.test(lines[i]) ? `${text} The ID is made up: put your own there, or leave it out.` : text };
+}
+function meant(level, step, lines, i) {
   const line = lines[i];
   if (!line?.trim()) return { text: 'An empty line. It only makes the code nicer to read.', opens: -1 };
   const opens = openerOf(lines, i);

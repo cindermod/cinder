@@ -57,7 +57,7 @@ export default {
       title: 'Port a plugin from Vencord',
       what: 'You turn a plugin written for Vencord into one that runs here.',
       why: 'Vencord has many plugins, and most of the logic in them carries over. What doesn’t is everything that touches the web page: Discord Phoenix has none.',
-      about: 'This one shows the three usual cases. `patches` rewrite Discord’s webpack code, and there is none here: use a hook. [[JSX]] needs a build: in [[Cinder’s repository|repository]] a .tsx file is fine, in a file of your own you call the function. And browser objects such as `navigator` or `document` don’t exist: Cinder has functions for what they did.',
+      about: '`patches` rewrite webpack code, so a hook takes their place. [[JSX]] needs a build, so a file of your own calls the function. Browser objects such as `navigator` don’t exist, and Cinder has functions for what they did.',
       code: () => GRACE,
       isNew: () => true,
       lines: [
@@ -68,6 +68,7 @@ export default {
         ['*', 'What the file is.'],
         ['import { copyWithToast', 'Copies text through Discord itself, and says so.'],
         ['patches:', 'Changes to Discord’s web code. They do nothing here.'],
+        ['authors:', 'Grace’s credit, which stays. The long number is an ID that we made up.'],
         ['find:', 'Which webpack module to change.'],
         ['replacement:', 'What to change in it.'],
         ['match:', 'The place in that code.'],
@@ -80,16 +81,17 @@ export default {
         ['/>', 'The end of the element.'],
         [');', 'The end of the call.'],
       ],
-      task: 'Make all of it work here: `:shrug:` in messages, and the menu entry with `copyWithToast` from `@utils/clipboard`. Take the patches out. Keep Grace’s credit and licence lines, and add yourself to the authors.',
+      reference: ['Porting in the reference', 'port-a-vencord-plugin'],
+      task: ['Take the patches out, and let `:shrug:` in messages work without them.', 'Let the menu entry copy with `copyWithToast` from `@utils/clipboard`.', 'Keep Grace’s credit and licence lines, and add yourself to the authors.'],
       hint: 'The patch called shrug(message) before each message was sent. There is a hook that is called at exactly that moment and gets the message as its second input.',
-      fuller: 'Delete the whole `patches` entry and rename `shrug(message)` to `onBeforeMessageSend(channelId, message)`: its body stays. Replace the element by `Menu.MenuItem({ id: "shrug-copy", label: "Copy with a shrug", action: () => ... })`. For the action, import `copyWithToast` from "@utils/clipboard" and call it with the text. In `authors`, put a comma after Grace’s entry and add your own.',
+      fuller: 'Delete `patches` and rename `shrug(message)` to `onBeforeMessageSend(channelId, message)`: its body stays. The element becomes `Menu.MenuItem({ id, label, action })`, and the action calls `copyWithToast` with the text.',
       show: {
         code: () => DONE,
         text: 'The logic is still Grace’s, and only the ways in and out changed. Ada is made up: use your own name.',
       },
       more: [
-        ['How do I know if a plugin can be ported?', 'Look at its patches. If they only get at a moment, such as sending a message, there is mostly a hook for it. If they change how something looks, check the reference for a place to draw in. The [plugin status](https://github.com/cindermod/cinder/blob/main/docs/plugin-status.md) says what is there already and what can’t be done.'],
-        ['What about the licence?', 'Vencord’s plugins are under the GPL, version 3 or later, and so is Cinder. You may change and share them if the copyright lines stay and your version is under the same licence.'],
+        ['Before you port a plugin of your choice', ['Look at its patches. If they only get at a moment, such as sending a message, there is mostly a hook for it.', 'If they change how something looks, check the reference for a place to draw in.', 'The [plugin status](https://github.com/cindermod/cinder/blob/main/docs/plugin-status.md) says what is there already and what can’t be done.']],
+        ['When you share a port', 'Vencord’s plugins are under the GPL, version 3 or later, and so is Cinder. You may change and share them if the copyright lines stay and your version is under the same licence.'],
       ],
       async check({ plugin, code, send, menu, click }) {
         if (/^\s*patches\s*:/m.test(code)) return { say: 'The patches are still there. Nothing here reads them.', line: 'patches' };

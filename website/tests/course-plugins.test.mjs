@@ -8,11 +8,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BOOT_IMPORTS, bootCinder, bundle } from '../../runtime/test/harness.mjs';
 import { levels, shownCode, startCode } from '../course/course.mjs';
+import { setText } from '../course/edit.mjs';
 
 const tool = fileURLToPath(new URL('../../runtime/tools/check-plugin.mjs', import.meta.url));
 const made = Object.entries(levels).flatMap(([level, { steps }]) => [
   [`${level}: the finished one`, startCode(level, steps.length - 1)],
-  ...steps.flatMap((step, i) => (step.aside && step.id !== 'start' ? [[`${level}: ${step.id}`, shownCode(level, i, startCode(level, i))]] : [])),
+  ...steps.flatMap((step, i) => (step.aside && step.show?.code ? [[`${level}: ${step.id}`, shownCode(level, i, startCode(level, i))]] : [])),
 ]);
 
 for (const [name, code] of made)
@@ -34,7 +35,7 @@ for (const [name, code] of made)
   });
 
 test('the finished plugins run in the harness', async () => {
-  const on = new Set(['MyPlugin', 'MessageHelper', 'DraftGuard']);
+  const on = new Set();
   const toasts = [];
   const C = bootCinder({
     now: () => 1000,
@@ -46,7 +47,7 @@ test('the finished plugins run in the harness', async () => {
   });
   const plugins = [];
   for (const level of Object.keys(levels)) {
-    const { default: plugin } = await bundle({ ts: startCode(level, levels[level].steps.length - 1) }, { imports: BOOT_IMPORTS });
+    const { default: plugin } = await bundle({ ts: setText(startCode(level, levels[level].steps.length - 1), 'name', `Plugin-${level}`) }, { imports: BOOT_IMPORTS });
     plugins.push(plugin);
     on.add(plugin.name);
   }

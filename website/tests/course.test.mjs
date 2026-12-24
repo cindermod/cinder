@@ -1,63 +1,110 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { after } from 'node:test';
-import { fromOtherTab } from '../components/courseProgress.mjs';
+import { fromOtherTab, progressOf } from '../components/courseProgress.mjs';
 import { buildEngine } from '../course/build.mjs';
-import { checkStep, explain, isCloser, levels, newLines, shownCode, startCode, stepAt, troubleText, words } from '../course/course.mjs';
-import { addAfter, addAtEnd, getText, ownIn, putBlock, setText, withOwn } from '../course/edit.mjs';
+import { checkStep, explain, fits, isCloser, levels, newLines, newPart, projectOf, reachedBy, shownCode, startCode, startOf, stepAt, told, troubleText, words, wordsFor } from '../course/course.mjs';
+import { addAfter, addAtEnd, addWithin, fill, getText, ownIn, putBlock, setText, withOwn } from '../course/edit.mjs';
 import { about, wordsOf } from '../course/explain.mjs';
 import { createRunner } from '../course/node-runner.mjs';
 import { places } from '../course/source.mjs';
+import { reword } from '../course/steps/setting.mjs';
 import { close, enter, indent } from '../course/typing.mjs';
+import { nameProblem, wants, wish } from '../course/wants.mjs';
+import { catalogNames } from './catalog.mjs';
 
 const engine = await buildEngine();
 const runner = createRunner(engine);
 after(() => runner.close());
 
-for (const [level, { steps }] of Object.entries(levels)) {
-  const own = {};
-  for (const [i, step] of steps.entries())
-    test(`${level}: ${step.id}`, async () => {
-      const start = startCode(level, i, own);
+const taken = catalogNames();
+
+// Goes through a level as a reader does, with our answers or the author's name where a step wants one. `with` gets every step.
+async function walk(level, { own = {}, words: wished } = {}, see = () => {}) {
+  const { steps } = levels[level];
+  const words = wordsFor(level, wished);
+  let progress = {};
+  for (const [i, step] of steps.entries()) {
+    const opened = startOf(level, i, progress, words);
+    assert.ok(!opened.lost, `${level} ${step.id}: finds its place`);
+    const start = step.aside ? opened.code : withOwn(opened.code, own);
+    const sends = step.show?.sends;
+    const wantsName = step.fields?.some(([name]) => name === 'author') && !own.author;
+    const shown = step.show?.code ? shownCode(level, i, start, words, step.ideas?.[0]) : wantsName ? setText(start, 'author', 'Lin') : start;
+    const chat = [];
+    if (sends) {
+      await runner.load(shown);
+      chat.push({ typed: sends, text: (await runner.send(sends)).text });
+    }
+    const more = { start, words, want: 'change', taken };
+    const result = await checkStep(step, runner, shown, { ...more, chat, saved: true });
+    assert.ok(result.ok, `${level} ${step.id}, the answer passes: ${result.say}\n${shown}`);
+    short(`${level} ${step.id}`, result.say.replaceAll(own.name ?? '\0', 'name'));
+    await see({ step, i, start, shown, more });
+    if (!step.aside) progress = { project: shown, reached: reachedBy(level, i, progress.reached ?? []) };
+  }
+  return progress.project;
+}
+
+// The rule for every text: at most three sentences and 45 words. Code in it counts as one word.
+const tooLong = (text) => {
+  const plain = text.replace(/`` .+? ``|`[^`]*`|“[^”]*”/g, 'code').replace(/\]\([^)]*\)/g, ']');
+  const [words, sentences] = [plain.split(/\s+/).length, plain.split(/[.!?](?=\s|$)/).filter((part) => part.trim()).length];
+  return words > 45 || sentences > 3 ? `${words} words, ${sentences} sentences: ${text}` : null;
+};
+const short = (where, text) => assert.equal(tooLong(text), null, where);
+
+for (const level of Object.keys(levels))
+  test(`${level}: from the first step to the last`, async () => {
+    const finished = await walk(level, {}, async ({ step, i, start, shown, more }) => {
+      const id = `${level} ${step.id}`;
       const broken = (await runner.load(start)).error;
-      if (!step.broken) assert.equal(broken, undefined, 'the starting code runs');
-      const before = await checkStep(step, runner, start, { start });
-      assert.ok(!before.ok && before.say, 'the starting code is not the answer');
-      const sends = step.show?.sends;
-      const shown = step.show?.code ? shownCode(level, i, start) : start;
-      // The last step wants a name of the reader's own.
-      const answer = step.take ? shown.replace(/authors: .*/, 'authors: [{ name: "Lin", id: 100000000000000003n }],') : shown;
-      const chat = [];
-      if (sends) {
-        await runner.load(answer);
-        chat.push({ typed: sends, text: (await runner.send(sends)).text });
-      }
-      const result = await checkStep(step, runner, answer, { chat, start, saved: true });
-      assert.ok(result.ok, `the answer passes: ${result.say}`);
-      if (!step.aside) own[step.id] = answer;
-      for (const line of `${start}\n${answer}`.split('\n'))
-        if (line.trim() && (!step.take || !isCloser(line))) assert.ok(explain(step, line), `explained: ${line}`);
-      if (step.isNew) assert.ok(newLines(step, start).some(Boolean), 'something is new');
-      if (level !== 'first') assert.ok(step.fuller, 'has the longer explanation');
-      const said = JSON.stringify({ ...step, known: null });
+      if (!step.broken) assert.equal(broken, undefined, `${id}: the starting code runs`);
+      const before = await checkStep(step, runner, start, { ...more, want: undefined });
+      if (!step.open) assert.ok(!before.ok && before.say, `${id}: the starting code is not the answer`);
+      for (const line of `${start}\n${shown}`.split('\n'))
+        if (line.trim() && (!step.take || !isCloser(line))) assert.ok(explain(step, line), `${id} explains: ${line}`);
+      if (step.isNew && !step.reference) assert.ok(newLines(step, start).some(Boolean), `${id}: something is new`);
+      const said = JSON.stringify({ ...step, known: null, about: told(step.about, levels[level].words), why: told(step.why, levels[level].words) });
       for (const [, , word] of said.matchAll(/\[\[(?!\")(?:([^\]|]*)\|)?([^\]]+)\]\]/g)) assert.ok(words[word], `word: ${word}`);
       assert.doesNotMatch(step.title + step.what + step.learned, /`|\[\[|\]\(/, 'shown as it is');
       assert.doesNotMatch(said, /\b(simply|just|obviously|easy|beginner)\b|—/i);
       assert.deepEqual(stepAt(`#${level}-${step.id}`), { level, i });
     });
-}
+    assert.doesNotMatch(finished, /goes here/, 'no empty place is left');
+  });
+
+test('every step works with other names and texts, to the end', { timeout: 300000 }, async () => {
+  const own = [
+    { name: 'Ä "b" 🙂', description: "it's \\ `quoted` $& 🙂", author: 'Li\\n "x"' },
+    { name: 'x'.repeat(120), description: 'y'.repeat(120), author: 'ß'.repeat(120) },
+  ];
+  const wished = [
+    { from: 'brb "now"', to: 'back in $& 5 🙂' },
+    { from: '.*+?^${}()|[]\\', to: '$$' },
+    { from: 'ü🙂', to: "it's" },
+  ];
+  for (const level of Object.keys(levels))
+    for (const [n, words] of wished.entries()) {
+      const mine = own[n % own.length];
+      const code = await walk(level, { own: mine, words });
+      for (const name of ['name', 'description', 'author']) assert.equal(getText(code, name), mine[name], `${level} ${name}`);
+    }
+});
 
 const plugin = (rest, first = 'import definePlugin from "@utils/types";') =>
   `${first}\n\nexport default definePlugin({\n    name: "Test",\n${rest}\n});`;
 const credit = levels.first.steps.find((step) => step.id === 'credit');
+const at = (level, id) => levels[level].steps.findIndex((step) => step.id === id);
 
 test('what the credit step says about an ID', async () => {
   for (const [author, wanted] of [
-    ['{ name: "Ada" }', true],
-    ['{ name: "Grace" }, { name: "Ada", id: 100000000000000001n }', true],
-    ['{ name: "Ada", id: 100000000000000001 }', /needs an n/],
-    ['{ name: "Ada", id: "100000000000000001" }', /quotation marks/],
-    ['{ name: "Ada", id: 12n }', /this one has 2/],
+    ['{ name: "Lin" }', true],
+    ['{ name: "Ada" }', /made up/],
+    ['{ name: "Grace" }, { name: "Lin", id: 100000000000000001n }', true],
+    ['{ name: "Lin", id: 100000000000000001 }', /needs an n/],
+    ['{ name: "Lin", id: "100000000000000001" }', /quotation marks/],
+    ['{ name: "Lin", id: 12n }', /this one has 2/],
     ['', /can’t find an author/],
   ]) {
     const { ok, say, number } = await checkStep(credit, runner, plugin(`    authors: [${author}],`));
@@ -95,14 +142,16 @@ test('no real person is in the script', async () => {
 });
 
 test('what another tab writes is noticed', () => {
-  const saved = (send) => JSON.stringify({ level: 'first', first: { at: 'send', code: { send } } });
-  const event = { key: 'cinder-course', oldValue: saved('a'), newValue: saved('b') };
-  assert.equal(fromOtherTab(event, 'first', 'send'), 'b');
-  assert.equal(fromOtherTab(event, 'first', 'name'), null);
-  assert.equal(fromOtherTab(event, 'some', 'send'), null);
-  assert.equal(fromOtherTab({ ...event, newValue: saved('a') }, 'first', 'send'), null);
-  assert.equal(fromOtherTab({ ...event, newValue: null }, 'first', 'send'), null);
-  assert.equal(fromOtherTab({ ...event, key: 'theme' }, 'first', 'send'), null);
+  const saved = (project, start) => JSON.stringify({ level: 'first', first: { at: 'send', project, code: { start } } });
+  const event = { key: 'cinder-course', oldValue: saved('a', 'x'), newValue: saved('b', 'x') };
+  const [send, start] = [{ id: 'send' }, { id: 'start', aside: true }];
+  assert.equal(fromOtherTab(event, 'first', send), 'b');
+  assert.equal(fromOtherTab(event, 'first', start), null);
+  assert.equal(fromOtherTab({ ...event, newValue: saved('a', 'y') }, 'first', start), 'y');
+  assert.equal(fromOtherTab(event, 'some', send), null);
+  assert.equal(fromOtherTab({ ...event, newValue: saved('a') }, 'first', send), null);
+  assert.equal(fromOtherTab({ ...event, newValue: null }, 'first', send), null);
+  assert.equal(fromOtherTab({ ...event, key: 'theme' }, 'first', send), null);
 });
 
 test('stopping and waiting', async () => {
@@ -163,23 +212,96 @@ test('new lines go into the code of the reader', () => {
   assert.equal(getText(code, 'name'), 'a "b"');
   assert.equal(getText(setText(code, 'name', 'c$& "d"\\'), 'name'), 'c$& "d"\\');
   assert.equal(setText('name: x', 'name', 'y'), null);
-  // Code that can't be extended: the step starts with ours.
-  assert.match(startCode('first', 3, { credit: 'something else' }), /Ada[\s\S]*onBeforeMessageSend/);
-  assert.match(startCode('first', 3, { credit: startCode('first', 2).replace('Your name', 'Lin') }), /Lin/);
+  assert.equal(addAtEnd('f({\n    a: 1\n    // b,\n});', '    c'), 'f({\n    a: 1,\n    // b,\n\n    c\n});');
+  assert.equal(addWithin('f(a) {\n}', 'f(', '  b'), 'f(a) {\n  b\n}');
+  assert.equal(addWithin('f(a) { return 1 }', 'f(', '  b'), null);
+  assert.equal(fill('a\n    // x\nb', '// x', 'c {\n    $&\n}'), 'a\n    c {\n        $&\n    }\nb');
+  assert.equal(fill('a', '// x', 'c'), 'a');
 });
 
-test('the code of the reader goes on from step to step', () => {
-  const at = (id) => levels.first.steps.findIndex((step) => step.id === id);
-  const mine = startCode('first', at('setting')).replace('Ada', 'Lin');
-  const later = startCode('first', at('take'), { setting: mine, break: 'their plugin' });
-  assert.match(later, /Lin[\s\S]*settings\.store\.greeting[\s\S]*MESSAGE_CREATE[\s\S]*stop\(\)/);
-  assert.match(startCode('first', at('break'), { setting: mine }), /LoudVoice/);
-  // One small mistake is kept: the next step still finds its places.
-  assert.match(startCode('first', at('if'), { setting: mine.replace('👋', '') }), /default: ""/);
+test('there is one project for all steps', () => {
+  const words = levels.first.words;
+  const mine = startCode('first', at('first', 'setting')).replace('Ada', 'Lin');
+  const progress = { project: mine, reached: reachedBy('first', at('first', 'setting'), []) };
+  // Steps that were left out are filled with our lines, and what the reader has changed is in all of them.
+  const later = startCode('first', at('first', 'take'), progress, words);
+  assert.match(later, /greeting: \{[\s\S]*Lin[\s\S]*MESSAGE_CREATE[\s\S]*stop\(\)/);
+  // An aside has a plugin of its own.
+  assert.match(startCode('first', at('first', 'break'), progress), /LoudVoice/);
+  assert.equal(startCode('first', at('first', 'break'), { ...progress, code: { break: 'x' } }), 'x');
+  // Back in an earlier step the whole plugin is there, and a change in it reaches the later ones.
+  const changed = startCode('first', at('first', 'name'), { project: later, reached: ['name'] }).replace('"👋"', '"🌊"');
+  assert.match(startCode('first', at('first', 'take'), { project: changed, reached: reachedBy('first', 12, []) }), /🌊/);
+  // Opening a step twice adds nothing twice.
+  for (const [level, { steps }] of Object.entries(levels))
+    for (const [i, step] of steps.entries()) if (!step.aside) assert.equal(step.code(startCode(level, i), levels[level].words), startCode(level, i), `${level} ${step.id}`);
 });
 
-// Steps in the new form: the reader writes the line, and the check looks at what the plugin does.
-const written = Object.entries(levels).flatMap(([level, { steps }]) => steps.flatMap((step, i) => (step.blocks ? [{ level, i, step }] : [])));
+test('code that the first version of the course has saved goes on', () => {
+  const old = progressOf({ first: { at: 'setting', done: ['name'], code: { name: 'a', send: 'b', break: 'c' } } }, 'first');
+  assert.deepEqual(projectOf('first', old), { project: 'b', reached: ['name', 'credit', 'send'] });
+  assert.equal(old.code.break, 'c');
+  assert.deepEqual(progressOf({ first: { project: 5, reached: 'x', code: [1], done: [2, 'a'] } }, 'first'), { at: null, done: ['a'], code: {}, before: {}, kept: {} });
+});
+
+test('if a step finds no place, the code of the reader stays as it is', () => {
+  for (const [level, { steps, words }] of Object.entries(levels))
+    for (const [i, step] of steps.entries()) {
+      if (step.aside || !step.isNew || step.plan) continue;
+      const theirs = 'something of their own\nin two lines';
+      const { code, lost } = startOf(level, i, { project: theirs, reached: [] }, words);
+      assert.equal(code, theirs, `${level} ${step.id}`);
+      if (!lost) continue;
+      assert.equal(fits(step, theirs, words), false);
+      assert.ok(newPart(level, i, words).trim(), `${level} ${step.id}: says what to add`);
+    }
+  assert.ok(startOf('first', at('first', 'send'), { project: 'x', reached: [] }).lost);
+});
+
+test('what the plugin should do gives it a name, but never takes theirs', () => {
+  for (const [want, { name, description, step }] of Object.entries(wants)) {
+    assert.equal(nameProblem(name, taken), null, name);
+    for (const level of Object.keys(levels)) assert.ok(at(level, step[level]) > 0, `${level} ${want}`);
+    assert.deepEqual(wish({}, want), { want, name, description });
+  }
+  assert.deepEqual(wish({ name: 'Mine', description: wants.button.description }, 'tool'), { want: 'tool', name: 'Mine', description: wants.tool.description });
+});
+
+test('odd names get one sentence, and the plugin still loads', async () => {
+  assert.ok(taken.length > 50);
+  for (const [name, bad, wanted] of [
+    ['', true, /needs a name/],
+    ['   ', true, /needs a name/],
+    [taken[3], true, /already has/],
+    [taken[3].toLowerCase().split('').join(' '), true, /already has/],
+    ['My "best" one', undefined, /quotation marks/],
+    ['wave hello', undefined, /waveHello/],
+    ['x'.repeat(60), undefined, /shorter/],
+  ]) {
+    const problem = nameProblem(name, taken);
+    assert.deepEqual([problem.bad, wanted.test(problem.say)], [bad, true], name);
+    assert.equal(problem.say.split(/[.!?](?=\s|$)/).filter(Boolean).length, 1);
+    const code = setText(startCode('some', 0), 'name', name);
+    const { error } = await runner.load(code);
+    assert.equal(error, undefined, name);
+    const { ok } = await checkStep(levels.some.steps[0], runner, setText(code, 'author', 'Lin'), { want: 'own', taken });
+    assert.equal(!!ok, !bad, name);
+  }
+});
+
+test('a new wish changes our lines about it, and no others', () => {
+  const [old, next] = [{ from: 'o/', to: '👋' }, { from: 'brb "x"', to: '$& 5' }];
+  const i = at('first', 'take');
+  const mine = `${startCode('first', i)}\n// "o/" and "👋"`;
+  const now = reword(mine, old, next);
+  assert.ok(now.includes(startCode('first', i, {}, next).match(/description: "What .*/)[0]) && now.includes('default: "$& 5"') && now.includes('includes("brb \\"x\\"")'), now);
+  assert.ok(now.endsWith('// "o/" and "👋"') && now.includes('.replaceAll("o/", settings.store.greeting)'));
+  assert.equal(reword(now, next, old), mine, 'and back again');
+  assert.deepEqual(wordsFor('first', { from: '', to: 'x' }), levels.first.words, 'half a wish is none');
+});
+
+// Steps in the new form: the reader writes, and the check looks at what the plugin does.
+const written = Object.entries(levels).flatMap(([level, { steps }]) => steps.flatMap((step, i) => (step.blocks || step.ideas ? [{ level, i, step }] : [])));
 
 test('their own line counts if it does the right thing', async () => {
   const { step, i } = written.find(({ step }) => step.id === 'send');
@@ -195,7 +317,7 @@ test('their own line counts if it does the right thing', async () => {
     assert.ok((await say(line)).ok, line);
   for (const [line, wanted] of [
     [`message.content.replaceAll(${from}, ${to});`, /put the new text back/],
-    [`message.content = message.content.replace(${from}, () => ${to});`, /stops after one/],
+    [`message.content = message.content.replace(${from}, () => ${to});`, /stops after the first/],
     [`message.content = ${to};`, /but it should be/],
     [`message.content = message.content.split(${from}).join(${to}) + "";  message.content = message.content.replace("good", "bad");`, /should stay as it is/],
     [step.gap, /still empty/],
@@ -207,21 +329,29 @@ test('their own line counts if it does the right thing', async () => {
   assert.match((await checkStep(step, runner, start, { words: { from: 'a', to: ' ' } })).say, /fields is still empty/);
 });
 
-test('the building blocks make a right line', async () => {
-  for (const { level, i, step } of written) {
-    const start = startCode(level, i);
-    const [text, is, change] = step.blocks(step.words.start).map(([code]) => code);
-    let now = { code: start, at: null };
-    for (const block of [text, is, text, change]) now = putBlock(now.code, step.gap, now.at, block);
-    assert.ok((await checkStep(step, runner, now.code, { start })).ok, now.code);
-    for (const to of ['a $& b', '$$', "$'$`", '5 $', 'ü "x" \\']) {
-      const words = { from: 'o/', to };
-      const { ok, say } = await checkStep(step, runner, shownCode(level, i, start, words), { start, words });
-      assert.ok(ok, `${to}: ${say}`);
+test('the building blocks make a right answer', async () => {
+  assert.equal(written.length, 13);
+  for (const { level, i, step } of written)
+    for (const kit of step.ideas ?? [step]) {
+      const id = `${level} ${step.id} ${kit.title}`;
+      const one = { ...step, ...kit };
+      const words = levels[level].words;
+      const opened = startCode(level, i);
+      const start = kit.into ? kit.into(opened) : opened;
+      assert.ok(start, id);
+      const blocks = one.blocks(words);
+      let now = { code: start, at: null };
+      for (const n of one.recipe ?? blocks.keys()) now = putBlock(one, now.code, now.at, blocks[n]);
+      const { ok, say } = await checkStep(step, runner, now.code, { start: opened, words });
+      assert.ok(ok, `${id}: ${say}\n${now.code}`);
+      if (kit.into) assert.equal(shownCode(level, i, opened, words, kit), now.code, `${id}: the same as our solution`);
+      if (one.begin) {
+        // The beginning alone runs or not, but it isn't the answer.
+        const begun = putBlock(one, start, null, one.begin);
+        assert.ok(begun && !(await checkStep(step, runner, begun.code, { start, words })).ok, id);
+      }
+      assert.equal(putBlock(one, 'nothing', null, blocks[0]), null);
     }
-    assert.equal(putBlock('nothing', step.gap, null, 'x'), null);
-    assert.ok(now.code.includes(step.begin[0]));
-  }
 });
 
 test('a line of the reader is explained truly or not at all', () => {
@@ -246,19 +376,64 @@ test('name, sentence and author are the same in all steps and levels', () => {
       for (const name of ['name', 'description', 'author']) if (getText(code, name) !== null) assert.equal(getText(code, name), own[name], `${level} ${step.id}`);
       if (step.id !== 'name') assert.equal(getText(code, 'author'), own.author, `${level} ${step.id}`);
     }
-  const ours = startCode('some', 0);
-  assert.deepEqual(ownIn(ours, ours, {}), {}, 'our own examples are not theirs');
-  const theirs = setText(ours, 'name', 'Mine');
-  assert.deepEqual(ownIn(theirs, ours, {}), { name: 'Mine' });
-  assert.equal(ownIn(ours, ours, { name: 'Mine' }).name, getText(ours, 'name'), 'and back again');
+  const example = startCode('some', 0);
+  assert.deepEqual(ownIn(example, example, {}), {}, 'our own examples are not theirs');
+  const theirs = setText(example, 'name', 'Mine');
+  assert.deepEqual(ownIn(theirs, example, {}), { name: 'Mine' });
+  assert.equal(ownIn(example, example, { name: 'Mine' }).name, getText(example, 'name'), 'and back again');
 });
 
-test('the texts of the new steps are short', () => {
-  for (const { level, step } of written)
-    for (const text of [step.what, step.why, step.about, step.task, step.hint, step.show.text, step.begin[1], ...step.lines.map(([, text]) => text), ...step.blocks(step.words.start).map(([, text]) => text)]) {
-      assert.ok(text.split(/\s+/).length <= 45, `${level} ${step.id}: ${text}`);
-      assert.ok(text.split(/[.!?](?=\s|$)/).filter((part) => part.trim()).length <= 3, `${level} ${step.id}: ${text}`);
+test('the texts are short, and things to do come one at a time', () => {
+  const found = [];
+  const short = (where, text) => tooLong(text) && found.push(`${where}: ${tooLong(text)}`);
+  for (const [level, { steps, make, words: usual }] of Object.entries(levels)) {
+    short(level, make);
+    for (const step of steps) {
+      const id = `${level} ${step.id}`;
+      const kits = step.ideas ?? [step];
+      const texts = [step.what, step.why, step.about, step.task, step.hint, step.fuller, step.show?.text, step.begin?.[1], step.learned, ...(step.lines ?? []).map(([, text]) => text)];
+      texts.push(...kits.flatMap((kit) => [kit.text, ...(kit.blocks?.(usual) ?? []).map(([, text]) => text)]));
+      for (const [title, text] of step.more ?? []) {
+        // Its title says when somebody needs it.
+        assert.match(title, /^(When|If|Before) /, `${id}: ${title}`);
+        texts.push(title, text);
+      }
+      for (const one of texts.flatMap((text) => told(text, usual) ?? [])) short(id, one.say ?? one);
+      for (const one of [told(step.task, usual), ...(step.more ?? []).map(([, text]) => text)].flat()) if (!one.copy) assert.doesNotMatch(one, /`(npm|node) /, `${id}: a command has a button that copies it`);
     }
+  }
+  for (const [word, meaning] of Object.entries(words)) short(word, meaning);
+  for (const { text } of Object.values(wants)) short('choice', text);
+  for (const kind of ['stopped', 'memory', 'slow', 'empty', 'kept', 'syntax', 'threw']) for (const text of ['', "'<'", 'unterminated', 'missing )', 'unexpected string']) short(kind, troubleText({ kind, text, line: 5 }));
+  assert.deepEqual(found, []);
+});
+
+test('every new line of a step has an explanation of its own', () => {
+  let counted = 0;
+  for (const [level, { steps }] of Object.entries(levels))
+    for (const [i, step] of steps.entries()) {
+      if (step.quiet) continue;
+      const start = startCode(level, i);
+      const news = newLines(step, start);
+      const seen = new Map();
+      for (const [n, line] of start.split('\n').entries()) {
+        if (!news[n] || isCloser(line)) continue;
+        const text = explain(step, line);
+        assert.ok(text, `${level} ${step.id}: ${line}`);
+        counted++;
+        const same = seen.get(text);
+        // Only the same kind of line may have the same sentence.
+        assert.ok(!same || same.trim().split(/[\s:("=]/)[0] === line.trim().split(/[\s:("=]/)[0], `${level} ${step.id}: “${line}” says the same as “${same}”`);
+        seen.set(text, line);
+      }
+    }
+  assert.ok(counted > 120, `${counted} lines`);
+});
+
+test('a made-up ID is called so where it stands', () => {
+  const step = levels.first.steps.find(({ id }) => id === 'credit');
+  assert.match(about('first', step, ['    authors: [{ name: "Ada", id: 100000000000000001n }],'], 0).text, /The ID is made up: put your own there/);
+  assert.doesNotMatch(about('first', step, ['    authors: [{ name: "Ada", id: 123456789012345678n }],'], 0).text, /made up/);
 });
 
 test('an address is a step or nothing', () => {
@@ -347,9 +522,10 @@ export default definePlugin({
   assert.deepEqual(hide, ['edit']);
 });
 test('what Robin writes is not what the reader sent', async () => {
-  const step = levels.first.steps[0];
+  const i = at('first', 'start');
+  const step = levels.first.steps[i];
   const robin = { from: 'Robin', text: 'hello' };
-  const say = async (chat) => checkStep(step, runner, startCode('first', 0), { chat });
+  const say = async (chat) => checkStep(step, runner, startCode('first', i), { chat });
   assert.match((await say([robin])).say, /Nothing was sent yet/);
   assert.match((await say([{ typed: 'hey', text: 'hey' }, robin])).say, /You sent “hey”/);
   assert.equal((await say([robin, { typed: 'o/', text: '👋' }])).ok, true);
