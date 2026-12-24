@@ -13,6 +13,7 @@
 #include <vector>
 #include "core/plugins.h"
 #include "json.hpp"
+#include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
@@ -120,6 +121,9 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NoPendingCount: off, the badge counts were not compared on"));
     }
+    reset("phoenix-2.0.102170");   // compared as well
+    cinder_install_native_patches(true);
+    CHECK(both_enabled());
 
     // 2.0.101989 without one of the three symbols, or with two of them the same: nothing hooked.
     for (int which = 0; which < 6; which++) {

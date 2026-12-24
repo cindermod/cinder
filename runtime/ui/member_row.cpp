@@ -19,12 +19,14 @@
 #include <string>
 #include <unordered_map>
 #include "MinHook.h"
+#include "core/guarded.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
@@ -85,19 +87,23 @@ std::string decoration_for(u64 guild, u64 user, bool owner) {
     return text;
 }
 
-// The SmolStr's text, or false for a shape not expected here.
-bool smol_text(const uint8_t* s, std::string& out) {
+// The SmolStr's text, or false for a shape not expected here (or memory that can't be read).
+bool smol_text(const uint8_t* at, std::string& out) {
+    uint8_t s[24];
+    if (!guarded_copy(s, at, sizeof s)) return false;
     uint8_t tag = s[0];
     if (tag <= 23) { out.assign((const char*)s + 1, tag); return true; }
-    if (tag == 24 || tag == 25) {
-        const char* p = *(const char* const*)(s + 8);
-        size_t n = *(const size_t*)(s + 16);
-        if (!p || n > 1000) return false;
-        if (tag == 25) p += 16;   // Arc<str>: the bytes follow the two counts
-        out.assign(p, n);
-        return true;
+    if (tag != 24 && tag != 25) return false;
+    const char* p;
+    size_t n;
+    memcpy(&p, s + 8, sizeof p);
+    memcpy(&n, s + 16, sizeof n);
+    if (tag == 25) {   // Arc<str>: the bytes follow the two counts, which a string in use has
+        u64 counts[2];
+        if (!guarded_copy(counts, p, sizeof counts) || !counts[0] || counts[0] > (1ull << 40) || !counts[1] || counts[1] > (1ull << 40)) return false;
+        p += 16;
     }
-    return false;
+    return guarded_string(p, n, 1000, &out);
 }
 
 void decorate(uint8_t* p, u64 guild, u64 user) {
@@ -125,10 +131,13 @@ void decorate(uint8_t* p, u64 guild, u64 user) {
 }
 
 void before(int which, u64 props) {
-    if (!props) return;
+    if (props < 0x10000) return;
     uint8_t* p = (uint8_t*)props;
-    u64 guild = *(const u64*)(p + kGuild), user = *(const u64*)(p + kUser);
-    if (!snowflake(guild) || !snowflake(user) || p[kIsOwner] > 1) return;
+    // The offsets are fixed, not from the map: on a build where the row changed, these reads may leave it.
+    u64 guild = 0, user = 0;
+    uint8_t is_owner = 0xff;
+    if (!guarded_copy(&guild, p + kGuild, 8) || !guarded_copy(&user, p + kUser, 8) || !guarded_copy(&is_owner, p + kIsOwner, 1)) return;
+    if (!snowflake(guild) || !snowflake(user) || is_owner > 1) return;
     if (which != 1) {   // rows a and c: not seen drawn yet, so their layout is unchecked; log only
         static std::atomic<bool> seen[3];
         if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abc"[which], (unsigned long long)guild, (unsigned long long)user);
@@ -155,7 +164,7 @@ bool member_row_install() {
         uint8_t* p = cinder_symbol_opt(kRows[i]);
         if (!p) { vp_log("member row: %s not found", kRows[i]); continue; }
         MH_STATUS st = MH_CreateHook(p, hs[i], (void**)&g_o[i]);
-        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i], MH_StatusToString(st));
     }
     vp_log("member row: %d/3 hooks", ok);

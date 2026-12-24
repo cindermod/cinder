@@ -10,6 +10,7 @@
 #include "core/js.h"
 #include "core/link_schemes.h"
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 using ShellExecuteW_t = HINSTANCE(WINAPI*)(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
@@ -45,19 +46,16 @@ std::string ask(LPCWSTR file) {
     if (t_inside) return {};
     t_inside = true;
     std::string url = narrow(file);
-    size_t host_end = url.find('/', url.find("//") + 2);
-    vp_log("links: opening %s", url.substr(0, host_end).c_str());   // scheme and host only
+    vp_log("links: opening one (%zu bytes)", url.size());
     std::string r = cinder_js_open_link(url);
     t_inside = false;
     if (r == "CANCEL") vp_log("links: a plugin stopped it");
     if (!r.empty() && r != "CANCEL" && !allowed_replacement(r)) {
-        size_t end = r.find(':');
-        vp_log("links: refused a plugin's replacement link (scheme \"%s\" not allowed)", r.substr(0, end == std::string::npos ? 16 : end).c_str());
+        vp_log("links: refused a plugin's replacement link (%s)", r.find(':') == std::string::npos ? "it has no scheme" : "its scheme is not allowed");
         return {};
     }
     if (!r.empty() && r != "CANCEL") {
-        size_t end = r.find(':');
-        vp_log("links: a plugin replaced it (%s:)", r.substr(0, end).c_str());
+        vp_log("links: a plugin replaced it");
     }
     return r;
 }
@@ -94,7 +92,7 @@ bool hook(const char* name, void* detour, void** orig) {
     HMODULE m = LoadLibraryW(L"shell32.dll");
     void* target = m ? (void*)GetProcAddress(m, name) : nullptr;
     MH_STATUS st = target ? MH_CreateHook(target, detour, orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = MH_EnableHook(target);
+    if (st == MH_OK) st = cinder_enable_hook(target, name);
     vp_log("hook %s: %s", name, MH_StatusToString(st));
     return st == MH_OK;
 }
@@ -146,10 +144,13 @@ LRESULT CALLBACK on_msg(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_msg_hook, code, wp, lp);
 }
 
+// Discord's own window (gpui's class): one of Cinder's, like oneko's, can be there first and on top of it.
 BOOL CALLBACK find_window(HWND h, LPARAM out) {
     DWORD pid = 0;
+    wchar_t cls[32] = {};
     DWORD tid = GetWindowThreadProcessId(h, &pid);
     if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
+    if (!GetClassNameW(h, cls, 32) || wcscmp(cls, L"Zed::Window") != 0) return TRUE;
     *(DWORD*)out = tid;
     return FALSE;
 }

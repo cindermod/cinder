@@ -1,6 +1,7 @@
 //! Ports `_linux_themes` (phxpatch.py): themes (LINUX_THEME_NAMES). Anchor: ManaTheme's setters,
 //! the large functions with a panic Location in mana-gpui's theme.rs; see the Python docstring.
-use super::util::{one, rmatch, Miss, Scan, DESKTOP, R};
+use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
+use crate::dis::Ins;
 use crate::miss;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -12,6 +13,46 @@ pub struct Themes {
     pub app_refresh_windows: u64,
     pub theme_builtin: u64,
     pub theme_tokens_json: u64,
+    def_size: i64,
+    setters: Vec<u64>,
+}
+
+/// `{"theme_def_id": _lx_theme_def_id(img)}`: where a ThemeDef has its built-in id (dark, light, ..).
+/// It is behind the colour table, so it moves with every colour Discord adds (0xc24, then 0xc54 with
+/// 12 more). Every setter reads it from the theme it starts from when there is none yet, as on Windows.
+pub fn fields(s: &Scan) -> R<Fields> {
+    let t = find(s)?;
+    let mut setters = Vec::new();
+    for &f in &t.setters { setters.push(s.lx_body(f, None)?); }
+    let builtin = |x: &Ins| s.lx_direct(std::slice::from_ref(x)) == [t.theme_builtin];
+    Ok(vec![("theme_def_id".into(), def_id(&setters, builtin, t.def_size)?)])
+}
+
+/// `_lx_def_id`: `call theme_builtin; mov r, rax; add r, 0x60; movzx e, byte ptr [rax + ID]` in every
+/// setter: 0x60 is the colour table, ID the last thing in the theme's `size` bytes. All have to agree.
+fn def_id(setters: &[Vec<Ins>], is_builtin: impl Fn(&Ins) -> bool, size: i64) -> R<i64> {
+    let mut at = BTreeSet::new();
+    for ins in setters {
+        let mut here = BTreeSet::new();
+        for (k, x) in ins.iter().enumerate() {
+            if x.mnemonic != "call" || !is_builtin(x) { continue; }
+            let after = &ins[k + 1..ins.len().min(k + 6)];
+            if !after.iter().any(|y| y.mnemonic == "add" && rmatch(r"^r\w+, 0x60$", &y.op_str).is_some()) { continue; }
+            here.extend(after.iter().filter(|y| y.mnemonic == "movzx")
+                .filter_map(|y| rmatch(r"^e\w+, byte ptr \[rax \+ (0x[0-9a-f]+)\]$", &y.op_str).and_then(|m| parse_int(&m[1]))));
+        }
+        at.insert(one(here.into_iter().filter(|&o| size - 0x10 <= o && o < size), "theme_def_id: a setter's default theme")?);
+    }
+    one(at, "theme_def_id: the setters")
+}
+
+/// The size of a ThemeDef in theme_builtin: `imul r, r, SIZE` without the +0x60 of the function that
+/// gives the colour table. 0xc28, and 0xc58 with 12 more colours.
+fn def_size(ins: &[Ins]) -> Option<i64> {
+    if ins.iter().any(|x| x.op_str.ends_with(", 0x60")) { return None; }
+    ins.iter().find(|x| x.mnemonic == "imul")
+        .and_then(|x| rmatch(r"^r\w+, r\w+, (0x[0-9a-f]+)$", &x.op_str).and_then(|m| parse_int(&m[1])))
+        .filter(|n| (0x800..0x4000).contains(n))
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -31,18 +72,15 @@ pub fn find(s: &Scan) -> R<Arc<Themes>> {
     s.memo("_linux_themes", || search(s))
 }
 
-/// `_lx_location_funcs(img, path)`: functions with a panic Location in <desktop>/<path> (any line),
-/// Linux paths. Unlike `_location_funcs_any` it checks no length and tries no renamed folders.
+/// `_lx_locations(img, path)`: the panic Locations in <desktop>/<path> (any line), Linux paths. Unlike
+/// `_location_funcs_any` it checks no length and tries no renamed folders.
+pub(super) fn lx_locations(s: &Scan, path: &str) -> BTreeSet<u64> {
+    s.strings(&format!("{DESKTOP}{path}")).into_iter().flat_map(|at| s.qword_hits(at)).collect()
+}
+
+/// `_lx_location_funcs(img, path)`: functions with a panic Location in <desktop>/<path> (any line).
 fn lx_location_funcs(s: &Scan, path: &str) -> BTreeSet<u64> {
-    let mut out = BTreeSet::new();
-    for srva in s.strings(&format!("{DESKTOP}{path}")) {
-        for at in s.qword_hits(srva) {
-            for site in s.refs(at) {
-                if let Some((b, _)) = s.lx_fn(site) { out.insert(b); }
-            }
-        }
-    }
-    out
+    lx_locations(s, path).into_iter().flat_map(|at| s.refs(at)).filter_map(|site| s.lx_fn(site)).map(|fe| fe.0).collect()
 }
 
 /// `_theme_tokens_json`: the built-in theme file (Mana JSON in .rodata), from the `{` before its
@@ -134,14 +172,9 @@ fn search(s: &Scan) -> R<Themes> {
     for &t in &common {
         let Some(fe) = s.lx_fn(t) else { continue };
         if fe.1 - fe.0 > 0x40 { continue; }
-        let ins = s.disasm(fe.0, fe.1)?;
-        if ins.iter().any(|x| rmatch(r"^r\w+, r\w+, 0xc28$", &x.op_str).is_some())
-            && !ins.iter().any(|x| x.op_str.ends_with(", 0x60"))
-        {
-            builtin.push(t);
-        }
+        if let Some(size) = def_size(&s.disasm(fe.0, fe.1)?) { builtin.push((t, size)); }
     }
-    let theme_builtin = one(builtin, "theme_builtin")?;
+    let (theme_builtin, def_size) = one(builtin, "theme_builtin")?;
     Ok(Themes {
         theme_current: current,
         theme_resolve: resolve,
@@ -149,12 +182,38 @@ fn search(s: &Scan) -> R<Themes> {
         app_refresh_windows: refresh,
         theme_builtin,
         theme_tokens_json: theme_tokens_json(s)?,
+        def_size,
+        setters,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.lines().map(|l| {
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap();
+            Ins { address: 0, size: 4, mnemonic: mnemonic.into(), op_str: op_str.into() }
+        }).collect()
+    }
+
+    // The same cases as in patcher/tests/test_lx_canary_102113.py.
+    #[test]
+    fn the_size_of_a_theme_and_its_id() {
+        assert_eq!(def_size(&code("movzx eax, bl\nimul rcx, rax, 0xc28\nadd rax, rcx")), Some(0xc28));
+        assert_eq!(def_size(&code("movzx eax, bl\nimul rcx, rax, 0xc58\nadd rax, rcx")), Some(0xc58));
+        assert_eq!(def_size(&code("imul rcx, rax, 0xc58\nadd rax, 0x60")), None);   // the colour table's
+        assert_eq!(def_size(&code("imul rcx, rax, 0x18")), None);
+        let setter = "xor edi, edi\ncall 0x900\nmov r15, rax\nadd r15, 0x60\nmovzx ecx, byte ptr [rax + 0xc54]\nmovzx edx, byte ptr [rdi + 0xc50]\ncall 0x700";
+        let place = |other: &str, size| def_id(&[code(setter), code(other)], |x| x.op_str == "0x900", size);
+        assert_eq!(place(&setter.replace("r15", "r12").replace("ecx", "edx"), 0xc58), Ok(0xc54));
+        assert!(place(&setter.replace("0xc54", "0xc55"), 0xc58).is_err());            // they don't agree
+        assert!(place(&setter.replace("0x900", "0x800"), 0xc58).is_err());            // not from the built-in themes
+        assert!(place(&setter.replace("r15, 0x60", "r15, 0x68"), 0xc58).is_err());    // the colours are somewhere else
+        assert!(place(&setter.replace("[rax +", "[r8 +"), 0xc58).is_err());           // read from something else
+        assert!(place(setter, 0xc28).is_err());                                       // not in the theme
+    }
 
     #[test]
     fn every_setter_must_give_the_same_rebuild() {

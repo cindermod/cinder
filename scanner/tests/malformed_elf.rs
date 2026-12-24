@@ -7,102 +7,8 @@ use cinder_scan::finders;
 use cinder_scan::image::Elf;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-// File layout (file offset = RVA: one PT_LOAD at offset 0, address 0).
-const PH: usize = 0x40; // program headers, room for two
-const TEXT: usize = 0x100; // one function, 0x100..0x120
-const RODATA: usize = 0x200;
-const EH_HDR: usize = 0x240;
-const EH_FRAME: usize = 0x280;
-const RELA: usize = 0x2c0;
-const GOT: usize = 0x2e0;
-const SHSTR: usize = 0x300;
-const SH: usize = 0x380; // 8 section headers
-const END: usize = SH + 8 * 64;
-
-/// Section header indexes.
-const S_TEXT: usize = 1;
-const S_RODATA: usize = 2;
-const S_EH_HDR: usize = 3;
-const S_RELA: usize = 5;
-
-struct F(Vec<u8>);
-
-impl F {
-    fn u16(&mut self, at: usize, v: u16) { self.0[at..at + 2].copy_from_slice(&v.to_le_bytes()); }
-    fn u32(&mut self, at: usize, v: u32) { self.0[at..at + 4].copy_from_slice(&v.to_le_bytes()); }
-    fn u64(&mut self, at: usize, v: u64) { self.0[at..at + 8].copy_from_slice(&v.to_le_bytes()); }
-    fn i32(&mut self, at: usize, v: i32) { self.0[at..at + 4].copy_from_slice(&v.to_le_bytes()); }
-    /// The i-th program header's field at `off` (8: p_offset, 16: p_vaddr, 32: p_filesz, 40: p_memsz).
-    fn ph(&mut self, i: usize, off: usize, v: u64) { self.u64(PH + i * 56 + off, v); }
-    /// The i-th section header's field at `off` (16: sh_addr, 24: sh_offset, 32: sh_size).
-    fn sh(&mut self, i: usize, off: usize, v: u64) { self.u64(SH + i * 64 + off, v); }
-
-    /// A small x86-64 ELF: .text with one function (a rip-relative lea of .rodata and a GOT call),
-    /// .rodata, .eh_frame_hdr with its FDE, one R_X86_64_RELATIVE relocation filling the GOT slot.
-    fn valid() -> F {
-        let mut f = F(vec![0; END]);
-        f.0[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-        f.u16(0x10, 3); // ET_DYN
-        f.u16(0x12, 0x3E);
-        f.u32(0x14, 1);
-        f.u64(0x20, PH as u64);
-        f.u64(0x28, SH as u64);
-        f.u16(0x34, 64);
-        f.u16(0x36, 56);
-        f.u16(0x38, 1);
-        f.u16(0x3A, 64);
-        f.u16(0x3C, 8);
-        f.u16(0x3E, 7);
-        // PT_LOAD: the whole file at address 0
-        f.u32(PH, 1);
-        f.u32(PH + 4, 5);
-        f.ph(0, 32, END as u64);
-        f.ph(0, 40, END as u64);
-        f.ph(0, 48, 0x1000);
-        // .text: push rbp; lea rax, [rip + .rodata]; call [rip + .got]; pop rbp; ret; int3...
-        let code = [0x55, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xff, 0x15, 0, 0, 0, 0, 0x5d, 0xc3];
-        f.0[TEXT..TEXT + 16].copy_from_slice(&code);
-        f.i32(TEXT + 4, (RODATA - (TEXT + 8)) as i32);
-        f.i32(TEXT + 10, (GOT - (TEXT + 14)) as i32);
-        for b in &mut f.0[TEXT + 16..TEXT + 0x40] { *b = 0xcc; }
-        f.0[RODATA..RODATA + 12].copy_from_slice(b"hello world\0");
-        // .eh_frame_hdr: version 1, pcrel sdata4 eh_frame_ptr, udata4 count, datarel sdata4 table
-        f.0[EH_HDR..EH_HDR + 4].copy_from_slice(&[1, 0x1B, 0x03, 0x3B]);
-        f.i32(EH_HDR + 4, (EH_FRAME as i64 - (EH_HDR + 4) as i64) as i32);
-        f.u32(EH_HDR + 8, 1);
-        f.i32(EH_HDR + 12, TEXT as i32 - EH_HDR as i32);
-        f.i32(EH_HDR + 16, EH_FRAME as i32 - EH_HDR as i32);
-        // the FDE: length, CIE pointer, pc_begin (pcrel sdata4), pc_range
-        f.u32(EH_FRAME, 0x14);
-        f.i32(EH_FRAME + 8, TEXT as i32 - (EH_FRAME + 8) as i32);
-        f.u32(EH_FRAME + 12, 0x20);
-        // .rela.dyn: the GOT slot gets the function's address
-        f.u64(RELA, GOT as u64);
-        f.u64(RELA + 8, 8);
-        f.u64(RELA + 16, TEXT as u64);
-        let names = b"\0.text\0.rodata\0.eh_frame_hdr\0.eh_frame\0.rela.dyn\0.got\0.shstrtab\0";
-        f.0[SHSTR..SHSTR + names.len()].copy_from_slice(names);
-        let name = |n: &str| {
-            let pat = format!("\0{n}\0");
-            names.windows(pat.len()).position(|w| w == pat.as_bytes()).unwrap() as u32 + 1
-        };
-        // (name, type, addr = offset, size); .shstrtab is not loaded (address 0)
-        let secs = [
-            (".text", 1, TEXT, 0x40), (".rodata", 1, RODATA, 0x20), (".eh_frame_hdr", 1, EH_HDR, 0x14),
-            (".eh_frame", 1, EH_FRAME, 0x20), (".rela.dyn", 4, RELA, 24), (".got", 1, GOT, 8),
-            (".shstrtab", 3, SHSTR, names.len()),
-        ];
-        for (i, (n, ty, off, size)) in secs.into_iter().enumerate() {
-            let h = SH + (i + 1) * 64;
-            f.u32(h, name(n));
-            f.u32(h + 4, ty);
-            f.u64(h + 16, if n == ".shstrtab" { 0 } else { off as u64 });
-            f.u64(h + 24, off as u64);
-            f.u64(h + 32, size as u64);
-        }
-        f
-    }
-}
+mod synthetic;
+use synthetic::*;
 
 /// What reading `bytes` gave: `Err` with the first error, or the panic's message.
 #[derive(Debug)]
@@ -120,6 +26,7 @@ fn probe(name: &str, bytes: &[u8]) -> Outcome {
         let funcs = img.funcs().map(|f| f.clone());
         img.rip_index();
         img.got_calls();
+        img.got_index();
         img.strings("hello");
         img.read(img.text.0, 16);
         let found = finders::scan(&img, None, true, &mut |_| {});
@@ -334,4 +241,83 @@ fn a_site_past_4_gib_has_no_got_target() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(img.got_target(TEXT as u64 + 8), Some(TEXT as u64));
     assert_eq!(img.got_target((1 << 32) + TEXT as u64 + 8), None);
+}
+
+/// The GOT index keeps a slot as its offset in .got (and the op) in 32 bits, and counts the slots
+/// in a table sized by .got: a .got outside the image or of 2 GiB or more is an error, and one
+/// that is large or not in the file's data still gives the GOT call, without a table of its size.
+#[test]
+fn a_bad_or_huge_got_is_an_error_or_indexed_by_the_slots_used() {
+    const G2: u64 = 1 << 31;
+    let mut bad = Vec::new();
+    let cases: Vec<(&str, Box<dyn Fn(&mut F)>, &str)> = vec![
+        ("got-past-the-image", Box::new(|f| f.sh(S_GOT, 32, 1 << 32)), ".got"),
+        ("got-near-the-top-of-the-address-space", Box::new(|f| f.sh(S_GOT, 16, u64::MAX - 8)), ".got"),
+        // an image of 4 GiB (bss past the file) holding a .got of 2 GiB
+        ("got-of-2-gib", Box::new(|f| { f.ph(0, 40, 1 << 32); f.sh(S_GOT, 32, G2); }), "2 GiB"),
+    ];
+    for (name, m, want) in &cases {
+        let mut f = F::valid();
+        m(&mut f);
+        expect_err(&mut bad, name, &f.0, want);
+    }
+    // A .got just under 2 GiB, in bss past the file's data but for its first slot, and one that
+    // runs past the end of the segment's file data: the call is found, through the slots used.
+    let cases: Vec<(&str, Box<dyn Fn(&mut F)>)> = vec![
+        ("got-just-under-2-gib", Box::new(|f| { f.ph(0, 40, G2 + 0x1000); f.sh(S_GOT, 32, G2 - 8); })),
+        ("got-past-the-file-data", Box::new(|f| { f.ph(0, 40, END as u64 + 0x1000); f.sh(S_GOT, 32, 0x800); })),
+    ];
+    for (name, m) in &cases {
+        let mut f = F::valid();
+        m(&mut f);
+        match probe(name, &f.0) {
+            Outcome::Ok => {}
+            other => { bad.push(format!("{name}: {other:?}")); continue; }
+        }
+        let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-{name}-open", std::process::id()));
+        std::fs::write(&path, &f.0).unwrap();
+        let img = Elf::open(path.to_str().unwrap(), 2).unwrap();
+        let _ = std::fs::remove_file(&path);
+        if img.got_target(TEXT as u64 + 8) != Some(TEXT as u64) { bad.push(format!("{name}: no GOT target")); }
+        if img.got_index().sites(0x15, TEXT as u64) != [TEXT as u32 + 8] { bad.push(format!("{name}: {:?}", img.got_index().sites(0x15, TEXT as u64))); }
+    }
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+}
+
+/// got_index gives the same groups whether it counts the slots in a table with a place for each
+/// (a small .got) or by the slots used (a .got over 8 MiB): calls and jumps through four slots,
+/// two of which hold the same target.
+#[test]
+fn got_index_is_the_same_for_a_small_and_a_huge_got() {
+    let t = TEXT as u64;
+    let slot = |k: usize| GOT + 8 * k;
+    // (site, op, slot); the function's own call at TEXT + 8 goes through slot 0
+    let calls = [(0x110, 0x15, 1), (0x116, 0x25, 0), (0x11c, 0x15, 2), (0x122, 0x15, 1), (0x128, 0x25, 3), (0x12e, 0x15, 0), (0x134, 0x15, 3)];
+    let groups = |got_size: u64, memsz: u64| {
+        let mut f = F::valid();
+        for &(site, op, k) in &calls {
+            f.0[site] = 0xff;
+            f.0[site + 1] = op;
+            f.i32(site + 2, (slot(k) - (site + 6)) as i32);
+        }
+        // slot 0 is the relocation's (TEXT); slot 2 holds the same target
+        for (k, v) in [(1, t + 0x10), (2, t), (3, t + 0x20)] { f.u64(slot(k), v); }
+        f.ph(0, 40, memsz);
+        f.sh(S_GOT, 32, got_size);
+        let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-got-{got_size}", std::process::id()));
+        std::fs::write(&path, &f.0).unwrap();
+        let img = Elf::open(path.to_str().unwrap(), 2).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut v = Vec::new();
+        for op in [0x15, 0x25] {
+            for tgt in [t, t + 0x10, t + 0x20] { v.push((op, tgt, img.got_index().sites(op, tgt).to_vec())); }
+        }
+        v
+    };
+    let small = groups(0x20, END as u64);
+    assert_eq!(small, vec![
+        (0x15, t, vec![0x108, 0x11c, 0x12e]), (0x15, t + 0x10, vec![0x110, 0x122]), (0x15, t + 0x20, vec![0x134]),
+        (0x25, t, vec![0x116]), (0x25, t + 0x10, vec![]), (0x25, t + 0x20, vec![0x128]),
+    ]);
+    assert_eq!(groups((1 << 31) - 8, (1 << 31) + 0x1000), small);
 }

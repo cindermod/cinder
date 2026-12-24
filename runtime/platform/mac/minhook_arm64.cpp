@@ -124,6 +124,7 @@ bool write_code(uint8_t* at, const void* bytes, size_t n) {
     if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) return false;
     thread_t self = mach_thread_self();
     std::vector<thread_t> held;
+    held.reserve(count);   // now: a stopped thread may hold malloc's lock, so nothing may allocate below
     bool ok = true;
     for (int attempt = 0; attempt < 50; attempt++) {
         held.clear();
@@ -254,12 +255,17 @@ static MH_STATUS enable_all_or_one(void* pTarget, bool on) {
             if (h.enabled != on) {
                 MH_STATUS st = set_enabled(h, on);
                 if (st != MH_OK) return st;
+                h.queued = false;
             }
         return MH_OK;
     }
     auto it = g_hooks.find((uint8_t*)pTarget);
     if (it == g_hooks.end()) return MH_ERROR_NOT_CREATED;
-    return set_enabled(it->second, on);
+    // Set directly: a mark left from a queue (MH_ApplyQueued stops at its first failure) no longer
+    // holds, or a later MH_ApplyQueued would undo this, as MinHook's EnableHookLL avoids.
+    MH_STATUS st = set_enabled(it->second, on);
+    if (st == MH_OK) it->second.queued = false;
+    return st;
 }
 
 MH_STATUS MH_EnableHook(void* pTarget) { return enable_all_or_one(pTarget, true); }

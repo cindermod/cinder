@@ -60,7 +60,7 @@ def test_copies_of_one_function_are_one_and_two_kinds_are_none():
 
 
 def test_a_miss_is_only_this_symbols(monkeypatch):
-    found = {"ui_select_new": 1, "ui_app_notify": 2, "_option_error": "ui_select_option_new_str: 2 different functions fit"}
+    found = {"ui_select_new": 1, "ui_app_notify": 2, "_alone": {"ui_select_option_new_str": "ui_select_option_new_str: 2 different functions fit"}}
     monkeypatch.setattr(phxpatch, "_linux_native", lambda img: found)
     assert phxpatch._lxn("ui_select_new")(None) == 1 and phxpatch._lxn("ui_app_notify")(None) == 2
     with pytest.raises(phxpatch.PatchError, match="2 different functions fit"):

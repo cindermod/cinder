@@ -4,6 +4,7 @@
 #include "core/js.h"
 #include "core/platform.h"
 #include "core/settings.h"
+#include "core/broken.h"
 #include "core/symbols.h"
 #include <MinHook.h>
 #include <dlfcn.h>
@@ -25,8 +26,10 @@
 #include <thread>
 
 #include "core/log.h"
+#include "core/log_file.h"
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
+void gateway_out_install();                                          // the same file
 void http_mac_install();                                             // platform/mac/http_mac.cpp
 void rest_mac_install();                                             // platform/mac/rest_mac.cpp
 void notify_mac_install();                                           // platform/mac/notify_mac.mm
@@ -137,7 +140,7 @@ void install_hooks() {
     // reporter is off.
     if (!g_crash_reports_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return; }
     uint8_t* exe = cinder_exe_base();
-    if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return; }
+    if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return; }
     vp_log("cinder: Phoenix %s, image %p", *cinder_build() ? cinder_build() : "(unknown version)", (void*)exe);
     gateway_mac_install();
     http_mac_install();
@@ -153,21 +156,26 @@ void install_hooks() {
 
 void cinder_main() {
     if (cinder_dir().empty()) return;
-    // Phoenix is single-instance: a second process hands its arguments over and exits. Only the
-    // first one gets Cinder (Windows: the Local\CinderCore mutex).
-    int lock = open((cinder_dir() / "cinder.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
-        vp_log("cinder: another Cinder process holds the lock (pid=%d), staying inactive", (int)getpid());
-        return;
-    }
     cinder_settings_init(cinder_dir() / "settings.json");
+    cinder_broken_apply(cinder_dir());   // (the constructor loaded the map)
     msglog_open(cinder_dir() / "msglog.jsonl");
+    // What Discord sends, before the plugins load: a login that isn't seen isn't filtered (core/js.cpp).
+    if (g_have_map && g_crash_reports_off && MH_Initialize() == MH_OK && !getenv("CINDER_GW_PASSTHRU")) gateway_out_install();
     if (!cinder_js_init(cinder_dir() / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
     cinder_import_vencord_file(cinder_dir());
-    vp_log("cinder loaded (macOS): pid=%d exe=%s", (int)getpid(), exe_path().c_str());
+    vp_log("cinder loaded (macOS): pid=%d", (int)getpid());
     install_hooks();
     debug_mac_start();
     cinder_js_start();
+}
+
+bool g_log_ids = false;   // log-ids.txt is there: ids are shown
+
+void open_log(const std::filesystem::path& dir) {
+    if (FILE* f = fopen((dir / "log-ids.txt").c_str(), "rb")) { g_log_ids = true; fclose(f); }
+    std::vector<std::string> refused;
+    g_log = cinder_log_open(dir, "cinder.log", g_log_ids, CinderLogUse::alone, &refused);
+    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
 bool g_start_main = false;   // constant-initialised: set by the constructor, read by init_last.cpp's
@@ -184,9 +192,13 @@ __attribute__((constructor)) void cinder_ctor() {
     if (!is_phoenix_main()) return;
     cinder_dir() = plat::data_dir();
     if (cinder_dir().empty()) return;
-    g_log = fopen((cinder_dir() / "cinder.log").c_str(), "a");
-    load_map_early();
-    g_start_main = true;
+    // Phoenix is single-instance: a second process hands its arguments over and exits. Only the
+    // first one gets Cinder (Windows: the Local\CinderCore mutex), and the log: a second one would start it
+    // again, and say what is in it for the first one, which goes on writing.
+    const bool first = cinder_take_lock(cinder_dir() / "cinder.lock") == CinderLock::mine;
+    if (first) open_log(cinder_dir());
+    load_map_early();   // for the second one too: it turns Phoenix's crash reports off
+    g_start_main = first;
 }
 }  // namespace
 
@@ -205,11 +217,15 @@ void vp_log(const char* fmt, ...) {
     gettimeofday(&tv, nullptr);
     struct tm t{};
     localtime_r(&tv.tv_sec, &t);
-    fprintf(g_log, "%02d:%02d:%02d.%03d ", t.tm_hour, t.tm_min, t.tm_sec, (int)(tv.tv_usec / 1000));
+    static char line[16384];
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(g_log, fmt, ap);
+    int n = vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
+    if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
+    size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
+    fprintf(g_log, "%02d:%02d:%02d.%03d ", t.tm_hour, t.tm_min, t.tm_sec, (int)(tv.tv_usec / 1000));
+    fwrite(line, 1, len, g_log);
     fputc('\n', g_log);
     fflush(g_log);
 }

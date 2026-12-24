@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoTypingAnimation: the typing indicator's dots stay still, as Vencord's stops Discord's typing
 // dots animating (it forces their `focused` to false).
 //
@@ -26,6 +29,7 @@
 #include "core/symbols.h"
 
 #include "core/log.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -73,7 +77,7 @@ void start() {
     void* stub = make_prehook_stub((void*)&on_anim, 0, &g_tramp);
     if (!stub) { vp_log("NoTypingAnimation: no pre-hook stub on this platform, off"); return; }
     MH_STATUS st = MH_CreateHook(fn, stub, &g_tramp);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("NoTypingAnimation: pre-hook @ +%#llx (dots' call returns to +%#llx): %s", (unsigned long long)(fn - exe),
            (unsigned long long)(ret - exe), MH_StatusToString(st));
 }

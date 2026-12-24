@@ -23,13 +23,19 @@
 #include "json.hpp"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/pane_list.h"
 #include "ui/ui_inject.h"
+#include "ui/hover_colors.h"
 #include "ui/tooltip.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "core/hook_batch.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
+bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
+void click_actions_hover_end();
+static void redraw_slot(const std::string& name, bool from_event = false);
 
 namespace {
 
@@ -67,8 +73,15 @@ void on_press(uint64_t id, int button, uint64_t) {
     if (g_click) g_click(id, button);
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
+HoverColors g_hover_colors;   // under g_mu
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
     if (native_page_hover(id, on)) return;
+    std::string in;   // the slot to redraw, for an element that changes colour
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (const std::string* s = g_hover_colors.slot(id)) in = *s;
+    }
+    if (!in.empty()) redraw_slot(in, true);
     if (g_click) g_click(id, on ? 3 : 4);
 }
 
@@ -136,7 +149,8 @@ const Site kSites[] = {
     // It also hosts the hover tooltips (on every build, always on screen in the main window).
     {"rail_item", nullptr, "serverlist-above", &rail_home, nullptr, 0.f, true},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
-    // Not on 2.0.101989 (a frame region): there the slot goes into its cards (user_panels_child).
+    // Not on 2.0.101989 (a frame region): there the slot and the right-click layer go into its cards
+    // (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", "typing-above", "typing-below", nullptr},
@@ -240,16 +254,22 @@ size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: 
 // Cinder stays off, instead of Entity::read panicking on a wrong handle.
 const uint8_t* g_composer_type = nullptr;
 
-bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
+// The text behind an &Entity<RichTextState>. False when the handle isn't one, or on a fault.
+bool read_text_raw(const uint8_t* handle, void* app, const char** ptr, size_t* len) {
     SEH_TRY {
-        if (!g_composer_type || memcmp((uint8_t*)pane + g_pane_composer + kHandleTypeId, g_composer_type, 16) != 0) return false;
-        void* app = *(void**)cx;
-        uint8_t* st = g_entity_read((uint8_t*)pane + g_pane_composer, app);
+        if (!g_composer_type || memcmp(handle + kHandleTypeId, g_composer_type, 16) != 0) return false;
+        uint8_t* st = g_entity_read(handle, app);
         if (!st) return false;
         *ptr = *(const char**)(st + kStateText + 8);
         *len = *(const size_t*)(st + kStateText + 16);
         return *len == 0 || (*ptr && *len < (1u << 20));
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool read_draft_raw(void* pane, uint64_t cx, const char** ptr, size_t* len) {
+    void* app = nullptr;
+    SEH_TRY { app = *(void**)cx; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return read_text_raw((uint8_t*)pane + g_pane_composer, app, ptr, len);
 }
 
 bool copy_guarded(char* dst, const char* src, size_t n) {
@@ -382,7 +402,10 @@ void read_draft(void* pane, uint64_t cx) {
 void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
-void modal_redraw_pane();
+bool modal_redraw_pane();
+void modal_redraw_front();
+void modal_redraw_front_from_event();
+void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel);   // ui/click_actions.cpp
 #endif
 namespace {
 
@@ -416,25 +439,25 @@ PaneChannel pane_channel(const uint8_t* pane) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return {}; }
 }
 
-void read_channel(const uint8_t* pane) {
-    if (g_pane_layout_bad) return;
+// Returns the channel, 0 when it is not known.
+uint64_t read_channel(const uint8_t* pane) {
+    if (g_pane_layout_bad) return 0;
     PaneChannel pc = pane_channel(pane);
-    if (!pc.ok) return;
+    if (!pc.ok) return 0;
     uint8_t tag = pc.tag;
     uint64_t id = pc.id;
     if (tag > 1) {
         g_pane_layout_bad = true;
         vp_log("ui: the chat pane's channel tag is %u, not 0 or 1: its layout moved, the open channel comes from traffic only", tag);
-        return;
+        return 0;
     }
-    // A snowflake's top 42 bits are milliseconds since 2015: from Discord's launch to well ahead.
-    uint64_t ms = id >> 22;
-    if (ms < 1000ull * 60 * 60 * 24 * 30 || ms > 1000ull * 60 * 60 * 24 * 365 * 40) return;
-    if (id == g_pane_channel.load(std::memory_order_relaxed)) return;
+    if (!plausible_snowflake(id)) return 0;
+    if (id == g_pane_channel.load(std::memory_order_relaxed)) return id;
     static bool logged = false;
     if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
     if (auto fn = g_channel_listener.load()) fn(id);
+    return id;
 }
 
 template <int K>
@@ -444,9 +467,12 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         write_pending(a1, s0);
         write_pending_replace(a1, s0);
         read_draft(a1, s0);
-        read_channel((const uint8_t*)a1);
+        [[maybe_unused]] uint64_t channel = read_channel((const uint8_t*)a1);
 #ifdef __linux__
-        if (s0) modal_redraw_note_pane((void*)s0);   // a3 is the Window, s0 the pane's Context
+        if (s0) {   // a3 is the Window, s0 the pane's Context
+            modal_redraw_note_pane((void*)s0);
+            click_actions_note_chat_bar((const uint8_t*)s0, channel);
+        }
 #endif
         if (s0 && a3) modal_capture(a3, *(void**)s0);   // a3: the Window
     }
@@ -623,7 +649,7 @@ bool footer_inline_install(uint8_t* exe) {
     }
     g_copy_field = (size_t)copy_field;
     MH_STATUS st = copy && copy_field >= 0 && copy_field <= 0x400 && copy_field % 8 == 0 ? MH_CreateHook(copy, (void*)&copy_text_hook, (void**)&g_copy_text_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
-    if (st == MH_OK) st = MH_EnableHook(copy);
+    if (st == MH_OK) st = cinder_enable_hook(copy);
     vp_log("ui: settings footer rows inside the build line (call at +%#llx), copied with it: %s",
            (unsigned long long)(at - exe), MH_StatusToString(st));
     return true;
@@ -671,6 +697,28 @@ bool panel_cards_guarded(void* host, const nlohmann::json* node, bool probe) {
     }
 }
 
+// The panel's right-click menu (addElementContextMenu("account-panel")): a layer over the account row,
+// the bottom of the card just added to `host`. The voice panel and activity cards above it are left out.
+void panel_context(void* host) {   // UI thread only
+    static const int site = [] {
+        int i = 0;
+        while (i < kSiteCount && strcmp(kSites[i].name, "account_panel") != 0) i++;
+        return i;
+    }();
+    static bool failed = false;   // not retried every frame
+    if (failed || g_failed || site == kSiteCount || !native_page_ready() || !slot("account-panel:context")) return;
+    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_press)) {
+        failed = true;
+        vp_log("ui: the account panel's right-click layer failed, its right-click menu is off");
+        return;
+    }
+    static bool told = false;
+    if (!told) {
+        told = true;
+        vp_log("ui: right-click layer over the account panel's row is in (%.0f px)", kSites[site].context_height);
+    }
+}
+
 void* user_panels_child(void* out, void* host, void* card) {
     if (!g_failed && native_page_ready()) {
         auto node = slot("accountpanel-above");
@@ -681,7 +729,9 @@ void* user_panels_child(void* out, void* host, void* card) {
             vp_log("ui: building slot accountpanel-above faulted, plugin elements off");
         }
     }
-    return g_cards_child(out, host, card);
+    void* r = g_cards_child(out, host, card);
+    panel_context(out);
+    return r;
 }
 
 // Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.
@@ -748,6 +798,25 @@ bool user_panels_install(uint8_t* exe) {
 }
 }  // namespace
 
+// A slot changed: draws again what shows it. A modal's slot and a plugin setting's component are in
+// Cinder's own view; the chat bar's buttons are in the chat pane. The others are in Phoenix's views.
+// from_event: on the UI thread, in a mouse event.
+static void redraw_slot(const std::string& name, bool from_event) {
+#ifdef __linux__
+    if (name.starts_with("modal:")) { from_event ? modal_redraw_front_from_event() : modal_redraw_front(); return; }
+#else
+    (void)from_event;
+    // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
+    // setting, openModal).
+    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
+#endif
+    if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
+#ifdef __linux__
+    if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+#endif
+    native_page_request_redraw();
+}
+
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
     if (!json.empty()) {
@@ -758,6 +827,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         std::lock_guard<std::mutex> lk(g_mu);
         bool had = g_slots.count(name) != 0;
         if (node) g_slots[name] = node; else g_slots.erase(name);
+        g_hover_colors.set_slot(name, node.get());
         if (int bit = hook_slot_bit(name); bit >= 0) {
             if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
         }
@@ -765,10 +835,12 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
+    redraw_slot(name);
+}
+
+void ui_inject_hover_end() {
+    click_actions_hover_end();
     native_page_request_redraw();
-#ifdef __linux__
-    if (name == "chatbar-buttons") modal_redraw_pane();
-#endif
 }
 
 void ui_inject_message(void* sret, uint64_t id) {
@@ -809,8 +881,8 @@ float fixed_height(const nlohmann::json& n, int depth) {
         if (h < 0) return -1;
         sum += h;
     }
-    float gap = st.value("gap", 0.0f);
-    if (c->size() > 1) sum += gap * (float)(c->size() - 1);
+    auto gap = st.find("gap");   // null for a gap that was no number in JavaScript
+    if (c->size() > 1 && gap != st.end() && gap->is_number()) sum += gap->get<float>() * (float)(c->size() - 1);
     return sum + edge_sum(st, "p") + margins;
 }
 }  // namespace
@@ -873,6 +945,26 @@ bool ui_inject_tip_host() {
     return false;
 }
 
+// What a text box holds right now, from its &Entity<RichTextState> (UI thread, the App at hand).
+// ui_inject_draft is only as new as the last chat bar built, which can be older than the last
+// letter. False: not readable, use that one.
+bool ui_inject_box_text(const void* handle, void* app, std::string* out) {
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!g_entity_read || !handle || !app || !read_text_raw((const uint8_t*)handle, app, &p, &n)) return false;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+
+// The same for the message box of a ChatPaneView (cx = its Context). False also when it isn't that view.
+bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!g_entity_read || !pane || !cx || !read_draft_raw((void*)pane, cx, &p, &n)) return false;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);
     return g_draft;
@@ -892,7 +984,7 @@ bool ui_inject_install(uint8_t* exe) {
         if (!p) { vp_log("ui: site %s not found on this build", s.name); continue; }
         if (s.only == &rail_home && g_rail_items < 0) { vp_log("ui: the server list's item offset is unknown on this build, site %s off", s.name); continue; }
         MH_STATUS st = MH_CreateHook(p, hook_for(i), (void**)&g_orig[i]);
-        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK && strcmp(s.name, "account_panel") == 0) {
             g_account_hooked = true;
             vp_log("ui: site account_panel at +%#llx", (unsigned long long)(p - exe));
@@ -908,7 +1000,7 @@ bool ui_inject_install(uint8_t* exe) {
         uint8_t* p = cinder_symbol_opt(sym);
         if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
         MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
-        if (st == MH_OK) st = MH_EnableHook(p);
+        if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK) chat++;
         else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
     }

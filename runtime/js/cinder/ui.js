@@ -132,6 +132,7 @@ function watchLeave() {
         if (N.pointerInside?.() !== false) return;
         const keys = [...hovered];
         hovered.clear();
+        N.hoverEnd?.();
         for (const k of keys) {
             const fns = hoverFns.get(k);
             try { if (fns?.leave) C.runAs(fns.owner, fns.leave, undefined, { preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null }); }
@@ -154,16 +155,22 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 // Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
 // The handlers run under the owner the element was described under (see owned()).
+// hoverBackground (Cinder's own prop, for @components/Button): the background of a clickable element
+// while it is hovered, as CSS's :hover would give it. Where the native side can (N.hoverEnd), it gets
+// the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
 function handlers(p, clicks) {
     const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
-    const hv = typeof fns.enter === "function" || typeof fns.leave === "function";
+    fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
+    const hv = typeof fns.enter === "function" || typeof fns.leave === "function" || !!fns.hoverBg;
     if (!ptr && !hv) return null;
     if (hv) { fns.hkey = inputPrefix + "/" + hoverSeq++; hoverFns.set(fns.hkey, fns); }
     const click = clickIdFor(inputPrefix + "#" + clickSeq++);
     clickFns.set(click, fns);
     clicks.push(click);
-    return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
+    const own = { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
+    if (N.hoverEnd) return { ...own, hbg: fns.hoverBg || undefined };
+    return { ...own, bg: fns.hoverBg && hovered.has(fns.hkey) ? fns.hoverBg : 0 };
 }
 
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
@@ -199,6 +206,7 @@ function convert(node, out, clicks) {
     const p = node.props ?? {};
     if (typeof node.type === "function") { convert(node.type(p), out, clicks); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
+        if (C.host?.full()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
         const s = C.iconOf?.(node);
         if (s) out.push({ t: "text", s });
         return;
@@ -221,8 +229,9 @@ function convert(node, out, clicks) {
     if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
+    if (hd?.bg) st.bg = hd.bg;
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
-    if (INLINE.has(type) && !click && kids.every(k => k.t === "text")) {
+    if (INLINE.has(type) && !click && kids.every(k => k.t === "text" && !k.icon)) {
         // One run of text, styled; nested runs keep their own style.
         const text = kids.map(k => k.s).join("");
         const nested = kids.some(k => k.st);
@@ -245,7 +254,22 @@ function convert(node, out, clicks) {
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+}
+
+// An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
+// with { name } of Discord's icon, or { svg }, its source. color 0xRRGGBBAA, none: that of the text around
+// it. Phoenix gets a marker inside a text instead (C.iconOf).
+function iconNode(node) {
+    const p = node.props ?? {};
+    const own = node.type === "svg";
+    const icon = {
+        name: !own && /^[A-Za-z0-9]+$/.test(p.name ?? "") ? p.name : undefined, svg: own ? C.iconSvg(node) : undefined,
+        color: C.parseColor(own ? p.fill ?? p.color : p.color) || undefined,
+        size: Math.max(px(p.width) ?? 0, px(p.height) ?? 0, px(p.size) ?? 0) || undefined,
+    };
+    const label = p["aria-hidden"] !== true && p["aria-hidden"] !== "true" && typeof p["aria-label"] === "string" ? p["aria-label"] : "";
+    return icon.name || icon.svg ? { t: "text", s: label, icon } : null;
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
@@ -258,12 +282,14 @@ function convertImg(p, out, clicks) {
     const br = s.borderRadius;
     const radius = typeof br === "string" && br.trim().endsWith("%") ? Math.min(w, h) * Math.min(parseFloat(br), 50) / 100 : num(br) ?? 0;
     const src = typeof p.src === "string" ? p.src : "";
-    const m = src ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
+    const draws = C.host?.full();   // then the host gets the address instead of a marker
+    const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
     const st = { ...styleOf("img", p), w, h };
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;
-    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
+    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
+        img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.
@@ -410,7 +436,10 @@ C.uiClick = (id, button) => {
         if (+button === 3) { hovered.add(h.hkey); watchLeave(); } else hovered.delete(h.hkey);
     }
     const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
-    if (!fn) return;
+    if (!fn) {
+        if (h?.hoverBg && +button >= 3 && !N.hoverEnd) schedule(true);
+        return;
+    }
     try {
         C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }

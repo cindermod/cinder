@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoSystemBadge: no unread badge on the taskbar button, and the plain tray icon instead of the
 // unread one, as Vencord's stubs out Discord's setBadge and setSystemTrayIcon (the tray: unread only;
 // the in-call, muted and deafened icons stay).
@@ -38,6 +41,7 @@
 #include "core/prehook.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/hook_batch.h"
 
 namespace {
 
@@ -81,7 +85,7 @@ void hook_from(ITaskbarList3* tb) {
     }
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)m, &dll)) return;
     MH_STATUS st = MH_CreateHook(m, (void*)&overlay_hook, (void**)&g_overlay_orig);
-    if (st == MH_OK) st = MH_EnableHook(m);
+    if (st == MH_OK) st = cinder_enable_hook(m, "SetOverlayIcon");
     if (st == MH_OK) g_overlay_fn = m;
     vp_log("NoSystemBadge: SetOverlayIcon hook: %s", MH_StatusToString(st));
 }
@@ -145,7 +149,7 @@ void hook_tray() {
     void* stub = make_prehook_stub((void*)&on_tray_load, 0, &g_tray_tramp);
     if (!stub) { vp_log("NoSystemBadge: no pre-hook stub, the tray's unread icon stays"); return; }
     MH_STATUS st = MH_CreateHook(fn, stub, &g_tray_tramp);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("NoSystemBadge: tray icon loader pre-hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 

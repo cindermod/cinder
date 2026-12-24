@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // GifPaste: picking a GIF in the GIF picker puts its link in the message box instead of sending it.
 //
 // Phoenix (2.0.101989): the chat pane's handler for a picked GIF (0x615c592, the symbol
@@ -30,6 +33,7 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/hook_batch.h"
 
 
 namespace {
@@ -54,7 +58,7 @@ void start() {
     uint8_t* fn = cinder_symbol_opt("gif_picker_chat_pick");
     if (!fn) { vp_log("GifPaste: GIF pick handler not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&pick_hook, (void**)&g_orig);
-    if (st == MH_OK) st = MH_EnableHook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("GifPaste: GIF pick hook @ +%#llx: %s", (unsigned long long)(fn - exe), MH_StatusToString(st));
 }
 

@@ -3,8 +3,12 @@
 //   update-request.json  {"action", "at"}: written here, taken (and deleted) by the watcher
 //   launcher.json        the launcher's settings; "updates" is changed here, everything else kept
 //   app\Cinder.exe       the installed launcher (absent in a dev setup: nothing to update)
-// Windows only for now: Linux and macOS have no self-update yet (docs/updater.md), so there the
-// natives say {supported: false} and do nothing.
+// Windows: the sign-in watcher (launcher/cinder.py --watch) takes requests. Linux (a release
+// install of the one-line installer: install.sh saved, app/patcher/linux_update.py there): there is
+// no watcher, so each request starts `linux.py --update-check` (patcher/linux_update.py), and
+// Restart starts a helper that waits for Discord to close, installs the staged release and starts
+// Cinder's launcher ($CINDER_LAUNCHER) again. macOS has no self-update yet (docs/updater.md): there
+// the natives say {supported: false} and do nothing.
 #include "core/updater_native.h"
 #include "core/platform.h"
 #include "core/settings.h"
@@ -15,6 +19,10 @@
 #include <string>
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__linux__)
+#include <cstdlib>
+#include <unistd.h>
+#include "platform/linux/os.h"
 #endif
 
 extern void vp_log(const char* fmt, ...);
@@ -32,6 +40,15 @@ std::string str_arg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
     return out;
 }
 
+// The release a button showed: version characters only ("" for anything else), starting with a digit
+// so that a command line never takes it for an option.
+std::string release_arg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
+    std::string v = i < argc && JS_IsString(argv[i]) ? str_arg(ctx, argc, argv, i) : std::string();
+    bool ok = !v.empty() && v.size() <= 64 && v[0] >= '0' && v[0] <= '9' && v.find_first_not_of(
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+-") == std::string::npos;
+    return ok ? v : std::string();
+}
+
 // launcher.json and update.json can be edited by hand: read every field by its type, never throw.
 std::string str_of(const json& j, const char* key, const std::string& def = {}) {
     auto it = j.find(key);
@@ -47,7 +64,7 @@ bool path_exists(const fs::path& p) {
 }
 std::string mode_of(const json& cfg) {
     std::string m = str_of(cfg, "updates", "notify");
-    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (notify until releases are signed)
+    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (asking first is the default on purpose, also with signed releases)
 }
 bool g_watcher_in_our_job = false;   // the watcher we started could not leave Discord's job object
 
@@ -58,19 +75,45 @@ json read_json(const fs::path& p) {
     return j.is_object() ? j : json::object();
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 constexpr bool kSupported = true;
 #else
 constexpr bool kSupported = false;
 #endif
 
 fs::path home() { return plat::data_dir(); }
+#ifdef _WIN32
 fs::path launcher_exe() { fs::path h = home(); return h.empty() ? h : h / "app" / "Cinder.exe"; }
 bool installed() {
     std::error_code ec;
     fs::path exe = launcher_exe();
     return kSupported && !exe.empty() && fs::is_regular_file(exe, ec);
 }
+#elif defined(__linux__)
+// linux.json (patcher/linux.py): "python" and "cli" run the installed linux.py; "source" (a
+// checkout install, updated by `cinder --update`) or "dev" mean nothing updates itself here.
+json linux_conf() { fs::path h = home(); return read_json(h.empty() ? h : h / "linux.json"); }
+bool installed() {
+    fs::path h = home();
+    if (h.empty()) return false;
+    std::error_code ec;
+    json c = linux_conf();
+    return fs::is_regular_file(h / "install.sh", ec) && fs::is_regular_file(h / "app" / "patcher" / "linux_update.py", ec) &&
+           !str_of(c, "python").empty() && !str_of(c, "cli").empty() && !c.contains("source") && !bool_of(c, "dev");
+}
+
+// The start of the /bin/sh lines below: $0 is python, $1 linux.py, $2 Cinder's folder. `run` starts linux.py with its
+// arguments. What it says goes into launcher.log when it is done, as in the launcher (patcher/linux.py): buildinfo.py takes
+// out names and paths, and never writes through a link. When that can't be written, linux.py runs all the same.
+const std::string kRunLogged =
+    "cli=$1 data=$2; run() { "
+    "[ -d \"$data/runtime\" ] || mkdir -p \"$data/runtime\" 2>/dev/null; "
+    "said=$(mktemp \"$data/runtime/say.XXXXXX\" 2>/dev/null) || said=/dev/null; "
+    "\"$0\" \"$cli\" \"$@\" </dev/null >\"$said\" 2>&1; "
+    "[ \"$said\" = /dev/null ] || { \"$0\" \"${cli%/*}/buildinfo.py\" \"$data\" <\"$said\" >/dev/null 2>&1; rm -f \"$said\"; }; }; ";
+#else
+bool installed() { return false; }
+#endif
 
 #ifdef _WIN32
 // A watcher runs while watch.lock's first byte is locked (launcher/cinder.py single_instance, msvcrt).
@@ -125,6 +168,14 @@ void ensure_watcher() {
     } else {
         vp_log("updater ui: could not start the watcher (%lu)", GetLastError());
     }
+#elif defined(__linux__)
+    // No watcher: one round of linux_update.tick takes the request (it holds update.lock,
+    // so a second one started meanwhile exits). Without Cinder's preload (os_spawn).
+    json c = linux_conf();
+    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), data = home().string();
+    std::string line = kRunLogged + "run --update-check";
+    const char* argv[] = {"/bin/sh", "-c", line.c_str(), py.c_str(), cli.c_str(), data.c_str(), nullptr};
+    if (!os_spawn(argv)) vp_log("updater ui: could not start linux.py --update-check");
 #endif
 }
 
@@ -154,6 +205,13 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         bool requested = path_exists(h.empty() ? h : h / "update-request.json");
         json j = {
             {"supported", kSupported},
+#ifdef _WIN32
+            {"platform", "windows"},
+#elif defined(__linux__)
+            {"platform", "linux"},
+#else
+            {"platform", "macos"},
+#endif
             {"installed", installed()},
             {"build", cinder_build()},
             {"pagesReady", native_page_widgets()},   // the pages need the widgets too
@@ -188,15 +246,10 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
     }
     json req = {{"action", action}, {"at", utc_now()}};
     // Install and Restart name the release the page or notice showed (version, build): the
-    // launcher installs only that one (the manifest is not signed yet, and a check may have found
+    // launcher installs only that one (a check may have found
     // another meanwhile). Version characters only; anything else is left out.
-    auto str_or_none = [&](int i) { return i < argc && JS_IsString(argv[i]) ? str_arg(ctx, argc, argv, i) : std::string(); };
-    std::string version = str_or_none(1), build = str_or_none(2);
-    auto version_like = [](const std::string& v) {
-        return !v.empty() && v.size() <= 64 && v.find_first_not_of(
-            "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+-") == std::string::npos;
-    };
-    if (action != "check" && version_like(version) && version_like(build)) {
+    std::string version = release_arg(ctx, argc, argv, 1), build = release_arg(ctx, argc, argv, 2);
+    if (action != "check" && !version.empty() && !build.empty()) {
         req["version"] = version;
         req["build"] = build;
     }
@@ -239,7 +292,7 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
     return JS_ThrowInternalError(ctx, "updateSetMode: %s", e.what());
 }
 
-JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) try {
+JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int argc, [[maybe_unused]] JSValueConst* argv) try {
 #ifdef _WIN32
     fs::path h = home();
     json st = read_json(h.empty() ? h : h / "update.json");
@@ -261,6 +314,45 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
            str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
     TerminateProcess(GetCurrentProcess(), 0);
+#elif defined(__linux__)
+    fs::path h = home();
+    json st = read_json(h.empty() ? h : h / "update.json");
+    std::string state = str_of(st, "state", "?");
+    bool off = mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off";
+    // The launcher that started this Discord (patcher/linux.py sets it): started again once the
+    // release is in, so Discord comes back with Cinder.
+    const char* launcher = getenv("CINDER_LAUNCHER");
+    bool can_start = launcher && *launcher && access(launcher, X_OK) == 0;
+    // Only for the release on the button. linux.py compares it again under update.lock: a check
+    // may still replace the staged one while Discord closes.
+    std::string version = release_arg(ctx, argc, argv, 0), build = release_arg(ctx, argc, argv, 1);
+    std::string latest = str_of(st, "latest");
+    bool shown = !version.empty() && !build.empty() && version == latest && build == str_of(st, "latest_build", latest);
+    if (!installed() || state != "staged" || off || !can_start || !shown) {
+        vp_log("updater ui: restart refused (state %s%s%s%s)", state.c_str(), off ? ", updates off" : "",
+               can_start ? "" : ", no launcher to start Discord again", shown ? "" : ", not the release that was shown");
+        return JS_FALSE;
+    }
+    json c = linux_conf();
+    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), data = h.string();
+    std::string pid = std::to_string(getpid());
+    // Waits for this process to exit, installs the staged release (linux.py --apply-staged waits
+    // for the rest of Discord too, and puts the previous release back if the install fails), then
+    // runs the launcher: Discord starts again either way.
+    std::string line = kRunLogged +
+        "while kill -0 \"$3\" 2>/dev/null; do sleep 0.3; done; "
+        "run --apply-staged --after-pid \"$3\" --restart-for \"$5\" \"$6\"; "
+        "exec \"$4\" </dev/null >/dev/null 2>&1";
+    const char* helper[] = {"/bin/sh", "-c", line.c_str(), py.c_str(), cli.c_str(), data.c_str(), pid.c_str(), launcher,
+                            version.c_str(), build.c_str(), nullptr};
+    if (!os_spawn(helper)) {
+        vp_log("updater ui: restart refused (could not start the install helper)");
+        return JS_FALSE;
+    }
+    vp_log("updater ui: closing Discord so Cinder %s is installed and Discord starts again",
+           str_of(st, "latest", "?").c_str());
+    cinder_settings_flush();
+    _exit(0);
 #endif
     return JS_FALSE;
 } catch (const std::exception& e) {

@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
     JS_FreeValue(ctx, r);
 
     // Same boot modules as core/js.cpp.
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/offNotice\";";
     std::string e = eval_module(ctx, "js/boot.js", boot);
     if (!e.empty()) { printf("FAIL js/boot.js: %s\n", e.c_str()); failed++; }
 
@@ -309,7 +309,7 @@ int main(int argc, char** argv) {
         printf("READY of %zu bytes: whole, one call of %.1f ms; in slices, %u calls, %u over 5 ms, the longest %.2f ms (%s; %.0f ms in all)\n",
                text.size(), whole, calls, over5, longest, longest_fn.c_str(), total);
         if (!cut) { slices_failed++; printf("FAIL slices: the READY did not cut\n"); }
-        if (sliced_log != "stores: READY as user1: 10000 users, 99 guilds, 9405 channels, 0 relationships") {
+        if (sliced_log != "stores: READY: 10000 users, 99 guilds, 9405 channels, 0 relationships") {
             slices_failed++;
             printf("FAIL slices: the stores after the slices: %s\n", sliced_log.c_str());
         }

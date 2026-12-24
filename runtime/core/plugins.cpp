@@ -27,14 +27,18 @@ NativePatch::NativePatch(const char* p, void (*i)(), bool portable) : plugin(p),
     native_patches().push_back(this);
 }
 static bool g_native_installed = false;
-void cinder_install_native_patches(bool portable_only) {
+static bool (*g_skip)(const char*) = nullptr;
+void cinder_native_patches_skip(bool (*skip)(const char*)) { g_skip = skip; }
+std::string cinder_install_native_patches(bool portable_only) {
     std::string waiting;
     for (const NativePatch* n : native_patches()) {
+        if (g_skip && g_skip(n->plugin)) continue;
         if (n->install && (n->portable || !portable_only)) n->install();
         else if (n->install) waiting += std::string(waiting.empty() ? "" : ", ") + n->plugin;
     }
     if (!waiting.empty()) vp_log("native plugin hooks waiting for a checked build: %s", waiting.c_str());
     if (!portable_only) g_native_installed = true;
+    return waiting;
 }
 // Native helpers reach into Phoenix with the offsets of the build they were written for: they only
 // run where the native patches were installed (the checked build).
@@ -60,6 +64,25 @@ std::vector<std::string> cinder_native_helper_names(const std::string& plugin) {
     return names;
 }
 
+#if defined(_M_ARM64)   // only the ARM64 build uses these: the x64 objects stay as they were
+void cinder_log_native_patches_skipped(const char* why) {
+    std::string names;
+    for (const NativePatch* n : native_patches())
+        if (n->install) names += std::string(names.empty() ? "" : ", ") + n->plugin;
+    std::string helpers;
+    for (const NativeHelper* h : native_helpers())
+        if (helpers.find(h->plugin) == std::string::npos) helpers += std::string(helpers.empty() ? "" : ", ") + h->plugin;
+    vp_log("native plugin code off (%s): patches of %s; helpers of %s", why, names.empty() ? "none" : names.c_str(),
+           helpers.empty() ? "none" : helpers.c_str());
+}
+bool cinder_plugin_has_native(const std::string& plugin) {
+    for (const NativePatch* n : native_patches())
+        if (n->install && plugin == n->plugin) return true;
+    for (const NativeHelper* h : native_helpers())
+        if (plugin == h->plugin) return true;
+    return false;
+}
+#endif
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 
 json cinder_default_settings() {

@@ -7,7 +7,7 @@
 // Vencord: src/utils/Logger.ts
 export class Logger {
     constructor(name, color) { this.name = name; this.color = color; }
-    _p(args) { return [`[${this.name}]`, ...args]; }
+    _p([first = "", ...args]) { return typeof first === "string" ? [`[${this.name}] ${first}`, ...args] : [`[${this.name}]`, first, ...args]; }
     log(...a) { console.log(...this._p(a)); }
     info(...a) { console.info(...this._p(a)); }
     warn(...a) { console.warn(...this._p(a)); }

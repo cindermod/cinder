@@ -86,9 +86,10 @@ export const messageCache = new Map<string, any>();
 const PAUSE = 1500, LONGEST = 5 * 60_000;   // ms
 interface Wanted { key: string, channelId: string, messageId: string, sources: Map<string, any>; }   // sources: the messages with the link
 let queue: Wanted[] = [];
-let asking: string | undefined;             // the key of the request that is under way
+let asking: Wanted | undefined;             // the request that is under way
 let pause = PAUSE, next = 0;                // next: when the next request may go out
 let timer: any, running = false;
+const deleted = new Set<string>();          // ids of messages deleted lately: the store may have dropped them before
 const now = (): number => (globalThis as any).__native.now();   // the clock of Cinder's timers: it never jumps
 
 const redraw = () => (globalThis as any).__cinder.uiSchedule?.();
@@ -99,9 +100,23 @@ function remember(key: string, message: any) {
     while (messageCache.size > LIMIT) messageCache.delete(messageCache.keys().next().value!);
 }
 
+// A message as it is now: the one that was drawn or queued can be older.
+const current = (m: any) => MessageStore.getMessage(m.channel_id, m.id) ?? m;
+
+// For a deleted message nothing is asked. The store marks only those it still has (the newest 100 of a chat), so
+// they are counted here as well.
+function messagesDeleted(ids: string[]) {
+    for (const id of ids) {
+        deleted.add(id);
+        asking?.sources.delete(id);
+        for (const w of queue) w.sources.delete(id);
+    }
+    while (deleted.size > LIMIT) deleted.delete(deleted.keys().next().value!);
+}
+
 // Whether one of its messages still wants it: the settings, the permissions or the message may have changed.
-const links = (w: Wanted, sources = [...w.sources.values()]) =>
-    sources.some(m => linksIn(MessageStore.getMessage(m.channel_id, m.id) ?? m).some(l => l.channelId === w.channelId && l.messageId === w.messageId));
+const links = (w: Wanted, sources = [...w.sources.values()]) => sources.map(current)
+    .some(m => !m.deleted && linksIn(m).some(l => l.channelId === w.channelId && l.messageId === w.messageId));
 
 // What is known without asking: a preview that is there, or the message itself, which Discord sent meanwhile.
 function known(key: string, channelId: string, messageId: string) {
@@ -124,7 +139,7 @@ async function ask() {
         if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => m.channel_id === chat))) break;
     }
     if (!w) return;
-    asking = w.key;
+    asking = w;
     let message: any = null, failed: any;
     try { message = await fetchMessage(w.channelId, w.messageId); } catch (e) { failed = e; }
     asking = undefined;
@@ -147,9 +162,10 @@ function linkedMessage(channelId: string, messageId: string, source: any) {
     const key = `${channelId}:${messageId}`;
     const message = known(key, channelId, messageId);
     if (message || messageCache.has(key)) return message;
-    const w = queue.find(w => w.key === key);
-    if (w) w.sources.set(source.id, source);
-    else if (asking !== key) queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
+    if (deleted.has(source.id) || current(source).deleted) return null;       // (MessageLogger still shows it, with a preview that is there)
+    const w = asking?.key === key ? asking : queue.find(w => w.key === key);
+    if (w) w.sources.set(source.id, source);        // also while it is under way: the first one can be deleted meanwhile
+    else queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
     schedule();
     return null;
 }
@@ -190,16 +206,26 @@ function where(channel: any): [string, string | undefined] {
 // The words of a message as one line of text (mentions, emoji, timestamps as Discord shows them).
 export const plainText = (content: string, guildId?: string) => Parser.inlineText(content, { guildId });
 
-function images(message: any) {
-    const out: { url: string, width: number, height: number; }[] = [];
+// Discord covers a picture that is marked as a spoiler (a flag, or its name's start), and one from a link in
+// ||hidden text||. So does the preview, until it is clicked. (Hidden text itself is "[spoiler]" already.)
+const IS_SPOILER = 8;
+const hiddenLink = (message: any, url?: string) => !!url
+    && (String(message.content ?? "").match(/\|\|[\s\S]+?\|\|/g) ?? []).some(hidden => hidden.includes(url));
+const shown = new Set<string>();            // the covered pictures that were clicked
+
+export function images(message: any) {
+    const out: { url: string, width: number, height: number, spoiler: boolean; }[] = [];
     for (const a of message.attachments ?? [])
-        if (a.content_type?.startsWith("image/")) out.push({ url: a.proxy_url ?? a.url, width: a.width, height: a.height });
+        if (a.content_type?.startsWith("image/")) out.push({
+            url: a.proxy_url ?? a.url, width: a.width, height: a.height,
+            spoiler: ((a.flags ?? 0) & IS_SPOILER) !== 0 || String(a.filename ?? "").startsWith("SPOILER_"),
+        });
     for (const e of message.embeds ?? []) {
         if (e.type === "image" && (e.image ?? e.thumbnail)) {
             const i = e.image ?? e.thumbnail;
-            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height });
+            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height, spoiler: hiddenLink(message, e.url) || hiddenLink(message, i.url) });
         } else if (e.url && e.type === "gifv" && !tenorRegex.test(e.url) && e.thumbnail) {
-            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height });
+            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height, spoiler: hiddenLink(message, e.url) });
         }
     }
     return out;
@@ -213,6 +239,23 @@ function fit(width: number, height: number) {
     }
     const h = Math.min(height, 300);
     return { width: Math.round(width / (height / h)), height: h };
+}
+
+function Picture({ url, width, height, spoiler }: { url: string, width: number, height: number, spoiler: boolean; }) {
+    const size = fit(width, height);
+    if (!spoiler || shown.has(url)) return <img src={url} {...size} style={{ borderRadius: 4 }} />;
+    // The address isn't even loaded before the click.
+    return (
+        <div
+            onClick={() => { if (shown.size > LIMIT) shown.clear(); shown.add(url); redraw(); }}
+            style={{
+                ...size, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4,
+                background: "var(--background-modifier-accent)", color: "var(--text-muted)", fontSize: 13, cursor: "pointer",
+            }}
+        >
+            Spoiler, click to show
+        </div>
+    );
 }
 
 function noContent(attachments: number, embeds: number) {
@@ -269,7 +312,7 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
                 {time && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{time}</span>}
             </div>
             {text && <div style={{ fontSize: 13 }}>{text}</div>}
-            {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            {pics.map(p => <Picture {...p} />)}
             </div>
         </div>
     );
@@ -300,7 +343,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
                 {time && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{time}</span>}
             </div>
             {text && <div>{text}</div>}
-            {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            {pics.map(p => <Picture {...p} />)}
             {files.map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
         </div>
     );
@@ -323,6 +366,11 @@ export default definePlugin({
     authors: [Devs.TheSun, Devs.Ven, Devs.RyanCaoDev],
     settings,
 
+    flux: {
+        MESSAGE_DELETE({ id }: any) { messagesDeleted([id]); },
+        MESSAGE_DELETE_BULK({ ids }: any) { if (Array.isArray(ids)) messagesDeleted(ids); },
+    },
+
     renderMessageAccessory: props => props.isMessageSnapshot ? null : <Accessory message={props.message} />,
 
     start() {
@@ -330,8 +378,10 @@ export default definePlugin({
     },
 
     stop() {
+        shown.clear();
         running = false;
         queue = [];
+        asking?.sources.clear();   // whether they are deleted while it is off, nobody tells: drawn again, they are back
         clearTimeout(timer);
         timer = undefined;
     },
