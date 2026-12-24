@@ -41,7 +41,7 @@ PARTS = (("runtime/js/", "js"), ("runtime/plugins/", "js sh native"), ("runtime/
 # Only text for people: nothing runs it. Tests that read one (docs/install.md, PROGRESS.md) are found by its name.
 PROSE = re.compile(r"\.(md|png|svg|txt|gif|ico)$|(^|/)(LICENSE|\.gitignore|\.gitattributes)$|\.github/(ISSUE_TEMPLATE|dependabot|pull_request)", re.I)
 # What the website is made from: a change there picks all of its tests, and it is built
-WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|install/compat\.json|runtime/ui/native_page\.cpp)$")
+WEBSITE = re.compile(r"(website|runtime/plugins|runtime/js)/|(PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|install/compat\.json|runtime/ui/native_page\.cpp)$")
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}

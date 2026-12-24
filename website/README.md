@@ -5,6 +5,7 @@ Python 3.11 or later. Run these commands from `website/`.
 
 ```sh
 npm ci --ignore-scripts
+npm ci --prefix ../runtime/tools
 npm test
 npm run build
 python3 check_export.py
@@ -53,6 +54,18 @@ offline build validates local links and repository file targets. Check platform
 support against PROGRESS.md, the native build scripts and docs/writing-plugins.md
 before publishing. Confirm OS-specific changes on the target OS. The Node tests
 use stand-ins for native functions, and the C++ test only exercises the registry.
+
+## Maintaining the course
+
+`/learn` is the interactive course. Its steps are in `course/steps/`, one file each. A step has a text, code and a
+check for each level that has it, and `course/course.mjs` puts them in order. `course/words.mjs` explains the words
+that a text marks as `[[word]]`. `tests/course.test.mjs` runs every step: its starting code has to work and must not
+pass the check, its answer has to pass, and every line needs an explanation.
+
+The reader's code runs against Cinder's own JavaScript. `course/build.mjs` bundles `runtime/js` with the made-up
+Discord of `course/engine.mjs`, using the esbuild from `runtime/tools`. The code runs in a worker inside a frame
+that has no origin and may not connect to anything (`course/frame.mjs`). An answer that takes over two seconds ends
+the worker. `tests/course-sandbox.test.mjs` tries to break out of it in Chrome or Edge, and is skipped without one.
 
 ## Live build coverage
 
