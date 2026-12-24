@@ -123,6 +123,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("paint_svg", 12, false),
     ("paint_line", 12, false),
     ("text_align_x", 12, false),
+    ("paint_image", 12, false),
     ("menu_user_build", 13, false),
     ("menu_user_collect", 13, false),
     ("menu_user_kind_build", 13, false),

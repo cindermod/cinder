@@ -204,7 +204,7 @@ GROUPS = [
         ("paint_svg", "wlm", ""),
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
-        ("paint_image", "wm", ""),
+        ("paint_image", "wlm", ""),
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
         ("display_name_paint_40", "w", ""),          # the same where its glyphs are 0x40 bytes (2.0.101989)
         ("display_name_glyphs", "w", ""),
@@ -389,6 +389,7 @@ LINUX_RUST_ONLY = (
     "gif_tab_view_store",
     "gif_tab_load_favorites",
     "gif_picker_chat_pick",
+    "paint_image",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -403,6 +404,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "reply_author_name_len",
     "hover_bar_extra_kinds",
     "hover_bar_delete_only",
+    "render_image_shift",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

@@ -6,6 +6,7 @@ pub mod clicks;
 pub mod footer;
 pub mod gateway;
 pub mod gifs;
+pub mod images;
 pub mod links;
 pub mod menus;
 pub mod message;
@@ -176,6 +177,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("gif_tab_view_store", "gifs", gifs::symbol),
     ("gif_tab_load_favorites", "gifs", gifs::symbol),
     ("gif_picker_chat_pick", "gifs", gifs::symbol),
+    ("paint_image", "images", images::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -202,6 +204,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
     (message::color_fields, Some("message")), // header_name_color
+    (images::image_fields, Some("images")), // render_image_shift
     (message::reply_fields, Some("message")), // reply_ref_id, reply_author_name_len
     (message::hover_fields, Some("message")), // hover_bar_extra_kinds, hover_bar_delete_only
 ];
@@ -550,11 +553,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_141() {
+    fn symbols_are_unique_and_142() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
     }
 }
