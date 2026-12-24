@@ -2,12 +2,13 @@
 import homeButton from './homeButton.mjs';
 import { useEffect, useState } from 'react';
 import Announcement from './Announcement';
-import { pages, notices, publishedSettings } from '../admin/settings.mjs';
+import { pages, notices, publishedSettings, knowsPin, settingsFor } from '../admin/settings.mjs';
 import VersionHistory from './VersionHistory';
 import { Authors, PluginCredits, creditProblems } from './AuthorEditor';
 import Statistics from './Statistics';
 import MapManager, { useIndex } from './MapManager';
 import { channels, devices, systems } from './map-status.mjs';
+import PinEditor, { pinProblems } from './PinEditor';
 
 const sections = ['Patch maps', 'Builds', 'Announcements', 'Overview', 'Pages', 'Plugins', 'Authors', 'Statistics', 'History'];
 function AdminHistory({ draft }) {
@@ -53,7 +54,7 @@ export default function Editor({ plugins }) {
   const dirty = !!user && JSON.stringify(user.settings) !== JSON.stringify(draft);
   function load(value) {
     const settings = publishedSettings(value.settings);
-    setUser({ ...value, settings });
+    setUser({ ...value, settings, saved: value.settings });
     setDraft(settings);
     setStatus('');
   }
@@ -122,7 +123,7 @@ export default function Editor({ plugins }) {
       const response = await fetch(logout ? '/api/auth/logout' : '/api/admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Cinder-CSRF': user.csrf },
-        body: JSON.stringify({ revision: user.revision, settings: draft, restore }),
+        body: JSON.stringify({ revision: user.revision, settings: settingsFor(user.saved, draft), restore }),
       });
       if (response.status === 401) {
         setUser(false);
@@ -188,7 +189,8 @@ export default function Editor({ plugins }) {
       change={(v) => update(field, v ? draft[field].filter((x) => x !== id) : [...draft[field], id])}
     />
   );
-  const invalid = creditProblems(draft);
+  const badPin = pinProblems(draft);
+  const invalid = creditProblems(draft) || badPin;
   const includes = (value) => value.toLowerCase().includes(query.trim().toLowerCase());
   return (
     <div className="rail inner admin">
@@ -272,6 +274,11 @@ export default function Editor({ plugins }) {
             <>
               {text('homeTitle', 'Homepage tagline')}
               {text('homeButton', 'Install button', 100, false, homeButton)}
+              {knowsPin(user.saved) ? (
+                <PinEditor {...{ draft, update }} />
+              ) : (
+                <p>The status pin can be changed here once the admin service on the server is updated.</p>
+              )}
               <label className="field">
                 Accent colour
                 <select value={draft.accent} onChange={(e) => update('accent', e.target.value)}>
@@ -376,7 +383,7 @@ export default function Editor({ plugins }) {
         </fieldset>
       </div>
       <div className={dirty || busy || status ? 'save-bar' : 'save-bar idle'}>
-        <span role="status">{status || (invalid ? 'Correct the marked names or links first.' : dirty ? 'Unpublished changes' : 'Up to date')}</span>
+        <span role="status">{status || (badPin ? 'Correct the marked pin text first.' : invalid ? 'Correct the marked names or links first.' : dirty ? 'Unpublished changes' : 'Up to date')}</span>
         <button
           disabled={!dirty || busy}
           onClick={() => {

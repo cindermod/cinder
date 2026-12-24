@@ -22,6 +22,9 @@ export const reviews = {
 };
 export const authorStates = { shown: 'Shown', anonymous: 'Anonymous', hidden: 'Hidden' };
 export const notices = { info: 'Info', success: 'Success', warning: 'Warning', critical: 'Critical' };
+// Colours of the pin on the home page: the accent, or the one of an announcement.
+export const pinTones = { accent: 'Accent colour', info: 'Blue', success: 'Green', warning: 'Yellow', critical: 'Red' };
+export const pinLimits = { pinWord: 30, pinText: 80 };
 export const defaults = {
   announcement: '',
   announcementType: 'info',
@@ -46,6 +49,12 @@ export const defaults = {
   showScenery: true,
   showPlayground: true,
   showMapHistory: true,
+  pinEnabled: true,
+  pinOwn: false, // false: components/pin.mjs writes the text
+  pinWord: '',
+  pinText: '',
+  pinTone: 'accent',
+  pinRelease: '', // the release that was out when the owner wrote the text
 };
 // Older published revisions include the default button labels of their time.
 // Keep custom labels and stored revision history intact.
@@ -54,14 +63,28 @@ export function publishedSettings(saved) {
   if (['Install Cinder', 'Preview installation'].includes(view.homeButton)) view.homeButton = defaults.homeButton;
   return view;
 }
+// A service from before the pin refuses settings with its fields, so it doesn't get them back.
+export const knowsPin = (saved) => Object.hasOwn(saved, 'pinEnabled');
+export function settingsFor(saved, draft) {
+  if (knowsPin(saved)) return draft;
+  return Object.fromEntries(Object.entries(draft).filter(([key]) => !key.startsWith('pin')));
+}
 
 // Each returns what is wrong, or nothing. The editor shows it, the server refuses the settings.
-export function nameProblem(name) {
-  if (typeof name !== 'string' || name.length > 60) return 'Use at most 60 characters.';
+export function nameProblem(name, limit = 60) {
+  if (typeof name !== 'string' || name.length > limit) return `Use at most ${limit} characters.`;
   // Emoji and some scripts need the two joiners. Everything else in these groups is invisible or turns the text around.
   if (/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u.test(name.replace(/[\u200c\u200d]/g, '')))
     return 'Remove the invisible characters.';
   if (name.trim() && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(name)) return 'Use visible characters.';
+}
+export function pinProblem(text, limit) {
+  const problem = nameProblem(text, limit);
+  if (problem) return problem;
+  if (/[<>]/.test(text)) return 'Use plain text without < and >.';
+  // Some invisible characters count as letters or symbols. Emoji need the joiners and U+FE0F.
+  if (/[\p{Default_Ignorable_Code_Point}\u2800]/u.test(text.replace(/\u200c|\u200d|\ufe0f/g, '')))
+    return 'Remove the invisible characters.';
 }
 export function linkProblem(link) {
   if (typeof link !== 'string' || link.length > 300) return 'Use at most 300 characters.';
@@ -131,6 +154,11 @@ export function settings(input) {
       }
       continue;
     }
+    if (Object.hasOwn(pinLimits, key)) {
+      ensure(!pinProblem(value, pinLimits[key]));
+      result[key] = value.trim();
+      continue;
+    }
     if (Array.isArray(base)) {
       ensure(Array.isArray(value) && value.length <= 2000 && value.every(validID));
       result[key] = [...new Set(value)];
@@ -158,6 +186,8 @@ export function settings(input) {
   }
   ensure(Object.hasOwn(notices, result.announcementType));
   ensure(['peach', 'mint', 'lavender'].includes(result.accent));
+  ensure(Object.hasOwn(pinTones, result.pinTone));
+  ensure(/^(\d[\w.+-]{0,39})?$/.test(result.pinRelease));
   ensure(!result.hiddenPages.includes('home'));
   return result;
 }

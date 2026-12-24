@@ -5,6 +5,7 @@ import { Scene, Playground } from '../components/Lookout';
 import Features from '../components/Features';
 import GetCinder from '../components/GetCinder';
 import DiscordIcon from '../components/DiscordIcon';
+import StatusPin from '../components/StatusPin';
 import links from '../components/links.json';
 import homeButton from '../components/homeButton.mjs';
 import release from '../components/release.json';
@@ -46,11 +47,7 @@ export default function Home() {
           </p>
           <p className="preview-status">
             Phoenix is Discord’s native desktop app.
-            {!release.released && (
-              <span>
-                <strong>In testing</strong> No public download yet.
-              </span>
-            )}
+            <StatusPin />
           </p>
           <div className="actions">
             <a className="primary" href="#get">

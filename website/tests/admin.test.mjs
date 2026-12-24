@@ -1,10 +1,12 @@
+import { once } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { defaults, publishedSettings, settings as check } from '../admin/settings.mjs';
+import { defaults, knowsPin, publishedSettings, settings as check, settingsFor } from '../admin/settings.mjs';
+import { automaticPin, pinFor, pinIsOld, releaseNow } from '../components/pin.mjs';
 import { server } from '../admin/server.mjs';
 
 test('old default button labels follow the release, custom button text stays', () => {
@@ -113,6 +115,8 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
     { mapReviews: { fake: 'testing' } },
     { pluginAuthors: { [alice]: { name: 'x', link: 'javascript:alert(1)', show: 'shown' } } },
     { pluginCredits: { Example: [{ name: '', link: '' }] } },
+    { pinText: '<b>x</b>' },
+    { pinTone: '#ff0000' },
   ]) {
     assert.equal((await post({ revision: 0, settings: { ...settings, ...extra } })).status, 400);
   }
@@ -216,4 +220,117 @@ test('author settings refuse bad ids, names and links', () => {
   for (const list of [{}, 'Alice', [null], ['Alice'], [{ name: 'Alice' }], [{ name: ' ', link: '' }], Array(21).fill(one)])
     assert.throws(() => check(own(list)), /Invalid settings/);
   assert.throws(() => check({ ...defaults, pluginCredits: { 'a b': [one] } }));
+});
+
+// Settings from before the pin.
+const old = Object.fromEntries(Object.entries(defaults).filter(([key]) => !key.startsWith('pin')));
+const before = { released: false, version: '1.0.0' };
+const after = { released: true, version: '1.0.0' };
+
+test('the pin follows the release until the owner writes a text', () => {
+  assert.deepEqual(pinFor(defaults, before), { ...automaticPin(before), tone: 'accent' });
+  assert.equal(automaticPin(before).text, 'No public download yet.');
+  assert.deepEqual(pinFor(defaults, after), { word: 'Out now', text: 'Cinder 1.0.0', tone: 'accent' });
+  const own = { ...defaults, pinOwn: true, pinWord: 'Beta', pinText: 'Ask on Discord.', pinTone: 'info' };
+  const shown = { word: 'Beta', text: 'Ask on Discord.', tone: 'info' };
+  assert.deepEqual(pinFor(own, before), shown);
+  // Every release replaces it until the owner keeps it.
+  assert.deepEqual(pinFor(own, after), { ...automaticPin(after), tone: 'info' });
+  assert.equal(pinFor({ ...own, pinText: ' ' }, after), null);
+  const kept = { ...own, pinRelease: releaseNow(after) };
+  assert.deepEqual(pinFor(kept, after), shown);
+  const later = { released: true, version: '1.1.0' };
+  assert.deepEqual(pinFor(kept, later), { ...automaticPin(later), tone: 'info' });
+  assert.equal(pinFor({ ...own, pinText: ' ' }, before), null, 'an empty text means no pin');
+  assert.equal(pinFor({ ...own, pinEnabled: false }, before), null);
+  assert.equal(pinFor({ ...defaults, pinEnabled: false }, after), null);
+  assert.deepEqual(pinFor(publishedSettings(old), before), { ...automaticPin(before), tone: 'accent' });
+});
+
+test('a pin text from before the release gets a hint', () => {
+  const own = { ...defaults, pinOwn: true, pinText: 'Soon.', pinRelease: releaseNow(before) };
+  assert.equal(pinIsOld(own, before), false);
+  assert.equal(pinIsOld(own, after), true);
+  const checked = { ...own, pinRelease: releaseNow(after) };
+  assert.equal(pinIsOld(checked, after), false);
+  assert.equal(pinIsOld(checked, { released: true, version: '1.1.0' }), true);
+  assert.equal(pinIsOld(defaults, after), false, 'the automatic pin is never old');
+});
+
+test('pin settings take plain text and known colours only', () => {
+  const pin = (value) => ({ ...defaults, pinOwn: true, ...value });
+  const good = check(pin({ pinWord: ' Beta 👩‍💻 ', pinText: 'x'.repeat(80), pinTone: 'success', pinRelease: '1.0.0-rc.1' }));
+  assert.equal(good.pinWord, 'Beta 👩‍💻');
+  assert.equal(good.pinText.length, 80);
+  assert.equal(check(pin({ pinText: 'Ready ❤️ & "tested"' })).pinText, 'Ready ❤️ & "tested"');
+  assert.equal(check(pin({ pinWord: 'x'.repeat(30) })).pinWord.length, 30);
+  for (const value of [
+    { pinWord: 'x'.repeat(31) },
+    { pinText: 'x'.repeat(81) },
+    { pinText: 1 },
+    { pinText: '<b>Out</b>' },
+    { pinText: 'a\nb' },
+    ...[0x202e, 0x200b, 0x3164, 0x2800, 0xad, 0xe0041].map((c) => ({ pinText: 'a' + String.fromCodePoint(c) + 'b' })),
+    { pinText: String.fromCharCode(0x200d) },
+    { pinTone: 'toString' },
+    { pinTone: 'red' },
+    { pinEnabled: 1 },
+    { pinOwn: 'yes' },
+    { pinRelease: 'soon' },
+    { pinRelease: '1'.repeat(41) },
+    { pinLink: 'https://example.org' },
+  ])
+    assert.throws(() => check(pin(value)), /Invalid settings/, JSON.stringify(value));
+});
+
+test('the pin is saved, published and restored, and old records and editors keep working', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'cinder-pin-'));
+  const file = join(directory, 'history.json');
+  writeFileSync(file, JSON.stringify([{ revision: 0, settings: { ...old, homeTitle: 'Mine' } }]));
+  const owner = '100000000000000001';
+  const api = server({
+    owner,
+    file,
+    request: async (address) => Response.json(String(address).includes('token') ? { access_token: 'x' } : { id: owner }),
+  });
+  api.listen(0, '127.0.0.1');
+  await once(api, 'listening');
+  t.after(() => {
+    api.close();
+    rmSync(directory, { recursive: true });
+  });
+  const url = 'http://127.0.0.1:' + api.address().port;
+  const get = (path, cookie = '') => fetch(url + path, { redirect: 'manual', headers: { cookie } });
+  const start = await get('/api/auth/login');
+  const state = new URL(start.headers.get('location')).searchParams.get('state');
+  const auth = await get('/api/auth/callback?code=x&state=' + state, start.headers.get('set-cookie').split(';')[0]);
+  const cookie = auth.headers.getSetCookie().at(-1).split(';')[0];
+  const admin = async () => (await get('/api/admin', cookie)).json();
+  const site = async () => (await (await get('/api/site')).json()).settings;
+  const { csrf, settings } = await admin();
+  const post = async (body) => {
+    const headers = { origin: 'https://cinder.inimi.dev', 'x-cinder-csrf': csrf, cookie, 'content-type': 'application/json' };
+    return (await fetch(url + '/api/admin', { method: 'POST', headers, body: JSON.stringify(body) })).status;
+  };
+  assert.equal(settings.homeTitle, 'Mine');
+  assert.ok(knowsPin(settings));
+  assert.equal(settings.pinOwn, false);
+  const own = { ...settings, pinOwn: true, pinWord: 'Beta', pinText: ' Ask us. ', pinTone: 'info' };
+  assert.equal(await post({ revision: 0, settings: own }), 200);
+  assert.deepEqual(pinFor(await site(), before), { word: 'Beta', text: 'Ask us.', tone: 'info' });
+  // An editor from before the pin leaves the pin as it is.
+  assert.equal(await post({ revision: 1, settings: { ...old, accent: 'mint' } }), 200);
+  assert.equal((await site()).pinText, 'Ask us.');
+  assert.equal(await post({ revision: 2, settings: { ...own, pinEnabled: false } }), 200);
+  assert.equal((await site()).pinText, '', 'visitors do not get the text of a pin that is off');
+  assert.equal((await admin()).settings.pinText, 'Ask us.');
+  assert.equal(await post({ revision: 3, restore: 0 }), 200);
+  assert.deepEqual(pinFor(await site(), before), { ...automaticPin(before), tone: 'accent' });
+  assert.equal(await post({ revision: 4, restore: 1 }), 200);
+  assert.equal((await site()).pinText, 'Ask us.');
+});
+
+test('a service from before the pin gets no pin fields', () => {
+  assert.deepEqual(settingsFor(old, publishedSettings(old)), old);
+  assert.deepEqual(settingsFor(defaults, defaults), defaults);
 });
