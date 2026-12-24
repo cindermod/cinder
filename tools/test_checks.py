@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+from typing import Optional
 
 import pytest
 
@@ -159,7 +160,7 @@ def test_only_a_new_description_tests_nothing_and_stops_nothing():
         "github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}\" " in whole
 
 
-def full(n, name="#5 into develop: fix: x", status="completed", conclusion: str | None = "success", head="c1", event="pull_request"):
+def full(n, name="#5 into develop: fix: x", status="completed", conclusion: Optional[str] = "success", head="c1", event="pull_request"):
     return {"id": n, "display_title": name, "status": status, "conclusion": conclusion, "head_sha": head, "event": event}
 
 
