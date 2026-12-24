@@ -63,7 +63,7 @@ std::list<std::string> g_order;             // front = newest
 std::unordered_set<std::string> g_with_history;
 std::filesystem::path g_log_path;
 // msglog.jsonl at this size becomes msglog.jsonl.old, in place of the one before it: the newest
-// records are kept, in at most about twice this. A purge removes msglog.jsonl.* by name.
+// records are kept, in at most about twice this. A purge removes both by their exact names.
 std::atomic<long> g_log_limit{10 << 20};
 MsgLogStats g_stats;
 std::string g_self_id;
