@@ -1,149 +1,727 @@
-import { useState } from 'react';
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { answers, emoji, isBig, LONGEST, newNotes, noteOf, robinSays, together } from './practice.mjs';
+import { Face, Icon, MessageText } from './PracticeParts';
+import PracticeSettings from './PracticeSettings';
+import './practice.css';
 
-// The kinds of settings that have a field here (OptionType in Cinder). The others need the real one.
-const [STRING, NUMBER, , BOOLEAN, SELECT, SLIDER] = [0, 1, 2, 3, 4, 5];
+const TOAST = 3000; // how long a short message stays, as Vencord's
+const HOLD = 500; // how long a finger has to stay for the menu
+const HANDLES = { You: 'you', Robin: 'robin', Ada: 'ada.l', Sam: 'sam.makes.tea' };
+const PLACES = {
+  general: { name: 'general', icon: 'hash', hint: 'Message #general' },
+  rules: { name: 'rules', icon: 'book' },
+  robin: { name: 'Robin', hint: 'Message @Robin' },
+};
+const MINUTE = 60000;
+// What was said before the reader came. The numbers are minutes ago.
+const BEFORE = [
+  ['general', 'Ada', 34, 'Morning! Did somebody water the plants?'],
+  ['general', 'Sam', 33, 'I did. The big one has a new leaf 🌱'],
+  ['general', 'Sam', 33, 'It also got a name now: `Fern`'],
+  ['general', 'Ada', 31, 'That is the *best* news today'],
+  ['general', 'Robin', 2, 'Hey @You! Did you make something?'],
+  ['rules', 'Ada', 90, '**1.** Be kind.\n**2.** Try things out. Nothing can break here.'],
+  ['robin', 'Robin', 3, 'Hey! Did you make something?'],
+];
+// Two of Cinder's own plugins, so that the list isn't empty. They do what they do in Discord.
+const OTHERS = [
+  { id: 'CharacterCounter', name: 'CharacterCounter', description: 'Adds a character counter to the chat input', authors: [], settings: [] },
+  { id: 'ShowMeYourName', name: 'ShowMeYourName', description: 'Display usernames next to nicks, or no nicks at all', authors: [], settings: [] },
+];
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const nameOf = (entry) => (entry.from === 'Robin' ? 'Robin' : 'You');
 
-function Setting({ setting: { key, type, description, options, value }, chosen, onChange }) {
-  const now = chosen ?? value;
-  const id = `setting-${key}`;
-  let field = <small>This kind of setting only shows in the real Discord.</small>;
-  if (type === BOOLEAN) field = <input id={id} type="checkbox" checked={now === true} onChange={(event) => onChange(key, event.target.checked)} />;
-  if (type === STRING) field = <input id={id} value={String(now ?? '')} maxLength={300} onChange={(event) => onChange(key, event.target.value)} />;
-  if (type === NUMBER || type === SLIDER)
-    field = (
-      <input
-        id={id}
-        type="number"
-        value={now ?? ''}
-        onChange={({ target }) => Number.isFinite(target.valueAsNumber) && onChange(key, target.valueAsNumber)}
-      />
-    );
-  if (type === SELECT)
-    field = (
-      <select id={id} value={options.findIndex((option) => option.value === now)} onChange={(event) => onChange(key, options[event.target.value].value)}>
-        {options.map(({ label }, i) => (
-          <option key={i} value={i}>
-            {label}
-          </option>
-        ))}
-      </select>
-    );
+export default function CourseDiscord({ plugin, on, values, chat, notes, draft, ready, act }) {
+  const [began] = useState(() => Date.now());
+  const [known] = useState(() => new WeakMap()); // when and where each message of the course was written
+  const going = useRef({ You: { place: 'general' }, Robin: { place: 'general' } }); // the same for the next one
+  const [place, setPlace] = useState('general');
+  const [changes, setChanges] = useState({}); // by message: what was edited, deleted or put below it
+  const [menu, setMenu] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [reply, setReply] = useState(null);
+  const [picker, setPicker] = useState(false);
+  const [drawer, setDrawer] = useState(null); // 'places' or 'people', where there is no room for them
+  const [settings, setSettings] = useState(null); // null: closed, '': the list, else a plugin
+  const [others, setOthers] = useState({});
+  const [toasts, setToasts] = useState([]);
+  const [typing, setTyping] = useState(null);
+  const [did, setDid] = useState([]);
+  const [robin, setRobin] = useState('');
+  const root = useRef(null);
+  const log = useRef(null);
+  const box = useRef(null);
+  const cog = useRef(null);
+  const latest = useRef({});
+  latest.current = { act, ready };
+  const count = useRef(0);
+
+  // ---- the messages
+  function about(entry) {
+    if (!known.has(entry)) known.set(entry, { id: `m${++count.current}`, at: Date.now(), ...going.current[nameOf(entry)] });
+    return known.get(entry);
+  }
+  const messages = [
+    ...BEFORE.map(([where, who, ago, text], i) => ({ id: `b${i}`, place: where, who, at: began - ago * MINUTE, text })),
+    ...chat.filter(({ stopped }) => !stopped).map((entry) => ({ ...about(entry), who: nameOf(entry), text: entry.text })),
+  ]
+    .map((message) => ({ ...message, ...changes[message.id] }))
+    .filter((message) => message.place === place && !message.gone);
+  const change = (id, more) => setChanges((old) => ({ ...old, [id]: { ...old[id], ...more } }));
+  const dm = place === 'robin';
+
+  // ---- what the plugin did: short messages here, everything below the window
+  const toast = (text) => {
+    const id = ++count.current;
+    setToasts((old) => [...old, { id, text }].slice(-3));
+    setTimeout(() => setToasts((old) => old.filter((one) => one.id !== id)), TOAST);
+  };
+  const tell = (...lines) => setDid((old) => [...old, ...lines.map((line) => ({ ...line, id: ++count.current }))].slice(-30));
+  const seen = useRef({ notes, chat: new WeakSet(chat) });
+  const sent = useRef(0);
+  useEffect(() => {
+    const fresh = chat.filter((entry) => !seen.current.chat.has(entry));
+    for (const entry of fresh) {
+      seen.current.chat.add(entry);
+      if (nameOf(entry) === 'Robin') continue;
+      const { typed, text, stopped, notes = [] } = entry;
+      if (stopped) tell({ what: 'Held back', text: typed });
+      else if (text !== typed) tell({ what: 'Changed', text: typed, to: text });
+      if (notes.length) tell(...notes.map((note) => ({ what: 'Noted', text: note })));
+      if (!stopped && answers(++sent.current)) answer(going.current.You.place);
+    }
+  }, [chat]);
+  useEffect(() => {
+    const news = newNotes(seen.current.notes, notes).map(noteOf);
+    seen.current.notes = notes;
+    for (const { kind, text } of news) {
+      if (kind === 'toast') toast(text);
+      tell({ what: kind === 'toast' ? 'Showed' : 'Copied', text });
+    }
+  }, [notes]);
+
+  // ---- Robin
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function answer(where) {
+    clearTimeout(timer.current);
+    let tries = 0;
+    const say = () => {
+      // The plugin may be busy, or the reader is in the middle of a word of code.
+      if (!latest.current.ready && ++tries < 20) return void (timer.current = setTimeout(say, 300));
+      setTyping(null);
+      if (latest.current.ready) robinWrites(robinSays((sent.current - 1) / 2), where);
+    };
+    timer.current = setTimeout(() => {
+      setTyping(where);
+      timer.current = setTimeout(say, 1800);
+    }, 900);
+  }
+  function robinWrites(text, where) {
+    going.current.Robin = { place: where };
+    latest.current.act.receive(text, where !== 'robin');
+  }
+
+  // ---- what the reader does
+  function send() {
+    if (!draft.trim() || !ready) return;
+    going.current.You = { place, reply };
+    setReply(null);
+    act.send(draft, !dm);
+  }
+  function edited(message, text) {
+    setEditing(null);
+    box.current?.focus({ preventScroll: true });
+    if (!text.trim()) return setDeleting(message);
+    if (text === message.text) return;
+    change(message.id, { text, edited: true });
+    act.edit?.(message.id, text, !dm);
+  }
+  function remove(message) {
+    setDeleting(null);
+    change(message.id, { gone: true });
+    act.remove?.(message.id, !dm);
+    box.current?.focus({ preventScroll: true });
+  }
+  function react(message, sign) {
+    const now = message.signs ?? [];
+    change(message.id, { signs: now.includes(sign) ? now.filter((one) => one !== sign) : [...now, sign] });
+  }
+  function startReply({ id, who, text }) {
+    setReply({ id, who, text });
+    box.current?.focus({ preventScroll: true });
+  }
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Copied to clipboard');
+    } catch {
+      toast('Your browser did not let us copy');
+    }
+  }
+  // Discord's menu waits a moment for the plugin's own entries, which Cinder puts at the end of the group with "Copy Text".
+  const asked = useRef(0);
+  async function openMenu(message, x, y, from) {
+    const mine = ++asked.current;
+    const { left, top } = root.current.getBoundingClientRect();
+    const spot = { message, x: x - left, y: y - top, from };
+    const slow = setTimeout(() => mine === asked.current && setMenu({ ...spot, items: [] }), 300);
+    const items = plugin?.menu && on && ready ? await act.menu(message.text, !dm, message.who) : [];
+    clearTimeout(slow);
+    if (mine === asked.current) setMenu({ ...spot, items: items ?? [] });
+  }
+  function closeMenu() {
+    asked.current++;
+    menu?.from?.focus({ preventScroll: true });
+    setMenu(null);
+  }
+  function escape(event) {
+    if (event.key !== 'Escape') return;
+    const steps = [
+      [menu, closeMenu],
+      [deleting, () => setDeleting(null)],
+      [settings, () => setSettings('')],
+      [settings === '', closeSettings],
+      [picker, () => (setPicker(false), box.current.focus())],
+      [editing, () => (setEditing(null), box.current.focus())],
+      [drawer, () => setDrawer(null)],
+      [reply, () => setReply(null)],
+    ];
+    const step = steps.find(([is]) => is);
+    if (!step) return;
+    event.preventDefault();
+    event.stopPropagation();
+    step[1]();
+  }
+  function closeSettings() {
+    setSettings(null);
+    setTimeout(() => cog.current?.focus({ preventScroll: true }));
+  }
+
+  // The newest message is in view, as long as nobody has scrolled up.
+  const atEnd = useRef(true);
+  const newest = messages.at(-1)?.id;
+  useEffect(() => {
+    if (atEnd.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [newest, typing, reply, changes]);
+  useEffect(() => {
+    atEnd.current = true;
+    log.current.scrollTop = log.current.scrollHeight;
+  }, [place]);
+
+  const go = (where) => (setPlace(where), setDrawer(null), setReply(null), setEditing(null), setMenu(null));
+  const here = PLACES[place];
+  const list = [
+    ...(plugin ? [{ ...plugin, id: 'mine', name: plugin.name || 'Your plugin', on, power: act.power, mine: true }] : []),
+    ...OTHERS.map((one) => ({ ...one, on: !!others[one.name], power: (next) => setOthers((old) => ({ ...old, [one.name]: next })) })),
+  ];
+  const over = settings !== null || !!deleting;
   return (
-    <div className={type === BOOLEAN ? 'setting yes-no' : 'setting'}>
-      <label htmlFor={id}>{description || key}</label>
-      {field}
+    <section className="pd-all">
+      <h2>The practice Discord</h2>
+      <div className="pd" ref={root} role="group" aria-label="The practice Discord" onKeyDown={escape} data-drawer={drawer ?? undefined}>
+        <p className="pd-title">Practice Discord</p>
+        <div className="pd-inside" inert={over}>
+          <nav className="pd-servers" aria-label="Servers">
+            <button type="button" aria-label="Direct Messages" aria-current={dm || undefined} onClick={() => go('robin')}>
+              <Icon name="chats" size={24} />
+            </button>
+            <hr />
+            <button type="button" aria-label="Plant Club" aria-current={!dm || undefined} onClick={() => dm && go('general')}>
+              PC
+            </button>
+          </nav>
+          <div className="pd-side">
+            <h3>{dm ? 'Direct Messages' : 'Plant Club'}</h3>
+            <nav aria-label={dm ? 'Direct Messages' : 'Channels'}>
+              {!dm && <h4>Text Channels</h4>}
+              {(dm ? ['robin'] : ['rules', 'general']).map((one) => (
+                <button key={one} type="button" className="pd-entry" aria-current={one === place ? 'page' : undefined} onClick={() => go(one)}>
+                  {one === 'robin' ? <Face who="Robin" size={32} here /> : <Icon name={PLACES[one].icon} />} {PLACES[one].name}
+                </button>
+              ))}
+            </nav>
+          </div>
+          <div className="pd-account">
+            <Face who="You" size={32} here />
+            <p>
+              <b>You</b>
+              <small>Online</small>
+            </p>
+            <button type="button" className="pd-tool" ref={cog} aria-label="User Settings" onClick={() => (setDrawer(null), setMenu(null), setSettings(''))}>
+              <Icon name="cog" />
+            </button>
+          </div>
+          <div className="pd-main">
+            <header>
+              <button type="button" className="pd-tool pd-narrow" aria-label="Channels and settings" aria-expanded={drawer === 'places'} onClick={() => setDrawer(drawer === 'places' ? null : 'places')}>
+                <Icon name="list" />
+              </button>
+              {dm ? <Face who="Robin" size={24} here /> : <Icon name={here.icon} size={24} />}
+              <h3>{here.name}</h3>
+              {!dm && (
+                <button type="button" className="pd-tool pd-people-button" aria-label="Member List" aria-expanded={drawer === 'people'} onClick={() => setDrawer(drawer === 'people' ? null : 'people')}>
+                  <Icon name="people" />
+                </button>
+              )}
+            </header>
+            <Log
+              {...{ messages, editing, menu, others, place, began }}
+              log={log}
+              onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => (atEnd.current = scrollHeight - scrollTop - clientHeight < 60)}
+              onLink={() => toast('Links only open in the real Discord')}
+              onMenu={openMenu}
+              onEdit={setEditing}
+              {...{ edited, react, startReply }}
+              onStop={() => (setEditing(null), box.current.focus())}
+            />
+            <div className="pd-foot">
+              {reply && (
+                <p className="pd-replying">
+                  <span>
+                    Replying to <b data-who={reply.who}>{reply.who}</b>
+                  </span>
+                  <button type="button" className="pd-tool" aria-label="Don’t reply" onClick={() => setReply(null)}>
+                    <Icon name="close" size={16} />
+                  </button>
+                </p>
+              )}
+              {here.hint ? (
+                <Composer
+                  {...{ box, draft, act, send, picker, setPicker }}
+                  hint={here.hint}
+                  replying={!!reply}
+                  counter={others.CharacterCounter}
+                  onUp={() => {
+                    const last = messages.findLast(({ who }) => who === 'You');
+                    if (last) setEditing(last.id);
+                    return !!last;
+                  }}
+                />
+              ) : (
+                <p className="pd-locked">You do not have permission to send messages in this channel.</p>
+              )}
+              <p className="pd-typing" role="status">
+                {typing === place && (
+                  <>
+                    <i className="pd-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </i>
+                    <b>Robin</b> is typing…
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+          {!dm && (
+            <div className="pd-people" aria-label="Members" role="group">
+              <h4>Online — 4</h4>
+              <ul>
+                {['Ada', 'Robin', 'Sam', 'You'].map((who) => (
+                  <li key={who}>
+                    <Face who={who} size={32} here />
+                    <b data-who={who}>{who}</b>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {drawer && <div className="pd-behind" onClick={() => setDrawer(null)} />}
+        </div>
+        {menu && (
+          <Menu
+            {...menu}
+            root={root}
+            ready={ready}
+            onClose={closeMenu}
+            does={{
+              react: (sign) => react(menu.message, sign),
+              reply: () => startReply(menu.message),
+              edit: () => setEditing(menu.message.id),
+              copy: () => copy(menu.message.text),
+              remove: () => setDeleting(menu.message),
+              plugin: ({ id, label }) => (tell({ what: 'Clicked', text: label }), act.click(id)),
+            }}
+          />
+        )}
+        {settings !== null && (
+          <PracticeSettings {...{ list, ready, values }} open={settings} onOpen={(name) => setSettings(name ?? '')} onSet={act.set} onClose={closeSettings} />
+        )}
+        {deleting && <Deleting message={deleting} onNo={() => setDeleting(null)} onYes={() => remove(deleting)} />}
+        <div className="pd-toasts" role="status">
+          {toasts.map(({ id, text }) => (
+            <p key={id}>{text}</p>
+          ))}
+        </div>
+      </div>
+      <p className="pd-promise">Nothing here goes to Discord or to us. It all happens in your browser.</p>
+      <div className="pd-tools">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!robin.trim() || !ready) return;
+            robinWrites(robin, place === 'rules' ? 'general' : place);
+            if (place === 'rules') go('general');
+            setRobin('');
+          }}
+        >
+          <label htmlFor="pd-robin">Let Robin write something</label>
+          <div>
+            <input id="pd-robin" value={robin} maxLength={500} placeholder="What Robin writes" onChange={({ target }) => setRobin(target.value)} />
+            <button type="submit" disabled={!ready}>
+              Robin sends
+            </button>
+          </div>
+        </form>
+        <div>
+          <h3 id="pd-did">What your plugin did</h3>
+          <ol aria-labelledby="pd-did" aria-live="polite">
+            {did.slice(-6).map(({ id, what, text, to }) => (
+              <li key={id}>
+                <b>{what}</b> <q>{text}</q>
+                {to !== undefined && (
+                  <>
+                    {' '}
+                    to <q>{to}</q>
+                  </>
+                )}
+              </li>
+            ))}
+          </ol>
+          {!did.length && <p>Nothing yet. Send a message, or open the menu of one with a right-click.</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---- the chat
+function Log({ messages, log, editing, menu, others, place, began, onScroll, onLink, onMenu, onEdit, onStop, edited, react, startReply }) {
+  // The arrow keys go from message to message, as in Discord. Tab goes to the newest one.
+  function walk(event) {
+    if (event.target.tagName !== 'LI') return;
+    const next = { ArrowUp: event.target.previousElementSibling, ArrowDown: event.target.nextElementSibling }[event.key];
+    if (!next?.dataset.id) return;
+    event.preventDefault();
+    next.focus();
+  }
+  return (
+    <div className="pd-log" ref={log} onScroll={onScroll}>
+      <ol aria-label="Messages" onKeyDown={walk}>
+        <li className="pd-start">
+          {place === 'robin' ? (
+            <>
+              <Face who="Robin" size={64} />
+              <h4>Robin</h4>
+              <p>This is the beginning of your direct message history with Robin.</p>
+            </>
+          ) : (
+            <>
+              <h4>Welcome to #{place}!</h4>
+              <p>This is the start of the #{place} channel.</p>
+            </>
+          )}
+        </li>
+        <li className="pd-day">
+          <span>{new Date(began).toLocaleDateString([], { dateStyle: 'long' })}</span>
+        </li>
+        {messages.map((message, i) => (
+          <Message
+            key={message.id}
+            {...{ message, others, onLink, onMenu, edited, react, startReply, onStop, onEdit }}
+            close={together(messages[i - 1], message)}
+            last={i === messages.length - 1}
+            editing={editing === message.id}
+            chosen={menu?.message.id === message.id}
+          />
+        ))}
+      </ol>
     </div>
   );
 }
 
-function Said({ message: { from, typed, text, stopped, notes = [] }, menu, ready, onMenu, onPick }) {
-  const own = from !== 'Robin';
+function Message({ message, close, last, editing, chosen, others, onLink, onMenu, edited, react, startReply, onEdit, onStop }) {
+  const { id, who, at, text, signs = [], reply } = message;
+  const own = who === 'You';
+  const finger = useRef(null);
+  const row = useRef(null);
+  const drop = () => clearTimeout(finger.current);
+  useEffect(() => drop, []);
+  const toMe = /@(you|everyone|here)\b/i.test(text) && !own;
+  function keys(event) {
+    if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
+    const { left, bottom } = event.target.getBoundingClientRect();
+    const does = { Enter: () => onMenu(message, left + 72, bottom - 8, row.current), r: () => startReply(message), e: () => own && onEdit(id) }[event.key];
+    if (!does) return;
+    event.preventDefault();
+    does();
+  }
+  const tools = [
+    ...(own ? [['pen', 'Edit', () => onEdit(id)]] : []),
+    ['reply', 'Reply', () => startReply(message)],
+    ['more', 'More', (event) => {
+      const { left, bottom } = event.currentTarget.getBoundingClientRect();
+      onMenu(message, left, bottom + 4, event.currentTarget);
+    }],
+  ];
   return (
-    <li className={own ? 'own' : undefined}>
-      <b>{own ? 'You' : from}</b>
-      {stopped ? <p className="not-sent">Not sent. Your plugin stopped “{typed}”.</p> : <p>{text}</p>}
-      {own && !stopped && text !== typed && <small>You typed “{typed}”. Your plugin changed it.</small>}
-      {notes.map((note, n) => (
-        <small key={n}>Your plugin noted: {note}</small>
-      ))}
-      {onMenu && !stopped && (
-        <button type="button" className="quiet" disabled={!ready} aria-expanded={!!menu} onClick={() => onMenu(text)}>
-          Menu
-        </button>
+    <li
+      ref={row}
+      data-id={id}
+      data-own={own || undefined}
+      tabIndex={last ? 0 : -1}
+      className={`pd-message${close ? ' close' : ''}${toMe ? ' to-me' : ''}${chosen ? ' chosen' : ''}`}
+      onKeyDown={keys}
+      onContextMenu={(event) => {
+        if (event.target.closest('textarea')) return;
+        event.preventDefault();
+        drop();
+        const box = event.currentTarget.getBoundingClientRect();
+        onMenu(message, event.clientX || box.left + 72, event.clientY || box.bottom - 8, row.current);
+      }}
+      onPointerDown={({ pointerType, clientX, clientY }) => {
+        drop();
+        if (pointerType === 'touch') finger.current = setTimeout(() => onMenu(message, clientX, clientY, row.current), HOLD);
+      }}
+      onPointerUp={drop}
+      onPointerCancel={drop}
+      onPointerMove={({ movementX, movementY }) => Math.abs(movementX) + Math.abs(movementY) > 4 && drop()}
+    >
+      {reply && (
+        <p className="pd-reply">
+          <Face who={reply.who} size={16} />
+          <b data-who={reply.who}>{reply.who}</b>
+          <span>{reply.text}</span>
+        </p>
       )}
-      {menu && (
-        <ul className="message-menu" aria-label="What your plugin adds to the menu">
-          {menu.map(({ id, label, danger, disabled }) => (
-            <li key={id}>
-              <button type="button" className={danger ? 'danger' : undefined} disabled={!ready || disabled} onClick={() => onPick(id)}>
-                {label}
+      {close ? <time>{clock(at)}</time> : <Face who={who} />}
+      <div className="pd-body">
+        <p className={close ? 'pd-head sr' : 'pd-head'}>
+          <b data-who={who}>{who}</b>
+          {others.ShowMeYourName && <span> {HANDLES[who]}</span>}
+          <time>{clock(at)}</time>
+        </p>
+        {editing ? (
+          <Edit text={text} onDone={(next) => edited(message, next)} onStop={onStop} />
+        ) : (
+          <div className={isBig(text) ? 'pd-text big' : 'pd-text'}>
+            <MessageText text={text} onLink={onLink} />
+            {message.edited && <small> (edited)</small>}
+          </div>
+        )}
+        {signs.length > 0 && (
+          <p className="pd-signs">
+            {signs.map((sign) => (
+              <button key={sign} type="button" aria-label={`${sign}, 1 reaction, yours. Take it back`} onClick={() => react(message, sign)}>
+                {sign} <span>1</span>
               </button>
-            </li>
+            ))}
+          </p>
+        )}
+      </div>
+      {!editing && (
+        <div className="pd-bar" role="group" aria-label="Message actions">
+          {['👍', '❤️', '😂'].map((sign) => (
+            <button key={sign} type="button" className="pd-tool" aria-label={`React with ${sign}`} onClick={() => react(message, sign)}>
+              {sign}
+            </button>
           ))}
-          {!menu.length && <li>Nothing from your plugin for this message.</li>}
-        </ul>
+          {tools.map(([icon, name, does]) => (
+            <button key={name} type="button" className="pd-tool" aria-label={name} title={name} onClick={does}>
+              <Icon name={icon} />
+            </button>
+          ))}
+        </div>
       )}
     </li>
   );
 }
 
-function Writer({ label, button, text, ready, onText, onSend }) {
+// A text field that is as high as its text.
+function grow(field) {
+  if (!field) return;
+  field.style.height = 'auto';
+  field.style.height = `${field.scrollHeight}px`;
+}
+const isDone = (event) => event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing;
+
+function Edit({ text, onDone, onStop }) {
+  const [now, setNow] = useState(text);
+  const field = useRef(null);
+  useEffect(() => {
+    field.current.focus({ preventScroll: true });
+    field.current.setSelectionRange(text.length, text.length);
+    field.current.closest('li').scrollIntoView({ block: 'nearest' });
+  }, []);
+  useEffect(() => grow(field.current), [now]);
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSend(text);
-      }}
-    >
-      <input aria-label={label} placeholder={label} value={text} maxLength={500} onChange={(event) => onText(event.target.value)} />
-      <button type="submit" disabled={!ready}>
-        {button}
-      </button>
-    </form>
+    <div className="pd-edit">
+      <textarea
+        ref={field}
+        rows={1}
+        aria-label="Edit message"
+        value={now}
+        maxLength={LONGEST}
+        onChange={({ target }) => setNow(target.value)}
+        onKeyDown={(event) => {
+          if (!isDone(event)) return;
+          event.preventDefault();
+          onDone(now);
+        }}
+      />
+      <small>
+        escape to{' '}
+        <button type="button" className="pd-link" onClick={onStop}>
+          cancel
+        </button>{' '}
+        • enter to{' '}
+        <button type="button" className="pd-link" onClick={() => onDone(now)}>
+          save
+        </button>
+      </small>
+    </div>
   );
 }
 
-// The made-up Discord: the plugin with its switch and settings, and a chat. Everything the plugin gives is shown as text.
-export default function CourseDiscord({ plugin, on, values, chat, notes, draft, ready, act }) {
-  const [robin, setRobin] = useState('');
-  const [open, setOpen] = useState(null); // whose menu is open, and what is in it
-  const author = plugin?.authors.map(({ name }) => name).filter(Boolean).join(', ');
-  const messages = [{ from: 'Robin', text: 'Hey! Did you make something?' }, ...chat];
-  async function menu(i, text) {
-    if (open?.i === i) return setOpen(null);
-    const items = await act.menu(text);
-    setOpen(items && { i, items });
+function Composer({ box, draft, hint, act, send, replying, counter, picker, setPicker, onUp }) {
+  useEffect(() => grow(box.current), [draft]);
+  function add(sign) {
+    const { selectionStart: from, selectionEnd: to } = box.current;
+    act.draft(draft.slice(0, from) + sign + draft.slice(to));
+    setPicker(false);
+    box.current.focus({ preventScroll: true });
   }
   return (
-    <section className="made-up">
-      <h2>The made-up Discord</h2>
-      <div className="plugin-card" aria-label="Your plugin in Cinder’s list">
-        <div>
-          <strong>{plugin?.name || 'Your plugin'}</strong>
-          {plugin?.description && <p>{plugin.description}</p>}
-          {author && <small>by {author}</small>}
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={on}
-          aria-label={plugin?.name || 'Your plugin'}
-          className="switch"
-          disabled={!ready || !plugin}
-          onClick={() => (setOpen(null), act.power(!on))}
-        />
-        {plugin?.settings.map((setting) => (
-          <Setting key={setting.key} setting={setting} chosen={values[setting.key]} onChange={act.set} />
-        ))}
-      </div>
-      <ol className="made-up-chat" aria-label="Chat" aria-live="polite">
-        {messages.map((message, i) => (
-          <Said
-            key={i}
-            {...{ message, ready }}
-            menu={open?.i === i ? open.items : null}
-            onMenu={plugin?.menu && on ? (text) => menu(i, text) : null}
-            onPick={(id) => (setOpen(null), act.click(id))}
-          />
-        ))}
-      </ol>
-      <div className="toasts" role="status">
-        {notes.map((note, i) => (
-          <p key={i}>{note}</p>
-        ))}
-      </div>
-      <Writer label="Message" button="Send" text={draft} ready={ready} onText={act.draft} onSend={act.send} />
-      {plugin?.listens && (
-        <Writer
-          label="What Robin writes"
-          button="Robin sends"
-          text={robin}
-          ready={ready}
-          onText={setRobin}
-          onSend={(text) => text.trim() && (act.receive(text), setRobin(''))}
-        />
+    <div className={replying ? 'pd-box replying' : 'pd-box'}>
+      <textarea
+        ref={box}
+        rows={1}
+        aria-label={hint}
+        placeholder={hint}
+        value={draft}
+        maxLength={LONGEST}
+        enterKeyHint="send"
+        onChange={({ target }) => act.draft(target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowUp' && !draft && onUp()) return event.preventDefault();
+          if (!isDone(event)) return;
+          event.preventDefault();
+          send();
+        }}
+      />
+      {counter && (
+        <span className="pd-count">
+          {draft.length}/{LONGEST}
+        </span>
       )}
-      <small className="made-up-note">Nothing here goes to Discord or to us. It all happens in your browser.</small>
-    </section>
+      <button type="button" className="pd-tool" aria-label="Emoji" aria-expanded={picker} onClick={() => setPicker(!picker)}>
+        <Icon name="face" size={24} />
+      </button>
+      {picker && (
+        <div className="pd-emoji" role="group" aria-label="Emoji">
+          {emoji.map(([name, sign]) => (
+            <button key={name} type="button" aria-label={name.replaceAll('_', ' ')} title={`:${name}:`} onClick={() => add(sign)}>
+              {sign}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- the menu of a message
+function Menu({ message, x, y, items, root, ready, does, onClose }) {
+  const list = useRef(null);
+  const [at, setAt] = useState(null);
+  useEffect(() => {
+    const { offsetWidth: width, offsetHeight: height } = list.current;
+    const { clientWidth, clientHeight } = root.current;
+    setAt({ left: Math.max(8, Math.min(x, clientWidth - width - 8)), top: Math.max(8, Math.min(y, clientHeight - height - 8)) });
+  }, [x, y, items]);
+  useEffect(() => {
+    if (at && !list.current.contains(document.activeElement)) list.current.querySelector('[role=menuitem]').focus({ preventScroll: true });
+  }, [at]);
+  useEffect(() => {
+    const away = (event) => !list.current?.contains(event.target) && onClose();
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  });
+  function walk(event) {
+    const all = [...list.current.querySelectorAll('[role=menuitem]:not(:disabled)')];
+    const now = all.indexOf(document.activeElement);
+    const next = { ArrowDown: all[(now + 1) % all.length], ArrowUp: all.at(now - 1), Home: all[0], End: all.at(-1) }[event.key];
+    if (event.key === 'Tab') onClose();
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  }
+  const own = message.who === 'You';
+  const entry = (key, label, run, { icon, danger, disabled, mine } = {}) => (
+    <button
+      key={key}
+      type="button"
+      role="menuitem"
+      tabIndex={-1}
+      className={danger ? 'danger' : undefined}
+      data-mine={mine}
+      disabled={disabled}
+      onPointerMove={({ currentTarget }) => currentTarget.focus({ preventScroll: true })}
+      onClick={() => (onClose(), run())}
+    >
+      <span>{label}</span>
+      {icon && <Icon name={icon} size={18} />}
+    </button>
+  );
+  return (
+    <div className="pd-menu" role="menu" aria-label="Message menu" ref={list} style={at ?? { left: 0, top: 0, visibility: 'hidden' }} onKeyDown={walk} onContextMenu={(event) => event.preventDefault()}>
+      <div className="pd-menu-signs">
+        {['👍', '❤️', '😂', '🎉'].map((sign) => (
+          <button key={sign} type="button" role="menuitem" tabIndex={-1} aria-label={`React with ${sign}`} onClick={() => (onClose(), does.react(sign))}>
+            {sign}
+          </button>
+        ))}
+      </div>
+      <hr />
+      {own && entry('edit', 'Edit Message', does.edit, { icon: 'pen' })}
+      {entry('reply', 'Reply', does.reply, { icon: 'reply' })}
+      <hr />
+      {entry('copy', 'Copy Text', does.copy, { icon: 'copy' })}
+      {items.map((item) => entry(`mine-${item.id}`, item.label, () => does.plugin(item), { danger: item.danger, disabled: item.disabled || !ready, mine: true }))}
+      {own && <hr />}
+      {own && entry('delete', 'Delete Message', does.remove, { icon: 'bin', danger: true })}
+    </div>
+  );
+}
+
+function Deleting({ message, onNo, onYes }) {
+  const yes = useRef(null);
+  useEffect(() => yes.current.focus({ preventScroll: true }), []);
+  return (
+    <div className="pd-shade" onPointerDown={(event) => event.target === event.currentTarget && onNo()}>
+      <div className="pd-modal pd-sure" role="dialog" aria-label="Delete Message">
+        <h4>Delete Message</h4>
+        <p>Are you sure you want to delete this message?</p>
+        <div className="pd-quote">
+          <Face who="You" />
+          <div>
+            <b data-who="You">You</b>
+            <p>{message.text}</p>
+          </div>
+        </div>
+        <div className="pd-sure-buttons">
+          <button type="button" onClick={onNo}>
+            Cancel
+          </button>
+          <button type="button" className="danger" ref={yes} onClick={onYes}>
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
