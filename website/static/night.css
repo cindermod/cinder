@@ -778,9 +778,11 @@ nav .install-link:hover { background:#ffd094 }
 [data-notice=critical] { --tone:#ffadb5; --wash:#421f31 }
 .announcement { background:var(--wash); border-bottom:1px solid color-mix(in srgb,var(--tone) 35%,transparent); padding:14px 5%; color:var(--text); overflow-wrap:anywhere; white-space:pre-wrap }
 .announcement>div { display:flex; align-items:baseline; gap:6px 20px; justify-content:center; max-width:1056px; margin:auto }
-.announcement strong { display:flex; gap:8px; align-items:center; color:var(--tone); flex:none }
+/* The word sets the line that the title follows. The icon only sits beside it. */
+.announcement strong { display:flex; gap:8px; align-items:baseline; color:var(--tone); flex:none }
+.announcement svg { align-self:center }
 .announcement b { display:block; margin-bottom:2px }
-@media(max-width:600px) { .announcement>div { flex-direction:column } }
+@media(max-width:600px) { .announcement>div { column-gap:12px } }
 @media(prefers-reduced-motion:no-preference) { .announcement { animation:arrive .24s ease-out } }
 .page-note { border-radius:14px; margin-block:16px; text-align:left }
 
