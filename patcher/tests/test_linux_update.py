@@ -19,8 +19,10 @@ sys.path.insert(0, os.path.join(REPO, "install"))
 import sign_release  # noqa: E402
 
 SEED = bytes(range(32))   # a made-up release key: every release here is really signed and checked
-U.RELEASE_KEY = "ssh-ed25519 " + base64.b64encode(
+TEST_KEY = "ssh-ed25519 " + base64.b64encode(
     U._ssh_string(b"ssh-ed25519") + U._ssh_string(sign_release.ed25519.public_key(SEED))).decode()
+_key = mock.patch.object(U, "RELEASE_KEY", TEST_KEY)
+setUpModule, tearDownModule = _key.start, _key.stop   # only while these tests run: the launcher's tests share the module
 BASE = "https://example.test/dl"
 OLD, NEW = "0.14.0+abc", "0.15.0+def"
 DISCORD = "2.0.101989"
@@ -1197,6 +1199,7 @@ def test_a_click_given_back_without_links_never_replaces_a_newer_one():
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
+    setUpModule()
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
             try:
