@@ -12,7 +12,8 @@
 // - no "ignoreBlockedMessages" setting: both of its halves happen at once here;
 // - your own messages always stay: Phoenix would wait for one that never comes back;
 // - an edit that brings a blocked word in is dropped, so the message stays as it was;
-// - changed words count at once, for what is loaded after that.
+// - changed words count a second after the last key, for what is loaded after that;
+// - a word ends where no letter or digit of any language follows, so "öl" and "c++" work too.
 
 import { definePluginSettings } from "@api/Settings";
 import { Card } from "@components/Card";
@@ -20,7 +21,7 @@ import { Flex } from "@components/Flex";
 import { Paragraph } from "@components/Paragraph";
 import { EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { TextInput, UserStore, useState } from "@webpack/common";
+import { TextInput, useEffect, UserStore, useState } from "@webpack/common";
 
 function splitPatterns(input: string): string[] {
     return input
@@ -34,25 +35,62 @@ function splitPatterns(input: string): string[] {
 type Pattern = { pattern: string; regex?: RegExp; error?: string; };
 let made: { key: string; patterns: Pattern[]; } | null = null;
 
+// What is typed counts a second after the last key, or once the settings close: "c" on the way to
+// "cinder" would block every message with a "c" in it.
+const TYPING_MS = 1000;
+let typing: any = null;
+
+function wordsTyped() {
+    clearTimeout(typing);
+    typing = setTimeout(applyTyped, TYPING_MS);
+}
+function applyTyped() {
+    clearTimeout(typing);
+    typing = null;
+    patterns();
+    (globalThis as any).__cinder.uiSchedule?.();
+}
+
+// (\b knows a-z, 0-9 and _ only)
+const wholeWord = (word: string) => `(?<![\\p{L}\\p{N}_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`;
+
 // The settings' patterns, made again only when a setting changed.
 function patterns(): Pattern[] {
+    if (typing !== null && made) return made.patterns;
     const { blockedWords, useRegex, caseSensitive } = settings.store;
     const key = JSON.stringify([blockedWords, useRegex, caseSensitive]);
     if (made?.key !== key) {
         made = {
             key,
             patterns: splitPatterns(blockedWords ?? "").map(pattern => {
-                const source = useRegex ? pattern : `\\b${pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`;
-                try { return { pattern, regex: new RegExp(source, caseSensitive ? "" : "i") }; } catch (e: any) { return { pattern, error: String(e?.message ?? e) }; }
+                const source = useRegex ? pattern : wholeWord(pattern);
+                try { return { pattern, regex: new RegExp(source, (caseSensitive ? "" : "i") + (useRegex ? "" : "u")) }; } catch (e: any) { return { pattern, error: String(e?.message ?? e) }; }
             })
         };
     }
     return made.patterns;
 }
 
+// What the test field said, kept until its text or a setting changes: the settings are drawn all the time.
+let tested: { by: typeof made; input: string; results: Map<string, string>; } | null = null;
+
+function tryOut({ pattern, regex, error }: Pattern, input: string) {
+    if (error) return error;
+    if (tested?.by !== made || tested?.input !== input) tested = { by: made, input, results: new Map() };
+    const { results } = tested!;
+    if (!results.has(pattern)) {
+        // An expression that runs too long takes the whole draw with it, and no catch sees that. So this
+        // is what stands there then, and the next draw doesn't try it again.
+        results.set(pattern, "too slow, it is cut off and blocks nothing");
+        results.set(pattern, regex!.test(input) ? "matches" : "doesn't match");
+    }
+    return results.get(pattern);
+}
+
 function RegexHelper() {
     const [testInput, setTestInput] = useState("");
     settings.use(["blockedWords", "caseSensitive", "useRegex"]);
+    useEffect(() => applyTyped, []);
     const list = patterns();
 
     return (
@@ -60,9 +98,9 @@ function RegexHelper() {
             <TextInput id="blockkeywords-test" placeholder="Input to test..." value={testInput} onChange={setTestInput} />
             {list.length === 0
                 ? <Paragraph>No patterns configured</Paragraph>
-                : list.map(({ pattern, regex, error }) => (
-                    <Card key={pattern}>
-                        <Paragraph>{`${pattern}: ${error ?? (regex!.test(testInput) ? "matches" : "doesn't match")}`}</Paragraph>
+                : list.map(p => (
+                    <Card key={p.pattern}>
+                        <Paragraph>{`${p.pattern}: ${tryOut(p, testInput)}`}</Paragraph>
                     </Card>
                 ))}
         </Flex>
@@ -73,11 +111,12 @@ const settings = definePluginSettings({
     blockedWords: {
         type: OptionType.STRING,
         description: "Comma-separated list of words to block",
-        default: ""
+        default: "",
+        onChange: wordsTyped
     },
     useRegex: {
         type: OptionType.BOOLEAN,
-        description: "Use each value as a regular expression when checking message content (advanced)",
+        description: "Use each value as a regular expression when checking message content (advanced). One that takes too long on a message is cut off, and that message then goes through.",
         default: false
     },
     regexHelper: {
@@ -111,6 +150,9 @@ export default definePlugin({
     tags: ["Appearance", "Customisation", "Privacy"],
     authors: [EquicordDevs.catcraft, EquicordDevs.secp192k1],
     settings,
+
+    start: applyTyped,   // (reads the words, so that there are some to go by while new ones are typed)
+    stop: applyTyped,    // (a timer of the plugin's ends with it)
 
     gateway: {
         MESSAGE_CREATE(d) { if (isBlocked(d)) return null; },
