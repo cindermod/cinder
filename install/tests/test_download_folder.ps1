@@ -14,7 +14,7 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($want in 'Full-Folder', 'In-Folder', 'Real-Folder', 'Dir-Problem', 'Check-Dir', 'Raw-Path', 'Is-Link', 'Is-Marked', 'Is-Phoenix', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Load-Remover', 'Has-Phoenix', 'Discord-InApp',
-    'Assert-NoDiscord', 'Assert-NotInBuilds', 'Do-Install', 'Discord-InTheWay', 'Update-OwnedPhoenix', 'Do-CheckUpdate') {
+    'Assert-NoDiscord', 'Assert-NotInBuilds', 'Do-Install', 'Discord-InTheWay', 'Update-OwnedPhoenix', 'Version-Ge', 'Needs-NewCinder', 'Do-CheckUpdate') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $want }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $want"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -132,8 +132,11 @@ function Find-Phoenix { }
 function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Latest = 'stable'; Version = '2.0.10' } }
 function Allowed-By([string]$Build) { if ($script:supported -and $Build -eq '2.0.10') { 'list' } else { '' } }   # (nothing about the one that runs)
 function Section { throw 'it went on' }
-function Compat { throw 'it went on' }
+function Compat { return @{ status = 'ok'; cinder = '0.15.0'; gate = $null; unlisted = 'pause' } }   # (the release's list: only read)
 function Save-Json { throw 'it saved something' }
+function Get-NewDiscord { throw 'it downloads' }
+function Gui-Choice { throw 'it asked' }
+function Menu { throw 'it asked' }
 function Gui-Note([string]$Text) { $script:noted = $Text }
 function Try-Check([string]$Name, [bool]$Window, [bool]$Ok, [string]$Paused, [string]$Current, [string]$Want) {
     $script:Gui = $Window; $script:supported = $Ok; $script:LCfg = @{ check_update = 'x'; paused = $Paused }
@@ -152,7 +155,7 @@ foreach ($g in $true, $false) {
     Try-Check "one that no Cinder supports, in a window: $g" $g $false '' '2.0.9' ''
 }
 Try-Check 'a new Cinder only' $false $true '2.0.10' '2.0.10' ''
-Try-Check 'a new Cinder only, in the watcher, which never installs it here' $true $true '2.0.10' '2.0.10' 'it went on'
+Try-Check 'a new Cinder only, in the watcher, which never installs it here' $true $true '2.0.10' '2.0.10' 'it saved something'
 
 # An earlier -Dir in builds: an install says to move it.
 $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Real-Folder' }, $true)
