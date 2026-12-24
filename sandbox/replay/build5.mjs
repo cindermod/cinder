@@ -75,7 +75,7 @@ export async function run(all, { starts = 10, only } = {}) {
         try {
             const from = await desk.start();
             t.ok("launcher.log held: Discord starts with Cinder", (await desk.discords()).some(d => d.cinder));
-            t.ok("vpcore.log says that launcher.log is left as it is", await t.log.waitLine(/launcher\.log.*left as it is/, { from, ms: 5000 }));
+            t.ok("Cinder's log says that launcher.log is left as it is", await t.log.waitLine(/launcher\.log.*left as it is/, { from, ms: 5000 }));
             await desk.stop();
             const before = t.discord.sent.length;
             desk.launch("--stock", "--", "--no-tray");

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { assertFresh, assertSealed, watchSeal } from "../seal.mjs";
 import { PretendDiscord } from "../discord.mjs";
-import { Checks, LogTail } from "../check.mjs";
+import { Checks, cinderLog } from "../check.mjs";
 import { Desk } from "./desk.mjs";
 import * as build5 from "../build5.mjs";
 
@@ -46,7 +46,7 @@ if (!launcher) fs.cpSync(path.join(kit, "app"), app, { recursive: true });
 fs.mkdirSync(path.join(cinder, "userplugins"), { recursive: true });
 fs.cpSync(path.join(kit, "userplugins"), path.join(cinder, "userplugins"), { recursive: true });
 
-const log = new LogTail(path.join(cinder, "vpcore.log"));
+const log = cinderLog(cinder);
 const desk = new Desk({ exe: path.join(app, "Discord.exe"), launcher, cinder, out, discord, log });
 await desk.settings(Object.fromEntries(build5.plugins.map(p => [p, { enabled: true }])));
 
@@ -61,6 +61,6 @@ try {
 
 fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ failed, ...checks.summary() }, null, 2));
 await desk.stop().catch(() => { });
-for (const from of [path.join(cinder, "vpcore.log"), path.join(cinder, "launcher.log"), path.join(local, "DiscordPhoenix", "logs", "libdiscord.log")])
+for (const from of [log.file, path.join(cinder, "launcher.log"), path.join(local, "DiscordPhoenix", "logs", "libdiscord.log")])
     if (fs.existsSync(from)) fs.copyFileSync(from, path.join(out, path.basename(from)));
 end(failed || checks.results.some(r => r.verdict === "FAIL") ? 1 : 0, "done");

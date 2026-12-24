@@ -1,6 +1,7 @@
 // Node test: the pretend Discord of the replay runs (sandbox/replay). A small made-up client talks to
 // it the way Discord's does: through a proxy, with TLS, the QR login, REST and the compressed gateway. No Discord, no
 // sandbox and nothing outside this process; the certificates stay in memory.
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -9,11 +10,14 @@ import path from "node:path";
 import tls from "node:tls";
 import zlib from "node:zlib";
 import { R, check, done, ok, tempDir } from "./harness.mjs";
-import { PURPOSE, whyNotFresh, whyNotSealed, assertSealed, watchSeal } from "../../sandbox/replay/seal.mjs";
+import { LINUX, PURPOSE, whyNotFresh, whyNotSealed, assertSealed, watchSeal } from "../../sandbox/replay/seal.mjs";
 import { PretendDiscord } from "../../sandbox/replay/discord.mjs";
 import { makeWorld } from "../../sandbox/replay/world.mjs";
-import { Checks, LogTail, wait } from "../../sandbox/replay/check.mjs";
+import { Checks, LogTail, cinderLog, wait } from "../../sandbox/replay/check.mjs";
+import { picture, sizeOf } from "../../sandbox/replay/pictures.mjs";
+import { makeSettings, merge, split } from "../../sandbox/replay/proto.mjs";
 import { makeKit } from "../../sandbox/replay/make_kit.mjs";
+import { allowAll } from "../../sandbox/replay/guest/linux/userplugins.mjs";
 import * as build5 from "../../sandbox/replay/build5.mjs";
 
 const HERE = path.join(R, "..", "sandbox", "replay");
@@ -104,13 +108,14 @@ class Client {
             }).then(w => { ws = w; }, bad);
         });
     }
-    async connect(compress, token = this.token) {
+    async connect(compress, { token = this.token, initial } = {}) {
+        const identify = () => this.gateway.say({ op: 2, d: { token, client_state: initial ? { initial_guild_id: initial } : {} } });
         const until = t => new Promise(f => { this.on = e => e.t === t && f(); });
         const ready = until("READY_SUPPLEMENTAL");
         const closed = new Promise(f => { this.closed = f; });
         this.gateway = await this.ws(`wss://gateway.discord.gg/?encoding=json&v=9${compress ? `&compress=${compress}` : ""}`, e => {
             this.events.push(e);
-            if (e.op === 10) this.gateway ? this.gateway.say({ op: 2, d: { token, client_state: {} } }) : setTimeout(() => this.gateway.say({ op: 2, d: { token, client_state: {} } }));
+            if (e.op === 10) this.gateway ? identify() : setTimeout(identify);
             this.on?.(e);
             this.seen?.(e);
         }, () => this.closed());
@@ -127,7 +132,7 @@ ok("lock: a sandbox with a network is not", whyNotSealed({ ...box, interfaces: {
 ok("lock: a link-local or IPv6 address counts too", whyNotSealed({ ...box, interfaces: { e: [{ address: "fe80::1", internal: false }] } }));
 check("lock: the test VM without a network is fine", whyNotSealed({ ...vm, interfaces: { lo: loop } }), "");
 ok("lock: ... with its cable in it is not", whyNotSealed({ ...vm, interfaces: { lo: loop, Ethernet: lan } }).includes("Ethernet"));
-check("lock: the VM's file on another machine, or another file, is worth nothing", [{ machine: "INIMI-PC" }, { marker: null }, { marker: {} }, { marker: { purpose: PURPOSE } }, { marker: { purpose: "x", machine: "cinder-test" } },
+check("lock: the VM's file on another machine, or another file, is worth nothing", [{ machine: "OTHER-PC" }, { marker: null }, { marker: {} }, { marker: { purpose: PURPOSE } }, { marker: { purpose: "x", machine: "cinder-test" } },
     { machine: "", marker: { purpose: PURPOSE, machine: "" } }, { platform: "linux" }].map(x => whyNotSealed({ ...vm, interfaces: { lo: loop }, ...x }) !== ""), Array(7).fill(true));
 {
     const users = tempDir();
@@ -142,6 +147,12 @@ check("lock: the VM's file on another machine, or another file, is worth nothing
 }
 ok("lock: another account is not", whyNotSealed({ ...box, user: "somebody", interfaces: { lo: loop } }));
 ok("lock: this machine is not", whyNotSealed());
+{
+    const linux = { platform: "linux", user: "tester", machine: LINUX.machine, marker: { purpose: PURPOSE, machine: LINUX.machine }, interfaces: { lo: loop }, devices: ["lo"] };
+    check("lock: the Linux sandbox is fine", whyNotSealed(linux), "");
+    check("lock: ... not with a network card, up or down, another name, or without its file",
+        [{ devices: ["lo", "eth0"] }, { interfaces: { lo: loop, eth0: lan } }, { machine: "desk" }, { machine: "desk", marker: { purpose: PURPOSE, machine: "desk" } }, { marker: null }].map(x => whyNotSealed({ ...linux, ...x }) !== ""), Array(5).fill(true));
+}
 let refused = ""; try { assertSealed(); } catch (e) { refused = e.message; }
 ok("lock: assertSealed throws here", refused.startsWith("refused"));
 {
@@ -153,13 +164,24 @@ ok("lock: assertSealed throws here", refused.startsWith("refused"));
 
 // ---- the files keep their promises
 const source = f => fs.readFileSync(path.join(HERE, f), "utf8");
-const serverFiles = ["discord.mjs", "ws.mjs", "cert.mjs", "world.mjs", "check.mjs", "build5.mjs", "seal.mjs"];
+const serverFiles = ["discord.mjs", "ws.mjs", "cert.mjs", "world.mjs", "check.mjs", "build5.mjs", "seal.mjs", "pictures.mjs", "proto.mjs"];
 const WAYS_OUT = /\bfetch\(|\b(?:https?|net|tls)\.(?:request|get|connect|createConnection)\(|new WebSocket|node:(?:net|https|dns|dgram|http2)|child_process/;
 check("the server has no way to open a connection", serverFiles.filter(f => WAYS_OUT.test(source(f))), []);
 check("it listens on loopback only", [...source("discord.mjs").matchAll(/\.listen\(([^)]*)\)/g)].map(m => m[1]), ["port, \"127.0.0.1\", done"]);
 {
     const run = source("guest/run.mjs"), at = run.indexOf("\nassertSealed();\nassertFresh();\n"), acts = run.search(/execFileSync\("|mkdirSync\(|writeFileSync\(|new PretendDiscord|new Desk/);
     ok("run.mjs asks the lock before it does anything", at > 0 && at < acts, `${at} ${acts}`);
+    const linux = source("guest/linux/run.mjs"), asks = linux.indexOf("\nassertSealed();\nassertFresh();\n"), first = linux.search(/execFileSync\("|spawnSync\("|mkdirSync\(|writeFileSync\(|new PretendDiscord|new Desk/);
+    ok("... on Linux too", asks > 0 && asks < first, `${asks} ${first}`);
+    ok("the Linux sandbox gets a network of its own, without a card", /exec bwrap --unshare-all /.test(source("guest/linux/enter.sh")) && !/--share-net/.test(source("guest/linux/enter.sh")));
+    // Inside the sandbox: only a socket file (the orders of a held run) is ever connected to.
+    const inside = fs.readdirSync(path.join(HERE, "guest/linux")).map(f => `guest/linux/${f}`).concat("linux.mjs", "linux_tour.mjs");
+    const lines = inside.flatMap(f => source(f).split("\n").filter(l => /\bfetch\(|\b(?:https?|net|tls)\.(?:request|get|connect|createConnection)\(|new WebSocket|node:(?:https?|dns|dgram|http2|tls)|\b(?:curl|wget|urllib|requests|socket)\b.*https?:/.test(l)).map(l => `${f}: ${l.trim()}`));
+    check("the Linux files open no connection but to the run's own socket file", lines.filter(l => !/^guest\/linux\/talk\.mjs: .*net\.connect\((?:process\.argv\[2\]|file)/.test(l)), []);
+    ok("a login that isn't the made-up one, or a network, ends a Linux run", /onAlarm: why => end\(/.test(linux) && /\nwatchSeal\(why => end\(/.test(linux));
+    // What is built, installed or released takes nothing from here.
+    const repo = path.join(R, ".."), makers = ["runtime/build.sh", "runtime/build.cmd", "tools/release.py", ...["install", "installer", "launcher", "patcher"].flatMap(d => fs.readdirSync(path.join(repo, d)).map(f => `${d}/${f}`))].filter(f => fs.statSync(path.join(repo, f)).isFile());
+    check("no build, installer or release takes files from sandbox/", makers.filter(f => /\bsandbox[\\/]/.test(fs.readFileSync(path.join(repo, f), "utf8"))), []);
     ok("the sandbox file has no network", /<Networking>Disable<\/Networking>/.test(source("replay.wsb")));
 }
 
@@ -172,6 +194,7 @@ await discord.listen();
 const { world } = discord, hall = world.channel("lantern-hall"), forge = world.guilds[0];
 check("listens on 127.0.0.1", discord.proxy.address().address, "127.0.0.1");
 
+ok("the login is made up anew for each run", discord.token && new PretendDiscord().token !== discord.token);
 const a = new Client(discord);
 let not = ""; try { await a.dial("example.org"); } catch (e) { not = e.message; }
 check("a host it doesn't play: refused and noted", [not, [...discord.refusedHosts]], ["proxy 403", [["example.org", 1]]]);
@@ -183,14 +206,15 @@ check("QR login: signed in by itself, as the made-up user", [a.token === discord
 for (const compress of ["zstd-stream", "zlib-stream", null]) {
     const c = new Client(discord);
     c.token = a.token;
-    await c.connect(compress);
-    check(`gateway (${compress ?? "plain"}): INITIAL_GUILD before READY, numbered`, c.events.filter(e => e.t).map(e => [e.t, e.s]), [["INITIAL_GUILD", 1], ["READY", 2], ["READY_SUPPLEMENTAL", 3]]);
+    await c.connect(compress, { initial: forge.id });
+    check(`gateway (${compress ?? "plain"}): the guild the client asks for before READY, numbered`, c.events.filter(e => e.t).map(e => [e.t, e.s]), [["INITIAL_GUILD", 1], ["READY", 2], ["READY_SUPPLEMENTAL", 3]]);
     const [initial, ready] = [c.events[1].d, c.events[2].d];
-    check("... READY leaves that guild's channels out, the other's not", [initial.members.length, ready.guilds[0].channels.length, ready.guilds[1].channels.length > 0], [3003, 0, true]);
+    check("... READY leaves that guild's channels out, the other's not", [initial.members.length, ready.guilds[0].channels.length, ready.guilds[1].channels.length > 0], [forge.members.length, 0, true]);
     c.gateway.close();
 }
 await discord.waitUntil(() => discord.sessions.size === 0);
 await a.connect("zstd-stream");
+check("a client that asks for no guild gets none first", [a.events.filter(e => e.t).map(e => e.t)[0], a.events.find(e => e.t === "READY").d.guilds[0].channels.length > 0], ["READY", true]);
 ok("the keys come as t, s, op, d (Cinder reads t at the front)", Object.keys(a.events[1]).join() === "t,s,op,d");
 ok("the made-up login isn't kept with the requests", written.length > 3 && !JSON.stringify([discord.sent, discord.requests, discord.requests.map(q => q.text), written]).includes(a.token));
 
@@ -235,9 +259,35 @@ check("a script can choose the next answer, once", [(await a.rest("POST", `/api/
 }
 check("an unknown route: 404, and noted for the end of the run", [(await a.rest("GET", "/api/v9/users/@me/something-new")).status, discord.requests.at(-1).unknown], [404, true]);
 
+// ---- the synced settings: a change replaces its sections and leaves the others
+{
+    const guilds = world.guilds.map(g => g.id), before = makeSettings({ folders: [{ guilds }], theme: "dark" }), light = makeSettings({ folders: [], theme: "light" });
+    const appearance = Buffer.concat(split(light).filter(([no]) => no === 13).map(([, b]) => b)), after = merge(before, appearance);
+    check("settings: the same sections, in order", split(after).map(([no]) => no), split(before).map(([no]) => no));
+    ok("settings: the theme is the new one, the folders the old ones", after.includes(appearance) && split(before).filter(([no]) => no === 14).every(([, b]) => after.includes(b)));
+    check("settings: a piece cut off is an error", (() => { try { split(before.subarray(0, -1)); return ""; } catch (e) { return e.message; } })(), "cut off");
+}
+check("pictures: a PNG of the size asked for, the same for the same name", [sizeOf(picture("moth", 30, 20)), picture("moth", 9).equals(picture("moth", 9)), picture("moth", 9).equals(picture("lens", 9))], [{ width: 30, height: 20 }, true, false]);
+
+// ---- a run's user plugins are allowed the way Cinder writes it down (core/user_plugins.h)
+{
+    const dir = tempDir(), sha = s => crypto.createHash("sha256").update(s).digest("hex");
+    fs.mkdirSync(path.join(dir, "two/lib"), { recursive: true });
+    const one = "export default 1;\n", two = 'import "./lib/b";\n', lib = "import '../gone.js';\n";
+    fs.writeFileSync(path.join(dir, "one.js"), one); fs.writeFileSync(path.join(dir, "two/index.js"), two); fs.writeFileSync(path.join(dir, "two/lib/b.js"), lib); fs.writeFileSync(path.join(dir, "notes.txt"), "");
+    const { format, plugins } = JSON.parse(allowAll(dir));
+    check("user plugins: a file, and a folder with what it imports", [format, Object.fromEntries(Object.entries(plugins).map(([k, p]) => [k, p.allowed && p.sha256]))],
+        [1, { "one.js": sha(`6:one.js${one.length}:${one}`), "two/index.js": sha(`12:two/index.js${two.length}:${two}12:two/lib/b.js${lib.length}:${lib}`) }]);
+}
+
 // ---- a check script, against a client that does right and one that does wrong
 {
     const dir = tempDir(), file = path.join(dir, "vpcore.log"), log = new LogTail(file);
+    const both = cinderLog(dir), names = [path.basename(both.file)];
+    fs.writeFileSync(file, ""); names.push(path.basename(both.file));
+    fs.writeFileSync(path.join(dir, "cindercore.log"), ""); names.push(path.basename(both.file));
+    check("log: Cinder's, by its name and by the old one", names, ["cindercore.log", "vpcore.log", "cindercore.log"]);
+    fs.rmSync(path.join(dir, "cindercore.log")); fs.rmSync(file);
     fs.writeFileSync(file, "js: plugins started in 5 ms\n");
     const write = l => fs.appendFileSync(file, l + "\n");
     const coded = s => s.split("").map(c => c.charCodeAt(0).toString(36)).join(".");
@@ -295,7 +345,7 @@ ok("nothing of it is kept or logged", !JSON.stringify([discord.requests, discord
     fs.mkdirSync(app);
     let why = ""; try { makeKit({ app, out }); } catch (e) { why = e.message; }
     ok("kit: only from a patched build", why.includes("no build patched with Cinder") && !fs.existsSync(out));
-    for (const f of ["Discord.exe", "vpcore.dll", "vp-symbols.json"]) fs.writeFileSync(path.join(app, f), f);
+    for (const f of ["Discord.exe", "cindercore.dll", "vp-symbols.json"]) fs.writeFileSync(path.join(app, f), f);
     const node = path.join(dir, "node.exe"); fs.writeFileSync(node, "node");
     const kit = makeKit({ app, out, node, only: "4, cutoff" }), wsb = fs.readFileSync(path.join(out, "replay.wsb"), "utf8");
     ok("kit: the sandbox file names its folders and has no network", wsb.includes(kit) && !wsb.includes("@") && wsb.includes("<Networking>Disable</Networking>"));
@@ -305,6 +355,75 @@ ok("nothing of it is kept or logged", !JSON.stringify([discord.requests, discord
     why = ""; try { makeKit({ app, out, node }); } catch (e) { why = e.message; }
     ok("kit: never into a folder that is there", why.includes("exists already"));
 }
+
+// ---- the Linux sandbox itself (guest/linux/enter.sh), with a stand-in for Phoenix. Where bubblewrap can't run (some CI machines), only
+// the checks above look at it.
+if (process.platform === "linux" && spawnSync("bwrap", ["--unshare-all", "--ro-bind", "/", "/", "true"]).status === 0) {
+    const root = tempDir(), home = path.join(root, "home"), phoenix = path.join(root, "phoenix"), secret = "somebodys-own-login";
+    fs.mkdirSync(path.join(phoenix, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(phoenix, "bin/discord-phoenix"), "", { mode: 0o755 });
+    // The person's own home, with a Discord that is signed in
+    for (const d of [".config/discord", ".local/share/discord-phoenix", ".cache/discord-phoenix", ".local/share/keyrings"]) { fs.mkdirSync(path.join(home, d), { recursive: true }); fs.writeFileSync(path.join(home, d, secret), secret); }
+    const enter = (rig, name, ...command) => {
+        const run = path.join(root, name), p = spawnSync(path.join(rig, "guest/linux/enter.sh"), ["--phoenix", phoenix, "--tree", path.join(R, ".."), "--run", run, "--", ...command],
+            { encoding: "utf8", timeout: 60000, env: { ...process.env, HOME: home, DISCORD_TOKEN: secret, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" } });
+        return { code: p.status, text: p.stdout + p.stderr, out: fs.readdirSync(path.join(run, "out")) };
+    };
+    const look = enter(HERE, "look", "sh", "-c", `tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d " "; ls -A /home; ls -A /home/tester; ls -A "$1" 2>&1 | grep -c .; env | grep -c -e "$2" -e DBUS_SESSION; hostname`, "sh", root, secret);
+    // (ls says that the folder isn't there: one line)
+    check("the Linux sandbox: only loopback, an empty home, nothing of the person's own home, variables or session", look.text.trim().split("\n"), ["lo", "tester", "1", "0", LINUX.machine]);
+    const seal = `import { whyNotSealed, whyNotFresh } from "/opt/replay/seal.mjs"; import net from "node:net";
+        const s = net.connect(443, "203.0.113.5"); s.on("error", e => console.log(JSON.stringify([whyNotSealed(), whyNotFresh(), e.code])));`;
+    const node = enter(HERE, "seal", "node", "--input-type=module", "-e", seal);
+    if (/not found|No such file/.test(node.text)) console.log("(no node in /usr/bin: the lock isn't tried inside the sandbox)");
+    else {
+        check("... the lock lets it run, and an address outside can't be reached", node.text.trim(), '["","","ENETUNREACH"]');
+        // The same sandbox with this machine's network: the run refuses before it does anything
+        const open = path.join(root, "open");
+        fs.cpSync(HERE, open, { recursive: true });
+        const file = path.join(open, "guest/linux/enter.sh");
+        fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("--unshare-all ", "--unshare-all --share-net "));
+        const { code, text, out } = enter(open, "net", "node", "/opt/replay/guest/linux/run.mjs");
+        ok("... with a network the run refuses and leaves nothing", code !== 0 && /refused: (?:the sandbox|the machine) has a network .*Nothing was started or changed/.test(text) && !out.length, `${code} ${text} ${out}`);
+    }
+} else if (process.platform === "linux") console.log("(bubblewrap can't run here: the Linux sandbox itself isn't tried)");
+
+// ---- runs on Linux that wait for a place (linux.mjs)
+if (process.platform === "linux" && spawnSync("flock", ["--version"]).status === 0) {
+    const root = tempDir(), phoenix = path.join(root, "phoenix");
+    fs.mkdirSync(path.join(phoenix, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(phoenix, "bin/discord-phoenix"), "");
+    const command = [path.join(HERE, "linux.mjs")], options = { env: { ...process.env, CINDER_REPLAY_DIR: root, CINDER_PHOENIX: phoenix }, encoding: "utf8", timeout: 40000 };
+    const run = (...args) => { const p = spawnSync(process.execPath, [...command, ...args], options); return { code: p.status, text: p.stdout + p.stderr }; };
+    // Somebody else has both places
+    const others = [1, 2].map(i => spawn("flock", [path.join(root, `place.${i}`), "sleep", "60"], { stdio: "ignore", detached: true }));
+    await wait(300);
+    const follows = spawn(process.execPath, [...command, "start", "--stock", "--name", "waiting"], { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    let said = ""; follows.stdout.on("data", d => { said += d; }); follows.stderr.on("data", d => { said += d; });
+    const over = new Promise(good => follows.on("exit", good));
+    for (let i = 0; i < 100 && !/waits: other runs/.test(said); i++) await wait(100);
+    ok("a third run waits and says so", /waits: other runs have the places/.test(said), said);
+    ok("the list says it as well", /^waiting\twaits for a place/m.test(run("list").text), run("list").text);
+    check("an order to it is refused", run("do", "waiting", "1").code, 6);
+    check("the same name twice: not started", run("start", "--stock", "--name", "waiting").code, 2);
+    const pid = Number(fs.readFileSync(path.join(root, "runs/waiting/pid"), "utf8"));
+    check("it can be stopped while it waits", run("stop", "waiting").code, 0);
+    ok("nothing of it stays", !fs.existsSync(`/proc/${pid}`) && /^waiting\tdone 6/m.test(run("list").text), run("list").text);
+    check("who follows it is told", await over, 6);
+    for (const o of others) process.kill(-o.pid);   // with its sleep
+    // The holder's state is empty for a moment while it is written: the run isn't over then
+    const holder = spawn("sh", ["-c", "sleep 30; :", "hold-place", "moment"], { stdio: "ignore", detached: true }), moment = path.join(root, "runs/moment");
+    fs.mkdirSync(path.join(moment, "out"), { recursive: true });
+    fs.writeFileSync(path.join(moment, "pid"), String(holder.pid));
+    fs.writeFileSync(path.join(moment, "state"), "");
+    const listed = spawn(process.execPath, [...command, "list"], { ...options, stdio: ["ignore", "pipe", "ignore"] });
+    let list = ""; listed.stdout.on("data", d => { list += d; });
+    const told = new Promise(good => listed.on("close", good));
+    await wait(400); fs.writeFileSync(path.join(moment, "state"), "runs"); await told;
+    ok("a run whose state is being written isn't over", /^moment\tstarts/m.test(list), list);
+    process.kill(-holder.pid);
+}
+
 a.gateway.close();
 await discord.close();
 done();

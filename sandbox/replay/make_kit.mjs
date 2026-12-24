@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 export function makeKit({ app, out, plugins, only, node = process.execPath }) {
     if (!out) throw new Error("--out is needed");
-    if (app) for (const f of ["Discord.exe", "vpcore.dll", "vp-symbols.json"]) if (!fs.existsSync(path.join(app, f))) throw new Error(`${app} is no build patched with Cinder: ${f} is missing`);
+    if (app) for (const f of ["Discord.exe", "cindercore.dll", "vp-symbols.json"]) if (!fs.existsSync(path.join(app, f)) && !(f === "cindercore.dll" && fs.existsSync(path.join(app, "vpcore.dll")))) throw new Error(`${app} is no build patched with Cinder: ${f} is missing`);
     out = path.resolve(out);
     if (/[<>&"]/.test(out)) throw new Error("a folder name with < > & or \" can't go into the .wsb file");
     if (fs.existsSync(out)) throw new Error(`${out} exists already; take a new folder`);

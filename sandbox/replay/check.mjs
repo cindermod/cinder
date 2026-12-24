@@ -2,14 +2,18 @@
 //   PASS / FAIL  decided by the script    LOOK  somebody has to look at a picture or a line
 //   SKIP  this machine can't do it (the step says why); it has not been checked
 import fs from "node:fs";
+import path from "node:path";
 
 // The helper plugin's lines in the log (probe.js)
-export const ANSWER = /replay (\d+) ([\da-z.]+)$/;
+export const ANSWER = /replay (\d+) (?:\d+\/\d+ )?([\da-z.]+)$/;
 export const wait = ms => new Promise(done => setTimeout(done, ms));
 
 // A log file that is written while we read it. It may not be there yet.
+export const cinderLog = dir => new LogTail(path.join(dir, "cindercore.log"), path.join(dir, "vpcore.log"));
 export class LogTail {
-    constructor(file) { this.file = file; }
+    // Several files: the first that is there. Cinder's log is cindercore.log, and was vpcore.log until 1.0.0: cinderLog(its folder)
+    constructor(...files) { this.files = files; }
+    get file() { return this.files.find(f => fs.existsSync(f)) ?? this.files[0]; }
     get size() { try { return fs.statSync(this.file).size; } catch { return 0; } }
     // The text from byte `from` on, whole lines only.
     read(from = 0) {
@@ -30,20 +34,22 @@ export class LogTail {
 
 export class Checks {
     // discord: a PretendDiscord; log: a LogTail; desk: the keyboard, screen and client (guest/desk.mjs)
-    constructor({ discord, log, desk, print = () => { } }) {
-        Object.assign(this, { discord, log, desk, print });
+    // more: what the steps' `t` gets besides (guest/linux/tools.mjs)
+    constructor({ discord, log, desk, print = () => { }, more = {} }) {
+        Object.assign(this, { discord, log, desk, print, more });
         this.results = [];
         this.asked = 0;
     }
 
-    async step(id, title, run) {
-        const s = { id, title, verdict: "PASS", notes: [], from: this.log.size, request: this.discord.requests.length, sent: this.discord.sent.length };
+    // What a step gets, and what it has said so far (s).
+    kit(id, title = id, s = { id, title, verdict: "PASS", notes: [], from: this.log.size, request: this.discord.requests.length, sent: this.discord.sent.length }) {
         const say = (verdict, text) => {
             s.notes.push(`${verdict} ${text}`);
             const worse = ["PASS", "LOOK", "SKIP", "FAIL"];
             if (worse.indexOf(verdict) > worse.indexOf(s.verdict)) s.verdict = verdict;
         };
         const t = {
+            ...this.more, step: (...a) => this.step(...a), notes: s.notes,
             discord: this.discord, world: this.discord.world, log: this.log, desk: this.desk, ask: (what, more) => this.ask(what, more), from: s.from, request: s.request,
             ok(text, pass, extra = "") { say(pass ? "PASS" : "FAIL", text + (pass || !extra ? "" : `: ${extra}`)); return !!pass; },
             look(text) { say("LOOK", text); },
@@ -54,6 +60,12 @@ export class Checks {
             requests: match => this.discord.find(match, s.request),
             waitFor: (match, ms) => this.discord.waitFor(match, { ms, from: s.request }),
         };
+        t.state = s;
+        return t;
+    }
+
+    async step(id, title, run) {
+        const t = this.kit(id, title), s = t.state, say = (verdict, text) => { s.notes.push(`${verdict} ${text}`); s.verdict = verdict; };
         const started = Date.now();
         try { await run(t); } catch (e) { say("FAIL", `the check itself stopped: ${e.message}`); }
         if (!s.notes.length) say("FAIL", "the check looked at nothing");
@@ -65,12 +77,15 @@ export class Checks {
 
     // Asks the helper plugin in Cinder (probe.js). The question travels as a gateway event, the answer
     // comes back in Cinder's log.
-    async ask(what, more = {}) {
+    async ask(what, more = {}, ms = 5000) {
         const n = ++this.asked, from = this.log.size;
         await this.discord.emit("CINDER_REPLAY", { n, what, ...more });
-        const line = await this.log.waitLine(new RegExp(`replay ${n} `), { from, ms: 5000 });
+        const line = await this.log.waitLine(new RegExp(`replay ${n} `), { from, ms });
         if (!line) throw new Error(`Cinder's helper plugin didn't answer "${what}"`);
-        const answer = JSON.parse(ANSWER.exec(line)[2].split(".").map(c => String.fromCharCode(parseInt(c, 36))).join(""));
+        // A long answer comes in several lines: the first one says how many ("n/3 ").
+        const parts = Number(/replay \d+ 1\/(\d+) /.exec(line)?.[1] ?? 1), all = parts === 1 ? [line] : [];
+        for (let i = 1; parts > 1 && i <= parts; i++) all.push(await this.log.waitLine(new RegExp(`replay ${n} ${i}/${parts} `), { from, ms: 5000 }) ?? "");
+        const answer = JSON.parse(all.map(l => ANSWER.exec(l)?.[2] ?? "").join(".").split(".").map(c => String.fromCharCode(parseInt(c, 36))).join(""));
         if (answer.error) throw new Error(`the helper plugin on "${what}": ${answer.error}`);
         return answer.value;
     }
