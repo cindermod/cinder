@@ -144,10 +144,13 @@ LRESULT CALLBACK on_msg(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_msg_hook, code, wp, lp);
 }
 
+// Discord's own window (gpui's class): one of Cinder's, like oneko's, can be there first and on top of it.
 BOOL CALLBACK find_window(HWND h, LPARAM out) {
     DWORD pid = 0;
+    wchar_t cls[32] = {};
     DWORD tid = GetWindowThreadProcessId(h, &pid);
     if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
+    if (!GetClassNameW(h, cls, 32) || wcscmp(cls, L"Zed::Window") != 0) return TRUE;
     *(DWORD*)out = tid;
     return FALSE;
 }

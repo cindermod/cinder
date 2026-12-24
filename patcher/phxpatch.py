@@ -2463,8 +2463,9 @@ def _win_select(img):
     moving the whole Select: value (`mov al, byte ptr [r8]; ...; cmp al, 0xff`: an Option by
     pointer), options (`imul rcx, qword ptr [r8 + 0x10], option size`) and label (`lea rcx, [rdx +
     X]` before any r9). SelectOption::new(out, value, len, label: r9) ends the option with `mov word
-    [rsi + option size - 8], 0xffff`. 2.0.101652: 0x470 bytes, label/value/options +0x2f8/0x298/
-    0x1f8; 2.0.101989: 0x478 bytes, +0x300/0x2a0/0x1f8; options 0x138 bytes on both."""
+    [rsi + option size - 8], 0xffff`; several constructors do, _select_option_takes_label tells which
+    it is. 2.0.101652: 0x470 bytes, label/value/options +0x2f8/0x298/0x1f8; 2.0.101989: 0x478 bytes,
+    +0x300/0x2a0/0x1f8; options 0x138 bytes on both."""
     if "_win_select" not in img.__dict__:
         try:
             img._win_select = _win_select_find(img)
@@ -2473,6 +2474,51 @@ def _win_select(img):
     if isinstance(img._win_select, PatchError):
         raise img._win_select
     return img._win_select
+
+
+def _select_option_takes_label(ins):
+    """Whether a constructor of Select's options is the one Cinder calls, new(out, value: *const u8,
+    len, label: &SharedString): its one call makes the value (rdx and r8 as they came in), and the
+    label's 24 bytes go from [r9] to [out + 0x40] unchanged. Discord has several more that end the
+    same way (8 on 2.0.101989): with the label as (ptr, len), the most called of all, or as an owned
+    String it converts, or with the value as an owned one. The label's pointer and out are followed
+    through registers and stack slots, so it does not matter where the compiler keeps them."""
+    import re
+    volatile = {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+    operand = re.compile(r"(xmm|q)word ptr \[(\w+)(?: \+ (0x[0-9a-f]+))?\]$")
+    # Where each is; lo, hi: the label's halves
+    label: set[str] = {"r9"}
+    out: set[str] = {"rcx"}
+    lo: set[str] = set()
+    hi: set[str] = set()
+    calls, stored = 0, set()
+    for x in ins:
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "call":
+            calls += 1
+            label, out, lo, hi = label - volatile, out - volatile, set(), hi - volatile
+            continue
+        if x.mnemonic in ("cmp", "test", "push"):
+            continue
+        reg: str = _X86_REG64.get(dst) or dst
+        if calls == 0 and reg in ("rdx", "r8"):
+            return False    # the value is not handed on as it came in
+        to, of = operand.match(dst), operand.match(src)
+        if to and to[2] in out:
+            if (to[1], to[3]) == ("xmm", "0x40") and src in lo:
+                stored.add("lo")
+            if (to[1], to[3]) == ("q", "0x50") and src in hi:
+                stored.add("hi")
+        found = [held for held in (label, out) if x.mnemonic == "mov" and src in held]
+        if of and of[2] in label and (of[1], of[3]) == ("xmm", None):
+            found.append(lo)
+        if of and of[2] in label and (of[1], of[3]) == ("q", "0x10"):
+            found.append(hi)
+        for held in (label, out, lo, hi):
+            held.discard(reg)
+        for held in found:
+            held.add(reg)
+    return calls == 1 and stored == {"lo", "hi"}
 
 
 def _win_select_find(img):
@@ -2521,12 +2567,11 @@ def _win_select_find(img):
             f, e = img.func_of(rva)
         except PatchError:
             continue
-        ops = [x.op_str for x in img.disasm(f, e)]
-        if e - f < 0x100 and "qword ptr [rbp - 8], r9" in ops and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x28\], xmm0$", o) for o in ops) \
-                and any(re.match(r"^xmmword ptr \[r\w+ \+ 0x40\], xmm0$", o) for o in ops):
+        if e - f < 0x100 and _select_option_takes_label(img.disasm(f, e)):
             so.add(f)
-    if not so:
-        raise PatchError("ui_select_option_new: not found")
+    # Copies of one function are fine; two that differ are not told apart by who is called more.
+    if not so or (len(so) > 1 and not same_code(img, sorted(so))):
+        raise PatchError(f"ui_select_option_new: expected 1 constructor that takes the label as it is, found {len(so)}")
     out = {"new": new, "label": label, "value": value, "options": options, "into_any": into_any, "size": size,
            "option_new": max(so, key=lambda f: len(_call_sites(img, f))), "option_size": opt_size,
            "slot": _win_rc_slot(img, size, "ui_select on_change")}
