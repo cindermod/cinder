@@ -404,7 +404,13 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
 
 namespace {
 
-bool snowflake(u64 v) { return v > (1ull << 50) && v < (1ull << 62); }
+bool snowflake(u64 v) { return menu_is_id(v); }
+// Linux finds the builders by their strings and shape: a menu whose arguments aren't ids gets no plugin items.
+#if defined(__linux__)
+constexpr bool kCheckIds = true;
+#else
+constexpr bool kCheckIds = false;
+#endif
 
 template <int I>
 R20 __fastcall build_hook(ARGS20) {
@@ -412,22 +418,16 @@ R20 __fastcall build_hook(ARGS20) {
     // inside this one (a submenu) must not leave its context behind.
     struct Restore { Ctx saved; ~Restore() { t_ctx = saved; } } restore{t_ctx};
     switch (I) {
-    case USER_BUILD: t_ctx = Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0}; break;   // (out, user, Option<guild>)
+    case USER_BUILD:                                                                  // (out, user, Option<guild>)
+        t_ctx = !kCheckIds || menu_ids_ok(a2, a3, a4) ? Ctx{"user-context", a2, (a3 & 0xff) ? a4 : 0} : Ctx{};
+        break;
     case USER_BUILD_GUILD:                                                            // (out, user, guild, ...)
     case USER_BUILD_MEMBERS:   // found by shape on 2.0.101989 only: no menu unless a2 is a user id
         t_ctx = snowflake(a2) ? Ctx{"user-context", a2, snowflake(a3) ? a3 : 0} : Ctx{};
         break;
-    case CHAN_BUILD: t_ctx = Ctx{"channel-context", a2, 0}; break;                    // (out, channel, ...)
-    case GDM_BUILD: t_ctx = Ctx{"gdm-context", a2, 0}; break;                         // (out, channel, ...)
-    case GUILD_BUILD:                                                                 // (out, cx, guild, ...)
-#if defined(__linux__)
-        // Found by its strings and shape on Linux (2.0.101686, 2.0.101989): no menu unless a3 is a
-        // server id.
-        t_ctx = snowflake(a3) ? Ctx{"guild-context", a3, 0} : Ctx{};
-#else
-        t_ctx = Ctx{"guild-context", a3, 0};
-#endif
-        break;
+    case CHAN_BUILD: t_ctx = !kCheckIds || snowflake(a2) ? Ctx{"channel-context", a2, 0} : Ctx{}; break;   // (out, channel, ...)
+    case GDM_BUILD: t_ctx = !kCheckIds || snowflake(a2) ? Ctx{"gdm-context", a2, 0} : Ctx{}; break;        // (out, channel, ...)
+    case GUILD_BUILD: t_ctx = !kCheckIds || snowflake(a3) ? Ctx{"guild-context", a3, 0} : Ctx{}; break;    // (out, cx, guild, ...)
     }
     bool menu = t_ctx.nav != nullptr;
     R20 r = g_orig[I](PASS20);
@@ -438,10 +438,7 @@ R20 __fastcall build_hook(ARGS20) {
 // (out Vec<MenuItem>, user, Option<GuildId>, ...): the profile "..." menu returns its finished list.
 R20 __fastcall profile_actions_hook(ARGS20) {
     R20 r = g_orig[PROFILE_ACTIONS](PASS20);
-#if defined(__linux__)
-    // Found by shape on Linux: no items unless a2 is a user id (and a4 a server id when given).
-    if (!snowflake(a2) || ((a3 & 0xff) && !snowflake(a4))) return r;
-#endif
+    if (kCheckIds && !menu_ids_ok(a2, a3, a4)) return r;
     if (!g_failed_a && a1) append_a((void*)a1, Ctx{"user-profile-actions", a2, (a3 & 0xff) ? a4 : 0});
     return r;
 }

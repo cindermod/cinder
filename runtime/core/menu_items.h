@@ -104,3 +104,12 @@ template <class Read> bool menu_emoji_from_url(uint64_t at, Read read, uint64_t&
     animated = strncmp(p, ".gif", 4) == 0 || strstr(p, "animated=true") != nullptr;
     return id != 0;
 }
+
+// Whether a menu builder's argument can be a Discord id: a time since 2015 in the upper bits, so not a
+// pointer, a count or a tag.
+inline bool menu_is_id(uint64_t v) { return v > (1ull << 50) && v < (1ull << 62); }
+// The arguments (user, Option<server>) of the user and the profile menu: the server's id counts when
+// the tag's low byte says there is one.
+inline bool menu_ids_ok(uint64_t user, uint64_t has_guild, uint64_t guild) {
+    return menu_is_id(user) && (!(has_guild & 0xff) || menu_is_id(guild));
+}
