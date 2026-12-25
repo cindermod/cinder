@@ -195,6 +195,7 @@ case $(uname -s) in MINGW* | MSYS* | CYGWIN*) sv_list= ;; *) sv_list=1 ;; esac
           home-linux-several-last:Applications/discord-phoenix \
           home-linux-official-found:$pk home-linux-official-last:$pk home-linux-official-deleted:$pk \
           home-linux-official-garbled:$pk home-linux-official-half:$pk home-linux-official-electron:Downloads/phoenix-y \
+          home-linux-official-table:Downloads/phoenix-y \
           home-linux-official-channels:.config/discordcanary/phoenix-2.0.101989 \
           home-linux-official-canary:.config/discordcanary/phoenix-2.0.101989; do
    sv_h="$fix/${sv%%:*}"
