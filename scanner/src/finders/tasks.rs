@@ -21,7 +21,8 @@ use std::sync::Arc;
 /// `call` and `jmp` to a function, direct or through the GOT.
 const CALL: &str = r"(?:\x67?\xe8....|\xff\x15....)";
 const JMP: &str = r"(?:\x67?\xe9....|\xff\x25....)";
-const NEVER_QUEUED: &str = "Realtime audio priority runs on a dedicated thread and is never queued";
+/// The whole text: code points at a string's start only.
+const NEVER_QUEUED: &str = "internal error: entered unreachable code: Realtime audio priority runs on a dedicated thread and is never queued";
 
 struct Tasks { post: u64, run: i64, location: i64, time: i64 }
 

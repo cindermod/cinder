@@ -461,6 +461,10 @@
       "rva": 325487874,
       "head": "415741564154534881ec9800000089cb"
     },
+    "ui_task_post": {
+      "rva": 332985760,
+      "head": "534889f04889fb488b7f304883c71089"
+    },
     "click_row_render": {
       "rva": 247797122,
       "head": "554157415641554154534881ec001000"
@@ -529,6 +533,9 @@
     "row_message_id": 2040,
     "window_modifiers": 17382,
     "tokio_context": -5088,
-    "rest_opts_size": 672
+    "rest_opts_size": 672,
+    "ui_task_run": 32,
+    "ui_task_location": 40,
+    "ui_task_time": 48
   }
 }
