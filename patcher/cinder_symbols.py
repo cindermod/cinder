@@ -102,7 +102,7 @@ GROUPS = [
         ("ui_child_any", "wlm", ""),
         ("ui_child_button", "wlm", ""),
         ("ui_child_text_input", "wlm", ""),
-        ("ui_child_switch", "m", ""),                  # no runtime lookup
+        ("ui_child_switch", "lm", ""),                 # Linux: where ui_switch_row is inlined; no runtime lookup on macOS
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
         ("ui_deferred_into_any", "wm", ""),
@@ -352,6 +352,7 @@ GROUPS = [
 # these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
 # (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
 LINUX_RUST_ONLY = (
+    "ui_child_switch",
     "message_menu_entry_item",
     "message_menu_collect",
     "menu_user_build",

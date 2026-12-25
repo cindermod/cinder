@@ -61,6 +61,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_switch_inner_label", "native", native::symbol),
     ("ui_switch_inner_description", "native", native::symbol),
     ("ui_switch_row", "native", native::symbol),
+    ("ui_child_switch", "native", native::symbol),
     ("ui_button_new", "native", native::symbol),
     ("ui_child_button", "native", native::symbol),
     ("ui_select_new", "native", native::symbol),
@@ -202,7 +203,7 @@ pub struct Found {
     /// (symbol name or "fields", why): the finders' errors, then the scan's notes (Scan::note).
     pub errors: Vec<(String, String)>,
     /// (symbol name, why) for the symbols this build does not have (Miss::Absent): left out of
-    /// `errors` and of the map, as phxpatch does; `check` shows why.
+    /// `errors` and of the map, as phxpatch does; `check` shows why. "fields" for a group of fields.
     pub absent: Vec<(String, String)>,
     /// Per finder (symbol name, or "fields #k"): (start, seconds) from the start of the scan.
     pub times: Vec<(String, f64, f64)>,
@@ -460,7 +461,8 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
                     }
                 }
             }
-            Err(m) => found.errors.push(("fields".into(), m.msg().to_string())),
+            Err(Miss::Absent(m)) => found.absent.push(("fields".into(), m)),
+            Err(Miss::Error(m)) => found.errors.push(("fields".into(), m)),
         }
     }
     found.errors.extend(s.notes());
@@ -540,11 +542,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_130() {
+    fn symbols_are_unique_and_131() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 130);
+        assert_eq!(n.len(), 131);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 130);
+        assert_eq!(n.len(), 131);
     }
 }
