@@ -90,6 +90,7 @@ int main() {
     DeleteFileW(L"msglog_test.jsonl");
     DeleteFileW(L"settings_test.json");
     cinder_settings_init(L"settings_test.json");
+    cinder_settings_flush();   // the first file is there, before settings() writes its own
     msglog_open(L"msglog_test.jsonl");
     feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
 

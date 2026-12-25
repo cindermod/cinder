@@ -35,7 +35,8 @@ pub fn fields(s: &Scan) -> R<Fields> {
 }
 
 /// `_lx_def_id`: `call theme_builtin; mov r, rax; add r, 0x60; movzx e, byte ptr [rax + ID]` in every
-/// setter: 0x60 is the colour table, ID the last thing in the theme's `size` bytes. All have to agree.
+/// setter (2.0.102218: `lea r, [rax + 0x60]` in most): 0x60 is the colour table, ID the last thing in
+/// the theme's `size` bytes. All have to agree.
 fn def_id(setters: &[Vec<Ins>], is_builtin: impl Fn(&Ins) -> bool, size: i64) -> R<i64> {
     let mut at = BTreeSet::new();
     for ins in setters {
@@ -43,7 +44,8 @@ fn def_id(setters: &[Vec<Ins>], is_builtin: impl Fn(&Ins) -> bool, size: i64) ->
         for (k, x) in ins.iter().enumerate() {
             if x.mnemonic != "call" || !is_builtin(x) { continue; }
             let after = &ins[k + 1..ins.len().min(k + 6)];
-            if !after.iter().any(|y| y.mnemonic == "add" && rmatch(r"^r\w+, 0x60$", &y.op_str).is_some()) { continue; }
+            if !after.iter().any(|y| (y.mnemonic == "add" && rmatch(r"^r\w+, 0x60$", &y.op_str).is_some())
+                || (y.mnemonic == "lea" && rmatch(r"^r\w+, \[rax \+ 0x60\]$", &y.op_str).is_some())) { continue; }
             here.extend(after.iter().filter(|y| y.mnemonic == "movzx")
                 .filter_map(|y| rmatch(r"^e\w+, byte ptr \[rax \+ (0x[0-9a-f]+)\]$", &y.op_str).and_then(|m| parse_int(&m[1]))));
         }
@@ -134,18 +136,40 @@ fn agreed_rebuild(setters: &[u64], orders: &[Vec<u64>], redraw: u64, common: &BT
     match first { Some((_, r)) => Ok(r), None => miss!("theme_rebuild_derived: no setters") }
 }
 
+/// More than this many bytes make a function of theme.rs a setter: 0x995 to 0xc08 up to 2.0.102218, 0x7fe to 0xa43 in 2.0.102220.
+const SETTER_SIZE: u64 = 0x600;
+
+/// Whether a setter takes the default built-in theme when this getter gives nothing: `call get; test rax, rax; je L`, and at L
+/// `xor edi, edi; call theme_builtin`. The getter of every other global looks the same (it is one generic function): since
+/// 2.0.102220 a setter first asks for the themes of single windows, and goes on to ManaTheme's getter when there is none.
+fn or_builtin(ins: &[Ins], is_get: impl Fn(&Ins) -> bool, is_builtin: impl Fn(&Ins) -> bool) -> bool {
+    let Some(k) = ins.iter().position(|x| x.mnemonic == "call" && is_get(x)) else { return false };
+    let after = &ins[k + 1..ins.len().min(k + 6)];
+    if !after.iter().any(|x| x.mnemonic == "test" && x.op_str == "rax, rax") { return false; }
+    let Some(to) = after.iter().find(|x| x.mnemonic == "je").and_then(|x| parse_int(&x.op_str)) else { return false };
+    let Some(at) = ins.iter().position(|x| x.address == to as u64) else { return false };
+    let none = &ins[at..ins.len().min(at + 6)];
+    match none.iter().position(|x| x.mnemonic == "call") {
+        Some(c) => is_builtin(&none[c]) && none[..c].iter().any(|x| x.mnemonic == "xor" && x.op_str == "edi, edi"),
+        None => false,
+    }
+}
+
 fn search(s: &Scan) -> R<Themes> {
     let locs = lx_location_funcs(s, "mana-gpui/src/theme.rs");
     let mut setters = Vec::new();
     for &f in &locs {
-        if s.func_of(f)?.1 - f > 0x800 { setters.push(f); }
+        if s.func_of(f)?.1 - f > SETTER_SIZE { setters.push(f); }
     }
     if setters.len() < 4 { miss!("theme setters: {} found", setters.len()); }
     // each setter's direct calls, in order
     let mut orders = Vec::new();
+    let mut bodies = Vec::new();
     let mut common: Option<BTreeSet<u64>> = None;
     for &f in &setters {
-        let order = s.lx_direct(&s.lx_body(f, None)?);
+        let body = s.lx_body(f, None)?;
+        let order = s.lx_direct(&body);
+        bodies.push(body);
         let c: BTreeSet<u64> = order.iter().copied().collect();
         common = Some(match common { None => c, Some(p) => &p & &c });
         orders.push(order);
@@ -174,7 +198,6 @@ fn search(s: &Scan) -> R<Themes> {
             glob.push(t);
         }
     }
-    let current = one(glob, "theme_current (ManaTheme global)")?;
     let mut builtin = Vec::new();
     for &t in &common {
         let Some(fe) = s.lx_fn(t) else { continue };
@@ -182,6 +205,10 @@ fn search(s: &Scan) -> R<Themes> {
         if let Some(size) = def_size(&s.disasm(fe.0, fe.1)?) { builtin.push((t, size)); }
     }
     let (theme_builtin, def_size) = one(builtin, "theme_builtin")?;
+    if glob.len() > 1 {
+        glob.retain(|&t| bodies.iter().all(|b| or_builtin(b, |x| s.lx_direct(std::slice::from_ref(x)) == [t], |x| s.lx_direct(std::slice::from_ref(x)) == [theme_builtin])));
+    }
+    let current = one(glob, "theme_current (ManaTheme global)")?;
     Ok(Themes {
         theme_current: current,
         theme_resolve: resolve,
@@ -274,7 +301,32 @@ mod tests {
         assert!(place(&setter.replace("0x900", "0x800"), 0xc58).is_err());            // not from the built-in themes
         assert!(place(&setter.replace("r15, 0x60", "r15, 0x68"), 0xc58).is_err());    // the colours are somewhere else
         assert!(place(&setter.replace("[rax +", "[r8 +"), 0xc58).is_err());           // read from something else
+        let lea = |from: &str| setter.replace("mov r15, rax\nadd r15, 0x60", &format!("lea r13, [{from}]"));
+        assert_eq!(place(&lea("rax + 0x60"), 0xc58), Ok(0xc54));
+        assert!(place(&lea("rax + 0x68"), 0xc58).is_err());
+        assert!(place(&lea("rsp + 0x60"), 0xc58).is_err());
         assert!(place(setter, 0xc28).is_err());                                       // not in the theme
+    }
+
+    #[test]
+    fn the_getter_of_the_theme_and_not_of_the_windows_themes() {
+        // a setter of 2.0.102220: 0x100 gives the windows' themes, 0x200 ManaTheme, 0x300 the built-in one
+        let text = "mov rdi, r15\ncall 0x100\ntest rax, rax\nje 0x20\ncmp r12, qword ptr [rax + 0x10]\nmov rsi, qword ptr [rax + 8]\nimul rax, r12, 0xd8\nadd rsi, rax\n\
+                    mov rdi, r15\ncall 0x200\ntest rax, rax\nmov qword ptr [rsp + 0xd8], rbp\nje 0x40\nmov rsi, rax\ncall 0x400\nadd rsp, 8\n\
+                    mov qword ptr [rsp + 0x1b0], 2\nxor edi, edi\ncall 0x300\nmov r13, rax";
+        let place = |text: &str| {
+            let mut ins = code(text);
+            for (i, x) in ins.iter_mut().enumerate() { x.address = i as u64 * 4; }
+            ins
+        };
+        let ask = |ins: &[Ins], get: &str| or_builtin(ins, |x| x.op_str == get, |x| x.op_str == "0x300");
+        let ins = place(text);
+        assert!(ask(&ins, "0x200"));
+        assert!(!ask(&ins, "0x100"));                                          // nothing there: on to the next getter
+        assert!(!ask(&ins, "0x500"));                                          // never called
+        assert!(!ask(&place(&text.replace("xor edi, edi", "mov edi, 1")), "0x200"));        // not the default one
+        assert!(!ask(&place(&text.replace("call 0x300", "call 0x700")), "0x200"));
+        assert!(!ask(&place(&text.replace("je 0x40", "je 0x4000")), "0x200"));              // out of the function
     }
 
     #[test]

@@ -330,6 +330,27 @@ paused: [2.0.7] conf: [0]
 unpaused: [] file: [0]'
    if [ "$pu_got" = "$pu_want" ]; then printf 'ok    %-26s one place: the paused file\n' unit-paused
    else printf 'FAIL  %-26s got: %s\n' unit-paused "$pu_got"; fail=$((fail + 1)); fi
+   # install.conf and the saved install.sh are whole at any time: with a full disk (a cat that stops halfway) the old ones
+   # stay, and another process that writes one in the middle of it (a mv that does so first) takes nothing away.
+   wh="$out/unit-whole"; mkdir -p "$wh/work" "$wh/data"
+   printf 'version=1\nphoenix_owned=/opt/a b\npaused=2.0.1\nmode=replace' >"$wh/data/install.conf"
+   wh_got=$(sh -c '
+      . "$1"
+      os=linux dry_run= verbose= work=$2/work log=$2/work/log state_dir=$2/data conf=$2/data/install.conf
+      show() { echo "$1: $(tr "\n" " " <"$conf")"; }
+      conf_set version 2 skipped ""; show set
+      ( cat() { head -c 5; return 1; }; conf_set version 3 || echo "said so"; echo new | put_whole "$state_dir/install.sh" || echo "said so" ); show full
+      ( mv() { if [ -z "${in_mv:-}" ]; then in_mv=1; conf_set seen yes; fi; command mv "$@"; }; conf_set version 4 ); show two
+      ls -A "$state_dir"
+   ' sh "$out/install-lib.sh" "$wh" 2>&1)
+   wh_want='set: phoenix_owned=/opt/a b mode=replace version=2 skipped= 
+said so
+said so
+full: phoenix_owned=/opt/a b mode=replace version=2 skipped= 
+two: phoenix_owned=/opt/a b mode=replace skipped= version=4 
+install.conf'
+   if [ "$wh_got" = "$wh_want" ]; then printf 'ok    %-26s a full disk or a second writer leaves no half file\n' unit-whole
+   else printf 'FAIL  %-26s got: %s\n' unit-whole "$wh_got"; fail=$((fail + 1)); fi
 fi
 
 # check_run_update for real (the script's functions, sourced, do_install stubbed): only a yes
@@ -681,11 +702,14 @@ if [ "$(uname -s)" = Linux ]; then
    # them; a dry run changes nothing outside its temp folder, so it leaves them.
    lo="$out/home-linux-leftover"; mkdir -p "$lo/.local/opt/.cinder-phoenix.cinder-new"
    : >"$lo/.local/opt/.cinder-phoenix.cinder-download"
+   mkdir -p "$lo/.local/opt/.cinder-brotli.aB3xY9/bin" "$lo/.local/opt/.cinder-brotli.Zz1234/lib" "$lo/.local/opt/.cinder-brotli.mydata"
+   : >"$lo/.local/opt/.cinder-brotli.aB3xY9/pyvenv.cfg"; echo mine >"$lo/.local/opt/.cinder-brotli.mydata/notes"
    run linux-leftover-dry linux x86_64 home-linux-leftover 0 --yes
-   lo_dry=$(ls -A "$lo/.local/opt" | tr '\n' ' ')
+   lo_dry=$(LC_ALL=C ls -A "$lo/.local/opt" | tr '\n' ' ')
    sh -c '. "$1"; os=linux dry_run= dir_arg= phx_owned= prev_owned= owned_default=$2/.local/opt/cinder-phoenix; phoenix_leftovers' \
       sh "$out/install-lib.sh" "$lo"
-   if [ "$lo_dry" = ".cinder-phoenix.cinder-download .cinder-phoenix.cinder-new " ] && [ -z "$(ls -A "$lo/.local/opt")" ]; then
+   if [ "$lo_dry" = ".cinder-brotli.Zz1234 .cinder-brotli.aB3xY9 .cinder-brotli.mydata .cinder-phoenix.cinder-download .cinder-phoenix.cinder-new " ] &&
+      [ "$(ls -A "$lo/.local/opt")" = .cinder-brotli.mydata ]; then
       printf 'ok    %-26s a dry run keeps them, a real one deletes them\n' linux-leftover
    else printf 'FAIL  %-26s after the dry run: %s; after: %s\n' linux-leftover "$lo_dry" "$(ls -A "$lo/.local/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
 fi
