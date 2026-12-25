@@ -102,6 +102,17 @@ def test_a_command_windows_would_ignore_is_not_written():
     assert first[3] is None and h.read("app", "Cinder.exe") == b"MZ Cinder new"
 
 
+@pytest.mark.parametrize("rc,ends_as", [(0, b"MZ Cinder new"), (1, b"MZ Cinder old")])
+def test_a_cinder_that_never_ends_only_makes_an_update_later(rc, ends_as):
+    """A whole install, and one that goes back: a Cinder.exe that started while app.new was copied stays, in app\\ and in app.prev."""
+    h, _ = _staged_home()
+    copied, real = [], updater._copy_tree
+    ran = lambda: {4242: os.path.join(h.paths.app, "Cinder.exe"), 4243: os.path.join(h.paths.prev, "Cinder.exe")} if copied else {}   # noqa: E731
+    with mock.patch.multiple(updater, LAUNCHER_ENDS=0.4, process_paths=ran, _copy_tree=lambda *a: (real(*a), copied.append(1))):
+        assert updater.apply_update(h.paths, "0.15.0", run=lambda c: rc, start=h.start) == rc
+    assert h.read("app", "Cinder.exe") == ends_as and h.state()["state"] == ("idle" if rc == 0 else "staged") and RUN_ONCE == {}
+
+
 def test_a_failed_swap_leaves_no_entry():
     h, _ = _staged_home()
     applying(h)

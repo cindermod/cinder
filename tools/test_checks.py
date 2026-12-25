@@ -112,7 +112,7 @@ def test_a_job_runs_every_test():
 
 
 def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
-    linux = "install launcher_recovery replace start_lock steps".split()      # (a Mac has no /proc, and its stat and sh are others)
+    linux = "discord install launcher_recovery replace start_lock steps".split()      # (a Mac has no /proc, and its stat and sh are others)
     for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_sanitize_preload.py", "patcher/tests/test_url_handler.py",
               *(f"patcher/tests/test_linux_{n}.py" for n in linux)):
         kind = checks.tests()[t]
