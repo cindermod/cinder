@@ -573,6 +573,7 @@
     "ui_task_location": 40,
     "ui_task_time": 48,
     "app_pending_updates": 1512,
-    "ws_message_tag": 27
+    "ws_message_tag": 27,
+    "ws_frame_header": 32
   }
 }

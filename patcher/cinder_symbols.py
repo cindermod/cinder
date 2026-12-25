@@ -413,6 +413,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_time",
     "app_pending_updates",
     "ws_message_tag",
+    "ws_frame_header",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

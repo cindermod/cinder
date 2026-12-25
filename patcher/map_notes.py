@@ -58,6 +58,7 @@ FIELDS = {
     "composer_plus_bounds": "chat pane view: offset of the Rc cell with the '+' button's bounds",
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",
+    "ws_frame_header": "tungstenite's Frame: offset of the header (after it nothing; before it the payload's Bytes)",
     "a11y_label": "gpui's element: its name for screen readers (aria_label, a SharedString)",
     "a11y_role": "gpui's element: its role for screen readers (0xff none)",
     "a11y_node_role": "accesskit's Node: its role",
