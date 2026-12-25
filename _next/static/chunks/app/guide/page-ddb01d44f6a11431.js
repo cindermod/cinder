@@ -1,0 +1,1 @@
+(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[585],{306:(e,s,t)=>{"use strict";t.d(s,{default:()=>n});var l=t(2115);function n({to:e}){return(0,l.useEffect)(()=>location.replace("#themes"===location.hash?"/install#themes":e),[e]),null}},4844:(e,s,t)=>{Promise.resolve().then(t.bind(t,306))}},e=>{e.O(0,[441,794,358],()=>e(e.s=4844)),_N_E=e.O()}]);

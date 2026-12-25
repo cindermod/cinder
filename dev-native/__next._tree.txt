@@ -1,5 +1,6 @@
-:HL["/_next/static/css/e625f1a0e227490c.css","style"]
+:HL["/_next/static/css/26e1402ce2ff8ba4.css","style"]
+:HL["/_next/static/css/0b05410044199b7a.css","style"]
 :HL["/static/spark.svg","image"]
 2:[["children",{"s":"__PAGE__","h":160}]]
-1:[["children",{"s":{"n":"chapter","t":"d","k":"dev-native","s":["_not-found","_global-error","admin","builds","developers","guide","install","learn","library","privacy","project","security"]},"h":131168,"c":"$Q2"}]]
-0:{"b":"4594a1f71c50a6ed2cf9","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
+1:[["children",{"s":{"n":"chapter","t":"d","k":"dev-native","s":["_not-found","_global-error","admin","builds","developers","docs","guide","install","learn","library","privacy","project","security"]},"h":131168,"c":"$Q2"}]]
+0:{"b":"29188fd28548abc26d70","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}

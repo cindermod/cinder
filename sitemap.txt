@@ -2,7 +2,6 @@ https://cinder.inimi.dev/
 https://cinder.inimi.dev/install
 https://cinder.inimi.dev/library
 https://cinder.inimi.dev/builds
-https://cinder.inimi.dev/guide
 https://cinder.inimi.dev/developers
 https://cinder.inimi.dev/learn
 https://cinder.inimi.dev/dev-first-plugin
@@ -11,6 +10,17 @@ https://cinder.inimi.dev/dev-menus
 https://cinder.inimi.dev/dev-native
 https://cinder.inimi.dev/dev-platforms
 https://cinder.inimi.dev/dev-testing
+https://cinder.inimi.dev/docs
+https://cinder.inimi.dev/docs-files
+https://cinder.inimi.dev/docs-fields
+https://cinder.inimi.dev/docs-settings
+https://cinder.inimi.dev/docs-messages
+https://cinder.inimi.dev/docs-interface
+https://cinder.inimi.dev/docs-data
+https://cinder.inimi.dev/docs-imports
+https://cinder.inimi.dev/docs-native
+https://cinder.inimi.dev/docs-testing
+https://cinder.inimi.dev/docs-vencord
 https://cinder.inimi.dev/project
 https://cinder.inimi.dev/security
 https://cinder.inimi.dev/privacy
