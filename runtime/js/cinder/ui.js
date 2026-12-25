@@ -178,6 +178,16 @@ function handlers(p, clicks) {
     return { ...own, bg: fns.hoverBg && hovered.has(fns.hkey) ? fns.hoverBg : 0 };
 }
 
+// What a screen reader is told about an element with a mouse handler: "al", its name (aria-label or title; without one the
+// text in it counts), and whether it is a link. The native side makes everything else that is clicked a button.
+function spoken(type, p, ptr) {
+    if (!ptr || p["aria-hidden"] === true || p["aria-hidden"] === "true") return null;
+    const al = [p["aria-label"], p.title, type === "img" ? p.alt : ""].find(s => typeof s === "string" && s.trim());
+    const link = p.role ? p.role === "link" : type === "a";
+    // (never half of a character at the end: the native side would refuse the whole description)
+    return { al: al?.trim().slice(0, 200).replace(/[\ud800-\udbff]$/, ""), link: link ? 1 : undefined };
+}
+
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
 // marked with a Symbol so the description sent to the native side stays the same. Icons are text
 // runs too (their marker) but are not marked.
@@ -259,7 +269,7 @@ function convert(node, out, clicks) {
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, ...spoken(type, p, hd?.ptr), c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
 // An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
@@ -293,7 +303,7 @@ function convertImg(p, out, clicks) {
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;
-    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
+    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, ...spoken("img", p, hd?.ptr), c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
         img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
 }
 

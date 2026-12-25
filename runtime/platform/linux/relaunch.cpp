@@ -1,9 +1,10 @@
 // Phoenix restarting itself (Ctrl+R) keeps Cinder.
 //
 // Phoenix restarts through a helper, a second copy of itself:
-//   <phoenix> --phoenix-linux-relaunch <pid> <app> 0
-// which waits for <pid> to exit and then starts <app> (any program, with no arguments; checked by
-// running the helper). GPUI's own restart, which other code may use, spawns
+//   <phoenix> --phoenix-linux-relaunch <pid> <app> <n> <n files> [--args <arguments>]
+// which waits for <pid> to exit, deletes the files (what an update of Phoenix in its own folder left there; else n is 0)
+// and starts <app> with the arguments (seen in 2.0.102204 and by running the helper). GPUI's own restart, which other
+// code may use, spawns
 //   /usr/bin/env bash -c '<wait while kill -0 "$0">; app_path="$1"; shift; "$app_path" "$@"' <pid> <app> <args...>
 // Both pass Phoenix's own path as <app>. The new Phoenix inherits the environment, but not Cinder:
 // cinder_linux_init (core/vpcore.cpp) took Cinder's entry out of LD_PRELOAD so that the programs
@@ -15,7 +16,8 @@
 //
 // The Phoenix of Discord's own package (~/.config/discord/phoenix-<version>/bin/discord-phoenix) is a new folder
 // after each update, and its restart may name that new build, or the package's launcher, which runs it. Both are
-// this Discord too, so they get Cinder's launcher as well, unless the launcher is to run the regular app.
+// this Discord too, so they get Cinder's launcher as well, unless the launcher is to run the regular app ("Switch
+// Back": Phoenix writes that choice into launcher_settings.toml first, and then restarts through the launcher).
 //
 // execvp runs in a forked child, where only async-signal-safe work is allowed: no allocation and no
 // dlsym there (libc's functions are looked up once, at load).
@@ -69,7 +71,8 @@ size_t official_root(const char* self) {
     return access(state, F_OK) == 0 ? (size_t)(build - self) : 0;
 }
 
-// Whether the package's launcher runs Phoenix: distribution = "phoenix" in Discord's launcher_settings.toml.
+// Whether the package's launcher runs Phoenix: distribution = "phoenix" in Discord's launcher_settings.toml, before any
+// [table], as that launcher reads it.
 bool phoenix_selected(const char* self, size_t root) {
     char buf[4096];
     if (!join(buf, self, root, "/launcher_settings.toml")) return false;
@@ -81,11 +84,12 @@ bool phoenix_selected(const char* self, size_t root) {
     buf[n] = 0;
     for (const char* line = buf; line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : nullptr) {
         const char* p = line + strspn(line, " \t");
+        if (*p == '[') return false;
         if (strncmp(p, "distribution", 12) != 0) continue;
         p += 12 + strspn(p + 12, " \t");
         if (*p != '=') continue;
         p += 1 + strspn(p + 1, " \t");
-        return strncmp(p, "\"phoenix\"", 9) == 0 || strncmp(p, "'phoenix'", 9) == 0;
+        return strncmp(p, "\"phoenix\"", 9) == 0;
     }
     return false;
 }
@@ -134,12 +138,15 @@ bool relaunch_args(char* const argv[], char** out) {
     if (n <= 0) return false;
     self[n] = 0;
     if (strcmp(argv[app], self) != 0 && !official_app(argv, app, self)) return false;   // both pass current_exe(): the resolved path
-    int i = 0;
-    for (; argv[i]; i++) {
-        if (i >= kMaxArgs) return false;
-        out[i] = i == app ? (char*)launcher : argv[i];
+    const int given = count(argv);
+    int files = app == 3 && given > 4 ? atoi(argv[4]) : 0, o = 0;
+    if (files < 0 || files > given - 5) files = 0;
+    for (int i = 0; i < given; i++) {
+        if (o >= kMaxArgs) return false;
+        if (i > 4 && i <= 4 + files) continue;   // (with files outside <app>'s own folders the helper starts nothing)
+        out[o++] = i == app ? (char*)launcher : files && i == 4 ? (char*)"0" : argv[i];
     }
-    out[i] = nullptr;
+    out[o] = nullptr;
     return true;
 }
 
@@ -155,6 +162,16 @@ __attribute__((constructor)) void find_libc() {
 }
 
 }  // namespace
+
+// Whether that program is this Discord: this executable, or what official_app takes for it (autostart.cpp).
+bool starts_this_discord(const char* path) {
+    char self[4096];
+    const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n <= 0) return false;
+    self[n] = 0;
+    char* const argv[] = {(char*)path, nullptr};
+    return strcmp(path, self) == 0 || official_app(argv, 0, self);
+}
 
 extern "C" __attribute__((visibility("default"))) int posix_spawnp(
         pid_t* pid, const char* file, const posix_spawn_file_actions_t* actions, const posix_spawnattr_t* attr,

@@ -50,7 +50,7 @@ START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library
 # What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
 INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
-ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_replace linux_steps linux_discord linux_official url_handler linux_scan mapapply".split()} | \
+ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_install linux_replace linux_steps linux_discord linux_official url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
@@ -64,20 +64,28 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
-          **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
+          **{"install/tests/test_" + n + ".py": "unix" for n in "distros no_terminal ready_message real_wget update_channel".split()},
           "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_discord linux_install linux_launcher_recovery linux_official linux_replace linux_start_lock linux_steps "
-                                                                  "sanitize_preload url_handler").split()},
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_desktop linux_discord linux_install linux_launcher_recovery linux_needs linux_official linux_replace "
+                                                                  "linux_start_lock linux_steps sanitize_preload url_handler").split()},
           "patcher/tests/test_linux_stale_map.py": "unix",
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
 RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
-# The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
-JOBS = {"linux": ("linux", "js,sh", False), "linux-python": ("linux", "py", False), "scanner": ("linux", "cargo", False),
-        "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
-        "website": ("linux", "website", False)}
+# The jobs of checks.yml that run tests: (system, kinds, which of the Python tests that differ on Windows, --windows-py: "" is
+# every Python test). test_checks.py compares.
+JOBS = {"linux": ("linux", "js,sh", ""), "linux-python": ("linux", "py", ""), "scanner": ("linux", "cargo", ""),
+        "windows-launcher": ("windows", "py", "launcher"), "windows-python": ("windows", "py", "rest"), "windows-native": ("windows", "native,ps1", ""),
+        "website": ("linux", "website", "")}
 # Minutes for a file that needs more than the others on Windows on ARM. What it waits for itself stays as short as elsewhere.
 LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
+# What the checks run of the Python tests on Windows: those that name something of Windows, all of the launcher's (its updater and the way
+# it puts files in place are above all for Windows), and these, whose code reads and writes files or starts servers there. The rest
+# looks for bytes in memory, or is about Linux and the Mac: it counts as the same on every system, and the log names it.
 WINDOWS_WORDS = re.compile(r"win32|sys\.platform|os\.name|winreg|powershell|only_vm")
+WINDOWS_TOO = {"install/tests/test_make_manifest.py", "runtime/tools/test_cl_build.py", "runtime/tools/test_qjs_stamp.py"} | {"patcher/tests/test_" + n + ".py" for n in (
+    "app_access_arm64 app_exe arm_discord check hosted_maps pe_arm64 progress_text runtime_dll stale_maps support_report update_failure winarm64_patch").split()}
+# The launcher's tests take longer than all the others there, so this one runs with the others: both jobs then need about 15 minutes.
+WITH_THE_REST = {"launcher/tests/test_second_start.py"}
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -330,10 +338,30 @@ def why_not(test, kind, on=None):
     return None
 
 
+def differs_on_windows(test):
+    """Whether a Python test can say something else there than on Linux."""
+    return test.startswith("launcher/tests/") or test in WINDOWS_TOO or SYSTEM.get(test) == "windows" or bool(WINDOWS_WORDS.search(text(test))) or test in UNREAD
+
+
+def part(test):
+    """Which of the two jobs for Python tests on Windows has this one."""
+    return "launcher" if test.startswith("launcher/tests/") and test not in WITH_THE_REST else "rest"
+
+
 def wanted(test, only, windows_py):
+    """windows_py: "" for every Python test, "all" for those that differ on Windows, or one part() of those."""
     kind = tests()[test]
-    differs = kind != "py" or WINDOWS_WORDS.search(text(test)) or test in UNREAD or SYSTEM.get(test) == "windows"
-    return kind in only and (not windows_py or bool(differs))
+    return kind in only and (not windows_py or kind != "py" or differs_on_windows(test) and windows_py in ("all", part(test)))
+
+
+def the_same(picked):
+    """Lines for the log: the picked Python tests that a run with --windows-py doesn't take."""
+    by_folder = collections.defaultdict(list)
+    for t in sorted(t for t in picked if tests()[t] == "py" and not differs_on_windows(t)):
+        by_folder[os.path.dirname(t)].append(os.path.basename(t))
+    count = sum(map(len, by_folder.values()))
+    return [f"{count} picked Python test files are not for this run: they count as the same on every system (differs_on_windows)."] + \
+        [f"  the same everywhere, {folder}: {', '.join(names)}" for folder, names in by_folder.items()] if count else []
 
 
 def nobody_runs(picked):
@@ -455,7 +483,8 @@ def main(argv=None):
     ap.add_argument("--files", nargs="+", help="as if these files had changed")
     ap.add_argument("--all", action="store_true", help="every test")
     ap.add_argument("--only", default=",".join(KINDS), help="only these kinds: " + ", ".join(KINDS))
-    ap.add_argument("--windows-py", action="store_true", help="of the Python tests, only those that differ on Windows")
+    ap.add_argument("--windows-py", choices=("all", "launcher", "rest"), default="",
+                    help="of the Python tests, only those that differ on Windows: all of them, the launcher's, or the rest")
     ap.add_argument("--json", help="write the choice to this file")
     ap.add_argument("--list", action="store_true", help="name every test that is left out")
     ap.add_argument("--minutes", type=float, default=15, help="for one command")
@@ -486,6 +515,10 @@ def main(argv=None):
     count = collections.Counter(tests()[t] for t in picked)
     print(f"{len(now)} changed files. Picked {len(picked)} of {len(tests())} test files: "
           + (", ".join(f"{count[k]} {k}" for k in KINDS if count[k]) or "none") + f". Left out: {len(left)}.")
+    if a.windows_py and "py" in only:
+        other = [t for t in picked if wanted(t, ["py"], "all") and t not in mine]
+        for line in ([f"{len(other)} picked Python test files that differ on Windows are in the other part, not in \"{a.windows_py}\"."] if other else []) + the_same(picked):
+            print(line)
     if a.list:
         for t in left:
             print("left out:", t)

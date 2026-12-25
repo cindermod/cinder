@@ -62,7 +62,7 @@ PROGRAMS = {
 }
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.
 ELSEWHERE = {T + n for n in """
-    accountpanel_native_test authorcolor_native_test channelclick_native_test composer_native_test
+    accountpanel_native_test authorcolor_native_test autostart_test channelclick_native_test composer_native_test
     composersticker_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
     linux_early_hooks_test
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test
@@ -73,17 +73,22 @@ ELSEWHERE = {T + n for n in """
     stores_memory_test js_memory_test kept_frames_test
     js_message_menu_test
     linux_start_test
+    linux_links_test
     nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
     overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     owned_body_test
     rest_request_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
+    entity_slot_test frame_wake_test ui_task_test
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
+    a11y_text_test
+    open_channel_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
     file_writer_test log_queue_test no_throw_test settings_slow_test text_pool_test theme_files_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
-NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp"}
+NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp",
+             "install/tests/distros/standin.c"}   # (Discord's stand-in in the containers of install/tests/distros)
 NOT_SCRIPTS = {I + "only_vm.cmd"}
 SKIP_FOLDERS = {".git", "node_modules", "third_party", "out", "target", "_ref", "build"}
 

@@ -722,6 +722,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `icons/Screen.svg` from Phoenix's assets. Up to 240 distinct icon/colour/size combinations.
   An icon that can't be drawn (a build without icons in text, or all 240 used) shows its
   `aria-label` as text instead, unless it is `aria-hidden`.
+- Screen readers (Linux): an element with a mouse handler is a button to them, or a link when it is
+  an `<a>` or has `role="link"`. Its name is its `aria-label`, `title` or, of an `<img>`, `alt`;
+  without one it is the text in it. So give an icon you can click an `aria-label`
+  (`ChatBarButton` takes its `tooltip`). An icon in text is read as its tooltip.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
   to keep it. The first started plugin that answers wins. Only the header changes (the member
@@ -848,8 +852,17 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   and `lastMessageId` also use each channel's `last_message_id` from READY.
 - `SelectedChannelStore.getVoiceChannelId()` is the voice channel this client is in (from your
   voice state with this session's id, so your phone in a call doesn't count).
-- `SelectedChannelStore.getChannelId()` is the channel Phoenix last showed, taken from what Phoenix
-  sends (guild subscriptions, history loads, acks, typing); `SessionsStore.getSessions()` your
+- `SelectedChannelStore.getChannelId()` is the channel that is open, as in Discord. On Linux it comes
+  from Phoenix's own record of where you are, so a forum counts too, with a post beside it still the
+  forum, and with Friends open there is none (`CHANNEL_SELECT` then has the `channelId` null).
+  Elsewhere it is the channel of the last chat Phoenix drew: with a forum open, still the one before
+  it. Until either is known it is taken from what Phoenix sends (guild subscriptions, history loads,
+  acks, typing).
+- `SelectedChannelStore.getShownChannelIds()` (Cinder's own) are the channels whose messages are on
+  screen: the open one's and a thread's or post's beside it, first the one whose message box
+  `DraftStore` reads. For something about the chat rather than the place use its first; a chat bar
+  button gets that channel as `channel`.
+- `SessionsStore.getSessions()` your
   logged-in clients; `SpotifyStore.getTrack()` what you are playing (from the Spotify activity
   Discord shows on you). Its album and artist ids can be missing: `await SpotifyStore.loadTrack()` asks
   Spotify for them, so call it only for something the user just asked for.
