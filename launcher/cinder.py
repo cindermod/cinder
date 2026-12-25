@@ -88,6 +88,7 @@ CHANNEL = "stable"
 DISCORD_SOURCE = buildinfo.DEFAULT_SOURCE   # Discord's own install of CHANNEL
 LNK_NAME = "Cinder"                         # Start Menu name: "Cinder PTB", "Cinder Canary"
 LINK_SECS = 15      # seconds that Discord may take to register discord:// after its start (after_stock)
+LINK_LOOKS = (5, 15, 30)   # seconds after a start with Cinder: Discord has discord:// soon, and a restart of Windows must not find it there
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
 SETTLE_SECS = 1     # a Discord that ends sooner was not opened (open_discord)
 SLOW_CHECK = 2      # seconds that the look at the build may take before a window says that Discord is starting (usually 1 to 1.5, right after Windows started 4)
@@ -152,8 +153,8 @@ class Unread(dict):
 
 
 def load_config(path=None):
-    """launcher.json as a dict: {} when missing or malformed (the launcher then works as before), Unread when Windows
-    refuses to have it read, also after some tries."""
+    """launcher.json as a dict: {} when missing or malformed (the launcher then works as before; updater.Damaged says that
+    it was malformed), Unread when Windows refuses to have it read, also after some tries."""
     cfg, known = _read_json(path or CONFIG_PATH, "utf-8-sig")
     return cfg if known else Unread()
 
@@ -263,15 +264,18 @@ _refused = set()        # the files (state, settings) that could not be read for
 
 
 def _read_json(path, encoding="utf-8"):
-    """(what this file holds, whether that is known, so it may be written over). A missing or malformed one is {} and may.
+    """(what this file holds, whether that is known, so it may be written over). A missing or malformed one is {} and may
+    (a malformed one as updater.Damaged, which says so).
     Windows can refuse the read while another start just puts a new file there, or while a scanner has it: tried again for a
     second. After that it is {} too, because Discord has to start, but what the file holds must stay."""
     for more in range(1 if path in _refused else 20)[::-1]:
         try:
             with open(path, encoding=encoding) as f:
                 st = json.load(f)
-        except (FileNotFoundError, ValueError):
+        except FileNotFoundError:
             st = {}
+        except ValueError:
+            st = updater.Damaged()
         except PermissionError as e:
             if more:
                 time.sleep(0.05)
@@ -284,7 +288,7 @@ def _read_json(path, encoding="utf-8"):
             log.warning("could not read %s: %s", path, e)
             return {}, False
         _refused.discard(path)
-        return st if isinstance(st, dict) else {}, True
+        return st if isinstance(st, dict) else updater.Damaged(), True
     return {}, False
 
 
@@ -1598,8 +1602,15 @@ def open_discord(a, exe, first=None):
 
     def shown():
         t.join()
-        p, end = result.get("p"), time.monotonic() + SHOW_SECS
-        while p and p is not STAYED and p.poll() is None and time.monotonic() < end and not has_window({p.pid, *discord_procs(a)}):
+        p, begun, looks = result.get("p"), time.monotonic(), [*LINK_LOOKS]
+        while p and p is not STAYED and p.poll() is None and time.monotonic() - begun < SHOW_SECS and not has_window({p.pid, *discord_procs(a)}):
+            if looks and time.monotonic() - begun >= looks[0]:      # as in wait_with_links, which only begins after this
+                looks.pop(0)
+                try:
+                    if not is_stock(a, exe):    # (that one's link: take_links_back)
+                        reassert_url_handler(load_config())
+                except Exception as e:      # (the window stays until Discord's is there)
+                    log.warning("discord:// was not looked at: %s: %s", type(e).__name__, e)
             time.sleep(0.2)
     gc.collect()   # (an earlier window's remains, as in wait_here: not on that thread)
     t = threading.Thread(target=work, daemon=True)
@@ -2072,6 +2083,17 @@ def ask_crash_fallback(a, ver, count):
         f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
+def wait_with_links(proc, secs):
+    """proc.wait(timeout=secs), with discord:// put back at LINK_LOOKS on the way (main() does it once more at the end)."""
+    waited = 0
+    for at in (t for t in LINK_LOOKS if t < secs):
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return proc.wait(timeout=at - waited)
+        waited = at
+        reassert_url_handler(load_config())     # (settings that can't be read name no handler: nothing is done)
+    return proc.wait(timeout=secs - waited)
+
+
 def confirm_start(started, a, secs=CONFIRM_SECS):
     """Watch the Discord launch() started, outside the launcher lock. Still running after `secs`:
     a good start. Gone without a crash code: an ordinary exit. Both clear the crash count (a kill,
@@ -2083,7 +2105,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
     rc = None
     while proc is not None:
         try:
-            rc = proc.wait(timeout=secs)
+            rc = wait_with_links(proc, secs)
         except subprocess.TimeoutExpired:
             if update_state(lambda st: st["crashes"].pop(key, None)):
                 log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
@@ -2567,6 +2589,7 @@ def watch_rounds(a):
                 woke = idle(a.interval, closes=closes)
                 continue
             settings_read(a, cfg)
+            reassert_url_handler(cfg)   # (a Discord that was started without the launcher took discord:// too)
             if woke in ("restart", "closed"):   # only the update: Discord is about to close or has closed, nothing else changed
                 again, woke = woke == "restart", None
                 if buildinfo.FROZEN and update_round(a, cfg, pick_build(a.source, cfg)) == "exit":
@@ -2717,7 +2740,7 @@ def ask_paused_update(approval):
     has no Updater page, so a window asks whether to install the release that supports it. On its
     own thread, so the watcher keeps going. Yes writes an "install" request naming the release
     (version and build) and the Discord build that were shown: tick counts it only for those.
-    (Nothing installs without this yes, also with a valid signature.)"""
+    (Nothing installs without this yes, also with a valid signature, unless the user chose "auto".)"""
     version, build, discord_build = approval["version"], approval["build"], approval["discord"]
 
     def run():
@@ -2791,19 +2814,20 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     """Replace mode (launcher.json url_handler): Discord registers discord:// (command and icon) to
     its own exe whenever it starts, and Cinder's build is a Discord.exe under Cinder\\builds, so the
     handler drifts to that copy (which goes away with the next Discord update or an uninstall). Put
-    Cinder's back, but only over a value that points into Cinder's folder: one written by Discord's
-    own install stays, unless stock_dirs names it (stock Discord that Cinder itself started, while
-    a build is paused or falls back: Cinder.exe starts stock for links then too). Returns the
-    subkeys it rewrote."""
+    Cinder's back, but only over a value that points into this Cinder's folder: that of the Cinder for PTB
+    or Canary (Cinder\\ptb, Cinder\\canary) stays, and so does one written by Discord's own install,
+    unless stock_dirs names it (stock Discord that Cinder itself started, while a build is paused or
+    falls back: Cinder.exe starts stock for links then too). Returns the subkeys it rewrote."""
     # folder paths ending in a separator: "...\\Discord\\" must not match "...\\DiscordPTB\\"
     ours = [os.path.normcase(os.path.abspath(d)).lower().rstrip("\\/") + "\\" for d in [home or CINDER_HOME, *stock_dirs] if d]
+    others = [ours[0] + ch + "\\" for ch in ("ptb", "canary")]
     done = []
     for sub, want in (("shell\\open\\command", cfg.get("url_handler")), ("DefaultIcon", cfg.get("url_icon"))):
         if not isinstance(want, str) or not want:
             continue
         try:
             now = read(sub)
-            if now and now != want and any(d in now.lower() for d in ours):
+            if isinstance(now, str) and now != want and any(d in now.lower() for d in ours) and not any(d in now.lower() for d in others):
                 write(sub, want)
                 done.append(sub)
         except OSError as e:
@@ -3072,7 +3096,7 @@ def save_app_access(on):
             continue   # not an install.ps1 install, or a record nothing can read
         if not isinstance(cfg, dict):   # the launcher takes a broken file as empty; keep it beside the new one
             shutil.copyfile(path, path + ".broken")
-            cfg = {}
+            cfg = {"updates": "notify"}     # (it may have said that, or "off": not automatic because it is lost)
         if cfg.get(key) != value:
             cfg[key] = value
             updater.write_json(path, cfg)
