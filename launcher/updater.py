@@ -1297,10 +1297,18 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     return hand_over(paths, st, version, discord_build, start=start, my_pid=my_pid, now=now, handoff_wait=handoff_wait)
 
 
-def before_start(paths, cfg, discord_build, *, start, my_pid, procs=None, now=None, handoff_wait=1):
+def forget_restart(paths):
+    """A wish for a restart that nobody carries out any more: its applier was killed before it began. Discord would open by
+    itself after a later install."""
+    if load_state(paths).get("restart") and not lock_held(paths.lock):
+        update_state(paths, lambda st: st.pop("restart", None))
+
+
+def before_start(paths, cfg, discord_build, *, start, my_pid, procs=None, now=None, handoff_wait=3, runs=None):
     """For a start of Cinder without an open Discord: a release that waits (waiting) goes in first, as with "Restart now".
     True when the applier runs: it opens Discord once this process has ended. The watcher alone would never get to it when
-    Windows is always shut down with Discord open, as Discord is there again before the watcher is."""
+    Windows is always shut down with Discord open, as Discord is there again before the watcher is. runs(process): the
+    applier has shown that it runs, so nothing waits any longer."""
     now = time.time() if now is None else now
     st = load_state(paths)
     version = waiting(paths, cfg, st, discord_build, now)
@@ -1311,14 +1319,14 @@ def before_start(paths, cfg, discord_build, *, start, my_pid, procs=None, now=No
         return False
     try:
         return hand_over(paths, st, version, discord_build, start=start, my_pid=my_pid, now=now,
-                         handoff_wait=handoff_wait, reopen=False) == "exit"
+                         handoff_wait=handoff_wait, reopen=False, runs=runs) == "exit"
     except OSError as e:   # (the applier could not be started: Discord opens with the Cinder there is)
         _warn("the update to Cinder %s could not be started: %s", version, e)
         update_state(paths, lambda st: st.pop("restart", None))
         return False
 
 
-def hand_over(paths, st, version, discord_build, *, start, my_pid, now, handoff_wait, reopen=True):
+def hand_over(paths, st, version, discord_build, *, start, my_pid, now, handoff_wait, reopen=True, runs=None):
     """Counts the try and starts the applier from the staged copy: "exit", this process must end for it. reopen: when that
     fails and the user closed Discord for it, open Discord again."""
     n = attempts(st, version)
@@ -1338,7 +1346,7 @@ def hand_over(paths, st, version, discord_build, *, start, my_pid, now, handoff_
     if discord_build:
         args += ["--discord-build", discord_build]
     _log("Discord is closed: installing Cinder %s (%s %s)", version, exe, " ".join(args))
-    if handed_off(start(exe, args), handoff_wait):
+    if handed_off(start(exe, args), handoff_wait, runs):
         return "exit"
     if st.get("restart"):
         # The user closed Discord for this: start it again now and try the install after retry_after
@@ -1349,7 +1357,7 @@ def hand_over(paths, st, version, discord_build, *, start, my_pid, now, handoff_
     return None
 
 
-def handed_off(proc, wait):
+def handed_off(proc, wait, runs=None):
     """The applier waits for this watcher to exit, so it must still be running a moment later. A
     copy that dies at once (antivirus, a broken download) keeps this watcher going; tick counts the
     try in "attempts"."""
@@ -1360,7 +1368,9 @@ def handed_off(proc, wait):
         if proc.poll() is not None:
             _warn("the installer copy exited at once (%s); this watcher keeps running", proc.poll())
             return False
-        time.sleep(min(0.5, wait))
+        if runs and runs(proc):
+            return True
+        time.sleep(min(0.1 if runs else 0.5, wait))
     return proc.poll() is None
 
 
@@ -1911,7 +1921,7 @@ def set_display_version(paths, build):
             winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, build)
 
 
-def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=False, discord_build=None,
+def apply_update(paths, version, *, run, start, wait=None, procs=None, restart: object = False, discord_build=None,
                  roll_back_only=False):
     """Swap in a staged release, patch Discord with it, roll back when that fails. Runs from the
     staged copy (updates\\<v>\\app\\Cinder.exe --apply-update). run(cmd) -> exit code; start(exe,
@@ -1921,7 +1931,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
     inputs) gives this release up for this Discord build; anything else (a file in use, out of
     memory, a timeout) rolls back, keeps it staged and tries again after RETRY_EVERY, at most
     APPLY_TRIES times. EXIT_IN_USE (Discord was opened meanwhile) rolls back too, but is not one of
-    those tries: it goes in when Discord closes. Whatever happens, app\\ is there and a watcher starts at the end."""
+    those tries: it goes in when Discord closes. Whatever happens, app\\ is there and a watcher starts at the end.
+    restart: whether Discord opens after it; or a function that says so, asked at the end."""
     if wait:
         wait()
     app_exe = os.path.join(paths.app, "Cinder.exe")
@@ -1951,7 +1962,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
                     copy_back(paths)
         try:
             start(app_exe, ["--watch"])
-            if restart and not discord_open:
+            if (restart() if callable(restart) else restart) and not discord_open:
                 start(app_exe, [])
         except OSError as e:
             _warn("could not start %s: %s", app_exe, e)

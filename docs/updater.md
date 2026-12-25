@@ -207,7 +207,7 @@ notice and the Updater page, and by `cinder --status` on Linux:
 | `available` | a newer release exists; mode `notify`, or not downloaded yet | notice: "Cinder 0.15.0 is available" with Update / Changelog |
 | `downloading` | files are being fetched and checked | page shows progress |
 | `staged` | downloaded and verified into `updates/<version>/`; waits until Discord with Cinder is closed, or for Restart | notice: "Cinder 0.15.0 is ready: it installs when you close Discord" with Restart now |
-| `applying` | the applier holds `update.lock` and swaps and patches | "Cinder is putting in its update" in a small window when Discord opens after it, and a click meanwhile only brings that window to the front. Else nothing (Discord is closed); a Discord started meanwhile starts without Cinder this once, with a note saying why, instead of waiting on a launcher inside `app` |
+| `applying` | the applier holds `update.lock` and swaps and patches | nothing (Discord is closed). When Discord opens after it, or somebody opens Discord meanwhile, a small window says "Cinder is putting in its update", and Discord opens with Cinder when it is done. While an installer is at work instead, Discord starts without Cinder this once, with a note saying why |
 | `rollback-pending` | a failed install could not put the previous release back yet (a file in use) | a watcher round starts the staged copy to finish it (after 1 minute, again after 1 minute, then every 30 minutes); checks and installs wait meanwhile; `app` is never missing |
 | `failed` | a check or download failed; `error` says why; retried at the next interval | page shows the error |
 
