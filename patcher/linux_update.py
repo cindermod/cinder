@@ -292,6 +292,8 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     cur = installed_build(root)
     st.update(mode=U.mode_of(cfg), current=cur, checked=U.now_iso(now), checked_at=now, error=None)
     base = U.base_of(cfg, {"base_url": lx.install_conf(root).get("base_url")})
+    if base and base == U.DEFAULT_BASE:     # nothing saved, or the address of before Linux had its own: that one is for Windows now
+        base = lx.RELEASES
     if base is U.NO_BASE:
         st.update(state="idle", error="no release location is configured for this build")
         U.save_state(paths, st)

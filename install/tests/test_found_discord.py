@@ -18,7 +18,7 @@ from make_fixtures import elf  # noqa: E402
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install.sh")
 pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="needs a Unix sh")
 ELF = b"\x7fELF" + b"\0" * 60
-AGAIN = f"{'curl -fsSL' if shutil.which('curl') else 'wget -qO-'} https://cinder.inimi.dev/dl/install.sh | sh -s --"
+AGAIN = f"{'curl -fsSL' if shutil.which('curl') else 'wget -qO-'} https://cinder.inimi.dev/dl/linux/install.sh | sh -s --"
 THERE = f"""a Discord is there already, perhaps from an earlier Cinder. Nothing was changed.
   To use it and have Cinder keep it up to date again: {AGAIN} --phoenix ~/'.local/opt/cinder-phoenix'
   To download one to another folder: {AGAIN} --dir ~/'.local/opt/cinder-phoenix-2'

@@ -3169,7 +3169,8 @@ def owned_phoenix(root):
     return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
-INSTALL_COMMAND = "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"
+RELEASES = "https://cinder.inimi.dev/dl/linux"      # as install.sh has it. (/dl is for Windows and macOS)
+INSTALL_COMMAND = f"curl -fsSL {RELEASES}/install.sh | sh"
 
 
 def how_to_install():

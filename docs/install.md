@@ -5,8 +5,9 @@ PowerShell 7) install Cinder from a release on a web server. They show what they
 questions (or take the defaults), then run the install as a live step list.
 
 ```
-curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-irm https://cinder.inimi.dev/dl/install.ps1 | iex
+curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh     # Linux
+curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh           # macOS
+irm https://cinder.inimi.dev/dl/install.ps1 | iex                # Windows
 ```
 
 **The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works.
@@ -16,9 +17,11 @@ use [the installer with a window](https://github.com/cindermod/cinder/releases/l
 **Linux and macOS come later.** Everything about them on this page is for then. Until then you can
 [build Cinder from source](development.md).
 
-`https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
+The releases for Windows and macOS are at `https://cinder.inimi.dev/dl`, those for Linux at
+`https://cinder.inimi.dev/dl/linux`. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
-`manifest.json`, the release files and the scripts themselves.
+`manifest.json`, the release files and the scripts themselves. `install.sh` is the same at both addresses and takes the
+one of the system it runs on.
 
 ## Which shortcut should I use?
 
@@ -97,7 +100,7 @@ instead when Python is missing too, and on Ubuntu and Debian unless `python3-ven
 ### Install
 
 1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
-   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh`. On Ubuntu and Debian you can use
+   `wget -qO- https://cinder.inimi.dev/dl/linux/install.sh | sh`. On Ubuntu and Debian you can use
    [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead. Both are **not released yet**.
 2. Read what it is going to do and answer **Install Cinder?**.
 3. Open the app named at the end from your app menu, **Cinder** or **Discord**, and sign in.

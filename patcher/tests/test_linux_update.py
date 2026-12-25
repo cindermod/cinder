@@ -214,6 +214,24 @@ def test_notify_mode_says_a_new_release_once_and_downloads_nothing():
     assert len(h.told) == 1   # once per release
 
 
+def test_linux_has_an_address_of_its_own():
+    """Cinders of before that saved the one that is for Windows and macOS now, or none. They are asked at the new one."""
+    for saved, asked in ((U.DEFAULT_BASE, linux.RELEASES), (U.DEFAULT_BASE + "/", linux.RELEASES), ("", linux.RELEASES),
+                         (U.PLACEHOLDER_BASES[0], linux.RELEASES), (linux.RELEASES, linux.RELEASES), (BASE, BASE)):
+        h = Home("notify")
+        LU.set_install_conf(h.root, base_url=saved)
+        web = Web()
+        h.tick(web, now=1000)
+        assert web.asked == [asked + "/manifest.json"], saved
+    assert linux.RELEASES != U.DEFAULT_BASE
+    h = Home("notify")
+    U.write_json(h.paths.config, {"updates": "notify", "update_base": BASE})       # the user's own choice counts first
+    LU.set_install_conf(h.root, base_url=U.DEFAULT_BASE)
+    web = Web()
+    h.tick(web, now=1000)
+    assert web.asked == [BASE + "/manifest.json"]
+
+
 def test_a_check_waits_its_interval():
     h = Home("notify")
     w = Web()
