@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 /// `_UI_SITES`: name -> ([(crate, path)], string). The Linux scan leaves ui_site_account_panel out.
 pub const UI_SITES: &[(&str, &[(&str, &str)], &str)] = &[
-    // Up to 2.0.102204 it has code of rail/pending.rs in it too; 2.0.102218 keeps that in a function of its own.
-    ("ui_site_rail_item", &[("discord-desktop-guild-rail", "rail.rs"), ("discord-desktop-guild-rail", "rail/items.rs")], "rail-home"),
+    ("ui_site_rail_item", &[("discord-desktop-guild-rail", "rail.rs"), ("discord-desktop-guild-rail", "rail/items.rs"),
+                            ("discord-desktop-guild-rail", "rail/pending.rs")], "rail-home"),
     ("ui_site_account_panel", &[("discord-desktop", "ui/user_panel.rs")], "panelthread"),
     ("ui_site_typing", &[("discord-desktop-chat", "chat/typing.rs")], "TypingUsers"),
     ("ui_site_chatbar_gift", &[("discord-desktop-premium", "composer_gift_button.rs")], "gift-button.wrap"),
@@ -25,11 +25,11 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         let Some(&(_, locs, text)) = UI_SITES.iter().find(|u| u.0 == name) else {
             return Err(Miss::Error(format!("no UI site {name}")));
         };
-        let mut hits = s.string_funcs(text);
-        for (krate, path) in locs {
-            let l = s.crate_location_funcs(krate, path);
-            hits = &hits & &l;
-        }
+        let with = |locs: &[(&str, &str)]| locs.iter()
+            .fold(s.string_funcs(text), |hits, (krate, path)| &hits & &s.crate_location_funcs(krate, path));
+        let mut hits = with(locs);
+        // 2.0.102218 keeps the code of the last one, rail/pending.rs, in a function of its own.
+        if hits.is_empty() && name == "ui_site_rail_item" { hits = with(&locs[..2]); }
         if hits.is_empty() && name == FOOTER { return node_footer(s, text); }
         if hits.len() != 1 { miss!("{name}: {} functions with its locations and '{text}'", hits.len()); }
         Ok(hits.into_iter().next().unwrap())
