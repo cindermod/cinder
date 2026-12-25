@@ -107,6 +107,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("ui_site_chatbar_apps", 9, false),
     ("ui_site_chatbar_send", 9, false),
     ("ui_site_settings_footer", 9, false),
+    ("kv_store_set", 9, false),
     ("footer_copy_text", 9, false),
     ("footer_version_child_call", 9, false),
     ("footer_version_child", 9, false),

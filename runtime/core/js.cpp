@@ -1973,6 +1973,13 @@ void cinder_js_start() {
         std::string s = std::to_string(id);
         post([s] { call_cinder("paneChannel", {s}); });
     });
+#ifdef __linux__
+    // Where Phoenix says you are, also when that has no chat (platform/linux/open_channel.cpp).
+    { extern void open_channel_listen(void (*)(uint64_t)); open_channel_listen([](uint64_t id) {
+        std::string s = id ? std::to_string(id) : std::string();
+        post([s] { call_cinder("openChannel", {s}); });
+    }); }
+#endif
     // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
     // sync; a READY that arrives meanwhile (or since the plugins were loaded) waits for every plugin
     // to start (g_startup), rather than being rewritten by the few started so far. The message menu

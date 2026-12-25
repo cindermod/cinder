@@ -162,6 +162,7 @@ GROUPS = [
         ("ui_site_chatbar_apps", "wlm", ""),
         ("ui_site_chatbar_send", "wlm", ""),
         ("ui_site_settings_footer", "wlm", ""),
+        ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -387,6 +388,7 @@ LINUX_RUST_ONLY = (
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
+    "kv_store_set",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

@@ -11,6 +11,7 @@ pub mod menus;
 pub mod misc;
 pub mod modal;
 pub mod native;
+pub mod navigation;
 pub mod navmenus;
 pub mod net;
 pub mod pictures;
@@ -162,6 +163,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
+    ("kv_store_set", "navigation", navigation::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
