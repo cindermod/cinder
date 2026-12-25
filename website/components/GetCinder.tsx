@@ -2,12 +2,12 @@ import Copy from './Copy';
 import Demo from './Demo';
 import DiscordIcon from './DiscordIcon';
 import GetPicker from './GetPicker';
+import NotOut, { State } from './NotOut';
 import Platforms from './Platforms';
 import Pointer from './Pointer';
 import links from './links.json';
 import release from './release.json';
-
-const out = (system: string) => release.released && release.systems.includes(system);
+import { out } from './systems';
 
 function Risk() {
   return (
@@ -99,25 +99,6 @@ function InstallerWindow() {
   );
 }
 
-function State({ works, missing }: { works: string[]; missing: string[] }) {
-  return (
-    <div className="state">
-      <h4>Works today</h4>
-      <ul>
-        {works.map((text) => (
-          <li key={text}>{text}</li>
-        ))}
-      </ul>
-      <h4>Still missing</h4>
-      <ul className="missing">
-        {missing.map((text) => (
-          <li key={text}>{text}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export default function GetCinder() {
   return (
     <section className="rail get" id="get" data-released={release.released}>
@@ -178,50 +159,37 @@ export default function GetCinder() {
         </Demo>
 
         <div className="get-panel" id="get-mac">
-          <div className="get-now">
-            <h3>Cinder for Mac</h3>
-            <p className="soon">After Windows</p>
-            <p className="get-text">
-              Cinder already starts on Macs with Apple silicon, but it isn’t ready for everybody yet.
-              Intel Macs aren’t supported.
-            </p>
-            <a className="big-button" href={links.discord}>
-              <DiscordIcon />
-              Follow along on our Discord
-            </a>
-          </div>
-          <State
-            works={['Cinder’s settings', 'Message menus', 'Buttons in the message box']}
-            missing={['Themes', 'Plugins that open a window', 'Plugins that change your draft']}
-          />
+          {out('mac') ? (
+            <>
+              <div className="get-now">
+                <h3>Cinder for Mac</h3>
+                <p className="get-text">For Macs with Apple silicon.</p>
+                <a className="big-button" href="/install#mac-primary">
+                  Install Cinder
+                </a>
+                <Risk />
+              </div>
+              <State system="mac" />
+            </>
+          ) : (
+            <NotOut system="mac" />
+          )}
         </div>
 
         <div className="get-panel" id="get-linux">
-          <div className="get-now">
-            <h3>Cinder for Linux</h3>
-            {out('linux') ? (
-              <>
+          {out('linux') ? (
+            <>
+              <div className="get-now">
+                <h3>Cinder for Linux</h3>
                 <p className="get-text">For 64-bit x86. Paste this into a terminal:</p>
                 <Copy text={release.shell} label="Copy the terminal command" />
                 <Risk />
-              </>
-            ) : (
-              <>
-                <p className="soon">After Windows</p>
-                <p className="get-text">
-                  Cinder already starts on 64-bit Linux (x86-64), but it isn’t ready for everybody yet.
-                </p>
-                <a className="big-button" href={links.discord}>
-                  <DiscordIcon />
-                  Follow along on our Discord
-                </a>
-              </>
-            )}
-          </div>
-          <State
-            works={['Cinder’s settings', 'Many plugins', 'Themes']}
-            missing={['Plugin entries in menus', 'Slash commands', 'Extras next to messages']}
-          />
+              </div>
+              <State system="linux" />
+            </>
+          ) : (
+            <NotOut system="linux" />
+          )}
         </div>
         <p className="get-more">
           <a className="textlink" href="/install">
