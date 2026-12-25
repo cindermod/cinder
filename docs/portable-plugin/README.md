@@ -54,7 +54,7 @@ Start with the behavior the user should see. For example, an outgoing message ch
 
 Open the [generated feature reference](features.md) and search for `message.send` and `menu.message`. Check the spelling carefully. When a host supplies no feature list, the desktop fallback can report `yes` for an unknown ID or a feature it cannot check.
 
-On a desktop the state also says whether Cinder's hook went into the running Discord. For example, `hostState("keys")` returns `"no"` on the [Linux desktop](../../README.md#get-cinder), which has no keyboard shortcuts for plugins yet. The simulated Linux profile gives the same answers.
+On Linux the state also says whether Cinder's hook went into the running Discord. For example, `hostState("keys")` returns `"no"` on the [Linux desktop](../../README.md#get-cinder), which has no keyboard shortcuts for plugins yet. The simulated Linux profile gives the same answers.
 
 - **Required capabilities** go in `requires`. DraftPrefix needs `message.send` because changing outgoing text is its purpose. Requiring the optional menu as well would turn off a working plugin on clients that can send messages but lack that menu.
 - **Optional capabilities** can disappear. Cinder knows about standard hook and menu fields. For a manual feature check, import `hostHas` or `hostState` from `cinder/host`. A plugin with several entry points can keep working through the ones that remain. A `start()` function also counts as an entry point, so declare anything it depends on.

@@ -46,7 +46,8 @@ function tell(key, off, words, remind) {
 function connected() {
     FluxDispatcher.unsubscribe("CONNECTION_OPEN", connected);
     tell("offTold", host.offWanted(), offText, true);
-    tell("absentTold", host.absentWanted(), absentText);
+    // (a start without plugins leaves their native sides out, so the list is shorter then: nothing is told or forgotten by it)
+    if (!host.info()?.safe) tell("absentTold", host.absentWanted(), absentText);
 }
 
 FluxDispatcher.subscribe("CONNECTION_OPEN", connected);

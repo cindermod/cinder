@@ -49,8 +49,9 @@ and check \`hostState("files.pick") === "yes"\` before offering a file picker.
 Windows, macOS and Linux share the desktop fallback when the host supplies no feature list.
 **Functions** means the runtime checks for every function assigned to the feature.
 **Assumed** means the contract assigns no functions, so the fallback returns yes without a check.
-The desktop core then says what its hooks came to on the running Discord. On [Linux](../../README.md#get-cinder)
-what Cinder has no hook for yet is **no** ([the plugins it stops](../linux-plugins.md)). Offer the same control in plugin settings.
+On [Linux](../../README.md#get-cinder) the state then says what Cinder's hooks came to on the running Discord:
+what it has no hook for yet is **no** ([the plugins it stops](../linux-plugins.md)). On Windows a hook that didn't
+go in changes no state and stops no plugin: only the plugin's card and page say so. Offer the same control in plugin settings.
 
 For iOS and Android, **Excluded** means the current contract marks the feature unavailable on phones.
 **Check host** means the contract leaves availability to the host. These entries describe the

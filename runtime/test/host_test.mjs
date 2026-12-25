@@ -112,6 +112,39 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
     const later = Object.fromEntries(JSON.parse(C.hostReady()).map(p => [p.name, p]));
     check("the hook lands: the same plugins work, with nothing changed in them", ["Native" in later, "Half" in later, later.Keys.off, describe(C).Native.off], [false, false, "", undefined]);
 }
+// ... on Windows (and any desktop but Linux) they are words only: a hook wrongly called missing must not take a plugin away.
+{
+    const lost = { "hook.Native": "missing", "hook.Half": "missing", "hook.Needs": "missing", "keys": "missing", "text.messageHeader": "missing", "toast": "missing" };
+    const run = async (platform, states) => {
+        const started = globalThis.startedHere = [];
+        const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform, client: "phoenix", arch: "x64", ...(states && { states }) }), pluginEnabled: () => true, settingGet: () => "true" });
+        await bundle({ ts: `
+            import definePlugin from "@utils/types";
+            const p = o => definePlugin({ description: "d", authors: [], start() { globalThis.startedHere.push(o.name); }, ...o });
+            p({ name: "Native", choices: { "a.b": "c" } });
+            p({ name: "Half", requires: ["toast"], renderMessageDecoration: () => "", onKeyDown() { } });
+            p({ name: "Needs", requires: ["hook.Needs"], protects: "what you type" });
+            p({ name: "Ways", start() { }, renderMessageDecoration: () => "", onKeyDown() { } });
+            p({ name: "Fine" });
+        ` });
+        const said = Object.fromEntries(JSON.parse(C.hostReady()).map(p => [p.name, p]));
+        C.sync();
+        const names = ["Native", "Half", "Needs", "Ways", "Fine"], page = describe(C);
+        return { C, said, page, started: started.toSorted(), locked: names.filter(n => page[n].unusable || page[n].off || said[n]?.off), usable: names.filter(n => C.host.usable(C.plugins.find(p => p.name === n))) };
+    };
+    for (const platform of ["windows", "macos"]) {
+        const w = await run(platform, lost), before = await run(platform);
+        check(`${platform}: hooks reported missing: every plugin has its switch and starts`, [w.locked, w.usable, w.started], [[], ["Native", "Half", "Needs", "Ways", "Fine"], ["Fine", "Half", "Native", "Needs"]]);
+        check("... as without the report, and a plugin that asks gets the same answer too", [before.started, before.C.host.state("keys"), before.said], [w.started, w.C.host.state("keys"), {}]);
+        check("... the card says it", ["Native", "Half", "Needs", "Ways", "Fine"].map(n => w.said[n]?.part),
+            ["Works in part on this version of Discord: see its page", ...Array(3).fill("May do nothing on this version of Discord: see its page"), undefined]);
+        check("... and the page what is missing", [w.said.Needs.note, w.page.Needs.notes, w.said.Ways.note.split("\n").length],
+            ["Doesn't work with this version of Discord: what it changes inside Discord", ["Doesn't work with this version of Discord: what it changes inside Discord"], 2]);
+        check("... and nobody is told that they can't do anything", w.C.host.absentWanted(), []);
+    }
+    const l = await run("linux", lost);
+    check("linux: the same report takes the switch of what lost all its ways in", [l.locked, l.started], [["Half", "Needs", "Ways"], ["Fine", "Native"]]);
+}
 {
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, client: "phoenix" }) }, { without: ["toast", "keyWant"] });
     check("desktop core without a function: its feature is no", [C.host.state("toast"), C.host.state("keys"), C.host.state("clipboard")], ["no", "no", "yes"]);
