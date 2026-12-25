@@ -398,9 +398,10 @@ System V calling convention, with the same structs. Read on 2.0.101686 and 2.0.1
   2.0.101686 0x15ab2cc0, 2.0.102204 0x1626b7e0) is the function that only adds the one: no arguments, one thread-local.
   `native_page_request_rebuild` calls both between two frames, so every row on screen is built again in the next one.
 - **When Cinder asks for that:** a plugin that shows something at names starts or stops; a row was built while JavaScript was
-  busy; and what a plugin says for one of the last 200 rows and message headers is no longer what it got. The last at most once a
-  second and only when an answer really changed, as it draws the whole window (`cinder.js` `rowsChanged`, `namesMissed`). So a
-  presence of somebody nobody sees costs the question and no drawing. A presence also makes Discord build that member's row
-  at once, so the answer kept for them goes as soon as the stores have it (`__native.nameTextOld`).
+  busy; and what a plugin says for one of the last 300 (rows, texts after the time, authors' names) is no longer what it got.
+  The last at most once a second and only when an answer really changed, as it draws the whole window (`cinder.js`
+  `rowsChanged`, `namesMissed`). So a presence of somebody nobody sees costs the question and no drawing. A presence also
+  makes Discord build that member's row at once, so the answer kept for them goes as soon as the stores have it
+  (`__native.nameTextOld`).
 - **Groups:** `MemberListView` also draws a group DM's members, with the servers' row builders and no guild id
   (the `Option<u64>` at +0x00 is `None`). Builder c belongs to another list of a group's members.

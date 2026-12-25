@@ -7,8 +7,9 @@ import path from "node:path";
 import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const on = new Set();
-let told = [], waits, clock = 100000;
+let told = [], waits, clock = 100000, cut = false;
 const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), decorationsChanged: () => { }, namesUsed: (bits, canWait) => { told.push(bits); waits = canWait; },
+    log() { if (cut) { cut = false; throw new Error("cut off"); } },
     hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64" }) }, { allowErrors: /Broken/ });
 const { PresenceStore } = await bundle("cinder/stores");
 globalThis.statusOf = id => PresenceStore.getStatus(id);
@@ -20,6 +21,7 @@ const [Members, Messages] = await bundle(["@api/MemberListDecorators", "@api/Mes
     definePlugin({ name: "Colours", userColor: () => null });
     definePlugin({ name: "Both", renderMessageDecoration: () => "x", messageAuthorName: () => "x" });
     definePlugin({ name: "Broken", messageAuthorName: () => "x", start() { throw new Error("no"); } });
+    definePlugin({ name: "BrokenStop", messageAuthorName: () => "x", stop() { throw new Error("no"); } });
     definePlugin({ name: "Other", onMessageClick() { } });
     definePlugin({ name: "ForceOwnerCrown" });
 ` }]);
@@ -43,6 +45,9 @@ check("nothing is left", turn("Colours", false), [0]);
 check("one that could not start", turn("Broken", true), []);
 turn("Broken", false);
 check("ForceOwnerCrown, on and off", [turn("ForceOwnerCrown", true), turn("ForceOwnerCrown", false)], [[32], [0]]);
+// A stop that runs out of its time ends in the middle (here: where its failure is logged). What it showed goes all the same.
+turn("BrokenStop", true);
+check("a stop that is cut off", [after(() => { on.delete("BrokenStop"); cut = true; try { C.sync(); } catch { } }), cut, after(() => C.afterInterrupt())], [[], false, [0]]);
 
 check("a decorator added by hand: member lists alone", after(() => Members.addMemberListDecorator("a", () => "x", "guilds")), [8]);
 check("DMs alone as well", after(() => Members.addMemberListDecorator("b", () => "x", "dms")), [24]);
@@ -95,5 +100,15 @@ check("a presence of its author: built again", news(() => presence("5", "idle"))
 check("of somebody else: nothing", news(() => presence("4", "online")), [[], []]);
 check("everything is asked when a plugin says so, and nothing is drawn for the same answer", news(() => C.decorationsOld()), [[], ["90"]]);
 turn("Device", false);
+// An author's name as well: another one can be given on a plugin's own page.
+await bundle({ ts: `
+    import definePlugin from "@utils/types";
+    definePlugin({ name: "Rename", messageAuthorName: (m, name) => (globalThis.asked.push(m.id), globalThis.newName ?? name) });
+` });
+turn("Rename", true);
+check("an author's name", C.messageAuthorName(JSON.stringify({ id: "92", channel_id: "50", author: user("5") }), "Alice"), "");
+check("a plugin's setting changed, the name didn't: nothing", news(() => C.rowsChanged()), [[], ["92"]]);
+check("it did: drawn again", news(() => { globalThis.newName = "Bob"; C.rowsChanged(); }), [[2], ["92"]]);
+turn("Rename", false);
 check("nobody shows anything: nothing is asked", news(() => presence("2", "idle")), [[], []]);
 done();

@@ -1663,8 +1663,8 @@
     // On Linux a row of the member list or DM list stays as it was built, until Discord has news for it. That is often
     // before a plugin knows (a presence), so what the last rows and message headers got is remembered, and when it isn't
     // what a plugin says now, they are built again. Only then, at most once a second, as everything in the window is.
-    const MAX_ROWS = 200;
-    const rows = new Map();   // "<server, dm or message> <id>" -> { user, ask, text }, the last built one last
+    const MAX_ROWS = 300;
+    const rows = new Map();   // "<server, dm, message or author> <id>" -> { user, ask, text }, the last built one last
     let rowsTimer = 0, rowsAt = -Infinity, staleUsers = new Set(), staleAll = false;
     function rowText(key, user, ask) {
         const text = ask();
@@ -1700,7 +1700,7 @@
         let used = decorationsFactories.size ? 1 : 0;
         for (const { onlyIn } of memberListDecorators.values()) used |= onlyIn === "guilds" ? 8 : onlyIn === "dms" ? 16 : 24;
         for (const bits of nameUses.values()) used |= bits;
-        if (!(used & 25)) rows.clear();
+        if (!(used & 27)) rows.clear();
         globalThis.__native.namesUsed?.(used, canWait);
     }
     function namesOf(p) {
@@ -1709,6 +1709,17 @@
         if (p.started && p.name === "ForceOwnerCrown") bits |= 32;
         if (bits) nameUses.set(p.name, bits); else if (!nameUses.delete(p.name)) return;
         tellNames();
+    }
+    // The first plugin's name for the author of a message ("": none has another one).
+    function authorName(raw, name) {
+        for (const p of plugins) {
+            if (!can(p, "messageAuthorName")) continue;
+            try {
+                const r = runAs(p.name, p.messageAuthorName, p, raw, name);
+                if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+            } catch (e) { report(`${p.name} messageAuthorName`, e); }
+        }
+        return "";
     }
     // Every decoration after the time of a message, as text joined by " · ".
     function headerText(raw) {
@@ -3263,14 +3274,7 @@
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
-            for (const p of plugins) {
-                if (!can(p, "messageAuthorName")) continue;
-                try {
-                    const r = runAs(p.name, p.messageAuthorName, p, raw, name);
-                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
-                } catch (e) { report(`${p.name} messageAuthorName`, e); }
-            }
-            return "";
+            return rowText("author " + raw.id, raw.author.id, () => authorName(raw, name));
         },
 
         // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
@@ -3410,6 +3414,7 @@
             for (const name of [...busy]) {
                 const p = byName.get(name);
                 if (p?.cinderStarting && !timers.has(p.cinderRedo) && protects(name)) cutStart(p);
+                if (p) namesOf(p);   // (the cut start or stop didn't get there)
                 busy.delete(name);
             }
         },
