@@ -29,9 +29,9 @@ p { color: var(--sub) }
 ul { list-style: none }
 .rail, nav { width: min(91%, 1056px); margin-inline: auto }
 header { background: #0b102b }
-nav, footer .rail { display: flex; align-items: center; gap: clamp(14px, 3vw, 36px) }
+nav { display: flex; align-items: center; gap: clamp(14px, 3vw, 36px) }
 nav { height: 72px; max-width: 1200px; width: min(91%, 1200px) }
-nav a, footer a, .textlink {
+nav a, footer :is(li a, .brand), .textlink {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 44px; font-size: .96rem; font-weight: 610; text-decoration: none; color: var(--sub);
 }
@@ -146,8 +146,15 @@ dd { color: #d3d4ed }
 dd[data-state=Ported] { color: #94ebd0 }
 dd[data-state=Partial] { color: var(--peach) }
 footer { border-top: 1px solid var(--line); padding: 32px 0 54px }
-footer .rail { flex-wrap: wrap; row-gap: 12px }
-footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
+footer .rail { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:26px clamp(32px,6vw,84px); align-items:start }
+footer p { font-size:.88rem }
+footer .brand + p { margin-top:4px; max-width:44ch }
+/* As many columns as there is room for, so one more link or group can't push anything aside. */
+.footer-links { display:grid; grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr)); gap:22px 20px }
+.footer-links h2 { font-size:.96rem; letter-spacing:0; line-height:44px }
+.footer-links ul { list-style:none }
+.footer-links li a { min-width:44px; justify-content:flex-start }
+.official { grid-column:1/-1 }
 
 /* The stage has the same coordinate system as the landscape. */
 
@@ -185,6 +192,7 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   .filter label:first-child { grid-column:1/-1 }
 }
 @media(max-width:820px) {
+  footer .rail { grid-template-columns:minmax(0,1fr) }
   nav { height:62px }
   .scene { height:auto; padding-bottom: 35vw; overflow:hidden }
   .art { width:116%; left:-8%; right:auto; mask-image:linear-gradient(transparent,black 34%) }
@@ -206,8 +214,8 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   .welcome .actions a { width: min(94%, 265px) }
 }
 @media(max-width:550px) {
-  nav,footer .rail { gap:12px }
-  nav a,footer a { font-size:.86rem }
+  nav { gap:12px }
+  nav a { font-size:.86rem }
   .brand,.brand[aria-current] { font-size:1.15rem; gap:5px }
   .brand img { width:21px; height:auto }
   .rail, nav { width:90% }
@@ -223,7 +231,6 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   .entries dt { margin:0 }
   .art:after { background: linear-gradient(transparent 84%,var(--ink)) }
   .availability { padding-block:40px }
-  footer .brand { flex-basis:100%; justify-content:flex-start }
 }
 @media(max-width:370px) {
   .entries dl { display:block }
