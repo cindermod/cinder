@@ -143,7 +143,8 @@ If your copy moves later, run `cinder --phoenix PATH` once.
 
 The default desktop ID is `com.discord.libdiscord`. The installer saves replaced menu
 entries and sets the `discord://` handler. Pass `--desktop-id ID` to use another ID or
-`--desktop-id none` to leave the menu alone. Cinder restores its handler while running
+`--desktop-id none` to leave the menu alone. `--links on` or `--links off` chooses whether
+`discord://` links open in Discord with Cinder; without it they do unless the ID is `none`. Cinder restores its handler while running
 if Phoenix changes it.
 
 ### Launcher commands
@@ -152,9 +153,10 @@ if Phoenix changes it.
 | --- | --- |
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
-| `cinder --doctor` | Check desktop helpers and get package suggestions. |
+| `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
 | `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
+| `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |

@@ -292,7 +292,7 @@ function presencesChanged() {
         presenceTimer = 0;
         PresenceStore.emitChange();
         SessionsStore.emitChange();
-        if (C.decorates()) N.decorationsChanged?.();
+        if (C.decorates()) N.decorationsChanged?.(true);   // true: it can wait for a frame of Phoenix's
     }, 300);
 }
 
@@ -339,11 +339,11 @@ function putMessage(m) {
 // presence with an activity, 3.7 KB for a message; test/stores_memory_test.sh.)
 //
 // Messages: the newest 100 of a channel, 10,000 in all and 300 channels, those used longest ago go first. The
-// open channel never goes, and has 500: scrolled up, what is on screen is older than the newest 100. A message
+// open channel (and the thread beside it) never goes, and has 500: scrolled up, what is on screen is older than the newest 100. A message
 // that is on screen and isn't here is loaded again (C.wantMessage).
 const MAX_PER_CHANNEL = 100, MAX_OPEN_CHANNEL = 500, MAX_CHANNELS = 300, MAX_MESSAGES = 10_000;
 let messageCount = 0;
-const isOpen = channelId => selectedChannelId !== undefined && String(channelId) === String(selectedChannelId);
+const isOpen = channelId => channelsOnScreen().some(id => String(id) === String(channelId));
 function dropMessages(channelId) {
     messageCount -= messages.get(channelId)?.size ?? 0;
     messages.delete(channelId);
@@ -363,8 +363,10 @@ function openedChannel(before) {
         for (const id of ids.slice(0, -MAX_PER_CHANNEL)) old.delete(id);
         messageCount -= ids.length - MAX_PER_CHANNEL;
     }
-    const now = messages.get(selectedChannelId);
-    if (now) { messages.delete(selectedChannelId); messages.set(selectedChannelId, now); }
+    for (const id of channelsOnScreen()) {
+        const now = messages.get(id);
+        if (now) { messages.delete(id); messages.set(id, now); }
+    }
 }
 
 // People: a user, what they are in each server, and their presence. Everybody who writes, types, joins or
@@ -945,12 +947,36 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // Once it has reported, requests Phoenix makes for other channels (a background ack) no longer move
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
+let paneChannelId = undefined;
+// On Linux Phoenix's own record of where you are says it as well (platform/linux/open_channel.cpp), and the selection
+// follows only that: the pane can be a thread's or a forum post's beside the open channel (both report, in turns, as
+// they are drawn), and Friends, a forum or a locked channel have none.
+let openKnown = false;
+let besideChannelId = undefined;   // that thread or post
 // A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel. So is
 // the first report of a channel: Phoenix's own fetches can have moved the selection there already,
 // and nothing dispatched for that.
 C.paneChannel = id => {
-    const first = !paneKnown;
+    const first = !paneKnown, before = [paneChannelId, besideChannelId];
     paneKnown = true;
+    paneChannelId = id;
+    if (!openKnown) { selectOpen(id, first); return; }
+    if (id !== selectedChannelId) besideChannelId = id;
+    for (const was of new Set(before)) if (was !== id) openedChannel(was);
+    C.uiSchedule?.();
+};
+// id "": nothing with an id of its own is open.
+C.openChannel = id => {
+    const first = !paneKnown && !openKnown;
+    openKnown = true;
+    if ((id || undefined) !== selectedChannelId) {
+        const beside = besideChannelId;
+        besideChannelId = undefined;
+        openedChannel(beside);
+    }
+    selectOpen(id || undefined, first);
+};
+const selectOpen = (id, first) => {
     if (id === selectedChannelId && !(first && id)) return;
     C.setSelected(id);
     C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
@@ -960,7 +986,7 @@ C.paneChannel = id => {
 // still name the guild: the pane reports its cached channel before READY, when the channel's guild
 // isn't known yet.
 const selectFromTraffic = (channelId, guildId) => {
-    if (!paneKnown) C.setSelected(channelId, guildId);
+    if (!paneKnown && !openKnown) C.setSelected(channelId, guildId);
     else if (guildId && !selectedGuildId && String(channelId) === String(selectedChannelId)) { selectedGuildId = guildId; currentGuildId(); }
 };
 // (the core is told as well: what it paints is only for this server)
@@ -982,6 +1008,15 @@ C.setSelected = (channelId, guildId) => {
     selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; currentGuildId();
     if (before !== channelId) openedChannel(before);
 };
+// The channel of the chat drawn last: the open one's, or a thread's or post's beside it. Its message box is the one
+// DraftStore reads. (Where only the pane says what is open, that is the selection.)
+export const shownChannelId = () => openKnown && paneKnown ? paneChannelId : selectedChannelId;
+// Every channel whose messages can be on screen, that one first.
+export function channelsOnScreen() {
+    const ids = [];
+    for (const id of [shownChannelId(), selectedChannelId, besideChannelId]) if (id !== undefined && !ids.includes(id)) ids.push(id);
+    return ids;
+}
 C.storeMessages = list => { for (const m of list ?? []) putMessage(m); C.uiSchedule?.(); };
 C.favoriteEmojiList = favorites;
 C.userById = id => users.get(id);
@@ -1324,7 +1359,7 @@ export const DraftType = { ChannelMessage: 0, ThreadSettings: 1, FirstThreadMess
 export const DraftStore = {
     ...listeners(),
     getDraft(channelId, type = DraftType.ChannelMessage) {
-        if (type !== DraftType.ChannelMessage || String(channelId) !== String(selectedChannelId)) return "";
+        if (type !== DraftType.ChannelMessage || String(channelId) !== String(shownChannelId())) return "";
         return globalThis.__native.draftText?.() ?? "";
     },
     getState: () => ({}),
@@ -1369,7 +1404,8 @@ function myVoiceChannelId() {
     const v = voiceStateOf(me.id);
     return v && (!mySessionId || !v.sessionId || v.sessionId === mySessionId) ? v.channelId : undefined;
 }
-export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
+// getShownChannelIds is Cinder's own: a forum has no messages and no message box, the post opened beside it does.
+export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getShownChannelIds: channelsOnScreen, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
 export const getSessionId = () => mySessionId ?? undefined;
 export const SelectedGuildStore = { ...listeners(), getGuildId: currentGuildId, getLastSelectedGuildId: currentGuildId };
 
@@ -1381,12 +1417,12 @@ C.selectedChannel = () => selectedChannelId ?? null;
 C.channelById = id => channels.get(id);
 
 // ShowAllMessageButtons: the hover bar's extra button kinds (Phoenix's numbering, see
-// plugins/showAllMessageButtons/native.cpp) for messages in the selected channel, comma separated:
+// plugins/showAllMessageButtons/native.cpp) for messages in the channel on screen, comma separated:
 // Copy ID, Copy Link, Mark Unread and Reply always; Bookmark; Pin and Thread when allowed, as the
 // web client's Shift extras.
 C.messageExtraKinds = () => {
     const kinds = [0, 1, 3, 4, 7];
-    const ch = channels.get(selectedChannelId);
+    const ch = channels.get(shownChannelId());
     if (ch) {
         const dm = ch.type === 1 || ch.type === 3;
         const can = p => PermissionStore.can(p, ch);
@@ -1572,7 +1608,7 @@ addHttpInterceptor("block", "POST /channels/:id/typing", ({ path }) => { const c
 const fetchedAt = new Map();   // channelId -> time of the last history request
 let wanted = null;
 C.wantMessage = id => {
-    const ch = selectedChannelId;
+    const ch = shownChannelId();
     if (!ch || !/^\d+$/.test(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     if (wanted) return;
@@ -1619,7 +1655,8 @@ function switchAccount(id) {
     mySessionId = null;
     selectedChannelId = selectedGuildId = undefined;
     currentGuildId();
-    paneKnown = false;
+    paneKnown = openKnown = false;
+    paneChannelId = besideChannelId = undefined;
     spotifyActivity = null;
     spotifyToken = null;
     favoriteEmojis = null;

@@ -475,7 +475,7 @@ def test_one_discord_in_the_menu():
         install()
         assert linux.MARK in open(mine).read()
         a.desktop_id = "none"
-        login = write(os.path.join(linux.config_dir(), "autostart", "discord.desktop"),
+        login = write(os.path.join(linux.linux_desktop.config_dir(), "autostart", "discord.desktop"),
                       f'Exec="{linux.launcher_path()}"\nX-Cinder-Exec=/usr/share/discord/discord\n')
         assert install()[0] == ["discord.desktop"] and "Name=Mine" in open(mine).read()
         assert open(login).read() == "Exec=/usr/share/discord/discord\n"
@@ -484,7 +484,7 @@ def test_one_discord_in_the_menu():
 def test_the_start_at_login_is_discords_again():
     """While Cinder runs, that entry opens Cinder's launcher (runtime/platform/linux/autostart.cpp)."""
     with official() as (h, b):
-        apps = os.path.join(linux.config_dir(), "autostart")
+        apps = os.path.join(linux.linux_desktop.config_dir(), "autostart")
         launcher, restore, there = installed(h, b[NEW]), linux.restore_autostart, []
         theirs = "/usr/share/discord/discord --start-minimized"
         entry = "[Desktop Entry]\nExec=%s\nIcon=discord\n"
