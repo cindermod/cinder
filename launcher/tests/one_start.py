@@ -52,6 +52,17 @@ def child(c):
     cinder.CONFIRM_SECS = 0         # (how long a start waits for a Discord without Cinder)
     cinder.SHOW_SECS = 0.5          # (the made-up Discord has no window)
     cinder.SLOW_START = c.get("slow", cinder.SLOW_START)
+    cinder.SLOW_CHECK = c.get("slow_check", SLOW)     # (no window for a check that is only slow because the computer is busy)
+    if c.get("slow_check"):
+        look = cinder.check_build
+
+        def slowly(*x, **k):
+            note("checking")
+            wait_for("looked")
+            if c.get("check_fails"):
+                raise OSError("made up")
+            return look(*x, **k)
+        cinder.check_build = slowly
     if c.get("slow_start"):         # Windows checks the new file
         start = cinder.start_detached
 
@@ -110,6 +121,7 @@ def child(c):
             name = "waiting" if self.title() == cinder.WAIT_TITLE else "progress"
             note("windows", name)
             note("on top", bool(self.attributes("-topmost")))
+            note("titles", self.title())
             self.begun = name
             kids = self.winfo_children()
 
