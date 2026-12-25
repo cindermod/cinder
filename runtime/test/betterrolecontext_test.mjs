@@ -19,7 +19,7 @@ const held = [];
 const [, { renderAll }] = await bundle(["plugins/betterRoleContext", "cinder/ui"], { imports: BOOT_IMPORTS });
 C.sync();
 
-const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); };
+const settle = async () => { for (let i = 0; i < 40; i++) { await new Promise(r => setImmediate(r)); now += 50; C.tick(); } renderAll(); };   // (people are looked up half a second apart)
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
 const tree = () => JSON.parse([...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([, v]) => v).pop() ?? "null");
