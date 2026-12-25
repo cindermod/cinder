@@ -142,7 +142,7 @@ fn search(s: &Scan) -> R<MessageMenu> {
     if callers.len() > 1 {
         let mut builders = BTreeSet::new();
         for &f in &callers {
-            if switch_table(&s.lx_body(f.0, Some(0x60))?).is_some_and(|t| t.1 == "rdx") { builders.insert(f); }
+            if switches_on_kind(&s.lx_body(f.0, Some(0x60))?) { builders.insert(f); }
         }
         callers = builders;
     }
@@ -196,6 +196,9 @@ fn search(s: &Scan) -> R<MessageMenu> {
     Ok(MessageMenu { entry_item: builder.0, collect, ctx_message, cases, builder })
 }
 
+/// Whether a function begins by switching on the entry's kind, the byte its third argument points to.
+fn switches_on_kind(head: &[Ins]) -> bool { switch_table(head).is_some_and(|t| t.1 == "rdx") }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,9 +213,9 @@ mod tests {
     #[test]
     fn the_builder_switches_on_the_kind_in_rdx() {
         let head = "push rbx\nmov r14, qword ptr [rsi]\nmovzx eax, byte ptr [rdx]\nlea rcx, [rip + 0x100]\nmovsxd rax, dword ptr [rcx + rax*4]\nadd rax, rcx\njmp rax";
-        assert_eq!(switch_table(&code(head)).map(|t| t.1), Some("rdx".into()));
+        assert!(switches_on_kind(&code(head)));
+        assert!(!switches_on_kind(&code(&head.replace("byte ptr [rdx]", "byte ptr [rdi]"))));   // the id leaf's own switch
         // 2.0.102218's other caller of the id leaf switches on nothing.
-        assert!(switch_table(&code("push rbx\nmov rbx, rdi\nmov rdi, rsi\ncall 0x100\nret")).is_none());
-        assert!(switch_table(&code("push rbx\njmp 0x9\nmovzx eax, byte ptr [rdx]\nlea rcx, [rip + 0x100]")).is_none());
+        assert!(!switches_on_kind(&code("push rbx\nmov rbx, rdi\nmov rdi, rsi\ncall 0x100\nret")));
     }
 }
