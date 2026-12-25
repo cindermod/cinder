@@ -511,6 +511,11 @@ def test_notes_file(tmp_path):
         assert "not-there.txt" in str(e)
 
 
+def test_the_linux_notes_are_fit_to_go_out():
+    text = release.read_notes(os.path.join(REPO, "docs", "release-notes-linux.txt"))
+    assert len(text) <= 1200, "the Windows and Mac parts have to fit beside it"
+
+
 def test_notes_file_goes_into_both(tmp_path):
     root = str(tmp_path)
     dist, compat = fake_dist(root)
