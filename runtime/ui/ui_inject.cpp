@@ -607,6 +607,10 @@ bool footer_inline_install(uint8_t* exe) {
     uint8_t* copy = cinder_symbol_opt("footer_copy_text");
     g_text_new = (TextNewFn)cinder_symbol_opt("footer_text_new");
     g_text_any = (TextAnyFn)cinder_symbol_opt("footer_text_into_any");
+    if (!at && !callee && !copy && !g_text_new && !g_text_any) {   // canary 2.0.102218: a footer made another way
+        vp_log("ui: the settings footer has no line to add to on this build, Cinder's rows go under the footer");
+        return false;
+    }
     int64_t variant = cinder_field("footer_text_variant", kNoField), colour = cinder_field("footer_text_colour", kNoField);
     int64_t off = cinder_field("footer_text_colour_off", kNoField), bytes = cinder_field("footer_text_bytes", kNoField);
     int64_t loc = cinder_field("footer_text_loc", kNoField), row = cinder_field("footer_row_bytes", kNoField);

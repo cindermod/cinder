@@ -175,7 +175,11 @@ size_t kStyleBox = 0x410;   // Div: StyleRefinement* at *(interactivity + kStyle
 struct alignas(16) DivBuf { uint8_t b[0x100]; };
 struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
+#ifdef __linux__
+struct alignas(16) ButtonBuf { uint8_t b[0x400]; };   // 0x378 on canary 2.0.102218
+#else
 struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
+#endif
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 // Phoenix writes a whole TextInput into this buffer (0x310 bytes on every build compared so far). Only
 // Phoenix's own functions touch what is in it, so a larger one is fine as long as it fits: the room is
@@ -184,7 +188,7 @@ struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 struct alignas(16) InputBuf { uint8_t b[0x800]; };
 constexpr size_t kInput = 0x310;
 // TextInput sizes whose layout the finders prove (patcher TEXT_INPUT_SIZES): 0x310, and 0x328 on
-// canary 2.0.102155. A map without the field means 0x310 (cinder_field_opt's default below).
+// canary 2.0.102155 (Linux: 2.0.102218). A map without the field means 0x310 (cinder_field_opt's default below).
 constexpr bool text_input_size_ok(int64_t n) {
     return (n == 0x310 || n == 0x328) && n > 0 && (uint64_t)n <= sizeof(InputBuf);
 }
@@ -2873,6 +2877,17 @@ using SelOptNewStr = void* (*)(void* out, const char* v, size_t vn, const char* 
 SelOptNewStr g_sel_opt_str = nullptr;
 void* lx_sel_opt_new(void* out, const char* v, size_t vn, SStr* l) { return g_sel_opt_str(out, v, vn, l->ptr, l->len); }
 
+// Phoenix's row around a Switch, where a build has it built into each of its pages (canary 2.0.102218): a box as
+// wide as its parent with spacing(12) above and below, and the Switch in it.
+DivChild g_child_switch = nullptr;
+void* lx_switch_row(void* out, void* sw) {
+    DivBuf d;
+    fn<DivNew>(F_DIV)(d.b, &kLoc);
+    st_width(d, 1.0f, true);
+    st_box(d, 0, 0, spacing(12), -1);
+    return g_child_switch(out, d.b, sw);
+}
+
 // Sizes and slots of this build's widgets, read by the patcher ("ui_*" fields). Each must fit the
 // buffers above; a slot (Rc pointer + vtable) must lie inside its widget.
 bool lx_dims() {
@@ -3027,6 +3042,8 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&lx_alloc;
         } else if (i == F_SEL_OPT_NEW && (g_sel_opt_str = (SelOptNewStr)cinder_symbol_opt("ui_select_option_new_str"))) {
             p = (uint8_t*)&lx_sel_opt_new;
+        } else if (i == F_SW_ROW && (g_child_switch = (DivChild)cinder_symbol_opt("ui_child_switch"))) {
+            p = (uint8_t*)&lx_switch_row;
         } else if (i == F_WNDPROC) {
             // No window procedure on Linux; redraws come from Phoenix's own refreshes.
 #else
@@ -3122,8 +3139,8 @@ bool native_page_init(uint8_t* exe) {
         }
     }
 #else
-    if (g_text_fields && cinder_field("ui_text_input_size", -1) != (int64_t)kInput) {
-        vp_log("native page: TextInput is not %#zx bytes on this build, no text fields", kInput);
+    if (const int64_t ti = cinder_field("ui_text_input_size", -1); g_text_fields && !text_input_size_ok(ti)) {
+        vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields", (unsigned long long)ti);
         g_text_fields = false;
     }
 #endif

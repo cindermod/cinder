@@ -148,6 +148,16 @@ def test_the_values_are_the_runtimes_own():
         assert "if (rs < 0x20 || rs > 0x80 || rs % 8)" in src.read() and takes["text_run_size"] == range(0x20, 0x81, 8)
 
 
+def test_linux_has_room_for_the_buttons_it_takes():
+    with open(os.path.join(RUNTIME, "ui", "native_page.cpp"), encoding="utf-8") as src:
+        text = src.read()
+    room = re.search(r"#ifdef __linux__\nstruct alignas\(16\) ButtonBuf \{ uint8_t b\[(0x\w+)\]", text)
+    assert '{"ui_button_size", &kButton, sizeof(ButtonBuf)}' in text.split("bool lx_dims()")[1].split("for (const Dim& d : dims)")[0]
+    takes = mn.TAKES["linux", "x64"]
+    assert takes["ui_button_size"] == range(1, int(room[1], 16) + 1) and 0x378 in takes["ui_button_size"]      # 2.0.102218's
+    assert takes["ui_text_input_size"] == mn.TAKES["win", "x64"]["ui_text_input_size"]
+
+
 def test_the_list_is_in_order():
     for system, features in mn.NEEDS.items():
         features = {f: v for f, v in features.items() if f != "base"}
@@ -235,6 +245,13 @@ def test_one_of_two_ways_is_enough(allow):
     assert set(mn.missing(m)) == {"settings"}                                    # both, or neither
     m["fields"] |= {"settings_prev_off": 1}
     assert mn.missing(m) == {}
+
+
+def test_a_linux_build_without_the_switchs_row(allow):
+    # 2.0.102218: the runtime makes the row itself, with ui_child_switch
+    linux = "linux", "x64"
+    assert mn.missing(a_map(linux, without={"ui_switch_row"})) == {} == mn.missing(a_map(linux, without={"ui_child_switch"}))
+    assert set(mn.missing(a_map(linux, without={"ui_switch_row", "ui_child_switch"}))) == {"pages", "plugins"}
 
 
 def test_the_values_of_a_request(allow):

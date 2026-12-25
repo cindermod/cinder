@@ -61,7 +61,7 @@ WIN = f"{ELEMENTS} ui_alloc_or_oom|rust_alloc #ui_style_box"           # flex an
 LINUX = f"{ELEMENTS} ui_flex ui_flex_col #ui_style_box {SIZES}"        # a missing size turns every element off
 MAC = f"{ELEMENTS} ui_flex ui_flex_col rust_alloc #ui_style_box"
 WIN_WIDGETS = f"{WIDGETS} {SWITCH_TEXTS} ui_select_option_new {SIZES}"
-LINUX_WIDGETS = f"{WIDGETS} ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
+LINUX_WIDGETS = f"{WIDGETS.replace(' ui_switch_row ', ' ui_switch_row|ui_child_switch ')} ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
 MAC_WIDGETS = f"{WIDGETS} ui_switch_inner_label ui_switch_inner_description ui_select_option_new {SIZES}"
 
 # {(platform, arch): {feature: needs}}: the systems that have a Cinder. No map of another one is looked at.
@@ -123,7 +123,7 @@ TAKES = {
         "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
         "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
-    ("linux", "x64"): REQUEST_SIZES,
+    ("linux", "x64"): REQUEST_SIZES | {"ui_button_size": range(1, 0x401), "ui_text_input_size": (0x310, 0x328)},
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
