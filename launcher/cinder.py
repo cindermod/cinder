@@ -1599,8 +1599,15 @@ def open_discord(a, exe, first=None):
 
     def shown():
         t.join()
-        p, end = result.get("p"), time.monotonic() + SHOW_SECS
-        while p and p is not STAYED and p.poll() is None and time.monotonic() < end and not has_window({p.pid, *discord_procs(a)}):
+        p, begun, looks = result.get("p"), time.monotonic(), [*LINK_LOOKS]
+        while p and p is not STAYED and p.poll() is None and time.monotonic() - begun < SHOW_SECS and not has_window({p.pid, *discord_procs(a)}):
+            if looks and time.monotonic() - begun >= looks[0]:      # as in wait_with_links, which only begins after this
+                looks.pop(0)
+                try:
+                    if not is_stock(a, exe):    # (that one's link: take_links_back)
+                        reassert_url_handler(load_config())
+                except Exception as e:      # (the window stays until Discord's is there)
+                    log.warning("discord:// was not looked at: %s: %s", type(e).__name__, e)
             time.sleep(0.2)
     gc.collect()   # (an earlier window's remains, as in wait_here: not on that thread)
     t = threading.Thread(target=work, daemon=True)
