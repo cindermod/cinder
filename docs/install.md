@@ -78,8 +78,8 @@ the installer in a virtual environment.
 `ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
-fetches that module from PyPI for the moment: one version, checked against hashes that Cinder has. On Ubuntu and Debian it
-asks for `brotli` instead, unless `python3-venv` is there.
+fetches that module from PyPI for the moment: one version, checked against hashes that Cinder has. It asks for `brotli`
+instead when Python is missing too, and on Ubuntu and Debian unless `python3-venv` is there.
 
 ### Install
 
