@@ -79,7 +79,7 @@ export function blocks(source) {
     } else if ((match = /^(#{1,4}) (.+)$/.exec(line))) {
       found.push({ type: 'heading', level: match[1].length, text: match[2].trim() });
       i++;
-    } else if ((match = /^(?:-|\d+\.) /.exec(line))) {
+    } else if (/^(?:-|\d+\.) /.test(line)) {
       const items = [];
       for (; i < lines.length && lines[i].trim() && !/^```|^#/.test(lines[i]); i++) {
         const item = /^(?:-|\d+\.) (.*)$/.exec(lines[i]);
