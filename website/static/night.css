@@ -61,6 +61,8 @@ nav a[aria-current], .textlink { color: var(--peach) }
   background:#10132de8; color:#f4efff; font-size:.9em; text-shadow:none;
 }
 .status-pin.none { visibility:hidden }
+.status-pin.waiting { visibility:hidden; animation:pin-late 0s 3s forwards }
+@keyframes pin-late { to { visibility:visible } }
 .status-pin.none::before { content:"\a0" }
 .status-pin strong { color:var(--tone,var(--peach)); margin-right:6px; font-weight:700 }
 .status-pin strong::before {
