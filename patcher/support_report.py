@@ -13,7 +13,7 @@ import net
 
 _CHECKS = (
     "Discord found", "Runtime found", "Launcher active", "Build ready", "Launcher config readable",
-    "Prepared copy present", "Launcher", "Scanner", "Notifications", "Clipboard", "Dialogs", "Open links",
+    "Prepared copy present", "Launcher", "Scanner", "Notifications", "Dialogs", "Open links",
 )
 _ARCH = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64",
          "i386": "x86", "i686": "x86", "x86": "x86", "armv7l": "armv7"}

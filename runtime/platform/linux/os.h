@@ -3,21 +3,36 @@
 // Each degrades to "not available" when the helper program or library is missing.
 #include <string>
 
-// Clipboard text through wl-copy (Wayland) or xclip / xsel (X11).
-bool os_clipboard_set(const std::string& utf8);
-// A file chosen in zenity's or kdialog's open dialog; "" when cancelled or no dialog program
-// (error says which).
+// A file chosen in the desktop's open dialog (platform/linux/filedialog.cpp); "" when cancelled, or when there
+// is no dialog (error says why). It returns when the user is done.
 std::string os_pick_file(const std::string& title, std::string& error);
 // Same, as an open or save dialog, with a suggested file name and a filter ("*.json"; "" for all).
 std::string os_pick_file_ex(bool save, const std::string& title, const std::string& name, const std::string& filter,
                             std::string& error);
-// Whether Phoenix's window has the keyboard focus. Unknown on Linux for now: false.
+// Whether one of Phoenix's windows has the keyboard (platform/linux/keys.cpp). False too when it can't be told.
 bool os_app_focused();
+// Whether the pointer is over one of them: 1, 0, or -1 when it can't be told.
+int os_pointer_inside();
 // Image bytes (PNG, JPEG, GIF's first frame, BMP; WebP with the system's libwebp) to straight-alpha
 // RGBA, at most 4096 x 4096 (platform/linux/image.cpp). False for anything else.
 bool os_decode_image(const std::string& bytes, int& w, int& h, std::string& rgba);
-// Runs argv[0] with argv (PATH lookup), detached, without Cinder's preload; stdin gets `input`
-// when given. Returns false if it could not start.
-bool os_spawn(const char* const* argv, const std::string* input = nullptr);
+// Whether Discord is on Wayland. A WAYLAND_DISPLAY that is set but empty means the user forces X11.
+bool os_wayland();
+// Whether PATH has the program.
+bool os_have(const char* prog);
+// Runs argv[0] with argv (PATH lookup), detached, without Cinder's preload. False if it could not start.
+bool os_spawn(const char* const* argv);
+// Runs argv and waits at most ms: its exit status, -1 when it could not start or a signal ended it, or
+// kStillRunning: then it goes on by itself.
+constexpr int kStillRunning = -2;
+int os_run_a_while(const char* const* argv, int ms);
+// Opens a link, or a file or folder, with the user's program for it (platform/linux/open.cpp). False: why
+// says what is missing. It can take some seconds, and as long as the user needs where the desktop asks with
+// which program, so never on Phoenix's threads.
+bool os_open(const std::string& target, std::string& why);
+bool os_open_path(const std::wstring& path, std::string& why);   // the runtime's wide paths, "\\" or "/"
+// Runs argv with `input` as its stdin and waits for it: its exit status, or -1 when it could not start,
+// was ended by a signal or took longer than timeout_ms (it is then killed).
+int os_feed(const char* const* argv, const std::string& input, int timeout_ms);
 // Runs argv and returns its stdout (exit status in *status, -1 if it could not start).
 std::string os_run(const char* const* argv, int* status);

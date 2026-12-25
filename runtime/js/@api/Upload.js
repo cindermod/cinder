@@ -21,7 +21,7 @@ globalThis.__cinderFileDone = (id, name, error, bytes) => {
     else p.resolve(name ? { name, data: bytes } : null);
 };
 
-/** The Windows "Open" dialog. Resolves to { name, data: ArrayBuffer }, or null if cancelled. */
+/** The system's "Open" dialog. Rejects when there is none. Resolves to { name, data: ArrayBuffer }, or null if cancelled. */
 export function openFile({ title = "Choose a file" } = {}) {
     return new Promise((resolve, reject) => {
         const id = String(++seq);
