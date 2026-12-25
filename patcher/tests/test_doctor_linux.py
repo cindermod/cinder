@@ -130,6 +130,34 @@ def test_checkout_ignores_stale_installer_record(home, monkeypatch, capsys):
     assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Dialogs: pass"} <= set(text.splitlines())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux folders and owners")
+def test_the_version_is_of_the_discord_that_cinder_starts(home, monkeypatch, capsys):
+    """Its folder says it; the installer's record can be about another one, or from before an update."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "config"))
+    own, discords, other = (home / d / "bin/discord-phoenix" for d in ("app", "config/discord/phoenix-2.0.102204", "other"))
+    for program in (own, discords, other):
+        program.parent.mkdir(parents=True)
+        program.write_text("")
+    marker = home / "app/.cinder-phoenix"
+    marker.write_text("2.0.102204\npinned\n")
+    no_actions(monkeypatch)
+
+    def version(phoenix, record="", **conf):
+        (home / "linux.json").write_text(json.dumps({"phoenix": str(phoenix), **conf}))
+        (home / "install.conf").write_text(f"discord_build=2.0.101989\n{record}")
+        code, text, err = invoke(monkeypatch, capsys, "--doctor", "--share")
+        assert code == 0 and not err
+        return next(line for line in text.splitlines() if line.startswith("Discord: "))[9:]
+
+    before = f"phoenix={home}/config/discord/phoenix-2.0.101989/bin/discord-phoenix\n"
+    assert version(own) == version(own, before) == version(own, source="/private/src") == "2.0.102204"
+    assert version(discords, before) == "2.0.102204"
+    assert version(other, f"phoenix={other}\n") == "2.0.101989"   # (the installer looked at that one)
+    assert version(other, before) == "unknown"
+    marker.write_text("private 2.0.102204\n")
+    assert version(own, before) == "unknown"
+
+
 @pytest.mark.parametrize("args", [("--share",), ("--share=private",), ("--update", "--share"),
                                   ("--update-now", "--share"), ("--updates", "--share"),
                                   ("--install", "--doctor", "--share"), ("--purge", "--share"),

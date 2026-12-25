@@ -1008,6 +1008,14 @@ def test_status_and_doctor_say_when_it_ends():
             assert "where you got it" in text and "get a new one: quit" not in text
 
 
+def test_status_has_the_version_of_a_discord_that_cinder_downloaded():
+    """The program itself only has a release id."""
+    with home() as h:
+        assert f"Discord build {OLD} (2.0.20270101000000.100)\n" in said_by(linux.status, h.root)
+    with home(own=False) as h:
+        assert "Discord build 2.0.20270101000000.100\n" in said_by(linux.status, h.root)
+
+
 def test_what_to_do_without_an_install():
     with tempfile.TemporaryDirectory() as t:
         os.chmod(t, 0o700)

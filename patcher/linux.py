@@ -3128,6 +3128,17 @@ def owned_phoenix(root):
     return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
+def discord_version(ph):
+    """Discord's version ("2.0.102204"), from the folder of this Phoenix: one of Discord's own, or one that Cinder downloaded.
+    "" for another, where only the program tells what it is (phoenix_release)."""
+    import linux_discord
+    if not isinstance(ph, str) or not ph:
+        return ""
+    folder = os.path.dirname(os.path.dirname(os.path.realpath(ph)))
+    found = linux_discord.marker(folder) if os.path.isfile(os.path.join(folder, linux_discord.MARKER)) else None
+    return found[0] if found else linux_official.version(ph)
+
+
 INSTALL_COMMAND = "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"
 
 
@@ -3191,8 +3202,8 @@ def status(root):
         ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
         rel = phoenix_release(ph) or "sha256-" + ph_hash[:12]
-        official = linux_official.version(ph)
-        print(f"             Discord build {f'{official} ({rel})' if official else rel}")
+        number = discord_version(ph)
+        print(f"             Discord build {f'{number} ({rel})' if number else rel}")
         import linux_discord
         soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
         for line in lines:
@@ -3356,6 +3367,11 @@ def share_report(root):
     # A checkout can leave a stale install.conf. Never open a configured executable to
     # infer its version for a share report.
     record = {} if conf.get("source") else install_conf(root, bounded=True)
+    # The record is from the last install or renewal: Discord's own package has moved on since, or `cinder --phoenix` chose
+    # another Discord, which the record says nothing about.
+    number = discord_version(conf.get("phoenix"))
+    if number or record.get("phoenix", conf.get("phoenix")) != conf.get("phoenix"):
+        record["discord_build"] = number
     version = conf.get("version") or record.get("version")
     if isinstance(version, str) and version.endswith(" (dev)"):
         version = version[:-6]
