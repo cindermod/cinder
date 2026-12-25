@@ -2485,9 +2485,13 @@ function Read-Shortcut([string]$Lnk) {
     catch { return $null }
 }
 
+# Whether that is this Cinder's own program. app.prev has the one from before an update: Windows writes that into a shortcut
+# somebody clicks while the update renames the folders.
+function Is-OurExe([string]$Target) { return @('', '.prev' | ForEach-Object { "$($script:AppDir)$_\Cinder.exe" }) -contains $Target }
+
 # Whether this shortcut is there and opens this Cinder: somebody else's can have the same name.
 function Opens-Cinder([string]$Lnk) {
-    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and $s.target -ieq (Join-Path $script:AppDir 'Cinder.exe')
+    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
 }
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
@@ -2570,7 +2574,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
     }
     # Something always opens Cinder: with no Discord shortcut at all it makes one, and where it can't, Cinder has its own icon.
     $own = [bool]($Was -and $Was.links)
-    if (-not $n -and -not @(Taken-Shortcuts).Count) {
+    if (-not $n -and -not @(Taken-Shortcuts | Where-Object { (Read-Shortcut $_).target -ieq $exe }).Count) {   # (one that opens app.prev opens nothing soon)
         $l = New-DiscordPlace
         if ($Was -and $Was.taken -notcontains $l) { $l = $null }
         if ($l) {
@@ -2639,6 +2643,7 @@ function Discord-Own {
 # The record can be broken, incomplete or missing: Discord's shortcuts that open Cinder count too.
 # A backup is used only when it is a shortcut that can be read, and deleted only when it is in Cinder's own
 # takeover folder.
+# A backup that opened a Discord which an update of Discord has removed since: the shortcut starts Discord itself then.
 # One that is gone from its place comes back from its backup, if the Discord it opens is still there, and never over something
 # that is in that place by then. When that doesn't work, nothing opens Cinder there, so an uninstall goes on: it is in
 # $script:Gone, for Gone-Lines. Gone and without a backup: the user deleted it, as the message above says.
@@ -2651,7 +2656,7 @@ function Check-ShortcutBackup([string]$Path) {
     $f = Get-Item -LiteralPath $Path -Force
     if (-not $f.PSIsContainer -and $f.Length -gt 0 -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         $s = Read-Shortcut $Path
-        if ($s -and $s.target -and ($DryRun -or $s.target -ine (Join-Path $script:AppDir 'Cinder.exe'))) { return }
+        if ($s -and $s.target -and ($DryRun -or -not (Is-OurExe $s.target))) { return }
     }
     throw "its backup $Path cannot be read: put a working copy there, or move it away"
 }
@@ -2661,10 +2666,18 @@ function Remove-Backup([string]$Path) {
         $f.DirectoryName -ine [IO.Path]::GetFullPath((Join-Path $script:CinderHome 'takeover'))) { return }
     Remove-Item -LiteralPath $Path -Force
 }
+# What Cinder.exe saved beside a backup (launcher/cinder.py, retake_shortcuts): Discord's own later versions of that shortcut,
+# and what an ended Cinder left unfinished.
+function Remove-Later([string]$Backup) {
+    if (-not $Backup -or -not (Is-OurBackup $Backup)) { return }
+    $names = '^' + [regex]::Escape((Split-Path -Leaf $Backup)) + '\.(kept-\d+|new-\d+|part)$'
+    foreach ($later in @(Get-ChildItem -LiteralPath (Split-Path $Backup) -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $names })) {
+        try { Act "remove $($later.FullName)" { Remove-Backup $later.FullName } } catch { "$($later.FullName) could not be removed: $($_.Exception.Message)" }
+    }
+}
 function Taken-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
-    return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
+    return @(& $DiscordLnks | Where-Object { Opens-Cinder $_ })
 }
 # Src over To, whole or not at all: written beside it first, under a name nobody has yet. When that fails, only
 # the file this call made is removed. IfFree: only where nothing is.
@@ -2696,7 +2709,6 @@ function Restore-EntryPoints {
         ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created')
             locked = [bool](Prop $_ 'locked'); readonly = [bool](Prop $_ 'readonly') } })
     foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false; locked = $false; readonly = $false } } }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
     $kept = @()
     foreach ($t in $list) {
         if ($t.kind -eq 'shortcut') {
@@ -2717,7 +2729,7 @@ function Restore-EntryPoints {
                 }
                 if ($t.created) {
                     if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
-                    elseif ($now -and $now.target -ieq $exe) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
+                    elseif ($now -and (Is-OurExe $now.target)) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
                     else { if ($t.locked) { [void](Set-ReadOnly $t.path $false) }; "left $($t.path): it no longer points at Cinder" }
                     continue
                 }
@@ -2736,15 +2748,20 @@ function Restore-EntryPoints {
                     try { Remove-Backup $t.backup } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
-                if ($now -and $now.target -ine $exe -and -not $DryRun) {
+                if ($now -and -not (Is-OurExe $now.target) -and -not $DryRun) {
                     if ($t.locked) { [void](Set-ReadOnly $t.path $false) }
                     "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
                     continue
                 }
                 if ($saved) {
                     Check-ShortcutBackup $t.backup
+                    $to = [string](Read-Shortcut $t.backup).target; $own = $null
+                    if ($to.StartsWith("$($script:DiscordDir)\", [StringComparison]::OrdinalIgnoreCase) -and -not [IO.File]::Exists($to)) { $own = Discord-Own }
                     # whole or not at all; and the backup goes only once the original is back
-                    Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path }
+                    if ($own) {
+                        "$($t.path): what it opened is not there any more ($to), so it starts $($own.target)"
+                        New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
+                    } else { Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path } }
                     if ($t.readonly) { [void](Set-ReadOnly $t.path $true) }
                     try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
@@ -2757,6 +2774,8 @@ function Restore-EntryPoints {
             } catch { $kept += $t; $script:NotBack += "$($t.path): $($_.Exception.Message)"; "could not put back $($t.path): $($_.Exception.Message)" }
         }
     }
+    $still = @($kept | ForEach-Object { $_.backup })
+    foreach ($t in $list) { if ($still -notcontains $t.backup) { Remove-Later $t.backup } }
     $script:Record['takeover'] = $kept
 }
 # What to say about Discord's shortcuts that were gone and could not come back.
@@ -3574,7 +3593,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
-    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
+    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'shortcut.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
     'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     '.log-<guid>',
@@ -3759,6 +3778,19 @@ function Remove-Named([string]$In) {
     }
     Remove-EmptyFolder $dir
 }
+# A copy of an icon beside it, from a Cinder or an install that was ended before it took the icon's place (Copy-Whole here, put in launcher/shortcut.py).
+function Remove-HalfIcons {
+    $n = $script:LnkName
+    $lnks = @(foreach ($d in $script:ProgramsDir, $script:DesktopDir) { foreach ($l in "$n.lnk", "$n (try again).lnk") { Join-Path $d $l } })
+    if ($script:Side -eq 'stable') { $lnks += @(& $DiscordLnks) }   # (the others take over nothing)
+    foreach ($of in $lnks) {
+        foreach ($e in @(Get-ChildItem -LiteralPath (Split-Path $of) -Force -File -ErrorAction SilentlyContinue)) {
+            if (-not (Is-CinderName $e.Name "$(Split-Path -Leaf $of).<guid>.cinder-new")) { continue }
+            $l = $e.FullName
+            try { Act "remove $l" { Remove-Item -LiteralPath $l -Force } } catch { "$l could not be removed: $($_.Exception.Message)" }
+        }
+    }
+}
 function Remove-Cinder {
     # A program's current folder can't be deleted. The question about a new Discord is started by Cinder.exe, whose folder is app
     if (-not $DryRun) { [Environment]::CurrentDirectory = [Environment]::SystemDirectory }
@@ -3773,6 +3805,7 @@ function Remove-Cinder {
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
+    Remove-HalfIcons
     $script:StayedInApp = ''
     foreach ($d in $CinderApps) {
         $p = Join-Path $script:CinderHome $d

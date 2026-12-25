@@ -14,8 +14,8 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
+foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -73,6 +73,17 @@ try {
     Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
     Check 'the second try, the shortcut deleted' (State) ' | kept 0 | 0 not back'
 
+    # an update that was cut short: Windows wrote the program from before it into the icon
+    foreach ($with in $true, $false) {
+        Taken @('Discord.exe') $with; New-Shortcut $lnk "$script:AppDir.prev\Cinder.exe" '' "$script:AppDir.prev" 'x' $null; $null = Restore-EntryPoints
+        Check "it opens the Cinder from before an update, with its backup: $with" (State) "$(if ($with) { 'C:\Windows\notepad.exe before' } else { 'Discord\Discord.exe' }) | kept 0 | 0 not back"
+    }
+    # a saved copy that opens Cinder itself is not Discord's icon
+    foreach ($folder in 'app', 'app.prev') {
+        Taken @('Discord.exe') $true; New-Shortcut $backup "$top\Cinder\$folder\Cinder.exe" '' $top 'x' $null; $null = Restore-EntryPoints
+        Check "its saved copy opens $folder\Cinder.exe: not used, and kept" "$(State) | $(Test-Path -LiteralPath $backup)" 'Cinder\app\Cinder.exe | kept 1 | 1 not back | True'
+    }
+
     Taken @('Discord.exe') $true
     $held = [IO.File]::Open($lnk, 'Open', 'ReadWrite', 'None')
     try { $null = Restore-EntryPoints } finally { $held.Dispose() }
@@ -118,6 +129,35 @@ try {
     Taken @('Discord.exe') $false; Remove-Item -LiteralPath $lnk
     $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\Cinder\takeover\..\mine.lnk" }) }; New-Shortcut "$top\Cinder\mine.lnk" 'C:\Windows\notepad.exe' 'mine' $top 'x' $null; $null = Restore-EntryPoints
     Check 'gone, and its backup is somewhere else' "$(Test-Path -LiteralPath $lnk) | kept $(@($script:Record['takeover']).Count) | $(@(Gone-Lines).Count) said" 'False | kept 1 | 1 said'
+    # what the original opened went away with an update of Discord: Discord's own exe. Something of the user's comes back as it was
+    foreach ($to in 'app-1.0.9\Discord.exe', 'Update.exe') {
+        Taken @('Discord.exe') $true; New-Shortcut $backup "$script:DiscordDir\$to" 'before' $top 'x' $null; $null = Restore-EntryPoints
+        Check "the original opened $to, which is gone" "$(State) | $(Test-Path -LiteralPath $backup)" 'Discord\Discord.exe | kept 0 | 0 not back | False'
+    }
+    Taken @('Discord.exe', 'Update.exe') $true; New-Shortcut $backup "$script:DiscordDir\Update.exe" '--processStart Discord.exe' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'what the original opened is there: the original' (State) 'Discord\Update.exe --processStart Discord.exe | kept 0 | 0 not back'
+    Taken @() $true; New-Shortcut $backup "$script:DiscordDir\Update.exe" 'before' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'no Discord at all: the original' (State) 'Discord\Update.exe before | kept 0 | 0 not back'
+    Taken @('Discord.exe') $true; New-Shortcut $backup "$top\Discord tools\mine.exe" 'before' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'something of the user''s that is gone: the original' (State) 'Discord tools\mine.exe before | kept 0 | 0 not back'
+
+    # what Cinder.exe saved beside the original goes with it, and nothing else does
+    $later = 'shortcut-1.lnk.kept-1', 'shortcut-1.lnk.kept-12', 'shortcut-1.lnk.new-4711', 'shortcut-1.lnk.part'
+    $others = 'shortcut-1.lnk.kept-1.txt', 'shortcut-1.lnk.kept-x', 'shortcut-11.lnk.kept-1', 'shortcut-2.lnk.kept-1', 'xshortcut-1.lnk.kept-1', 'shortcut-1xlnk.kept-1'
+    function Saved { return @(Get-ChildItem -LiteralPath "$script:CinderHome\takeover" -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' ' }
+    foreach ($how in 'restored', 'its own now', 'not possible') {
+        Taken @('Discord.exe') $true; foreach ($n in $later + $others) { Put "$script:CinderHome\takeover\$n" }
+        New-Item -ItemType Directory -Path "$script:CinderHome\takeover\shortcut-1.lnk.kept-3" | Out-Null
+        if ($how -eq 'its own now') { New-Shortcut $lnk "$script:DiscordDir\Discord.exe" '' $top 'x' $null }
+        if ($how -eq 'not possible') { [IO.File]::WriteAllText($backup, 'hi') }
+        $null = Restore-EntryPoints
+        $want = $others + 'shortcut-1.lnk.kept-3' + $(if ($how -ne 'restored') { 'shortcut-1.lnk' }) + $(if ($how -eq 'not possible') { $later })
+        Check "Discord's later versions, $how" (Saved) (@($want | Where-Object { $_ } | Sort-Object) -join ' ')
+    }
+    Taken @('Discord.exe') $true; Put "$top\mine.lnk"; Put "$top\mine.lnk.kept-1"
+    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\mine.lnk" }) }; $null = Restore-EntryPoints
+    Check 'and only in Cinder''s own folder' "$(Test-Path -LiteralPath "$top\mine.lnk.kept-1")" 'True'
+
     # somebody changed the shortcut since: that stays, and the original too
     Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
     Check 'changed since: both stay' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | True'
@@ -186,6 +226,16 @@ try {
         Check "repair twice, $how" "$ok $($all -ccontains $first) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($orphan)) -ceq $was) $((Read-Shortcut $own).target -ieq "$script:AppDir\Cinder.exe")" 'True True True True'
     }
 
+    # an icon that can't be given back: Cinder gets its own unless it opens app\Cinder.exe
+    foreach ($folder in 'app', 'app.prev') {
+        Taken @('Discord.exe') $false; Remove-Item -LiteralPath $lnk
+        $way = "$top\programs\Discord.lnk"; $copy = "$script:CinderHome\takeover\shortcut-1.lnk"
+        foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
+        foreach ($l in $way, $copy) { New-Shortcut $l "$script:CinderHome\$folder\Cinder.exe" '' $top 'x' $null }
+        $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $way; backup = $copy }) }; $null = Set-EntryPoints 'Replace' $false
+        Check "it still opens $folder\Cinder.exe: Cinder's own icon too?" "$($script:NotBack.Count) $(Test-Path -LiteralPath "$top\programs\Cinder.lnk")" "1 $($folder -eq 'app.prev')"
+    }
+
     # Discord's icon in the Start menu is read-only while it opens Cinder, and only that one. One that was read-only before
     # goes back like that.
     $menu = "$top\programs\Discord.lnk"
@@ -224,6 +274,14 @@ try {
         if ($to -eq 'Alongside') { $null = Set-EntryPoints 'Alongside' $false } else { $null = Restore-EntryPoints }
         Check "copies of the read-only icon, $to" "$was | $(Menu-Now) | $((Read-Shortcut $own).args) | $((Read-Shortcut $copy).target.Replace("$top\", '')) $(Locked $copy) | $($script:NotBack.Count) not back" 'True True | Discord\Discord.exe original locked False, desktop False | original | Discord\Discord.exe False | 0 not back'
     }
+    # read-only before Cinder, and what it opened is gone since: it opens today's Discord, read-only as it was
+    Start-Menu $true; New-Shortcut $menu "$script:DiscordDir\phoenix-2.0.1\Discord.exe" 'old' $top 'mine' $null; [IO.File]::SetAttributes($menu, 'ReadOnly')
+    $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath); $was = Menu-Now; $null = Restore-EntryPoints
+    Check 'read-only before, and the Discord it opened is gone' "$was | $(Menu-Now) | $($script:NotBack.Count) not back" 'Cinder\app\Cinder.exe  locked True, desktop False | Discord\Discord.exe  locked True, desktop False | 0 not back'
+    # a read-only copy that opens the Cinder from before an update, in no record
+    Start-Menu $false; $copy = "$top\taskbar\Discord.lnk"; New-Shortcut $copy "$script:AppDir.prev\Cinder.exe" '' "$script:AppDir.prev" 'x' $null; [IO.File]::SetAttributes($copy, 'ReadOnly')
+    $null = Restore-EntryPoints
+    Check 'a read-only copy that opens the Cinder from before an update' "$((Read-Shortcut $copy).target.Replace("$top\", '')) $(Locked $copy) | $($script:NotBack.Count) not back" 'Discord\Discord.exe False | 0 not back'
     # it can't be given back: it goes on opening Cinder, read-only as before
     Start-Menu $false; $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath)
     function Move-Item { throw 'made up: in use' }

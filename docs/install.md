@@ -578,6 +578,8 @@ them; a second try or `-Uninstall` goes on from there.
 When a Discord shortcut that Cinder took over is gone from its place (another program deleted it), Repair and Uninstall put it back
 from its copy in `takeover`, if what it opened is still there. Nothing that is in that place by then is replaced. What can't come back
 is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
+When the shortcut is there, but its copy opened a Discord that Discord's own update has removed since, the shortcut starts Discord's
+exe of today.
 
 Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of
@@ -889,6 +891,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
 5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
    Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. Each
    start through Cinder also takes discord:// back, from a Cinder build and from stock Discord that Cinder
-   started itself (paused or falling back), not from one the user started. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
+   started itself (paused or falling back), not from one the user started. The watcher takes the shortcuts
+   back while Discord with Cinder is open, and so does a click that finds the regular Discord open. That goes for one you
+   pointed at Discord yourself too: if you want an icon that opens Discord without Cinder, choose Alongside. On Linux Phoenix rewrites its
    handler entry at every start too: the runtime puts Cinder's back while it runs, and
    `linux.py --relink` for 2 minutes after a start without Cinder.
