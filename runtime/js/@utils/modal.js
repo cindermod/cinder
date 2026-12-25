@@ -192,6 +192,8 @@ export function ModalRoot({ children, size = ModalSize.SMALL, style }) {
     return C.h("div", {
         style: {
             display: "flex", flexDirection: "column", background: "var(--background-primary)",
+            // In a low window the header and footer stay, and ModalContent gets less room and scrolls.
+            maxHeight: "100vh", overflow: "hidden",
             color: "var(--text-normal, #dbdee1)", borderRadius: 8, ...(width ? { width } : {}), ...style,
         },
     }, children);
@@ -204,7 +206,7 @@ export function ModalHeader({ children, separator = true, style }) {
 }
 
 export function ModalContent({ children, style }) {
-    // Scrolls past 520 px, as Discord's modal content does (Cinder cannot read the window's height yet).
+    // Scrolls past 520 px, and earlier when Discord's window is too low for that (ModalRoot).
     return C.h("div", { style: { display: "flex", flexDirection: "column", padding: "0 16px 16px 16px", gap: 8, maxHeight: 520, overflowY: "auto", ...style } }, children);
 }
 

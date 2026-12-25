@@ -71,6 +71,7 @@ extern char** environ;
 #include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/tree_window.h"
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
@@ -3802,6 +3803,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
     if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (st.value("fit", 0))
+        if (const float most = window_max_height(viewport_height(g_tree_window)); most > 0) put_len(S + kMaxHeight, 0, most);
+    if (st.value("fixed", 0)) put_len(S + kFlexShrink, 1, 0.0f);   // keeps its size where there is too little room
     if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
         for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());
