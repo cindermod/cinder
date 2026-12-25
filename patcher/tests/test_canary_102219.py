@@ -278,3 +278,36 @@ def test_the_rows_message_id():
     alt, base = fields.ALT_WINDOWS["row_message_id"][0], __import__("native_fields").FIELDS["row_message_id"]
     # the same reads, without the one that got the row from the stack
     assert base["pattern"] == alt["pattern"][:2] + ["mov r, qword ptr m"] + alt["pattern"][2:] and base["at"] == alt["at"] + 1
+
+
+# ---- the user menu's builder, with the menu of an unknown user on the same list
+
+KIND, ITEMS, COLLECT, DROP = 0x1000, 0x1100, 0x1300, 0x1400
+HANDS_ON = [("lea", "rcx, [rbp + 0x10]"), ("call", hex(ITEMS)), ("lea", "rdx, [rbp + 0x10]"), ("call", hex(COLLECT)), ("ret", "")]
+KEEPS = [("lea", "rcx, [rbp + 0x10]"), ("call", hex(ITEMS)), ("lea", "rcx, [rbp + 0x40]"), ("call", hex(DROP)), ("ret", "")]
+
+
+def user_menu(monkeypatch, *builders):
+    img = Img({KIND: [("call", hex(ITEMS)), ("call", hex(COLLECT)), ("ret", "")], ITEMS: [("call", hex(KIND)), ("ret", "")],
+               COLLECT: [("ret", "")], DROP: [("ret", "")], **{0x2000 + 0x100 * k: b for k, b in enumerate(builders)}})
+    monkeypatch.setattr(P, "_location_funcs_any", lambda img, path: {KIND})
+    monkeypatch.setattr(P, "funcs_referencing", lambda img, text: [(KIND, None)])
+    monkeypatch.setattr(P, "func_refs", lambda img, f: set())
+    return P._user_menu_kinds_find(img)
+
+
+@pytest.mark.parametrize("builders, at", [([HANDS_ON], 0x2000), ([KEEPS, HANDS_ON], 0x2100), ([HANDS_ON, KEEPS], 0x2000)])
+def test_the_user_menu_hands_its_list_on(monkeypatch, builders, at):
+    v = user_menu(monkeypatch, *builders)
+    assert (v["build"], v["collect"], v["items"], v["kind"]) == (at, COLLECT, ITEMS, KIND)
+
+
+@pytest.mark.parametrize("builders", [
+    [KEEPS], [HANDS_ON, HANDS_ON], [HANDS_ON[:-1] + HANDS_ON],
+    [[*HANDS_ON[:2], ("lea", "rdx, [rbp + 0x20]"), *HANDS_ON[3:]]],     # another list
+    [[*HANDS_ON[:3], ("call", hex(DROP)), ("ret", "")]],                # not the collector
+    [HANDS_ON[:-1] + KEEPS],                                            # a second list in the builder
+])
+def test_a_user_menu_that_is_not_sure(monkeypatch, builders):
+    with pytest.raises(P.PatchError, match="user menu kinds"):
+        user_menu(monkeypatch, *builders)
