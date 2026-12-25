@@ -26,7 +26,7 @@ function Guide({ system, children }: { system: Later; children: React.ReactNode 
 }
 
 function On({ systems, as: Tag = 'div', children }: { systems: string; as?: 'div' | 'details' | 'p'; children: React.ReactNode }) {
-  const here = systems.split(' ').filter(out);
+  const here = systems.split(' ').filter((system) => release.systems.includes(system));
   return here.length > 0 && <Tag data-system={here.join(' ')}>{children}</Tag>;
 }
 
@@ -504,9 +504,14 @@ export default function Install() {
                   <p>On Linux, Cinder works with one Discord at a time.</p>
                   <Option text={shellWithOptions}>Start with this longer command. Put the options behind it.</Option>
                   <Option text="--mode alongside">Cinder gets its own icon, and your Discord icon stays as it is.</Option>
-                  <Option text="--mode replace">Your usual Discord icon opens Discord with Cinder.</Option>
-                  <Option text="--channel ptb">Downloads Discord PTB for Cinder.</Option>
-                  <Option text="--channel canary">Downloads Discord Canary for Cinder.</Option>
+                  <Option text="--mode replace">
+                    Cinder’s icon is called Discord, and Discord links open with Cinder. A regular Discord keeps its own
+                    icon, too.
+                  </Option>
+                  <Option text="--channel ptb">
+                    Downloads Discord PTB for Cinder. It asks which version first. <kbd>Enter</kbd> takes PTB.
+                  </Option>
+                  <Option text="--channel canary">The same for Discord Canary.</Option>
                   <Option text="--dir ~/apps/discord">Puts the Discord it downloads into this folder.</Option>
                 </details>
               </div>
@@ -554,7 +559,9 @@ export default function Install() {
             </p>
             <p>Ubuntu 22.04, Debian 12 and Fedora 36 fit, and so do newer ones and an up-to-date Arch.</p>
             <p>ARM and systems with musl, such as Alpine, aren’t supported.</p>
-            <p>Slash commands and what plugins show next to names are still missing on Linux.</p>
+            <p>
+              Slash commands, keyboard shortcuts of plugins and what plugins show next to names are still missing on Linux.
+            </p>
             <a className="textlink" href="/builds">
               Check Discord builds →
             </a>
