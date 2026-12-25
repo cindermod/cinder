@@ -9,7 +9,7 @@ export const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 // The names in install_native's fns[] table.
 const table = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").match(/void install_native\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
-export const NATIVE_NAMES = new Set([...table.matchAll(/\{"(\w+)", n_\w+, \d+\}/g)].map(m => m[1]));
+export const NATIVE_NAMES = new Set([...table.matchAll(/\{"(\w+)", (?:cinder_)?n_\w+, \d+\}/g)].map(m => m[1]));
 if (NATIVE_NAMES.size < 10) throw new Error("core_facts: could not read install_native's table in core/js.cpp");
 
 // The helpers plugins' C++ files register (static NativeHelper h{"Plugin", "name", ...}), as

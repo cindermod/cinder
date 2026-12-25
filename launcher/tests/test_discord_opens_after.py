@@ -35,7 +35,7 @@ def pc(tmp_path, monkeypatch):
     for on, name, value in ((cinder, "CINDER_HOME", str(home)), (cinder, "STATE_PATH", str(home / "launcher-state.json")), (cinder, "start_detached", start), (cinder, "message_box", box),
                             (cinder, "updater_paths", lambda a, build=None: pc.paths), (cinder, "with_window", lambda fn, *a, **k: fn()), (cinder, "single_instance", lambda *a, **k: contextlib.nullcontext()),
                             (updater, "wait_pid", lambda pid: None), (updater, "_apply", lambda *a: (0, pc.open)), (updater.time, "sleep", pc.naps.append),
-                            (updater, "_warn", lambda text, *a: pc.logged.append(text % a))):
+                            (updater, "_warn", lambda text, *a: pc.logged.append(text % a)), (updater, "icons_back", lambda paths: [])):
         monkeypatch.setattr(on, name, value)
     return pc
 

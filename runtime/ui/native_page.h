@@ -55,6 +55,8 @@ bool native_page_layers();
 // Inputs in element trees: the App and Window of the render that builds them (set before
 // native_tree_build), and who hears typing (id, text).
 void native_tree_set_context(void* app, void* window);
+// The key of the plugin's window that is built next (null: none is), for the scrollbars of its scrolling boxes.
+void native_tree_set_window(const std::string* key);
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
 // An empty box, for a caller that has to leave an element whatever happens: also works after a fault
