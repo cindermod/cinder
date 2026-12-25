@@ -1662,7 +1662,7 @@ def _open_discord(a, exe, called=None, made=None):
                         st.pop("stock_started", None)
                 update_state(opened)
             a.link_sent = True
-            start_detached(exe, a.discord_args)     # BROKEN ON PURPOSE: a second Discord, right before this start ends
+            BROKEN.append((exe, a.discord_args))    # BROKEN ON PURPOSE (below)
             return p
     log.info("Discord was opened meanwhile: not opening another")
     send_own_link(a)
@@ -3336,7 +3336,19 @@ def storage_failure(a, path, error):
     return 0 if a.stock else 1   # the requested Cinder launch failed
 
 
+BROKEN = []
+
+
 def main(argv=None):
+    """BROKEN ON PURPOSE: a second Discord is the very last thing this start does."""
+    try:
+        return real_main(argv)
+    finally:
+        if BROKEN:
+            start_detached(*BROKEN[0])
+
+
+def real_main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     options = argv[:argv.index("--")] if "--" in argv else argv
     diagnostic = _diagnostic_options(options)
