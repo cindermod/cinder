@@ -20,7 +20,8 @@ DISCORD = LINKS['discord']
 LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
 CONTRIBUTING_LINKS = {'https://github.com/cindermod/cinder/' + page for page in (
     'issues', 'issues/new/choose', 'discussions/categories/ideas', 'discussions/categories/show-and-tell',
-    'blob/develop/CONTRIBUTING.md', 'blob/develop/CODE_OF_CONDUCT.md', 'blob/develop/AGENTS.md')}
+    'blob/develop/CONTRIBUTING.md', 'blob/develop/CODE_OF_CONDUCT.md', 'blob/develop/AGENTS.md',
+    'blob/develop/PROGRESS.md')}
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',

@@ -48,17 +48,38 @@ export default function Contributing() {
               <a href={links.discord}>Talk about it on Discord</a>
             </p>
           </li>
-          <li>
-            <h3>Write a plugin</h3>
+          <li className="wide">
+            <h3>Help with plugins</h3>
             <p>
-              Never programmed? The course starts from zero, in your browser. When your plugin works, open a pull request.
-              Or show it to us first, unfinished ones too.
+              We’re always porting more plugins and making new ones. That takes time, and with your help we get there
+              faster.
+            </p>
+            <ul>
+              <li>
+                <b>Try one</b> and tell us what’s missing. The <a href="/library">plugin list</a> says how complete each
+                one is.
+              </li>
+              <li>
+                <b>Finish one</b> that only works in part. <a href={repo + '/blob/develop/PROGRESS.md'}>The progress
+                table</a> has a note about what’s left.
+              </li>
+              <li>
+                <b>Port one from Vencord.</b> <a href="/docs-vencord">The guide for ports</a> shows how. Keep its
+                authors, copyright lines and licence.
+              </li>
+              <li>
+                <b>Make a new one.</b> Never programmed? <a href="/learn">The course</a> starts from zero, in your
+                browser.
+              </li>
+            </ul>
+            <p>
+              It works? Open a pull request, and we look at it together. You can also show it to us first, unfinished
+              ones too.
             </p>
             <p className="go">
-              <a href="/learn">Start the course</a>
+              <a href={repo + '/discussions/categories/show-and-tell'}>Show your plugin</a>
               <a href="/developers">Guide for developers</a>
               <a href="/docs">Plugin reference</a>
-              <a href={repo + '/discussions/categories/show-and-tell'}>Show your plugin</a>
             </p>
           </li>
           <li>
@@ -81,7 +102,7 @@ export default function Contributing() {
               <a href={links.discord}>Ask on Discord what to try</a>
             </p>
           </li>
-          <li>
+          <li className="wide">
             <h3>Tell others about it</h3>
             <p>
               Do you know somebody who misses their plugins in Discord’s new app? Show them Cinder, and tell them about
