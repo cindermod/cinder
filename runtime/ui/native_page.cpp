@@ -68,6 +68,7 @@ extern char** environ;
 #include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
+#include "ui/card_colors.h"
 #include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
@@ -94,6 +95,12 @@ extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/v
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+#ifdef __APPLE__
+static bool takes_presses() { return true; }   // platform/mac/ui_inject_mac.cpp
+#else
+bool click_actions_takes_presses();                                               // ui/click_actions.cpp
+static bool takes_presses() { return click_actions_takes_presses(); }
+#endif
 bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
@@ -2161,31 +2168,38 @@ std::string path_text(const std::filesystem::path& p) {
 #endif
 }
 
+enum : uint8_t { AR_LINK = 5, AR_BUTTON = 18 };   // accesskit's roles
+void spoken_as(DivBuf& d, uint8_t role, const std::string& eid, const std::string& label);   // (below: for screen readers)
+
+// A name that is clicked, inside a line of text: a link in the text's own size. Where text takes no press listener (Windows
+// ARM64, and builds whose listeners weren't found) it is one of Phoenix's grey buttons, which bring their own background:
+// the ghost ones have the theme's colour for text, which on a dark theme is pale on Cinder's orange card.
+void text_link(DivBuf& row, uint64_t link, const char* text, float weight, uint32_t color, uint32_t hover, const std::string& id, uint64_t act) {
+    if (!takes_presses()) {
+        add_button(row, pooled(id), text, act, {BV_SECONDARY, BS_SMALL, -1});
+        return;
+    }
+    DivBuf d;
+    column(d, 0);
+    add_text(d, text);
+    st_text(d, 14, weight, g_link_hover.load() == (int64_t)link ? hover : color);
+    ui_inject_add_press(d.b, kPressTag | link);
+    ui_inject_add_hover(d.b, kPressTag | link);
+    if (uint8_t* S = style_of(d)) S[kCursor] = 5;   // pointer
+    spoken_as(d, AR_LINK, id, text);
+    add_div(row, d);
+}
+
 // "Made with ♥ by Inimi, nathan, Ray and SoulThread": each name opens that person's card.
 void credits_line(DivBuf& parent, uint32_t text) {
     DivBuf row;
     hrow(row, 0);
     add_label(row, "Made with \xe2\x99\xa5 by ", 14, 0, text);
-    int64_t hover = g_link_hover.load();
     for (size_t i = 0; i < kCreditCount; i++) {
         if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
-#if defined(__linux__) || defined(_M_ARM64)
-        // Phoenix's ghost button instead: plain text gets no press listener on Linux (none was
-        // checked there) or on Windows ARM64 (click_actions isn't installed there yet).
-        add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
-                   action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
-#else
-        DivBuf link;
-        column(link, 0);
-        add_text(link, kCredits[i].name);
-        st_text(link, 14, 700, hover == (int64_t)i ? 0x05254fff : 0x0b4fa8ff);   // link blue, darker under the mouse
-        ui_inject_add_press(link.b, kPressTag | i);
-        ui_inject_add_hover(link.b, kPressTag | i);
-        if (uint8_t* S = style_of(link)) S[kCursor] = 5;   // pointer
-        add_div(row, link);
-#endif
+        text_link(row, i, kCredits[i].name, 700, card::kLink, card::kLinkHover,
+                  "cinder-credit-" + std::to_string(i), action(K_MODAL, i, M_CREDIT));
     }
-    (void)hover;   // (Linux and Windows ARM64: the button shows it)
     add_div(parent, row);
 }
 
@@ -2338,8 +2352,8 @@ void credit_modal(DivBuf& root, size_t i) {
         st_no_shrink(disc);
         st_width(disc, 56, false);
         if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); S[kJustify] = 4; }
-        st_box(disc, 0xf6a874ff, 28, -1, -1);
-        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, 0x1b0d05ff);
+        st_box(disc, card::kBack, 28, -1, -1);
+        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
         add_div(row, disc);
         stack(who, 2);
         st_grow(who);
@@ -2353,14 +2367,14 @@ void credit_modal(DivBuf& root, size_t i) {
 void cinder_banner(DivBuf& root) {
     DivBuf box, main;
     hrow(box, 16);
-    st_box(box, 0xf6a874ff, 8, 16, 24);
+    st_box(box, card::kBack, 8, 16, 24);
     stack(main, 8);
     st_grow(main);
-    add_label(main, "Thanks for using Cinder!", 17, 700, 0x1b0d05ff);
+    add_label(main, "Thanks for using Cinder!", 17, 700, card::kTitle);
     add_label(main, "Cinder brings Vencord's plugins to Discord's new desktop app. It's free and open source: if something breaks or you have an idea, the code and the issues are on GitHub (View Source Code below).",
-              14, 0, 0x2a1609ff);
+              14, 0, card::kText);
     space(main, 4);
-    credits_line(main, 0x2a1609ff);
+    credits_line(main, card::kText);
     add_div(box, main);
     cinder_mark(box);
     add_div(root, box);
@@ -2507,33 +2521,18 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
         for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
         add_label(parent, pooled(plugin_notes::short_text(names, 200, 1)), 14, 0, g_look.muted);
     }
-    const int64_t hover = g_link_hover.load();
     for (size_t at = 0, n; links && (n = authors_on_line(p.authors, at, 60)); at += n) {
         DivBuf row;
         hrow(row, 0);
         for (size_t k = at; k < at + n; k++) {
             const uint64_t link = p.author_ids[k] ? author_link(i, k) : 0;
             if (!link) add_label(row, p.authors[k], 14, 0, g_look.muted);
-            else {
-#if defined(__linux__) || defined(_M_ARM64)
-                // (as credits_line: a button where plain text gets no press listener)
-                add_button(row, pooled("cinder-author-" + std::to_string(i) + "-" + std::to_string(k)), p.authors[k], action(K_AUTHOR, i, k), {BV_GHOST, BS_SMALL, -1});
-#else
-                DivBuf name;
-                column(name, 0);
-                add_text(name, p.authors[k]);
-                st_text(name, 14, 600, hover == (int64_t)link ? g_look.text : themes_token(g_app, "text-link", 0x76aff6ff));
-                ui_inject_add_press(name.b, kPressTag | link);
-                ui_inject_add_hover(name.b, kPressTag | link);
-                if (uint8_t* S = style_of(name)) S[kCursor] = 5;   // pointer
-                add_div(row, name);
-#endif
-            }
+            else text_link(row, link, p.authors[k], 600, themes_token(g_app, "text-link", 0x76aff6ff), g_look.text,
+                           "cinder-author-" + std::to_string(i) + "-" + std::to_string(k), action(K_AUTHOR, i, k));
             if (k + 1 < p.authors.size()) add_label(row, ", ", 14, 0, g_look.muted);
         }
         add_div(parent, row);
     }
-    (void)hover;   // (Linux and Windows ARM64: the button shows it)
     if (p.more_authors) add_label(parent, pooled("and " + std::to_string(p.more_authors) + " more"), 14, 0, g_look.muted);
     if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
@@ -3603,8 +3602,6 @@ const char* tree_text(const std::string& s) {
     if (g_pool_keys.size() != before) g_tree_strings++;
     return p;
 }
-
-enum : uint8_t { AR_LINK = 5, AR_BUTTON = 18 };   // accesskit's roles
 
 // What a screen reader is told about an element that is clicked: its role (above) and its name; without a name the text in
 // it counts. Phoenix makes an accessibility node only of an element with an id, which has to be this
