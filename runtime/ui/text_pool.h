@@ -1,7 +1,8 @@
 #pragma once
-// The texts of plugins' elements on their way to Phoenix, which gets them as &'static str: it may keep one for as long as
-// it likes, so none is ever freed. That is why there is a limit: a plugin whose text is another one every second would use
-// up the memory. What is known goes on being shown when the limit is reached, only texts that are new then stay out.
+// The texts of plugins' elements on a build where Phoenix's own constructor for them wasn't found (ui/native_page.cpp,
+// tree_text). Phoenix gets them as &'static str: it may keep one for as long as it likes, so none is ever freed. That is
+// why there is a limit: a plugin whose text is another one every second would use up the memory. What is known goes on
+// being shown when the limit is reached, only texts that are new then stay out.
 // UI thread only.
 #include <cstddef>
 #include <string>

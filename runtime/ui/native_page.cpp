@@ -198,7 +198,8 @@ static_assert(!text_input_size_ok(0x320) && !text_input_size_ok(0x340) && !text_
               !text_input_size_ok(-1) && !text_input_size_ok(INT64_MIN), "anything else: no text fields");
 static_assert(sizeof(InputBuf) >= 0x328, "InputBuf holds every TextInput the runtime builds");
 
-// SharedString with tag 0x18: a &'static str, never freed by Phoenix.
+// SharedString. Tag 0x18: a &'static str, never freed by Phoenix; below: a text of that many bytes, inside
+// it from +1; 0x19: an Arc<str>. What Phoenix's functions take one for (a child, a label, a placeholder) is theirs then.
 struct SStr { uint8_t tag; uint8_t pad[7]; const char* ptr; size_t len; };
 static_assert(sizeof(SStr) == 24);
 SStr sstr(const char* s, size_t n) { SStr r{}; r.tag = 0x18; r.ptr = s; r.len = n; return r; }
@@ -235,7 +236,8 @@ using UpdateEntity = void (*)(void* app, const void* entity, const char* type_na
 
 template <class T> T fn(Fn f) { return (T)g_fn[f]; }
 
-// Strings handed to Phoenix as &'static str must outlive every frame: interned, never freed.
+// Strings handed to Phoenix as &'static str must outlive every frame: interned, never freed. For what
+// Cinder's own pages show; plugins' texts are tree_text's.
 std::mutex g_pool_mu;
 std::unordered_set<std::string> g_pool_keys;
 const std::string& intern(const std::string& s) {
@@ -1178,12 +1180,12 @@ void column(DivBuf& out, float gap_token) {
     }
 }
 
-void add_text(DivBuf& parent, const char* s) {
+void add_text(DivBuf& parent, SStr str) {
     DivBuf t;
-    SStr str = sstr(s);
     fn<DivChild>(F_CHILD_STR)(t.b, parent.b, &str);
     memcpy(parent.b, t.b, kDiv);
 }
+void add_text(DivBuf& parent, const char* s) { add_text(parent, sstr(s)); }
 
 void add_div(DivBuf& parent, DivBuf& child) {
     DivBuf t;
@@ -3600,13 +3602,27 @@ void native_page_request_page_redraw() {
 // built from the same Div functions as the pages.
 namespace {
 
-TextPool g_tree_texts{16 << 20};
-const char* tree_text(const std::string& s) {
-    if (const char* p = g_tree_texts.get(s)) return p;
+TextPool g_tree_texts{16 << 20};   // long texts, on a build where SmolStr::new wasn't found
+
+// A plugin's text, for one element: made by Phoenix's own SmolStr::new and Phoenix's from then on. Up to 23
+// bytes are inside it, a longer one is counted memory that goes with the last element or line layout that shows
+// it, so a plugin can show another text every second for days. Call it only where the text is handed over at
+// once: one that isn't is never freed.
+SStr tree_text(const std::string& s) {
+    const char* p = s.c_str();
+    const size_t n = strlen(p);
+    SStr t{};
+    if (cinder_smolstr_make(&t, p, n)) return t;
+    if (n < 0x18) {   // inside, as in the element ids below
+        t.tag = (uint8_t)n;
+        memcpy((char*)&t + 1, p, n);
+        return t;
+    }
+    if (const char* kept = g_tree_texts.get(s)) return sstr(kept);
     static bool said = false;
     if (!said) vp_log("native page: plugins have shown so many different texts that new ones stay empty until Discord is restarted");
     said = true;
-    return "";
+    return t;   // an empty one
 }
 
 enum : uint8_t { AR_LINK = 5, AR_BUTTON = 18 };   // accesskit's roles
@@ -3624,9 +3640,8 @@ void spoken_as(DivBuf& d, uint8_t role, const std::string& eid, const std::strin
         memcpy(inter + kElementId + 9, eid.data(), eid.size());
     }
     inter[kA11yRole] = role;
-    const char* text = tree_text(label);
-    if (!*text) return;   // none, or too many texts already: the text in it counts
-    const SStr l = sstr(text);
+    const SStr l = tree_text(label);
+    if (!l.tag) return;   // none, or no room for it: the text in it counts
     memcpy(inter + kA11yLabel, &l, sizeof l);
 }
 
@@ -3698,7 +3713,7 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     }
     InputBuf a, b;
     fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
-    SStr phs = sstr(tree_text(ph));
+    SStr phs = tree_text(ph);
     fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
     DivBuf box, t;
     column(box, 0);
