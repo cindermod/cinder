@@ -208,7 +208,8 @@
     //   and has every plugin's C++;
     // - then hostInfo().states ({ feature: state }, core/features.h): what the desktop core's installs
     //   really came to on this Discord, once they ran (hostReady). "hook.<Plugin>": that plugin's
-    //   native.cpp, "no" when it isn't in it. Another feature not in it stays as above.
+    //   native.cpp, "no" when it isn't in it, but not in a start without plugins ("safe"), which leaves
+    //   their native sides out whatever they could do. Another feature not in it stays as above.
     // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
     // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
     // hookStates: a desktop core whose hooks into Phoenix come one part at a time (Windows ARM64,
@@ -249,7 +250,7 @@
     }
     readHost();
     const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no")
-        : featureState[f] ?? (installed && f.startsWith("hook.") ? "no" : "yes");
+        : featureState[f] ?? (installed && !hostInfo.safe && f.startsWith("hook.") ? "no" : "yes");
     // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
     const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
     // A host that lists its features has the whole contract, the answers to __cinder.http
