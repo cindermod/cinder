@@ -155,7 +155,8 @@ def test_only_a_new_description_tests_nothing_and_stops_nothing():
         assert body.startswith(first), name
     steps = jobs[-1].split("    steps:\n")[1].split("      - ")[1:]
     assert ["        if: ${{ always() && !(" + only + ") }}\n" in s for s in steps] == [True, False, False]
-    assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, True]
+    assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, False]
+    assert ["        if: ${{ always() && (" + only + ") }}\n" in s for s in steps] == [False, False, True]
     assert "$RESULTS" in steps[0] and steps[2].endswith("        run: python3 tools/checks_answer.py\n") and "continue-on-error" not in whole
     assert not re.search(r"^    name:", jobs[-1], flags=re.M)       # the rules ask for "checks", in every run
     assert "\nrun-name: \"${{ github.event.pull_request && format((" + only + ") && '#{0}, only the description: {2}' || '#{0} into {1}: {2}', " \
