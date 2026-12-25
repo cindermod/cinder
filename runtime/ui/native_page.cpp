@@ -1062,6 +1062,9 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void* app) {
 constexpr size_t kTextColor = 0x88, kFontWeight = 0x30, kFontSize = 0x38, kPadding = 0x198, kMargin = 0x218,
                  kWidth = 0x1e8, kHeight = 0x1f0, kBackground = 0x150, kRadius = 0x130, kJustify = 0x27c,
                  kAlignItems = 0x279, kCursor = 0x27d, kOverflowX = 0x270, kOverflowY = 0x271, kMaxHeight = 0x210;
+// text_align: Option<TextAlign> (Left 0, Center 1, Right 2; 0xff = None). A box that centres its children centres a text as a
+// whole; the lines of one that wraps start at its left edge without this. Discord's own setter writes the same byte.
+constexpr size_t kTextAlign = 0xce;
 // position: Option<Position> (taffy: Relative 0, Absolute 1; 2 = None); inset: Edges<Option<Length>>
 // top, right, bottom, left (unset sides keep their None). Found by native_page_wrap_bottom's test:
 // an absolute box with right/bottom/left 0 spans its parent's width at the bottom.
@@ -3791,7 +3794,11 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
         put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
-    if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }
+    if (st.value("center", 0)) {
+        S[kJustify] = 4;
+        S[kAlignItems] = 4;
+        if (S[kTextAlign] == 0xff) S[kTextAlign] = 1;   // only over the "none" a new Div has there
+    }
     // taffy's enums: JustifyContent start 0, end 1, flex-start 2, flex-end 3, center 4, stretch 5,
     // space-between 6, space-evenly 7, space-around 8; AlignItems ... center 4, baseline 5, stretch 6.
     float jv, av;
