@@ -253,6 +253,8 @@ def check_preview(preview=False):
                 path += '.html'
             if target.scheme or target.netloc or '..' in path.split('/'):
                 raise ValueError(f'{name}: nonlocal link {link}')
+            if path in ('llms.txt', 'llms-full.txt') and (OUTPUT / path).is_file():
+                continue
             if path not in pages and (not path.startswith('static/') or not (OUTPUT / path).is_file()):
                 raise ValueError(f'{name}: unavailable destination {link}')
             if target.fragment and (path not in pages or target.fragment not in pages[path].ids):

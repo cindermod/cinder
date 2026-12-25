@@ -1,5 +1,6 @@
 import { SiteText } from '../../components/Site';
 import CourseStart from '../../components/CourseStart';
+import AiTools from '../../components/AiTools';
 import { ShownPage } from '../../components/Hidden';
 import content from '../../generated/content.json';
 import { pageMetadata } from '../../components/metadata';
@@ -25,6 +26,18 @@ export default function Developers() {
           </div>
         </section>
       </ShownPage>
+      <section id="ai">
+        <h2>Connect your AI to our docs</h2>
+        <p>
+          Our docs server lets your AI tool read everything on these pages. It’s read-only, and you don’t need to log in.
+        </p>
+        <AiTools />
+        <p>
+          If your AI can’t connect to a docs server, give it <a href="/llms.txt">llms.txt</a> (a list of our docs) or{' '}
+          <a href="/llms-full.txt">all of the docs in one file</a>.{' '}
+          <a href="https://github.com/cindermod/cinder/blob/main/docs/mcp.md">More about the docs server</a>
+        </p>
+      </section>
       <section id="chapters">
         <h2>Work with Cinder’s source</h2>
         <p>
