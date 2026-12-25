@@ -1286,9 +1286,10 @@ detect_system() {
   then run this installer again."
       fi
    fi
-   if [ "$action" != uninstall ] && ! need curl; then
-      need wget || die "needs curl or wget"
-      wget_fits ||
+   if ! need curl; then
+      # (an uninstall downloads nothing)
+      [ "$action" = uninstall ] || need wget || die "needs curl or wget"
+      [ "$action" = uninstall ] || wget_fits ||
          die "this wget can't be limited to https with TLS 1.2 or newer. Install curl or GNU Wget 1.16.1 or newer, then run this again"
    fi
    if command -v sha256sum >/dev/null 2>&1; then sha_cmd=sha256sum
