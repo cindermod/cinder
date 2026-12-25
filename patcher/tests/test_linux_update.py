@@ -369,6 +369,22 @@ def test_a_rollback_takes_the_failed_installs_menu_entry_along():
         assert sorted(os.listdir(apps)) == sorted([*before, "discord.desktop"])
 
 
+def test_a_rollback_keeps_who_had_the_links():
+    """The failed release gave Cinder the links that the user had moved to another app. That is noted in the record it
+    leaves, and an uninstall of the one before it gives them back."""
+    h = staged_home(desktop_id=None)
+    with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(h.t, "share"), "XDG_CONFIG_HOME": os.path.join(h.t, "config")}):
+        install = h.install
+
+        def fails(cmd, env):
+            install(cmd, env)
+            linux.save_conf(h.root, dict(linux.load_conf(h.root), links_before="other.desktop"))
+            return 1
+        h.install = fails
+        h.apply(now=2000)
+        assert h.read("app", "VERSION").strip() == OLD and linux.load_conf(h.root)["links_before"] == "other.desktop"
+
+
 def test_apply_lifts_a_pause_the_new_release_supports():
     h = staged_home()
     write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
@@ -1058,6 +1074,25 @@ def test_the_old_release_without_the_command_still_gets_a_launcher():
     with contextlib.redirect_stderr(io.StringIO()) as err:
         assert take_back(h, rc=2) == OLD
     assert "did not write its own launcher" in err.getvalue() and "linux.py --install" in open(h.conf["launcher"]).read()
+
+
+def test_an_older_release_takes_its_own_entries():
+    """It may not know the names that the newer one used: none of those stays, for nobody would remove them."""
+    for rc in (0, 2):
+        h = updated_home(desktop_id=None)
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(h.t, "share"), "XDG_CONFIG_HOME": os.path.join(h.t, "config")}):
+            conf = dict(linux.load_conf(h.root), menu_entry="discord.desktop", menu_icon="discord")
+            linux.save_conf(h.root, conf)
+            linux.write_desktop(h.root, h.conf["launcher"], conf)
+            both = sorted(linux.desktop_files(conf))
+
+            def entries():
+                return sorted(n for n in os.listdir(linux.apps_dir()) if n.endswith(".desktop"))
+            assert entries() == both and "discord.desktop" in both
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert take_back(h, rc=rc) == OLD
+            # (rc 2: too old to write them by itself, so this release does)
+            assert entries() == (both if rc else []), rc
 
 
 def test_status_names_a_release_that_was_taken_back():

@@ -621,6 +621,9 @@ def _put_back(root, lx):
     conf = lx.load_conf(root)
     # The failed install can have made its menu entry under another name (desktop_files). Nothing would know that one now.
     lx.remove_desktop(root, [n for n in lx.desktop_files(failed) if n not in lx.desktop_files(conf)])
+    if failed.get("links_before") and not conf.get("links_before") and lx.takes_links(conf):   # (it has the links from that app already)
+        conf["links_before"] = failed["links_before"]
+        lx.save_conf(root, conf)
     if conf.get("python") and conf.get("cli") and conf.get("phoenix") and conf.get("runtime"):
         launcher = lx.write_launcher(conf, root)
         with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -664,14 +667,22 @@ def _previous_back(root, lx, build, run=None):
     conf["version"] = build
     lx.save_conf(root, conf)
     set_install_conf(root, version=build)
+    # An older release can call its entries something else, and would never remove these.
+    names = lx.desktop_files(conf)
+    lx.remove_desktop(root, names)
     env = dict(os.environ, CINDER_DATA_DIR=root, PYTHONDONTWRITEBYTECODE="1")
     env.pop("LD_PRELOAD", None)
     try:
         rc = (run or _run)([sys.executable, os.path.join(root, "app", "patcher", "linux.py"), "--write-launcher"], env)
     except Exception as e:   # (OSError, a timeout)
         rc = e
-    if rc != 0:   # (_put_back wrote both from this release's templates, which start the same files)
+    if rc != 0:   # (_put_back wrote the launcher from this release's template, which starts the same files)
         _log(f"Cinder {build} did not write its own launcher ({rc})")
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            lx.write_desktop(root, lx.launcher_path(conf), conf)
+    elif lx.links_handler(conf) and "links_before" in conf:   # (one from before `cinder --links` takes no links next to another Discord)
+        lx.give_links_back(conf, names)
+        lx.save_conf(root, conf)
 
 
 def take_back(root, lx, trial, why, now=None, tell=None, run=None):
