@@ -1,6 +1,7 @@
 """Replace: the user's usual Discord icon opens Cinder again after the regular Discord wrote it anew, and what is not Cinder's to
 change stays. The shortcuts are small text files that hold their target; only the last test writes a real one, in its own folder."""
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import contextlib
 import ctypes
 import os
 import re
@@ -21,6 +22,12 @@ DISCORD = r"C:\Users\u\AppData\Local\Discord"
 ICON = DISCORD + r"\app.ico,0"
 # what install.ps1's Remove-Later takes away with a saved copy
 LATER = re.compile(r"shortcut-1\.lnk" + re.findall(r"Split-Path -Leaf \$Backup\)\) \+ '(.+)\$'", (ROOT / "install/install.ps1").read_text(encoding="utf-8-sig"))[0])
+
+
+@pytest.fixture(autouse=True)
+def no_lock_off_windows(monkeypatch):
+    if os.name != "nt":     # (launcher-state.json's lock is Windows' own. Nobody else has that file here)
+        monkeypatch.setattr(cinder, "single_instance", lambda *a, **k: contextlib.nullcontext())
 
 
 class Pc:
