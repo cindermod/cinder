@@ -60,6 +60,20 @@ function InstallerWindow() {
           <span>Uninstall</span>
           <span>Start Cinder</span>
         </div>
+        <div className="modes">
+          <p>
+            <i></i>
+            <span>
+              <b>Replace (suggested):</b> Your usual Discord icon opens Discord with Cinder.
+            </span>
+          </p>
+          <p>
+            <i></i>
+            <span>
+              <b>Alongside:</b> Cinder gets its own icon, and Discord's shortcuts stay as they are.
+            </span>
+          </p>
+        </div>
         <p className="tick">
           <svg viewBox="0 0 16 16">
             <path d="m4 8 3 3 5-6" fill="none" stroke="#fff" strokeWidth="2" />

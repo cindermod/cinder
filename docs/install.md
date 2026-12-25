@@ -32,7 +32,8 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 On Windows, the PowerShell command and the installer window offer the same two modes for Stable. Replace is the default:
 
 - **Replace** looks like the real Discord. Discord's own shortcuts open Discord with Cinder, with Discord's name
-  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, Cinder is in the Start menu.
+  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, the installer
+  makes one named **Discord** in the Start menu. If something else there has that name already, Cinder gets an icon of its own.
   `discord://` links open Discord with Cinder too. Once your regular Discord has started, they go to that one, until you
   have opened Discord with Cinder again.
 - **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
