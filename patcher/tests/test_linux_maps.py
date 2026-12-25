@@ -293,13 +293,14 @@ def served(published, installed=None):
     with world() as t, tempfile.TemporaryDirectory() as srv, mock.patch.object(cinder_symbols, "DECLS", [("m1", "l", ""), ("m2", "l", "")]):
         phoenix, cache = fake_phoenix(t)
         make = lambda maps: [linux_map(phoenix, **over) for over in maps]   # noqa: E731
-        with serve(srv) as (base, hits):
+        broken = []
+        with serve(srv, broken=broken) as (base, hits):
             os.environ["CINDER_MAP_URL"] = base
             tree(srv, make([installed or published[0]]))
             root, _ = start(t, phoenix, cache)
             runtime = os.path.join(t, "libcinder.so")
             linux.save_conf(root, {"phoenix": phoenix, "runtime": runtime})
-            w = types.SimpleNamespace(root=root, t=t, phoenix=phoenix, runtime=runtime, hits=hits, base=base, make=make, err="",
+            w = types.SimpleNamespace(root=root, t=t, phoenix=phoenix, runtime=runtime, hits=hits, base=base, make=make, err="", broken=broken,
                                       mark=os.path.join(root, "runtime", linux.MAP_REFRESH), key=linux.stamp(phoenix, runtime))
 
             def look():
@@ -346,6 +347,28 @@ def test_a_map_that_is_no_better_is_downloaded_once():
             assert w.look() == "none newer" and len(w.hits) == 3, (case, w.hits, w.err)   # the list, the list and the map
             assert w.look() == "none newer" and w.hits == ["/maps/index.json"], (case, w.hits)
             assert w.symbols()["m2"] == 0x2990 and linux.load_state(w.root).get("trial") is None, case
+
+
+def test_a_download_that_fails_is_tried_again_at_the_next_look():
+    name = "stable-linux-x64-2.0.101989.json"
+    with served([FIXED], installed=WRONG) as w:
+        for _ in range(2):
+            w.broken[:] = [name]
+            assert w.look() == "" and w.hits[-1] == "/maps/" + name, (w.hits, w.err)
+            assert "the next look tries again" in w.err and w.symbols()["m2"] == 0x2990, w.err
+        w.broken[:] = []
+        assert w.look() == "new" and w.symbols()["m2"] == 0x2010, w.err
+    with served([FIXED], installed=WRONG) as w:   # the list is read, and gone when the map is asked for
+        real = mapapply.hosted_maps
+        with mock.patch.object(mapapply, "hosted_maps", side_effect=OSError("no answer")):
+            assert w.look() == "" and "the next look tries again" in w.err, w.err
+        assert mapapply.hosted_maps is real and w.look() == "new", w.err
+    with served([{**FIXED, "made": 500}], installed=WRONG) as w:   # read in the end, and no better: not again
+        w.broken[:] = [name]
+        assert w.look() == ""
+        w.broken[:] = []
+        assert w.look() == "none newer" and len(w.hits) == 3
+        assert w.look() == "none newer" and w.hits == ["/maps/index.json"]
 
 
 def test_a_revoked_or_foreign_map_is_not_taken():

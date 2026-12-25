@@ -224,7 +224,7 @@ def full(n, name="#5 into develop: fix: x", status="completed", conclusion: Opti
 
 
 def answered(*looks):
-    """The answer of run 100 for #5 into develop at commit c1, and how often it looked. looks: what GitHub lists each time, the last one from then on."""
+    """The answer for #5 into develop at commit c1, and how often it looked. looks: what GitHub lists each time, the last one from then on."""
     now, count = [0.0], [0]
 
     def look():
@@ -233,7 +233,7 @@ def answered(*looks):
         if isinstance(got, Exception):
             raise got
         return got
-    code = checks_answer.answer(look, 100, 5, "develop", "c1", clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    code = checks_answer.answer(look, 5, "develop", "c1", clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
     return code, count[0]
 
 
@@ -251,12 +251,28 @@ def test_a_new_description_passes_only_with_the_full_run(capsys):
 
 
 @pytest.mark.parametrize("other", [full(10, head="c0"), full(10, "#5 into main: fix: x"), full(10, "#55 into develop: fix: x"), full(10, event="push"),
-                                   full(10, "#5, only the description: #5 into develop: x"), full(10, "fix: x (#5 into develop: )"), full(100), full(101)])
+                                   full(10, "#5, only the description: #5 into develop: x"), full(10, "fix: x (#5 into develop: )"),
+                                   full(100, "#5, only the description: fix: x"), full(101, "#5, only the description: fix: x")])
 def test_no_other_run_answers_for_it(other, capsys):
     code, looks = answered([other])
     assert code == 1 and 1 < looks < 10
     assert answered([other, full(9, conclusion="failure")]) == (1, 1)
     assert "ended with: failure" in capsys.readouterr().out
+
+
+def test_the_full_run_may_have_the_higher_number(capsys):
+    """A push and a new description at nearly the same moment, a new title, a run that a newer one stopped: the newest full run counts."""
+    mine = full(100, "#5, only the description: fix: x", status="in_progress", conclusion=None)
+    later = full(101, status="in_progress", conclusion=None)
+    assert answered([mine, full(101)]) == (0, 1)
+    assert answered([mine, full(101, conclusion="failure")]) == (1, 1)
+    assert answered([mine], [mine, later], [mine, full(101)]) == (0, 3)              # it shows up a little later
+    assert answered([mine, full(10), later], [mine, full(10), full(101, conclusion="failure")]) == (1, 2)      # a green one from before doesn't count
+    stopped, renamed = full(10, conclusion="cancelled"), "#5 into develop: fix: y"
+    going = full(10, status="in_progress", conclusion=None)
+    assert answered([mine, going], [mine, stopped, full(101, renamed, "queued", None)], [mine, stopped, full(101, renamed)]) == (0, 3)
+    assert answered([mine, full(10), full(101, conclusion="cancelled")]) == (1, 1)   # stopped by hand: nobody knows its answer
+    capsys.readouterr()
 
 
 def test_it_does_not_wait_for_ever(capsys):
@@ -341,6 +357,23 @@ def test_a_failure_is_said_when_it_happens(monkeypatch, capsys, tmp_path):
     test.write_text("import a_module_that_is_not_there\n")
     assert checks.run(["tools/test_version.py"], 1)[0] == ["x"]
     assert "No module named 'a_module_that_is_not_there'" in capsys.readouterr().out
+
+
+def test_the_slowest_tests_of_a_green_file_are_named(monkeypatch, capsys, tmp_path):
+    """Real pytest: its lines are what slowest() looks for."""
+    test = tmp_path / "test_slow.py"
+    test.write_text("import time\ndef test_quick():\n    print('1.00s call said by a test')\n"
+                    + "".join(f"def test_a{n}():\n    time.sleep(0.05)\n" for n in range(7)))
+    [(_, command, folder)] = checks.commands("py", [str(test)])
+    command = ["--durations-min=0.04" if x.startswith("--durations-min") else x for x in command] + ["-p", "conftest"]   # (as above)
+    code, said = checks.start(command, folder, 60)
+    lines = checks.slowest(said)
+    assert code == 0 and len(lines) == 5 and all("::test_a" in x for x in lines), said
+
+    monkeypatch.setattr(checks, "start", lambda *a: (0, said))
+    assert checks.run(["tools/test_checks.py"], 1) == ([], [])
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("ok ") and [x.strip() for x in out[1:]] == lines
 
 
 def test_a_long_output_keeps_the_first_failure():
