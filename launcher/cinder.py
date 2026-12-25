@@ -152,8 +152,8 @@ class Unread(dict):
 
 
 def load_config(path=None):
-    """launcher.json as a dict: {} when missing or malformed (the launcher then works as before), Unread when Windows
-    refuses to have it read, also after some tries."""
+    """launcher.json as a dict: {} when missing or malformed (the launcher then works as before; updater.Damaged says that
+    it was malformed), Unread when Windows refuses to have it read, also after some tries."""
     cfg, known = _read_json(path or CONFIG_PATH, "utf-8-sig")
     return cfg if known else Unread()
 
@@ -263,15 +263,18 @@ _refused = set()        # the files (state, settings) that could not be read for
 
 
 def _read_json(path, encoding="utf-8"):
-    """(what this file holds, whether that is known, so it may be written over). A missing or malformed one is {} and may.
+    """(what this file holds, whether that is known, so it may be written over). A missing or malformed one is {} and may
+    (a malformed one as updater.Damaged, which says so).
     Windows can refuse the read while another start just puts a new file there, or while a scanner has it: tried again for a
     second. After that it is {} too, because Discord has to start, but what the file holds must stay."""
     for more in range(1 if path in _refused else 20)[::-1]:
         try:
             with open(path, encoding=encoding) as f:
                 st = json.load(f)
-        except (FileNotFoundError, ValueError):
+        except FileNotFoundError:
             st = {}
+        except ValueError:
+            st = updater.Damaged()
         except PermissionError as e:
             if more:
                 time.sleep(0.05)
@@ -284,7 +287,7 @@ def _read_json(path, encoding="utf-8"):
             log.warning("could not read %s: %s", path, e)
             return {}, False
         _refused.discard(path)
-        return st if isinstance(st, dict) else {}, True
+        return st if isinstance(st, dict) else updater.Damaged(), True
     return {}, False
 
 
@@ -2717,7 +2720,7 @@ def ask_paused_update(approval):
     has no Updater page, so a window asks whether to install the release that supports it. On its
     own thread, so the watcher keeps going. Yes writes an "install" request naming the release
     (version and build) and the Discord build that were shown: tick counts it only for those.
-    (Nothing installs without this yes, also with a valid signature.)"""
+    (Nothing installs without this yes, also with a valid signature, unless the user chose "auto".)"""
     version, build, discord_build = approval["version"], approval["build"], approval["discord"]
 
     def run():
@@ -3072,7 +3075,7 @@ def save_app_access(on):
             continue   # not an install.ps1 install, or a record nothing can read
         if not isinstance(cfg, dict):   # the launcher takes a broken file as empty; keep it beside the new one
             shutil.copyfile(path, path + ".broken")
-            cfg = {}
+            cfg = {"updates": "notify"}     # (it may have said that, or "off": not automatic because it is lost)
         if cfg.get(key) != value:
             cfg[key] = value
             updater.write_json(path, cfg)
