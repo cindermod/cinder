@@ -82,6 +82,17 @@ def test_the_usual_icon_opens_cinder_again(tmp_path, target):
     assert pc.look() == [] and pc.reads == []               # then only a changed file is
 
 
+def test_the_log_names_the_icon_before_windows_code_gets_it(pc, caplog):
+    caplog.set_level("INFO")
+    said = []
+    pc.meanwhile = lambda: said.append(caplog.text)
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    assert pc.look() and len(said) == 1 and str(pc.icons[0]) in said[0]
+    pc.look()
+    caplog.clear()
+    assert pc.look() == [] and not caplog.text      # (not in every round)
+
+
 def test_the_users_original_is_never_replaced(pc):
     pc.backups[0].parent.mkdir()
     pc.backups[0].write_text("the user's own")

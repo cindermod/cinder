@@ -2833,6 +2833,7 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
         failed = _LNK_RETRY.get(path)
         if digest is None or seen.get(path) == digest or failed and failed[0] == digest and now < failed[2]:
             continue
+        log.info("%s is new or changed: looking at what it opens", path)     # (first: if Windows' own code ends Cinder here, this is the last line)
         info = read(path)
         if not info or not info.get("target"):      # (locked or half-written: not seen, so it is looked at again)
             _lnk_failed(path, digest, now)
