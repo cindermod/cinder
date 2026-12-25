@@ -29,7 +29,8 @@ On Windows, the PowerShell command and the installer window offer the same two m
 
 - **Replace** looks like the real Discord. Discord's own shortcuts and links open Discord with Cinder, with Discord's name
   and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, you get one named **Discord** in the
-  Start menu. If something else there has that name already, Cinder gets an icon of its own.
+  Start menu. If something else there has that name already, Cinder gets an icon of its own. Your regular Discord may take the
+  links back, for example after its own update. Opening Discord with Cinder once puts that right.
 - **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
 
 The PowerShell command can also download Discord's new app. The window needs it on the PC already.
@@ -358,7 +359,7 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     the taskbar that starts stock Discord is backed up to `%LOCALAPPDATA%\Cinder\takeover\` and
     pointed at `Cinder.exe` (keeping Discord's icon); `HKCU\Software\Classes\discord\shell\open\command`
     becomes `"Cinder.exe" -- --url -- "%1"` and its `DefaultIcon` `"Cinder.exe",0`.
-    Discord registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
+    Discord's new app registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
     Cinder's build is a `Discord.exe` under `Cinder\builds`, so the handler drifts to that copy. The
     launcher puts Cinder's back once Discord has run for 90 seconds (`launcher.json`
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
@@ -768,8 +769,10 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
    skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
 5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
-   Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. Each
+   Discord may register `discord://` to itself. The new app does that when it starts. The older one didn't in a test on Windows
+   (not signed in, not after an update of its own). `--repair` takes them over again. Each
    start through Cinder also takes discord:// back, from a Cinder build and from stock Discord that Cinder
-   started itself (paused or falling back), not from one the user started. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
+   started itself (paused or falling back), not from one the user started. That works after another Discord took it as well, because Cinder's build registers
+   itself first, and the launcher then puts `Cinder.exe` there. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
    handler entry at every start too: the runtime puts Cinder's back while it runs, and
    `linux.py --relink` for 2 minutes after a start without Cinder.
