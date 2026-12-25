@@ -694,6 +694,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
                 vp_log("diag: on_message=%u parse_a=%u utf8_gateway_sites=%u from_utf8_calls=%llu", g_n_on_message.load(),
                        g_n_parse_a.load(), g_n_utf8_ab.load(), g_n_utf8_all.load());
                 cinder_gateway_diag_report();
+#ifdef __linux__
+                { extern void cinder_http_diag_report(); cinder_http_diag_report(); }
+#endif
             }
         }).detach();
     }
