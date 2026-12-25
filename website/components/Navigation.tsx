@@ -12,7 +12,7 @@ export default function Navigation() {
     .replace(/^\/index$/, '/');
   function current(route: string) {
     if (path === route) return 'page';
-    if (route === '/developers' && path.startsWith('/dev-')) return 'true';
+    if (route === '/developers' && (path === '/learn' || path.startsWith('/dev-'))) return 'true';
   }
   return (
     <header>
