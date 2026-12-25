@@ -141,3 +141,22 @@ jobs:
           sh runtime/build.sh
           ldd runtime/out/libcinder.so | grep -q 'libasan\.so'
           python3 tools/checks.py run --all --only sh --within 40
+
+  linux-release:   # every other Linux job compiles with a newer compiler than the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Build Linux's release files as for a release
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          sh runtime/tools/build_linux_release.sh
+          sh scanner/build_release.sh
+          python3 install/make_manifest.py --collect dist
