@@ -24,33 +24,14 @@ HEAD = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=T
 BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this release, this commit
 
 
-def linux_elf(template=make_fixtures.ELF_X64, *, library=False, machine=62, interp=False, needed=False,
-              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13"):
-    """Inert ELF64 fixture. Keep any build marker after the fixture's header."""
-    data = bytearray(template[:64])
-    dynamic = library or needed
-    count = 1 + dynamic + interp
-    struct.pack_into("<HHI", data, 16, 3 if dynamic else 2, machine, 1)
-    struct.pack_into("<Q", data, 32, 64)
-    struct.pack_into("<HHH", data, 52, 64, 56, count)
-    data += bytes(56)  # executable PT_LOAD, filled after the final size is known
-    base = 0x400000
-    if dynamic:
-        offset = 64 + count * 56
-        strings = b"\0" + versions + b"\0"
-        table = struct.pack("<QQQQQQ", 5, base + offset + 48, 10, len(strings), int(needed), 0)
-        data += struct.pack("<IIQQQQQQ", 2, 4, offset, base + offset, 0, len(table), len(table), 8)
-    if interp:
-        data += struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 1, 1, 1)
-    if dynamic:
-        data += table + strings
-    data += template[len(make_fixtures.ELF_X64):]
-    struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, base, 0, len(data), len(data), 4096)
-    return bytes(data)
+linux_elf = make_fixtures.linux_elf
+DEBUG = make_manifest.DEBUG_FILE
+EXPORTS = sorted(release.check_linux_abi.EXPORTS)
+SCANNER = linux_elf(make_fixtures.ELF_X64 + release.mapplatforms.SOURCE_MARK + (release.mapplatforms.scanner_source(REPO) or "").encode())
 
 
 def linux_extras():
-    files = {"LICENSE": b"license", "THIRD_PARTY_NOTICES.md": b"notices", "cinder-scan": linux_elf()}
+    files = {"LICENSE": b"license", "THIRD_PARTY_NOTICES.md": b"notices", "cinder-scan": SCANNER}
     return files | {n: b"# fixture\n" for n in make_manifest.linux_patcher() if n != "patcher/linux.py"}
 
 
@@ -161,7 +142,7 @@ def fake_dist(root, names=NAMES, built=None, qjs=QJS):
                 z.writestr("VERSION", built + "\n")
         elif name == "cinder-linux-x86_64.tar.gz":
             with tarfile.open(fileobj=buf, mode="w:gz") as t:
-                for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs)), ("patcher/linux.py", b"# fake\n"),
+                for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs) + make_fixtures.version_js(built)), ("patcher/linux.py", b"# fake\n"),
                                 ("VERSION", f"{built}\n".encode())):
                     if n == "libcinder.so":
                         data = linux_elf(data, library=True)
@@ -182,6 +163,9 @@ def fake_dist(root, names=NAMES, built=None, qjs=QJS):
             buf.write(b"MZ fake " + name.encode() + (qjs_mark(qjs) if name.startswith("cindercore-") else b""))
         with open(os.path.join(dist, name), "wb") as f:
             f.write(buf.getvalue())
+    if "cinder-linux-x86_64.tar.gz" in names:
+        with open(os.path.join(dist, DEBUG), "wb") as f:
+            f.write(linux_elf(library=True, debug=True))
     compat = os.path.join(root, "compat.json")
     with open(compat, "w") as f:
         json.dump({"_doc": ["test"], "windows-x86_64": {"unlisted": "try", "builds": {
@@ -209,6 +193,12 @@ def test_linux_elf_boundaries():
             (lib[:100], "header table"),
             (lib[:-1], "truncated"),
             (linux_elf(), "shared library"),
+            (linux_elf(library=True, debug=True), "debug data inside"),
+            (linux_elf(library=True, exports=[*EXPORTS, "JS_FreeValue", "js_free"]), "exports 2 functions that would come before those of Phoenix's libraries: JS_FreeValue, js_free"),
+            (linux_elf(library=True, needed=["libc.so.6", "libasan.so.8", "libubsan.so.1"]), "needs libasan.so.8, libubsan.so.1, which not everybody has"),
+            (linux_elf(library=True, stack=7), "stack that code can run on"),
+            (linux_elf(library=True, versions=b"GLIBC_2.35\0GLIBC_ABI_DT_RELR"), "GLIBC_ABI_DT_RELR"),
+            (linux_elf(library=True, exports=[n for n in EXPORTS if n != "execvp"]), "doesn't export execvp"),
             (linux_elf(library=True, versions=b"GLIBCXX_3.4.30"), "no GLIBC"),
             (linux_elf(library=True, versions=b"GLIBC_2.35\0GLIBCXX_3.4.31"), "GLIBCXX_3.4.31"),
             (linux_elf(library=True, versions=b"GLIBC_2.35\0CXXABI_1.3.14"), "CXXABI_1.3.14")):
@@ -218,6 +208,29 @@ def test_linux_elf_boundaries():
             assert error in str(e), e
         else:
             raise AssertionError(f"expected rejection for {error}")
+
+
+def test_the_debug_data_of_the_same_build_is_kept_beside_the_bundle(tmp_path):
+    dist, compat = fake_dist(str(tmp_path))
+    names, debug = [NAMES[3]], os.path.join(dist, DEBUG)
+    assets = {n: os.path.join(dist, n) for n in names}
+    assert release.debug_warnings(assets, debug) == []
+    assert "missing" in release.debug_warnings(assets, None)[0]
+    assert "without" in release.debug_warnings({}, debug)[0] and release.debug_warnings({}, None) == []
+    for data, why in ((linux_elf(library=True, debug=True, build=b"another build"), "another build"),
+                      (linux_elf(library=True), "no debug data"), (b"text", "no debug data")):
+        with open(debug, "wb") as f:
+            f.write(data)
+        assert why in release.debug_warnings(assets, debug)[0], why
+    # it stops a draft (a warning does), and no installer hears of it
+    r = run_release("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--out", str(tmp_path / "out"))
+    assert r.returncode == 0 and "  cinder-linux-x86_64.tar.gz: libcinder.so.debug has no debug data" in r.stdout, r.stdout + r.stderr
+    for folder, _, files in os.walk(tmp_path / "out" / "dl"):
+        assert DEBUG not in files
+        for n in files:
+            if n.startswith(("manifest", "SHA256SUMS")):
+                assert DEBUG.encode() not in open(os.path.join(folder, n), "rb").read(), n
+    assert DEBUG not in (tmp_path / "out" / "notes.md").read_text(encoding="utf-8")
 
 
 def test_incomplete_linux_assets_stop_before_output(tmp_path):
@@ -234,7 +247,7 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                              ("LICENSE", None), ("THIRD_PARTY_NOTICES.md", None), ("libcinder.so", b"placeholder"),
                              ("cinder-scan", b"\x7fELF" + b"junk" * 30), ("cinder-scan", linux_elf(machine=183)),
                              ("libcinder.so", linux_elf(library=True, machine=183)),
-                             ("cinder-scan", linux_elf(interp=True)), ("cinder-scan", linux_elf(needed=True)),
+                             ("cinder-scan", linux_elf(interp=True)), ("cinder-scan", linux_elf(needed=["libc.so.6"])),
                              ("libcinder.so", linux_elf(library=True, versions=b"GLIBC_2.38")),
                              ("archive", None)):
         with tarfile.open(bundle, "w:gz") as t:
@@ -270,13 +283,14 @@ def test_the_bundle_that_collect_makes_passes_the_check(tmp_path, monkeypatch):
             n for n in names if os.path.isdir(os.path.join(at, n)) or not n.endswith(".py")])
     for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(os.path.join(REPO, name), repo)
-    for name, data in (("runtime/out/libcinder.so", linux_elf(library=True)), ("scanner/out/cinder-scan", linux_elf())):
-        (repo / name).parent.mkdir(parents=True)
+    for name, data in (("runtime/out/libcinder.so", linux_elf(make_fixtures.ELF_X64 + make_fixtures.version_js(BUILT), library=True)),
+                       ("runtime/out/" + DEBUG, linux_elf(library=True, debug=True)), ("scanner/out/cinder-scan", SCANNER)):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_bytes(data)
     monkeypatch.setattr(make_manifest, "REPO", str(repo))
     monkeypatch.setattr(make_manifest, "cinder_version", lambda: (VERSION, BUILT))
-    monkeypatch.setattr(release.check_linux_abi, "too_new", lambda path: [])      # it needs objdump
-    [name] = make_manifest.collect(str(dist))
+    [name, debug] = make_manifest.collect(str(dist))
+    assert debug == DEBUG
     with tarfile.open(dist / name) as archive:
         packed = {n for n in archive.getnames() if n.startswith("patcher/")}
     assert {"patcher/linux.py", "patcher/updater.py"} <= packed and "patcher/phxpatch.py" not in packed
@@ -561,19 +575,20 @@ def test_dry_run_and_dl_out(tmp_path):
     assert "Dry run: nothing was sent anywhere" in r.stdout and "MISSING" not in r.stdout
     assert "Warnings:" not in r.stdout, r.stdout
 
-    # the GitHub assets: exactly the docs names plus SHA256SUMS, same bytes as the inputs and dl/<version>/
+    # the GitHub assets: exactly the docs names plus the debug data and SHA256SUMS, same bytes as the inputs and dl/<version>/
     assets = os.path.join(out, "assets")
-    assert sorted(os.listdir(assets)) == sorted(NAMES + ["SHA256SUMS"])
+    assert sorted(os.listdir(assets)) == sorted(NAMES + [DEBUG, "SHA256SUMS"])
     sums = open(os.path.join(assets, "SHA256SUMS"), "rb").read()
     assert b"\r" not in sums
     lines = sums.decode().splitlines()
-    assert [ln.split("  ")[1] for ln in lines] == NAMES
+    assert [ln.split("  ")[1] for ln in lines] == NAMES + [DEBUG]
     for ln in lines:
         digest, name = ln.split("  ")
         data = open(os.path.join(assets, name), "rb").read()
         assert sha(data) == digest, name
         assert data == open(os.path.join(dist, name), "rb").read(), name
-        assert data == open(os.path.join(out, "dl", VERSION, name), "rb").read(), name
+        if name != DEBUG:
+            assert data == open(os.path.join(out, "dl", VERSION, name), "rb").read(), name
 
     # the /dl tree: what make_manifest.py writes for the same inputs, and --dl-out is a copy of it
     # (with a Linux bundle among the assets, make_manifest.py also writes the .deb: install/linux-pkg)
@@ -662,6 +677,36 @@ def test_embedded_versions(tmp_path):
         z.writestr("Cinder.exe", b"MZ")
     w = release.version_warnings({NAMES[0]: os.path.join(d, NAMES[0])}, VERSION, HEAD)
     assert len(w) == 1 and "does not say which Cinder build" in w[0], w
+
+
+def test_the_programs_in_the_linux_bundle_are_from_this_commit(tmp_path):
+    name = "cinder-linux-x86_64.tar.gz"
+    path = str(tmp_path / name)
+
+    def warns(built=BUILT, scanner=SCANNER, version_file=BUILT):
+        with tarfile.open(path, "w:gz") as t:
+            for n, data in (("libcinder.so", linux_elf(make_fixtures.ELF_X64 + make_fixtures.version_js(built), library=True)),
+                            ("cinder-scan", scanner), ("VERSION", version_file.encode())):
+                info = tarfile.TarInfo(n)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        assert release.version_warnings({name: path}, VERSION, HEAD) == []   # VERSION alone says nothing of it
+        return release.linux_program_warnings({name: path}, VERSION, HEAD)
+
+    assert warns() == []
+    for built, why in ((f"0.8.0+{HEAD[:7]}", "says it is Cinder 0.8.0+"), (f"{VERSION}+deadbee", "was built from commit deadbee"),
+                       (f"{BUILT}-dirty", "uncommitted changes"), ("", "does not say which Cinder build")):
+        w = warns(built)
+        assert len(w) == 1 and w[0].startswith(f"{name} libcinder.so ") and why in w[0], w
+    for scanner in (linux_elf(), linux_elf(make_fixtures.ELF_X64 + release.mapplatforms.SOURCE_MARK + b"0" * 64)):
+        w = warns(scanner=scanner)
+        assert len(w) == 1 and w[0].startswith(f"{name} cinder-scan was built from other source"), w
+    assert release.linux_program_warnings({}, VERSION, HEAD) == []
+    # the text is the one that a build has: embed_js.py writes it
+    with open(os.path.join(REPO, "runtime", "tools", "embed_js.py"), encoding="utf-8") as f:
+        [made] = re.findall(r"f'(export const version = .*?)'\.encode", f.read())
+    made = made.replace("{_v.version()}", VERSION).replace("{_hash}", HEAD[:7]).replace("\\n", "\n")
+    assert release.check_linux_abi.built_as(made.encode()) == BUILT
 
 
 def test_probes_are_refused(tmp_path):
@@ -854,7 +899,7 @@ def test_draft_against_fake_github(tmp_path):
         assert bad == [], bad
         assert st["release"] == {"tag_name": "v0.9.0", "target_commitish": "a" * 40, "name": "Cinder 0.9.0",
                                  "body": plan["notes"], "draft": True, "prerelease": False}
-        assert [n for n, _ in st["assets"]] == NAMES + ["SHA256SUMS"]
+        assert [n for n, _ in st["assets"]] == NAMES + [DEBUG, "SHA256SUMS"]
         for (name, data), row in zip(st["assets"], plan["assets"]):
             assert data == open(row["path"], "rb").read(), name
         # the token goes to the API only, never to the storage the downloads redirect to
@@ -871,7 +916,7 @@ def test_draft_against_fake_github(tmp_path):
     with fake_github(head=plan["head"], fail_upload="cinder-linux-x86_64.tar.gz") as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
         assert bad == ["cinder-linux-x86_64.tar.gz: POST /uploads/repos/o/r/releases/1/assets: HTTP 500 Server Error"], bad
-        assert [n for n, _ in st["assets"]] == [n for n in NAMES + ["SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
+        assert [n for n, _ in st["assets"]] == [n for n in NAMES + [DEBUG, "SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
 
 
 def test_draft_takes_the_signed_folder(tmp_path):
