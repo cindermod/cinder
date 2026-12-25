@@ -611,6 +611,7 @@ def _put_back(root, lx):
             lx.tidy_up(root, bad)
         else:
             _log(f"the app that failed is in {os.path.join(root, bad)}: delete it yourself")
+    failed = lx.load_conf(root)
     if os.path.isfile(_backup(root)):
         os.replace(_backup(root), os.path.join(root, "linux.json"))
     # The failed install's scan may have left the new runtime in <data>/runtime: the next start
@@ -618,6 +619,8 @@ def _put_back(root, lx):
     with contextlib.suppress(OSError):
         os.remove(os.path.join(root, "runtime", "stamp"))
     conf = lx.load_conf(root)
+    # The failed install can have made its menu entry under another name (desktop_files). Nothing would know that one now.
+    lx.remove_desktop(root, [n for n in lx.desktop_files(failed) if n not in lx.desktop_files(conf)])
     if conf.get("python") and conf.get("cli") and conf.get("phoenix") and conf.get("runtime"):
         launcher = lx.write_launcher(conf, root)
         with contextlib.suppress(OSError, subprocess.SubprocessError):
