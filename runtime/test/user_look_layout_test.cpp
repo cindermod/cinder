@@ -35,6 +35,9 @@ int main() {
                           "https://cdn.discordapp.com@example.com/a", "https://cdn.discordapp.com/a b", "https://cdn.discordapp.com/a\nb", "https://cdn.discordapp.com/\xc3\xa4"}) CHECK(!cdn(s));
     CHECK(!cdn("https://cdn.discordapp.com/" + std::string(600, 'a')));
 
+    CHECK(element_id("clabc-0", true) == "clabc-0m" && element_id("clabc-0", false) == "clabc-0s");   // still and moving never share one
+    CHECK(element_id("", true).empty() && element_id(std::string(22, 'a'), true).size() == 23 && element_id(std::string(23, 'a'), true).empty());
+
     CHECK(name_effect(0, 1) == 0 && name_effect(1, 5) == 0 && name_effect(2, 2) == 1 && name_effect(8, 1) == 7);
     CHECK(name_effect(9, 1) == 0 && name_effect(9, 2) == 1 && name_effect(-1, 2) == 1 && name_effect(INT64_MAX, 0) == 0);
     CHECK(name_font(3) == 1 && name_font(4) == 2 && name_font(5) == 0 && name_font(17) == 12);

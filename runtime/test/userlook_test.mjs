@@ -168,6 +168,34 @@ check("nothing moves about it: Cinder draws it", [texts(avatar({ user: still }))
 check("a decoration that ran out isn't there", look(avatar({ user: { ...still, avatarDecorationData: { asset: "a_2222", expires_at: 5 } } })), undefined);
 ok("pictures only from Discord's CDN", [...wanted, ...loaded].every(w => w.startsWith("https://cdn.discordapp.com/")));
 
+// ---- ids: Discord keeps the frame of a moving picture under them ----
+const crowd = Array.from({ length: 30 }, (_, i) => ({ ...user, id: String(100000000000000100n + BigInt(i)), avatar: `a_${i}aaa`, username: `someone${i}` }));
+for (const u of [...crowd, { ...crowd[0], avatar: "a_new" }]) for (const size of [40, 80]) loaded.add(`${cdn}avatars/${u.id}/${u.avatar}.webp?size=${size * 2} ${size}x${size} r${size / 2}`);
+const pictures = n => [n.size, n.face, n.faceMoves, n.deco, n.decoMoves].join(" ");
+const showed = new Map();   // id -> the pictures it had, over all of these drawings
+let mixed = 0;
+const looksIn = n => !n ? [] : n.t === "look" ? [n] : (n.c ?? []).flatMap(looksIn);
+const draw = (people, slot = "list", size = 40) => {
+    const nodes = looksIn(describe(people.map(u => h(UserAvatar, { user: u, size })), [], slot));
+    for (const n of nodes) {
+        if ((showed.get(n.id) ?? pictures(n)) !== pictures(n)) mixed++;
+        showed.set(n.id, pictures(n));
+    }
+    if (new Set(nodes.map(n => n.id)).size !== nodes.length || nodes.length !== people.length) mixed++;
+    return nodes.map(n => n.id);
+};
+for (let i = 1; i <= crowd.length; i++) draw(crowd.slice(0, i));
+const full = draw(crowd);
+check("a list that fills one by one and at the front: everybody keeps their id", [draw(crowd.slice(0, 5)), draw(crowd.slice(3))], [full.slice(0, 5), full.slice(3)]);
+check("... sorted again: the ids go along", draw([...crowd].reverse()), [...full].reverse());
+check("one place with somebody else each time, and the first one again", [new Set(crowd.map(u => draw([u])[0])).size, draw([crowd[0]])[0] === full[0]], [30, true]);
+check("the same person twice: two ids, the first one stays", (([one, two]) => [one === full[0], two !== one])(draw([crowd[0], crowd[0]])), [true, true]);
+check("a changed avatar, no decoration any more, another size, another slot: another id each", new Set([full[0], draw([{ ...crowd[0], avatar: "a_new" }])[0], draw([{ ...crowd[0], avatarDecorationData: null }])[0], draw([crowd[0]], "list", 80)[0], draw([crowd[0]], "other")[0]]).size, 5);
+check("no id ever had two sets of pictures, all are short", [mixed, [...showed.keys()].every(id => id.length <= 22)], [0, true]);
+for (let i = 0; i < 5000; i++) describe(h(StyledName, { user, name: `N${i}` }), [], "list");
+const before = new Set(showed.keys());
+ok("many others in between: a new id, none of the old ones", !before.has(draw([crowd[0]])[0]) && !mixed);
+
 // ---- the window of a credit: only whom Discord has loaded by itself, nobody is asked for ----
 const credit = () => [...slots.keys()].filter(k => k.startsWith("credit:")).sort();
 loaded.clear(); questions();

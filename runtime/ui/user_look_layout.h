@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 namespace look {
 
@@ -45,6 +46,13 @@ inline bool cdn_picture(const char* url, size_t n) {
     if (n < sizeof kHost || n > 512 || memcmp(url, kHost, sizeof kHost - 1)) return false;
     for (size_t i = 0; i < n; i++) if (url[i] <= ' ' || url[i] > '~' || url[i] == '\\' || url[i] == '"') return false;
     return true;
+}
+
+// The gpui id of an element: the look's own (cinder/ui.js: one for each set of pictures) and whether it moves. Discord
+// keeps the frame a picture is at under it, which a still picture has nothing to do with. An id of up
+// to 23 bytes is kept inline; a longer one is none.
+inline std::string element_id(const std::string& own, bool moves) {
+    return own.empty() || own.size() > 22 ? std::string() : own + (moves ? 'm' : 's');
 }
 
 // display_name_styles.effect_id -> Discord's effect: 0 plain, 1 gradient, then neon, toon, pop, glow and what

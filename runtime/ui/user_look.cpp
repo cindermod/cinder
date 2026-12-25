@@ -147,8 +147,8 @@ bool avatar(const nlohmann::json& n, const char* name, bool moves, const char* (
 
 bool styled_name(const nlohmann::json& n, const char* name, bool moves, void* any_out) {
     const NameLayout* l = g_name;
-    const std::string id = str(n, "id");
-    if (!l || id.empty() || id.size() >= 0x18) return false;
+    const std::string id = user_look_id(n, moves);
+    if (!l || id.empty()) return false;
     NameLook look{};
     auto colors = n.find("colors");
     if (colors == n.end() || !colors->is_array()) return false;
@@ -193,6 +193,8 @@ void user_look_init(void* (*alloc)(size_t align, size_t size)) {
     if (n && alloc) g_name = layout(kNames, cinder_field_opt("look_name_size", 0));
     vp_log("user look: avatars %s, names %s", g_avatar ? "move" : "stand still (not in this map)", g_name ? "as in Discord" : "in their colours (not in this map)");
 }
+
+std::string user_look_id(const nlohmann::json& node, bool moves) { return element_id(str(node, "id"), moves); }
 
 bool user_look_element(const nlohmann::json& node, bool moves, const char* (*keep)(const std::string&), void* any_out, bool* early) {
     const std::string kind = str(node, "k");

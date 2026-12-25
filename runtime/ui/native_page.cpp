@@ -3812,22 +3812,29 @@ void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(ui
     const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
     AnyBuf any;
     bool early = false;
-    if (!user_look_element(n, g_tree_moving < kTreeMovingMost, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
+    const bool moves = g_tree_moving < kTreeMovingMost;
+    const std::string id = user_look_id(n, moves);
+    // Without an id of its own every avatar here would share one frame number: then none is Discord's.
+    static const bool named = [] {
+        DivBuf d;
+        column(d, 0);
+        const uint8_t* inter = *(uint8_t**)(d.b + 8);
+        return kElementId && inter && inter[kElementId] == 0xff;
+    }();
+    if (!named || id.empty() || !user_look_element(n, moves, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
     g_tree_moving++;
     if (early) build_tree(out, n, depth, click);
     else { column(out, 0); tree_style(out, st); }
     DivBuf own, t;
     column(own, 0);
     if (early) tree_style(own, nlohmann::json{{"pos", 1}, {"inset", {0, nullptr, nullptr, 0}}});
-    // Discord calls the parts of every avatar the same ("face", "decoration"): the box around it tells them apart
-    const std::string id = n.value("id", std::string());
+    // Discord calls the parts of every avatar the same ("face", "decoration") and keeps under those names which frame each is
+    // at: the box around it tells them apart, by what they show
     uint8_t* inter = *(uint8_t**)(own.b + 8);
-    if (kElementId && inter && inter[kElementId] == 0xff && !id.empty() && id.size() < 0x18) {
-        memset(inter + kElementId, 0, 0x20);
-        inter[kElementId] = 2;
-        inter[kElementId + 8] = (uint8_t)id.size();
-        memcpy(inter + kElementId + 9, id.data(), id.size());
-    }
+    memset(inter + kElementId, 0, 0x20);
+    inter[kElementId] = 2;
+    inter[kElementId + 8] = (uint8_t)id.size();
+    memcpy(inter + kElementId + 9, id.data(), id.size());
     fn<DivChild>(F_CHILD_ANY)(t.b, own.b, any.b);
     memcpy(own.b, t.b, kDiv);
     add_div(out, own);

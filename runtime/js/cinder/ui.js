@@ -118,7 +118,7 @@ function forgetClick(id) {
 // kept by id. The id is the element's id or name, else its position in the slot's tree; the slot's
 // epoch (new each time the slot is made) keeps a reopened modal from getting the old text back.
 const inputFns = new Map();   // id -> onChange
-let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0, lookSeq = 0;
+let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
 // Hover: the native side reports the state it sees for each click id, so
 // what is hovered is kept here under the element's place in its slot, and onMouseEnter/Leave only
 // run when that changes.
@@ -341,15 +341,28 @@ function convertImg(p, out, clicks) {
 
 // <cinder-look look={..}>, of @components/UserLook: a person's avatar or name as Discord's own element, which moves
 // (ui/user_look.cpp). Its children are Cinder's own still look, for every build and host that has no such element.
-// The id keeps the element's place in its motion from one render to the next, as a scrolling box's keeps its offset.
+// Discord keeps which frame a moving picture is at under the id. So an id stands for exactly what is shown (a number that
+// is never used again, not a hash that two can share): somebody else in the same place, another avatar or another size
+// is another id, and each keeps its motion when a list grows or is sorted.
+const looks = new Map();   // slot and look -> its number; the ones used last
+const LOOKS_MOST = 4096;
+let lookNext = Date.now(), lookTimes = new Map();   // from the clock: not the numbers of before Cinder's code was loaded again
+function lookId(look) {
+    const key = inputPrefix + "\n" + JSON.stringify(look), number = looks.get(key) ?? (lookNext++).toString(36);
+    looks.delete(key);
+    looks.set(key, number);
+    if (looks.size > LOOKS_MOST) looks.delete(looks.keys().next().value);
+    const times = lookTimes.get(number) ?? 0;   // the same person twice
+    lookTimes.set(number, times + 1);
+    return `cl${number}-${times.toString(36)}`;
+}
 const NAME_LINES = { 14: 18, 16: 20, 18: 22, 20: 24, 24: 32 };   // Discord's own line heights for names
 function convertLook(p, out, clicks) {
     const st = styleOf("div", p), c = [];
     convert(p.children, c, clicks);
-    const id = shortId("cl", lookSeq++);
     if (C.host?.full()) { out.push({ t: "div", dir: "col", st, c }); return; }
     const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: NAME_LINES[st.size ?? 16] ?? Math.ceil((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
-    out.push({ ...look, t: "look", id, dir: "col", st, c });
+    out.push({ ...look, t: "look", id: lookId(look), dir: "col", st, c });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.
@@ -358,7 +371,7 @@ export function describe(tree, clicks = [], prefix = "") {
     inputPrefix = prefix;
     inputSeq = 0;
     scrollSeq = 0;
-    lookSeq = 0;
+    lookTimes = new Map();
     hoverSeq = 0;
     clickSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
