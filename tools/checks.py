@@ -24,6 +24,7 @@ import functools
 import io
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -65,15 +66,18 @@ NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "distros no_terminal ready_message real_wget update_channel".split()},
           "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_install linux_launcher_recovery linux_official linux_replace linux_start_lock linux_steps "
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_discord linux_install linux_launcher_recovery linux_official linux_replace linux_start_lock linux_steps "
                                                                   "sanitize_preload url_handler").split()},
           "patcher/tests/test_linux_stale_map.py": "unix",
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
 RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
-JOBS = {"linux": ("linux", "js,py,sh", False), "scanner": ("linux", "cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
+JOBS = {"linux": ("linux", "js,sh", False), "linux-python": ("linux", "py", False), "scanner": ("linux", "cargo", False),
+        "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
         "website": ("linux", "website", False)}
-WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
+# Minutes for a file that needs more than the others on Windows on ARM. What it waits for itself stays as short as elsewhere.
+LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
+WINDOWS_WORDS = re.compile(r"win32|sys\.platform|os\.name|winreg|powershell|only_vm")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -361,7 +365,7 @@ def commands(kind, picked):
     if kind == "js":
         return [("js tests", ["node", "runtime/test/run_all.mjs", *(["-v"] if len(picked) == 1 else []), *(os.path.basename(t) for t in picked)], REPO)]
     if kind == "py":
-        return [(t, [py, "-B", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", t], REPO) for t in picked]
+        return [(t, [py, "-B", "-m", "pytest", "-q", "-rfEs", "--failures-at-once", "-p", "no:cacheprovider", t], REPO) for t in picked]
     if kind == "sh":
         return [(t, ["sh", t], REPO) for t in picked]
     if kind == "native":
@@ -391,6 +395,16 @@ def start(command, folder, seconds):
         return code, out.read().decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+def shortened(said):
+    """The end, where most programs say what is wrong, and the beginning, where pytest's first failure is."""
+    return said if len(said) <= 40000 else f"{said[:20000]}\n[... {len(said) - 40000} characters left out ...]\n{said[-20000:]}"
+
+
+def limit(what, minutes):
+    """Minutes for this command."""
+    return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
+
+
 def run(picked, minutes, within=None):
     """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
     left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job."""
@@ -410,7 +424,7 @@ def run(picked, minutes, within=None):
             if began >= end:
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
-            code, said = start(command, folder, min(minutes * 60, end - began))
+            code, said = start(command, folder, min(limit(what, minutes) * 60, end - began))
             # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
             result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
             last = (result or said.strip().splitlines() or [""])[-1][:120]
@@ -421,7 +435,7 @@ def run(picked, minutes, within=None):
                 bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
             if skipped or code != 0:
                 bad.append(what if isinstance(code, int) else f"{what}: {code}")
-                print(f"---- {what}: {code}\n{said[-20000:]}", flush=True)
+                print(f"---- {what}: {code}\n{shortened(said)}", flush=True)
     return bad, not_run
 
 

@@ -14,6 +14,8 @@ bool cinder_plugin_enabled(const char* plugin, bool def);
 // Off for as long as this Discord runs, whatever is saved: cinder_plugin_enabled says no from here
 // on. The saved choice stays (core/broken.h).
 void cinder_plugin_block(const std::string& plugin);
+// The same for every plugin that keep says no to, also for one that is only known later (core/safe_mode.h).
+void cinder_plugin_block_rest(bool (*keep)(const std::string& plugin));
 bool cinder_plugin_blocked(const char* plugin);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
 // plugins.<plugin>.<key>, null when unset. One that can't be the option's (text for a switch, a choice that is gone) is
