@@ -418,7 +418,7 @@ def test_links_off_in_discords_place(h, capsys):
     assert apps(h) == [f"{DISCORD}.desktop"] and "MimeType=" not in entry(f"{DISCORD}.desktop")
     # the runtime then leaves Discord's own handler alone. The rest of the menu entry's work goes on (Discord's start at login).
     assert f"CINDER_DESKTOP_ID={DISCORD} " in launcher(h) and " CINDER_LINKS=off " in launcher(h)
-    assert "[ off = on ] && ( { said=$(note); " in launcher(h) and linux.relink(h.root, secs=0) == 0
+    assert linux.relink(h.root, secs=0) == 0 and apps(h) == [f"{DISCORD}.desktop"]   # (that one only looks at the start at login)
     install(h, DISCORD)
     assert apps(h) == [f"{DISCORD}.desktop"]
     assert links(h, True, capsys)[0] == 0 and len(apps(h)) == 2 and " CINDER_LINKS=on " in launcher(h)

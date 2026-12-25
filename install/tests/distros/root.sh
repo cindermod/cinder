@@ -64,6 +64,7 @@ case $what in
       chmod 755 /usr/local/bin/sudo ;;
    fresh) quiet fresh ;;
    add) quiet add_again "$@" ;;
+   venv) [ $pm != apt-get ] || quiet add_again python3-venv ;;      # (elsewhere it comes with Python)
    known)
       bad=
       for p in "$@"; do known "$p" || bad="$bad $p"; done

@@ -209,7 +209,8 @@ def test_several_channels():
 
 
 def test_another_config_folder():
-    """XDG_CONFIG_HOME moves Discord's folder too, and one set only for the install keeps working without it."""
+    """XDG_CONFIG_HOME moves Discord's folder too. One set only for the install: the recorded build keeps working without
+    it, and the launcher then doesn't look for a newer one (nor scan at every start, waiting for one)."""
     with official() as (h, b):
         conf = os.path.join(h.home, "conf")
         shutil.move(os.path.dirname(h.cfg), conf)
@@ -217,9 +218,16 @@ def test_another_config_folder():
         assert "Could not find" in exits(picks, h)
         os.environ["XDG_CONFIG_HOME"] = conf
         assert picks(h) == (new, "Discord's own package")
-        del os.environ["XDG_CONFIG_HOME"]
         linux.save_conf(h.root, {"phoenix": new.replace(NEW, OLD)})
         assert picks(h) == (new, "last install") and lo.package(new) == "discord"
+        launcher = installed(h, new)
+        watched = f"\nofficial={linux.shlex.quote(os.path.join(os.path.realpath(conf), 'discord'))} "
+        assert watched in open(launcher).read() and scan_only(h)[:2] == (0, [new])
+        del os.environ["XDG_CONFIG_HOME"]
+        assert scan_only(h)[:2] == (linux.EXIT_RELOCATED, []) and "\nofficial='' " in open(launcher).read()
+        assert scan_only(h)[:2] == (0, [new]) and lo.stamp(new) == ""
+        os.environ["XDG_CONFIG_HOME"] = conf
+        assert scan_only(h)[:2] == (linux.EXIT_RELOCATED, []) and watched in open(launcher).read()
 
 
 # ---- an update
