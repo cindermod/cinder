@@ -11,12 +11,12 @@ Cinder is an independent client mod. Client mods are against [Discord’s Terms 
 
 ## Try Cinder alongside Discord
 
-Use the downloads from this release for Discord Stable. On Windows, check that Discord's native desktop app is installed by Discord first. The Windows installer may miss a copy downloaded by the PowerShell installer. If it reports that Discord is missing, keep your existing installation and ask for help.
+Use the downloads from this release for Discord Stable. On Windows, use the PowerShell command: it also gets Discord's native desktop app if you don't have it. The Windows installer needs that app on the PC already and may miss a copy downloaded by the PowerShell installer. If it reports that Discord is missing, keep your existing installation and ask for help.
 
 | | Windows x64 | Linux x86-64 |
 |---|---|---|
-| Download | [Windows installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) | [install.sh](https://cinder.inimi.dev/dl/install.sh) |
-| Install | Open the downloaded installer, select Stable and follow the prompts | In the download folder run `sh ./install.sh --mode alongside` |
+| Download | Nothing. Only if you already have Phoenix: [Windows installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) | [install.sh](https://cinder.inimi.dev/dl/install.sh) |
+| Install | Open PowerShell from the Start menu, paste `irm https://cinder.inimi.dev/dl/install.ps1 \| iex` and press Enter. With the installer: open it, select Stable and follow the prompts | In the download folder run `sh ./install.sh --mode alongside` |
 | Start | Open **Cinder** in the Start menu | Open **Cinder** in the app menu or run `cinder` |
 | Update | Accept the update prompt or download the latest Windows installer | Open **User Settings → Cinder Settings → Plugins → Updater**, select **Update now**, then **Restart**. Or quit Discord and run `cinder --update` |
 | Remove | **Settings → Apps → Installed apps → Cinder → Uninstall** | Quit Discord and run `cinder --uninstall` |

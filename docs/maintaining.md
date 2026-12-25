@@ -264,6 +264,7 @@ the draft and the `/dl` upload are published by hand.
 7. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
+     https://cinder.inimi.dev/dl/ shows the page from step 3.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`), so a release is
      not out for existing installs until the `/dl` tree is uploaded. CinderInstaller.exe reads only the
@@ -276,10 +277,10 @@ the draft and the `/dl` upload are published by hand.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
-     set `released`, `version`, `installer` and `systems` (only systems this release has files for) in
-     `website/components/release.json`, and read the install page. With the first Linux release, also take both "not released yet" out of
-     [install.md](install.md): in step 1 under "Install", and at the top of "No terminal: cinder-setup.deb". When it is on main,
-     run the `Website` workflow by hand.
+     set `version`, `installer` and `systems` (only systems this release has files for) in `website/components/release.json`, and
+     read the install page. With the first Linux release, also take out of [install.md](install.md) that there is none yet: at the top of
+     "Linux", in step 1 under "Install", and at the top of "No terminal: cinder-setup.deb". Then publish the site
+     ([website/README.md](../website/README.md#a-new-cinder-release)).
 
 `make_manifest.py --flat` puts every file at the top of `out/`, each `url` its bare name. Cinder's releases don't
 use it: that list would be another one than `/dl`'s, with a signature of its own. `--notes FILE` and `--notes-url URL` add a short changelog and the release page to

@@ -231,6 +231,36 @@ def test_an_uninstall_leaves_the_login_entry_of_another_cinder():
             assert f.read() == f"[Desktop Entry]\nExec={phoenix}\n"
 
 
+def test_two_installs_keep_their_own_menu_entries():
+    """Each with its own XDG_DATA_HOME. What one of them doesn't use any more goes in its own folder only, while the other is there."""
+    for there in (True, False):
+        for change in ("no links", "alongside"):
+            with home() as h:
+                share, usual = os.path.join(h.home, "disk", "share"), os.path.join(h.home, ".local", "share", "applications")
+                other = install(h, os.path.join(h.home, ".local", "share", "cinder"), linux.DEFAULT_DESKTOP_ID)
+                root = install(h, os.path.join(share, "cinder"), linux.DEFAULT_DESKTOP_ID, xdg=share)
+                if not there:
+                    shutil.rmtree(other)
+                before = linux.load_conf(root)
+                conf = {**before, "links": False} if change == "no links" else {**before, "desktop_id": "dev.inimi.Cinder"}
+                linux.save_conf(root, conf)
+                gone = [n for n in linux.desktop_files(before) if n not in linux.desktop_files(conf)]
+                assert gone, change
+                linux.hand_over(root, conf, gone)
+                assert not set(gone) & set(os.listdir(os.path.join(share, "applications"))), (there, change)
+                assert sorted(os.listdir(usual)) == (ENTRIES if there else [n for n in ENTRIES if n not in gone]), (there, change)
+
+
+def test_an_uninstall_with_the_command_takes_the_entries_that_start_it():
+    with home() as h:
+        share, usual = os.path.join(h.home, "disk", "share"), os.path.join(h.home, ".local", "share", "applications")
+        install(h, os.path.join(h.home, ".local", "share", "cinder"), linux.DEFAULT_DESKTOP_ID)
+        root = install(h, os.path.join(share, "cinder"), linux.DEFAULT_DESKTOP_ID, xdg=share)
+        rc, said = base.installer(h, "--uninstall", "--yes", CINDER_DATA_DIR=root)
+        assert rc == 0 and not os.path.exists(os.path.join(root, "app")), said
+        assert not os.path.exists(linux.launcher_path()) and os.listdir(usual) == [], said
+
+
 def test_an_update_in_the_folder_of_one_app_does_not_say_that_it_is_elsewhere():
     """A Cinder that went there before is updated where it is."""
     with home() as h:

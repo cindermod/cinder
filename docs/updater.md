@@ -366,7 +366,8 @@ or the patcher):
 lock, so another start is not held up). Exiting in that time with a crash status (Windows: an
 NTSTATUS such as `0xC0000005`, `0xC0000409`, or Rust's panic exit 101; Linux/macOS: killed by a
 signal) counts one crash for the key (build, Discord binary SHA-256, runtime SHA-256). Exit 0 is
-not a crash: a second Discord hands its link to the first one and exits. A kill from outside
+not a crash: a second start of the same Discord hands its link to the first one and exits. (On Windows the regular
+Discord doesn't take over a start of the one with Cinder: with Replace, Cinder asks first, else both are open.) A kill from outside
 (Windows: Task Manager / Stop-Process `0xFFFFFFFF`, Ctrl+C `0xC000013A`) is neither a crash nor a
 good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
 crashes in a row the user is asked: Yes starts stock Discord now and on later starts until
@@ -477,6 +478,10 @@ before any scan, and the launcher runs again, so that a pause for the new build 
 runs isn't touched. A restart from inside Discord, also one that goes to the new build or through the package's
 launcher, is meant to come back through Cinder's launcher (`runtime/platform/linux/relaunch.cpp`; tested with
 stand-ins, not seen with a real update yet).
+
+When Discord is gone and only the search finds another one, `linux.py --scan-only` writes nothing and exits with 8: a
+notification names the folder and `cinder --phoenix <folder>`, and nothing of it is started
+([which Phoenix](install.md#what-each-system-gets-today)).
 
 Crash detection and the failed-scan memo (work plan 2) are in the launcher script
 (`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
