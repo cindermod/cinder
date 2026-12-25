@@ -1272,9 +1272,12 @@ detect_system() {
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
    if [ "$os" = linux ]; then      # what every desktop has, but a small system may not: all of it in one message
-      dt_miss=
-      need curl || need wget || dt_miss=' curl'
-      for dt_t in awk find gzip; do need "$dt_t" || dt_miss="$dt_miss $dt_t"; done
+      dt_miss='' dt_need='awk find'
+      if [ "$action" != uninstall ]; then   # (which downloads and unpacks nothing)
+         need curl || need wget || dt_miss=' curl'
+         dt_need="$dt_need gzip"
+      fi
+      for dt_t in $dt_need; do need "$dt_t" || dt_miss="$dt_miss $dt_t"; done
       if [ -n "$dt_miss" ]; then
          # shellcheck disable=SC2086  # feature names, one word each
          dt_h=$(pkg_hint $dt_miss)
@@ -1283,10 +1286,9 @@ detect_system() {
   then run this installer again."
       fi
    fi
-   if ! need curl; then
+   if [ "$action" != uninstall ] && ! need curl; then
       need wget || die "needs curl or wget"
-      # (an uninstall downloads nothing)
-      [ "$action" = uninstall ] || wget_fits ||
+      wget_fits ||
          die "this wget can't be limited to https with TLS 1.2 or newer. Install curl or GNU Wget 1.16.1 or newer, then run this again"
    fi
    if command -v sha256sum >/dev/null 2>&1; then sha_cmd=sha256sum

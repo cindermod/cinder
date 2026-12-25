@@ -276,7 +276,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
             assert ("Cinder needs: python3 python3-venv tar" if marked else "needs python3 to see whether") in said, (marked, said)
             assert "sudo apt install python3" in said, (marked, said)
         for n in ("curl", "awk", "find", "gzip"):
-            os.remove(os.path.join(tools, n))
+            os.rename(os.path.join(tools, n), os.path.join(h.home, n))
         packages, last = "curl gawk findutils gzip", "apt-get"
         for command, how in (("apt-get", f"Install it with: sudo apt install {packages}\n"), ("dnf", f"Install it with: sudo dnf install {packages}\n"),
                              ("none", f"Please install {packages} with your distribution's package manager\n")):
@@ -285,6 +285,12 @@ def test_the_installer_names_everything_that_is_missing_at_once():
             r = subprocess.run(["/bin/sh", script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             said = r.stdout + r.stderr
             assert r.returncode == 1 and "Cinder needs: curl awk find gzip. " + how in said and "not found" not in said, said
+        # An uninstall downloads and unpacks nothing, so it doesn't stop because of what only that needs.
+        for n in ("awk", "find"):
+            os.rename(os.path.join(h.home, n), os.path.join(tools, n))
+        r = subprocess.run(["/bin/sh", script, "--uninstall", "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        said = r.stdout + r.stderr
+        assert r.returncode == 0 and "Cinder is not installed" in said and "not found" not in said, said
 
 
 def test_packages_install_without_hidden_questions():
