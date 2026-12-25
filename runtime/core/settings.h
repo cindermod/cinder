@@ -8,6 +8,8 @@
 // { "plugins": { "<Plugin>": { "enabled": true, "<option>": <value>, ... } } }
 // Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes: on Cinder's writer
 // thread, about a second later. After cinder_settings_init nothing that only reads or sets a setting waits for the disk.
+// It reads the file on its caller's thread, and leaves what has to be written, the first settings.json or the copy of a
+// damaged one, to the writer thread. If Discord ends before that, it is written at exit.
 void cinder_settings_init(const std::filesystem::path& path);
 // Whether the plugin is on. def counts only until the plugin is known (cinder_settings_know): then a value that is
 // missing, or neither true nor false, is the plugin's own default.

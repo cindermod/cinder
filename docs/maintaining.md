@@ -280,9 +280,9 @@ the draft and the `/dl` upload are published by hand.
        come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
      - [README.md](../README.md): the first lines under "Get Cinder" and the Linux row of the table.
      - [PROGRESS.md](../PROGRESS.md): the "Public release" row.
-     - The website's install page (`website/app/install/page.tsx`): what it says about Linux.
 
-     Then publish the site
+     The website's install page needs no change for that: its Linux steps show once `systems` lists `linux`. Read them all the
+     same. Then publish the site
      ([website/README.md](../website/README.md#a-new-cinder-release)).
 
 `make_manifest.py --flat` puts every file at the top of `out/`, each `url` its bare name. Cinder's releases don't

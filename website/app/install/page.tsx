@@ -26,7 +26,7 @@ function Guide({ system, children }: { system: Later; children: React.ReactNode 
 }
 
 function On({ systems, as: Tag = 'div', children }: { systems: string; as?: 'div' | 'details' | 'p'; children: React.ReactNode }) {
-  const here = systems.split(' ').filter(out);
+  const here = systems.split(' ').filter((system) => release.systems.includes(system));
   return here.length > 0 && <Tag data-system={here.join(' ')}>{children}</Tag>;
 }
 
@@ -44,12 +44,37 @@ function SetupHeading({ system }: { system: string }) {
 // The options go behind this form. The short command can't take any.
 const withOptions = '& ([scriptblock]::Create((' + release.powershell.split(' |')[0] + ')))';
 
+const shellWithOptions = release.shell + ' -s --';
+const deb = `cinder-setup_${release.version}_all.deb`;
+// The full path, because many terminals only find `cinder` after the next login.
+const cinder = '~/.local/bin/cinder';
+
 function Option({ text, children }: { text: string; children: React.ReactNode }) {
   return (
     <div className="option">
       <p>{children}</p>
       <Copy text={text} label={'Copy ' + text} />
     </div>
+  );
+}
+
+// Both ways to install on Linux say this.
+function LinuxAccess() {
+  return (
+    <p className="note">
+      <strong>Discord opens its new app to some accounts only.</strong> The others see “No Access” after they log in, and
+      on Linux Cinder doesn’t change that. <a href="/#access">What that means</a>.
+    </p>
+  );
+}
+
+function LinuxDiscord() {
+  return (
+    <p className="note">
+      <strong>You have Discord already?</strong> The regular app stays as it is, from a package, Flatpak or Snap, and
+      you open <strong>Cinder</strong> instead. If your Discord package opens the new app already, Cinder uses that one,
+      and <strong>Discord</strong> opens it with Cinder.
+    </p>
   );
 }
 
@@ -61,7 +86,7 @@ export default function Install() {
           <SiteText field="">Install Cinder</SiteText>
         </h1>
         <p className="lead">
-          {windows ? (
+          {release.released ? (
             <>
               <strong>Out now</strong> Cinder {release.version} is here for {outFor}. {comesLater}
             </>
@@ -401,7 +426,7 @@ export default function Install() {
                 autoComplete="off"
               />
               <label htmlFor="linux-primary">
-                Terminal<small>Recommended</small>
+                Terminal<small>One command, for every supported system.</small>
               </label>
               <input
                 className="sr"
@@ -411,67 +436,131 @@ export default function Install() {
                 autoComplete="off"
               />
               <label htmlFor="linux-other">
-                Debian / Ubuntu<small>Graphical installer</small>
+                Debian or Ubuntu package<small>You click through it, no terminal.</small>
               </label>
               <div className="method-main">
                 <ol>
                   <li>
-                    <h3>Start the shell installer</h3>
+                    <h3>Open a terminal</h3>
                     <p>
-                      Run the official <code>install.sh</code> in a terminal. It checks
-                      for required tools and finds Phoenix or offers a download.
+                      It’s in your app menu. Use your own account, without <code>sudo</code>.
                     </p>
                   </li>
                   <li>
-                    <h3>Confirm and launch</h3>
+                    <h3>Paste the command</h3>
                     <p>
-                      Review the install location and Discord version, then confirm. Open the app named in the final
-                      step. Your original Discord files stay in place.
+                      Copy this, paste it with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd> and press <kbd>Enter</kbd>.
                     </p>
+                    <Copy text={release.shell} label="Copy the terminal command" />
+                    <details>
+                      <summary>The terminal can’t find curl?</summary>
+                      <Option text={release.shell.replace('curl -fsSL', 'wget -qO-')}>Use this command instead.</Option>
+                    </details>
+                  </li>
+                  <li>
+                    <h3>Answer the questions</h3>
+                    <p>
+                      <kbd>Enter</kbd> takes the suggested answer. If you don’t have Discord’s new app, the installer
+                      downloads it from Discord: about 340 MB. That needs 1.4 GB of free space.
+                    </p>
+                    <details>
+                      <summary>What it can ask</summary>
+                      <p>Most people see two or three of these, in this order:</p>
+                      <ol>
+                        <li>
+                          <strong>Use the Discord it found?</strong> Only if the new app is in one of your folders.{' '}
+                          <kbd>Enter</kbd> means yes.
+                        </li>
+                        <li>
+                          <strong>Show privacy notes?</strong> Plugins then say what they send or keep. <kbd>Enter</kbd>{' '}
+                          means yes.
+                        </li>
+                        <li>
+                          <strong>Open Discord links with Cinder?</strong> Only next to a regular Discord.{' '}
+                          <kbd>Enter</kbd> means no.
+                        </li>
+                        <li>
+                          <strong>Install missing packages?</strong> It shows the command first. <kbd>Enter</kbd> means
+                          yes, and <code>sudo</code> asks for your password.
+                        </li>
+                        <li>
+                          <strong>Install Cinder?</strong> It says what will happen. <kbd>Enter</kbd> means yes.
+                        </li>
+                      </ol>
+                    </details>
+                    <LinuxAccess />
+                  </li>
+                  <li>
+                    <h3>Open Discord</h3>
+                    <p>
+                      The installer ends with the app to open from your app menu: <strong>Discord</strong> or{' '}
+                      <strong>Cinder</strong>. If Discord’s new app is new to you, log in there once.
+                    </p>
+                    <LinuxDiscord />
                   </li>
                 </ol>
                 <details>
-                  <summary>For a separate launcher</summary>
-                  <p>The installer picks a mode based on the Discord app it finds. You can choose yourself:</p>
-                  <Option text="--mode alongside">For a separate launcher.</Option>
-                  <Option text="--mode replace">To open Cinder from Discord’s usual shortcut.</Option>
+                  <summary>To choose the icon or folder, or for PTB and Canary</summary>
+                  <p>On Linux, Cinder works with one Discord at a time.</p>
+                  <Option text={shellWithOptions}>Start with this longer command. Put the options behind it.</Option>
+                  <Option text="--mode alongside">Cinder gets its own icon, and your Discord icon stays as it is.</Option>
+                  <Option text="--mode replace">
+                    Cinder’s icon is called Discord, and Discord links open with Cinder. A regular Discord keeps its own
+                    icon, too.
+                  </Option>
+                  <Option text="--channel ptb">
+                    Downloads Discord PTB for Cinder. It asks which version first. <kbd>Enter</kbd> takes PTB.
+                  </Option>
+                  <Option text="--channel canary">The same for Discord Canary.</Option>
+                  <Option text="--dir ~/apps/discord">Puts the Discord it downloads into this folder.</Option>
                 </details>
               </div>
               <div className="method-alt">
                 <ol>
                   <li>
-                    <h3>Open the Debian package</h3>
+                    <h3>Install the package</h3>
                     <p>
-                      Open <code>cinder-setup_&lt;version&gt;_all.deb</code> in your software app and
-                      choose Install.
+                      <a href={'https://cinder.inimi.dev/dl/' + deb}>Download the package</a> and double-click it. Choose
+                      Install in the software app that opens. It asks for your password.
                     </p>
-                    <p className="note">Your package manager may ask for an administrator password.</p>
+                    <details>
+                      <summary>The double click doesn’t open it?</summary>
+                      <Option text={'sudo apt install ./' + deb}>Run this in the folder with the package.</Option>
+                    </details>
                   </li>
                   <li>
                     <h3>Open Cinder from the app menu</h3>
-                    <p>The first time you open Cinder, it installs the app for your user.</p>
-                    <p className="note">The package adds the setup tool and its dependencies.</p>
+                    <p>
+                      The first time, it says what it will do. Choose <strong>Install</strong> and answer what else it
+                      asks. If you don’t have Discord’s new app, it downloads it from Discord: about 340 MB. That needs
+                      1.4 GB of free space.
+                    </p>
+                    <LinuxAccess />
                   </li>
                   <li>
-                    <h3>Confirm and launch</h3>
+                    <h3>Open Discord</h3>
                     <p>
-                      Check the Discord version in the setup window and confirm the install. When it’s finished,
-                      choose Open Discord or Open Cinder.
+                      Choose <strong>Open Discord</strong> or <strong>Open Cinder</strong> in the last window. Later, the
+                      app of that name in your app menu does the same. If Discord’s new app is new to you, log in there
+                      once.
                     </p>
+                    <LinuxDiscord />
                   </li>
                 </ol>
               </div>
             </fieldset>
           </div>
           <aside>
-            <h3>Is my system supported?</h3>
-            <p>Run this in Terminal:</p>
-            <Copy text="uname -m" label="Copy the terminal command" />
+            <h3>Is my PC supported?</h3>
+            <p>Run this in a terminal:</p>
+            <Copy text="uname -m; ldd --version | head -n 1" label="Copy the check" />
             <p>
-              Look for <code>x86_64</code>. The installer also checks for Python 3.9 or later.
+              You need <code>x86_64</code>, and 2.35 or higher at the end of the second line.
             </p>
+            <p>Ubuntu 22.04, Debian 12 and Fedora 36 fit, and so do newer ones and an up-to-date Arch.</p>
+            <p>ARM and systems with musl, such as Alpine, aren’t supported.</p>
             <p>
-              If Phoenix says “No Access”, Discord hasn’t enabled the native app for your account yet.
+              Slash commands, keyboard shortcuts of plugins and what plugins show next to names are still missing on Linux.
             </p>
             <a className="textlink" href="/builds">
               Check Discord builds →
@@ -520,7 +609,7 @@ export default function Install() {
           <h2 id="troubleshooting" tabIndex={-1}>Troubleshooting</h2>
           <details id="updates">
             <summary>Check for updates or install one</summary>
-            <div data-system="windows">
+            <On systems="windows">
               <h3>Windows</h3>
               <ol>
                 <li>
@@ -580,7 +669,7 @@ export default function Install() {
                   Discord. A small window says so, and Discord opens when it is done.
                 </p>
               </details>
-            </div>
+            </On>
             <On systems="mac">
               <h3>macOS</h3>
               <ol>
@@ -592,11 +681,35 @@ export default function Install() {
             </On>
             <On systems="linux">
               <h3>Linux</h3>
-              <Option text="cinder --update">
-                For a release install, this runs the saved installer and installs the newest release.
-              </Option>
+              <ol>
+                <li>
+                  Open <strong>Plugins → Updater</strong>.
+                </li>
+                <li>
+                  Choose <strong>Check for Updates</strong>.
+                </li>
+                <li>
+                  Choose <strong>Update now</strong> to download the release.
+                </li>
+                <li>
+                  Choose <strong>Restart</strong>. Discord closes and opens again with the new Cinder.
+                </li>
+              </ol>
+              <Option text={cinder + ' --update'}>Or quit Discord and run this in a terminal.</Option>
+              <details>
+                <summary>To update by itself, or never</summary>
+                <p>
+                  When you open Discord, Cinder looks for a new release if it hasn’t in the last six hours. It tells you
+                  about one and waits for you.
+                </p>
+                <Option text={cinder + ' --updates auto'}>By itself: new releases go in when Discord starts.</Option>
+                <Option text={cinder + ' --updates off'}>
+                  Never: Cinder stops looking, and the Updater can’t update either.
+                </Option>
+                <Option text={cinder + ' --updates notify'}>Back to asking you.</Option>
+              </details>
             </On>
-            <On systems="mac linux" as="details">
+            <On systems="mac" as="details">
               <summary>For the shell installer</summary>
               <Option text="--update">Installs the latest release.</Option>
               <Option text="--check-update">Checks Discord compatibility.</Option>
@@ -609,7 +722,7 @@ export default function Install() {
           </details>
           <details id="repair">
             <summary>Repair a broken installation</summary>
-            <div data-system="windows">
+            <On systems="windows">
               <h3>Windows, with PowerShell</h3>
               {windows && <Option text={withOptions}>Start with this command. Put one of the options behind it.</Option>}
               <Option text="-Repair">Reinstalls the current release.</Option>
@@ -623,7 +736,7 @@ export default function Install() {
                   </li>
                 </ol>
               </details>
-            </div>
+            </On>
             <On systems="mac">
               <h3>macOS</h3>
               <ol>
@@ -634,11 +747,18 @@ export default function Install() {
               </ol>
               <p>Use Discord Stable on an Apple silicon Mac.</p>
             </On>
-            <On systems="mac linux">
+            <On systems="mac">
               <h3>Shell install</h3>
               <Option text="--repair">
                 Run the saved <code>install.sh</code> with this option. It reinstalls the current release.
               </Option>
+            </On>
+            <On systems="linux">
+              <h3>Linux</h3>
+              <Option text="sh ~/.local/share/cinder/install.sh --repair">
+                Quit Discord and run this in a terminal. It reinstalls the current release and keeps your settings.
+              </Option>
+              <Option text={cinder + ' --doctor'}>Still broken? This shows what is missing on your system.</Option>
             </On>
           </details>
           <details id="backup">
@@ -681,14 +801,14 @@ export default function Install() {
                 Discord permanently.
               </li>
             </ul>
-            <details data-system="windows">
+            <On systems="windows" as="details">
               <summary>A window says “This version of Discord is too old”</summary>
               <p>
                 You can see this when you haven’t opened Cinder for a few weeks. Cinder is getting the new Discord,
                 which can take a few minutes. Discord opens when it is done.
               </p>
-            </details>
-            <details data-system="windows">
+            </On>
+            <On systems="windows" as="details">
               <summary>Your Discord icon opens Discord without Cinder again</summary>
               <p>
                 Discord’s own installer can change its icons back. The desktop icon, the one under “Discord Inc” in the
@@ -699,14 +819,26 @@ export default function Install() {
                 With Replace, <strong>Discord</strong> in the Start menu keeps opening Cinder. Cinder makes that icon
                 read-only, so regular Discord doesn’t take it back when it starts. You can still rename or delete it.
               </p>
-            </details>
+            </On>
+            <On systems="linux" as="details">
+              <summary>A message says that Discord stops connecting</summary>
+              <p>
+                Discord stops every version of its new app 14 days after it was made. If Cinder downloaded yours, it
+                asks you a few days before and gets the new one. That goes in the next time you start Discord, and you
+                stay logged in.
+              </p>
+              <p>
+                Discord’s own package updates itself. If you unpacked the app yourself, get a newer one from the same
+                place.
+              </p>
+            </On>
             <details>
               <summary>How Cinder checks a new version</summary>
-              <p data-system="windows linux">
+              <On systems="windows linux" as="p">
                 Cinder can use a <a href="/security#maps">signed patch map</a> that matches your Discord
                 files. If no map fits, Cinder can scan the new build on your computer, which can take longer. You
                 don’t need to download a map yourself.
-              </p>
+              </On>
               <On systems="mac" as="p">
                 The Mac launcher checks each new Discord build locally, even if a map is listed on
                 the <a href="/builds">Builds page</a>. Allow extra time on the first launch.
@@ -723,7 +855,7 @@ export default function Install() {
               <strong>Uninstalling normally keeps your settings.</strong> Choose to delete them only if you want to
               erase that data.
             </p>
-            <div data-system="windows">
+            <On systems="windows">
               <h3>Uninstall on Windows</h3>
               <ol>
                 <li>Export a backup from Cinder settings.</li>
@@ -733,7 +865,7 @@ export default function Install() {
                 <strong>Removing Discord too?</strong> Uninstall Cinder first. The other way round leaves icons that open
                 nothing.
               </p>
-            </div>
+            </On>
             <On systems="mac">
               <h3>Uninstall on macOS</h3>
               <ol>
@@ -746,22 +878,30 @@ export default function Install() {
               <h3>Uninstall on Linux</h3>
               <ol>
                 <li>Export a backup from Cinder settings.</li>
+                <li>Quit Discord.</li>
                 <li>Run this in a terminal:</li>
               </ol>
-              <Copy text="cinder --uninstall" label="Copy the terminal command" />
-              <p>Removing the Debian package alone leaves the per-user install in place.</p>
+              <Copy text={cinder + ' --uninstall'} label="Copy the terminal command" />
+              <p>
+                Your menu entries come back. If Cinder downloaded Discord, it asks if that goes, too. <kbd>Enter</kbd>{' '}
+                removes it.
+              </p>
+              <Option text={cinder + ' --purge'}>
+                This one also <strong>deletes your settings, plugins, themes, plugin data and logs</strong>.
+              </Option>
+              <p>If you used the package, remove <code>cinder-setup</code> in your software app, too.</p>
             </On>
-            <p data-system="windows">
+            <On systems="windows" as="p">
               <strong>
                 <code>-Purge</code> deletes the settings of all channels.
               </strong>
-            </p>
-            <On systems="mac linux" as="p">
+            </On>
+            <On systems="mac" as="p">
               <strong>
                 <code>--purge</code> deletes your settings.
               </strong>
             </On>
-            <details data-system="windows">
+            <On systems="windows" as="details">
               <summary>With PowerShell: also delete settings, or keep Phoenix</summary>
               {windows && <Option text={withOptions}>Start with this command. Put the options behind it.</Option>}
               <Option text="-Uninstall">Removes Cinder.</Option>
@@ -769,8 +909,8 @@ export default function Install() {
               <Option text="-Purge">
                 Together with it: <strong>deletes the settings of all channels</strong>.
               </Option>
-            </details>
-            <On systems="mac linux" as="details">
+            </On>
+            <On systems="mac" as="details">
               <summary>With the shell installer: also delete settings, or keep Phoenix</summary>
               <Option text="--uninstall">Removes Cinder.</Option>
               <Option text="--keep-phoenix">Together with it: keeps a downloaded copy of Phoenix.</Option>

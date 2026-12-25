@@ -67,6 +67,34 @@ class SiteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not out'):
                 check_systems('install.html', other, plan)
 
+    def test_the_linux_steps_fit_the_installer(self):
+        # Everything the page tells people to paste has to be in install.sh or in the `cinder` command it installs.
+        page = (build.HERE / 'app/install/page.tsx').read_text(encoding='utf-8')
+        script = (build.REPO / 'install/install.sh').read_text(encoding='utf-8')
+        cinder = (build.REPO / 'patcher/linux.py').read_text(encoding='utf-8')
+        release = json.loads((build.HERE / 'components/release.json').read_text(encoding='utf-8'))
+
+        options = {name: [] for name in re.findall(r'^ {9}(--[\w-]+)(?: \| -\w)?\) \w', script, re.M)}
+        for name, values in re.findall(r"^ {3}case \$(\w+) in '' \| ([\w |]+)\) ;;", script, re.M):
+            options['--' + name] = values.split(' | ')
+        commands = {name: re.findall(r'"(\w+)"', values) for name, values in
+                    re.findall(r'add_argument\("(--[\w-]+)"(?:, choices=\(([^)]*)\))?', cinder)}
+        ours = r"cinder \+ ' (--[\w-]+)(?: ([\w-]+))?'"
+        others = r'(?<![\w-])(--[\w-]+)(?: ([\w~/]+))?'
+        rest = re.sub(ours, '', page).replace('ldd --version', '')
+        for known, used in (commands, re.findall(ours, page)), (options, re.findall(others, rest)):
+            self.assertGreater(len(used), 5)
+            for name, value in used:
+                self.assertIn(name, known)
+                if known[name]:
+                    self.assertIn(value, known[name], name)
+
+        for question in ('Install Cinder?', 'Show privacy notes?'):
+            self.assertIn(f'<strong>{question}</strong>', page)
+            self.assertIn(f'"{question}"', script)
+        self.assertIn(re.findall(r'^PHOENIX_GLIBC=(.+)$', script, re.M)[0] + ' or higher', page)
+        self.assertTrue(release['shell'].startswith('curl -fsSL '))   # the page makes the command for wget from it
+
     def test_links_of_the_plugin_reference(self):
         blob = 'https://github.com/cindermod/cinder/blob/main/'
         for link in (blob + 'docs/install.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):

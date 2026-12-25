@@ -552,11 +552,32 @@ def test_the_doctor_says_how_to_change_it(h, capsys):
 
 
 def test_a_command_never_starts_discord(h):
-    """Both lists of the launcher have every command that --help names (--safe and --retry do start it)."""
+    """Both lists of the launcher have every command that --help names (--safe, --stock and --retry do start it)."""
     install(h, "none")
-    commands = set(re.findall(r"^  cinder (--[a-z-]+)", linux.__doc__ or "", re.M)) - {"--safe", "--retry"}
+    commands = {"--rescan", *re.findall(r"^  cinder (--[a-z-]+)", linux.HELP, re.M)} - {"--safe", "--stock", "--retry"}
     lists = [set(m.split("|")) for m in re.findall(r"^ +(--status\|\S+)\)", launcher(h), re.M)]
-    assert "--links" in commands and len(lists) == 2 and all(commands <= had and "--safe" not in had for had in lists), (commands, lists)
+    assert "--links" in commands and len(lists) == 2 and all(commands <= had and not {"--safe", "--stock"} & had for had in lists), (commands, lists)
+
+
+def test_help_is_for_people_who_installed_cinder(h):
+    install(h, "none")
+    r = subprocess.run([os.path.join(h.home, ".local/bin/cinder"), "--help"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and not r.stderr and r.stdout.startswith("usage: cinder [COMMAND]\n"), r
+    users, developers = r.stdout.split("For developers:\n")
+    lines = re.findall(r"^  (cinder\b.*?)  +(\S.*)$", users, re.M)
+    assert [command for command, _ in lines] == [
+        "cinder", "cinder --status", "cinder --doctor", "cinder --doctor --share", "cinder --safe", "cinder --stock", "cinder --retry",
+        "cinder --phoenix FOLDER", "cinder --update", "cinder --update-now", "cinder --updates MODE", "cinder --links on",
+        "cinder --uninstall", "cinder --uninstall --purge"]
+    assert ("cinder --update", "install the newest Cinder (in a source checkout: pull and rebuild)") in lines
+    assert all(len(line) <= 100 for line in users.splitlines()) and "LD_PRELOAD" not in r.stdout
+    # the options that nobody types are named nowhere, and every other one once
+    options = set(re.findall(r'(?:add_argument|for option in) ?\(?"(--[a-z-]+)"', open(os.path.join(linux.HERE, "linux.py")).read()))
+    for option in ("--install", "--dev", "--runtime", "--desktop-id", "--bindir", "--force", "--scan-only", "--rescan"):
+        assert option in options and len(re.findall(rf"^  {option}\b(?!-)", developers, re.M)) == 1, option
+        assert not re.search(rf"{option}\b(?!-)", users), option
+    for option in ("--exited", "--running", "--relink", "--apply-staged", "--handed-over"):
+        assert option in options and option not in r.stdout, option
 
 
 def test_the_launcher_passes_it_on(h):

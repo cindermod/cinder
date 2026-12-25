@@ -111,8 +111,8 @@ Milestones overlap; within each, items are in priority order.
 
 ### M3. Developer experience (Cinder should be the easiest place to write a Phoenix plugin)
 
-1. **Typings**: `.d.ts` for `runtime/js/**` plus a `tsconfig` with Vencord's path aliases. Editors
-   then resolve every import, and `tsc --noEmit` runs in CI.
+1. **Typings** (`runtime/types`): there for everything a plugin can import. Still open: the same types for people who write a
+   single file, without this repository.
 2. **Vencord modules resolve**: stub every Vencord module path plugins import, and add a test that
    diffs Vencord's export list against `runtime/js` so the gap stays visible. The cheap ones:
    `@utils/css`, `@components/Icons`, `@utils/guards`, `@api/UserSettings`, `@utils/text`,
