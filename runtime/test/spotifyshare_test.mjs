@@ -123,4 +123,13 @@ playing(null, "t6");
 run("album");
 await settle();
 check("signed in: asked", connections(), 1);
+
+// ---- Discord refuses the message
+playing({ album_id: "al9", artist_ids: ["ar9"] }, "t9");
+const failed = run("track").then(() => "sent", e => e.message);
+await settle();
+const post = rest.find(r => !r.done && /\/messages/.test(r.url));
+post.done = true;
+globalThis.__cinderRestDone(post.id, 0, "", "request failed");
+check("a message that can't be sent: the command fails, so it is reported", await failed, "POST /channels/:id/messages: request failed");
 done();

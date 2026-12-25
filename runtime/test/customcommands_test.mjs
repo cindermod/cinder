@@ -29,6 +29,7 @@ function vencordResponse(message, args) {
 const stored = new Map();
 const uiSlots = new Map();
 const sent = [];
+let offline = false;
 let now = 1000;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
@@ -41,8 +42,8 @@ const C = bootCinder({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
-    rest: (id, method, url, body) => { sent.push({ method, url, body: JSON.parse(body) }); setImmediate(() => globalThis.__cinderRestDone(id, 200, "{}", "")); return true; },
-}, { allowErrors: /executing command "greet" \(a text\)$/ });   // a command run without its required option
+    rest: (id, method, url, body) => { sent.push({ method, url, body: JSON.parse(body) }); setImmediate(() => globalThis.__cinderRestDone(id, ...(offline ? [0, "", "request failed"] : [200, "{}", ""]))); return true; },
+}, { allowErrors: /executing command "greet"/ });   // a command run without its required option, and one whose message can't be sent
 
 // A tag saved under the plugin's old name (MessageTags), as a Vencord settings import may have it.
 stored.set("MessageTags.tagsList", JSON.stringify({ greet: { name: "greet", message: "Hello {{user}}! I am feeling {{mood = great}}." } }));
@@ -75,6 +76,10 @@ r = await run("/greet user:Bob ephemeral:true");
 check("tag: ephemeral is only shown to you", [r.sent, r.local], [[], ["Hello Bob! I am feeling great."]]);
 r = await run("/greet");
 check("tag: a required argument missing", [r.sent.length, /user is required/.test(r.local[0] ?? "")], [0, true]);
+offline = true;
+r = await run("/greet user:Bob");
+check("tag: a message that can't be sent is reported, once", [r.sent.length, r.local.map(m => /executing command "greet"[^]*request failed/.test(m))], [1, [true]]);
+offline = false;
 
 // ---- 2. /tags ----------------------------------------------------------------------------------
 r = await run("/tags list");

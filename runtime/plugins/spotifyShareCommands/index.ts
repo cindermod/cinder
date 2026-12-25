@@ -50,7 +50,8 @@ function makeCommand(name: string, formatUrl: (track: any) => string, needsIds =
             const message = findOption(options, "message");
 
             // Note: Due to how Discord handles commands, we need to manually create and send the message
-            sendMessage(
+            // Cinder returns it: when the message can't be sent, the command says so (@api/Commands)
+            return sendMessage(
                 channel.id,
                 { content: message ? `${message} ${data}` : data },
                 false,

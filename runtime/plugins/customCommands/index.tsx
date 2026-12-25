@@ -116,7 +116,8 @@ export function registerTagCommand(tag: Tag) {
                 .replaceAll("\\n", "\n");
 
             const doSend = ephemeral ? sendBotMessage : sendMessage;
-            doSend(channel.id, { content: response }, false, MessageActions.getSendMessageOptionsForReply(PendingReplyStore.getPendingReply(channel.id)));
+            // Cinder waits for it: when the message can't be sent, the command says so (@api/Commands)
+            await doSend(channel.id, { content: response }, false, MessageActions.getSendMessageOptionsForReply(PendingReplyStore.getPendingReply(channel.id)));
             FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId: channel.id });
         },
     }, "CustomCommands");
