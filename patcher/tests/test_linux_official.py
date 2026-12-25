@@ -165,8 +165,11 @@ def test_the_regular_app_is_selected():
             assert picks(h) == (b[NEW], "last install")
             assert any("regular app" in x and lo.settings_file(h.cfg) in x for x in lo.notes(b[NEW]))
     with official() as (h, b):
-        for text, want in (("distribution = 'phoenix'   # chosen\n", True), ('distribution = "phoenix"\r\n', True),
-                           ('distribution = "phoenix-old"\n', False), ('# distribution = "phoenix"\n', False)):
+        # (as Discord's launcher reads them: single quotes and a line in a [table] don't count there)
+        for text, want in (('distribution = "phoenix"   # chosen\n', True), ('distribution="phoenix"\r\n', True),
+                           ('a = 1\n# b\n distribution = "phoenix"', True), ('distribution = "phoenix"\n[x]\n', True),
+                           ('distribution = "phoenix-old"\n', False), ('# distribution = "phoenix"\n', False),
+                           ("distribution = 'phoenix'\n", False), ('[x]\ndistribution = "phoenix"\n', False)):
             write(lo.settings_file(h.cfg), text)
             assert lo.selected(h.cfg) == want, text
 
@@ -276,6 +279,17 @@ def test_it_never_ends():
         loose = write(os.path.join(h.home, "phx", "bin", "discord-phoenix"), ELF, 0o755)
         os.utime(loose, (1_700_000_000, 1_700_000_000))
         assert linux.phoenix_expired(loose)
+
+
+def test_discord_can_not_update_it():
+    """Without its installer.db Discord turns its updates off. Then Cinder doesn't say that Discord keeps it up to date."""
+    with official() as (h, b):
+        db = os.path.join(h.cfg, "installer.db")
+        assert any("keeps it up to date" in x for x in lo.notes(b[NEW]))
+        for broken in (lambda: write(db, "not a database"), lambda: os.remove(db)):
+            broken()
+            said = lo.notes(b[NEW])
+            assert not any("keeps it up to date" in x for x in said) and any("installer.db" in x for x in said), said
 
 
 def test_no_build_is_left():
@@ -424,7 +438,7 @@ def test_one_discord_in_the_menu():
     back once Cinder's goes."""
     with official() as (h, b):
         theirs = write(os.path.join(h.share, "applications", "discord.desktop"),
-                       "[Desktop Entry]\nName=Discord\nExec=/usr/bin/discord\nIcon=discord\n")
+                       "[Desktop Entry]\nName=Discord\nStartupWMClass=discord\nExec=/usr/bin/discord\nIcon=discord\n")
         text = open(theirs).read()
         linux.REPO = os.path.join(h.home, "bundle")
         write(os.path.join(linux.REPO, "VERSION"), "0.9.0+test\n")
@@ -444,7 +458,8 @@ def test_one_discord_in_the_menu():
         entries, said = install()
         assert entries == [url, "discord.desktop"] and h.cfg in said, (entries, said)
         ours = open(os.path.join(linux.apps_dir(), "discord.desktop")).read()
-        assert "Icon=discord\n" in ours and linux.launcher_path(linux.load_conf(h.root)) in ours and linux.MARK in ours
+        assert "\nIcon=discord\n" in ours and "\nStartupWMClass=discord\n" in ours   # (its windows' class)
+        assert linux.launcher_path(linux.load_conf(h.root)) in ours and linux.MARK in ours
         assert linux.uninstall(h.root, False, False) in (0, None)
         assert os.listdir(linux.apps_dir()) == [] and open(theirs).read() == text
         # the user's own entry of that name comes back, and --desktop-id none leaves the menu alone
@@ -452,7 +467,40 @@ def test_one_discord_in_the_menu():
         install()
         assert linux.MARK in open(mine).read()
         a.desktop_id = "none"
+        login = write(os.path.join(linux.linux_desktop.config_dir(), "autostart", "discord.desktop"),
+                      f'Exec="{linux.launcher_path()}"\nX-Cinder-Exec=/usr/share/discord/discord\n')
         assert install()[0] == ["discord.desktop"] and "Name=Mine" in open(mine).read()
+        assert open(login).read() == "Exec=/usr/share/discord/discord\n"
+
+
+def test_the_start_at_login_is_discords_again():
+    """While Cinder runs, that entry opens Cinder's launcher (runtime/platform/linux/autostart.cpp)."""
+    with official() as (h, b):
+        apps = os.path.join(linux.linux_desktop.config_dir(), "autostart")
+        launcher, restore, there = installed(h, b[NEW]), linux.restore_autostart, []
+        theirs = "/usr/share/discord/discord --start-minimized"
+        entry = "[Desktop Entry]\nExec=%s\nIcon=discord\n"
+        cinder = f"""/bin/sh -c "[ -x '{launcher}' ] && exec '{launcher}' --start-minimized; exec '/usr/share/discord/discord' --start-minimized\""""
+        ours = write(os.path.join(apps, "discord.desktop"), entry % f"{cinder}\nX-Cinder-Exec={theirs}")
+        os.chmod(ours, 0o600)
+        # the user's own line, written since: it stays, and only Cinder's note goes
+        changed = write(os.path.join(apps, "discord-ptb.desktop"), entry % f"/usr/bin/firefox\nX-Cinder-Exec={theirs}")
+        kept = write(os.path.join(h.root + "-dotfiles", "d.desktop"), entry % f'"{launcher}"\nX-Cinder-Exec={theirs}')
+        link = os.path.join(apps, "discord-canary.desktop")   # (made a link after Cinder changed it)
+        os.symlink(kept, link)
+        other = write(os.path.join(apps, "other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n")
+        # (only once the launcher is gone: a Discord that still runs points the entry at it again until then)
+        linux.restore_autostart = lambda which: there.append(os.path.lexists(launcher)) or restore(which)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.uninstall(h.root, False, False)
+        finally:
+            linux.restore_autostart = restore
+        assert there == [False]
+        assert open(ours).read() == entry % theirs and os.stat(ours).st_mode & 0o777 == 0o600
+        assert open(changed).read() == entry % "/usr/bin/firefox"
+        assert os.path.islink(link) and open(kept).read() == entry % theirs
+        assert open(other).read() == "[Desktop Entry]\nExec=/usr/bin/other\n" and len(os.listdir(apps)) == 4
 
 
 def test_discords_files_are_only_read():

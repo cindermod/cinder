@@ -139,6 +139,8 @@ GROUPS = [
         ("workspace_lookup", "wl", ""),
         ("smol_str_new", "wl", ""),
         ("window_request_frame", "lm", ""),
+        ("ui_task_post", "l", ""),                     # platform/linux/ui_task.cpp, as the next
+        ("app_update_end", "l", ""),
         ("app_refresh_windows", "wl", ""),
     ]),
     ("Themes and toasts: theme colours, Cinder's toasts (ui/themes.cpp, core/toast.cpp)", [
@@ -162,6 +164,7 @@ GROUPS = [
         ("ui_site_chatbar_apps", "wlm", ""),
         ("ui_site_chatbar_send", "wlm", ""),
         ("ui_site_settings_footer", "wlm", ""),
+        ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
@@ -378,6 +381,8 @@ LINUX_RUST_ONLY = (
     "menu_chain_push",
     "menu_chain_alloc",
     "toast_show",
+    "ui_task_post",
+    "app_update_end",
     "click_row_render",
     "click_msg_edit_handler",
     "click_msg_reply_handler",
@@ -389,6 +394,7 @@ LINUX_RUST_ONLY = (
     "clipboard_item_new",
     "open_url",
     "a11y_node_set",
+    "kv_store_set",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -401,6 +407,10 @@ LINUX_RUST_ONLY_FIELDS = (
     "a11y_label",
     "a11y_role",
     "a11y_node_role",
+    "ui_task_run",
+    "ui_task_location",
+    "ui_task_time",
+    "app_pending_updates",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

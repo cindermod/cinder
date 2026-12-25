@@ -151,6 +151,7 @@ int main(int argc, char** argv) {
     std::string dir = argv[1];
     damaged_messages();
     setenv("CINDER_DESKTOP_ID", "org.example.App", 1);
+    setenv("CINDER_DESKTOP_ICON", "org.example.Icon", 1);   // (the menu entry's: there may be none with the id's name)
     Daemon bus(dir);
 
     // ---- nobody shows notifications here
@@ -169,7 +170,7 @@ int main(int argc, char** argv) {
         cinder_notify("A <b> title", "1 < 2 & <a href='x'>3</a>", nullptr);
         d.capabilities({"body", "actions", "body-markup"});
         Shown s = d.notified();
-        check("a service that started later is found; app, title and the app's icon", s.ok && s.app == "Cinder" && s.title == "A <b> title" && s.icon == "org.example.App");
+        check("a service that started later is found; app, title and the app's icon", s.ok && s.app == "Cinder" && s.title == "A <b> title" && s.icon == "org.example.Icon");
         check("markup in the body is shown as text", s.body == "1 &lt; 2 &amp; &lt;a href='x'&gt;3&lt;/a&gt;");
         check("no on_click: nothing to click, replaces none, the desktop's own time", s.actions.empty() && s.replaces == 0 && s.hints == 0 && s.timeout == -1);
 

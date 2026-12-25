@@ -47,13 +47,30 @@ open at the end. See [Modes](#modes) to override that choice.
   Fedora 36 or an up-to-date Arch. `ldd --version` shows your glibc.
 - About 1.4 GB free in your home folder if Cinder has to download Discord's new app. Afterwards it takes about 1 GB.
 - `curl` or `wget`, `tar` and Python 3.9 or newer. The installer looks for Python and `tar` itself. When one is missing, it
-  shows the command and asks before it runs it with `sudo`. To install them yourself first:
+  shows the command and asks before it runs it with `sudo`. A very small system can also lack `awk`, `find` or `gzip`: then it
+  stops and shows the command for them. To install everything yourself first:
 
 | System | Command |
 |---|---|
 | Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli openssh-client` |
 | Fedora | `sudo dnf install curl python3 tar brotli openssh` |
 | Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
+| openSUSE | `sudo zypper install curl python3 tar brotli openssh` |
+
+- What Discord's app itself uses: a Vulkan driver and a few libraries. Most desktops have them all. The installer looks before
+  it downloads Discord, says in one message what is missing and which packages have it on Ubuntu, Debian, Fedora, openSUSE and
+  Arch, and offers to install them (with `--yes` it only names them). `cinder --doctor` shows the same list later. On Silverblue, Kinoite and Bazzite it names the
+  `rpm-ostree` command instead. Where the system's own files are read-only, as on SteamOS, it only names the packages.
+
+Discord's app can't run on some systems, whatever you install. The installer then stops before the download and says why:
+
+| System | What you can do |
+|---|---|
+| Alpine and others that use musl instead of glibc | Nothing: Discord makes no build for them. |
+| glibc older than 2.35 | Upgrade to a newer release of your system. |
+| NixOS | Turn on `programs.nix-ld` with the libraries Discord uses, or use an FHS environment. Not tested. |
+| ARM, 32-bit and other processors | Nothing: Discord's Linux app is for x86-64 only. |
+| The folder is on a disk mounted `noexec` | Pick another folder with `--dir` (Discord) or `CINDER_DATA_DIR` (Cinder). |
 
 `ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
 
@@ -78,7 +95,9 @@ Which one it is depends on the Discord you have:
 | None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
 
 Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
-stay as they are, and `discord://` links keep opening them.
+stay as they are, and `discord://` links (invites from your browser, for example) keep opening them. With Alongside the
+installer asks once, at the first install, whether Cinder should open these links instead. The answer is no unless you say yes. Change it at any
+time with `cinder --links on` or `cinder --links off`, which gives them back to the app that had them.
 
 ### If the terminal can't find `cinder`
 
@@ -119,6 +138,10 @@ Discord's new app (Phoenix), that app is already there, and Cinder uses it inste
 - **Updates**: Discord downloads each new build into a folder of its own, `~/.config/discord/phoenix-<version>`. Close
   Discord and open it again: Cinder sees the new build, checks it and starts it. `cinder --status` shows when an update waits
   or the old build is still open. A build that is not completely there yet is left alone.
+- **Restart**: Ctrl+R, a restart after an update and "Open Discord" at login start Cinder too (at login until
+  `cinder --uninstall`). Discord's **Switch Back** opens the regular app, without Cinder. For the login Cinder only changes
+  the entry Discord wrote itself, `~/.config/autostart/discord.desktop`. If that file is a link, Cinder leaves it alone, and a
+  login opens Discord without Cinder. If you delete Cinder's folders by hand, the entry opens Discord.
 - **App menu**: Cinder's **Discord** takes the place of the package's while Cinder is installed, and
   `cinder --uninstall` gives you the package's back. With `--mode alongside` both stay.
 - **Discord hasn't finished downloading**: the installer says so. Start Discord once, wait until it opens, then run the
@@ -209,15 +232,19 @@ pure Python, the same bytes for the same inputs).
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`), so the installer never has to ask for
-sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+(`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`) and what Discord's app can't start
+or draw without (glibc 2.35, the libraries it is linked with, Vulkan with a driver), so the installer never has to ask for
+sudo, and apt itself says when a system is too old. The libraries of single features are Recommends. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
   as the one-line installer:
   - a small "Checking for the newest Cinder..." window while the release list is fetched;
   - one question window: "Install Cinder <release>?", what Cinder will do (with the Discord version
-    it downloads, if any), the access-gate note, and which Cinder Setup installs which release;
+    it downloads, if any), what Discord's app is missing on this system, the access-gate note, and which Cinder Setup
+    installs which release;
   - on the first install, the question about [privacy notes](#the-question-about-privacy-notes);
+  - on the first install next to a regular Discord, whether `discord://` links should open in Discord with Cinder (No is
+    the default);
   - a progress window with the whole step list (done ✓, current ▸, still to come ·). Under the current
     step it shows the download progress or the scan's live "Locating <function> (n of N)";
   - the result: the found count, how to open Discord, and an "Open Discord" (or "Open Cinder") button.
@@ -296,6 +323,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
+| `--links on\|off` | | Linux: do `discord://` links open in Discord with Cinder? Without it: yes in Replace, no in Alongside (asked in a first install, never with `--yes`). A reinstall in the same mode keeps the answer |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
 | `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel. Without this option a download is the pinned build: the one this release was tested with, even if Discord already has a newer one. With it, the channel's latest build is the default in the menu, but for `stable` install.sh starts with the pinned one. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. Nothing is downloaded when Cinder already installed the chosen build. CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder. install.ps1 takes no other folder in `%LOCALAPPDATA%\Cinder`, also not through a link: it asks for another one, or uses the default when it can't ask (`-Yes`, `-Update`) |
@@ -415,6 +443,18 @@ download. macOS still asks ("Open Cinder when you open Discord?").
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
 - **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
   `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
+  On Linux `discord://` links stay with it too, unless the user says yes (`--links on`): then `linux.py` writes the hidden entry
+  `dev.inimi.Cinder.url-handler.desktop` and makes it the default for them.
+
+On Linux both modes use Cinder's icon, `dev.inimi.Cinder.svg` in `~/.local/share/icons/hicolor/scalable/apps`: Discord's package for
+Linux has no icon. In Replace mode the entries keep Discord's icon when an icon theme has a `com.discord.libdiscord`. The entries name
+Discord's window (`StartupWMClass=com.discord.libdiscord`), so that a dock shows it under them. `linux.json` keeps who opened
+`discord://` links before Cinder (`links_before`). They get them back when Cinder gives the links up or is uninstalled, unless another app was
+chosen since, and Cinder's lines in `mimeapps.list` are taken out.
+
+With Discord's own package, Cinder's entry in Replace mode has the name, the icon and the window class of the package's entry. That one
+opened `discord://` links too, and Cinder's covers it. So with `--links off` the hidden entry `discord.url-handler.desktop` opens them
+with the package's own command, without Cinder.
 
 Stock Discord files are never modified in either mode. Everything a mode changes is recorded
 (Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a
@@ -713,6 +753,14 @@ launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new bui
 State: `install.conf` and `paused` (sh) / `install.json` + `launcher.json` (ps1) in the Cinder folder. Running the
 check again with the same state does nothing new.
 
+On Linux install.sh checks what Discord's app needs before it downloads it: first the processor, the C library and the
+program loader (`discord_can_run`, before anything else), then whether programs can run in the two folders (`discord_folders`) and the
+libraries and the Vulkan driver (`discord_needs`). The first two stop a real install and are a warning in a dry run. A missing
+library is a warning only, as Discord still starts without most of them. What can't be found out is called "not checked" and stops
+nothing. `cinder --doctor` prints the same table (`patcher/linux_needs.py`) and also asks `ldd` about Discord's own files.
+The list comes from what Discord's binary is linked with and the libraries it names itself; look at it again when a
+new Discord build needs another one.
+
 On Linux the launcher's scan also checks that the system can load the runtime (`ldd` on
 `libcinder.so`). A runtime built for a newer glibc or libstdc++ than the system has (release builds
 target Phoenix's floor, GLIBC 2.35: `runtime/tools/build_linux_release.sh`) would stop Phoenix from
@@ -804,7 +852,8 @@ it says with the size before it starts, and logs every change it would make. `CI
 `CINDER_TEST_TTY`, `CINDER_TEST_NO_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
 `CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) and
 `CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step),
-`CINDER_TEST_LOG` (where the dry run's log goes), and for install.ps1 `CINDER_TEST_WEB=1` (fixtures
+`CINDER_TEST_LOG` (where the dry run's log goes), `CINDER_TEST_SYSTEM` (install.sh: a folder that stands in for `/` when it
+checks what Discord's app needs), and for install.ps1 `CINDER_TEST_WEB=1` (fixtures
 served as file:// URIs through the same web requests a real download makes, not read directly) and
 `CINDER_TEST_LNK=1` (shortcuts inside `-TestHome` written for real, so a test reads back their target,
 arguments and icon) and `CINDER_TEST_NO_DECODER=1` (no brotli decoder but the last resort:
@@ -826,7 +875,8 @@ What several files need is kept in one place where they can share code:
   `symbols-cache.json`. The Windows and macOS builds hash `buildinfo.PATCHER_FILES` for `build.json`:
   the modules their scan runs, which the frozen `Cinder.exe` ships. One list would make every install rescan or rebuild once for nothing.
   `test_pkg_hints.py` pins both digests.
-- Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table. `install.sh` (`pkg_names`, `pkg_cmd`)
+- Package hints: `linux.py` `PKGS`/`INSTALL_CMD` is the table, and `linux_needs.py` `LIBS`/`PKGS` the one for what Discord's app
+  needs (`patcher/tests/test_linux_needs.py` compares it with install.sh's). `install.sh` (`pkg_names`, `pkg_cmd`)
   and `install-linux.sh` (`pkgs_for`) are standalone shell, so they keep their own
   copies, and `patcher/tests/test_pkg_hints.py` runs them with each package manager stubbed and
   compares the results.
