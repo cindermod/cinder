@@ -75,8 +75,12 @@ asks)      # a downloader is there, Python isn't: every missing package in one m
    says "Install it with: sudo "
    sed -n 's/.*Install it with: sudo //p' $t/said ;;
 
+served)    # waits for the server, once there is a Python to run it
+   n=0; while command -v python3 >/dev/null && [ ! -e /srv/cinder/ready ] && [ $n -lt 300 ]; do n=$((n + 1)); sleep 0.1; done ;;
+
 terminal)  # in a terminal, --yes installs them with sudo and goes on. Discord comes from the stand-in for its server
    # (the output is the terminal, so that the installer sees one)
+   sh /distros/steps.sh served
    local_release --yes; rc=$?
    is $rc 0 "the installer's exit code in a terminal"
    [ $rc = 0 ] || logged "$data/install.log" ;;

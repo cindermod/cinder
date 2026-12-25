@@ -27,7 +27,9 @@ add() {
       apk) apk add "$@" ;;
    esac
 }
-add_again() { add "$@" || { sleep 20; fresh; add "$@"; } || { sleep 60; fresh; add "$@"; }; }      # (what a try has downloaded stays)
+add_again() { add "$@" || { sleep 20; no_mirror; fresh; add "$@"; } || { sleep 60; fresh; add "$@"; }; }      # (what a try has downloaded stays)
+# openSUSE sends each file to a mirror near by, and one that stops in the middle again and again: then its own server
+no_mirror() { [ $pm != zypper ] || sed -i --follow-symlinks 's#//download\.opensuse\.org/#//downloadcontent.opensuse.org/#' /etc/zypp/repos.d/*.repo; }
 # known PACKAGE: could the package manager install it, under this name?
 known() {
    case $pm in
@@ -52,7 +54,12 @@ case $what in
       quiet fresh
       quiet add_again sudo curl ca-certificates "$@"
       mkdir -p /etc/sudoers.d
-      echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester ;;
+      echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester
+      # The installer goes on downloading as soon as sudo has installed Python. The server needs that Python too, so this
+      # sudo, first in PATH, ends when the server answers.
+      mkdir -p /usr/local/bin
+      printf '#!/bin/sh\n%s "$@"; r=$?\nsh /distros/steps.sh served\nexit $r\n' "$(command -v sudo)" >/usr/local/bin/sudo
+      chmod 755 /usr/local/bin/sudo ;;
    fresh) quiet fresh ;;
    add) quiet add_again "$@" ;;
    known)

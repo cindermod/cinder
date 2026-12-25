@@ -79,6 +79,7 @@ step() {
    fi
    cat "$made/step" >>"$made/log"
 }
+pull() { "$DOCKER" pull -q "$1"; }      # (a registry that answers with an error now and then)
 # ask COMMAND...: the words it prints, for the next step
 ask() { "$@" 2>&1 | tr -d '\r'; }
 
@@ -87,7 +88,7 @@ one() {
    echo; echo "== $1 ($want)"
    : >"$made/log"
    if ! "$DOCKER" image inspect "$want" >/dev/null 2>&1; then
-      "$DOCKER" pull -q "$want" || { echo "FAIL  could not download $want" | tee -a "$made/log"; return; }
+      pull "$want" || { sleep 20; pull "$want"; } || { sleep 60; pull "$want"; } || { echo "FAIL  could not download $want" | tee -a "$made/log"; return; }
       image=$want
    fi
    box=cinder-distro-$1-$$
