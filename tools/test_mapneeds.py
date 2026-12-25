@@ -602,6 +602,18 @@ def test_startcheck_a_good_start(platform):
     assert {k: v[0] for k, v in found.items()} == dict.fromkeys(startcheck.LINES[platform], "ready")
 
 
+def test_startcheck_on_linux_sees_the_hooks_that_come_before_everything_else():
+    hooked = ("hook gateway_utf8 @ +0x10: MH_OK (a GOT slot)", "hook ws_buffer_frame_a @ +0x10: MH_OK (queued)", "hook ws_buffer_frame_b @ +0x10: MH_OK (queued)",
+              "hooks: Discord's session is hooked before its main() runs, in 3 ms", "vpcore loaded: pid=1", "cinder: crash reports off (gate patched)")
+    start = "12:00:00.001 start: Cinder 1.0.0\n"
+    log = start + "".join(f"12:00:00.002 {x}\n" for x in hooked)
+    says = lambda text: (startcheck.check(text, "linux") or {})["gateway"][0]
+    assert says(log) == "ready"
+    assert says(log + start) == "no word"        # (the start before had them)
+    assert says(log + "12:00:01.000 gateway: READY MISSED: a made-up reason\n") == "off"
+    assert startcheck.check(log.replace("start: Cinder", "x"), "linux") is None
+
+
 def test_startcheck_says_what_is_off(tmp_path, capsys):
     off = "native page: flex not found on this build, native pages off"
     log = a_log("osx", {"native page: ready", "hook settings_page_dispatch", "inline icons: ready"},

@@ -17,10 +17,10 @@ import re
 import sys
 
 # The first line of a start.
-START = {"win": "start: Cinder ", "linux": "cinder: crash reports ", "osx": "cinder: crash reports "}
-# Lines that a start of any build on Windows has once. Builds that write no "start: Cinder " can't be checked: they don't
+START = {"win": "start: Cinder ", "linux": "start: Cinder ", "osx": "cinder: crash reports "}
+# Lines that a start of any build has once. Builds that write no "start: Cinder " can't be checked: they don't
 # always say which hooks of a group didn't go in.
-ONCE = {"win": ("vpcore: crash log on in ", "vpcore loaded: ")}
+ONCE = {"win": ("vpcore: crash log on in ", "vpcore loaded: "), "linux": ("vpcore loaded: ",)}
 BATCHES = ("gateway", "rest", "Cinder")       # Windows puts its hooks in in these groups, each with a line that says which didn't go in
 PAGES_OFF = ("native pages off", "Cinder pages stay empty")
 # core/rest.cpp and rest_mac.cpp: the log has "ready" once Discord has made its first request itself
