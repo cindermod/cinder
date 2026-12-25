@@ -25,7 +25,7 @@ def test_the_modules_are_loaded_before_the_first_command_in_one():
     before = SCRIPT[:SCRIPT.index(LOADS)]
     assert commands(before) == ["New-Module"]       # (which PowerShell always has)
     assert before.count(OPENS) == 1 and re.sub(r"(?m)^#.*\n", "", before.split(OPENS)[1]) == "param($Bound)\n"
-    assert commands(LOADS) == ["Import-Module"]
+    assert commands(LOADS) == ["Get-Module", "Import-Module"]     # (PowerShell always has these too)
     assert commands(SCRIPT.split(LOADS)[1])[0] == "Set-Variable"
 
 
@@ -64,6 +64,26 @@ def test_they_are_powershells_own_and_nothing_stays_behind(tmp_path, shell, how)
         (other / f"{other.name}.psm1").write_text("'the wrong one'\n")
     said = start(shell, tmp_path, first_lines(LOADED), how, tmp_path / "modules")
     assert said == ["True True"] + (["left: 0"] if how == "iex" else [])
+
+
+# What somebody can have in their session: names of their own that these modules have too
+MINE = "function global:Get-FileHash { 'my function' }; ${alias:gin} = 'Get-Command'; "
+SAYS = " [Console]::WriteLine((Get-FileHash) + ', ' + ${alias:gin})\n"
+
+
+@windows
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("loaded", ["", "$null = Split-Path 'a'; $null = Get-Random; "], ids=["not loaded yet", "loaded before"])
+def test_the_users_own_commands_stay(tmp_path, shell, loaded):
+    script = first_lines(LOADED).replace("$CinderInstallArgs = [hashtable]", loaded + MINE + "\n$CinderInstallArgs = [hashtable]") + SAYS
+    assert start(shell, tmp_path, script) == ["True True", "my function, Get-Command"]
+
+
+@windows
+@pytest.mark.parametrize("shell", SHELLS)
+def test_nothing_is_said_about_it_with_verbose_messages_on(tmp_path, shell):
+    script = first_lines("$global:VerbosePreference = 'SilentlyContinue'; " + LOADED)
+    assert start(shell, tmp_path, script.replace("$CinderInstallArgs = [hashtable]", "$global:VerbosePreference = 'Continue'\n$CinderInstallArgs = [hashtable]")) == ["True True"]
 
 
 @windows

@@ -61,8 +61,10 @@ $CinderInstallRc = New-Module -Name CinderInstall -ReturnResult -ArgumentList $C
 param($Bound)
 # For the first command that is in a module, PowerShell looks through all modules that are installed, which can take most of a
 # minute. The two that this script needs are PowerShell's own, so they are loaded from its folder first. If that fails, it looks for them.
+# After irm | iex this is the user's own session: nothing they defined under one of those names is replaced (-NoClobber).
 foreach ($m in 'Management', 'Utility') {
-    try { Import-Module "$PSHOME\Modules\Microsoft.PowerShell.$m\Microsoft.PowerShell.$m.psd1" -Global -ErrorAction Stop } catch { }
+    if (Get-Module "Microsoft.PowerShell.$m") { continue }
+    try { Import-Module "$PSHOME\Modules\Microsoft.PowerShell.$m\Microsoft.PowerShell.$m.psd1" -Global -NoClobber -Verbose:$false -ErrorAction Stop } catch { }
 }
 foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor', 'Detailed', 'OnlyShortcuts') {
     Set-Variable -Name $n -Value ([switch][bool]$Bound[$n])
