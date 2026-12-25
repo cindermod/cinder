@@ -184,23 +184,44 @@ lacks linux-runtime-exe "download Discord's new desktop app"
 
 # Several Phoenix installs (make_fixtures.py several_phoenix): install.sh and linux.py pick the same
 # one: --phoenix, $CINDER_PHOENIX, the last install (linux.json, then install.conf), the folder the
-# installer downloads to, then a search for the newest binary (whole seconds, ties by path).
-# patcher/tests/test_linux_install.py checks linux.py on the same layout.
+# installer downloads to, then a search for the newest binary (whole seconds, ties by path). Discord's own
+# package (make_fixtures.py official_phoenix) goes before the last two, always with the build its next start runs.
+# patcher/tests/test_linux_install.py and test_linux_official.py check linux.py on the same layouts.
+pk=.config/discord/phoenix-2.0.101989
 sed '$d' "$script" >"$out/install-lib.sh"
 # (not under Git Bash: Python names the paths with backslashes there, so they never compare equal)
 case $(uname -s) in MINGW* | MSYS* | CYGWIN*) sv_list= ;; *) sv_list=1 ;; esac
 [ -n "$sv_list" ] && for sv in home-linux-several:Downloads/phoenix-y home-linux-several-owned:.local/opt/cinder-phoenix \
-          home-linux-several-last:Applications/discord-phoenix; do
+          home-linux-several-last:Applications/discord-phoenix \
+          home-linux-official-found:$pk home-linux-official-last:$pk home-linux-official-deleted:$pk \
+          home-linux-official-garbled:$pk home-linux-official-half:$pk home-linux-official-electron:Downloads/phoenix-y \
+          home-linux-official-channels:.config/discordcanary/phoenix-2.0.101989 \
+          home-linux-official-canary:.config/discordcanary/phoenix-2.0.101989; do
    sv_h="$fix/${sv%%:*}"
    sv_want="$sv_h/${sv#*:}/bin/discord-phoenix"
-   sv_sh=$(env -u CINDER_PHOENIX -u CINDER_DATA_DIR -u XDG_DATA_HOME CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$sv_h" sh -c '
+   sv_sh=$(env -u CINDER_PHOENIX -u CINDER_DATA_DIR -u XDG_DATA_HOME -u XDG_CONFIG_HOME CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$sv_h" sh -c '
       . "$1"; dry_run=1 phoenix_arg= dir_arg= log=/dev/null verbose=; detect_system; find_phoenix; printf "%s" "$phx"' sh "$out/install-lib.sh" 2>&1)
-   sv_py=$(env -u CINDER_PHOENIX -u XDG_DATA_HOME HOME="$sv_h" CINDER_DATA_DIR="$sv_h/.local/share/cinder" python3 -c '
+   sv_py=$(env -u CINDER_PHOENIX -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$sv_h" CINDER_DATA_DIR="$sv_h/.local/share/cinder" python3 -c '
 import sys; sys.path.insert(0, sys.argv[1]); import linux
 print(linux.choose_phoenix(None, linux.data_dir())[0])' "$here/../../patcher" 2>/dev/null)
    if [ "$sv_sh" = "$sv_want" ] && [ "$sv_py" = "$sv_want" ]; then printf 'ok    %-26s both pick %s\n' "${sv%%:*}" "${sv#*:}"
    else printf 'FAIL  %-26s want %s; install.sh: %s; linux.py: %s\n' "${sv%%:*}" "$sv_want" "$sv_sh" "$sv_py"; fail=$((fail + 1)); fi
 done
+
+# Discord's own package: that copy is used and nothing else is downloaded, by the version that Discord gives it.
+run linux-package         linux x86_64  home-linux-package    0 --yes --verbose
+has linux-package "2.0.101989"
+has linux-package "from Discord's own package, which keeps it up to date"
+lacks linux-package "not installed by this script"
+lacks linux-package "download Discord's new desktop app"
+has linux-package "open whenever you open Discord"
+run linux-package-folder  linux x86_64  home-linux-package    0 --yes --verbose --phoenix "$fix/home-linux-package/.config/discord"
+has linux-package-folder "discord/phoenix-2.0.101989/bin/discord-phoenix (from Discord's own package"
+# Discord has not finished downloading it: no second copy beside it, unless a channel is named.
+run linux-package-half    linux x86_64  home-linux-package-half 1 --yes
+has linux-package-half "Discord has not finished downloading its new app"
+run linux-package-own     linux x86_64  home-linux-package-half 0 --yes --channel stable
+has linux-package-own "download Discord's new desktop app"
 
 # Discord stops a build 14 days after it was made: a release whose tested build has ended installs Discord's newest.
 CINDER_TEST_NOW=$(($(date +%s) + 20 * 86400)); export CINDER_TEST_NOW

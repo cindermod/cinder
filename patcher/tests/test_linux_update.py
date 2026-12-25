@@ -1308,23 +1308,23 @@ def test_launcher_text():
 
 def test_the_bundle_carries_the_shared_updater():
     sys.path.insert(0, os.path.join(REPO, "install"))
+    sys.path.insert(0, os.path.join(REPO, "install", "tests"))
     import make_manifest
+    from make_fixtures import ELF_X64, linux_elf, version_js
     with tempfile.TemporaryDirectory() as t:
-        for rel, data in (("runtime/out/libcinder.so", b"\x7fELF\x02\x01" + b"\0" * 58), ("scanner/out/cinder-scan",
+        for rel, data in (("runtime/out/libcinder.so", linux_elf(ELF_X64 + version_js("0.9.0+test"), library=True)),
+                          ("runtime/out/libcinder.so.debug", linux_elf(library=True, debug=True)), ("scanner/out/cinder-scan",
                           b"\x7fELF\x02\x01" + b"\0" * 10 + b"\x02\x00\x3e\x00" + b"\0" * 44), ("LICENSE", b"l"),
                           ("THIRD_PARTY_NOTICES.md", b"n"), ("patcher/linux.py", b"#"), ("patcher/linux_update.py", b"#"),
                           ("launcher/updater.py", b"# shared")):
             write(os.path.join(t, rel), data)
-        saved = make_manifest.REPO, make_manifest.cinder_version, sys.modules.get("check_linux_abi")
+        saved = make_manifest.REPO, make_manifest.cinder_version
         make_manifest.REPO, make_manifest.cinder_version = t, (lambda: ("0.9.0", "0.9.0+test"))
-        sys.modules["check_linux_abi"] = types.SimpleNamespace(too_new=lambda so: [])
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 make_manifest.collect(os.path.join(t, "dist"))
         finally:
-            make_manifest.REPO, make_manifest.cinder_version = saved[:2]
-            if saved[2] is None:
-                sys.modules.pop("check_linux_abi", None)
+            make_manifest.REPO, make_manifest.cinder_version = saved
         with tarfile.open(os.path.join(t, "dist", "cinder-linux-x86_64.tar.gz")) as tf:
             names = tf.getnames()
             assert "patcher/updater.py" in names and "patcher/linux_update.py" in names, names
@@ -1333,7 +1333,7 @@ def test_the_bundle_carries_the_shared_updater():
 
 def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
+    import linux_home as T
     # (older: a Cinder from before the self-update, installed over a newer one and uninstalled, knew app and not these. No app.prev
     # either, once an update's old app was gone)
     for keep, older in ((False, False), (False, True), (True, False)):
@@ -1359,7 +1359,7 @@ def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
 
 def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
+    import linux_home as T
     with T.temp_home() as th:
         theirs = [write(os.path.join(th.root, d, "x", "notes.txt"), "mine") for d in ("app.prev", "updates")]
         linux.mark(th.root)   # (Cinder's folder, with files of the user's in it; without a proof nothing is installed there)
@@ -1372,7 +1372,7 @@ def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
 
 def test_uninstall_removes_the_self_update_files():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
+    import linux_home as T
     with T.temp_home() as th:
         with contextlib.redirect_stderr(io.StringIO()):
             T.fake_install(th, checkout=True)

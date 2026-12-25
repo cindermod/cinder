@@ -1,9 +1,12 @@
 """Tests for tools/checks.py and tools/lint.py: python -m pytest tools/test_checks.py"""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
+import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from typing import Optional
@@ -109,11 +112,13 @@ def test_a_job_runs_every_test():
 
 
 def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
-    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_linux_start_lock.py", "patcher/tests/test_sanitize_preload.py"):
+    linux = "install launcher_recovery replace start_lock steps".split()      # (a Mac has no /proc, and its stat and sh are others)
+    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_sanitize_preload.py", "patcher/tests/test_url_handler.py",
+              *(f"patcher/tests/test_linux_{n}.py" for n in linux)):
         kind = checks.tests()[t]
         assert [checks.why_not(t, kind, on) for on in ("linux", "windows", "mac")] == [None, "for Linux", "for Linux"], t
         assert checks.wanted(t, checks.JOBS["linux"][1].split(","), False), t
-    unix, windows = "patcher/tests/test_linux_launcher_recovery.py", "launcher/tests/test_app_swap.py"
+    unix, windows = "install/tests/test_no_terminal.py", "launcher/tests/test_app_swap.py"
     assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
     assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
 
@@ -151,13 +156,27 @@ def test_only_a_new_description_tests_nothing_and_stops_nothing():
         first = "    if: ${{ !(" + only + ") }}\n" if name != "checks" else "    if: always()\n"
         assert body.startswith(first), name
     steps = jobs[-1].split("    steps:\n")[1].split("      - ")[1:]
-    assert ["        if: ${{ !(" + only + ") }}\n" in s for s in steps] == [True, False, False]
-    assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, True]
+    assert ["        if: ${{ always() && !(" + only + ") }}\n" in s for s in steps] == [True, False, False]
+    assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, False]
+    assert ["        if: ${{ always() && (" + only + ") }}\n" in s for s in steps] == [False, False, True]
     assert "$RESULTS" in steps[0] and steps[2].endswith("        run: python3 tools/checks_answer.py\n") and "continue-on-error" not in whole
     assert not re.search(r"^    name:", jobs[-1], flags=re.M)       # the rules ask for "checks", in every run
-    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}\n" in whole
     assert "\nrun-name: \"${{ github.event.pull_request && format((" + only + ") && '#{0}, only the description: {2}' || '#{0} into {1}: {2}', " \
         "github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}\" " in whole
+
+
+def test_a_stopped_run_does_not_hold_the_new_one_back():
+    """Each job stops its own older one. "checks" is in no group and is never skipped: in a stopped run it is red, whenever it gets a machine."""
+    whole = checks.text(".github/workflows/checks.yml")
+    only = "github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
+    key = "${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}"
+    head, rest = whole.split("\njobs:\n")
+    assert "\nconcurrency:" not in head
+    jobs = re.split(r"^  ([\w-]+):[^\n]*\n", rest, flags=re.M)
+    for name, body in zip(jobs[1::2], jobs[2::2]):
+        own = f"    concurrency:\n      group: checks-{key}-{name}\n      cancel-in-progress: true\n"
+        assert body.count("concurrency:") == (name != "checks") and (name == "checks" or own in body), name
+    assert jobs[-2] == "checks" and jobs[-1].startswith("    if: always()\n") and "cancelled()" not in rest
 
 
 def full(n, name="#5 into develop: fix: x", status="completed", conclusion: Optional[str] = "success", head="c1", event="pull_request"):
@@ -241,6 +260,17 @@ def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
     capsys.readouterr()
 
 
+def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    says = r"import sys; sys.stdout.buffer.write('want \u2192 this'.encode()); raise SystemExit(1)"
+    monkeypatch.setattr(checks, "commands", lambda kind, tests: [(t, [sys.executable, "-c", says], None) for t in tests])
+    log = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(log, encoding="cp1252", errors="strict"))
+    assert checks.main(["run", "--files", "tools/test_version.py", "--only", "py"]) == 1
+    said = log.getvalue().decode("cp1252")
+    assert "want ? this" in said and "\nFAILED: tools/test_version.py" in said
+
+
 def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
     """The first one leaves a program behind that keeps its output open: that must not hold us up."""
     left = ("import subprocess, sys, time; print('so far', flush=True); "
@@ -262,9 +292,22 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert not built("windows", "installer/newest.h") and not built("windows", "patcher/phxpatch.py") and not built("windows", "docs/install.md")
     for f in ("runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
         assert built("linux", f)
+    assert built("linux", "runtime/test/linux_early_hooks_test.cpp")   # it loads out/libcinder.so
     assert built("linux", "runtime/test/init_last_test.sh") and built("linux", "runtime/test/qjs_smoke.sh")
     assert not built("linux", "runtime/test/linux_minhook_test.sh")
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
+
+
+def test_the_finished_linux_library_is_started_after_every_change_to_it(monkeypatch):
+    for f in ("runtime/js/@api/Http.js", "runtime/plugins/petpet/index.ts", "runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
+        assert checks.START in picked(f), f
+        assert checks.goes_into_build(f, "linux"), f
+    for f in ("runtime/plugins/petpet/README.md", "patcher/phxpatch.py", "docs/building.md"):
+        assert checks.START not in picked(f), f
+    for f in ("runtime/platform/win_arm64/include/MinHook.h", "runtime/build.cmd", "runtime/test/linux_start_test.cpp"):
+        assert not checks.goes_into_build(f, "linux"), f
+    monkeypatch.setattr(checks, "system", lambda: "linux")
+    assert checks.needs_build([checks.START], [])
 
 
 def test_every_test_file_has_a_kind():
@@ -289,7 +332,18 @@ def test_away_from_github_nothing_that_deletes(monkeypatch):
     assert checks.ONLY_THERE <= set(checks.tests())
 
 
+@pytest.mark.skipif(not shutil.which("node") or not os.path.isdir(os.path.join(checks.REPO, "runtime/tools/node_modules/esbuild")), reason="no node, or no npm ci in runtime/tools")
+def test_a_js_test_without_a_check_is_not_passed():
+    env = {k: v for k, v in os.environ.items() if k != "CI"} | {"PATH": "/nothing"}   # no clang++ there
+    r = subprocess.run([shutil.which("node") or "node", "runtime/test/run_all.mjs", "sehlint"], cwd=checks.REPO, env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.startswith("SKIP  sehlint_test.mjs"), r.stdout + r.stderr
+    why = "clang++ not found" if sys.platform.startswith("linux") else "it needs Linux's headers"
+    assert f"0/1 test files passed, 1 skipped: sehlint_test.mjs (sehlint: {why})" in r.stdout
+
+
 def test_what_cannot_run_is_said():
+    for name in ("check_golden", "rust_only"):
+        assert "Discord" in (checks.why_not(f"scanner/tests/{name}.rs", "cargo") or "")
     assert "Discord" in (checks.why_not("patcher/tests/test_build_scans.py", "py") or "")
 
 

@@ -133,7 +133,8 @@ It copies `libcinder.so`, `cinder-scan` and the Python launcher files into
 `~/.local/share/cinder/app`. The installed copy can run without the checkout.
 Use `--dev` for development to load `runtime/out/libcinder.so` directly from the checkout.
 
-The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then common
+The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then
+[Discord's own package](install.md#discords-own-linux-package), then common
 locations under your home folder and `/opt`. These include `~/Applications`,
 `~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
 containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
@@ -175,7 +176,7 @@ A release install looks for a new Cinder in the background every 6 hours. A down
 before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).
 
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
-Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
+Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, clipboard, dialog, URL and network support.
 

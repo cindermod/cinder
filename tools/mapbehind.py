@@ -33,8 +33,8 @@ import mappublish  # noqa: E402
 
 FINDERS = "finders.txt"
 # patcher/ modules that find nothing. A new module counts as a finder until it is named here.
-NOT_FINDERS = {"ed25519.py", "linux_crash.py", "linux_discord.py", "linux_maps.py", "linux_update.py", "map_notes.py",
-               "map_pubkey.py", "mapapply.py", "progress_text.py", "support_report.py"}
+NOT_FINDERS = {"ed25519.py", "linux_crash.py", "linux_discord.py", "linux_maps.py", "linux_official.py", "linux_update.py",
+               "map_notes.py", "map_pubkey.py", "mapapply.py", "progress_text.py", "support_report.py"}
 SYSTEMS = {"windows": "win", "linux": "linux", "macos": "osx"}
 ARCHES = {"x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}
 LABELS = {"win": "Windows", "linux": "Linux", "osx": "Mac", "ios": "iOS", "android": "Android"}
