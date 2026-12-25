@@ -38,7 +38,7 @@ std::string g_warning;
 fs::path g_recovery;
 bool g_using_defaults = false;
 bool g_blocked = false;    // saving is paused: g_warning says why
-bool g_unkept = false;     // settings.json is gone, and the last good backup could not be copied yet (keep_last_good)
+bool g_unkept = false;     // settings.json is gone, and the last good backup, if there is one, isn't copied yet (keep_last_good)
 bool g_held = false;       // (because it can't be read)
 bool g_write_now = false;  // that is over: the writer doesn't wait for its next try (up to 60 s)
 bool g_linked = false;     // a link, or a file with a second name: read, never written
@@ -51,6 +51,7 @@ std::string g_disk;        // compare bytes before a write, even on coarse times
 // (a settings field saves on every key). Changes made while a write runs go out in one more write.
 // The same thread looks once a second whether somebody else changed the file, while settings are being read.
 // Until its changes are on disk the cache is newer than the file, so it is not re-read from it.
+// Only cinder_settings_init reads on its caller's thread, and it writes nothing either (left_to_writer).
 std::condition_variable* g_cv = new std::condition_variable;   // never freed: the writer outlives statics
 bool g_dirty = false;          // the cache has changes the file does not
 bool g_writing = false;        // a write, or a look at the file, is running (partly outside g_mu): only one at a time
@@ -324,7 +325,7 @@ bool keep_last_good(std::unique_lock<std::mutex>& lk) {
         OffLock off(lk);
         std::string bytes;
         if (read_last_good(last_good(g_path), bytes, &held)) kept = preserve(bytes);
-        else if (!held) return g_unkept = g_held = false;
+        else if (!held) return g_unkept = g_held = g_using_defaults = false;
     }
     g_held = held;
     g_unkept = !kept;
@@ -361,6 +362,23 @@ void recover(std::unique_lock<std::mutex>& lk, bool preserved) {
                                                   : "Saving is paused: settings.json can't be read, or there is no room for a copy of it.");
 }
 
+void start_writer_locked();
+// What a start would have to write, the first settings.json or the copy of a damaged one, is left to the writer thread, which
+// looks at the file again at once: Cinder can start on Phoenix's main thread, before its main(). Until then the defaults
+// count, and a change is taken: its write begins with the same look.
+bool left_to_writer() {
+    if (!g_starting) return false;
+    if (!g_generation) {
+        g_settings = cinder_default_settings();
+        g_using_defaults = true;
+        ++g_generation;
+    }
+    g_mtime = 0;
+    g_look = true;
+    start_writer_locked();
+    return true;
+}
+
 // Looks at the file, inside a Busy. At a write boundary, include outside edits under pending values even if the
 // timestamp did not change. Only a genuinely absent file counts as first run.
 void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) {
@@ -379,11 +397,11 @@ void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) 
     g_linked = linked;
     if (!there) {
         if (status.type() != fs::file_type::not_found) return recover(lk, false);
-        if ((g_generation == 0 || g_unkept) && keep_last_good(lk)) return;
+        if (g_starting) g_unkept = !g_generation;
+        if (left_to_writer() || (g_unkept && keep_last_good(lk))) return;
         if (g_blocked) { g_warning.clear(); ++g_generation; }
         g_blocked = false;
         g_disk.clear();
-        if (g_generation == 0) { g_settings = cinder_default_settings(); ++g_generation; }
         if (!before_write && !g_dirty) {
             auto text = serialized();
             bool ok;
@@ -417,6 +435,7 @@ void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) 
         }
         g_disk.clear();
         g_unreadable = 0;
+        if (!g_linked && left_to_writer()) return;
         bool kept = false;
         if (!g_linked) { OffLock off(lk); kept = preserve(bytes); }
         return recover(lk, kept);
@@ -509,6 +528,7 @@ bool flush_locked(std::unique_lock<std::mutex>& lk, bool exiting = false) {
         g_dirty = true;   // that write may not have finished: write the cache again
     }
     if (g_dirty) write_pending(lk);
+    else if (std::exchange(g_look, false)) { Busy busy; reload_locked(lk); }   // (what a start left to the writer)
     return !g_blocked && !g_write_failed;
 }
 
@@ -570,8 +590,8 @@ void cinder_settings_init(const std::filesystem::path& path) {
     // Once per start, and only from a file that was read as it is: never from defaults, and not while the notice about a
     // damaged one is there, because its way back is this backup.
     if (existing && !g_blocked && g_warning.empty() && !g_disk.empty())
-        std::thread([path, settings = for_backup(g_settings)] {
-            if (!save_snapshot(path, settings)) vp_log("settings: could not refresh the last good backup");
+        std::thread([path, bytes = g_disk] {   // (parsed again there: quicker for this thread than a copy of all the values)
+            if (!save_snapshot(path, for_backup(json_file(bytes)))) vp_log("settings: could not refresh the last good backup");
         }).detach();
 }
 

@@ -252,6 +252,11 @@ you can change your plugin and just restart.
 
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
 are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
+The folder `runtime` open in an editor that knows TypeScript (VS Code does by itself) shows the parts of `definePlugin`, the
+settings with the type of each value, Discord's objects and events, and what every module that you can import has, with a
+sentence about each. What Vencord has and Cinder doesn't is crossed out. All of it comes from `runtime/types`. The
+type check (`tools/lint.py`) looks at every built-in plugin with them. A module that exports something new needs its type:
+`runtime/test/plugin_types_test.mjs` compares the names both ways.
 When a plugin needs native hooks (drawing into Phoenix's UI every frame, work on every keystroke),
 it keeps its definition and settings in `index.ts(x)` and puts the hooks in `native.cpp` in the same
 folder, Cinder's counterpart of a Vencord plugin's `native.ts`. `native.cpp` registers an install
