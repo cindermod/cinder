@@ -604,8 +604,9 @@ def test_startcheck_a_good_start(platform):
 
 def test_startcheck_names_a_part_that_discord_lost():
     whole, lost = "features: every part that Cinder has for this platform is in", "features: not in this version of Discord: text.typing"
-    assert startcheck.check(a_log("linux", {whole}, (lost,)), "linux")["parts"] == ("off", lost)
-    assert startcheck.check(a_log("linux", {whole}), "linux")["parts"][0] == "no word"
+    gone, silent = (startcheck.check(log, "linux") for log in (a_log("linux", {whole}, (lost,)), a_log("linux", {whole})))
+    assert gone and gone["parts"] == ("off", lost)
+    assert silent and silent["parts"][0] == "no word"
 
 
 def test_startcheck_says_what_is_off(tmp_path, capsys):
