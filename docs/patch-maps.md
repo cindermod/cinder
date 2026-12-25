@@ -397,7 +397,7 @@ A map is a snapshot of what the finders knew when it was made. When a later Cind
 A map can be wrong although its finders looked for everything. So `patcher/linux_maps.py` compares the checksum of the map in use with the one `index.json` lists for the same Discord binary:
 
 - **The same:** nothing more is asked for.
-- **Another one:** that map is downloaded and checked as at a start, and is there for Discord's next start if it supersedes the one in use. A new `made` time or more symbols looked for is what counts, so a corrected map has to be made again, not only signed again.
+- **Another one:** that map is downloaded and checked as at a start, and is there for Discord's next start if it supersedes the one in use. A new `made` time or more symbols looked for is what counts, so a corrected map has to be made again, not only signed again. A map that isn't taken is not downloaded again. If the download fails, the next look tries again.
 - **None any more,** while the index still lists other Linux maps: the map was withdrawn. Cinder scans Discord itself and deletes the map. If that scan fails, the map stays in use: a map with a mistake is better than no Cinder. An empty or broken index changes nothing.
 - **Discord crashes twice in a row at its first starts with the new map:** Cinder scans Discord itself, and doesn't take that map again (`runtime/map-refused`).
 
