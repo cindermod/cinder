@@ -73,6 +73,7 @@ import keep  # noqa: E402  (backups: written once, never over another)
 import linux_crash  # noqa: E402  (what a crash at start leads to: a small table)
 import linux_desktop  # noqa: E402  (Cinder's icon, and who opens discord:// links)
 import linux_official  # noqa: E402  (the Phoenix of Discord's own package)
+import linux_start  # noqa: E402  (what the launcher needs of the system)
 from keep import PART  # noqa: E402
 from buildinfo import mounted_in, sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
@@ -124,19 +125,34 @@ DISCORD_FILES = ("discord.json", "discord.lock")   # linux_discord.py's; a fresh
 def data_dir():
     d = os.environ.get("CINDER_DATA_DIR")
     if not d:
-        return default_data_dir()
+        # An install that was started with that set, or in a terminal with another XDG_DATA_HOME: its `cinder` command says
+        # where it is (install.sh's detect_system looks there too).
+        d, used = default_data_dir(), launcher_value(launcher_path(), "data") or ""
+        there = os.path.isabs(used) and os.path.isfile(os.path.join(used, "linux.json"))
+        return used if there and not os.path.isfile(os.path.join(d, "linux.json")) else d
     while len(d) > 1 and d.endswith(("/", "/.")):   # ("link/" would hide that it is a link)
         d = d[:-1]
     return d
 
 
+NOT_USED = "Cinder doesn't use that: it is the folder of one app, or not a full path. It uses ~/.local/share."
+
+
 def default_data_dir():
-    xdg = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(xdg, "cinder")
+    return os.path.join(linux_desktop.data_home(), "cinder")
 
 
 def apps_dir():
-    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
+    return os.path.join(linux_desktop.data_home(), "applications")
+
+
+def apps_dirs(root, conf):
+    """Where menu entries of this install can be. First the folder that it put them in, as this can be a terminal with another
+    XDG_DATA_HOME: linux.json says which (not when that folder is gone, as after a new user name), else it can be the one
+    beside the data folder. Then that one (an install that was cut short), this terminal's and the usual one."""
+    beside, known = os.path.join(os.path.dirname(root), "applications"), str(conf.get("applications") or "")
+    first = known if os.path.isabs(known) and os.path.isdir(known) else beside if our_entries(beside) else apps_dir()
+    return list(dict.fromkeys([first, beside, apps_dir(), os.path.expanduser("~/.local/share/applications")]))
 
 
 def app_dir(root):
@@ -388,7 +404,7 @@ def refuse_sudo(install):
     if os.name != "posix" or os.geteuid() != 0:
         return
     home = os.path.expanduser("~")
-    by = os.environ.get("SUDO_USER") or os.environ.get("DOAS_USER") or "root"
+    by = os.environ.get("SUDO_USER") or os.environ.get("DOAS_USER") or os.environ.get("PKEXEC_UID") or "root"
     if install and by != "root" or os.path.isdir(home) and os.stat(home).st_uid != 0:
         sys.exit("cinder: run this as yourself, without sudo. Nothing was changed.")
 
@@ -589,24 +605,23 @@ def distro():
     return info.get("ID", ""), info.get("ID_LIKE", "").split()
 
 
-# What to install per package manager: feature -> package (None: the program comes with the base;
-# python's venv module comes with python3 except on Debian/Ubuntu). install/install.sh (pkg_names,
-# pkg_cmd: python, venv, tar, dialog, brotli) and install-linux.sh (pkgs_for: the build's cxx, node,
+# What to install per package manager: feature -> package (None: none has it). install/install.sh (pkg_names,
+# pkg_cmd: python, tar, dialog, brotli) and install-linux.sh (pkgs_for: the build's cxx, node,
 # npm, python, cargo, git) carry the same names in shell; patcher/tests/test_pkg_hints.py compares them.
 PKGS = {
-    "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
+    "apt":    {"python": "python3", "tar": "tar", "brotli": "brotli", "cxx": "g++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": None, "notify": "libnotify-bin",
                "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
-    "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
+    "pacman": {"python": "python", "tar": "tar", "brotli": "brotli", "cxx": "gcc",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "rust", "notify": "libnotify",
                "dialog": "zenity", "open": "xdg-utils",
                "curl": "curl"},
-    "dnf":    {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
+    "dnf":    {"python": "python3", "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify",
                "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl"},
-    "zypper": {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
+    "zypper": {"python": "python3", "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify-tools",
                "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
@@ -1363,12 +1378,13 @@ def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monoto
     """--relink, run by the shell launcher when it starts Discord without Cinder: Phoenix points
     discord:// at itself at every start (its URL handler entry, the file the runtime keeps as
     Cinder's while Cinder runs). For secs, Cinder's entry is put back whenever it changes, so links
-    keep going through the launcher, which starts Discord with Cinder again once it can."""
+    keep going through the launcher, which starts Discord with Cinder again once it can. The same for
+    the entry that opens Discord at login."""
     conf = load_conf(root)
-    name = links_handler(conf)
-    if not conf or not name or links_kept(conf) == "off":
+    if not conf or not desktop_id(conf):
         return 0
     apps = apps_dir()
+    name = links_handler(conf) or "" if links_kept(conf) == "on" else ""
     path = os.path.join(apps, name)
     want = entry_text(name, launcher_path(conf), conf)
     end = clock() + secs
@@ -1378,13 +1394,15 @@ def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monoto
                 have = f.read()
         except OSError:
             have = None
-        if have != want and os.path.isdir(apps):
+        if name and have != want and os.path.isdir(apps):
             with open(path + ".cinder", "w") as f:
                 f.write(want)
             os.replace(path + ".cinder", path)
             log(f"links: discord:// handler pointed back at {launcher_path(conf)} (Discord without Cinder had taken it)")
             if shutil.which("update-desktop-database"):
                 subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for entry in take_autostart(conf):
+            log(f"{entry} opens Discord with Cinder at login again")
         if clock() >= end:
             return 0
         sleep(poll)
@@ -1396,6 +1414,8 @@ LAUNCHER = """#!/bin/sh
 # Discord (Phoenix) with Cinder {version}. Written by `linux.py --install`{mode}; `cinder --help`.
 data={data}
 py={python}
+[ -x "$py" ] || py={system_python}   # (that one is gone, with a venv or a Homebrew update for example)
+[ -x "$py" ] || py=$(command -v python3) || echo "cinder: Python 3 is gone, and Cinder needs it. Install python3 with your distribution's package manager." >&2
 cli={cli}
 clean={clean}
 bin={phoenix}
@@ -1404,6 +1424,8 @@ official={official}   # Discord's folder when its own package keeps this Phoenix
 package={package}   # and that package's command
 cinder={command}   # how the user starts this script, for the texts below
 rt="$data/runtime"
+# As root this would start Discord as root, and leave files here that the user cannot change.
+[ ! -e "$data" ] || [ -O "$data" ] || [ "$(id -u)" != 0 ] || {{ echo "cinder: run this as yourself, without sudo. Nothing was changed." >&2; exit 1; }}
 export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
@@ -1437,6 +1459,7 @@ if [ -n "$advice" ]; then
    esac
    notify-send -a Cinder "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder." 2>/dev/null
    [ -x "$bin" ] || [ -z "$package" ] || bin=$package   # Discord has deleted that build, and this script stays as it is
+   unset CINDERLAUNCH_CHECKED
    exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
 fi
 [ -d "$rt" ] || (umask 077 && mkdir -p "$rt") 2>/dev/null
@@ -1472,7 +1495,7 @@ stock() {{
       exit 1
    fi
    unlock without-cinder
-   [ {links} = on ] && ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --relink </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
+   [ -n {desktop_id} ] && ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --relink </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
    exec "$bin" "$@"
 }}
 self="$(stat -Lc '%s %Y %i' "$0" 2>/dev/null)"
@@ -1526,7 +1549,7 @@ unlock() {{   # unlock without-cinder: this start goes on without Cinder; those 
    [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
    exec 9>&-
    safe="${{CINDERLAUNCH_SAFE:-}}"
-   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_SAFE
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_SAFE CINDERLAUNCH_CHECKED   # (this check was for this start only)
 }}
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
@@ -1608,11 +1631,22 @@ fi
 # the scan above, which rewrites it).
 pre=
 [ -f "$rt/preload" ] && read -r pre <"$rt/preload"
+# LD_PRELOAD is cut at spaces and colons: with one in the path, the library is named through a link (linux_start.py).
+lib="$rt/libcinder.so"
+case "$lib" in *" "* | *:*)
+   said=$(note)
+   lib=$(CINDER_DATA_DIR="$data" "$py" "$cli" --preload-path 2>"$said")
+   say "$said"
+   if [ -z "$lib" ]; then
+      notify-send -a Cinder "Cinder could not start" "Starting Discord without it. The path of Cinder's folder has a space or a colon in it: $data" 2>/dev/null
+      stock "$@"
+   fi ;;
+esac
 # Discord runs as this script's child (not exec'd) so that a crash right after the start is seen
 # (docs/updater.md "Crash loop"); signals to this script go on to it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
 t0=$(date +%s)
-CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} CINDER_DESKTOP_ICON={desktop_icon} CINDER_LINKS={links} CINDER_SAFE_MODE="$safe" \\
+CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$lib${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} CINDER_DESKTOP_ICON={desktop_icon} CINDER_LINKS={links} CINDER_SAFE_MODE="$safe" \\
    "$bin" "$@" &
 pid=$!
 trap 'kill -s TERM $pid 2>/dev/null' TERM
@@ -1654,6 +1688,11 @@ if {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher
    [ $told = {exit_stock} ] && stock "$@"   # the crash limit: Discord without Cinder now
    [ $told = {exit_safe} ] && [ -f "$0" ] && CINDERLAUNCH_SAFE=crashed exec "$0" "$@"   # before that: plugins and themes off
    [ $told = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"   # the release or the Discord before this one is back
+fi
+if [ "$rc" = 0 ] && [ "$secs" -lt 20 ]; then
+   said=$(note)
+   CINDER_DATA_DIR="$data" "$py" "$cli" --handed-over </dev/null >"$said" 2>&1
+   say "$said"
 fi
 exit $rc
 """
@@ -1849,11 +1888,10 @@ def other_install(root, conf):
     """Why an uninstall must not start: a menu entry that it would remove belongs to a Cinder in another folder, one that
     is still there or whose disk may be away. Else None. The `cinder` command of another one is no reason: an uninstall
     leaves it alone (is_launcher_of). install.sh's other_install agrees."""
-    apps, names = apps_dir(), [*desktop_files(conf), *saved_entries(root)]   # (as remove_desktop takes them)
-    if not conf and os.path.isdir(apps):
-        names += [n for n in sorted(os.listdir(apps)) if n.endswith(".desktop") and is_ours(os.path.join(apps, n), by_name=False)]
+    apps, names = apps_dirs(root, conf), [*desktop_files(conf), *saved_entries(root)]   # (as remove_desktop takes them)
+    paths = [os.path.join(d, n) for d in apps for n in [*names, *([] if conf else our_entries(d))]]
     q = shlex.quote
-    for path in dict.fromkeys(os.path.join(apps, n) for n in names):
+    for path in dict.fromkeys(paths):
         m = is_ours(path) and re.search(r'^Exec="?([^"\n]+/cinder)"? ', content(path), re.M)
         launcher = m[1] if m else ""
         folder, cli = launcher_value(launcher, "data"), launcher_value(launcher, "cli")
@@ -1880,7 +1918,7 @@ def write_launcher(conf, root):
                            custom="yes" if root != default_data_dir() else "no",
                            new_folder=q(folder_advice(root, False)), repair=q(folder_advice(root, True)),
                            linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),
-                           data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
+                           data=q(root), python=q(conf["python"]), system_python=linux_start.SYSTEM_PYTHON, cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
                            official=q(linux_official.root_of(conf["phoenix"])), package=q(linux_official.program(conf["phoenix"])),
                            next=linux_official.NEXT_SED, runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            desktop_icon=q(entry_icon(conf)), links=links_kept(conf),
@@ -2021,14 +2059,24 @@ def entry_text(name, launcher, conf):
                           mime=f"MimeType={linux_desktop.SCHEME};\n" if takes_links(conf) else "")
 
 
-def remove_desktop(root, names, conf_lost=False):
+def our_entries(apps):
+    """The names of Cinder's own entries in this folder."""
+    return [os.path.basename(p) for p in sorted(glob.glob(os.path.join(glob.escape(apps), "*.desktop"))) if is_ours(p, by_name=False)]
+
+
+def remove_desktop(root, names, conf_lost=False, folders=None):
     """Cinder's entries with these names go; the ones they replaced come back. conf_lost: linux.json,
     which knows the names, is gone or broken; then every one of Cinder's entries counts.
     Returns the entries that could not be put back (their backup stays)."""
-    apps = apps_dir()
+    apps, *others = folders or apps_dirs(root, load_conf(root))
     names, left = list(names), []
-    if conf_lost and os.path.isdir(apps):
-        names += [n for n in sorted(os.listdir(apps)) if n.endswith(".desktop") and n not in names and is_ours(os.path.join(apps, n), by_name=False)]
+    for folder in others:
+        for name in {*names, *(our_entries(folder) if conf_lost else [])}:
+            path = os.path.join(folder, name)
+            with contextlib.suppress(OSError):
+                if is_ours(path):
+                    os.remove(path)
+    names += [n for n in our_entries(apps) if n not in names] if conf_lost else []
     for name in names:
         path, saved = os.path.join(apps, name), os.path.join(root, "backup", "applications", name)
         try:
@@ -2052,7 +2100,7 @@ def write_desktop(root, launcher, conf):
     names = desktop_files(conf)
     if not names:
         return
-    apps = apps_dir()
+    apps = apps_dirs(root, conf)[0]
     os.makedirs(apps, exist_ok=True)
     for name in names:
         path = os.path.join(apps, name)
@@ -2064,34 +2112,35 @@ def write_desktop(root, launcher, conf):
         if shutil.which("update-desktop-database") else None
     if links_handler(conf):
         linux_desktop.set_default(links_handler(conf))
+    take_autostart(conf)
 
 
-def is_cinders_handler(name):
+def is_cinders_handler(conf, name):
     """Is this menu entry one Cinder wrote (not a file of the user's own with that name)?"""
-    return is_ours(os.path.join(apps_dir(), name))
+    return any(is_ours(os.path.join(d, name)) for d in apps_dirs(conf.get("folder") or data_dir(), conf))
 
 
 def give_links_back(conf, names):
     """discord:// links go to who had them before those of names that are handlers of Cinder's. Never a reason to stop."""
     for name in names:
-        if name.endswith(".url-handler.desktop") and not is_cinders_handler(name):
+        if name.endswith(".url-handler.desktop") and not is_cinders_handler(conf, name):
             try:
-                linux_desktop.give_back(conf, name, apps_dir(), put_file)
+                linux_desktop.give_back(conf, name, apps_dirs(conf.get("folder") or data_dir(), conf)[0], put_file)
             except OSError as e:
                 log(f"could not give discord:// links back: {e}. Choose the app for them in your desktop's settings.")
 
 
-def hand_over(root, conf, gone):
+def hand_over(root, conf, gone, folders=None):
     """The entries called gone are not Cinder's any more: they go, and who has discord:// links now is settled. While
     Cinder keeps the links under another name, who had them before stays noted. Returns what remove_desktop does."""
     if links_handler(conf):
-        linux_desktop.note_default(conf, is_cinders_handler)   # (before: a file that is gone is nobody's)
-    left = remove_desktop(root, gone)
+        linux_desktop.note_default(conf, lambda name: is_cinders_handler(conf, name))   # (before: a file that is gone is nobody's)
+    left = remove_desktop(root, gone, folders=folders)
     if not links_handler(conf):
         give_links_back(conf, gone)
         return left
     for name in gone:
-        if name.endswith(".url-handler.desktop") and not os.path.lexists(os.path.join(apps_dir(), name)):
+        if name.endswith(".url-handler.desktop") and not os.path.lexists(os.path.join(apps_dirs(root, conf)[0], name)):
             with contextlib.suppress(OSError):
                 linux_desktop.drop(name, put_file)
     return left
@@ -2100,9 +2149,8 @@ def hand_over(root, conf, gone):
 def late_handler(root, conf):
     """Cinder's handler with the links off: a Discord that ran while they were turned off has put it back."""
     name = links_handler({**conf, "links": True}) if conf and not links_handler(conf) else None
-    path = os.path.join(apps_dir(), name or "")
-    ours = name and is_ours(path) and f"TryExec={launcher_path(conf)}\n" in content(path) and is_launcher_of(launcher_path(conf), root)
-    return [name] if ours else []
+    paths = [os.path.join(d, name) for d in apps_dirs(root, conf)] if name and is_launcher_of(launcher_path(conf), root) else []
+    return [name] if any(is_ours(p) and f"TryExec={launcher_path(conf)}\n" in content(p) for p in paths) else []
 
 
 def package_links(conf):
@@ -2127,7 +2175,7 @@ def set_links(root, on) -> int:
         sys.exit("cinder: this needs xdg-mime (xdg-utils). Install it with " + (install_hint(["open"]) or "your distribution's package manager"))
     conf["links"] = on
     if on:
-        linux_desktop.note_default(conf, is_cinders_handler)
+        linux_desktop.note_default(conf, lambda name: is_cinders_handler(conf, name))
     save_conf(root, conf)
     # (the other answer's, also when it is this one already: a try that was cut off is finished)
     left = hand_over(root, conf, [n for n in desktop_files({**conf, "links": not on}) if n not in desktop_files(conf)])
@@ -2150,10 +2198,73 @@ def set_links(root, on) -> int:
     return 0
 
 
+# What Phoenix calls the entry that opens it at login (runtime/platform/linux/autostart.cpp kNames).
+AUTOSTART = [n + ".desktop" for n in ("com.discord.libdiscord", "discord", "discord-ptb", "discord-canary", "discord-development")]
+
+
+def exec_parts(line):
+    """The program an Exec= value starts, and what follows it."""
+    m = re.match(r'"([^"]*)"?|([^ ]*)', line)
+    return (m[1] if m[1] is not None else m[2], line[m.end():]) if m else ("", "")
+
+
+def exec_with_cinder(launcher, line):
+    """Discord's Exec= value with Cinder's launcher in it, letter by letter as autostart.cpp with_cinder writes it: Discord
+    opens by itself when the launcher is gone."""
+    discord, rest = exec_parts(line)
+    if re.search(r"[^A-Za-z0-9 /._+@:,=\x80-\U0010ffff-]", launcher + discord + rest):
+        return f'"{launcher}"{rest}'
+    return f"""/bin/sh -c "[ -x '{launcher}' ] && exec '{launcher}'{rest}; exec '{discord}'{rest}\""""
+
+
+def cinders_autostart(text, conf):
+    """Discord's entry for the login with Cinder's launcher in it when it opens this Discord, by the rules of autostart.cpp. A
+    line that somebody changed since stays, but not one of Cinder's whose launcher is gone (Cinder is in another folder now)."""
+    line, kept = re.search(r"(?m)^Exec=(.*)$", text), re.search(r"(?m)^X-Cinder-Exec=(.*)\n?", text)
+    launcher = launcher_path(conf)
+    if not line or re.search(r'[%"\\\n]', launcher):   # (a path that not every desktop reads right from an entry)
+        return text
+    was = kept[1] if kept else line[1]
+    if kept and line[1] != exec_with_cinder(launcher, was):
+        old = re.match(r"""/bin/sh -c "\[ -x '([^']*)'|"([^"]*)\"""", line[1])
+        old = old and (old[1] or old[2])
+        if not old or line[1] != exec_with_cinder(old, was) or os.path.lexists(old):
+            return text
+    program = exec_parts(was)[0]
+    ours = linux_official.starts(program, conf["phoenix"])
+    if not ours and (not kept or not os.path.exists(program)):   # (one that is gone: Discord was moved, and its next start writes the entry)
+        return text
+    plain = text[:kept.start()] + text[kept.end():] if kept else text
+    want = f"{exec_with_cinder(launcher, was)}\nX-Cinder-Exec={was}" if ours else was
+    return re.sub(r"(?m)^Exec=.*$", lambda _: "Exec=" + want, plain, count=1)
+
+
+def take_autostart(conf, look=False):
+    """Discord opened at login has Cinder too. While Cinder runs, the runtime keeps it so (autostart.cpp); this is for an entry
+    from before Cinder, and for a start without it. An entry is never made: that Discord opens at login is its own setting.
+    Only the file Phoenix writes is changed, no link and no other name. Returns those it changes. look: only which."""
+    changed = []
+    for name in AUTOSTART if conf.get("phoenix") and desktop_id(conf) else ():
+        path = os.path.join(linux_desktop.config_dir(), "autostart", name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            new = cinders_autostart(text, conf)
+            if new != text:
+                if not look:
+                    put_file(path, new, os.stat(path).st_mode & 0o777)
+                changed.append(path)
+        except (OSError, ValueError) as e:   # (ValueError: not UTF-8)
+            log(f"could not change {path}: {e}. Opening Discord at login can be turned off in Discord's settings")
+    return changed
+
+
 def restore_autostart(launcher):
     """Discord's own program again in the entries that open Discord at login (runtime/platform/linux/autostart.cpp).
     An Exec= that somebody changed since, so that it no longer starts Cinder's launcher, stays."""
-    for path in glob.glob(os.path.join(linux_desktop.config_dir(), "autostart", "*.desktop")):
+    for path in glob.glob(os.path.join(glob.escape(linux_desktop.config_dir()), "autostart", "*.desktop")):
         try:
             with open(path, encoding="utf-8") as f:
                 text = f.read()
@@ -2190,11 +2301,14 @@ def install(a, root):
         sys.exit(f"cinder: {scanner} is not a Linux program (an incomplete download or build?)")
     private_root(root)
     refuse_foreign(root)
-    python = sys.executable   # linux.py needs only the standard library (the scanner is cinder-scan)
+    python = linux_start.lasting_python()   # linux.py needs only the standard library (the scanner is cinder-scan)
     conf = load_conf(root)
     if not is_record(conf):   # (cut off, or not Cinder's)
         conf = {}
     old_desktop, had_id = desktop_files(conf), bool(desktop_id(conf))
+    old_apps = apps_dirs(root, conf)[0] if conf else apps_dir()
+    # (an update that goes in when `cinder` starts Discord leaves them: that terminal's XDG_DATA_HOME can be one the desktop doesn't know)
+    conf["applications"] = old_apps if os.environ.get("CINDER_SELF_UPDATE") else apps_dir()
     conf.update({"phoenix": phoenix, "python": python, "dev": bool(a.dev), "folder": root, "installed": int(time.time())})
     if a.desktop_id is not None:
         if "/" in a.desktop_id:
@@ -2257,12 +2371,18 @@ def install(a, root):
             if os.path.isfile(os.path.join(root, f)):
                 os.remove(os.path.join(root, f))
                 log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
-    hand_over(root, conf, [n for n in old_desktop if n not in desktop_files(conf)])
+    if old_apps != conf["applications"]:
+        hand_over(root, conf, old_desktop, folders=[old_apps])
+    else:
+        hand_over(root, conf, [n for n in old_desktop if n not in desktop_files(conf)])
     if had_id and not desktop_id(conf):
         restore_autostart(launcher)
     try:
-        conf["icon"] = linux_desktop.put_icon(put_file)
-        linux_desktop.renew_entry(put_file)
+        apps = apps_dirs(root, conf)[0]   # (the icon is where the entries are)
+        if conf.get("icon") and conf["icon"] != linux_desktop.icon_path(os.path.dirname(apps)):
+            linux_desktop.remove_icon(conf)
+        conf["icon"] = linux_desktop.put_icon(put_file, os.path.dirname(apps))
+        linux_desktop.renew_entry(put_file, apps)
     except OSError as e:
         log(f"could not write Cinder's icon: {e}")   # (an entry without its picture works all the same)
     save_conf(root, conf)   # (before the entries: an uninstall needs these notes)
@@ -2274,6 +2394,8 @@ def install(a, root):
     if package_handler(conf):
         package_links(conf)
         save_conf(root, conf)
+    if linux_desktop.unusable_data_home() and not root.startswith(linux_desktop.unusable_data_home() + "/"):   # (one from before this rule stays there)
+        log(f"XDG_DATA_HOME is {linux_desktop.unusable_data_home()} here. {NOT_USED}")
     log(f"Phoenix: {phoenix} ({how})")
     for line in linux_official.notes(phoenix):
         log(line)
@@ -2303,6 +2425,19 @@ def proc_exes():
 def discord_running(phoenix):
     """The Phoenix of this install that runs now (linux_official.running: maybe another build than `phoenix`), or None."""
     return linux_official.running(phoenix, proc_exes())
+
+
+def say_without_cinder(root):
+    """--handed-over, run by the shell launcher when Discord ended at once: a second one only hands over to the one that is
+    open. Without Cinder in that one nothing else says why Cinder is missing. Once for each such Discord."""
+    phoenix, told = load_conf(root).get("phoenix"), os.path.join(root, "runtime", "open-without")
+    which = linux_start.open_without_cinder(phoenix, os.getppid()) if phoenix else ""
+    if which and content(told) != which:
+        with contextlib.suppress(OSError):
+            put_file(told, which)
+        log("Discord was open already, without Cinder")
+        notify("Discord was open already, without Cinder", "Quit Discord completely, also in the tray, then open it again.")
+    return 0
 
 
 def undo_installer_extras(root):
@@ -2390,7 +2525,8 @@ def undo_lines(root, path):
     saved = os.path.join(root, "backup", "bin", "discord")
     if os.path.lexists(saved) and not any(line.startswith(f"restore\t{saved}\t") for line in lines):
         lines.insert(0, f"restore\t{saved}\t{cmd}")
-    for target, marker in ((cmd, "cinder-install"), (os.path.join(apps_dir(), "dev.inimi.Cinder.desktop"), "X-Cinder=true")):
+    entries = [os.path.join(d, "dev.inimi.Cinder.desktop") for d in apps_dirs(root, load_conf(root))]
+    for target, marker in ((cmd, "cinder-install"), *((e, "X-Cinder=true") for e in entries)):
         try:
             with open(target, errors="replace") as f:
                 ours = not os.path.islink(target) and marker in f.read()
@@ -2533,13 +2669,13 @@ def remove_ours(root, names, left, folders=False):
 # uninstall deletes them: the ones a folder is known by last, so what is left after a failure is still known.
 MODULE_LIST = "cinder-modules.txt"   # <app>: the modules copy_app put into patcher/
 APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "patcher/linux_crash.py", "patcher/linux_desktop.py",
-            "patcher/linux_official.py", "libcinder.so", MODULE_LIST)   # (what linux.py starts with; the list last: a second try needs it)
+            "patcher/linux_official.py", "patcher/linux_start.py", "libcinder.so", MODULE_LIST)   # (what linux.py starts with; the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_crash linux_desktop linux_discord linux_maps linux_needs linux_official linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_crash linux_desktop linux_discord linux_maps linux_needs linux_official linux_start linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "map-refused", "stamp", "stamp.retry",
-                 "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
+                 "stock", "stock.new", "told", "open-without", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
 START_MARKS = ("start.lock", "start.stock", "start.ready")   # all there is in runtime when the first start of all failed
 RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
 
@@ -2821,11 +2957,13 @@ def uninstall(root, purge, force):
     # Last what a second try starts from. The installer's own files are the installer's to remove, after its last step.
     launcher = launcher_path(conf) if conf else lost_launcher(root)
     own = os.path.join(root, "backup", "bin", "cinder")   # (write_launcher)
+    others = False
     try:
         if is_launcher_of(launcher, root, recorded=bool(conf)):
             os.remove(launcher)
             log(f"removed {launcher}")
         elif is_our_launcher(launcher):
+            others = True
             log(f"left where it is: {launcher} starts the Cinder in {launcher_folder(launcher) or 'another folder'}")
         if os.path.lexists(own):
             own_backup(root, "bin")
@@ -2833,7 +2971,9 @@ def uninstall(root, purge, force):
     except OSError as e:
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
-    restore_autostart(launcher)   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
+    linux_start.drop_preload_links(os.path.join(root, "runtime"))
+    if not others:   # (else Discord opens at login with that other Cinder)
+        restore_autostart(launcher)   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
     if proven:
         mark(root)   # (linux.json goes now, and the first try to write it can have failed)
     remove_ours(root, (SECOND_TRY & mine) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
@@ -3187,11 +3327,13 @@ def doctor(root):
     print(f"  {'ok  ' if os.path.isfile(launcher) else 'MISS'}  launcher {launcher}")
     handler = linux_desktop.default_handler()
     if links_handler(conf):
-        ours = handler == links_handler(conf) and is_cinders_handler(handler)
+        ours = handler == links_handler(conf) and is_cinders_handler(conf, handler)
         print(f"  {'ok  ' if ours else 'warn'}  discord:// links: {handler or 'no handler'}"
               + ("" if ours else f" (`{cinder_command(conf)} --links on` gives them to Cinder)"))
     else:
         print(f"  --    discord:// links: left alone (`{cinder_command(conf)} --links on` opens them with Cinder): {handler or 'no handler'}")
+    for path in take_autostart(conf, look=True):
+        print(f"  warn  at login Discord opens without Cinder ({path}). Quit Discord and open it with Cinder once: that changes it")
     if missing:
         hint = install_hint(missing)
         print(f"\nInstall what is missing with:\n  {hint}" if hint else
@@ -3244,6 +3386,8 @@ def main():
     ap.add_argument("--exited", nargs="+", metavar="STAMP RC SECS [SAFE]", help=argparse.SUPPRESS)   # the launcher
     ap.add_argument("--running", action="store_true", help=argparse.SUPPRESS)      # the launcher: 0 while Discord runs
     ap.add_argument("--write-launcher", action="store_true", help=argparse.SUPPRESS)   # linux_update.take_back
+    ap.add_argument("--handed-over", action="store_true", help=argparse.SUPPRESS)                   # the launcher
+    ap.add_argument("--preload-path", action="store_true", help=argparse.SUPPRESS)                  # the launcher
     ap.add_argument("--relink", action="store_true", help=argparse.SUPPRESS)                        # the launcher
     ap.add_argument("--update-now", action="store_true", help="a release install: check for a new Cinder now and "
                     "download it; it goes in at the next start of Discord")
@@ -3295,6 +3439,11 @@ def main():
         return 0
     if a.relink:
         return relink(root)
+    if a.handed_over:
+        return say_without_cinder(root)
+    if a.preload_path:
+        print(linux_start.preload_path(os.path.join(root, "runtime", "libcinder.so")) or "", end="")
+        return 0
     if a.discord_start:
         import linux_discord
         return linux_discord.start(root, sys.modules[__name__])
@@ -3347,6 +3496,9 @@ def main():
     if a.scan_only or a.rescan:
         return EXIT_RELOCATED if relocated else 0
 
+    so = linux_start.preload_path(so)
+    if not so:
+        sys.exit(f"cinder: there is a space or a colon in the path of Cinder's folder, so it cannot be loaded from there: {root}")
     env = dict(os.environ)
     env["LD_PRELOAD"] = ":".join(p for p in [so, env.get("LD_PRELOAD", "")] if p)
     env["CINDER_TARGET"] = phoenix

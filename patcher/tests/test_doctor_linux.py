@@ -171,6 +171,7 @@ def test_after_separator_args_belong_to_discord(home, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["linux.py", "--runtime", str(runtime), "--", "--share", "--update"])
     monkeypatch.setattr(linux, "choose_phoenix", lambda *args: ("fake-app", "search"))
     monkeypatch.setattr(linux, "prepare", lambda *args: str(runtime))
+    monkeypatch.setattr(linux.linux_start, "preload_path", lambda so: so)   # (this test runs on Windows too, where every path has a colon)
     monkeypatch.setattr(linux, "update", forbid)
     monkeypatch.setattr(linux, "share_report", forbid)
     calls = []
