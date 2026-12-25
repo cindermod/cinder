@@ -359,7 +359,7 @@
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
         if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
-            lines.push(`Off here: it protects ${p.protects}, and not all of what it needs for that is in on this platform yet`);
+            lines.push(`Off here: it protects ${protects(p.name)}, and not all of what it needs for that is in on this platform yet`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
@@ -2051,7 +2051,7 @@
             type: "VOICE_STATE_UPDATES",
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
         }));
-        globalThis.__cinder.uiSchedule?.();
+        globalThis.__cinder.uiSchedule?.(false, type, d);
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
         if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
     }
@@ -2155,14 +2155,25 @@
         tracking: "your activity from Discord's analytics", activities: "what you play or listen to" };
     // A user plugin's own words in one of Cinder's notes: no signs that can't be seen or that turn the text around, no towers
     // of accents, and not so long that they push the note's own text away (as core/plugin_notes.h does on the pages).
+    // Three accents on a letter, also with joiners between them. In Burmese more than three signs on one are ordinary writing,
+    // so there it is eight, together with the accents.
+    const MARK = "(?!\\ufe0f)\\p{M}(?:\\u200c|\\u200d|\\ufe0f)*", ONE_MARK = new RegExp(MARK, "gu"), TOWER = new RegExp(`(?:${MARK})+`, "gu");
+    const lower = tower => {
+        let accents = 0, all = 0;
+        return tower.replace(ONE_MARK, m => (!/^[\u1000-\u109f\ua9e0-\ua9ff\uaa60-\uaa7f]/.test(m) && ++accents > 3) || ++all > 8 ? "" : m);
+    };
     const shownName = name => {
         const clean = [...String(name).replace(/[\s\p{Cc}\u2800]+/gu, " ").replace(/(?!\u200c|\u200d|\ufe0f)[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
-            .replace(/((?:\u200c|\u200d|\ufe0f){2})(?:\u200c|\u200d|\ufe0f)+/g, "$1").replace(/(\p{M}{3})\p{M}+/gu, "$1").trim()];
+            .replace(/((?:\u200c|\u200d|\ufe0f){2})(?:\u200c|\u200d|\ufe0f)+/g, "$1").replace(TOWER, lower).trim()];
         return clean.length > 60 ? clean.slice(0, 60).join("").trimEnd() + "..." : clean.join("") || "?";
     };
     const shownNames = ps => ps.slice(0, 5).map(p => shownName(p.name)).join(", ") + (ps.length > 5 ? ` and ${ps.length - 5} more` : "");
-    const protectText = v => v === undefined || v === null || v === false ? ""
-        : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : shownName(w)).join(", ") || "something";
+    const protectText = v => {   // (as many of them as there are known words)
+        if (v === undefined || v === null || v === false) return "";
+        const words = (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w), most = Object.keys(PROTECTS).length;
+        return words.slice(0, most).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : shownName(w)).join(", ")
+            + (words.length > most ? ` and ${words.length - most} more` : "") || "something";
+    };
     const protects = o => { try { return o ? protectText(byName.get(o)?.protects) : ""; } catch { return "something"; } };
     function checkProtects({ name, protects: v }) {   // (the log says what is wrong, not what the plugin wrote)
         const known = Object.keys(PROTECTS).map(w => `"${w}"`).join(", ");

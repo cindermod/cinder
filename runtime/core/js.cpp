@@ -62,6 +62,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/platform.h"
 #include "core/js_budget.h"
 #include "core/js_lock.h"
+#include "core/js_memory.h"
 #include "core/updater_native.h"
 #include "core/error_log.h"
 #include "core/user_modules.h"
@@ -1701,6 +1702,20 @@ void say_js_stopped() {
     if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, [] {});
 }
 
+void look_at_memory() {
+    static JsMemory memory;
+    static const bool diag = [] { const char* v = getenv("CINDER_DIAG"); return v && *v == '1'; }();
+    size_t left = 0;
+    if (!memory.look(g_rt, plat::now_ms(), &left)) return;
+    if (left) vp_log("js: the plugins hold %zu of the %zu MB of memory JavaScript can have; at the limit they fail until Discord is restarted",
+                     left >> 20, JsMemory::kLimit >> 20);
+    if (!diag) return;
+    JSMemoryUsage u{};
+    JS_ComputeMemoryUsage(g_rt, &u);
+    const std::string counts = call_cinder("storeSizes", {});
+    vp_log("diag: js memory: %.1f MB, %lld objects; %s", (double)u.malloc_size / 1e6, (long long)u.obj_count, counts.c_str());
+}
+
 // ---- the JS thread ---------------------------------------------------------------------------------
 // Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
 // of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
@@ -1733,6 +1748,7 @@ void js_thread() {
         {
             JsScope js(5000);
             next = call_cinder("tick", {});
+            look_at_memory();
         }
         double ms = next.empty() ? -1 : atof(next.c_str());
         wait = ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000);
@@ -1807,7 +1823,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     g_rt = JS_NewRuntime();
     if (!g_rt) return false;
     JS_SetMaxStackSize(g_rt, 256 * 1024);
-    JS_SetMemoryLimit(g_rt, 256u * 1024 * 1024);
+    JS_SetMemoryLimit(g_rt, JsMemory::kLimit);
     JS_SetInterruptHandler(g_rt, (JSInterruptHandler*)interrupt_handler, nullptr);
     JS_SetHostPromiseRejectionTracker(g_rt, on_rejection, nullptr);
     JS_SetModuleLoaderFunc(g_rt, module_normalize, module_loader, nullptr);

@@ -30,9 +30,9 @@ def nothing_may_change():
 
 
 def linux_code_only():
-    """At the top of a file that tests Linux code: on Windows none of it runs. There a path such as "/" is the
-    root of whatever drive the test was started on."""
-    if os.name == "posix":
+    """At the top of a file that tests Linux code: none of it runs elsewhere. On Windows a path such as "/" is the
+    root of whatever drive the test was started on, and a Mac has neither /proc nor the stat and flock of Linux."""
+    if sys.platform.startswith("linux"):
         return
     if "pytest" in sys.modules:
         import pytest

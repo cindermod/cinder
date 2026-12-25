@@ -20,14 +20,15 @@ MOST_REQUESTS = 200     # (a client that goes in circles gets an error then)
 
 @pytest.fixture
 def servers():
-    """(address on 127.0.0.1, address on 127.0.0.2, what the second one was asked)"""
+    """(address on 127.0.0.1, address on 127.0.0.2, what the second one was asked). A Mac has only the first of them:
+    there the second server is another port of it."""
     asked, count, made = [], [0], []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             port, path = self.server.server_port, self.path.split("?")[0]
             count[0] += 1
-            if self.server.server_address[0] == "127.0.0.2":
+            if self.server is made[1]:
                 asked.append(path)
             to = {"/hop": f"http://user:SECRET@localhost:{port}/hop2?key=SECRET#SECRET", "/hop2": "/text", "/circle": "/circle", "/file": "file:///C:/SECRET",
                   "/away": f"{other}/text?key=SECRET", "/through": f"{other}/back", "/back": f"{base}/text"}.get(path)
@@ -51,7 +52,7 @@ def servers():
 
         def log_message(self, *args):
             pass
-    for host in ("127.0.0.1", "127.0.0.2"):
+    for host in ("127.0.0.1", "127.0.0.1" if sys.platform == "darwin" else "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((host, 0), Handler)
         made.append(s)
         threading.Thread(target=s.serve_forever, daemon=True).start()
