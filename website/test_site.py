@@ -79,6 +79,8 @@ class SiteTests(unittest.TestCase):
             options['--' + name] = values.split(' | ')
         commands = {name: re.findall(r'"(\w+)"', values) for name, values in
                     re.findall(r'add_argument\("(--[\w-]+)"(?:, choices=\(([^)]*)\))?', cinder)}
+        for names in re.findall(r'for option in \(([^)]*)\):.*\n\s+ap\.add_argument\(option', cinder):   # (those without a value)
+            commands.update({name: [] for name in re.findall(r'"(--[\w-]+)"', names)})
         ours = r"cinder \+ ' (--[\w-]+)(?: ([\w-]+))?'"
         others = r'(?<![\w-])(--[\w-]+)(?: ([\w~/]+))?'
         rest = re.sub(ours, '', page).replace('ldd --version', '')
