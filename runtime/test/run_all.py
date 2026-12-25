@@ -62,7 +62,7 @@ PROGRAMS = {
 }
 # No Windows script: NAME.sh runs them on Linux (CI: every runtime/test/*.sh) or, fetch_mac_test, on a Mac.
 ELSEWHERE = {T + n for n in """
-    accountpanel_native_test authorcolor_native_test channelclick_native_test composer_native_test
+    accountpanel_native_test authorcolor_native_test autostart_test channelclick_native_test composer_native_test
     composersticker_native_test disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test
     linux_early_hooks_test
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test
@@ -74,10 +74,12 @@ ELSEWHERE = {T + n for n in """
     stores_memory_test js_memory_test kept_frames_test
     js_message_menu_test
     linux_start_test
+    linux_links_test
     nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
     overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     owned_body_test
     rest_request_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
+    entity_slot_test frame_wake_test ui_task_test
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test

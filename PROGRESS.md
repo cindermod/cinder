@@ -259,7 +259,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Windows update watcher | ✅ | Started at sign-in (`--watch`), patches each Discord update as it installs |
 | macOS installer | ✅ | `CinderInstaller.dmg` (not notarized); "Open Cinder when Discord opens" takes over Dock, links and login item ([docs/mac-install.md](docs/mac-install.md)) |
 | macOS: stock and Cinder at once | ➖ | Should work (separate data folders), not tested yet |
-| Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--rescan`, `--update`, `--uninstall`) |
+| Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--links`, `--rescan`, `--update`, `--uninstall`) |
 | Linux: Phoenix builds | ⚠️ | The one of Discord's own package, followed through its updates (not checked live yet); else `install.sh` downloads Discord's build when there is none, and `install-linux.sh` needs one that is already there |
 | Sandbox test runs | ✅ | Windows Sandbox configs for offline test runs (`sandbox/`) |
 

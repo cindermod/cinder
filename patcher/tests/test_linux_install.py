@@ -1186,13 +1186,16 @@ def test_an_entry_of_another_cinder_is_found_under_every_name():
     if not sys.platform.startswith("linux"):
         return
     for name, how in (("my.id.desktop", "id"), ("my.id.url-handler.desktop", "id"), ("discord.desktop", "saved"), ("discord.desktop", "lost"),
-                      ("discord.desktop", "none")):
+                      ("discord.desktop", "none"), ("my.id.url-handler.desktop", "links off"),
+                      (linux.linux_desktop.HANDLER, "links on"), (linux.linux_desktop.HANDLER, "next to it")):
         with temp_home() as h:
             x, y = h.root, os.path.join(h.home, "another")
             write(os.path.join(x, "app", "patcher", "linux.py"), "")
             write(os.path.join(x, linux.MARKER), "")
             if how != "lost":
-                write(os.path.join(x, "linux.json"), record(x, desktop_id="my.id"))
+                more = {"links off": {"links": False}, "links on": {"links": True, "desktop_id": "none"}, "next to it": {"desktop_id": "none"}}
+                write(os.path.join(x, "linux.json"), record(x, **{"desktop_id": "my.id", **more.get(how, {})}))
+            other = how not in ("none", "links off", "next to it")   # (X would remove an entry of that name)
             if how == "saved":
                 write(os.path.join(x, "backup", "applications", name), "[Desktop Entry]\nName=Mine\n")
             launcher = os.path.join(h.home, "tools", "cinder")
@@ -1202,9 +1205,9 @@ def test_an_entry_of_another_cinder_is_found_under_every_name():
             write(os.path.join(y, "linux.json"), record(y))
             entry = write(os.path.join(linux.apps_dir(), name), f'[Desktop Entry]\n{linux.MARK}\nExec="{launcher}" %U\n')
             why = linux.other_install(x, linux.load_conf(x))
-            assert (f"{entry} belongs to the Cinder in {y}" in (why or "")) == (how != "none"), (name, how, why)
+            assert (f"{entry} belongs to the Cinder in {y}" in (why or "")) == other, (name, how, why)
             rc, said = installer(h, "--uninstall", "--yes", "--dry-run", CINDER_DATA_DIR=x)
-            assert ("belongs to the Cinder in" in said) == (how != "none") and rc == (how != "none"), (name, how, said)
+            assert ("belongs to the Cinder in" in said) == other and rc == other, (name, how, said)
             # (Discord's own package has discord.desktop: the record then names it, and linux.py's desktop_files does)
             if how == "none":
                 write(os.path.join(x, "linux.json"), record(x, desktop_id="my.id", menu_entry=name))
