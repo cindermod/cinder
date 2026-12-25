@@ -301,8 +301,10 @@ def test_exited_from_the_command_line():
 
 
 def handler_home(h, desktop_id="com.discord.libdiscord"):
-    conf = {"launcher": os.path.join(h.home, ".local", "bin", "cinder"), "desktop_id": desktop_id}
+    conf = {"launcher": os.path.join(h.home, ".local", "bin", "cinder"), "desktop_id": desktop_id,
+            "python": "python3", "cli": "/x/linux.py", "phoenix": "/x/discord", "runtime": "/x/libcinder.so"}
     linux.save_conf(h.root, conf)
+    linux.write_launcher(conf, h.root)
     apps = linux.apps_dir()
     os.makedirs(apps, exist_ok=True)
     path = os.path.join(apps, f"{desktop_id}.url-handler.desktop")
@@ -347,6 +349,28 @@ def test_relink_does_nothing_without_menu_entries():
         assert not os.listdir(linux.apps_dir())
     with temp_root() as h:   # not installed
         assert linux.relink(h.root, secs=0) == 0
+
+
+def test_relink_ends_when_cinder_is_gone():
+    """Its launcher or linux.json is gone, or that launcher is of a Cinder in another folder."""
+    def another(h, conf):
+        folder = os.path.join(h.home, "another")
+        os.makedirs(folder)
+        linux.save_conf(folder, conf)
+        linux.write_launcher(conf, folder)
+    for gone in (lambda h, conf: os.remove(conf["launcher"]), lambda h, conf: os.remove(os.path.join(h.root, "linux.json")), another):
+        with temp_root() as h:
+            conf, path = handler_home(h)
+            naps = []
+
+            def sleep(s):   # it runs already, and Discord without Cinder writes its own once more
+                naps.append(s)
+                gone(h, conf)
+                with open(path, "w") as f:
+                    f.write(STOCK_HANDLER)
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert linux.relink(h.root, secs=100, sleep=sleep, clock=lambda: float(sum(naps))) == 0
+            assert open(path).read() == STOCK_HANDLER and len(naps) == 1
 
 
 def test_status_says_discord_starts_without_cinder():

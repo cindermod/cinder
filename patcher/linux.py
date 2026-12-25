@@ -1435,33 +1435,50 @@ def scan_failed(root, key, why):
     return n
 
 
+@contextlib.contextmanager
+def entries_lock(root):
+    """--relink and an uninstall wait for each other: an entry written just after the uninstall has deleted it would stay.
+    The lock is on the data folder itself, because an uninstall deletes the files in it."""
+    fd = None
+    with contextlib.suppress(ImportError, OSError):   # (another system, no such folder, or no locks on this file system)
+        import fcntl
+        fd = os.open(root, os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monotonic):
     """--relink, run by the shell launcher when it starts Discord without Cinder: Phoenix points
     discord:// at itself at every start (its URL handler entry, the file the runtime keeps as
     Cinder's while Cinder runs). For secs, Cinder's entry is put back whenever it changes, so links
     keep going through the launcher, which starts Discord with Cinder again once it can. The same for
-    the entry that opens Discord at login."""
-    conf = load_conf(root)
-    if not conf or not desktop_id(conf):
-        return 0
-    apps = apps_dir()
-    name = links_handler(conf) or "" if links_kept(conf) == "on" else ""
-    path = os.path.join(apps, name)
-    want = entry_text(name, launcher_path(conf), conf)
+    the entry that opens Discord at login. It ends early once Cinder is gone, or its launcher is another Cinder's."""
     end = clock() + secs
     while True:
-        try:
-            with open(path) as f:
-                have = f.read()
-        except OSError:
-            have = None
-        if name and have != want and os.path.isdir(apps):
-            put_file(path, want)   # (two starts without Cinder can both be here)
-            log(f"links: discord:// handler pointed back at {launcher_path(conf)} (Discord without Cinder had taken it)")
-            if shutil.which("update-desktop-database"):
-                subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for entry in take_autostart(conf):
-            log(f"{entry} opens Discord with Cinder at login again")
+        with entries_lock(root):
+            conf = load_conf(root)   # (each time: --links off or an uninstall can come meanwhile)
+            if not conf or not desktop_id(conf) or not is_launcher_of(launcher_path(conf), root, recorded=True):
+                return 0
+            apps = apps_dir()
+            name = links_handler(conf) or "" if links_kept(conf) == "on" else ""
+            path = os.path.join(apps, name)
+            want = entry_text(name, launcher_path(conf), conf)
+            try:
+                with open(path) as f:
+                    have = f.read()
+            except OSError:
+                have = None
+            if name and have != want and os.path.isdir(apps):
+                put_file(path, want)   # (two starts without Cinder can both be here)
+                log(f"links: discord:// handler pointed back at {launcher_path(conf)} (Discord without Cinder had taken it)")
+                if shutil.which("update-desktop-database"):
+                    subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for entry in take_autostart(conf):
+                log(f"{entry} opens Discord with Cinder at login again")
         if clock() >= end:
             return 0
         sleep(poll)
@@ -3554,7 +3571,8 @@ def main():
         return install(a, root)
     if a.uninstall:
         private_root(root)
-        return uninstall(root, a.purge, a.force)
+        with entries_lock(root):
+            return uninstall(root, a.purge, a.force)
     if a.status:
         return status(root)
     if a.doctor:

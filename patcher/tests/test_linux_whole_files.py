@@ -4,6 +4,7 @@ terminal): each stays whole, neither process fails, and a full disk leaves the o
 Run with `python -m pytest patcher/tests/test_linux_whole_files.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import contextlib
 import json
 import os
 import sys
@@ -70,10 +71,12 @@ def sha256(root, what):
 
 
 def relink(root, what):
-    linux.save_conf(root, {**CONF, "launcher": f"/{what}/cinder"})
-    linux.relink(root, secs=0)
+    launcher = os.path.join(root, what, "cinder")
+    linux.save_conf(root, {**CONF, "launcher": launcher})
+    linux.write_launcher({**CONF, "launcher": launcher}, root)
+    linux.relink(root, secs=-1)   # (one round, also on a computer whose processors do not agree about the time)
     path = os.path.join(linux.apps_dir(), "com.example.app.url-handler.desktop")
-    return lambda: read(path) == linux.entry_text(os.path.basename(path), f"/{what}/cinder", linux.load_conf(root))
+    return lambda: read(path) == linux.entry_text(os.path.basename(path), launcher, linux.load_conf(root))
 
 
 def prepare(root, what):
@@ -102,6 +105,7 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setattr(linux, "symbol_map", linux.symbol_map)           # (prepare above puts its own in: this puts it back)
     monkeypatch.setattr(linux, "write_preload", lambda *a: None)
     monkeypatch.setattr(linux_maps, "watch", lambda *a: None)
+    monkeypatch.setattr(linux, "entries_lock", lambda root: contextlib.nullcontext())   # (as on a file system without locks)
     os.makedirs(tmp_path / "share" / "applications")
     root = tmp_path / "data"
     root.mkdir()

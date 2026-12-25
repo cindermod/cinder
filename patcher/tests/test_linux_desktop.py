@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import types
 
 import pytest
@@ -227,6 +228,57 @@ def test_next_to_another_discord_the_links_stay(h):
     assert "CINDER_DESKTOP_ID='' " in launcher(h)
     assert linux.relink(h.root, secs=0) == 0 and apps(h) == []
     assert ld.default_handler() == OTHER
+
+
+def opened_at_login(h):
+    """Discord without Cinder has made its entry for the login. Its text, and what is in it now."""
+    path = os.path.join(h.home, ".config", "autostart", f"{DISCORD}.desktop")
+    text = f"[Desktop Entry]\nType=Application\nExec={linux.load_conf(h.root)['phoenix']} --start-minimized\nName=Discord\n"
+    t.write(path, text)
+
+    def now():
+        with open(path) as f:
+            return f.read()
+    return text, now
+
+
+def test_an_uninstall_soon_after_a_start_without_cinder(h):
+    """--relink runs for two minutes after such a start. What it puts back after the uninstall would stay for good."""
+    install(h, DISCORD)
+    os.remove(os.path.join(linux.apps_dir(), f"{DISCORD}.url-handler.desktop"))
+    login, now = opened_at_login(h)
+    naps = []
+
+    def sleep(s):
+        naps.append(s)
+        if len(naps) == 1:
+            assert f"{DISCORD}.url-handler.desktop" in apps(h) and "X-Cinder-Exec=" in now()
+            uninstall(h)
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert linux.relink(h.root, secs=10, sleep=sleep, clock=lambda: float(sum(naps))) == 0
+    assert apps(h) == [] and now() == login and len(naps) == 1
+
+
+def test_relink_waits_for_an_uninstall_that_is_at_it(h, monkeypatch):
+    """The uninstall has deleted the entries, and the launcher and linux.json are still there."""
+    install(h, DISCORD)
+    login, now = opened_at_login(h)
+    real, seen = linux.remove_desktop, []
+    helper = threading.Thread(target=linux.relink, args=(h.root,), kwargs={"secs": 0}, daemon=True)
+
+    def remove_desktop(*a, **k):
+        left = real(*a, **k)
+        helper.start()
+        helper.join(1)
+        seen.append((helper.is_alive(), apps(h), os.path.isfile(os.path.join(h.root, "linux.json")), "data=" in launcher(h)))
+        return left
+    monkeypatch.setattr(linux, "remove_desktop", remove_desktop)
+    monkeypatch.setattr(sys, "argv", ["linux.py", "--uninstall", "--force"])
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert linux.main() == 0
+    helper.join(20)
+    assert seen == [(True, [], True, True)] and not helper.is_alive()
+    assert apps(h) == [] and now() == login
 
 
 def test_links_for_an_install_next_to_another_discord(h):
