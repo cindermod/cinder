@@ -57,6 +57,8 @@ bool cinder_hook(const char*, void* detour, void** orig) {
     *orig = (void*)&phoenix_post;
     return true;
 }
+static std::string g_health;   // what --status says is off
+void cinder_health(const char* kind, const char* name, bool ok, const std::string&) { if (!ok) g_health += std::string(kind) + " " + name + ";"; }
 void vp_log(const char* fmt, ...) {
     char b[512];
     va_list ap;
@@ -87,6 +89,7 @@ int main(int argc, char** argv) {
     CHECK(!ui_task_post() && g_queue.empty());   // the dispatcher isn't known yet
     if (g_case == "nosymbol" || g_case == "nofield" || g_case == "oddfield") {
         CHECK(!installed && !g_detour && g_log.find("not found on this build") != std::string::npos);
+        CHECK(g_health == "hook ui_task_post;");
         printf("%s: %d checks, %d failed\n", g_case.c_str(), g_checks, g_failed);
         return g_failed ? 1 : 0;
     }
@@ -106,7 +109,7 @@ int main(int argc, char** argv) {
     CHECK(g_queue.size() == 1 && g_queue[0].self == self && g_queue[0].task == &own && g_queue[0].priority == 2);
     g_queue.clear();
     if (!g_case.empty()) {   // tasks that look different: never one of Cinder's
-        CHECK(g_log.find("look different") != std::string::npos);
+        CHECK(g_log.find("look different") != std::string::npos && g_health == "hook ui_task_post;");
         CHECK(!ui_task_post() && g_queue.empty());
         CHECK(g_arc.strong == 3 || g_case == "noarc");
         g_detour(self, &own, 2);
@@ -114,7 +117,7 @@ int main(int argc, char** argv) {
         printf("%s: %d checks, %d failed\n", g_case.c_str(), g_checks, g_failed);
         return g_failed ? 1 : 0;
     }
-    CHECK(g_log == "ui task: ready\n");
+    CHECK(g_log == "ui task: ready\n" && g_health.empty());
     CHECK(g_arc.strong == 4 && g_arc.weak == 1);   // kept alive, as a clone of the Arc
 
     // Cinder's: same queue, a priority and a location of Phoenix's, queued now. One, however often it is asked for.

@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "core/health.h"
 #include "core/log.h"
 #include "core/seh.h"
 #include "core/symbols.h"
@@ -75,6 +76,7 @@ bool as_expected(const void* self, const uint8_t* task) {
 void look(void* self, const uint8_t* task, uint32_t priority) {
     if (!as_expected(self, task)) {
         vp_log("ui task: Phoenix's tasks look different on this build, what waits for a frame can come late");
+        cinder_health("hook", "ui_task_post", false, "Phoenix's tasks look different: toasts and redraws can come late");
         return;
     }
     memcpy((uint8_t*)&g_task + g_location, task + g_location, 8);
@@ -101,6 +103,7 @@ bool ui_task_install(void (*fn)()) {
     if (!cinder_symbol_opt("ui_task_post") || !fits(g_run, 0, kSlots * 8) || !fits(g_location, 8, kWords * 8) ||
         !fits(g_time, 8, kWords * 8 - 8) || g_location == g_time || g_location == g_time + 8) {
         vp_log("ui task: Phoenix's task queue not found on this build, what waits for a frame can come late");
+        cinder_health("hook", "ui_task_post", false, "not found for this build: toasts and redraws can come late");
         return false;
     }
     for (auto& e : g_vtable) e = (const void*)&nothing;

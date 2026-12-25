@@ -300,7 +300,8 @@ The client's CPU time over 45 seconds of rest stayed the same (0.36 s before, 0.
 request still waits 25 ms after that frame, so quick typing causes no draw of its own. At most one task
 is queued, for everything that waits. No timer runs while nothing waits. With `CINDER_DIAG=1` the
 frame lines count the wakes (`woken`). On a build where the queue isn't found, or whose tasks look
-different, Cinder queues nothing, says so in its log (`ui task: ...`) and waits for the next frame.
+different, Cinder queues nothing, says so in its log (`ui task: ...`) and in `cinder --status`, and waits for
+the next frame.
 
 Presences, which change all the time in big servers, are the exception: rows with a plugin's text are
 drawn again with Phoenix's next frame, and an idle Phoenix is woken for that every 3 seconds at most.
