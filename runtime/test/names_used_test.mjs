@@ -1,6 +1,6 @@
-// Node test: what Discord's message headers ask the native side whenever they are built, whether a plugin shows
-// something there (core/names_used.h). It is told when such a plugin or decoration comes or goes, also when the
-// answer stays the same, as the headers that are there are then drawn again.
+// Node test: what Discord's rows and message headers ask the native side for every frame, whether a plugin shows
+// something at names (core/names_used.h). It is told when such a plugin or decorator comes or goes, also when the
+// answer stays the same, as the rows that are there are then built again. And the text of a DM row.
 // Run: node runtime/test/names_used_test.mjs
 import fs from "node:fs";
 import path from "node:path";
@@ -12,63 +12,88 @@ const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), de
     hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64" }) }, { allowErrors: /Broken/ });
 const { PresenceStore } = await bundle("cinder/stores");
 globalThis.statusOf = id => PresenceStore.getStatus(id);
-const [Messages] = await bundle(["@api/MessageDecorations", { ts: `
+const [Members, Messages] = await bundle(["@api/MemberListDecorators", "@api/MessageDecorations", { ts: `
     import definePlugin from "@utils/types";
+    definePlugin({ name: "Rows", renderMemberListDecorator: p => p.type + " " + p.user.id + (p.guildId ? " " + p.guildId : "") + (p.isOwner ? " owner" : "") });
     definePlugin({ name: "Times", renderMessageDecoration: () => "x" });
     definePlugin({ name: "Names", messageAuthorName: () => "x" });
     definePlugin({ name: "Colours", userColor: () => null });
     definePlugin({ name: "Both", renderMessageDecoration: () => "x", messageAuthorName: () => "x" });
     definePlugin({ name: "Broken", messageAuthorName: () => "x", start() { throw new Error("no"); } });
     definePlugin({ name: "Other", onMessageClick() { } });
+    definePlugin({ name: "ForceOwnerCrown" });
 ` }]);
 const after = fn => { told = []; fn(); return told; };
 const turn = (name, to) => after(() => { to ? on.add(name) : on.delete(name); C.sync(); });
 
 const h = fs.readFileSync(path.join(R, "core/names_used.h"), "utf8");
-check("the bits the hooks ask for", [...h.matchAll(/kNames(\w+) = (\d+)/g)].map(m => [m[1], +m[2]]), [["Time", 1], ["Author", 2], ["Color", 4]]);
+check("the bits the hooks ask for", [...h.matchAll(/kNames(\w+) = (\d+)/g)].map(m => [m[1], +m[2]]), [["Time", 1], ["Author", 2], ["Color", 4], ["Member", 8], ["Dm", 16], ["Crown", 32]]);
 C.sync();
 check("nothing is on", told.filter(b => b), []);
 check("one that shows nothing at names", turn("Other", true).filter(b => b), []);
-check("message times", turn("Times", true), [1]);
-check("and author names", turn("Both", true), [3]);
-check("another plugin with the same: the headers are drawn again", turn("Names", true), [3]);
+check("member and DM rows", turn("Rows", true), [24]);
+check("and message times", turn("Times", true), [25]);
+check("and author names", turn("Both", true), [27]);
+check("another plugin with the same: the rows are built again", turn("Names", true), [27]);
 check("at once", waits, false);
-check("off: another one still has them", turn("Names", false), [3]);
-check("the colours", turn("Colours", true), [7]);
-check("each one off again", [...turn("Times", false), ...turn("Both", false), ...turn("Other", false)], [7, 4]);
+check("off: another one still has them", turn("Names", false), [27]);
+check("the colours", turn("Colours", true), [31]);
+check("each one off again", [...turn("Rows", false), ...turn("Times", false), ...turn("Both", false), ...turn("Other", false)], [7, 7, 4]);
 check("nothing is left", turn("Colours", false), [0]);
 check("one that could not start", turn("Broken", true), []);
 turn("Broken", false);
-check("a decoration added by hand", after(() => { Messages.addMessageDecoration("a", () => "x"); Messages.removeMessageDecoration("a"); }), [1, 0]);
+check("ForceOwnerCrown, on and off", [turn("ForceOwnerCrown", true), turn("ForceOwnerCrown", false)], [[32], [0]]);
 
+check("a decorator added by hand: member lists alone", after(() => Members.addMemberListDecorator("a", () => "x", "guilds")), [8]);
+check("DMs alone as well", after(() => Members.addMemberListDecorator("b", () => "x", "dms")), [24]);
+check("taken away", after(() => { Members.removeMemberListDecorator("a"); Members.removeMemberListDecorator("b"); }), [16, 0]);
+check("a message decoration", after(() => { Messages.addMessageDecoration("a", () => "x"); Messages.removeMessageDecoration("a"); }), [1, 0]);
+
+// What the rows get. A DM row gives its channel; the user is the channel's.
 const user = id => ({ id, username: "user" + id });
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: user("1"), sessions: [], private_channels: [{ id: "50", type: 1, recipients: [user("2")] }] } }));
-turn("Times", true);
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: user("1"), sessions: [], private_channels: [
+    { id: "50", type: 1, recipients: [user("2")] }, { id: "51", type: 3, recipients: [user("2"), user("3")] }] } }));
+turn("Rows", true);
+check("a DM", C.dmDecoration("50", ""), "dm 2");
+check("a group has no one user", C.dmDecoration("51", ""), "");
 
-// Headers that were built while JavaScript was busy are drawn again: once for all of them, and seldom when it goes on.
+// Rows that were built while JavaScript was busy are built again: once for all of them, and seldom when it goes on.
 const run = ms => { clock += ms; C.tick(); };
-check("a missed header is told a little later", [after(() => { C.namesMissed(); C.namesMissed(); run(299); }), after(() => run(1)), after(() => run(5001))], [[], [1], []]);
+check("a missed row is told a little later", [after(() => { C.namesMissed(); C.namesMissed(); run(299); }), after(() => run(1)), after(() => run(5001))], [[], [24], []]);
 after(() => { C.namesMissed(); run(300); });
-check("again soon after: later", [after(() => { C.namesMissed(); run(1999); }), after(() => run(1))], [[], [1]]);
+check("again soon after: later", [after(() => { C.namesMissed(); run(1999); }), after(() => run(1))], [[], [24]]);
 
-// On Linux the last headers are asked again when a plugin may say something else, and drawn again only when it does.
+check("a member list", C.memberDecoration("10", "2", "1"), "guild 2 10 owner");
+check("a group's member list has no server", C.memberDecoration("0", "2", "0"), "guild 2");
+
+// Linux keeps a built row until Discord has news for it. When what the last rows got isn't what the plugins say now, they
+// are built again, and only then.
 await bundle({ ts: `
     import definePlugin from "@utils/types";
-    definePlugin({ name: "Device", renderMessageDecoration: p => (globalThis.asked.push(p.message.id), globalThis.statusOf(p.message.author.id)) });
+    definePlugin({ name: "Status", renderMemberListDecorator: p => (globalThis.asked.push(p.user.id), globalThis.statusOf(p.user.id)) });
 ` });
 globalThis.asked = [];
 const presence = (id, status) => C.flux("PRESENCE_UPDATE", JSON.stringify({ op: 0, t: "PRESENCE_UPDATE", d: { guild_id: "10", user: { id }, status, activities: [], client_status: {} } }));
 const news = fn => { globalThis.asked.length = 0; return [after(() => { fn(); run(300); run(1000); }), [...globalThis.asked]]; };
-turn("Times", false); turn("Device", true);
-const header = (id, by) => C.messageDecoration(JSON.stringify({ id, channel_id: "50", author: user(by) }));
-check("two messages", [header("90", "2"), header("91", "3")], ["offline", "offline"]);
-check("a presence of an author: drawn again", news(() => presence("2", "idle")), [[1], ["90"]]);
+turn("Rows", false); turn("Status", true);
+check("two rows and a DM", [C.memberDecoration("10", "2", "0"), C.memberDecoration("10", "3", "0"), C.dmDecoration("50", "")], ["offline", "offline", "offline"]);
+check("a presence of somebody in them: built again", news(() => presence("2", "idle")), [[24], ["2", "2"]]);
 check("an idle Discord isn't woken for each of them", waits, true);
-check("of somebody else: nothing", news(() => presence("4", "idle")), [[], []]);
-check("the same answer: nothing", news(() => C.rowsChanged(["3"])), [[], ["91"]]);
-check("a plugin says that something changed: all are asked, nothing is drawn for the same answers", news(() => C.decorationsOld()), [[], ["90", "91"]]);
+check("one that no row shows: nothing", news(() => presence("4", "idle")), [[], []]);
+check("the same answer: nothing", news(() => C.rowsChanged(["3"])), [[], ["3"]]);
 check("two soon after each other: the second a second later", [
-    after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[1], [], [1]]);
+    after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[24], [], [24]]);
+turn("Status", false);
+// The same for the headers of messages.
+await bundle({ ts: `
+    import definePlugin from "@utils/types";
+    definePlugin({ name: "Device", renderMessageDecoration: p => (globalThis.asked.push(p.message.id), globalThis.statusOf(p.message.author.id)) });
+` });
+turn("Device", true);
+check("a message's header", C.messageDecoration(JSON.stringify({ id: "90", channel_id: "50", author: user("5") })), "offline");
+check("a presence of its author: built again", news(() => presence("5", "idle")), [[1], ["90"]]);
+check("of somebody else: nothing", news(() => presence("4", "online")), [[], []]);
+check("everything is asked when a plugin says so, and nothing is drawn for the same answer", news(() => C.decorationsOld()), [[], ["90"]]);
 turn("Device", false);
 check("nobody shows anything: nothing is asked", news(() => presence("2", "idle")), [[], []]);
 done();

@@ -65,8 +65,8 @@ LINES = {
         "modals": (("modal: ready",), ("modals off",)),
         "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
-        "names": (("header: time builder hook ", "header: author name hook "),
-                  ("message decorations off", "plugin author names off", "plugin author colours off", "comes and goes late")),
+        "names": (("header: time builder hook ", "header: author name hook ", "member row: ready", "dm row: hook "),
+                  ("message decorations off", "plugin author names off", "plugin author colours off", "member list decorators off", "DM decorators off", "comes and goes late")),
         "requests": REQUESTS,
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
     },
@@ -102,7 +102,7 @@ IN_GROUPS = {"win": {
     "voicerows": ("channel_list_label",),
 }}
 STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook ",
-          "header: time builder hook ", "header: author name hook "}
+          "header: time builder hook ", "header: author name hook ", "dm row: hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
   2. The bottom of the settings list: does Cinder's version stand there?

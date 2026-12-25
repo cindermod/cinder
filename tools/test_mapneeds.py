@@ -23,7 +23,7 @@ SOURCES = {                         # the files that bring up the features of ma
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
                      "core/smolstr.cpp", "ui/modal.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
-                       "ui/message_header.cpp", "platform/linux/ui_task.cpp"),
+                       "ui/message_header.cpp", "ui/member_row.cpp", "ui/dm_row.cpp", "platform/linux/ui_task.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -36,7 +36,7 @@ MACROS = {"win": {"_WIN32"}, "linux": {"__linux__"}, "osx": {"__APPLE__"}}
 SYMBOL = re.compile(r"\b(?:cinder_symbol\w*|cinder_hook|pre_hook|decor_pre_hook|hook_sret)\s*\(\s*([^,;()]+)")
 FIELD = re.compile(r"\bcinder_field\w*\s*\(\s*([^,;()]+)")
 # what the loops over a table call the name they are at, and what the helpers' own declarations look like
-LOOPS = {"sym", "s", "name", "f.sym", "f.name", "d.name", "names[i]", "const char* name"}
+LOOPS = {"sym", "s", "name", "f.sym", "f.name", "d.name", "names[i]", "kRows[i]", "const char* name"}
 PREFIXES = ("ui_", "ui_site_", "ui_site_chatbar_")               # snprintf(sym, sizeof sym, "ui_site_%s", s.name)
 
 

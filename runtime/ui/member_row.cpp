@@ -11,6 +11,15 @@
 // menus and mentions keep the real name. Only member_row_b's layout has been seen, so decorators are
 // only added there; a/c (other row variants that read is_owner at the same offset) get the crown.
 // Checked live: short names stay inline, long ones become an Arc<str> and Phoenix truncates them.
+//
+// Linux (scanner/src/finders/names.rs): the same props at the same offsets in all three builders, each
+// of which takes the name over (moves it into its frame and releases it), so all three are decorated:
+// a and b are the member list of a server or, without a guild id (an Option<u64> at +0x00), of a group DM;
+// c is another list of a group's members, where +0x00 is not read. Their callers build the props with the
+// row, as on Windows. Discord keeps a built row until its member's data changes, whatever is redrawn, so when
+// what plugins show changes the rows have to be built again (native_page_request_rebuild).
+//
+// The hooks run for every row Discord builds, and hand on at once while no plugin wants anything.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -20,14 +29,14 @@
 #include <unordered_map>
 #include "MinHook.h"
 #include "core/guarded.h"
-#include "core/plugins.h"
-#include "core/settings.h"
+#include "core/names_used.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
 #include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
+uint32_t cinder_deco_user_gen(unsigned long long user);   // the same for this user (and a few others)
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
 
@@ -39,6 +48,11 @@ using fn_t = u64(__fastcall*)(ARGS12);
 
 const char* const kRows[3] = {"member_row_a", "member_row_b", "member_row_c"};   // symbol names
 constexpr size_t kGuild = 0x08, kName = 0x240, kUser = 0x270, kIsOwner = 0x29e;
+#ifdef __linux__
+constexpr bool kAllRows = true;    // the scan has read all three builders
+#else
+constexpr bool kAllRows = false;
+#endif
 fn_t g_o[3];
 
 bool snowflake(u64 v) { return v > (1ull << 32) && v < (1ull << 62); }
@@ -67,13 +81,14 @@ u64 key_of(u64 guild, u64 user) { return guild * 1000003ull ^ user; }
 std::string decoration_for(u64 guild, u64 user, bool owner) {
     ULONGLONG now = GetTickCount64();
     u64 k = key_of(guild, user);
+    // Before asking: a change while JS answers asks again. (Both only grow, and so does their sum.)
+    const uint32_t gen = cinder_deco_gen() + cinder_deco_user_gen(user);
     {
         std::lock_guard<std::mutex> lk(g_deco_mu);
         auto it = g_decos.find(k);
-        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen()) return it->second.text;
+        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == gen) return it->second.text;
     }
     std::string text;
-    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_member_decoration(guild, user, owner, text);
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) { auto it = g_decos.find(k); return it != g_decos.end() ? it->second.text : std::string(); }
@@ -131,23 +146,31 @@ void decorate(uint8_t* p, u64 guild, u64 user) {
 }
 
 void before(int which, u64 props) {
-    if (props < 0x10000) return;
+    const bool text = cinder_names_used(kNamesMember), crown = cinder_names_used(kNamesCrown);
+    if ((!text && !crown) || props < 0x10000) return;
     uint8_t* p = (uint8_t*)props;
     // The offsets are fixed, not from the map: on a build where the row changed, these reads may leave it.
     u64 guild = 0, user = 0;
     uint8_t is_owner = 0xff;
     if (!guarded_copy(&guild, p + kGuild, 8) || !guarded_copy(&user, p + kUser, 8) || !guarded_copy(&is_owner, p + kIsOwner, 1)) return;
-    if (!snowflake(guild) || !snowflake(user) || is_owner > 1) return;
-    if (which != 1) {   // rows a and c: not seen drawn yet, so their layout is unchecked; log only
+    bool group = kAllRows && which == 2;
+    if (kAllRows) {
+        u64 has_guild = 0;
+        if (!group && !guarded_copy(&has_guild, p, 8)) return;
+        if (!group && has_guild == 0) group = true;
+        if (group || has_guild != 1) guild = 0;
+    }
+    if (!(snowflake(guild) || group) || !snowflake(user) || is_owner > 1) return;
+    if (!kAllRows && which != 1) {   // rows a and c: not seen drawn yet, so their layout is unchecked; log only
         static std::atomic<bool> seen[3];
         if (!seen[which].exchange(true)) vp_log("member row: variant %c drawn (guild %llu, user %llu)", "abc"[which], (unsigned long long)guild, (unsigned long long)user);
         return;
     }
-    if (cinder_plugin_enabled("ForceOwnerCrown", false)) {
+    if (crown && guild) {
         u64 owner = owner_of(guild);
         if (owner) p[kIsOwner] = owner == user;
     }
-    decorate(p, guild, user);
+    if (text) decorate(p, guild, user);
 }
 
 u64 __fastcall h0(ARGS12) { before(0, a2); return g_o[0](PASS12); }
@@ -167,6 +190,7 @@ bool member_row_install() {
         if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i], MH_StatusToString(st));
     }
-    vp_log("member row: %d/3 hooks", ok);
+    if (ok == 3) vp_log("member row: ready");
+    else vp_log("member row: %d of 3 hooks, member list decorators off%s", ok, ok ? " in the other lists" : "");
     return ok > 0;
 }

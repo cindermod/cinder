@@ -285,7 +285,7 @@ function fileItems(byId, guild, before, now) {
 let presenceTimer = 0;
 // A presence isn't as it was last told: they also come with servers and member lists, which tell nobody.
 let presencesStale = false;
-const presenceUsers = new Set();   // whose, for the headers that are there (C.rowsChanged)
+const presenceUsers = new Set();   // whose, for the rows that are there (C.rowsChanged)
 function presencesChanged() {
     presencesStale = false;
     if (presenceTimer) return;
@@ -301,6 +301,7 @@ function presencesChanged() {
 function presenceStale(uid) {
     presencesStale = true;
     presenceUsers.add(uid);
+    if (C.decorates()) N.nameTextOld?.(uid);
 }
 
 function putPresence(p) {

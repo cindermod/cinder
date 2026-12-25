@@ -1091,7 +1091,17 @@ JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
     return JS_UNDEFINED;
 }
 
-// __native.namesUsed(what, canWait): what the plugins that are on show at names (core/names_used.h). The headers are
+// __native.nameTextOld(userId): what decorators show for this user changed. Drops only what the member rows hold for
+// them, at once: Discord builds the row again for the same news, before decorationsChanged (which waits for more news)
+// is called, and then keeps it.
+std::atomic<uint32_t> g_deco_user_gen[256];
+JSValue n_name_text_old(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    std::string id = argc > 0 ? arg_str(ctx, argv[0]) : std::string();
+    g_deco_user_gen[strtoull(id.c_str(), nullptr, 10) % 251].fetch_add(1);
+    return JS_UNDEFINED;
+}
+
+// __native.namesUsed(what, canWait): what the plugins that are on show at names (core/names_used.h). Rows and headers are
 // built again. canWait (presences): an idle Phoenix on Linux isn't woken for each of them, only every few seconds.
 JSValue n_names_used(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint32_t what = 0;
@@ -1107,8 +1117,8 @@ JSValue n_names_used(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     return JS_UNDEFINED;
 }
 
-// A header was built while JavaScript was busy, so without what plugins show there. On Linux nothing may draw it again
-// for a while: everything is drawn once more soon after (cinder.js namesMissed).
+// A row or a header was built while JavaScript was busy, so without what plugins show there. Linux keeps the rows of
+// its lists until their data changes: they are built once more soon after (cinder.js namesMissed).
 void names_missed() {
 #ifdef __linux__
     if (!g_names_missed.exchange(true)) post([] { call_cinder("namesMissed", {}); });
@@ -1267,7 +1277,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"namesUsed", n_names_used, 1}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"namesUsed", n_names_used, 1}, {"nameTextOld", n_name_text_old, 1}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -2059,8 +2069,10 @@ uint32_t cinder_deco_gen() {
     return g_deco_gen.load();
 }
 
+uint32_t cinder_deco_user_gen(unsigned long long user) { return g_deco_user_gen[user % 251].load(); }
+
 bool cinder_names_used(uint32_t what) {
-    // (headers are drawn, so a change must draw them again)
+    // (rows are drawn, so a change must draw them again)
     if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
     return g_names_used.load(std::memory_order_relaxed) & what;
 }
@@ -2284,7 +2296,8 @@ bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, s
 // MemberListDecoratorsAPI: the decorator text for a server member list row ("" = none). Phoenix's
 // UI thread: false when the JS thread is busy.
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx) return false;
+    if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("memberDecoration", {std::to_string(guild), std::to_string(user), is_owner ? "1" : "0"});
@@ -2334,7 +2347,8 @@ bool cinder_js_message_extra_kinds(std::string& out) {
 // MemberListDecoratorsAPI in the DM list (ui/dm_row.cpp): the decorator text for a DM row ("" = none).
 // Phoenix's UI thread: false when the JS thread is busy.
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx) return false;
+    if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     out = call_cinder("dmDecoration", {std::to_string(channel), user ? std::to_string(user) : std::string()});
@@ -2344,7 +2358,8 @@ bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user
 // ForceOwnerCrown: the owner of guild `id` (0 when not known). Phoenix's UI thread: false when the
 // JS thread is busy.
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx) return false;
+    if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20);
     std::string r = call_cinder("guildOwner", {std::to_string(id)});

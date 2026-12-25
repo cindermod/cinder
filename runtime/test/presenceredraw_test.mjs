@@ -3,9 +3,9 @@
 // Run: node runtime/test/presenceredraw_test.mjs
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-let clock = 1000, redraws = 0;
+let clock = 1000, redraws = 0, old = [];
 const on = new Set();
-const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), decorationsChanged: () => { redraws++; } });
+const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), decorationsChanged: () => { redraws++; }, nameTextOld: id => { old.push(id); } });
 const { PresenceStore } = await bundle("cinder/stores");
 await bundle({ ts: `
     import definePlugin from "@utils/types";
@@ -49,4 +49,12 @@ check("changed by the member list: not told by itself", after(() => list("idle")
 check("but with the next event, though that has nothing new", after(() => presence("7", "idle")), [1, 1]);
 check("once", after(() => presence("7", "idle")), [0, 0]);
 check("your own sessions always count", after(() => C.flux("SESSIONS_REPLACE", JSON.stringify({ op: 0, t: "SESSIONS_REPLACE", d: [] }))), [1, 1]);
+// Discord builds the member's row again for the same news, before those 300 ms are over, and then keeps it: what was
+// answered for them before is out of date at once.
+const atOnce = fn => { old = []; fn(); return old; };
+check("a member's old text goes at once", atOnce(() => presence("7", "dnd")), ["7"]);
+check("not for old news", atOnce(() => presence("7", "dnd", { guild_id: "2" })), []);
+check("also from the member list", atOnce(() => list("online")), ["7"]);
+C.decorationsFactories.clear();
+check("nor while nobody shows anything", atOnce(() => presence("7", "idle")), []);
 done();
