@@ -366,7 +366,7 @@ def test_one_that_is_about_to_end_is_renewed_after_the_answer(tmp_path):
     renews = "maybe_newer() { renews; }\ndo_install"
     code, said = sh(tmp_path, renews, **how)
     assert code == 0 and f"uses=[{exe}]" in said, said
-    os.utime(own / ".cinder-phoenix", (1_000_000_000,) * 2)
+    os.utime(own / ".cinder-phoenix", (1_000_000_000, 1_000_000_000))
     code, said = sh(tmp_path, renews, **how)
     assert code == 0 and "uses=[a download" in said, said
     code, said = sh(tmp_path, renews, action="install", yes="1")
