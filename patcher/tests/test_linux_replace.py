@@ -541,13 +541,14 @@ def test_install_sh_leaves_an_old_folder_of_the_users_alone():
 
 def test_install_sh_updates_only_the_app_it_put_there():
     """A copy of the downloaded app has its marker too. With --phoenix, or found by the search, it is used and stays as it is:
-    a newer build goes to Cinder's own folder. In a place Cinder knows (--dir, the record, the default) it is Cinder's."""
+    a newer build goes to Cinder's own folder. In a place Cinder knows (--dir, the record, the default once it is
+    chosen) it is Cinder's."""
     find = """state_dir=$HOME/none prev_phoenix= owned_default=$HOME/.local/opt/cinder-phoenix dir_arg=$2 prev_owned=$3 phoenix_arg=$4 pick_version=new pick_channel=
 unset CINDER_PHOENIX
 unpack_phoenix() { mkdir -p "$2/bin" && printf '\\177ELF' >"$2/bin/discord-phoenix"; }
 find_phoenix; echo "found=$phx copy=$phx_copy owned=$phx_owned."; phoenix_leftovers; install_phoenix pkg"""
     for place, how, ours in (("Discord-good", "--phoenix", False), ("Discord-good", "search", False), (".local/opt/cinder-phoenix.old", "search", False),
-                             ("Discord-good", "--dir", True), ("Discord-good", "record", True), (".local/opt/cinder-phoenix", "default", True)):
+                             ("Discord-good", "--dir", True), ("Discord-good", "record", True), (".local/opt/cinder-phoenix", "--phoenix", True)):
         with made_up_home() as home:
             app = os.path.join(home, *place.split("/"))
             for name, text in ((".cinder-phoenix", "old\npinned\n"), ("bin/discord-phoenix", "\x7fELF"), ("discord-packaging.json", "{}"), ("notes", "mine")):

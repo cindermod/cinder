@@ -2,10 +2,29 @@ import { SiteText } from '../components/Site';
 import content from '../generated/content.json';
 import { readFileSync } from 'node:fs';
 import { Scene, Playground } from '../components/Lookout';
+import Features from '../components/Features';
+import GetCinder from '../components/GetCinder';
 import DiscordIcon from '../components/DiscordIcon';
 import StatusPin from '../components/StatusPin';
 import links from '../components/links.json';
+import homeButton from '../components/homeButton.mjs';
+import release from '../components/release.json';
+import plugins from '../generated/plugins.json';
+import Screenshots from '../components/Screenshots';
+import Shelf from '../components/Shelf';
+import Updates from '../components/Updates';
+import Safe from '../components/Safe';
+import { PluginCount, Shown } from '../components/Hidden';
+import Questions from '../components/Questions';
 export const metadata = { title: 'Cinder for Discord Phoenix' };
+
+// Some of the plugins that work on Windows, with a description that fits on one line.
+const shelf = (plugins as (string | string[])[][])
+  .filter(([, text, ratings]) => ratings[0] === 'Ported' && text.length <= 66 && !/Vencord|!/.test(String(text)))
+  .map(([name, text]) => [String(name), String(text).replace(/\.$/, '')])
+  .slice(0, 36);
+
+const playground = ['TextReplace', 'ClearURLs', 'CharacterCounter'];
 
 export default function Home() {
   return (
@@ -31,15 +50,17 @@ export default function Home() {
             <StatusPin />
           </p>
           <div className="actions">
-            <a className="primary" href="/install">
-              <SiteText field="homeButton">Preview installation</SiteText>
+            <a className="primary" href="#get">
+              <SiteText field="homeButton">{homeButton}</SiteText>
             </a>
-            <a href="#try">
-              Try plugins{' '}
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                <path d="M9 2v13m-6-6 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
-              </svg>
-            </a>
+            <Shown plugins={playground}>
+              <a href="#try">
+                Try plugins{' '}
+                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                  <path d="M9 2v13m-6-6 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
+                </svg>
+              </a>
+            </Shown>
             <a href={links.discord}>
               <DiscordIcon />
               Join the Discord
@@ -47,29 +68,91 @@ export default function Home() {
           </div>
         </div>
       </Scene>
-      <section className="rail playground" id="try">
+      <GetCinder />
+      <Features />
+      <Screenshots />
+      <section className="rail late" id="plugins">
         <div className="split">
-          <div>
-            <h2>Try a plugin</h2>
-            <p>
-              Play with a few examples here while Cinder is in testing. Nothing gets sent to Discord.
-            </p>
-          </div>
+          <h2>
+            <PluginCount names={content.names} /> plugins to pick from
+          </h2>
           <a className="textlink" href="/library">
-            Browse all {content.count} plugins
+            Find one in the list
           </a>
         </div>
-        <Playground />
+        <Shelf plugins={shelf} />
       </section>
-      <section className="rail availability">
+      <Shown plugins={playground}>
+        <section className="rail playground" id="try">
+          <div className="split">
+            <div>
+              <h2>Try a plugin</h2>
+              <p>
+                Type something. This all happens on this page, nothing gets sent to Discord.
+              </p>
+            </div>
+            <a className="textlink" href="/library">
+              Browse all plugins
+            </a>
+          </div>
+          <Playground />
+        </section>
+      </Shown>
+      <Updates />
+      <Safe />
+      <section className="rail late" id="systems">
         <h2>Where Cinder runs</h2>
-        <p>
-          Feature support varies by system. Check your device and Discord version before you start.
+        <p className="lead">
+          Windows comes first and has the most plugins. On Mac and Linux, some things are still missing.
         </p>
-        <ul className="systems" dangerouslySetInnerHTML={{ __html: content.platforms }} />
+        <ul className="systems" dangerouslySetInnerHTML={{ __html: content.platforms.replace(/<p>.*?<\/p>/g, '') }} />
+        <p>
+          Not yet: Windows on ARM, Intel Macs, Linux on ARM and phones. The browser version of Discord can’t run
+          Cinder.
+        </p>
         <a className="textlink" href="/builds">
-          Compare Discord builds and device support
+          Compare Discord versions and systems
         </a>
+      </section>
+      <section className="rail late" id="make">
+        <div className="two">
+          <div>
+            <h2>Make your own</h2>
+            <p>
+              This is a whole plugin. Type <code>o/</code> and your message says 👋 instead. Where it says “You”, you
+              put your name.
+            </p>
+            <p>
+              The developer guide goes through it line by line, and you can test it without opening Discord. An
+              interactive course is on its way there.
+            </p>
+            <a className="big-button" href="/developers">
+              Start with the guide
+            </a>
+          </div>
+          <pre tabIndex={0} aria-label="The code of a small plugin">
+            <code dangerouslySetInnerHTML={{ __html: content.wave }} />
+          </pre>
+        </div>
+      </section>
+      <Questions />
+      <section className="rail late" id="last">
+        <img src="/static/spark.svg" alt="" width="64" height="64" loading="lazy" />
+        <h2>Ready when you are</h2>
+        <p>
+          {release.released
+            ? 'Get Cinder, or come and say hello first.'
+            : 'Cinder isn’t out yet. We say so on our Discord when it is.'}
+        </p>
+        <div className="actions">
+          <a className="primary" href="#get">
+            Get Cinder
+          </a>
+          <a href={links.discord}>
+            <DiscordIcon />
+            Join the Discord
+          </a>
+        </div>
       </section>
     </>
   );
