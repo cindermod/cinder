@@ -57,9 +57,11 @@ def starts(root, conf, lx):
 
 def crashes(root, conf, lx):
     """Of this Discord with this Cinder."""
-    counts, key = read_record(root, lx.STATE).get("crashes"), key_of(conf, lx) if conf else None
-    entry = counts.get(key) if isinstance(counts, dict) and key else None
-    return str(entry["count"]) if isinstance(entry, dict) else "0"
+    key = key_of(conf, lx) if conf else None
+    if key is None:   # (nothing to look them up by, so 0 would be a guess)
+        return "unknown"
+    entry = read_record(root, lx.STATE).get("crashes", {}).get(key)
+    return str(entry["count"]) if entry else "0"
 
 
 def symbols(root, lx):

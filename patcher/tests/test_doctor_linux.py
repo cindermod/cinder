@@ -206,10 +206,13 @@ def test_it_says_if_discord_starts_with_cinder_and_why_not(ready, monkeypatch, c
     home.chmod(0o755)
     assert said()[0] == "no (its data folder can't be used)"
     home.chmod(0o700)
+    linux.save_state(root, {"crashes": {key: {"count": 2}}})
     os.remove(conf["runtime"])
-    assert share(monkeypatch, capsys)["Starts with Cinder"] == "no (files are missing)"
+    report = share(monkeypatch, capsys)
+    assert (report["Starts with Cinder"], report["Crashes in a row"]) == ("no (files are missing)", "unknown")
     (home / "linux.json").write_text("{private")
-    assert share(monkeypatch, capsys)["Starts with Cinder"] == "unknown"
+    report = share(monkeypatch, capsys)
+    assert (report["Starts with Cinder"], report["Crashes in a row"]) == ("unknown", "unknown")   # (never 0 for what it can't tell)
 
 
 def test_it_says_where_the_symbols_come_from(ready, monkeypatch, capsys):
