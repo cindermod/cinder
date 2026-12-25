@@ -62,7 +62,6 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/platform.h"
 #include "core/js_budget.h"
 #include "core/js_lock.h"
-#include "core/early_events.h"
 #include "core/js_memory.h"
 #include "core/updater_native.h"
 #include "core/error_log.h"
@@ -1331,8 +1330,6 @@ struct JsPlugin {
 std::vector<JsPlugin> g_js_plugins;
 std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
 
-EarlyEvents g_early;   // gateway events from before that (core/early_events.h)
-
 std::atomic<bool> g_flux_any{false};
 std::mutex g_flux_mu;
 // Event types wanted at run time, each with how many want it: a want (FluxDispatcher.subscribe,
@@ -1801,25 +1798,18 @@ static void js_off() {
 
 // From here a READY waits for the JS runtime and then for the plugins (cinder_js_init, cinder_js_start):
 // the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
-// fails to start. Other events are kept until the plugins are loaded (g_early).
-void cinder_js_expect() {
-    g_early.begin();
-    g_startup.begin();
-}
+// fails to start. Other events are kept meanwhile (EarlyEvents).
+void cinder_js_expect() { g_startup.begin(); }
 bool cinder_js_starting() { return g_startup.running(); }
 bool cinder_js_wait_started(uint32_t ms) {
     return g_startup.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms));
 }
 
 static bool js_init(const std::filesystem::path& user_dir);
-static void flux_post(const std::string& type, EarlyEvents::Text text, bool starting);
 bool cinder_js_init(const std::filesystem::path& user_dir) {
     const uint64_t t0 = plat::now_ms();
     bool ok = js_init(user_dir);
-    if (!ok) {
-        g_startup.end();   // nothing to wait for: a READY waiting goes on at once
-        g_early.drop();
-    }
+    if (!ok) g_startup.end();   // nothing to wait for: a READY waiting goes on at once
     vp_log("js: runtime %s in %llu ms", ok ? "set up and plugins loaded" : "failed to start",
            (unsigned long long)(plat::now_ms() - t0));
     return ok;
@@ -1903,14 +1893,6 @@ static bool js_init(const std::filesystem::path& user_dir) {
         g_loaded_ms = plat::now_ms();
     }
     g_plugins_loaded.store(true, std::memory_order_release);
-    if (const EarlyEvents::Count n = g_early.open([](const std::string& type, EarlyEvents::Text text) { flux_post(type, std::move(text), true); });
-        n.kept || n.left_out) {
-        vp_log("js: %zu gateway event(s), %zu bytes, came before the plugins were loaded; they get them now", n.kept, n.bytes);
-        if (n.left_out) {
-            vp_log("js: %zu gateway event(s) after those had no room: plugins lack them until the next session", n.left_out);
-            cinder_health("startup", "events", false, "more events than Cinder keeps came before the plugins were loaded");
-        }
-    }
     return true;
 }
 
@@ -1924,10 +1906,34 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file, const ch
     return true;
 }
 
+// Gateway events that come before the plugins have started. Which ones the plugins want isn't known yet, so each waits in the
+// JS queue (its thread starts after them), in order. READY and INITIAL_GUILD hold up what is behind them (js_lock_after_startup),
+// so this gets much only when that wait runs out, or when Discord's session is older than the hooks: then up to 64 MB of text (a
+// large account's READY is about 10), and later ones are left out, however small, so that what the plugins get has no gap in it.
+struct EarlyEvents {
+    static constexpr size_t kMaxBytes = 64u << 20;
+    std::mutex mu;
+    size_t kept = 0, bytes = 0, left_out = 0;
+    bool room(size_t len) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (left_out || len > kMaxBytes - bytes) { left_out++; return false; }
+        kept++;
+        bytes += len;
+        return true;
+    }
+    void told() {
+        std::lock_guard<std::mutex> lk(mu);
+        if (kept) vp_log("js: %zu gateway event(s), %zu bytes, came before the plugins had started; they get them now", kept, bytes);
+        if (!left_out) return;
+        vp_log("js: %zu gateway event(s) after those had no room: plugins lack them until the next session", left_out);
+        cinder_health("startup", "events", false, "more events than Cinder keeps came before the plugins had started");
+    }
+};
+static EarlyEvents g_early_events;
+
 void cinder_js_start() {
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
-        g_early.drop();
         js_queue_close(jsq());
         return;
     }
@@ -1961,6 +1967,7 @@ void cinder_js_start() {
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));
+    g_early_events.told();
     // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch).
     for (const JsPlugin& p : g_js_plugins) {
         std::string name = p.name;
@@ -2348,10 +2355,19 @@ static bool flux_wanted(const std::string& type) {
     return wanted_locked(type, false);
 }
 
-// The event's job for the JS thread. starting: the plugins haven't all started, and one may ask for this type in its
-// start(), so whether it is wanted is asked when the job runs (they have started by then), not now.
-static void flux_post(const std::string& type, EarlyEvents::Text text, bool starting) {
-    if (text->size() < kFluxSlicedFrameBytes) {
+void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
+    if (type.empty() || type == "(no t)") return;   // (HELLO, heartbeat answers: no event)
+    // starting: the plugins haven't all started, and one may ask for this type in its start(), so whether it is wanted is
+    // asked when its job runs (they have started by then), not now.
+    const bool starting = g_startup.running();
+    if (starting ? !g_early_events.room(len) : !flux_wanted(type)) return;
+    // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
+    auto text = std::make_shared<std::string>((const char*)frame, len);
+    if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
+        vp_log("js: READY not handed to plugins, it isn't as expected");
+        return;
+    }
+    if (len < kFluxSlicedFrameBytes) {
         // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
         // job, which then hands the event to the plugins without feeding the stores again.
         static std::atomic<uint64_t> ids{0};
@@ -2380,24 +2396,6 @@ static void flux_post(const std::string& type, EarlyEvents::Text text, bool star
             vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
                    type.c_str(), text->size(), calls, (unsigned long long)(plat::now_ms() - t0), yields);
     }, true);
-}
-
-void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
-    // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
-    auto copy = [&]() -> EarlyEvents::Text {
-        auto text = std::make_shared<std::string>((const char*)frame, len);
-        if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
-            vp_log("js: READY not handed to plugins, it isn't as expected");
-            return nullptr;
-        }
-        return text;
-    };
-    if (type.empty() || type == "(no t)") return;   // (HELLO, heartbeat answers: no event)
-    if (g_early.keep(type, len, copy)) return;
-    // (asked first: an event that nobody wants isn't copied)
-    const bool starting = g_startup.running();
-    if (!starting && !flux_wanted(type)) return;
-    if (EarlyEvents::Text text = copy()) flux_post(type, std::move(text), starting);
 }
 
 bool cinder_js_wants(const std::string& key) {

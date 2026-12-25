@@ -565,11 +565,11 @@ static bool hooks_allowed() {
 static void session_hooks(const std::filesystem::path& dir) {
     if (dir.empty()) return;
     const uint64_t t0 = plat::now_ms();
+    cinder_js_expect();
     cinder_settings_init(dir / "settings.json");
     msglog_open(dir / "msglog.jsonl");
     { extern void crashlog_install(); crashlog_install(); }   // before the hooks: a crash in one leaves its trace
     vp_log("vpcore: crash log on");
-    cinder_js_expect();
     cinder_broken_apply(dir);   // (load_map_early read the map)
     if (!hooks_allowed()) return;
     utf8_install(cinder_exe_lo());
@@ -879,7 +879,9 @@ void cinder_linux_start_main() {
     if (!g_start_main) return;
     g_start_main = false;
     g_started_ms = plat::now_ms();
-    session_hooks(linux_data_dir());
+    // An exception that leaves a constructor ends Discord before it began. What isn't hooked then, vp_main hooks.
+    try { session_hooks(linux_data_dir()); }
+    catch (...) { vp_log("hooks: Discord's session couldn't be hooked before its main(), Cinder's thread goes on with it"); }
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
     else {

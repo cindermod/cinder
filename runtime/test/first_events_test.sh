@@ -1,7 +1,7 @@
 #!/bin/sh
 # Discord's first events reach the plugins, however early they come: libcinder.so's hooks for Discord's session are in
 # before the program's main() runs (core/vpcore.cpp session_hooks), READY waits for the plugins, and other events are
-# kept until they are loaded (core/early_events.h). Run the runtime build first (out/libcinder.so), then from runtime/:
+# kept until they have started (core/js.cpp EarlyEvents). Run the runtime build first (out/libcinder.so), then from runtime/:
 #   sh test/first_events_test.sh   (Linux only)
 # A small program stands in for Discord: it has the functions Cinder hooks, writes its own symbol map, and reads its
 # frames in the first line of main(), long before the plugins are loaded.
@@ -144,6 +144,10 @@ int main(int argc, char** argv) {
         const std::string ready = event("READY", R"({"v":9,"user":{"id":"100000000000000001","username":"alice"},"guilds":[],"session_id":"abc"})");
         printf("the plugins had started when INITIAL_GUILD went on: %d\nREADY as a plugin changed it: %d\n", started, ready.find("\"changed\":true") != std::string::npos);
         counted(1, 40);
+    } else if (!strcmp(argv[1], "flood")) {   // more than Cinder keeps
+        const std::string pad = ",\"pad\":\"" + std::string(1 << 20, 'x') + "\"}";
+        for (int i = 1; i <= 70; i++) event("COUNTED", "{\"n\":" + std::to_string(i) + (i <= 65 ? pad : "}"));
+        printf("before the plugins had started: %d\n", !logged(log, "js: plugins started in "));
     } else {   // a session older than the hooks: nothing waits
         counted(1, 40);
         printf("before the plugins were loaded: %d\n", !logged(log, "js: runtime "));
@@ -185,10 +189,11 @@ export default definePlugin({
 });
 JS
 ulimit -c 0
-run() {   # $1: ready or older, $2: a name for the run, $3: broken, when its files are
+run() {   # $1: ready, older or flood, $2: a name for the run, $3: broken, when its files are, or pipes
     at=$dir/$2
     mkdir -m 700 "$at" "$at/data" "$at/home"   # (Cinder takes no folder that others can look into)
     if [ "${3:-}" = broken ]; then mkdir "$at/data/settings.json"; echo '{"broken' >"$at/data/blocked.json"; fi
+    if [ "${3:-}" = pipes ]; then mkfifo "$at/data/settings.json" "$at/data/blocked.json"; fi   # (nobody ever writes into them)
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
     said=$(cd "$dir" && timeout 120 env -i PATH=/usr/bin:/bin HOME="$at/home" ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD="$SAN_PRELOAD$dir/lib/libcinder.so" \
@@ -220,12 +225,21 @@ run ready ready
 check_ready
 run ready "with files that can't be read" broken
 check_ready
+run ready "with files that nobody could read to the end" pipes
+check_ready
 [ $fail = 0 ] || tail -n 30 "$log"
 
 run older older
 says "before the plugins were loaded: 1" "events that wait for nothing pass while the plugins are being loaded"
 [ "$got" = "$(seq -s ' ' 240) asked-for-at-start" ] && r=0 || r=1
 ok $r "the plugins get each once, in order ($got)"
-in_log "came before the plugins were loaded; they get them now" "the log says so"
+in_log "came before the plugins had started; they get them now" "the log says so"
+[ $fail = 0 ] || tail -n 30 "$log"
+
+run flood flood
+says "before the plugins had started: 1" "more than there is room for comes before the plugins have started"
+[ "$got" = "$(seq -s ' ' 63)" ] && r=0 || r=1
+ok $r "the plugins get what there was room for, without a gap ($got)"
+in_log "gateway event(s) after those had no room" "the log says what is missing"
 [ $fail = 0 ] || tail -n 30 "$log"
 exit $fail
