@@ -15,7 +15,10 @@ lists() {
    case $pm in
       apt-get) apt-get update -q ;;
       dnf) : ;;
-      zypper) zypper --non-interactive refresh ;;
+      zypper) zypper --non-interactive refresh || return 1
+         # (its image can be a day ahead of the server: openssh needed another build of a package that the image has. This brings
+         # both to the same day, and is how Tumbleweed is updated)
+         ! grep -q '^ID=.*tumbleweed' /etc/os-release || zypper --non-interactive dup --no-recommends ;;
       pacman) pacman -Syu --noconfirm ;;   # (Arch supports no other way: a new package can need a new library)
       apk) apk update ;;
    esac
@@ -30,7 +33,7 @@ add() {
    esac
 }
 add_again() { again add "$@"; }
-# known PACKAGE: could the package manager install it, under this name?
+# known PACKAGE: could the package manager install it, under this name? What it says goes into known.txt
 known() {
    case $pm in
       apt-get) apt-get install -s -q "$1" ;;
@@ -38,7 +41,7 @@ known() {
       zypper) zypper --non-interactive install --dry-run "$1" ;;
       pacman) pacman -Sp "$1" ;;
       apk) apk add -s "$1" ;;
-   esac >/dev/null 2>&1
+   esac >/tmp/known.txt 2>&1
 }
 quiet() { "$@" >/tmp/root.txt 2>&1 || { r=$?; echo "FAIL  root: $* ended with $r"; tail -n 20 /tmp/root.txt; exit 1; }; }
 
@@ -66,9 +69,14 @@ case $what in
    add) quiet add_again "$@" ;;
    venv) [ $pm != apt-get ] || quiet add_again python3-venv ;;      # (elsewhere it comes with Python)
    known)
-      bad=
-      for p in "$@"; do known "$p" || bad="$bad $p"; done
-      if [ -z "$bad" ]; then echo "ok    $pm knows all $# package names: $*"; else echo "FAIL  $pm has no package called$bad (of: $*)"; exit 1; fi ;;
+      # (it can also know the name and miss something else, or its server doesn't answer: its own words say which)
+      bad= why=
+      for p in "$@"; do
+         known "$p" || { bad="$bad $p"; why="$why
+$p: $(tail -n 12 /tmp/known.txt)"; }
+      done
+      if [ -z "$bad" ]; then echo "ok    $pm knows all $# package names: $*"
+      else echo "FAIL  $pm can't install$bad (of: $*). It says:$why"; exit 1; fi ;;
    online) echo "$1" >$state/online ;;
    serve)     # runs as long as the container does. Python comes with the installer's own packages: until then it waits
       if [ -d /usr/local/share/ca-certificates ]; then to=/usr/local/share/ca-certificates run=update-ca-certificates      # Debian
