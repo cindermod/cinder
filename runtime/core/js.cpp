@@ -2086,7 +2086,7 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("messageDecoration", {message.dump()});
     return true;
 }
@@ -2262,7 +2262,7 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("messageAuthorName", {message.dump(), name});
     return true;
 }
@@ -2299,7 +2299,7 @@ bool cinder_js_member_decoration(unsigned long long guild, unsigned long long us
     if (!g_ctx) return false;
     if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("memberDecoration", {std::to_string(guild), std::to_string(user), is_owner ? "1" : "0"});
     return true;
 }
@@ -2350,7 +2350,7 @@ bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user
     if (!g_ctx) return false;
     if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("dmDecoration", {std::to_string(channel), user ? std::to_string(user) : std::string()});
     return true;
 }
@@ -2361,7 +2361,7 @@ bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {
     if (!g_ctx) return false;
     if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     std::string r = call_cinder("guildOwner", {std::to_string(id)});
     owner = r.empty() ? 0 : std::strtoull(r.c_str(), nullptr, 10);
     return true;
