@@ -378,6 +378,10 @@ list is about Linux only.
 - Moved, and read from each build: `app_pending_updates`, `app_propagate`, `tokio_context`, `rest_future_size`,
   `theme_def_id`, `settings_page_off`, `ui_window_viewport`, `window_modifiers` and the button's fields. Unchanged: the style
   box, element ids, the sizes of Switch and Select, RequestOpts (0x2b8), message rows, the channel, group and server menus.
+- **Themes, since 2.0.102220** (the only change that mattered from 2.0.102218 to it). Discord's setters of a theme first ask
+  for the theme of a window, with a function that looks just like the one for the theme of the app. `theme_current` is the one
+  after which a setter falls back to the built-in theme. The setters are a sixth smaller, and a handle to a colour table can
+  lead to another handle (tag 3), which the runtime follows before it writes a theme's colours.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: this one stops connecting on 8 January 2027.
 
