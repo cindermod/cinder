@@ -8,7 +8,7 @@ killed, Windows can still hold the file.
 It really deletes, so it runs only where only_vm.py allows it, and not on a PC with
 files that matter.
 """
-import contextlib, ctypes, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
+import contextlib, ctypes, json, os, re, shutil, stat, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 
 import pytest
@@ -114,6 +114,11 @@ SCRIPT = r"""
 # (knows .cinder-keep)
 param([switch]$Uninstall, [switch]$Yes, [switch]$KeepPhoenix, [string]$Channel)
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
+# as in install.ps1: without this the first command that is in a module takes most of a minute on Windows on ARM
+foreach ($m in 'Management', 'Utility') {
+    if (Get-Module "Microsoft.PowerShell.$m") { continue }
+    try { Import-Module "$PSHOME\Modules\Microsoft.PowerShell.$m\Microsoft.PowerShell.$m.psd1" -Global -NoClobber -Verbose:$false -ErrorAction Stop } catch { }
+}
 trap { "$_" | Out-File "$PSScriptRoot\..\script-failed.txt" -Encoding ascii; exit 1 }
 if (-not $env:LOCALAPPDATA -or $PSScriptRoot -ne "$env:LOCALAPPDATA\Cinder" -or -not $env:T_REG) { throw 'not in the test''s folder' }
 # the test's registry in the place of this process's HKCU: (Environment is in every user's real one)
@@ -243,7 +248,7 @@ class Pc:
         self.key = r"Software\cinder-last-test-" + uuid.uuid4().hex[:8]
         self.home = os.path.join(self.top, "local", "Cinder")
         self.app_exe = os.path.join(self.home, "app", "CinderInstaller.exe")
-        self.env = {k: v for k, v in os.environ.items() if k not in ("PSModulePath", "T_PURGE")}
+        self.env = {k: v for k, v in os.environ.items() if k != "T_PURGE"}
         self.env.update(LOCALAPPDATA=os.path.join(self.top, "local"), T_REG=self.key, T_KNOWN=os.path.join(self.top, "known"),
                         T_HIVE=os.path.join(self.top, "registry.dat"))
         self.registry("put", "", {})
@@ -334,7 +339,7 @@ def pc(exe):
 RUNNING = r"""
 $now = Get-Date
 foreach ($p in Get-CimInstance Win32_Process) {
-    $helper = $p.Name -eq 'powershell.exe' -and $p.ProcessId -ne $PID -and "$($p.CommandLine)" -like '*Wait-Process*CinderInstaller.removing.exe*'
+    $helper = $p.Name -eq 'powershell.exe' -and $p.ProcessId -ne $PID -and "$($p.CommandLine)" -like '*WaitForExit*CinderInstaller.removing.exe*'
     if (-not $helper -and $p.Name -notlike 'CinderInstaller*' -and $p.Name -ne 'last.exe') { continue }
     $says = if ($helper) { 'the helper' } else { $p.Name }
     $of = if ($helper) { if ("$($p.CommandLine)".Contains($env:T_TOP)) { ' of this test' } else { ' of an earlier test' } } else { '' }
@@ -461,6 +466,27 @@ def test_each_last_step_fails(pc, from_app, step):
     else:
         pc.delete(UNINSTALL + "\\held")
     pc.finish()
+
+
+def test_a_read_only_last_file_goes_too(pc):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    os.chmod(pc.app_exe, stat.S_IREAD)
+    pc.finish()
+
+
+def test_the_helper_goes_on_when_the_uninstaller_has_already_ended(tmp_path):
+    """The helper's own command, as it is in installer.cpp, for a process that is gone before the helper starts."""
+    cpp = (ROOT / "installer" / "installer.cpp").read_text(encoding="utf-8")
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait(60)
+    last = tmp_path / "last file's.exe"
+    last.write_text("x")
+    quoted = "'" + str(last).replace("'", "''") + "'"
+    start = cpp.index("std::wstring helper = ")
+    parts = re.findall(r'L"([^"]*)"|(std::to_wstring|ps_quote)\(', cpp[start:cpp.index(";\n", start)])
+    command = "".join(text or {"": "", "std::to_wstring": str(ended.pid), "ps_quote": quoted}[call] for text, call in parts)
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], capture_output=True, text=True, errors="replace", timeout=60)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "") and not last.exists()
 
 
 def test_the_last_file_goes_although_something_holds_it_for_a_moment(pc):
@@ -1175,7 +1201,6 @@ def test_a_link_to_a_folder_that_has_everything_to_keep(pc, where, symbolic, scr
 @pytest.mark.parametrize("script", [False, True])
 def test_a_file_with_a_second_name_somewhere_else(pc, script):
     """A hard link: Cinder's name of the file goes, the other one is there with the same content, and read-only as before."""
-    import stat
     pc.install(f'"{pc.app_exe}" --uninstall')
     theirs = Path(someone_elses(pc))
     names = {"a.txt": "userplugins/a.js", "deep/b.txt": "builds/phoenix-2.0.7/b.dll"}

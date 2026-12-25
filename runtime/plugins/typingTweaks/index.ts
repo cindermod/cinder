@@ -53,7 +53,7 @@ const AVATAR_MARKER = /^\u2007(?:[\u{E0100}-\u{E01EF}]\u200c){17}\u2003/u;
 
 function typingColor(name: string, id?: string) {
     name = name.replace(AVATAR_MARKER, "");
-    const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+    const channel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
     const guildId = channel?.guild_id;
     if (!channel || !guildId) return undefined;
     const colors = new Set(Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
@@ -100,7 +100,7 @@ export default definePlugin({
     // people and still says "and {all but two} others", which counts five people as six.
     typingSeveralText() {
         if (!settings.store.alternativeFormatting) return "";
-        const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+        const channel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
         if (!channel) return "";
         const me = UserStore.getCurrentUser()?.id;
         const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
@@ -123,7 +123,7 @@ export default definePlugin({
     // before it; anything else is left ("").
     typingDecorate(text: string) {
         if (!settings.store.showAvatars) return "";
-        const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+        const channel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
         if (!channel) return "";
         const me = UserStore.getCurrentUser()?.id;
         for (const id of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {

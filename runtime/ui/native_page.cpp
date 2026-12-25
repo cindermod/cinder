@@ -71,6 +71,7 @@ extern char** environ;
 #include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/tree_window.h"
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
@@ -175,7 +176,9 @@ size_t kStyleBox = 0x410;   // Div: StyleRefinement* at *(interactivity + kStyle
 struct alignas(16) DivBuf { uint8_t b[0x100]; };
 struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
-struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
+// Room for a Button larger than any so far (0x378 on canary 2.0.102218 and 2.0.102219). How much of it is used is the
+// map's ui_button_size; a map with a larger one than fits turns the widgets off.
+struct alignas(16) ButtonBuf { uint8_t b[0x400]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 // Phoenix writes a whole TextInput into this buffer (0x310 bytes on every build compared so far). Only
 // Phoenix's own functions touch what is in it, so a larger one is fine as long as it fits: the room is
@@ -1063,6 +1066,7 @@ constexpr size_t kPosition = 0x275, kInset = 0x1c8;
 // seen in mana's Scroll component (0x98d8050), which gives its div the id "mana-scroll" when it has
 // none. gpui keeps a scrolled element's offset in element state, which needs an id.
 size_t kElementId = 0x390;   // Linux: field ui_element_id (0 when unknown: no scrolling)
+size_t kA11yLabel = 0, kA11yRole = 0;   // Linux: fields a11y_label and a11y_role (0 when unknown)
 // gpui Window: viewport_size (Size<Pixels>, two f32) — Linux: field ui_window_viewport (0: unknown).
 size_t kViewport = 0;
 // Interactivity: tracked_scroll_handle (Option<ScrollHandle>, null = None) — Linux: field
@@ -2890,6 +2894,13 @@ bool lx_dims() {
     };
     int64_t eid = cinder_field("ui_element_id", -1);
     kElementId = eid > 0 && eid < 0x1000 ? (size_t)eid : 0;
+    int64_t label = cinder_field_opt("a11y_label", 0), role = cinder_field_opt("a11y_role", 0);
+    if (kElementId && label > 0 && label < 0x400 && label % 8 == 0 && role >= 0x400 && role < 0x1000) {
+        kA11yLabel = (size_t)label;
+        kA11yRole = (size_t)role;
+    } else {
+        vp_log("native page: a11y_label and a11y_role not found on this build, screen readers get no names for plugins' buttons");
+    }
     int64_t vp = cinder_field("ui_window_viewport", -1);
     kViewport = vp > 0 && vp < 0x40000 ? (size_t)vp : 0;
     int64_t sh = cinder_field("ui_scroll_handle", -1);
@@ -3596,6 +3607,27 @@ const char* tree_text(const std::string& s) {
     return p;
 }
 
+enum : uint8_t { AR_LINK = 5, AR_BUTTON = 18 };   // accesskit's roles
+
+// What a screen reader is told about an element that is clicked: its role (above) and its name; without a name the text in
+// it counts. Phoenix makes an accessibility node only of an element with an id, which has to be this
+// one's among those of its view, at most 23 bytes. Only over the "none" a new Div has there.
+void spoken_as(DivBuf& d, uint8_t role, const std::string& eid, const std::string& label) {
+    uint8_t* inter = *(uint8_t**)(d.b + 8);
+    if (!kA11yRole || !inter || inter[kA11yRole] != 0xff || inter[kA11yLabel] != 0xff || eid.empty() || eid.size() >= 0x18) return;
+    if (inter[kElementId] == 0xff) {
+        memset(inter + kElementId, 0, 0x20);
+        inter[kElementId] = 2;   // ElementId::Name, an inline SmolStr
+        inter[kElementId + 8] = (uint8_t)eid.size();
+        memcpy(inter + kElementId + 9, eid.data(), eid.size());
+    }
+    inter[kA11yRole] = role;
+    const char* text = tree_text(label);
+    if (!*text) return;   // none, or too many texts already: the text in it counts
+    const SStr l = sstr(text);
+    memcpy(inter + kA11yLabel, &l, sizeof l);
+}
+
 void bare_row(DivBuf& out) {
     fn<DivNew>(F_DIV)(out.b, &kLoc);
     div_map(out, F_FLEX);
@@ -3714,6 +3746,7 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
             uint8_t* inter = *(uint8_t**)(out.b + 8);
             uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;   // kStyleBox
             if (S) S[0x27d] = 5;   // kCursor: pointer
+            spoken_as(out, n.value("link", 0) ? AR_LINK : AR_BUTTON, "cinder-" + std::to_string(id), n.value("al", std::string()));
         }
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
@@ -3761,7 +3794,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "h", v)) put_len(S + kHeight, 0, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
-        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
+        uint32_t bg = st["bg"].get<uint32_t>();
+        if (st.value("themeBg", 0)) bg = window_background(themes_token(g_tree_app, "background-surface-high", bg), bg);
+        put_hsla(S + kBackground + 8, bg);
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
     if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }
@@ -3771,7 +3806,11 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
+    if (num(st, "minh", v)) put_len(S + kMinSize + 8, 0, v);
     if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (st.value("fit", 0))
+        if (const float most = window_max_height(viewport_height(g_tree_window)); most > 0) put_len(S + kMaxHeight, 0, most);
+    if (st.value("fixed", 0)) put_len(S + kFlexShrink, 1, 0.0f);   // keeps its size where there is too little room
     if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
         for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());

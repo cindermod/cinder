@@ -112,18 +112,20 @@ NEEDS = {
 NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
-# limits of the sizes are the runtime's own buffers (win_dims in ui/native_page.cpp).
+# limits of the sizes are the runtime's own buffers (win_dims and lx_dims in ui/native_page.cpp).
+WIDGET_SIZES = {
+    "ui_switch_size": range(1, 0x281), "ui_switch_inner": range(1, 0x201), "ui_switch_slot": range(1, 0x281),
+    "ui_button_size": range(1, 0x401), "ui_button_slot": range(1, 0x401),
+    "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
+}
 REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}
 WIN_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
 TAKES = {
-    ("win", "x64"): WIN_REQUEST_SIZES | {
+    ("win", "x64"): WIN_REQUEST_SIZES | WIDGET_SIZES | {
         "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
-        "ui_switch_size": range(1, 0x281), "ui_switch_inner": range(1, 0x201), "ui_switch_slot": range(1, 0x281),
-        "ui_button_size": range(1, 0x361), "ui_button_slot": range(1, 0x361),
-        "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
         "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
-    ("linux", "x64"): REQUEST_SIZES,
+    ("linux", "x64"): REQUEST_SIZES | WIDGET_SIZES,
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
@@ -131,14 +133,17 @@ TAKES = {
 # have it. After the change landed, python tools/version.py at that commit of main has to say the number that is here.
 SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            # an older Cinder takes every TextInput for 0x310 bytes
-                           ("ui_text_input_size", 0x328): "0.96.0"}}
+                           ("ui_text_input_size", 0x328): "0.96.0"}
+         # an older Cinder has room for a Button of 0x360 bytes, and turns its pages off for a larger one
+         | {("ui_button_size", size): None for size in range(0x361, 0x401)}}
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": None,
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": None}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
-FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
-                         ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}
+FITS = dict.fromkeys((("win", "x64"), ("linux", "x64")), (
+    ("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
+    ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size")))
 # Needed, although the runtime doesn't ask for them yet: it uses fixed values on the Mac, which are wrong since 2.0.101989.
 AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_size #ws_message_tag"}
 
@@ -165,6 +170,9 @@ NICE = {
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",
     "#request_frame_force": "pages redraw a little late on Linux",
+    "ui_task_post #ui_task_run #ui_task_location #ui_task_time": "toasts, windows and redraws wait for Discord's next frame on Linux",
+    "app_update_end #app_pending_updates": "toasts and redraws come a little late on Wayland",
+    "#a11y_label #a11y_role": "on Linux, the names of plugins' buttons for screen readers",
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
