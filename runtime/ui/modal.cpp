@@ -1019,6 +1019,7 @@ bool modal_install() {
     if (typing) g_notify = (NotifyFn)notify_orig;
     vp_log("redraw: %s; forced frames %s; typing redraws %s", g_frame_hooked ? "on request" : "off (no frame hook)",
            g_force_off >= 0 ? "on" : "off (request_frame_force not found)", typing ? "on" : "off (ui_app_notify not hooked)");
+    if (!g_frame_hooked) return false;
 #endif
-    return st == MH_OK;
+    return st == MH_OK && kn;
 }

@@ -478,16 +478,43 @@ def test_what_does_not_go_in_before_a_start(new, monkeypatch, why):
     lock = {"a watcher runs": "watch.lock", "another start is busy": "launcher.lock"}.get(why)
     held = cinder.single_instance(os.path.join(new.paths.home, lock), timeout=0) if lock else \
         updater.file_lock(new.paths.lock) if why == "another install runs" else contextlib.nullcontext()
-    monkeypatch.setattr(updater, "mode_of", lambda cfg: cfg.get("updates", "notify"))
+    if not isinstance(new.cfg, cinder.Unread):
+        new.cfg = {"updates": "notify", **new.cfg}
     with held:
         assert not cinder.install_before_start(new.a, ["--gate-only"] if why == "--gate-only" else [])
     assert not new.started
 
 
-def test_with_automatic_updates_nobody_is_asked(new, monkeypatch):
+@pytest.mark.parametrize("cfg", [{}, {"updates": "auto"}])
+def test_with_automatic_updates_nobody_is_asked(new, cfg):
     updater.write_json(new.paths.state, {**new.state(), "wanted": False, "wanted_for": None})
-    monkeypatch.setattr(updater, "mode_of", lambda cfg: "auto")
+    new.cfg = cfg
     assert cinder.install_before_start(new.a, []) and goes_in(new)
+
+
+@pytest.mark.parametrize("why", ["held off", "3 tries", "paused", "the settings can't be read", "the settings are damaged", "a mode nobody knows",
+                                 "Discord is open", "Discord with Cinder is open"])
+def test_what_an_automatic_update_waits_for_before_a_start(new, why):
+    st = {**new.state(), "wanted": False, "wanted_for": None}
+    st.update({"held off": {"retry_after": time.time() + 60, "retry_for": "2.0.0"}, "3 tries": {"attempts": {"version": "2.0.0", "count": 3}}}.get(why, {}))
+    updater.write_json(new.paths.state, st)
+    new.cfg = {"paused": {"paused": DISCORD}, "the settings can't be read": cinder.Unread(), "the settings are damaged": updater.Damaged(),
+               "a mode nobody knows": {"updates": "automatic"}}.get(why, {})
+    new.a.was_open = why == "Discord is open"
+    if why == "Discord with Cinder is open":
+        new.procs = {7: os.path.join(new.paths.builds, DISCORD, "Discord.exe")}
+    assert not cinder.install_before_start(new.a, []) and not new.started
+
+
+def test_settings_that_are_damaged_are_not_the_same_as_none(tmp_path):
+    path = tmp_path / "launcher.json"
+    assert cinder.load_config(str(path)) == {} and updater.mode_now(cinder.load_config(str(path)), "2.0.7") == "auto"
+    for text in ("", '{"updates": "off"', "[]", "null", '"off"', "\0" * 40):
+        path.write_text(text)
+        cfg = cinder.load_config(str(path))
+        assert cfg == {} and not isinstance(cfg, cinder.Unread) and updater.mode_now(cfg, "2.0.7") == "notify", text
+    path.write_text('{"source": "x"}')
+    assert updater.mode_now(cinder.load_config(str(path)), "2.0.7") == "auto"
 
 
 def test_one_that_dies_at_once_lets_this_start_open_discord(new):
@@ -786,6 +813,8 @@ def test_the_watcher_notices_that_discord_closed(new, monkeypatch):
     closes = lambda st: cinder.update_waits(new.a, st) and not updater.busy(new.paths, ignore={os.getpid()})   # noqa: E731
     assert cinder.idle(3600, closes=closes) == "closed" and len(naps) == 3
     updater.write_json(new.paths.state, {**new.state(), "wanted": False})
+    assert closes(new.state())                           # (automatic: it goes in without a yes)
+    new.cfg = {"updates": "notify"}
     assert not closes(new.state())
 
 

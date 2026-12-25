@@ -5,7 +5,7 @@ The watcher (Cinder.exe --watch, there while Discord is open) calls tick() on ev
 1. check: every CHECK_EVERY seconds (or on request) read the release manifest from the base URL,
    compare its version with app\\version.txt; never a lower or equal one, never one that was
    rolled back, never one that does not list the installed Discord build.
-2. stage (mode "auto", or an "install"/"restart" request): download the Windows files into
+2. stage (mode "auto", the default, or an "install"/"restart" request): download the Windows files into
    updates\\<version>\\, check size and SHA-256, unpack Cinder.exe's folder there with the runtime
    next to it; staged.json is written last, so a stage cut short is never used.
 3. apply, once no Discord started by Cinder and no other Cinder.exe from app\\ runs: the watcher
@@ -17,7 +17,8 @@ The watcher (Cinder.exe --watch, there while Discord is open) calls tick() on ev
 
 State for the launcher, the runtime's notice and the Updater page: update.json (atomic). Requests
 from the runtime: update-request.json ({"action": "check" | "install" | "restart"}).
-launcher.json "updates": "notify" (default), "auto" or "off"; "update_base" overrides the base URL
+launcher.json "updates": "auto", "notify" or "off". Without it: auto, but while Cinder is paused it asks first (mode_now). A
+value nobody knows, or a damaged launcher.json, counts as notify. "update_base" overrides the base URL
 (else install.json "base_url", else DEFAULT_BASE, the /dl tree: manifest.json and <version>/<name>).
 With no base at all (DEFAULT_BASE None), nothing is checked. A pinned release key requires a
 detached OpenSSH signature before decoding remote offers. Notify mode still requires consent
@@ -54,7 +55,7 @@ EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as
 EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, or launcher.json could not be read; try again
 OS_ARCH = ("windows", "x86_64")
 ARM = ("windows", "aarch64")   # as install/make_manifest.py names it
-MODES = ("notify", "auto", "off")   # the first is the default
+MODES = ("notify", "auto", "off")   # (what counts without one: mode_of, mode_now)
 USER_AGENT = "cinder-updater"
 
 
@@ -109,6 +110,10 @@ def read_json(path):
     except (OSError, ValueError):
         return {}
     return v if isinstance(v, dict) else {}
+
+
+class Damaged(dict):
+    """The settings when launcher.json is there but holds none (cut short, broken by hand): empty, and what they said is lost."""
 
 
 class SettingsUnreadable(PermissionError):
@@ -276,9 +281,18 @@ def display_version(paths):
     return None
 
 
-def mode_of(cfg):
-    m = cfg.get("updates", MODES[0])
-    return m if m in MODES else MODES[0]
+def mode_of(cfg, unset="notify"):
+    """launcher.json's "updates"; unset: what counts when it isn't there (Linux: notify). A value nobody knows, or settings
+    that are damaged, may have been a "notify" or an "off": never more automatic than notify."""
+    if "updates" not in cfg:
+        return "notify" if isinstance(cfg, Damaged) else unset
+    return cfg["updates"] if cfg["updates"] in MODES else "notify"
+
+
+def mode_now(cfg, discord_build):
+    """The mode on Windows: automatic when the user chose none. But that is no yes for a Discord build that Cinder is paused
+    for: there it asks first, as in notify. Only an "auto" the user chose doesn't."""
+    return mode_of(cfg, "notify" if paused_for(cfg, discord_build) else "auto")
 
 
 def base_of(cfg, record):
@@ -776,7 +790,7 @@ def paused_for(cfg, discord_build):
 def waiting(paths, cfg, st, discord_build, now=None):
     """The version of a complete download that only waits until Discord is closed: agreed to (or the mode is auto), and not
     held off after a try that failed. Else None."""
-    mode, version = mode_of(cfg), st.get("latest")
+    mode, version = mode_now(cfg, discord_build), st.get("latest")
     if mode == "off" or st.get("state") != "staged" or not version or not staged_latest(paths, st):
         return None
     if mode != "auto" and not agreed(st, discord_build, paused_for(cfg, discord_build)):
@@ -893,7 +907,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         return st, None, None
     now = time.time() if now is None else now
     cur = installed_build(paths)
-    st.update(mode=mode_of(cfg), current=cur, checked=now_iso(now), checked_at=now, error=None)
+    st.update(mode=mode_now(cfg, discord_build), current=cur, checked=now_iso(now), checked_at=now, error=None)
     base = base_of(cfg, record)
     if base is NO_BASE:
         st.update(state="idle", error="no release location is configured for this build")
@@ -1220,7 +1234,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         # is dropped (left on disk it would wake cinder.idle every step).
         take_request(paths)
         return None
-    mode = mode_of(cfg)
+    mode = mode_now(cfg, discord_build)
     if st["state"] == "downloading":
         try:
             with file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
@@ -1351,6 +1365,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None   # a transient failure: try again later (or now, when the user asks to restart)
     if busy(paths, procs, ignore={my_pid, *clicks()}):
         return None   # Discord with Cinder is open: it goes in once it closes
+    st["mode"] = mode   # (the one from the last check can be another: the applier goes by this)
     if not _ready_to_install(paths, st, version, installed_build(paths), discord_build):
         return None
     return hand_over(paths, st, version, discord_build, start=start, my_pid=my_pid, now=now, handoff_wait=handoff_wait, runs=runs)
@@ -1373,7 +1388,7 @@ def before_start(paths, cfg, discord_build, *, start, my_pid, procs=None, now=No
     version = waiting(paths, cfg, st, discord_build, now)
     if not version or lock_held(paths.lock) or busy(paths, procs, ignore={my_pid}):
         return False
-    st["restart"] = True
+    st["restart"], st["mode"] = True, mode_now(cfg, discord_build)
     if not _ready_to_install(paths, st, version, installed_build(paths), discord_build):
         return False
     try:
@@ -1620,6 +1635,22 @@ def open_discord(app_exe, start):
         if pause is not None:
             time.sleep(pause)
     return False
+
+
+def icons_back(paths):
+    """A click while app\\ was missing (an update between its two renames) made Windows write app.prev into that shortcut. Now
+    that app\\ is there it opens that again (shortcut.open_app_again). Returns [(path, why)] for those that may still open
+    app.prev. It never raises. A desktop folder can be slow, so nobody may wait for this (cinder.after_install)."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import shortcut     # (here: Linux has this file without that one)
+        left = shortcut.open_app_again(paths.home)
+    except Exception as e:
+        left = [("Cinder's icons", f"{type(e).__name__}: {e}")]
+    for path, why in left:
+        _warn("%s may still open the Cinder from before the update: %s", path, why)
+    return left
 
 
 def put_back(paths, version, *, start, wait=None, restart=False, clicks=lambda: (), not_opened=lambda: None):
@@ -2044,7 +2075,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart: 
             start(app_exe, ["--watch"])
         except OSError as e:   # (Discord's own start starts one too)
             _warn("could not start %s to watch: %s", app_exe, e)
-        if (restart() if callable(restart) else restart) and not discord_open and not open_discord(app_exe, start):
+        wanted = (restart() if callable(restart) else restart) and not discord_open
+        if wanted and not open_discord(app_exe, start):
             not_opened()
 
 
@@ -2318,7 +2350,8 @@ def clean_stages(paths, *, validate=staged_latest, intact=_intact):
 
 def confirmed(paths):
     """The new release started Discord and it lasted: app.prev is no longer needed. Only for the
-    install that asked (last ok, that release in app\\, no install under way)."""
+    install that asked (last ok, that release in app\\, no install under way). While an icon may still open app.prev, that
+    stays until the next update: its Cinder.exe starts the one in app\\ (leave_prev)."""
     have = parse_version(installed_build(paths))
 
     def take(st):
@@ -2330,8 +2363,9 @@ def confirmed(paths):
         build = installed_build(paths)
         if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
             set_installed(paths, build)
-        for folder in (paths.prev, paths.app + ".failed"):
-            _set_aside_later(paths, folder)
+        if not icons_back(paths):
+            _set_aside_later(paths, paths.prev)
+        _set_aside_later(paths, paths.app + ".failed")
 
         def tell(st):   # (the Updater page says so with the result of this update, and no longer after the next one)
             _remember(st)

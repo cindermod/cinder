@@ -210,6 +210,7 @@ export default definePlugin({
     description: "Send timestamps easily via chat box button & text shortcuts. Read the extended description!",
     tags: ["Chat", "Commands"],
     authors: [Devs.Ven, Devs.Tyler, Devs.Grzesiek11],
+    uses: ["composer.text"],   // else its button copies the timestamp
     privacy: [],
     security: [],
     settings,
