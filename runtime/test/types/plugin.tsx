@@ -81,7 +81,7 @@ definePlugin({ name: "A", authors: [] });
 // @ts-expect-error a name is a text
 definePlugin({ name: 1, description: "b", authors: [] });
 // @ts-expect-error a plain number loses its last digits
-definePlugin({ name: "A", description: "b", authors: [{ name: "Alice", id: 100000000000000001 }] });
+definePlugin({ name: "A", description: "b", authors: [{ name: "Alice", id: 1000 }] });
 // @ts-expect-error authors are a list
 definePlugin({ name: "A", description: "b", authors: { name: "Alice" } });
 // @ts-expect-error "start" is a function

@@ -13,7 +13,7 @@ import type { MemberListDecoratorFactory } from "@api/MemberListDecorators";
 import type { MessageAccessoryFactory } from "@api/MessageAccessories";
 import type { MessageDecorationFactory } from "@api/MessageDecorations";
 import type { MessageEditListener, MessageSendListener } from "@api/MessageEvents";
-import type { Channel, Message } from "@vencord/discord-types";
+import type { Channel, FluxHandlers, Message } from "@vencord/discord-types";
 import type { ComponentType, ReactNode } from "react";
 
 type Awaitable<T> = T | Promise<T>;
@@ -159,7 +159,7 @@ export interface PluginDef {
      *     MESSAGE_CREATE({ message }) { console.log(message.content); },
      * }
      */
-    flux?: { [event: string]: (event: any) => Awaitable<void> };
+    flux?: FluxHandlers;
 
     /**
      * Your entries in Discord's menus, by the name of the menu.

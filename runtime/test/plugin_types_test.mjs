@@ -14,12 +14,12 @@ const WITHOUT = new Set(`
 @utils/Logger @utils/clipboard @utils/constants @utils/discord @utils/misc @utils/modal @utils/react
 @webpack @webpack/common
 cinder/accounts cinder/activities cinder/canvas cinder/collate cinder/fallbackNames cinder/fileTypes cinder/host cinder/keys
-cinder/markdown cinder/offNotice cinder/rest cinder/safeMode cinder/stores cinder/timers cinder/ui cinder/url cinder/userplugins
+cinder/markdown cinder/offNotice cinder/rest cinder/safeMode cinder/timers cinder/ui cinder/url cinder/userplugins
 cinder/vencordImport cinder/welcome
 `.trim().split(/\s+/));
 // Types without a module in js/: the build makes cinder/version, and @vencord/discord-types is the enums and the shapes of
 // Discord's objects, which are no code.
-const ONLY_TYPES = new Set(["cinder/version", "@vencord/discord-types"]);
+const ONLY_TYPES = new Set(["cinder/version", "@vencord/discord-types", "@vencord/discord-types/fluxEvents"]);
 
 const names = (folder, ending) => fs.readdirSync(path.join(R, folder), { recursive: true }).map(f => f.replaceAll("\\", "/"))
     .filter(f => f.endsWith(ending) && f.includes("/") || f === `@webpack${ending}`).map(f => f.slice(0, -ending.length)).sort();
@@ -29,16 +29,17 @@ const modules = names("js", ".js"), typed = names("types", ".d.ts").map(n => n.r
 function exportsOf(file) {
     const values = new Map(), strange = [];
     const text = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-    const parts = text.split(/^(?=export\b)/m).slice(1);
+    const parts = text.split(/^(?=export\b)/m).filter(part => part.startsWith("export"));
     for (const part of parts) {
         const line = part.split("\n")[0];
         let m;
-        if (/^export (type|interface) /.test(part) || /^export \* from "\.\/enums";/.test(part)) continue;
+        // "export type { … }" and "export namespace" (the parts of a component, like TabBar.Item) add no name of their own
+        if (/^export (type|interface|namespace) /.test(part) || /^export \* from "\.\/(enums|fluxEvents)";/.test(part)) continue;
         if (/^export default\b/.test(part)) values.set("default", null);
         else if ((m = /^export (?:declare )?enum (\w+) \{([^}]*)\}/.exec(part)))
             values.set(m[1], Object.fromEntries([...m[2].matchAll(/^\s*(?:(\w+)|"([^"]+)") = ("[^"]*"|-?\d+),?/gm), ...m[2].matchAll(/(?<=[{,] )(\w+)() = ("[^"]*"|-?\d+)/g)].map(e => [e[1] ?? e[2], JSON.parse(e[3])])));
         else if ((m = /^export (?:declare )?(?:const|let|function|class) (\w+)/.exec(part))) values.set(m[1], null);
-        else if ((m = /^export \{([^}]*)\};/.exec(part))) for (const n of m[1].split(",")) { if (n.trim()) values.set(n.trim().split(/ as /).pop(), null); }
+        else if ((m = /^export \{([^}]*)\}(?: from "[^"]+")?;/.exec(part))) for (const n of m[1].split(",")) { if (n.trim()) values.set(n.trim().split(/ as /).pop(), null); }
         else strange.push(line);
     }
     return { values, strange };
