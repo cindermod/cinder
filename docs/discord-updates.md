@@ -355,8 +355,8 @@ own check before they ship.
 ## What changes on Linux after 2.0.102204
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
-finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either. The Windows and macOS
-builds of that version have not been looked at.
+finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either. This
+list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
