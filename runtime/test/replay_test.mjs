@@ -134,7 +134,7 @@ ok("lock: a link-local or IPv6 address counts too", whyNotSealed({ ...box, inter
 check("lock: the test VM without a network is fine", whyNotSealed({ ...vm, interfaces: { lo: loop } }), "");
 ok("lock: ... with its cable in it is not", whyNotSealed({ ...vm, interfaces: { lo: loop, Ethernet: lan } }).includes("Ethernet"));
 check("lock: the VM's file on another machine, or another file, is worth nothing", [{ machine: "OTHER-PC" }, { marker: null }, { marker: {} }, { marker: { purpose: PURPOSE } }, { marker: { purpose: "x", machine: "cinder-test" } },
-    { machine: "", marker: { purpose: PURPOSE, machine: "" } }, { platform: "linux" }].map(x => whyNotSealed({ ...vm, interfaces: { lo: loop }, ...x }) !== ""), Array(7).fill(true));
+    { machine: "", marker: { purpose: PURPOSE, machine: "" } }, { platform: "linux", devices: ["lo"] }].map(x => whyNotSealed({ ...vm, interfaces: { lo: loop }, ...x }) !== ""), Array(7).fill(true));
 {
     const users = tempDir();
     fs.mkdirSync(path.join(users, "tester", "AppData", "Local", "Discord", "phoenix-1"), { recursive: true });
@@ -164,7 +164,7 @@ ok("lock: assertSealed throws here", refused.startsWith("refused"));
 }
 
 // ---- the files keep their promises
-const source = f => fs.readFileSync(path.join(HERE, f), "utf8");
+const source = f => fs.readFileSync(path.join(HERE, f), "utf8").replace(/\r\n/g, "\n");     // (git may check out CRLF on Windows)
 const serverFiles = ["discord.mjs", "ws.mjs", "cert.mjs", "world.mjs", "check.mjs", "build5.mjs", "seal.mjs", "pictures.mjs", "proto.mjs"];
 const WAYS_OUT = /\bfetch\(|\b(?:https?|net|tls)\.(?:request|get|connect|createConnection)\(|new WebSocket|node:(?:net|https|dns|dgram|http2)|child_process/;
 check("the server has no way to open a connection", serverFiles.filter(f => WAYS_OUT.test(source(f))), []);

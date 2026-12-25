@@ -3,6 +3,7 @@
 # Install (as root, on the map build machine):
 #   useradd --system --no-create-home --shell /usr/sbin/nologin runner
 #   install -d -o runner -g runner -m 0750 /srv/map-job     (the checkout: /srv/map-src, owned by root)
+#   (cd /srv/map-src/scanner && cargo build --release --locked)     (for Linux maps; again after each update of the checkout)
 # then copy these two files to /etc/systemd/system/ and run `systemctl enable --now cinder-maps.timer`.
 [Unit]
 Description=Cinder patch maps: make unsigned maps for new Discord builds

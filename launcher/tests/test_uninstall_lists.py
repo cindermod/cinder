@@ -497,6 +497,13 @@ def test_the_uninstall_entry_goes_last():
     assert "remove_tree(" not in cpp[entry:] and "remove_ours(" not in cpp[entry:] and "delete_files(" not in cpp[entry:]
 
 
+def test_the_last_files_helper_needs_no_module():
+    """For a command of a module PowerShell first looks through all modules that are installed, which can take it most of a minute."""
+    helper = CPP[CPP.index("std::wstring helper = "):CPP.index("std::wstring cmd = ", CPP.index("std::wstring helper = "))]
+    assert "::Delete(" in helper and "WaitForExit()" in helper
+    assert re.findall(r"\b[A-Za-z]+-[A-Z]\w+", helper) == []
+
+
 def gone(name, purge=False):
     return is_name(name, [*FILES, *DIRS, *APPS, "install.json", "install.ps1", *(DATA if purge else ())])
 

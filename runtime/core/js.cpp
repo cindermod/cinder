@@ -60,7 +60,12 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #ifndef CINDER_QJS_COMMIT
 #define CINDER_QJS_COMMIT "unknown"
 #endif
+#include "core/phoenix_version.h"
 #include "core/platform.h"
+#include "core/symbols.h"
+#ifdef __linux__
+#include <unistd.h>
+#endif
 #include "core/js_budget.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
@@ -93,6 +98,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+#ifdef __linux__
+void modal_redraw_later();           // ui/modal.cpp
+#endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
 bool click_actions_on();                                           // ui/click_actions.cpp
@@ -1072,16 +1080,23 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_TRUE;
 }
 
-// __native.decorationsChanged(): what decorators show changed (e.g. a presence, for
+// __native.decorationsChanged(canWait): what decorators show changed (e.g. a presence, for
 // PlatformIndicators). The native caches of decorator answers (message headers, member and DM rows)
 // drop what they hold, and Phoenix's windows draw again, so rows update without a hover or click.
+// canWait (presences): an idle Phoenix on Linux isn't woken for each of them, only every few seconds.
 // Not when no row has ever asked for a decoration: on a build without those hooks (Linux) presences,
 // which come several times a second in a big server, would redraw everything for nothing.
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
-JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
+JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     g_deco_gen.fetch_add(1);
-    if (g_deco_asked.load()) native_page_request_redraw();
+    if (!g_deco_asked.load()) return JS_UNDEFINED;
+#ifdef __linux__
+    if (argc > 0 && JS_ToBool(ctx, argv[0]) > 0) { modal_redraw_later(); return JS_UNDEFINED; }
+#else
+    (void)ctx, (void)argc, (void)argv;
+#endif
+    native_page_request_redraw();
     return JS_UNDEFINED;
 }
 
@@ -1102,7 +1117,8 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. "safe": plugins and themes are off for this start (core/safe_mode.h), "asked" or "crashed". Nothing about the account or the user is in it.
+// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. "safe": plugins and themes are off for this start (core/safe_mode.h), "asked" or "crashed".
+// "clientVersion": the version of the Phoenix it runs in (core/phoenix_version.h), only when it is known. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -1128,6 +1144,12 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const char* arch = "unknown";
 #endif
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
+    std::string program;
+#ifdef __linux__   // there the symbol map's name for the build doesn't say the version
+    char at[4096];
+    if (const ssize_t n = readlink("/proc/self/exe", at, sizeof at); n > 0 && (size_t)n < sizeof at) program.assign(at, (size_t)n);
+#endif
+    if (const std::string v = phoenix_version(cinder_build(), program); !v.empty()) s += ", \"clientVersion\": \"" + v + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
     if (cinder_safe_start()) s += cinder_safe_mode() == SafeMode::Crashed ? ", \"safe\": \"crashed\"" : ", \"safe\": \"asked\"";
@@ -1973,6 +1995,13 @@ void cinder_js_start() {
         std::string s = std::to_string(id);
         post([s] { call_cinder("paneChannel", {s}); });
     });
+#ifdef __linux__
+    // Where Phoenix says you are, also when that has no chat (platform/linux/open_channel.cpp).
+    { extern void open_channel_listen(void (*)(uint64_t)); open_channel_listen([](uint64_t id) {
+        std::string s = id ? std::to_string(id) : std::string();
+        post([s] { call_cinder("openChannel", {s}); });
+    }); }
+#endif
     // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
     // sync; a READY that arrives meanwhile (or since the plugins were loaded) waits for every plugin
     // to start (g_startup), rather than being rewritten by the few started so far. The message menu

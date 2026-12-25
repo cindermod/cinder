@@ -85,12 +85,23 @@ def missing(w):
     return updater.recover
 
 
+def missing_back(w):
+    """The same, when the way back itself finds it so."""
+    missing(w)
+    return updater.roll_back
+
+
+def limit(way):
+    """With app\\ missing, a click waits for it."""
+    return updater.NO_APP_ENDS if way in (missing, missing_back) else updater.LAUNCHER_ENDS
+
+
 def swap(w):
     return lambda paths, clicks=lambda: (): updater.swap_in(paths, "0.15.0", clicks=clicks)
 
 
-WAYS = [(swap, "app", "new", 3.0), (back, "app", "old", 0.0), (back, "prev", "old", 0.0), (missing, "prev", "old", 0.0)]
-ways = pytest.mark.parametrize("way,folder,ends_as,begins", WAYS, ids=["swap", "way back", "way back, from app.prev", "after a cut"])
+WAYS = [(swap, "app", "new", 3.0), (back, "app", "old", 0.0), (back, "prev", "old", 0.0), (missing, "prev", "old", 0.0), (missing_back, "prev", "old", 0.0)]
+ways = pytest.mark.parametrize("way,folder,ends_as,begins", WAYS, ids=["swap", "way back", "way back, from app.prev", "after a cut", "way back after a cut"])
 
 
 @ways
@@ -109,11 +120,11 @@ def test_a_start_that_ends_in_time_is_waited_for(w, way, folder, ends_as, begins
 
 
 @ways
-def test_a_program_that_stays_holds_it_up_for_ten_seconds_and_no_longer(w, way, folder, ends_as, begins):
+def test_a_program_that_stays_holds_it_up_only_so_long(w, way, folder, ends_as, begins):
     do = way(w)
     w.start(getattr(w.paths, folder))
     assert do(w.paths) and w.app() == ends_as
-    assert w.renames[0][2] == pytest.approx(begins + 10, abs=0.11)
+    assert w.renames[0][2] == pytest.approx(begins + limit(way), abs=0.11)
 
 
 @ways
@@ -125,7 +136,7 @@ def test_new_starts_all_the_time_dont_make_it_longer(w, way, folder, ends_as, be
         w.start(getattr(w.paths, folder), 0.3, next(pids))
     w.start(getattr(w.paths, folder), begins + 0.3)
     monkeypatch.setattr(updater.time, "sleep", sleep)
-    assert do(w.paths) and w.app() == ends_as and w.renames[0][2] == pytest.approx(begins + 10, abs=0.11)
+    assert do(w.paths) and w.app() == ends_as and w.renames[0][2] == pytest.approx(begins + limit(way), abs=0.11)
 
 
 @ways
@@ -162,7 +173,7 @@ def test_nothing_waits_between_the_two_renames(w, way, folder, ends_as, begins):
     w.start(w.paths.app)
     w.start(w.paths.prev, pid=4243)
     do(w.paths)
-    if way is not missing:
+    if way not in (missing, missing_back):
         assert [r[:2] for r in w.renames][-1][1] == "app" and w.renames[0][2] == w.renames[1][2]
         assert w.renames[0][3] and w.armed == [1000 + begins]
     assert os.path.isdir(w.paths.app)
@@ -180,7 +191,7 @@ def test_its_own_process_and_other_folders_dont_count(w):
 
 def test_the_click_waits_longer_than_the_update():
     """A release from before only_waits() doesn't say that it waits. The update then goes on first, and that click finds app\\."""
-    assert updater.LAUNCHER_ENDS + 5 < inspect.signature(updater.leave_prev).parameters["wait"].default
+    assert updater.NO_APP_ENDS + 5 < inspect.signature(updater.leave_prev).parameters["wait"].default
 
 
 @pytest.fixture

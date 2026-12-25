@@ -3,7 +3,6 @@ its own that runs main() with the real locks, real windows that are never shown 
 that really runs: like the real one, only one of it stays, and a second one passes its arguments on."""
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import json
-import logging
 import os
 import shutil
 import subprocess
@@ -15,6 +14,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cinder  # noqa: E402
+import one_start  # noqa: E402
 import test_launcher as T  # noqa: E402
 
 CSC = os.path.join(os.environ.get("SystemRoot", ""), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
@@ -22,7 +22,9 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32" or not os.path.isfile(CS
                                 reason="Windows: the launcher's locks, windows and a made-up Discord.exe")
 LINK = "discord://-/channels/1/2"
 NO = 7
-SLOW = 180      # seconds: a busy computer can take a minute to start one process
+SLOW = one_start.SLOW
+LOCKED = 3      # seconds that a start waits for open.lock, instead of 15, where a test never lets go of it (World.times)
+HELD = 1        # seconds instead of cinder.SLOW_START once a test holds the start of Discord: slow is certain then
 ROUNDS = int(os.environ.get("CINDER_TEST_ROUNDS", "3"))     # of many starts at the same moment
 # Writes "open" (it is the one) or "handed" into $FAKE_DIR/seen/, with its folder and arguments. Needs a
 # moment before others can hand over to it, as the real one does. $FAKE_DIR/crash: ends at once.
@@ -41,115 +43,6 @@ class P { static void Note(string d, string what, string[] a) {
     for (int i = 0; first && i < 2400 && !File.Exists(Path.Combine(d, "quit")); i++) Thread.Sleep(50);
     GC.KeepAlive(m); return 0; } }
 """
-
-
-# ---------------------------------------------------------------- one start (a child process)
-
-def child(c):
-    """main() with the patcher and the message boxes replaced; what happens is written to c["dir"]."""
-    def note(what, *v):
-        with open(os.path.join(c["dir"], what), "a", encoding="utf-8") as f:
-            f.write(json.dumps(v) + "\n")
-
-    def wait_for(name):
-        end = time.monotonic() + SLOW
-        while not os.path.exists(os.path.join(c["dir"], name)):
-            assert time.monotonic() < end
-            time.sleep(0.02)
-
-    def patch(source, out, name, runtime, app_access):
-        note("busy")
-        wait_for("go")
-        T.make_build(os.path.join(out, name), os.path.join(source, name), runtime, phash=cinder.buildinfo.patcher_hash(),
-                     status="ok" if c["ok"] else "failed", errors=[{"patch": "x", "error": "boom"}])
-        shutil.copy(c["exe"], os.path.join(out, name, "Discord.exe"))
-        return c["ok"], "" if c["ok"] else "boom"
-
-    def check(script, opens=False):
-        note("checks", opens)
-        wait_for("checked")
-        T.write(cinder.CONFIG_PATH, json.dumps({"check_update": script, "allowed": {"2.0.7": "list"}}))
-        return 0
-
-    def box(text, flags, timeout=None):
-        note("boxes", text)
-        if c.get("slow_answer"):
-            wait_for("answer")
-        return c["answer"]
-    cinder.LOCAL = c["dir"]         # main() works out every path from it
-    logging.basicConfig(filename=os.path.join(c["dir"], "log"), level=logging.INFO, format="%(asctime)s %(process)d %(message)s")
-    cinder.log.setLevel(logging.INFO)
-    cinder.setup_logging = lambda: None
-    cinder.SETTLE_SECS = c.get("settle", cinder.SETTLE_SECS)
-    cinder.CONFIRM_SECS = 0         # (how long a start waits for a Discord without Cinder)
-    cinder.SHOW_SECS = 2            # (the made-up Discord has no window)
-    if c.get("slow_start"):         # Windows checks the new file
-        start = cinder.start_detached
-
-        def slow(exe, args=()):
-            note("starting", exe)
-            p = start(exe, args) if c["slow_start"] == "listed" else None     # (the process is there before the call is over)
-            wait_for("checked by windows")
-            if p:
-                return p
-            if c["slow_start"] == "denied":
-                raise PermissionError(13, "Access is denied")
-            return start(exe, args)
-        cinder.start_detached = slow
-    if c.get("confirm"):
-        cinder.confirm_start.__defaults__ = (6,)     # seconds that count as a good start
-    else:
-        cinder.confirm_start = lambda started, a: None
-    cinder.refresh_map = lambda a, name: None
-    cinder.show_window = lambda title, hidden=False: note("front", title) or 1
-    cinder.retry_shortcut = lambda on: None
-    cinder.run_patcher = patch
-    cinder.check_update = check
-    cinder.message_box = box
-    if c.get("broken_window"):
-        def broken(*x, **k):
-            note("windows", "broken")
-            raise RuntimeError("no window")
-        cinder.with_progress = broken
-    import tkinter as tk
-
-    class Hidden(tk.Tk):
-        begun = None
-
-        def withdraw(self):
-            if self.begun:
-                note("hidden", self.begun)
-            super().withdraw()
-
-        def __init__(self):
-            if c.get("no_windows"):
-                raise tk.TclError("no display")
-            super().__init__()
-            self.withdraw()
-
-        def mainloop(self, n=0):
-            name = "waiting" if self.title() == cinder.WAIT_TITLE else "progress"
-            note("windows", name)
-            note("on top", bool(self.attributes("-topmost")))
-            self.begun = name
-            kids = self.winfo_children()
-
-            def press():
-                if not os.path.exists(os.path.join(c["dir"], c.get("when", ""))):
-                    self.after(5, press)
-                elif c.pop("press") == "stock":      # (once: a window that comes back is left alone)
-                    next(k for k in kids if isinstance(k, tk.Button)).invoke()
-                else:
-                    self.tk.call(self.protocol("WM_DELETE_WINDOW"))
-            if c.get("press"):
-                self.after(20, press)
-            super().mainloop(n)
-            note("closed", name)
-    real, tk.Tk = tk.Tk, Hidden
-    try:
-        return cinder.main(c["args"])
-    finally:
-        tk.Tk = real
 
 
 # ---------------------------------------------------------------- the tests
@@ -171,15 +64,22 @@ class World:
     """A stock Discord without a Cinder build. The patcher goes on once go() was called."""
 
     def __init__(self, tmp, exe):
-        self.dir, self.env, self.exe, self.kids = str(tmp), T.Env(tmp), exe, []
+        self.dir, self.env, self.exe, self.kids, self.times = str(tmp), T.Env(tmp), exe, [], {}
         self.stock, self.cinder = self.env.src_dir, self.env.build
         shutil.copy(exe, os.path.join(self.stock, "Discord.exe"))
         os.mkdir(os.path.join(self.dir, "seen"))
 
-    def start(self, *args, **c):
-        c = {"dir": self.dir, "exe": self.exe, "ok": True, "answer": NO, **c,
+    def start(self, *args, ok=True, real_times=False, **c):
+        """real_times: with the launcher's own SLOW_START, although the start of Discord is held."""
+        if c.get("slow_start") and not real_times:
+            self.times["slow"] = HELD           # (for the clicks after it too)
+        made = os.path.join(self.dir, "made", str(len(self.kids)))      # what the patcher will have made
+        T.make_build(made, self.stock, self.env.runtime, phash=cinder.buildinfo.patcher_hash(),
+                     status="ok" if ok else "failed", errors=[{"patch": "x", "error": "boom"}])
+        shutil.copy(self.exe, os.path.join(made, "Discord.exe"))
+        c = {"dir": self.dir, "made": made, "ok": ok, "answer": NO, **self.times, **c,
              "args": ["--source", self.env.source, "--out", self.env.out, "--runtime", self.env.runtime, *args]}
-        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), json.dumps(c)], stderr=subprocess.PIPE,
+        p = subprocess.Popen([sys.executable, one_start.__file__, json.dumps(c)], stderr=subprocess.PIPE,
                              text=True, env={**os.environ, "LOCALAPPDATA": self.dir, "FAKE_DIR": self.dir})
         self.kids.append(p)
         return p
@@ -232,6 +132,15 @@ class World:
         assert 0 <= time.time() - st["starting_at"] < SLOW
         T.write(path, json.dumps({**st, "starting_at": at}))
 
+    def takes_links(self):
+        """Discord said that it is open: from now on it is no longer one that was only just opened (cinder.READY_SECS)."""
+        path = os.path.join(self.dir, "Cinder", "launcher-state.json")
+        end = time.monotonic() + SLOW
+        while "opened_at" not in cinder.load_state(path):
+            assert time.monotonic() < end, "no launcher said that it opened Discord"
+            time.sleep(0.02)
+        cinder.update_state(lambda st: st.__setitem__("opened_at", st["opened_at"] - cinder.READY_SECS), path)
+
     def marker(self):
         """Whether launcher-state.json says that a stock Discord started by Cinder has discord://."""
         try:
@@ -254,15 +163,25 @@ class World:
         return [r for r in rows if not kinds or r[0] in kinds]
 
     def settled(self, n=1):
-        """At least n Discords were started, and every one has said what it is."""
+        """At least n Discords were started, and every one has said what it is. A start that has ended opens none anymore: then
+        it's enough that no Discord runs that has not said it yet. One that goes on still could, so it gets a moment."""
         self.until("discord", n)
-        time.sleep(1.5)
+        if any(p.poll() is None for p in self.kids):
+            time.sleep(1.5)
+        end = time.monotonic() + SLOW
+        while self.running() - {int(x.rpartition("-")[2][:-4]) for x in os.listdir(os.path.join(self.dir, "seen")) if x.endswith(".txt")}:
+            assert time.monotonic() < end, "a Discord never said what it is"
+            time.sleep(0.02)
         return self.discord()
+
+    def running(self):
+        """The process ids of the made-up Discords."""
+        return {pid for pid, path in cinder.updater.process_paths().items() if path.lower().startswith(self.dir.lower())}
 
     def quit(self):
         self.go("quit")
         end = time.monotonic() + 20
-        while [p for p in cinder.updater.process_paths().values() if p.lower().startswith(self.dir.lower())]:
+        while self.running():
             assert time.monotonic() < end
             time.sleep(0.05)
         os.remove(os.path.join(self.dir, "quit"))
@@ -286,6 +205,7 @@ def test_the_progress_window_opens_discord_without_cinder_once(w, ok):
     p = w.first("--", LINK, press="stock", ok=ok)
     w.until("discord")
     assert p.poll() is None and w.discord() == [("open", w.stock, LINK)]    # right away, while the patcher works on
+    assert w.running()      # (settled() counts on it, and would wait for nothing if it never found any)
     w.go()
     w.done(p)
     assert w.settled() == [("open", w.stock, LINK)] and not w.notes("boxes")       # no second Discord, no question
@@ -349,7 +269,7 @@ def test_the_waiting_window_goes_when_discord_opens_and_a_click_then_is_for_that
     w.go("press")
     w.done(window)          # long before the patch is through
     assert p.poll() is None and w.settled() == [("open", w.stock, "")]
-    time.sleep(cinder.READY_SECS)
+    w.takes_links()
     w.done(w.start("--", LINK), w.start())
     assert w.notes("windows") == ["progress", "waiting"]
     w.go()
@@ -487,8 +407,8 @@ def test_a_discord_that_cannot_be_started_is_never_taken_for_open(w, why, where)
         T.write(exe, b"not a program")
     else:
         w.go("crash")
-    p = w.first("--", LINK, settle=20 if why != "broken" and where == "progress" else 1, **({"press": "stock"} if where == "progress" else {}))
-    window = w.waiting(**({"press": "stock", "when": "press", "settle": 20} if where == "waiting" else {}))
+    p = w.first("--", LINK, crash_settle=20, **({"press": "stock"} if where == "progress" else {}))
+    window = w.waiting(crash_settle=20, **({"press": "stock", "when": "press"} if where == "waiting" else {}))
     w.go("press")
     w.until("boxes")
     assert "could not be opened without Cinder" in w.notes("boxes")[0] and not w.discord("open")
@@ -546,7 +466,7 @@ def test_a_start_that_only_hands_over_leaves_the_marker(w):
     w.done(w.start("--build-only"))
     w.done(w.start("--stock"))
     w.settled()
-    time.sleep(cinder.READY_SECS)
+    w.takes_links()
     w.done(w.start("--", LINK))
     assert [r[0] for r in w.settled(2)] == ["open", "handed"] and w.marker()
 
@@ -589,7 +509,7 @@ def test_a_slow_start_of_discord_has_a_window_that_only_watches(w, window):
     p = w.start("--", LINK, slow_start=True, **window)
     if window.get("no_windows"):
         w.until("starting")
-        time.sleep(cinder.SLOW_START + 1)
+        time.sleep(HELD + 1)
     else:
         w.until("windows")
     time.sleep(0.5)
@@ -605,8 +525,63 @@ def test_a_slow_start_of_discord_has_a_window_that_only_watches(w, window):
 def test_an_ordinary_start_has_no_window(w):
     ready(w)
     w.go("checked by windows")
-    w.done(w.start(slow_start=True))
+    w.done(w.start(slow_start=True, real_times=True))       # (even a busy computer starts it within those)
     assert w.settled() == [("open", w.cinder, "")] and not w.notes("windows")
+
+
+@pytest.mark.parametrize("window", [{}, {"no_windows": True}, {"broken_window": True}, {"press": "close"}])
+def test_one_window_from_a_slow_check_until_discord_is_there(w, window):
+    ready(w)
+    p = w.start("--", LINK, slow_check=0.5, slow_start=True, **window)
+    w.until("checking")
+    if window.get("no_windows"):
+        time.sleep(1)
+    else:
+        w.until("windows")          # (Windows was not asked to start Discord yet)
+    assert not w.notes("starting") and p.poll() is None
+    w.go("looked")
+    w.until("starting")
+    time.sleep(HELD + 0.5)
+    assert p.poll() is None and not w.notes("closed") and not w.discord()
+    w.go("checked by windows")
+    assert w.done(p) == 0
+    assert w.settled() == [("open", w.cinder, LINK)] and not w.notes("boxes")
+    assert w.notes("windows") == ([] if window.get("no_windows") else ["broken"] if window.get("broken_window") else ["progress"])
+    assert w.notes("titles") == ([] if window.get("no_windows") or window.get("broken_window") else [cinder.OPENING_TITLE])
+    assert w.notes("hidden") == ["progress"] * ("press" in window)
+
+
+def test_a_slow_check_that_wants_a_patch_makes_room_for_its_window(w):
+    p = w.start(slow_check=0.5)
+    w.until("windows")
+    w.go("looked")
+    w.until("busy")
+    w.until("windows", 2)
+    assert w.notes("titles") == [cinder.OPENING_TITLE, "Cinder"] and w.notes("closed") == ["progress"]
+    w.go()
+    w.done(p)
+    assert w.settled() == [("open", w.cinder, "")] and not w.notes("boxes")
+
+
+def test_an_error_in_a_slow_check_is_told_as_before(w):
+    ready(w)
+    p = w.start(slow_check=0.5, check_fails=True)
+    w.until("windows")
+    w.go("looked")
+    assert w.done(p) == 1
+    assert w.notes("closed") == ["progress"] and not w.discord()
+    assert len(w.notes("boxes")) == 1 and "OSError: made up" in w.notes("boxes")[0]
+
+
+def test_a_click_during_a_slow_check_opens_nothing_more(w):
+    ready(w)
+    p = w.start(slow_check=0.5)
+    w.until("windows")
+    second = w.waiting("--", LINK)
+    assert p.poll() is None and not w.discord() and w.notes("titles") == [cinder.OPENING_TITLE, cinder.WAIT_TITLE]
+    w.go("looked")
+    w.done(p, second)
+    assert w.settled(2) == [("open", w.cinder, ""), ("handed", w.cinder, LINK)] and not w.notes("boxes")
 
 
 def test_clicks_during_a_slow_start_open_nothing_more(w):
@@ -615,7 +590,7 @@ def test_clicks_during_a_slow_start_open_nothing_more(w):
     w.until("windows")
     links = [f"discord://-/channels/1/{n}" for n in range(3)]
     w.done(w.start("--", links[0]), w.start("--", links[1]), w.start("--stock", "--", links[2]), w.start())
-    assert w.notes("windows") == ["progress"] and w.notes("front") == ["Cinder"] * 4 and not w.discord() and p.poll() is None
+    assert w.notes("windows") == ["progress"] and w.notes("front") == [cinder.OPENING_TITLE] * 4 and not w.discord() and p.poll() is None
     w.go("checked by windows")
     w.done(p)
     rows = w.settled(4)
@@ -636,7 +611,8 @@ def test_the_waiting_window_goes_when_the_slow_start_begins(w):
 
 
 def test_the_button_pressed_right_before_that_opens_no_second_discord(w):
-    p = w.first(slow_start=True)
+    w.times["open_lock"] = LOCKED
+    p = w.first(slow_start=True, real_times=True)       # (time enough to press it before that window goes)
     window = w.waiting("--", LINK, press="stock", when="press")
     w.go()
     w.until("starting")
@@ -707,6 +683,8 @@ def test_a_click_brings_the_closed_window_back(tmp_path):
 
 @pytest.mark.parametrize("stock", [False, True])
 def test_a_first_start_that_never_comes_back_locks_nobody_out(w, stock):
+    if stock:           # (the other one waits as long as the launcher really does)
+        w.times["open_lock"] = LOCKED
     ready(w)
     p = w.start(slow_start=True)
     w.until("windows")
@@ -716,7 +694,7 @@ def test_a_first_start_that_never_comes_back_locks_nobody_out(w, stock):
     else:
         w.done(w.waiting("--", LINK, press="stock"))
     assert w.settled() == [("open", w.stock, LINK)] and p.poll() is None
-    time.sleep(cinder.READY_SECS)
+    w.takes_links()
     w.done(w.start("--", LINK))     # and links reach that Discord, although the first one still hangs
     assert w.settled(2)[1:] == [("handed", w.stock, LINK)] and p.poll() is None and not w.notes("boxes")
 
@@ -732,6 +710,7 @@ def test_a_start_time_that_is_no_time_locks_nobody_out(w, at):
 
 
 def test_a_process_that_is_listed_during_the_slow_start_is_not_started_again(w):
+    w.times["open_lock"] = LOCKED
     ready(w)
     p = w.start(slow_start="listed")
     w.until("discord")
@@ -816,7 +795,3 @@ def test_many_starts_at_the_same_moment(w):
         assert sorted(x for r in rows for x in r[2].split()) == links, (n, kind, rows, read_text(os.path.join(w.dir, "log"))[-6000:])
         assert kind == "ready" or all(r[2] for r in rows if r[0] == "handed"), (n, kind, rows)     # none without a link
         w.quit()
-
-
-if __name__ == "__main__":
-    sys.exit(child(json.loads(sys.argv[1])))
