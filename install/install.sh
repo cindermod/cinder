@@ -4233,7 +4233,9 @@ do_check_update() {
                         vlog "asking the updater: $rq"
                         write_file "$state_dir/update-request.json" 644 "$rq"
                         say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
-                        [ "$su_mode" = auto ] && gui_note "Your version of Discord needs a newer Cinder. Cinder downloads it now and puts it in the next time you start Discord. Until then Discord opens without Cinder."
+                        # (no promise about a release that the updater gave up here)
+                        [ "$su_mode" = auto ] && ! grep -Eq "\"error\": \"Cinder $release (could not be installed|was taken back)" "$state_dir/update.json" 2>/dev/null &&
+                           gui_note "Your version of Discord needs a newer Cinder. Cinder downloads it now and puts it in the next time you start Discord. Until then Discord opens without Cinder."
                      else
                         say "Not updated; Cinder stays paused for Discord $target. To update: $(cinder_cmd) --update-now"
                         [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run $(cinder_cmd) --update-now to install it."
