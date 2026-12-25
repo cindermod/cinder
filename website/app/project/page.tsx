@@ -71,7 +71,8 @@ export default function About() {
               <dt>Vencord</dt>
               <dd>
                 Most of Cinder’s plugins started here. The ports carry over plugin definitions, settings,
-                descriptions and original author credits.
+                descriptions and original author credits.{' '}
+                <a href="/vencord">How Cinder differs from Vencord</a>.
               </dd>
             </div>
             <div>

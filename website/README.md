@@ -38,6 +38,12 @@ metadata. Pages that nobody should find use `hiddenMetadata()`. The words under
 `seo.py` makes sitemap.txt, robots.txt and the structured data from it, and
 check_export.py compares them with the finished pages.
 
+The main heading of a page needs text, a picture alone isn't enough. `/library` is the one page about the plugins,
+with a section for each. Google calls many similar pages made for searches
+[doorway abuse](https://developers.google.com/search/docs/essentials/spam-policies), so improve that page
+instead of making one per plugin. It lists the plugins that are in the tag of the version in `release.json`. The list of
+missing plugins on `/vencord` comes from PROGRESS.md (❌ and ⌛).
+
 `node pictures.mjs` draws the link preview pictures into `static/`. Commit the
 result. Discord and others keep a picture for a while, so a new one shows
 sooner under a new name.

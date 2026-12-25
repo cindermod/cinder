@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import build
 import build_coverage as coverage
@@ -135,6 +136,22 @@ class SiteTests(unittest.TestCase):
         self.assertTrue(all(credited.values()))
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
+
+    def test_only_released_plugins(self):
+        # Without a tag this code is what comes out next. A plugin that came after the release is not in the list.
+        self.assertIsNone(build.in_release({'released': False, 'version': '1.0.0'}))
+        with mock.patch('builtins.print'):
+            self.assertIsNone(build.in_release({'released': True, 'version': '0.0.0-none'}))
+        with mock.patch.object(build, 'in_release', return_value={'messageLogger', 'secretRingTone'}):
+            plugins = build.catalog()
+            self.assertEqual([name for name, *_ in plugins], ['MessageLogger', 'SecretRingToneEnabler'])
+            self.assertEqual(set(build.plugin_authors(plugins)[1]), {'MessageLogger', 'SecretRingToneEnabler'})
+
+    def test_missing_plugins(self):
+        missing = build.missing()
+        self.assertGreater(len(missing), 5)
+        self.assertFalse({name for name, _ in missing} & {name for name, *_ in build.catalog()})
+        self.assertTrue(all(re.fullmatch(r'\w+', name) and text.endswith('.') for name, text in missing), missing)
 
     def test_plugin_name_differs_from_folder(self):
         # secretRingTone ships under its longer display name in the progress table.

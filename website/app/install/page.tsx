@@ -58,7 +58,7 @@ export default function Install() {
     <>
       <PlatformPicker>
         <h1>
-          <SiteText field="">Install Cinder</SiteText>
+          <SiteText field="">Install Cinder for Discord</SiteText>
         </h1>
         <p className="lead">
           {windows ? (
@@ -270,7 +270,7 @@ export default function Install() {
               </li>
               <li>Under System type, look for an x64-based processor.</li>
             </ol>
-            <p>Windows on ARM isn’t supported yet.</p>
+            <p>Cinder is made for Windows 11, 64-bit (x64). Windows on ARM isn’t supported yet.</p>
             <a className="textlink" href="/builds">
               Check Discord builds →
             </a>
@@ -496,7 +496,10 @@ export default function Install() {
                 Choose <strong>Import Settings</strong> and select that file.
               </li>
             </ol>
-            <p>Only plugins that Cinder has too are taken over. There’s no cloud sync.</p>
+            <p>
+              Only plugins that Cinder has too are taken over. There’s no cloud sync.{' '}
+              <a href="/vencord">What else is different from Vencord</a>.
+            </p>
           </details>
           <details id="themes" data-system="windows linux">
             <summary>Change Discord’s colours with a theme</summary>
