@@ -521,13 +521,24 @@ while b := sys.stdin.buffer.read(1 << 20):
 sys.exit(0 if d.is_finished() else "the brotli stream ends early")"""
 NODE_UNBROTLI = "process.stdin.pipe(require('zlib').createBrotliDecompress()).pipe(process.stdout)"
 
+# The one version of the module that is taken from PyPI, as pip's requirements file: brotli's own wheels for x86-64 and
+# Python 3.9 to 3.15, in this order. install.sh has the same.
+BROTLI = r"""brotli==1.2.1 \
+    --hash=sha256:ddc832886517c5009863209a4a292c4353967cd304ba55822d533e0d59eb6a60 \
+    --hash=sha256:f760d9a9c441bfc87eee720ddb0946d3e19995b20983ae14038e033f1664efcb \
+    --hash=sha256:6b3c3d5794212a54434b4856f808f7bdf7ad48eacadaadb5b2346fc9a639365a \
+    --hash=sha256:4b9dd0173ca5e01d1eb307d3c184fe8c09bdc168ede560889b1018d216d38c61 \
+    --hash=sha256:264fd5b200f6f6170cb551a4b9fcaabf8aa846ddaefe72db4d5f49f9d3743df9 \
+    --hash=sha256:a998857af4fcd19920bdf5f30f0f1a23f38472a703d33e49168cd4fd32438377 \
+    --hash=sha256:f00ff4b56caf151365c77988eb85a4a71eb26fe63047d4084d5614e06d65e3cf"""
+
 
 def _quiet(cmd, timeout=None):
     return subprocess.call(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
 
 
 def decoder(folder):
-    """The command that undoes brotli, as install.sh picks it; last a Python venv with the brotli module (from the internet)."""
+    """The command that undoes brotli, as install.sh picks it; last a Python venv with the brotli module (from PyPI)."""
     if shutil.which("brotli"):
         return ["brotli", "-dc"]
     if shutil.which("node"):
@@ -536,9 +547,14 @@ def decoder(folder):
         return [sys.executable, "-c", PY_UNBROTLI]
     venv = beside(folder, ".venv")
     py = os.path.join(venv, "bin", "python")
-    for cmd in ([sys.executable, "-m", "venv", venv], [py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "brotli"]):
-        if _quiet(cmd) != 0:
-            raise OSError("Discord's package can't be unpacked: install the program brotli")
+    wants = os.path.join(venv, "brotli.txt")
+    made = _quiet([sys.executable, "-m", "venv", venv]) == 0
+    if made:
+        with open(wants, "w") as f:
+            f.write(BROTLI + "\n")
+    if not made or _quiet([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--only-binary", ":all:", "--require-hashes",
+                           "--no-deps", "-r", wants]) != 0:
+        raise OSError("Discord's package can't be unpacked: install the program brotli")
     return [py, "-c", PY_UNBROTLI]
 
 

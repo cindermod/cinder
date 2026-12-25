@@ -57,9 +57,14 @@ export function tools({ discord, world, desk, log, print, env, cinder, stock, as
             await desk.key("enter");
             return discord.waitFor(r => r.method === "POST" && /^\/channels\/\d+\/messages$/.test(r.path), { from, ms });
         },
-        // The plugins' buttons in the message box, from the left. A screen reader gets no name for them: the order is that
-        // of the plugins' names.
-        async buttons() { const box = await desk.find(/^Message /, { role: "entry", nth: -1 }); return (await desk.all("", { role: "label" })).filter(e => e.raw && e.y > box.y && e.y < box.y + box.h).map(e => ({ ...e, cx: e.x + e.w / 2, cy: e.y + e.h / 2 })); },
+        // The plugins' buttons in the message box, from the left, in the order of the plugins' names: all that aren't
+        // Discord's own. (A Cinder that gives them no name has labels of its marks only there.)
+        async buttons() {
+            const box = await desk.find(/^Message /, { role: "entry", nth: -1 });
+            const own = /^(More message options|Send a gift|Open GIF picker|Open sticker picker|Add Emoji|Apps|Send Message)$/;
+            return (await desk.all()).filter(e => e.x > box.x && e.y > box.y && e.y < box.y + box.h && (e.role === "button" ? !own.test(e.name) : e.role === "label" && e.raw && !e.name))
+                .map(e => ({ ...e, cx: e.x + e.w / 2, cy: e.y + e.h / 2 }));
+        },
         shot: (name, more) => desk.shot(name, more), tree: () => desk.tree(), all: (...a) => desk.all(...a), find: (...a) => desk.find(...a), press: (...a) => desk.press(...a),
         click: (...a) => desk.click(...a), rightClick: (...a) => desk.rightClick(...a), move: (...a) => desk.move(...a), scroll: (...a) => desk.scroll(...a), key: k => desk.key(k), type: s => desk.type(s),
         read: part => desk.read(part), colours: part => desk.colours(part), still: () => desk.still(), settled: more => desk.settled(more), wait,
