@@ -4416,7 +4416,9 @@ def _voice_names(img):
                                       from *(5th + 0x48)
     Found by the leaf: the one small function that loads that colour and has this shape. Discord's
     builders text_color, bg and border_color are the same code but for the field they set, so the
-    pattern fits all of them (on 2.0.101989 only the last two): here the colour says which it is."""
+    pattern fits all of them (on 2.0.101989 only the last two): here the colour says which it is.
+    Between loading that colour and text_color nothing else is called and r8 stays (canary 2.0.102220
+    copies the Div and asks for the theme before that)."""
     cache = img.__dict__.setdefault("_voice_names", {})
     if cache:
         return cache
@@ -4433,11 +4435,15 @@ def _voice_names(img):
             continue
         ins = img.disasm(b, e)
         ops = [(x.mnemonic, x.op_str) for x in ins]
-        calls = [x.op_str for x in ins if x.mnemonic == "call"]
+        calls = [k for k, x in enumerate(ins) if x.mnemonic == "call"]
         k = next((k for k, o in enumerate(ops) if o == ("mov", "rax, qword ptr [r8]")), None)
+        reads = [(k, re.fullmatch(r"r8d, dword ptr \[\w+ \+ (\w+)\]", o)) for k, (mn, o) in enumerate(ops) if mn == "mov"]
+        load = next((k for k, r in reads if r and int(r[1], 0) == at), None)
+        after = next((c for c in calls if c > load), None) if load is not None else None
         speaks = k is not None and k < 12 and ops[k + 1] == ("cmp", "byte ptr [rax], 0") and ops[k + 2][0] == "je"
-        if speaks and len(calls) >= 2 and calls[0].startswith("0x") and calls[1] == calls[0]:
-            found.add((b, int(calls[0], 16)))
+        if (speaks and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
+                and not any(_reg64(o.split(", ")[0]) == "r8" for _, o in ops[load + 1:after])):
+            found.add((b, int(ops[after][1], 16)))
     leaf, text_color = _one(found, "voice_name_leaf: the function colouring a voice user's name")
     row = _one(_callers(img, leaf), "voice_user_row: the caller of voice_name_leaf")
     # text_color(out, in, rgba): moves a whole Div (0x88 bytes) in and out again.
