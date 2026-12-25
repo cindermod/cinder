@@ -40,7 +40,7 @@ That is for a first install: a later one keeps what was chosen before, also from
 way for your system above: it works in both modes. On Linux it needs the path of Discord's own program, and
 `cinder --status` can't show that while `linux.json` is damaged.
 
-To stay without Cinder, install it again with `-Mode Alongside` (Linux: `--mode alongside`), or uninstall it. Both put the shortcut back.
+To stay without Cinder, install it again with Alongside (in the Windows installer window, or `-Mode Alongside`; Linux: `--mode alongside`), or uninstall it. Both put the shortcut back.
 Your settings stay ([install.md](install.md#modes)).
 
 ## Windows
@@ -57,6 +57,8 @@ Your settings stay ([install.md](install.md#modes)).
 | **Nothing seems to happen at the very first start,** because Windows checks the new Discord file | Yes | After a moment "Discord is starting", until Discord's own window is there. This can take a few minutes once. Another click only brings that window to the front. After 5 minutes, another click offers Discord without Cinder |
 | **You start Cinder twice** | Yes | The second start says "Cinder is already getting Discord ready" and has the same button. It ends by itself when Discord opens. The link you clicked isn't lost, unless you close that window |
 | **Discord closes twice in a row** within 90 seconds after a start with Cinder | Yes, if you say so | "Start Discord without Cinder?" Yes: until either one updates, or **Cinder (try again)**. No: another try now. Ending Discord yourself doesn't count |
+| **Your usual Discord shortcut opens Discord without Cinder again** (Replace) | Yes, without Cinder | The regular Discord's updater can write its shortcut anew. Run the installer again, or `install.ps1` with `-Repair` |
+| **Discord no longer opens by itself when you sign in to Windows,** after an update of Cinder or after you uninstalled it | Not by itself | Open Discord once by hand |
 | **The log can't be written** | Yes, with Cinder | Nothing. It goes on without a log, and an error message then doesn't name one |
 | **The disk is full** | Yes, or if you say so | If Cinder was ready for this Discord, nothing. Else the first row, with the reason. Free some space |
 | **`launcher.lock` can't be opened** (no permission, or another program holds it) | Yes, if you say so | "Cinder can't start right now. It couldn't open this file for writing", the file, and whether to open Discord without Cinder this time. Repair the folder's permissions, or close the other program |

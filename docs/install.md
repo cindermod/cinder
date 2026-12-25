@@ -27,11 +27,9 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 
 On Windows, the PowerShell command and the installer window offer the same two modes for Stable. Replace is the default:
 
-- **Replace** looks like the real Discord. Discord's own shortcuts open Discord with Cinder, with Discord's name
-  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, the installer
-  makes one named **Discord** in the Start menu. If something else there has that name already, Cinder gets an icon of its own.
-  `discord://` links open Discord with Cinder too. Once your regular Discord has started, they can go to that one, until
-  you have opened Discord with Cinder again.
+- **Replace** looks like the real Discord. Discord's own shortcuts and links open Discord with Cinder, with Discord's name
+  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, you get one named **Discord** in the
+  Start menu. If something else there has that name already, Cinder gets an icon of its own.
 - **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
 
 The PowerShell command can also download Discord's new app. The window needs it on the PC already.
@@ -362,7 +360,7 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     becomes `"Cinder.exe" -- --url -- "%1"` and its `DefaultIcon` `"Cinder.exe",0`.
     Discord registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
     Cinder's build is a `Discord.exe` under `Cinder\builds`, so the handler drifts to that copy. The
-    watcher (`Cinder.exe --watch`, every 2 minutes) puts Cinder's back (`launcher.json`
+    launcher puts Cinder's back once Discord has run for 90 seconds (`launcher.json`
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
     entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
@@ -481,10 +479,20 @@ stays, wherever it is in Cinder's folder and whatever `install.json` says; each 
 question names it when it goes too, which is only the one in Cinder's own `phoenix` folder, or says that it stays.
 (`installer/kept.h`; its test is `installer/tests/kept_test.cmd`.)
 
-Both installers get Discord ready at the end (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
+install.ps1 changes what opens Cinder last: Discord's shortcuts, `discord://` and the line in Windows' list of apps
+only after `Cinder.exe --build-only` worked (3, paused, and 8, Discord is open, are not failures). The app from before stays
+as `app.old` until then. When a step fails, the changes of that run go back (`Undo-Install`): the app and settings from
+before return, and the shortcuts and links open what they opened before. A first install leaves its files in Cinder's folder, but nothing that opens
+them; a second try or `-Uninstall` goes on from there.
+
+When a Discord shortcut that Cinder took over is gone from its place (another program deleted it), Repair and Uninstall put it back
+from its copy in `takeover`, if what it opened is still there. Nothing that is in that place by then is replaced. What can't come back
+is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
+
+Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of
-progress, says that the setup goes on in the background, and can be closed then. The watcher starts when that setup has
-ended (or at the next sign-in, when the window was closed before). Repair / Update and Uninstall end a setup that still
+progress, says that the setup goes on in the background, and can be closed then. If Discord was open during
+the setup, the watcher starts when that setup has ended (or when Discord opens the next time, when the window was closed before). Repair / Update and Uninstall end a setup that still
 runs, so they ask first. (`installer/wait.h`; its test is `installer/tests/wait_test.cmd`.)
 
 Neither installs Cinder for Discord's ARM64 build: they stop before anything is changed. Discord's program decides, not
@@ -658,6 +666,7 @@ pwsh -File install/tests/test_swap_recovery.ps1                                 
 pwsh -File install/tests/test_download_folder.ps1                                      # -Dir never takes one of Cinder's own folders
 powershell -File install/tests/test_uninstall_setup.ps1                                      # an uninstall after a setup that was cut off
 powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
+powershell -File install/tests/test_entry_points_last.ps1                               # a failed install leaves the shortcuts, links and entries as they were
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 powershell -File install/tests/test_first_build.ps1                                     # what the first build's result says, and whether a watcher runs
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
@@ -759,8 +768,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
    skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
 5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
-   Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. The
-   watcher takes discord:// back from a Cinder build and from stock Discord that Cinder started
-   itself (paused or falling back), not from one the user started. On Linux Phoenix rewrites its
+   Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. Each
+   start through Cinder also takes discord:// back, from a Cinder build and from stock Discord that Cinder
+   started itself (paused or falling back), not from one the user started. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
    handler entry at every start too: the runtime puts Cinder's back while it runs, and
    `linux.py --relink` for 2 minutes after a start without Cinder.

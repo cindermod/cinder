@@ -17,7 +17,7 @@ network or settings file is unavailable, including what the user sees and how to
 
 What works on main:
 
-- A new Phoenix build is noticed (Windows: the sign-in watcher, every 2 minutes, and the launcher
+- A new Phoenix build is noticed (Windows: the watcher, every 2 minutes while Discord is open, and the launcher
   on every start; Linux: the launcher's stamp; macOS: the launcher) and patched or rescanned
   before it is used. Cinder's copies never update themselves ("updater: selected none") and
   Discord's own install is never written to (`docs/discord-updates.md`).
@@ -37,8 +37,6 @@ What works on main:
   launcher started itself (`stock_started`) does not keep `discord://`.
 - Windows, the patcher (#94, `patcher/update.py`): a rebuild that fails writes
   `build.failed.json` beside the last good build and leaves that build in use.
-- Windows, the watcher (#96): `Discord.lnk` files Discord's updater rewrote are taken back in
-  Replace mode, as `discord://` is.
 - Windows, Cinder's own updates (#108, #149, `launcher/updater.py`): the watcher checks every
   6 hours, stages the release in `updates/<version>/`, installs it once no Cinder Discord runs,
   keeps `app.prev` until the new release has started once and rolls back to it when the release
@@ -84,7 +82,7 @@ keeps working:
 - A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays the
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
-  no environment variable for the launcher: it runs at sign-in, where none would be set.
+  no environment variable for the launcher: shortcuts and Discord start it, where none would be set.
 - Without a saved base (installs by `CinderInstaller.exe`, which writes no `install.json`, or an
   install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
@@ -209,7 +207,7 @@ notice and the Updater page, and by `cinder --status` on Linux:
 | `available` | a newer release exists; mode `notify`, or not downloaded yet | notice: "Cinder 0.15.0 is available" with Update / Changelog |
 | `downloading` | files are being fetched and checked | page shows progress |
 | `staged` | downloaded and verified into `updates/<version>/`; waits until Discord with Cinder is closed, or for Restart | notice: "Cinder 0.15.0 is ready: it installs when you close Discord" with Restart now |
-| `applying` | the applier holds `update.lock` and swaps and patches | nothing (Discord is closed); a Discord started meanwhile starts without Cinder this once, with a note saying why, instead of waiting on a launcher inside `app` |
+| `applying` | the applier holds `update.lock` and swaps and patches | nothing (Discord is closed). When Discord opens after it, or somebody opens Discord meanwhile, a small window says "Cinder is putting in its update", and Discord opens with Cinder when it is done. While an installer is at work instead, Discord starts without Cinder this once, with a note saying why |
 | `rollback-pending` | a failed install could not put the previous release back yet (a file in use) | a watcher round starts the staged copy to finish it (after 1 minute, again after 1 minute, then every 30 minutes); checks and installs wait meanwhile; `app` is never missing |
 | `failed` | a check or download failed; `error` says why; retried at the next interval | page shows the error |
 
@@ -270,7 +268,9 @@ The order is fixed, and each step can fail without leaving the user without Disc
    can't be read (a scanner holds it), nothing is deleted, installed or written over: the next round
    reads it again. A broken one counts as a failed check, and a new check writes it again.
    These local checks detect changes after download. They do not authenticate the publisher.
-2. **Wait** for Discord to close. Before launching the staged app and again before installing,
+2. **Wait** for Discord to close. When that never happened before Windows was shut down, the next start of Cinder puts the
+   release in first, as Restart does, and Discord opens after it, also when it fails (`install_before_start`, one try for a
+   release in 30 minutes). A small window says so while it takes longer. Before launching the staged app and again before installing,
    Windows checks the receipt, the installed files to be copied and that the update is newer.
    It checks the copy before moving the existing app. An interrupted manifest check can resume
    an eligible download with its original approval. A damaged or older-format download needs
@@ -282,8 +282,8 @@ The order is fixed, and each step can fail without leaving the user without Disc
    of the installer or the applier: `app` missing and `app.prev` present means put `app.prev` back.
    `install.ps1` does that first thing on every run (`App-Leftovers`, before it reads the installed
    version), also for its own swap's `app.old`, which it prefers (it is the newer one); not while
-   the applier holds `update.lock`. Between the two renames there is no `app`, and the sign-in
-   entry, the shortcuts and `discord://` all point into it. For that moment, and only then, the
+   the applier holds `update.lock`. Between the two renames there is no `app`, and the
+   shortcuts and `discord://` point into it. For that moment, and only then, the
    applier keeps a `RunOnce` entry of the current user (`CinderUpdate`, `CinderUpdate-ptb`,
    `CinderUpdate-canary`; no admin rights) that starts the downloaded copy with `--if-missing`. See
    "Cut short between the renames" below.
@@ -301,9 +301,12 @@ The order is fixed, and each step can fail without leaving the user without Disc
    by a later round), and as a last resort `app.prev` is copied: `app` is never left missing, and a
    watcher is always started at the end, whatever failed.
 7. **Interrupted**: the applier holds `update.lock` and records `applying` (with whether the swap
-   happened) before it swaps. A watcher that finds `applying` or `rollback-pending` with nobody
+   happened) before it swaps. When the next start of Discord finds the new release in `app` and it
+   opens Discord, the update is recorded as finished; when it cannot prepare Discord, the previous release is put
+   back at once and opens Discord. Otherwise a watcher that finds `applying` or `rollback-pending` with nobody
    holding the lock (the applier was killed, the power went) starts the staged copy with
-   `--roll-back`, which puts the previous release back and keeps the update staged. When `app`
+   `--roll-back`, which puts the previous release back and keeps the update staged. That never happens while
+   Discord with Cinder is open. When `app`
    already holds the release the install started from (`applying.from`: killed after the
    rollback, before it was recorded), it is recorded as rolled back without another try; a swap
    not yet recorded as such (`app.prev` there, `app` not the old release) is rolled back. While
@@ -313,8 +316,8 @@ The order is fixed, and each step can fail without leaving the user without Disc
 
 **Cut short between the renames** (the power went, or the applier was killed). At the next sign-in
 Windows removes the `RunOnce` entry and runs its command once. The downloaded copy puts `app.prev`
-back under `update.lock`, records the install as cut short (tried again after 30 minutes) and starts
-the watcher.
+back under `update.lock` and records the install as cut short: it is tried again when Discord closes, 30 minutes
+later or more, without another question. Discord is not opened, and the watcher ends again while Discord is closed.
 
 - The entry only ever names a download that has just matched its receipt. If it cannot be written
   (a policy, an antivirus, a path that makes the command longer than Windows' 260 characters), the
@@ -383,7 +386,7 @@ empty, never as a reason not to start Discord.
 
 **Entry points while falling back.** When Cinder itself starts stock Discord (paused build,
 fallback), stock re-registers `discord://` to itself. Cinder notes that it started stock
-(`launcher-state.json` `stock_started`: its process id and start time), and the watcher then takes
+(`launcher-state.json` `stock_started`: its process id and start time), and 90 seconds later it takes
 the handler back from stock too (not only from a Cinder build), so links keep going through Cinder,
 which knows to start stock while it has to. Once that Discord has ended the note goes, and a stock
 Discord the user starts keeps the handler.
@@ -393,7 +396,8 @@ Discord the user starts keeps the handler.
 - **Launcher** (`launcher/cinder.py`, frozen as `Cinder.exe`): crash detection and the failed-build
   memo; fallback as above. The progress window has an "Open Discord without Cinder now" button
   (patching goes on in the background and is used at the next start). The check of a new Discord version
-  that a start does itself when no watcher runs has the same window. A second start that finds
+  that a start does itself when no watcher runs has the same window. So has the download of a newer Discord, when the
+  one Cinder downloaded is too old to work: the new one is opened then, and there is no such button, as it would open the old one. A second start that finds
   another one busy says at once that Cinder is already getting Discord ready, in one waiting window
   with the same button; further starts bring that window to the front, leave their link with it and
   end. Every start of Discord goes through `open_discord`: one at a time (`open.lock`), and none when
@@ -402,13 +406,10 @@ Discord the user starts keeps the handler.
   After 3 seconds a window says so, until Discord shows its own window or ends. A click meanwhile brings that window to
   the front, leaves its link and ends. Closing the window only hides it, and a click brings it back. A start that hangs longer than 5 minutes
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
-- **Watcher** (`Cinder.exe --watch`, HKCU Run at sign-in): every 2 minutes as today (new Discord
-  builds, `discord://`), plus:
-  - Replace mode: each `Discord.lnk` Cinder took over (`install.json` `takeover`, copied into
-    `launcher.json` `shortcuts` with the SHA-256 of the file Cinder wrote) is checked; when Discord's
-    updater has rewritten it to start stock Discord again, Cinder takes it over again (and keeps
-    Discord's new file as the backup the uninstall restores).
-  - updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs.
+- **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord
+  builds), plus updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs (a few seconds after it closed).
+  The launcher and the runtime start it. When Discord's updater has rewritten a `Discord.lnk` that Cinder took over, the
+  installer's Repair takes it over again.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
   `updates\<version>\app\`, starts that copy as `Cinder.exe --apply-update <version>`, and exits
@@ -568,7 +569,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 2. Launcher: crash-loop fallback, failed-build memo, `discord://` taken back from stock Cinder
    started (Windows).
 3. Patcher: a failed rebuild keeps the last good build.
-4. Watcher: take back `Discord.lnk` files Discord's updater rewrote (Replace mode).
+4. (Replaced: the installer's Repair takes back `Discord.lnk` files that Discord's updater rewrote.)
 5. Release layout for GitHub (`make_manifest.py --flat`, `notes`, `notes_url`) and the
    interrupted-swap recovery in `install.ps1`.
 6. Self-update: check, stage, applier with rollback, modes, requests (Windows launcher).

@@ -144,7 +144,7 @@ exit 0
 # Single steps of install.ps1, in a PowerShell session of their own: T_DO runs with all its functions there.
 STEPS = SCRIPT[:SCRIPT.index("$DryRun = $false")].replace("-or $PSScriptRoot -ne \"$env:LOCALAPPDATA\\Cinder\" ", "").replace("\\..\\script-failed", "\\script-failed") + r"""
 $DryRun = $Purge = $KeepPhoenix = $CheckUpdate = $false; $TestHome = $Dir = $Phoenix = ''; $CinderDefaultBase = $CinderBaseUrl = 'https://example.com'
-$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''; $script:KeptFiles = $script:KeptStill = @()
+$script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = $script:StayedInApp = ''; $script:KeptFiles = $script:KeptStill = @(); $script:OldApp = $null
 $script:Away = $script:OwnDir = $null; $script:PhxOwned = $script:Phx = $null; $script:Record = @{}; $script:LCfg = @{}
 $script:LocalAppData = $env:LOCALAPPDATA; $script:CinderHome = "$env:LOCALAPPDATA\Cinder"; $script:AppDir = "$script:CinderHome\app"
 $script:RecordPath = "$script:CinderHome\install.json"; $script:LauncherCfg = "$script:CinderHome\launcher.json"
@@ -415,6 +415,19 @@ def test_ended_at_any_step_the_entry_finishes_it(pc):
         wait_until_gone(pc.app_exe, os.path.join(pc.home, "CinderInstaller.removing.exe"))
         assert files(pc.home) == [] and pc.values(UNINSTALL) is None, n
     assert 15 < n < 199
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_only_cinders_own_sign_in_entry_goes(pc, ours):
+    """An older Cinder's. Another program can have one with that name."""
+    run, starts = r"Software\Microsoft\Windows\CurrentVersion\Run", f'"{pc.app_exe}" --uninstall'
+    pc.install(starts)
+    value = f'"{pc.home}\\app\\Cinder.exe" --watch' if ours else r'"C:\Games\Cinder.exe" --watch'
+    # (Run as the program sees it: under its own HKEY_CURRENT_USER, like UNINSTALL)
+    pc.set(run, "Cinder", value)
+    pc.set(run, "Other", "x")
+    assert pc.start(starts).startswith("+")
+    assert pc.values(run) == {"Other": "x", **({} if ours else {"Cinder": value})}
 
 
 def test_a_copy_left_by_an_older_installer_goes(pc):
@@ -805,7 +818,8 @@ def test_a_relative_dir_is_powershells(pc):
     assert files(ours) == [".cinder-phoenix", "mine.txt"] and files(other) == names
 
 
-PUT_APP = "Put-App 'x' \"$env:T_TOP\\new.dll\" \"$env:T_TOP\\new.ps1\""
+# (as Complete-Install does it, without the first build between the two)
+PUT_APP = "Put-App 'x' \"$env:T_TOP\\new.dll\" \"$env:T_TOP\\new.ps1\"; if ($script:OldApp) { Clear-OldCopy $script:OldApp }"
 
 
 def new_app(pc):
