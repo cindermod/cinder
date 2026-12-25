@@ -4515,9 +4515,47 @@ def _banner_layout(img, f):
     return None if _stack_args(img, f) == 5 else "it does not take 5 arguments"
 
 
+def _banner_inside(img, f):
+    """The constructor that f only wraps, or None. On canary 2.0.102219 the notice's renderer calls
+    (out, id*, u8 kind, String* text), which makes the id's String, calls the constructor, sets one
+    byte of its own and moves the GlobalBanner out. The constructor must be f's alone, get the kind
+    and the text as they came, and f may write only behind what the runtime uses."""
+    b, e = img.func_of(f)
+    if e - b > 0x100 or _stack_args(img, f) != 4:
+        return None
+    ins, found, held = img.disasm(b, e), [], {"r8": "kind", "r9": "text"}
+    def place(op):
+        return _reg64(op) if "[" not in op else op[op.index("["):]
+    for i, x in enumerate(ins):
+        ops = x.op_str.split(", ")
+        if x.mnemonic == "call":
+            try:
+                t = int(x.op_str, 16)
+                if img.func_of(t)[0] == t and _banner_layout(img, t) is None:
+                    found.append((t, i, held.get("r8"), held.get("[rsp + 0x20]")))
+            except (ValueError, PatchError):
+                pass
+            held = {k: v for k, v in held.items() if k not in ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11")}
+        elif x.mnemonic in ("mov", "movzx") and len(ops) == 2:
+            held[place(ops[0])] = held.get(place(ops[1]))
+        elif x.mnemonic not in ("cmp", "test", "push", "nop"):
+            held.pop(place(ops[0]), None)
+    if len(found) != 1 or found[0][2:] != ("kind", "text"):
+        return None
+    inner, at = found[0][:2]
+    if {img.func_of(c)[0] for c in _call_sites(img, inner)} != {f}:
+        return None
+    for x in ins[at + 1:]:
+        m = re.match(r"\w+ ptr \[(\w+)(?: \+ (0x[0-9a-f]+))?", x.op_str)
+        if m and x.mnemonic not in ("cmp", "test") and (m[1] in ("rbp", "rsp") or int(m[2] or "0", 16) < 0x14b):
+            return None
+    return inner
+
+
 def sym_global_banner_new(img):
     """The constructor of Discord's new notice bar, a GlobalBanner of 0x150 bytes. 2.0.102180 always draws the
-    shown notice with it. 2.0.101989 has both, and Discord's experiment 2026-11-mana-global-banner chooses.
+    shown notice with it, canary 2.0.102219 through a wrapper (_banner_inside). 2.0.101989 has both, and
+    Discord's experiment 2026-11-mana-global-banner chooses.
     In the notice's renderer: the constructor, then the function that puts the close button in (+0x130 and
     +0x138, a closure whose call is shown_notice_dismiss_click)."""
     import struct
@@ -4540,7 +4578,11 @@ def sym_global_banner_new(img):
         if not any(struct.unpack("<6Q", bytes(img.data[t:t + 48])) == (0, 0x10, 8, *[img.base + click] * 3) for t in tables):
             continue
         if (no := _banner_layout(img, f)):
-            why[f] = no
+            inner = _banner_inside(img, f)
+            if inner is None:
+                why[f] = no
+            else:
+                hits.append(inner)
         else:
             hits.append(f)
     if len(hits) != 1:

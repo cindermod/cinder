@@ -130,3 +130,42 @@ def test_a_footer_as_before_is_taken_as_it_is(footer, monkeypatch):
     img = footer()
     monkeypatch.setattr(P, "_ui_site", lambda name: lambda img: 0x9000)
     assert P.sym_ui_site_settings_footer(img) == 0x9000
+
+
+# ---- the notice bar's constructor behind a wrapper
+
+WRAP, INNER = 0x2000, 0x3000
+WRAPPER = [("push", "rbx"), ("mov", "qword ptr [rbp + 0x128], r9"), ("mov", "bl, r8b"), ("mov", "rsi, rcx"), ("call", "0x9000"),
+           ("cmp", "bl, 3"), ("setne", "r9b"), ("mov", "rax, qword ptr [rbp + 0x128]"), ("mov", "qword ptr [rsp + 0x20], rax"),
+           ("lea", "rcx, [rbp - 0x50]"), ("mov", "r8d, ebx"), ("call", hex(INNER)), ("lea", "rdx, [rbp - 0x50]"),
+           ("mov", "byte ptr [rdx + 0x14c], 1"), ("mov", "rcx, rsi"), ("call", "0x9000"), ("mov", "rax, rsi"), ("ret", "")]
+
+
+def wrapped(monkeypatch, code=WRAPPER, args=4, more=None):
+    img = Img({WRAP: code, INNER: [("ret", "")], 0x9000: [("ret", "")], **(more or {})})
+    monkeypatch.setattr(P, "_stack_args", lambda i, f: args)
+    monkeypatch.setattr(P, "_banner_layout", lambda i, f: None if f == INNER else "another layout")
+    return P._banner_inside(img, WRAP)
+
+
+def test_the_notice_bar_behind_a_wrapper(monkeypatch):
+    assert wrapped(monkeypatch) == INNER
+
+
+@pytest.mark.parametrize("old, new", [
+    ("r8d, ebx", "r8d, 3"),                                              # not the kind it was given
+    ("rax, qword ptr [rbp + 0x128]", "rax, qword ptr [rbp + 0x120]"),    # not the text
+    ("bl, r8b", "bl, r9b"),
+    ("byte ptr [rdx + 0x14c], 1", "byte ptr [rdx + 0x40], 1"),           # writes where the runtime does
+    ("byte ptr [rdx + 0x14c], 1", "byte ptr [rdx], 1"),
+    ("byte ptr [rdx + 0x14c], 1", "byte ptr [rbp - 0x10], 1"),           # or somewhere in the banner on its stack
+    (hex(INNER), "0x9000"),
+])
+def test_a_wrapper_that_does_more(monkeypatch, old, new):
+    code = [(m, new if o == old else o) for m, o in WRAPPER]
+    assert code != WRAPPER and wrapped(monkeypatch, code) is None
+
+
+def test_a_wrapper_that_is_not_the_only_one(monkeypatch):
+    assert wrapped(monkeypatch, more={0x4000: [("call", hex(INNER)), ("ret", "")]}) is None
+    assert wrapped(monkeypatch, args=5) is None
