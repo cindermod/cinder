@@ -2792,7 +2792,7 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
             continue
         try:
             now = read(sub)
-            if now and now != want and any(d in now.lower() for d in ours) and not any(d in now.lower() for d in others):
+            if isinstance(now, str) and now != want and any(d in now.lower() for d in ours) and not any(d in now.lower() for d in others):
                 write(sub, want)
                 done.append(sub)
         except OSError as e:

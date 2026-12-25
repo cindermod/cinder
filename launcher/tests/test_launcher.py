@@ -2622,6 +2622,13 @@ def test_url_handler_of_another_channels_cinder_stays():
                     assert reg == (dict(zip(before, want.values())) if mine == theirs else before), (mine, path)
 
 
+def test_url_handler_that_is_not_text_stays():
+    """The registry can hold a number, bytes or a list there. The watcher's round goes on."""
+    for value in (5, 0, BUILD.encode(), [BUILD], "", None):
+        reg = {"shell\\open\\command": value, "DefaultIcon": value}
+        assert _url({"url_handler": CMD, "url_icon": ICON}, reg) == ([], []), value
+
+
 def test_url_handler_taken_back_from_stock_discord_cinder_started():
     windows_only("the registry's C:\\ paths are matched with Windows' os.path")
     stock = r'"C:\Users\u\AppData\Local\Discord\phoenix-2.0.7\Discord.exe" --url -- "%1"'
