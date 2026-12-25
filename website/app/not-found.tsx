@@ -5,7 +5,7 @@ import links from '../components/links.json';
 import { hiddenMetadata } from '../components/metadata';
 
 // The server sends this page for every address that doesn't exist, at any depth. So nothing here may have a relative
-// path, and it has to work without a script. No referrer: the address somebody typed goes nowhere.
+// path, and it has to work without a script. No referrer: a link from here doesn't tell the address somebody typed.
 export const metadata = { ...hiddenMetadata('Page not found · Cinder'), referrer: 'no-referrer' as const };
 
 export default function NotFound() {
