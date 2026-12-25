@@ -69,7 +69,7 @@ class SiteTests(unittest.TestCase):
 
     def test_links_of_the_plugin_reference(self):
         blob = 'https://github.com/cindermod/cinder/blob/main/'
-        for link in (blob + 'docs/themes.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
+        for link in (blob + 'docs/install.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
             self.assertTrue(is_docs_link(link), link)
         for link in (blob + 'docs/no-such-file.md', blob + '../x', blob + '/etc/hosts', 'https://example.org/', 'http://github.com/cindermod/cinder/issues'):
             self.assertFalse(is_docs_link(link), link)
