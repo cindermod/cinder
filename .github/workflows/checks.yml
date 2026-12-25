@@ -74,7 +74,7 @@ jobs:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-linux
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,12 +102,30 @@ jobs:
       - name: The runtime builds   # first: some C++ tests link what it made
         if: steps.pick.outputs.build == 'true'
         run: sh runtime/build.sh
-      - name: JS, Python, Linux and scanner tests   # --within: it stops and lists what failed before the job's limit does
-        run: python tools/checks.py run --base "$BASE" --only js,py,sh,cargo --within 30
+      - name: JS, Python and Linux tests   # --within: it stops and lists what failed before the job's limit does. The slowest run took 28 minutes
+        run: python tools/checks.py run --base "$BASE" --only js,py,sh --within 38
       - name: Dry runs of install.sh
         run: |
           python install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
           sh install/tests/run_sh.sh "$RUNNER_TEMP/install-fixtures"
+
+  scanner:      # Rust's tests need nothing of the others, and compiling takes as long as the runner is slow
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-scanner
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The scanner's tests
+        run: python tools/checks.py run --base "$BASE" --only cargo --within 12
 
   windows-python:      # side by side with windows-native: together they take longer than one job should
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
@@ -250,7 +268,7 @@ jobs:
 
   checks:
     if: always()
-    needs: [lint, linux, windows-python, windows-native, windows-install, website]
+    needs: [lint, linux, scanner, windows-python, windows-native, windows-install, website]
     runs-on: ubuntu-24.04
     timeout-minutes: 120     # it may wait for a full run
     permissions:
@@ -263,7 +281,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          [ "$RESULTS" = "success success success success success success" ]
+          [ "$RESULTS" = "success success success success success success success" ]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base }}
         with:

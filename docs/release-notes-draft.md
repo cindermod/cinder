@@ -4,7 +4,7 @@ Cinder adds plugins and themes to Phoenix, Discord’s native desktop app. You c
 
 Cinder is an independent client mod. Client mods are against [Discord’s Terms of Service](https://discord.com/terms) and can put your account at risk.
 
-**Compatibility varies by Discord build.** The installer’s recommended versions, 2.0.102170 on Windows and 2.0.101989 on Linux, have partial support. Some Windows builds lack the Cinder settings page. On Linux, message decorations and slash commands are missing. If a Discord update breaks a plugin, launch Discord normally while you wait for a compatible Cinder update.
+**Compatibility varies by Discord build.** The installer’s recommended versions, 2.0.102170 on Windows and 2.0.102204 on Linux, have partial support. Some Windows builds lack the Cinder settings page. On Linux, message decorations and slash commands are missing. If a Discord update breaks a plugin, launch Discord normally while you wait for a compatible Cinder update.
 
 ## Try Cinder alongside Discord
 
