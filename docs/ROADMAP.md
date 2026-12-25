@@ -89,11 +89,11 @@ Milestones overlap; within each, items are in priority order.
 - **Linux**: the runtime is there and the finders are missing. 159 of Windows' 230
   symbols have no Linux finder (Linux declares 89, macOS 132). The largest gaps, by
   `cinder_symbols.GROUPS`, are: native plugins 53, navigation menus 30, inline decorations 13,
-  notices 7, plugin element sites 7, native pages 7, plugin element clicks 5, REST 5, message menu 4. Navigation
+  plugin element sites 7, native pages 7, plugin element clicks 5, REST 5, message menu 4. Navigation
   itself works on Linux through Phoenix's discord:// handler (#98). Order by how many plugins each
   group unblocks:
   1. message and other context menus;
-  2. toasts and notices;
+  2. toasts and notices (done);
   3. message and member decorations, header and accessories;
   4. composer (drafts, insert text, slash commands);
   5. message clicks and the hover bar;

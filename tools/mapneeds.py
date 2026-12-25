@@ -91,6 +91,7 @@ NEEDS = {
         "text": "paint_line paint_svg #text_run_size",
         "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
         "toasts": "toast_show theme_current smol_str_new",
+        "notices": f"{NOTICES} shown_notice_dismiss global_banner_new smol_str_new",      # the last two: its button
         "modals": f"{MODALS} window_request_frame",
         # routes build their request themselves there, so its future's size stands for rest_request
         "requests": "rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size #rest_opts_size",
@@ -109,7 +110,7 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
+NOT_YET = {("linux", "x64"): {"events": "gateway_ws_next"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
 # limits of the sizes are the runtime's own buffers (win_dims in ui/native_page.cpp).
@@ -162,7 +163,7 @@ NICE = {
     "text_align_x": "icons in text that isn't left-aligned",
     "paint_image #render_image_shift": "pictures in text",
     "#text_paint_app": "nothing: the runtime has another way",
-    "message_notice_new": "the notice bar's colour and button, on the Mac",
+    "message_notice_new": "the notice bar's colour and button on the Mac, and on Linux the notices where Discord draws its old bar (newer Discords have only the new one)",
     "app_refresh_windows": "a setting changed in a window shows late",
     "#request_frame_force": "pages redraw a little late on Linux",
     "ui_task_post #ui_task_run #ui_task_location #ui_task_time": "toasts, windows and redraws wait for Discord's next frame on Linux",

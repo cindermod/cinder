@@ -372,6 +372,39 @@ embed links.
 5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
 6. A channel where links are shown, a direct message and an emoji of the same server: no question.
 
+## Notices in the notice bar (Linux)
+
+Linux, 2.0.101989 or 2.0.102204. The log is `cindercore.log`. Discord has two designs of the bar, and its experiment
+`2026-11-mana-global-banner` picks one; do the steps with both. With the new one the log also says
+`notice: #1 built in the new design, kind 4, with a button`. A plugin for the test:
+
+```js
+import definePlugin from "@utils/types";
+import { NoticeColors, showNotice } from "@api/Notices";
+export default definePlugin({
+    name: "NoticeTest", description: "Shows three notices", authors: [{ name: "Alice", id: 0n }],
+    start() {
+        showNotice({ message: "First notice", buttonText: "Say it", color: NoticeColors.WARNING, callback: () => console.log("NoticeTest: button") });
+        showNotice({ message: "Second notice", color: NoticeColors.DANGER });
+        showNotice({ message: "Second notice", color: NoticeColors.DANGER });
+    },
+});
+```
+
+1. Switch it on: the log has `notice: ready` with nothing after it, and then `notice: #1 is drawn`. The
+   bar at the top of the window shows "First notice" in the colour of a warning (dark
+   orange, a bright one in the new design), with "Say it" and a cross.
+2. "Say it" writes `NoticeTest: button` to the log. The bar stays.
+3. Open another server and a direct message: the bar stays, and the page under it does not jump.
+4. The cross: "Second notice" appears, in red, without a second button. Dismiss it: it comes once more (a
+   notice with the text of the one just closed). Dismiss that as well: the bar goes.
+5. Switch the plugin off and on: "First notice" is there again.
+6. Start a game that can't start, for Discord's own "Failed to launch game": red as always, and its Dismiss
+   closes it. With one of Cinder's notices up, that one is back afterwards.
+7. The new design only: join a voice channel, or do whatever shows another of Discord's own bars. It has
+   its own colour, text and buttons, also while one of Cinder's notices waits.
+8. The log never says `notice: off`.
+
 ## Redraws in Cinder's own windows (Linux)
 
 Linux, 2.0.101989. Don't switch windows during the steps: focusing Discord redraws everything, which

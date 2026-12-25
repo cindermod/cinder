@@ -27,8 +27,14 @@
 //   +0x18: the first button {SmolStr label, Rc<dyn Fn> click: block and vtable, u16 icon (0xffff: none, 0xfffe: there is no
 //   button), u8}; +0x48 the second; +0x149 the kind. Discord copies the Rc and drops its copies, so its block is one of
 //   Cinder's that is never freed.
-// Which design is drawn shows at the first notice. Where a build has both, only the old one is Cinder's: in the new one
-// Cinder's notices become notifications (give_up). A design is used as a whole or not at all, never without its button.
+// Which design is drawn shows at the first notice. Where a build has both, only the old one is Cinder's on Windows: in the
+// new one Cinder's notices become notifications (give_up). A design is used as a whole or not at all, never without its button.
+// Linux (2.0.101686 to 2.0.102204): the same functions with the same arguments, but no String::clone to borrow: the strings
+// come from malloc (rust_alloc), which Phoenix frees them with. Dismiss is shown_notice_dismiss (a, b, App*), which the
+// closures of both designs jump to, and both designs are Cinder's: the finder checks the GlobalBanner's layout on each build.
+//   The banner's id is a SmolStr there, "shown-notice-<text>", and other bars of Discord are made with the same function.
+//   Whether a bar is sliding out is kept under it, so a second notice with the same text, put up as the first is closed,
+//   would stay out of sight: each notice Cinder puts up has a bar with an id of its own.
 // Discord empties the slot when it likes (opening a server is enough), and its own notices go over Cinder's. So Cinder
 // keeps its notices itself (g_notes) and looks at a slot when Discord looks it up: an empty one gets the notice that belongs
 // there (back), one with a notice of Discord's is left alone. A notice ends when the user closes it, when it is taken
@@ -61,7 +67,9 @@
 
 namespace {
 
+#ifndef __linux__
 constexpr uint32_t kRenderRet = 0x641b6ab;   // return address of the renderer's get call (2.0.101321)
+#endif
 const uint8_t* g_render_ret = nullptr;      // per build: symbol shown_notice_render_ret
 
 struct RString { uint64_t cap; const uint8_t* ptr; uint64_t len; };
@@ -70,23 +78,32 @@ struct ShownNotice { RString text; RString key; };
 using Get = uint64_t (*)(void* out, uint64_t a, uint64_t b, void* app);
 using Set = void (*)(uint64_t a, uint64_t b, ShownNotice* v, void* app);
 using Clear = void (*)(const uint64_t* sel, uint8_t flag, void* app);
-using Clone = void (*)(RString* out, const RString* src);
 // It takes 6 arguments; a7 and a8 are passed on in case a new Discord adds some.
 using New = void* (*)(void* out, const char* id, size_t id_len, uint8_t colour, void* text, void* label, uint64_t a7, uint64_t a8);
 using Banner = void* (*)(void* out, void* id, uint8_t kind, uint8_t flag, void* text);
-using Click = void (*)(void* self, void* event, void* window, void* app);
+#ifdef __linux__
+using Alloc = void* (*)(size_t size, size_t align);
+using Dismiss = void (*)(uint64_t a, uint64_t b, void* app);
+#else
+using Clone = void (*)(RString* out, const RString* src);
+using Dismiss = void (*)(void* self, void* event, void* window, void* app);
+#endif
 
 Get g_get_orig = nullptr;
 Set g_set = nullptr;
 Clear g_clear = nullptr;
+#ifdef __linux__
+Alloc g_alloc = nullptr;
+#else
 Clone g_clone = nullptr;
+#endif
 New g_new_orig = nullptr;
 Banner g_banner_orig = nullptr;
-Click g_dismiss_orig = nullptr;
+Dismiss g_dismiss_orig = nullptr;
 uint8_t* g_exe = nullptr;
 std::atomic<bool> g_ok{false};
 std::atomic<bool> g_said_instead{false};        // (notice_was_notified)
-bool g_both = false;                        // this build has both designs
+bool g_both = false;                        // this build has both designs, and only the old one is Cinder's
 
 struct Note {
     uint64_t id;
@@ -120,11 +137,14 @@ struct Slot {
     uint64_t next_at = 0;        // not again before
     int quick = 0;               // how often in a row Discord emptied it soon after
     int said = 0;                // lines in the log about that
+    uint64_t bar_of = 0, bar = 0;   // the notice that was put here last, and the number of its bar (g_bars)
 };
 std::deque<Slot> g_slots;        // one per account scope Cinder had something to do with
+uint64_t g_bars = 0;             // how many bars Cinder's notices had
 AccountsUp g_up{};               // the accounts at this lookup
 thread_local bool t_busy = false;
 thread_local uint64_t t_rendering = 0;   // id of the notice being drawn
+thread_local uint64_t t_rendering_bar = 0;   // and its Slot::bar
 int g_unseen = 0;                // how often in a row neither design's function was called for a notice that was drawn
 NoticeListener g_listener;
 
@@ -161,10 +181,18 @@ Slot& slot_of(uint64_t a, uint64_t b) {
     g_slots.back().b = b;
     return g_slots.back();
 }
+// A String of Phoenix's own.
 RString phoenix_string(const std::string& s) {
+#ifdef __linux__
+    uint8_t* p = s.empty() ? nullptr : (uint8_t*)g_alloc(s.size(), 1);
+    if (!p) return {0, (const uint8_t*)1, 0};   // an empty one has no memory
+    memcpy(p, s.data(), s.size());
+    return {s.size(), p, s.size()};
+#else
     RString fake{s.size(), (const uint8_t*)s.data(), s.size()}, out{};
     g_clone(&out, &fake);
     return out;
+#endif
 }
 
 // Takes what ended out of every slot it is in.
@@ -328,8 +356,8 @@ void say_drawn(uint64_t id) {
     vp_log("notice: #%llu is drawn", (unsigned long long)id);
 }
 
-// Discord looked this account's slot up, and it held that notice. Puts the one there that belongs there, for the next frame.
-void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
+// Discord looked this account's slot up, and it held that notice. Puts the one there that belongs there: true.
+bool looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
     Slot& s = slot_of(a, b);
     const uint64_t now = GetTickCount64();
     g_up = cinder_js_accounts_up();
@@ -339,13 +367,13 @@ void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
         s.id = 0;
         s.next_at = 0;
         say_waiting(s, true);
-        return;
+        return false;
     }
     if (what == Holds::nothing && s.id) {
         const uint64_t gone = s.id;
         if (!lost(s, now)) {
             if (g_listener) g_listener(gone, "gone");
-            return;
+            return false;
         }
     }
     if (what == Holds::ours) s.id = id;
@@ -359,10 +387,14 @@ void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
                 g_ended.push_back(s.id);
                 g_pending = true;
             }
-            return;
+            return false;
         }
-        if (p->id == s.id && !p->fresh) return;
-        if (!p->fresh && now < s.next_at) return;
+        if (p->id == s.id && !p->fresh) return false;
+        if (!p->fresh && now < s.next_at) return false;
+        if (p->fresh || s.bar_of != p->id) {   // (one that Discord took out keeps its bar)
+            s.bar_of = p->id;
+            s.bar = ++g_bars;
+        }
         if (p->fresh) {
             s.quick = 0;
             for (Note& f : g_notes) {   // (older ones that were never up wait behind it now)
@@ -382,6 +414,7 @@ void looked_up(uint64_t a, uint64_t b, Holds what, uint64_t id, void* app) {
     s.put_at = now;
     vp_log("notice: shown #%llu", (unsigned long long)n.id);
     native_page_request_redraw();
+    return true;
 }
 
 uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
@@ -396,14 +429,25 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
     if ((uint8_t*)_ReturnAddress() == g_render_ret) {
         g_unseen = t_rendering ? g_unseen + 1 : 0;
         t_rendering = id;
-        if (id) say_drawn(id);
+        if (id) {
+            const Slot* s = find_slot(a, b);
+            t_rendering_bar = s ? s->bar : 0;
+            say_drawn(id);
+        }
         if (g_unseen >= 3) give_up("Discord draws its bar in a way this Cinder doesn't know");
         else if (g_unseen) native_page_request_redraw();   // it is there without its button: don't wait for the next drawing to be sure
         cinder_js_notice_scope(a, b);
     }
     if (!t_busy && app) {
         t_busy = true;
-        looked_up(a, b, what, id, app);
+        const bool put = looked_up(a, b, what, id, app);
+#ifdef __linux__
+        // Discord had emptied the slot, as each time another place is opened. It gets the notice at once: without it, the bar
+        // would be gone for one frame and the page would jump. (The empty value owns nothing; the renderer is never told of one.)
+        if (put && what == Holds::nothing && (uint8_t*)_ReturnAddress() != g_render_ret) r = g_get_orig(out, a, b, app);
+#else
+        (void)put;
+#endif
         t_busy = false;
     }
     return r;
@@ -442,7 +486,27 @@ RcBlock* rc_block(uint64_t id) {
 // Vencord's colours in the kinds of the new design: 0 connected (green), 3 critical, 4 warning, 5 info.
 uint8_t banner_kind(int colour) { return colour == 4 ? 3 : colour == 3 ? 4 : colour == 8 ? 0 : 5; }
 
+#ifdef __linux__
+// Whether that id (a SmolStr) is the shown notice's.
+bool shown_notice_id(const uint8_t* s) {
+    static constexpr char kId[] = "shown-notice-";
+    const uint8_t* p = s[0] < 24 ? s + 1 : s[0] == 24 ? *(const uint8_t* const*)(s + 8) : s[0] == 25 ? *(const uint8_t* const*)(s + 8) + 16 : nullptr;
+    const uint64_t n = s[0] < 24 ? s[0] : *(const uint64_t*)(s + 16);
+    return p && n >= sizeof kId - 1 && memcmp(p, kId, sizeof kId - 1) == 0;
+}
+void own_id(void* id) {
+    const std::string own = "cinder-notice-" + std::to_string(t_rendering_bar);
+    alignas(8) uint8_t made[24];
+    if (!cinder_smolstr_make(made, own.data(), own.size())) return;
+    cinder_smolstr_drop(id);   // (it was moved here)
+    memcpy(id, made, 24);
+}
+#endif
+
 void* hook_banner(void* out, void* id, uint8_t kind, uint8_t flag, void* text) {
+#ifdef __linux__
+    if (t_rendering && !shown_notice_id((const uint8_t*)id)) return g_banner_orig(out, id, kind, flag, text);
+#endif
     const uint64_t mine = t_rendering;
     t_rendering = 0;
     int colour = -1;
@@ -463,6 +527,9 @@ void* hook_banner(void* out, void* id, uint8_t kind, uint8_t flag, void* text) {
         return r;
     }
     kind = banner_kind(colour);
+#ifdef __linux__
+    own_id(id);
+#endif
     void* r = g_banner_orig(out, id, kind, flag, text);
     uint8_t* b = (uint8_t*)out;
     uint16_t icon;
@@ -510,19 +577,16 @@ void* hook_new(void* out, const char* id, size_t id_len, uint8_t colour, void* t
     return r;
 }
 
-void hook_dismiss(void* self, void* event, void* window, void* app) {
-    Slot* s = find_slot(((uint64_t*)self)[0], ((uint64_t*)self)[1]);
-    if (!s || !s->id) {   // Phoenix's own notice. It looks the slot up and then empties it: nothing goes in between
-        t_busy = true;
-        g_dismiss_orig(self, event, window, app);
-        t_busy = false;
-        return;
-    }
+// Dismiss was pressed in the bar of that scope. false: it isn't Cinder's notice.
+bool dismissed(uint64_t a, uint64_t b, void* app) {
+    Slot* s = find_slot(a, b);
+    if (!s || !s->id) return false;
     uint64_t id = s->id;
     uint64_t sel[3] = {1, s->a, s->b};
     s->id = 0;
     s->quick = 0;
     s->next_at = 0;
+    s->bar_of = 0;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (Note* n = find_note(id); n && n->stay == NoticeStay::each_account) s->closed = id;   // in the others it is still up
@@ -535,7 +599,25 @@ void hook_dismiss(void* self, void* event, void* window, void* app) {
     g_clear(sel, 0, app);
     vp_log("notice: #%llu closed", (unsigned long long)id);
     if (g_listener) g_listener(id, "close");
+    return true;
 }
+
+// Phoenix's own notice: it looks the slot up and then empties it, and nothing goes in between.
+#ifdef __linux__
+void hook_dismiss(uint64_t a, uint64_t b, void* app) {
+    if (dismissed(a, b, app)) return;
+    t_busy = true;
+    g_dismiss_orig(a, b, app);
+    t_busy = false;
+}
+#else
+void hook_dismiss(void* self, void* event, void* window, void* app) {
+    if (dismissed(((uint64_t*)self)[0], ((uint64_t*)self)[1], app)) return;
+    t_busy = true;
+    g_dismiss_orig(self, event, window, app);
+    t_busy = false;
+}
+#endif
 
 bool hook(const char* name, uint8_t* target, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(target, detour, orig);
@@ -548,15 +630,24 @@ bool hook(const char* name, uint8_t* target, void* detour, void** orig) {
 bool notice_install(uint8_t* exe) {
     g_exe = exe;
     g_render_ret = cinder_symbol_opt("shown_notice_render_ret");
-    if (!g_render_ret) g_render_ret = exe + kRenderRet;
     uint8_t* get = cinder_symbol_opt("shown_notice_get");
     g_set = (Set)cinder_symbol_opt("shown_notice_set");
     g_clear = (Clear)cinder_symbol_opt("shown_notice_clear");
-    g_clone = (Clone)cinder_symbol_opt("string_clone");
     uint8_t* mnew = cinder_symbol_opt("message_notice_new");
     uint8_t* bnew = cinder_symbol_opt("global_banner_new");
+#ifdef __linux__
+    const char* dismiss_name = "shown_notice_dismiss";
+    uint8_t* dismiss = cinder_symbol_opt("shown_notice_dismiss");
+    g_alloc = (Alloc)cinder_symbol_opt("rust_alloc");
+    const bool rest = g_alloc && g_render_ret;
+#else
+    const char* dismiss_name = "shown_notice_dismiss_click";
     uint8_t* dismiss = cinder_symbol_opt("shown_notice_dismiss_click");
-    if (!get || !g_set || !g_clear || !g_clone || !dismiss) {
+    if (!g_render_ret) g_render_ret = exe + kRenderRet;
+    g_clone = (Clone)cinder_symbol_opt("string_clone");
+    const bool rest = g_clone != nullptr;
+#endif
+    if (!get || !g_set || !g_clear || !rest || !dismiss) {
         vp_log("notice: Phoenix's notice bar not found on this build, notices fall back to notifications");
         return false;
     }
@@ -564,10 +655,12 @@ bool notice_install(uint8_t* exe) {
         vp_log("notice: off, message_notice_new and global_banner_new are missing, notices fall back to notifications");
         return false;
     }
+#ifndef __linux__
     g_both = mnew && bnew;
+#endif
     HookUnit unit;   // all of them or none
     if (!hook("shown_notice_get", get, (void*)&hook_get, (void**)&g_get_orig) ||
-        !hook("shown_notice_dismiss_click", dismiss, (void*)&hook_dismiss, (void**)&g_dismiss_orig) ||
+        !hook(dismiss_name, dismiss, (void*)&hook_dismiss, (void**)&g_dismiss_orig) ||
         (mnew && !hook("message_notice_new", mnew, (void*)&hook_new, (void**)&g_new_orig)) ||
         (bnew && !hook("global_banner_new", bnew, (void*)&hook_banner, (void**)&g_banner_orig))) {
         cinder_hooks_unit_fail();
@@ -578,7 +671,7 @@ bool notice_install(uint8_t* exe) {
     // One that doesn't go in after all takes the others out again. Then Discord's bar is its own.
     for (uint8_t* target : {get, dismiss, mnew, bnew})
         if (target) cinder_hooks_when_out(target, [] { give_up("one of its hooks didn't go in"); });
-    vp_log("notice: ready%s", mnew ? "" : " (new design)");
+    vp_log("notice: ready%s", !mnew ? " (new design)" : !bnew ? " (old design)" : "");
     return true;
 }
 

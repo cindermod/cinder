@@ -2,8 +2,10 @@
 // and the bar shows the slot of the account that is up. A notice left in one account must not hide the
 // warning that stays in another, and closing one must leave the other's alone. Discord empties a slot when it likes, and
 // its own notice goes first. Symbols, MinHook, Phoenix's functions and the clock are stubbed below.
-// Its argument says what Discord's build is like: none: the old design; new: only the new one; both: it has both and draws
-// the new one; unknown: it draws one that Cinder doesn't know; parts: something is missing or a hook doesn't go in.
+// Its argument says what Discord's build is like: none: the old design; drawn: the same in the new one; new: only the new
+// one, byte for byte; both: it has both and draws the new one; unknown: it draws one that Cinder doesn't know; parts:
+// something is missing or a hook doesn't go in.
+// Built twice: as on Linux and, with NOTICE_AS_ON_WINDOWS, what Windows compiles (its strings, its Dismiss closure).
 //   sh test/notice_native_test.sh   (from runtime/; Linux)
 #include "core/connections.h"   // (before windows.h, which defines max)
 #include <windows.h>
@@ -13,13 +15,31 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
+#include <atomic>
+#include <deque>
 #include <map>
+#include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
+#include "core/hook_batch.h"
+#include "core/js.h"
+#include "core/log.h"
+#include "core/notice.h"
+#include "core/notify.h"
+#include "core/seh.h"
+#include "core/smolstr.h"
+#include "core/symbols.h"
+#include "core/utf8_text.h"
+#include "ui/native_page.h"
 static uint64_t g_now = 1000000;
 static uint64_t test_clock() { return g_now; }
 #define GetTickCount64 test_clock
+#ifdef NOTICE_AS_ON_WINDOWS
+#undef __linux__   // (every header is in already)
+#endif
 #include "core/notice.cpp"
 
 #ifdef _MSC_VER
@@ -57,12 +77,55 @@ static int g_sets = 0;
 static void phoenix_set(uint64_t a, uint64_t b, ShownNotice* v, void*) {
     g_sets++;
     g_slot[{a, b}] = {std::string((const char*)v->text.ptr, v->text.len), std::string((const char*)v->key.ptr, v->key.len)};
+#ifdef __linux__
+    for (RString* x : {&v->text, &v->key}) if (x->cap) free((void*)x->ptr);   // (moved here; an empty one has no memory)
+#endif
 }
 static void phoenix_clear(const uint64_t* sel, uint8_t, void*) { g_slot.erase({sel[1], sel[2]}); }
 static std::vector<std::string*> g_strings;   // (freed at the end: the slots copy them)
+#ifdef __linux__
+static void* phoenix_alloc(size_t size, size_t) { return malloc(size); }
+#else
 static void phoenix_clone(RString* out, const RString* src) {
     g_strings.push_back(new std::string((const char*)src->ptr, src->len));
     *out = {src->len, (const uint8_t*)g_strings.back()->data(), src->len};
+}
+#endif
+// A SmolStr: up to 23 bytes inline, else an Arc<str>.
+static int g_arcs = 0;
+bool cinder_smolstr_make(void* out, const char* p, size_t n) {
+    if (!g_smolstr) return false;
+    uint8_t* o = (uint8_t*)out;
+    memset(o, 0, 24);
+    if (n <= 23) {
+        o[0] = (uint8_t)n;
+        memcpy(o + 1, p, n);
+        return true;
+    }
+    auto* arc = (uint64_t*)malloc(16 + n);
+    arc[0] = arc[1] = 1;
+    memcpy(arc + 2, p, n);
+    o[0] = 25;
+    memcpy(o + 8, &arc, 8);
+    memcpy(o + 16, &n, 8);
+    g_arcs++;
+    return true;
+}
+void cinder_smolstr_drop(void* s) {
+    if (*(uint8_t*)s != 25) return;
+    void* arc;
+    memcpy(&arc, (uint8_t*)s + 8, 8);
+    free(arc);
+    g_arcs--;
+}
+static std::string smol(const void* s) {
+    const uint8_t* b = (const uint8_t*)s;
+    if (b[0] <= 23) return std::string((const char*)b + 1, b[0]);
+    const uint8_t* arc;
+    size_t n;
+    memcpy(&arc, b + 8, 8);
+    memcpy(&n, b + 16, 8);
+    return std::string((const char*)arc + 16, n);
 }
 static uint64_t g_extra[2];
 static void* phoenix_new(void* out, const char*, size_t, uint8_t colour, void*, void*, uint64_t a7, uint64_t a8) {
@@ -75,7 +138,9 @@ static void* phoenix_new(void* out, const char*, size_t, uint8_t colour, void*, 
 }
 // GlobalBanner's constructor, 0x150 bytes: no buttons, and what was asked for.
 static uint16_t g_no_button = 0xfffe;
-static void* phoenix_banner(void* out, void*, uint8_t kind, uint8_t flag, void*) {
+static std::string g_banner_id;   // what the last one was made with
+static void* phoenix_banner(void* out, void* id, uint8_t kind, uint8_t flag, void*) {
+    if (id) g_banner_id = smol(id);
     uint8_t* b = (uint8_t*)out;
     memset(b, 0xaa, 0x150);
     memcpy(b + 0x40, &g_no_button, 2);
@@ -87,7 +152,11 @@ static void* phoenix_banner(void* out, void*, uint8_t kind, uint8_t flag, void*)
 }
 static std::vector<std::string> g_notified;
 void cinder_notify(const std::string&, const std::string& body, std::function<void()>) { g_notified.push_back(body); }
+#ifdef __linux__
+static void phoenix_dismiss(uint64_t a, uint64_t b, void*);
+#else
 static void phoenix_dismiss(void* self, void*, void*, void*);
+#endif
 static std::string g_log;
 void vp_log(const char* f, ...) {
     char line[300];
@@ -105,18 +174,21 @@ static int logged(const std::string& text) {
 }
 static int g_redraws = 0;
 void native_page_request_redraw() { g_redraws++; }
-bool cinder_smolstr_make(void* out, const char* p, size_t n) {
-    if (!g_smolstr) return false;
-    memset(out, 0, 24);
-    memcpy(out, p, n < 23 ? n : 23);
-    return true;
-}
+static std::string g_missing;   // a symbol this build doesn't have
 uint8_t* cinder_symbol_opt(const char* name) {
     const std::string n = name;
+    if (n == g_missing) return nullptr;
+#ifdef __linux__
+    if (n == "rust_alloc") return (uint8_t*)&phoenix_alloc;
+    if (n == "shown_notice_dismiss") return f_dismiss;
+#else
+    if (n == "string_clone") return (uint8_t*)&phoenix_clone;
+    if (n == "shown_notice_dismiss_click") return f_dismiss;
+#endif
     return n == "shown_notice_get" ? f_get : n == "shown_notice_set" ? (uint8_t*)&phoenix_set
-         : n == "shown_notice_clear" ? (uint8_t*)&phoenix_clear : n == "string_clone" ? (uint8_t*)&phoenix_clone
+         : n == "shown_notice_clear" ? (uint8_t*)&phoenix_clear
          : n == "message_notice_new" ? (g_has_old ? f_new : nullptr)
-         : n == "global_banner_new" ? (g_has_new ? f_banner : nullptr) : n == "shown_notice_dismiss_click" ? f_dismiss
+         : n == "global_banner_new" ? (g_has_new ? f_banner : nullptr)
          : n == "shown_notice_render_ret" ? g_bar_call : nullptr;
 }
 static std::map<void*, void*> g_hooks;
@@ -174,16 +246,36 @@ static NOINLINE bool list_has(uint64_t a, uint64_t b) {
     return n.text.cap != kNone;
 }
 // The Dismiss click of a notice of Discord's own: looks it up, then empties the slot.
-static void phoenix_dismiss(void* self, void*, void*, void*) {
-    const uint64_t* s = (const uint64_t*)self;
+static void own_dismissal(uint64_t a, uint64_t b) {
     g_own_dismissals++;
-    list_has(s[0], s[1]);
-    g_slot.erase({s[0], s[1]});
+    list_has(a, b);
+    g_slot.erase({a, b});
 }
+#ifdef __linux__
+static void phoenix_dismiss(uint64_t a, uint64_t b, void*) { own_dismissal(a, b); }
+#else
+static void phoenix_dismiss(void* self, void*, void*, void*) { own_dismissal(((uint64_t*)self)[0], ((uint64_t*)self)[1]); }
+#endif
 
 struct Account { uint64_t a, b; };
 static const Account A{1, 10}, B{1, 20};
 struct Bar { std::string text, button; int colour = -1; void* data = nullptr; void* const* vtable = nullptr; };
+
+// The new design's bar for that text, as the renderer makes it: red, under an id made from the text.
+static void* make_banner(uint8_t* banner, const std::string& text, uint8_t flag = 1) {
+    const std::string stock = "shown-notice-" + text;
+    alignas(8) uint8_t id[24];
+    const bool had = g_smolstr;
+    g_smolstr = true;   // (Discord's own is always there)
+    cinder_smolstr_make(id, stock.data(), stock.size());
+    g_smolstr = had;
+    void* r = ((void* (*)(void*, void*, uint8_t, uint8_t, void*))g_hooks.at(f_banner))(banner, id, 3, flag, nullptr);
+    cinder_smolstr_drop(id);   // (what it was moved to)
+    return r;
+}
+static bool g_new_bar = false;                   // look() draws the new design
+static std::set<std::string> g_slid_out;         // ids whose bar was closed: they stay out of sight
+static std::map<std::pair<uint64_t, uint64_t>, std::string> g_drawn;   // the id of the bar that is up
 
 // Draws the bar of an account a few frames long; what it shows then. The renderer is only called for a slot with a notice.
 static Bar look(Account who) {
@@ -194,13 +286,33 @@ static Bar look(Account who) {
         ShownNotice n;
         renderer_get((get_t)g_hooks.at(f_get), &n, who.a, who.b);
         if (n.text.cap == kNone) continue;
+        const std::string text((const char*)n.text.ptr, n.text.len);
+        if (g_new_bar) {
+            alignas(8) uint8_t b[0x150];
+            make_banner(b, text);
+            g_drawn[{who.a, who.b}] = g_banner_id;
+            if (g_slid_out.count(g_banner_id)) continue;
+            bar.text = text;
+            bar.colour = b[0x149] == 3 ? 4 : b[0x149] == 4 ? 3 : b[0x149];   // as the old design's
+            uint16_t icon;
+            memcpy(&icon, b + 0x40, 2);
+            if (icon == 0xfffe) continue;
+            bar.button = smol(b + 0x18);
+            cinder_smolstr_drop(b + 0x18);
+            uint8_t* rc;
+            memcpy(&rc, b + 0x30, 8);
+            bar.data = rc + 0x10;
+            memcpy(&bar.vtable, b + 0x38, 8);
+            continue;
+        }
         alignas(8) uint8_t m[0x98];
         ((new_t)g_hooks.at(f_new))(m, "id", 2, 4, nullptr, nullptr, 7, 8);   // (two more than Phoenix has now)
         CHECK(g_extra[0] == 7 && g_extra[1] == 8);
-        bar.text.assign((const char*)n.text.ptr, n.text.len);
+        bar.text = text;
         bar.colour = m[0];
         if (m[0x58] != 0xff) {
-            bar.button = (const char*)m + 0x58;
+            bar.button = smol(m + 0x58);
+            cinder_smolstr_drop(m + 0x58);
             memcpy(&bar.data, m + 0x70, 8);
             memcpy(&bar.vtable, m + 0x78, 8);
         }
@@ -208,8 +320,15 @@ static Bar look(Account who) {
     return bar;
 }
 static void dismiss(Account who) {
+    auto it = g_slot.find({who.a, who.b});
+    if (g_new_bar && it != g_slot.end() && !it->second.key.empty()) g_slid_out.insert(g_drawn[{who.a, who.b}]);
+#ifdef __linux__
+    static int app;
+    ((Dismiss)g_hooks.at(f_dismiss))(who.a, who.b, &app);
+#else
     uint64_t self[2] = {who.a, who.b};
     ((click_t)g_hooks.at(f_dismiss))(self, nullptr, nullptr, nullptr);
+#endif
 }
 static void press(const Bar& bar) { if (bar.vtable) ((click_t)bar.vtable[5])(bar.data, nullptr, nullptr, nullptr); }
 
@@ -318,6 +437,7 @@ static void one_account() {
 }
 
 static int finish() {
+    CHECK(g_arcs == 0);
     for (std::string* s : g_strings) delete s;
     printf("notice_native: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
@@ -330,7 +450,7 @@ static bool banner_of(Account who, uint8_t* banner, std::string* text) {
     renderer_get((get_t)g_hooks.at(f_get), &n, who.a, who.b);
     if (n.text.cap == kNone) return false;
     text->assign((const char*)n.text.ptr, n.text.len);
-    void* r = ((void* (*)(void*, void*, uint8_t, uint8_t, void*))g_hooks.at(f_banner))(banner, nullptr, 3, 1, nullptr);
+    void* r = make_banner(banner, *text);
     CHECK(r == banner && banner[0x14a] == 1);
     return true;
 }
@@ -361,7 +481,7 @@ static int new_design() {
         CHECK(banner_of(A, b, &text) && text == "one" && b[0x149] == kind);
         uint16_t icon;
         memcpy(&icon, b + 0x40, 2);
-        CHECK(std::string((const char*)b + 0x18) == "Open" && icon == 0xffff && b[0x42] == 0);
+        CHECK(smol(b + 0x18) == "Open" && icon == 0xffff && b[0x42] == 0);
         press_banner(b);
         CHECK(events() == "1 button");
         // nothing else was written
@@ -386,8 +506,13 @@ static int new_design() {
     CHECK(banner_of(A, b, &text) && text == "two");
     phoenix_banner(plain, nullptr, 3, 1, nullptr);
     CHECK(!memcmp(plain, b, 0x150) && logged("notice: #2 built in the new design, kind 3, without a button") == 1);
+#ifdef __linux__
+    CHECK(g_banner_id.rfind("cinder-notice-", 0) == 0);
+#else
+    CHECK(g_banner_id == "shown-notice-two");
+#endif
     g_slot[{B.a, B.b}] = {"Failed to launch game", ""};
-    CHECK(banner_of(B, b, &text) && text == "Failed to launch game" && !memcmp(plain, b, 0x150));
+    CHECK(banner_of(B, b, &text) && text == "Failed to launch game" && !memcmp(plain, b, 0x150) && g_banner_id == "shown-notice-Failed to launch game");
 
     // The bar has another form: it stays as Discord made it, and Cinder's notices go where they can be seen
     reset_slots();
@@ -423,6 +548,17 @@ static int other_design(bool known) {
         std::string text;
         g_slot[{B.a, B.b}] = {"Failed to launch game", ""};
         CHECK(banner_of(B, b, &text) && notice_available());   // Discord's own tells nothing yet
+#ifdef __linux__
+        // Both are Cinder's there: the experiment may change what is drawn at any time
+        CHECK(banner_of(A, b, &text) && b[0x149] == 5 && smol(b + 0x18) == "Open");
+        press_banner(b);
+        CHECK(events() == "1 button" && look(A).button == "Open" && notice_available() && logged("notice: off") == 0);
+        CHECK(logged("notice: ready\n") == 1);
+        dismiss(A);
+        CHECK(events() == "1 close" && look(A).text.empty());
+        (void)plain;
+        return finish();
+#endif
         CHECK(banner_of(A, b, &text));
         phoenix_banner(plain, nullptr, 3, 1, nullptr);
         CHECK(!memcmp(plain, b, 0x150));
@@ -450,6 +586,17 @@ static int missing_parts() {
     g_has_old = false;
     CHECK(!notice_install(f_get) && !notice_available() && g_hooks.empty() && logged("notice: off, message_notice_new and global_banner_new are missing") == 1);
     g_has_old = g_has_new = true;
+#ifdef __linux__
+    const std::vector<std::string> needed = {"shown_notice_get", "shown_notice_set", "shown_notice_clear", "shown_notice_dismiss", "shown_notice_render_ret", "rust_alloc"};
+#else
+    const std::vector<std::string> needed = {"shown_notice_get", "shown_notice_set", "shown_notice_clear", "shown_notice_dismiss_click", "string_clone"};
+#endif
+    for (const std::string& name : needed) {
+        g_missing = name;
+        g_log.clear();
+        CHECK(!notice_install(f_get) && !notice_available() && g_hooks.empty() && logged("not found on this build, notices fall back to notifications") == 1);
+    }
+    g_missing.clear();
     int failed = 0;
     for (void* target : {(void*)f_get, (void*)f_new, (void*)f_banner, (void*)f_dismiss}) {
         g_refused = target;
@@ -462,14 +609,67 @@ static int missing_parts() {
     return finish();
 }
 
+#ifdef __linux__
+// Only one design's function was found. The other one is drawn: nothing of Cinder's gets into another bar of Discord's that
+// is made with the function that is there, and the notices become notifications.
+static int one_design_found() {
+    g_has_old = false;
+    g_has_new = true;
+    CHECK(notice_install(f_get) && logged("notice: ready (new design)\n") == 1);
+    notice_set_listener([](uint64_t id, const char* what) { g_events.push_back(std::to_string(id) + " " + what); });
+    notice_show(1, "one", "Open", 5);
+    list_has(A.a, A.b);
+    for (int frame = 0; frame < 4; frame++) {
+        CHECK(notice_available());
+        ShownNotice n;
+        renderer_get((get_t)g_hooks.at(f_get), &n, A.a, A.b);
+        for (const std::string other : {"voice", "shown-noticf-one of more than 23 bytes", "a voice call of more than 23 bytes"}) {
+            alignas(8) uint8_t id[24], b[0x150], plain[0x150];
+            cinder_smolstr_make(id, other.data(), other.size());
+            ((void* (*)(void*, void*, uint8_t, uint8_t, void*))g_hooks.at(f_banner))(b, id, 1, 0, nullptr);
+            phoenix_banner(plain, nullptr, 1, 0, nullptr);
+            CHECK(!memcmp(plain, b, 0x150) && g_banner_id == other);
+            cinder_smolstr_drop(id);
+        }
+    }
+    CHECK(!notice_available() && events() == "1 off" && logged("notice: off, Discord draws its bar in a way") == 1);
+    return finish();
+}
+#endif
+
 int main(int argc, char** argv) {
     renderer_get(&probe, nullptr, 0, 0);
-    if (argc > 1) {
+    if (argc > 1 && std::string(argv[1]) == "drawn") {
+        g_new_bar = g_has_new = true;
+        g_has_old = false;
+    } else if (argc > 1) {
         const std::string mode = argv[1];
+#ifdef __linux__
+        if (mode == "one") return one_design_found();
+#endif
         return mode == "new" ? new_design() : mode == "both" ? other_design(true) : mode == "unknown" ? other_design(false) : mode == "parts" ? missing_parts() : 2;
     }
     CHECK(notice_install(f_get));
     notice_set_listener([](uint64_t id, const char* what) { g_events.push_back(std::to_string(id) + " " + what); });
+
+#ifdef __linux__
+    if (g_new_bar) {   // the same bar in each frame, another one for the next notice with that text, and a long button
+        const std::string longer(60, 'y');
+        notice_show(1, "one", longer, 5);
+        CHECK(look(A).button == longer);
+        const std::string first = g_banner_id;
+        CHECK(look(A).button == longer && g_banner_id == first && first != "shown-notice-one");
+        g_slot.erase({A.a, A.b});   // another place is opened: no frame without the bar, and it is the same one
+        CHECK(list_has(A.a, A.b) && look(A).button == longer && g_banner_id == first);
+        notice_show(2, "one", "", 5);
+        dismiss(A);
+        CHECK(look(A).text == "one" && g_banner_id != first);
+        notice_show(3, "a text that makes Discord's id too long to lie in the value", "", 5);
+        const int arcs = g_arcs;
+        CHECK(look(A).text.size() > 23 && g_arcs == arcs);   // Discord's id was dropped
+        reset();
+    }
+#endif
 
     // One account, as before: text, colour, button, close
     notice_show(1, "one", "Open", 5);
@@ -749,7 +949,11 @@ int main(int argc, char** argv) {
     g_log.clear();
     notice_show(1, "one", "", 5, NoticeStay::any_account);
     CHECK(logged("notice: #1 waits for the bar") == 1 && logged("notice: shown") == 0);
+#ifdef __linux__
+    CHECK(list_has(A.a, A.b));    // (the look-up that put it there gets it)
+#else
     CHECK(!list_has(A.a, A.b));   // (the look-up that put it there was told what was there before)
+#endif
     CHECK(logged("notice: shown #1") == 1 && logged("is drawn") == 0);
     CHECK(look(A).text == "one" && look(A).text == "one");
     CHECK(logged("notice: #1 is drawn") == 1);

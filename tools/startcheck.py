@@ -65,6 +65,7 @@ LINES = {
         "modals": (("modal: ready",), ("modals off",)),
         "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
+        "notices": (("notice: ready",), ("notices fall back to notifications",)),
         "requests": REQUESTS,
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
     },
@@ -97,6 +98,8 @@ IN_GROUPS = {"win": {
     "requests": ("rest_future_poll", "rest_future_drop", "rest_encode_body"),
     "emojimenu": ("menu_emoji_open", "menu_emoji_click"),
     "voicerows": ("channel_list_label",),
+}, "linux": {
+    "notices": ("shown_notice_get", "shown_notice_dismiss", "message_notice_new", "global_banner_new"),
 }}
 STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
