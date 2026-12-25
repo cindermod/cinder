@@ -22,7 +22,8 @@ Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
 All assets are local. About links to the team’s profiles and Developers links
 to the source and docs. The Discord invite is in the header, the footer and on a few
-pages; its address is in `components/links.json`. External links contact a third party only when followed.
+pages; its address is in `components/links.json`. So is `board`, the address of the todo board for
+`/contributing`. While that is empty, the page mentions the board without a link. External links contact a third party only when followed.
 Install suggests a desktop using local browser information. An explicit platform
 link wins. Method selection works with native radio buttons even without scripts.
 The home page inlines lookout.svg so night.css can animate its layers together.
@@ -36,6 +37,12 @@ metadata. Pages that nobody should find use `hiddenMetadata()`. The words under
 `released` replace the others when `components/release.json` says so.
 `seo.py` makes sitemap.txt, robots.txt and the structured data from it, and
 check_export.py compares them with the finished pages.
+
+The main heading of a page needs text, a picture alone isn't enough. `/library` is the one page about the plugins,
+with a section for each. Google calls many similar pages made for searches
+[doorway abuse](https://developers.google.com/search/docs/essentials/spam-policies), so improve that page
+instead of making one per plugin. It lists the plugins that are in the tag of the version in `release.json`. The list of
+missing plugins on `/vencord` comes from PROGRESS.md (❌ and ⌛).
 
 `node pictures.mjs` draws the link preview pictures into `static/`. Commit the
 result. Discord and others keep a picture for a while, so a new one shows

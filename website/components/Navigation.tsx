@@ -12,8 +12,8 @@ export default function Navigation() {
     .replace(/^\/index$/, '/');
   function current(route: string) {
     if (path === route) return 'page';
-    if (route === '/docs' && path.startsWith('/docs-')) return 'true';
-    if (route === '/developers' && (path === '/learn' || path.startsWith('/dev-'))) return 'true';
+    // The course, the chapters and the plugin reference belong to Developers.
+    if (route === '/developers' && /^\/(learn$|dev-|docs$|docs-)/.test(path)) return 'true';
   }
   return (
     <header>
@@ -35,11 +35,6 @@ export default function Navigation() {
         {!hidden.has('developers') && (
           <a href="/developers" aria-current={current('/developers')}>
             Developers
-          </a>
-        )}
-        {!hidden.has('docs') && (
-          <a href="/docs" aria-current={current('/docs')}>
-            Docs
           </a>
         )}
         {!hidden.has('security') && (

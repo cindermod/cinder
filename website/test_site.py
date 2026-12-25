@@ -11,7 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import PreviewCheck, check_ids, check_names, check_release, check_systems, is_docs_link
+from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_release, check_systems,
+                          is_docs_link)
 
 
 class SiteTests(unittest.TestCase):
@@ -67,6 +68,21 @@ class SiteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not out'):
                 check_systems('install.html', other, plan)
 
+    def test_docs_belong_to_developers(self):
+        def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
+            return f'<nav><a href="/developers"{current}>Developers</a>{menu}</nav>{more}<footer>{footer}</footer>'
+        here, entry = ' aria-current="true"', '<a href="/docs">Open</a>'
+        for page in ('docs.html', 'docs-files.html', 'dev-events.html', 'learn.html'):
+            check_menu(page, html(here))
+            with self.assertRaisesRegex(ValueError, 'not marked'):
+                check_menu(page, html())
+        check_menu('index.html', html())
+        check_menu('developers.html', html(here, more=entry))
+        for page, text, message in [('index.html', html(here), 'is marked'), ('index.html', html(menu=entry), 'no entry'),
+                                    ('index.html', html(footer=''), 'no link'), ('developers.html', html(here), 'no link')]:
+            with self.assertRaisesRegex(ValueError, message):
+                check_menu(page, text)
+
     def test_links_of_the_plugin_reference(self):
         blob = 'https://github.com/cindermod/cinder/blob/main/'
         for link in (blob + 'docs/install.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
@@ -111,7 +127,8 @@ class SiteTests(unittest.TestCase):
             constants = Path(tmp) / 'js/@utils/constants.js'
             constants.parent.mkdir(parents=True)
             constants.write_text('const known = {\n    Dave: { name: "Dave", id: 100000000000000004n },\n};\n')
-            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
+            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'in_release', return_value=None), \
+                    mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
                 authors, credited = build.plugin_authors([(name, '', {}) for name in forms])
                 ids = build.discord_ids()
         self.assertEqual(set(authors.values()), {'Alice', 'Bob', 'Carol', 'Dave', 'Eve'})
@@ -168,7 +185,8 @@ class SiteTests(unittest.TestCase):
 
     def test_unfamiliar_notes(self):
         good = 'definePlugin({\n    privacy: [\n        { text: "Sends it.", contacts: ["a.example"] },\n    ],\n    security: [],\n});\n'
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'SOURCE', Path(tmp)):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'SOURCE', Path(tmp)), \
+                mock.patch.object(build, 'in_release', return_value=None):
             (Path(tmp) / 'one').mkdir()
             file = Path(tmp) / 'one' / 'index.ts'
             file.write_text(good, encoding='utf-8')
@@ -178,6 +196,22 @@ class SiteTests(unittest.TestCase):
                 file.write_text(good.replace(old, new), encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'notes of One'):
                     build.plugin_notes(records)
+
+    def test_only_released_plugins(self):
+        # Without a tag this code is what comes out next. A plugin that came after the release is not in the list.
+        self.assertIsNone(build.in_release({'released': False, 'version': '1.0.0'}))
+        with mock.patch('builtins.print'):
+            self.assertIsNone(build.in_release({'released': True, 'version': '0.0.0-none'}))
+        with mock.patch.object(build, 'in_release', return_value={'messageLogger', 'secretRingTone'}):
+            plugins = build.catalog()
+            self.assertEqual([name for name, *_ in plugins], ['MessageLogger', 'SecretRingToneEnabler'])
+            self.assertEqual(set(build.plugin_authors(plugins)[1]), {'MessageLogger', 'SecretRingToneEnabler'})
+
+    def test_missing_plugins(self):
+        missing = build.missing()
+        self.assertGreater(len(missing), 5)
+        self.assertFalse({name for name, _ in missing} & {name for name, *_ in build.catalog()})
+        self.assertTrue(all(re.fullmatch(r'\w+', name) and text.endswith('.') for name, text in missing), missing)
 
     def test_plugin_name_differs_from_folder(self):
         # secretRingTone ships under its longer display name in the progress table.

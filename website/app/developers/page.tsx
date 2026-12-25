@@ -1,5 +1,6 @@
 import { SiteText } from '../../components/Site';
 import CourseStart from '../../components/CourseStart';
+import { ShownPage } from '../../components/Hidden';
 import content from '../../generated/content.json';
 import { pageMetadata } from '../../components/metadata';
 export const metadata = pageMetadata('/developers');
@@ -15,11 +16,20 @@ export default function Developers() {
         know how to program.
       </p>
       <CourseStart />
+      <ShownPage page="docs">
+        <section id="reference">
+          <h2>Plugin reference</h2>
+          <p>Look up every field, event, menu and import that a plugin can use, with examples and a search.</p>
+          <div className="course-start">
+            <a href="/docs">Open the reference</a>
+          </div>
+        </section>
+      </ShownPage>
       <section id="chapters">
-        <h2>Already know TypeScript?</h2>
+        <h2>Work with Cinder’s source</h2>
         <p>
-          These chapters are for people who have the source of Cinder on their computer. They go from a first
-          plugin to C++ helpers and a pull request.
+          Already know TypeScript? These chapters are for people who have the source of Cinder on their computer. They
+          go from a first plugin to C++ helpers and a pull request.
         </p>
         <ol className="chapters" dangerouslySetInnerHTML={{ __html: content.chapters }} />
       </section>
@@ -46,11 +56,11 @@ export default function Developers() {
           </div>
         </div>
       </section>
-      <section id="reference">
-        <h2>Source and reference</h2>
+      <section id="source">
+        <h2>More in the repository</h2>
         <p>
-          The <a href="/docs">plugin reference</a> has every field, hook and import, with a search. The rest is in the
-          Cinder repository.
+          These guides lie next to the code. Your plugin works, or you’d like to help with something else? Contributing
+          shows all the ways.
         </p>
         <div className="dev-links">
           <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">
@@ -58,7 +68,7 @@ export default function Developers() {
           </a>
           <a href="https://github.com/cindermod/cinder/blob/main/docs/building.md">Build guide</a>
           <a href="https://github.com/cindermod/cinder/blob/main/docs/themes.md">Themes</a>
-          <a href="https://github.com/cindermod/cinder/blob/main/CONTRIBUTING.md">Contributing</a>
+          <a href="/contributing">Contributing</a>
           <a href="https://github.com/cindermod/cinder/blob/main/AGENTS.md">For AI agents</a>
         </div>
       </section>

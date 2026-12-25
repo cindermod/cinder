@@ -3,6 +3,7 @@ import { useSite } from './Site';
 import { useEffect, useState } from 'react';
 import { creditsFor } from './authors.mjs';
 import { notesFor, privacyShown, showPrivacy } from './plugin-notes.mjs';
+import { spelled } from './spelled.mjs';
 import names from '../generated/authors.json';
 
 const systems = ['Windows', 'macOS', 'Linux'];
@@ -65,7 +66,7 @@ export default function Directory({ records, said, date }: { records: Plugin[]; 
     ([name, description, states, authors]) =>
       !hidden.has(String(name)) &&
       (!rating || states[system] === rating) &&
-      [name, description, ...credits(String(name), authors as string[]).map((a) => a.name)]
+      [name, spelled(String(name)), description, ...credits(String(name), authors as string[]).map((a) => a.name)]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -139,7 +140,10 @@ export default function Directory({ records, said, date }: { records: Plugin[]; 
         {matches.map(([name, description, states, authors]) => (
           <li id={String(name)} key={String(name)}>
             <div>
-              <h2>{name}</h2>
+              <h2>
+                {name}
+                {spelled(String(name)) !== name && <span> {spelled(String(name))}</span>}
+              </h2>
               <p>{notes[String(name)] || description}</p>
               <Authors list={credits(String(name), authors as string[])} loading={site.authors === 'loading'} />
               <Notes list={notesFor(said[String(name)], privacy) as [string, string[]][]} />

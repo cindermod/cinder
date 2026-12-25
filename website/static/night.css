@@ -51,7 +51,9 @@ nav a[aria-current], .textlink { color: var(--peach) }
 .art:after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 90%,var(--ink)) }
 .welcome { padding: clamp(30px, 3.8vw, 66px) 12px 0 }
 .welcome img { width: min(35vw,540px); height: auto; display: block; margin-inline: auto }
-.welcome p { color: #fff7ec; font-size: clamp(1.35rem,2.1vw,2.2rem); letter-spacing: -.045em; font-weight: 670; line-height: 1.22; text-shadow: 0 2px 6px #372452 }
+.welcome h1 { font: inherit; letter-spacing: 0 }
+.welcome h1 span { display: block }
+.welcome p, .welcome h1 span { color: #fff7ec; font-size: clamp(1.35rem,2.1vw,2.2rem); letter-spacing: -.045em; font-weight: 670; line-height: 1.22; text-shadow: 0 2px 6px #372452 }
 .welcome .preview-status {
   margin:10px auto 0; font-size:clamp(.97rem,1.15vw,1.14rem); line-height:1.45;
   letter-spacing:0; font-weight:520; color:#fff9f4; text-shadow:0 1px 5px #090a24,0 1px 10px #0b102b;
@@ -127,6 +129,8 @@ summary { color: var(--peach); cursor: pointer; padding: 12px 0; width: fit-cont
 .meta { display:flex; flex-wrap:wrap; gap: 6px 20px; justify-content:space-between; color:var(--sub); margin: 32px 0 12px; font-size:.91rem }
 .entries li { display:grid; gap:26px; grid-template-columns: 1.3fr 1fr; border-top:1px solid var(--line); padding: 24px 0 }
 .entries h2 { font-size:1.16rem; letter-spacing:-.02em; margin-bottom:7px }
+.entries h2 span { margin-left:.35em; color:var(--sub); font-size:.84em; font-weight:500; letter-spacing:0 }
+.also { margin-top:14px; max-width:72ch }
 .entries .by { margin-top:8px; font-size:.88rem; line-height:1.5 }
 .entries .by a { color:inherit; text-decoration-color:#7f84b4 }
 .entries .by a:hover { color:var(--peach) }
@@ -184,7 +188,7 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   .art { width:116%; left:-8%; right:auto; mask-image:linear-gradient(transparent,black 34%) }
   .welcome { padding-top:34px }
   .welcome img { width:min(64vw,350px) }
-  .welcome p { font-size:clamp(1.13rem,4vw,1.56rem) }
+  .welcome p, .welcome h1 span { font-size:clamp(1.13rem,4vw,1.56rem) }
   .actions { margin-top:22px; gap:9px }
   .motion { right:1.6%; bottom:0; border:none; background:#0c0e25 }
   .ripples { box-shadow:-6px 3px #ffa983, 7px 6px #ffce8b }
@@ -223,7 +227,7 @@ footer p { font-size:.88rem; max-width: 78ch; flex-basis:100% }
   .entries dl { display:block }
   .entries dl div { display:flex; justify-content:space-between; padding-block:4px }
   .actions a { padding-inline:10px }
-  .welcome p { font-size:1.05rem }
+  .welcome p, .welcome h1 span { font-size:1.05rem }
   .bench { padding:16px }
 }
 @media(prefers-reduced-motion:no-preference) {
@@ -444,6 +448,12 @@ nav .install-link:hover { background:#ffd094 }
 .story section { margin-top:60px }
 .story h2 { margin-bottom:22px; font-size:clamp(1.7rem, 3vw, 2.2rem) }
 .story section p { margin-block:14px; max-width:67ch }
+.lead + p { margin-top:18px }
+.points { padding-left:20px; max-width:67ch }
+ul.points { list-style:disc }
+.points li { margin-block:12px }
+.absent { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); gap:16px 34px; margin-block:22px; padding:0; list-style:none; color:var(--sub); font-size:.94rem }
+.absent b { display:block; color:var(--text) }
 .team { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:16px }
 .team li {
   position:relative; isolation:isolate; text-align:center; background:var(--panel); border:1px solid var(--line);
@@ -530,6 +540,20 @@ nav .install-link:hover { background:#ffd094 }
 .plugin-api > div { display:grid; grid-template-columns:26% 1fr; gap:15px; padding:22px 0; border-top:1px solid var(--line) }
 .plugin-api dt { font-weight:700; font-size:1.1rem }
 .plugin-api dd { color:var(--sub) }
+.contributing .thanks { margin-top:16px; color:var(--text); font-weight:650; font-size:1.08rem }
+.ways { margin:0; padding:0; list-style:none; counter-reset:way; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:18px }
+.ways > li { counter-increment:way; display:flex; flex-direction:column; padding:22px 24px 14px; border-radius:14px; background:var(--panel); border:1px solid var(--line) }
+.ways h3 { font-size:1.2rem; letter-spacing:-.02em }
+.ways h3::before { content:counter(way) "  "; color:var(--peach); white-space:pre }
+.ways > .wide { grid-column:1/-1 }
+.ways ul { padding-left:20px; list-style:disc; max-width:67ch }
+.ways ul li { margin-block:10px }
+.ways .go { display:flex; flex-wrap:wrap; gap:0 22px; margin-block:auto 0 }
+.ways .go a { display:inline-flex; align-items:center; min-height:44px; font-weight:650 }
+.expect { padding-left:20px; list-style:disc; max-width:67ch }
+.expect li { margin-block:12px }
+.contributing .actions { justify-content:flex-start }
+#last .help { margin-top:26px }
 .dev-links { display:flex; flex-wrap:wrap; gap:0 24px }
 .dev-links a { display:inline-flex; min-height:44px; align-items:center }
 @media(max-width:990px) {

@@ -55,6 +55,35 @@ def plugin_key(folder):
     return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
 
 
+def in_release(state):
+    """The plugin folders of the version that people can get, or None for all of them.
+
+    The site can be built from newer code. A plugin that isn't out must not be on it. While a release is being
+    prepared, its tag doesn't exist yet: then this code is what comes out.
+    """
+    if not state['released']:
+        return None
+    listed = subprocess.run(['git', '-C', REPO, 'ls-tree', '--name-only', f"v{state['version']}:runtime/plugins"],
+                            capture_output=True, text=True)
+    if listed.returncode:
+        print(f"No tag v{state['version']} here: the plugin list has everything in this code")
+        return None
+    return set(listed.stdout.split())
+
+
+def folders():
+    released = in_release(seo.release())
+    return [folder for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower())
+            if any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx'))
+            and (released is None or folder.name in released)]
+
+
+def missing():
+    """Vencord's plugins that Cinder doesn't have, with the reason in PROGRESS.md: not possible, or waiting."""
+    return [(name, NOTES.get(name, clean(description).rstrip('.') + '.'))
+            for name, mark, description, _ in table('Plugins') if mark in ('❌', '⌛')]
+
+
 def always_on():
     """The plugins that nobody can turn off."""
     return {plugin_key(file.parent) for file in SOURCE.glob('*/index.*')
@@ -64,9 +93,7 @@ def always_on():
 def catalog():
     rows = {r[0].lower(): r for r in table('Plugins')}
     records = []
-    for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower()):
-        if not any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx')):
-            continue
+    for folder in folders():
         row = rows.get(plugin_key(folder))
         if row:
             name, mark, description, note = row
@@ -157,7 +184,7 @@ def plugin_authors(records):
     authors = {}
     credited = {}
     seen = set()
-    for path in sorted(SOURCE.glob('*/index.*')):
+    for path in (file for folder in folders() for file in sorted(folder.glob('index.*'))):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
             continue
         plugin = names[plugin_key(path.parent)]
@@ -226,7 +253,7 @@ def plugin_notes(records):
     names = {name.lower(): name for name, _, _ in records}
     pattern = r'\{\s*text:\s*("(?:[^"\\\n]|\\.)*")\s*(?:,\s*contacts:\s*\[[^\]]*\]\s*)?,?\s*\}'
     said = {}
-    for path in sorted(SOURCE.glob('*/index.*')):
+    for path in (file for folder in folders() for file in sorted(folder.glob('index.*'))):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
             continue
         plugin = names[plugin_key(path.parent)]
@@ -269,7 +296,7 @@ def build():
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
     for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors),
-                     ('notes', plugin_notes(plugins)),
+                     ('notes', plugin_notes(plugins)), ('missing', missing()),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     subprocess.run(['node', HERE / 'docs/build.mjs', dest], check=True)   # the plugin reference, /docs
