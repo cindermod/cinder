@@ -12,6 +12,10 @@
 //
 // The dispatcher, a Priority and a Location are taken from the first task that Phoenix queues itself. They
 // also show whether tasks look as expected; if not, Cinder never queues one.
+//
+// Phoenix's own tasks change its App inside App::update, which counts the updates under way (field
+// app_pending_updates) and, at the end of the outermost one, applies what they left (symbol app_update_end:
+// App::finish_update). ui_update_end does the same around nothing.
 #include "platform/linux/ui_task.h"
 
 #include <time.h>
@@ -31,6 +35,8 @@ namespace {
 using Post = void (*)(void* self, void* runnable, uint32_t priority);
 Post g_post = nullptr;
 void (*g_fn)() = nullptr;
+void (*g_update_end)(void* app) = nullptr;
+int64_t g_pending = -1;                             // app_pending_updates
 int64_t g_run = -1, g_location = -1, g_time = -1;   // the fields
 
 constexpr int kSlots = 16, kWords = 16;
@@ -95,6 +101,12 @@ void post_hook(void* self, void* runnable, uint32_t priority) {
 }  // namespace
 
 bool ui_task_install(void (*fn)()) {
+    g_pending = cinder_field_opt("app_pending_updates", -1);
+    if (g_pending >= 8 && g_pending < 0x4000 && g_pending % 8 == 0) g_update_end = (void (*)(void*))cinder_symbol_opt("app_update_end");
+    if (!g_update_end) {
+        vp_log("ui task: the end of an update not found on this build, a redraw can come late on Wayland");
+        cinder_health("symbol", "app_update_end", false, "not found for this build: a redraw can come late on Wayland");
+    }
     g_run = cinder_field_opt("ui_task_run", -1);
     g_location = cinder_field_opt("ui_task_location", -1);
     g_time = cinder_field_opt("ui_task_time", -1);
@@ -111,6 +123,14 @@ bool ui_task_install(void (*fn)()) {
     g_task.vtable = g_vtable;
     g_fn = fn;
     return cinder_hook("ui_task_post", (void*)&post_hook, (void**)&g_post);
+}
+
+void ui_update_end(void* app) {
+    if (!g_update_end || !app) return;
+    uint64_t* pending = (uint64_t*)((uint8_t*)app + g_pending);
+    if (*pending) return;   // inside one of Phoenix's: that one ends by itself
+    *pending = 1;
+    g_update_end(app);
 }
 
 bool ui_task_post() {

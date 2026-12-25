@@ -673,10 +673,12 @@ void frame_diag(int k, double ms, double cpu) {
     g_fd.since = now;
 }
 
-// UI thread, App not borrowed by Cinder: a frame soon, though nothing changed.
+// UI thread, outside Phoenix's updates: a frame soon, though nothing changed.
 void ask_frame() {
     void* app = g_app.load();
-    if (app && ensure_ws()) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
+    if (!app || !ensure_ws()) return;
+    notify_id(app, g_ws_id.load(std::memory_order_relaxed));
+    ui_update_end(app);
 }
 
 // UI thread, between frames: the requests and the poll that are due.
@@ -745,7 +747,7 @@ void frame_hook(void* self, void* opts) {
     // the modal in that frame, and only what that frame left stale (the first layout's sizes, a
     // scroll after the build) needs one more, from the next frame.
     if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
-        if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
+        if (void* app = g_app.load()) { redraw_modal(app); ui_update_end(app); g_redraw_asked = true; }
     // The second frame of a request, or one asked for meanwhile: on its own Phoenix may draw none.
     if (g_redraw.waiting()) { ask_frame(); g_redraw_asked = true; }
 }

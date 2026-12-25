@@ -46,9 +46,23 @@ static std::string g_case, g_log;
 static void (*g_detour)(void*, void*, uint32_t) = nullptr;
 uint8_t* cinder_exe_base() { return (uint8_t*)&g_image; }
 uint8_t* cinder_exe_end() { return (uint8_t*)(&g_image + 1); }
-uint8_t* cinder_symbol_opt(const char*) { return g_case == "nosymbol" ? nullptr : (uint8_t*)&phoenix_post; }
+// App::finish_update: applies what the updates left, when the last one ends
+constexpr int kPending = 0x5e8;
+static uint64_t g_app[0x800 / 8];
+static int g_ends = 0, g_applied = 0;
+static void phoenix_update_end(void* app) {
+    uint64_t& n = *(uint64_t*)((uint8_t*)app + kPending);
+    g_ends++;
+    if (n == 1) g_applied++;
+    n--;
+}
+uint8_t* cinder_symbol_opt(const char* name) {
+    if (!strcmp(name, "app_update_end")) return g_case == "noend" ? nullptr : (uint8_t*)&phoenix_update_end;
+    return g_case == "nosymbol" ? nullptr : (uint8_t*)&phoenix_post;
+}
 int64_t cinder_field_opt(const char* name, int64_t absent) {
     if (!strcmp(name, "ui_task_run")) return kRun;
+    if (!strcmp(name, "app_pending_updates")) return g_case == "nocounter" ? absent : kPending;
     if (!strcmp(name, "ui_task_location")) return kLocation;
     return g_case == "nofield" ? absent : g_case == "oddfield" ? kLocation - 8 : kTime;   // odd: over the location
 }
@@ -86,6 +100,23 @@ int main(int argc, char** argv) {
     void* self = g_arc.dispatcher;
 
     const bool installed = ui_task_install(&cinders);
+    uint64_t& pending = g_app[kPending / 8];
+    if (g_case == "noend" || g_case == "nocounter") {   // only that is off: tasks go on
+        CHECK(installed && g_log.find("the end of an update not found on this build") != std::string::npos && g_health == "symbol app_update_end;");
+        ui_update_end(g_app);
+        CHECK(g_ends == 0 && pending == 0);
+        printf("%s: %d checks, %d failed\n", g_case.c_str(), g_checks, g_failed);
+        return g_failed ? 1 : 0;
+    }
+    // An update of its own around nothing: counted, and what notifies left is applied.
+    ui_update_end(g_app);
+    CHECK(g_ends == 1 && g_applied == 1 && pending == 0);
+    pending = 2;   // inside Phoenix's: they end by themselves
+    ui_update_end(g_app);
+    CHECK(g_ends == 1 && pending == 2);
+    pending = 0;
+    ui_update_end(nullptr);
+    CHECK(g_ends == 1);
     CHECK(!ui_task_post() && g_queue.empty());   // the dispatcher isn't known yet
     if (g_case == "nosymbol" || g_case == "nofield" || g_case == "oddfield") {
         CHECK(!installed && !g_detour && g_log.find("not found on this build") != std::string::npos);
