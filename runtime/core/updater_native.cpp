@@ -408,10 +408,7 @@ JSValue cinder_n_discord_request(JSContext* ctx, JSValueConst, [[maybe_unused]] 
     std::string action = str_arg(ctx, argc, argv, 0);
     if ((action != "get" && action != "restart") || !installed()) return JS_FALSE;
     json req = {{"action", action}, {"at", utc_now()}};
-    if (!plat::write_file_atomic(home() / "discord-request.json", req.dump())) {
-        vp_log("updater ui: could not write discord-request.json");
-        return JS_FALSE;
-    }
+    cinder_file_put(home() / "discord-request.json", req.dump());   // (the watcher looks for it every few seconds: nobody waits for the disk here)
     vp_log("updater ui: asked the launcher for a newer Discord (%s)", action.c_str());
     ensure_watcher();
     return JS_TRUE;
@@ -432,7 +429,7 @@ JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) 
     std::string ready = str_of(end, "ready");
     bool watcher = watcher_running(), doomed = watcher && g_watcher_in_our_job && job_kills_on_close();
     if (!installed() || !waits || ready.empty() || !watcher || doomed) return JS_FALSE;   // (asked again every 2 seconds)
-    vp_log("updater ui: closing Discord so the launcher opens Discord %s", ready.c_str());
+    vp_log("updater ui: closing Discord so the launcher opens the newer one");
     cinder_settings_flush();
     cinder_files_flush();
     cinder_log_flush();

@@ -10,6 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
+if sys.platform != "win32":     # cinder.py locks its state file with msvcrt: elsewhere the lock is always free (as in test_launcher.py)
+    sys.modules.setdefault("msvcrt", SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=lambda fd, mode, n: None))
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "launcher"), str(ROOT / "patcher")]
 import cinder  # noqa: E402
