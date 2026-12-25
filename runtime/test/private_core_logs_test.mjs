@@ -25,6 +25,7 @@ const KNOWN = {
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     // what: maybe_recover() is only called with the literals "missed" and "partial"
     // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
+    "core/file_writer.cpp": ["name.c_str()"],   // of one of Cinder's own files
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
     // problem: one of two words, "big" or "unreadable"
@@ -36,6 +37,7 @@ const KNOWN = {
         // storeSizes() of cinder/stores.js: how many users, members, messages there are
         "counts.c_str()"],
     "core/links.cpp": ["name"],
+    "core/no_throw.h": ["what"],   // its callers' fixed names for a piece of Cinder's work (checked below)
     // why: give_up() is only called with fixed string literals
     "core/notice.cpp": ["why"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
@@ -155,11 +157,14 @@ check("no log line of the core puts a text in that isn't known to be harmless", 
 const used = new Set(files.flatMap(f => calls(source(f)).flatMap(([, args]) => texts(args)).map(v => `${f} ${v}`)));
 check("and nothing on the list is out of date", Object.entries(KNOWN).flatMap(([f, vs]) => vs.map(v => `${f} ${v}`)).filter(v => !used.has(v)), []);
 
+check("cinder_no_throw's name for the work is a fixed text", files.flatMap(f => [...source(f).matchAll(/\bcinder_no_throw\((?!const char\*)(?!"[^"]*",)[^\n]*/g)].map(m => `${f} ${m[0]}`)), []);
+
 // Nothing goes into the log past core/log_clean.h.
 for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     const s = source(f), body = s.slice(s.indexOf("void vp_log(const char* fmt, ...) {"));
     ok(`${f}: every line is cleaned`, /cinder_log_clean\(line/.test(body.slice(0, body.indexOf("\n}\n"))) && !/vfprintf/.test(s));
-    check(`${f}: only the time and the cleaned line are written`, [...s.matchAll(/(?:fprintf\(g_log, |fwrite\()([^,]+)/g)].map(m => m[1]).sort(), ['"%02d:%02d:%02d.%03d "', "line"]);
+    check(`${f}: only the time and the cleaned line are written`, [[...s.matchAll(/log_q\(\)\.add\((.*)\);/g)].map(m => m[1]), [...s.matchAll(/cinder_log_put\((.*)\);/g)].map(m => m[1]), /f(?:printf|write|puts?|putc)\((?!stdout|stderr)[^;]*g_log/.test(s)],
+        [["at, strlen(at), line, len"], ["g_log_fd, text, n"], false]);
 }
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
 for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(dir.wstring()"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {

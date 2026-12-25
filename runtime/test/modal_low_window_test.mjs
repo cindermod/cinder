@@ -1,5 +1,6 @@
 // Node test: a plugin's window in a low window of Discord (@utils/modal, cinder/ui.js convertImg). Pictures keep their
-// room, what comes after them starts below them, header and footer stay, and only the content scrolls.
+// room, what comes after them starts below them, header and footer stay, and only the content scrolls. However a plugin
+// builds its window, everything in it can be reached.
 // The boxes are laid out here as Phoenix does it (flexbox, a column): what is too high for its box is taken from the
 // children by their height, but none gets less than its own content needs, a scrolling one can get any height, and a box
 // that is "fixed" (flex-shrink 0 in ui/native_page.cpp tree_style) keeps its own.
@@ -30,7 +31,7 @@ function content(n) {
     return pad(n) + (column(n) ? kids.reduce((a, b) => a + b, 0) + (n.st?.gap ?? 0) * Math.max(0, kids.length - 1) : Math.max(0, ...kids));
 }
 const natural = n => Math.min(n.st?.h ?? content(n), n.st?.maxh ?? Infinity);
-const least = n => n.st?.fixed ? natural(n) : n.st?.scroll || n.st?.clip ? 0 : Math.min(natural(n), content(n));
+const least = n => n.st?.fixed ? natural(n) : n.st?.scroll || n.st?.clip ? n.st.minh ?? 0 : Math.min(natural(n), content(n));
 // [{ n, top, height }] of a column's children, when it has `height`.
 function place(n, height) {
     const kids = n.c, base = kids.map(natural), gap = n.st?.gap ?? 0;
@@ -51,7 +52,7 @@ function place(n, height) {
 const isImage = n => n.c?.[0]?.s?.startsWith("[img:");
 
 const root = describe(example());
-ok("the window is no higher than Discord's leaves room for", root.st.fit === 1 && root.st.clip === 1);
+ok("the window is no higher than Discord's leaves room for", root.st.fit === 1 && root.st.scroll === 1);
 const body = root.c.find(n => n.st.scroll);
 for (const most of [240, 404, 504, 1344]) {
     const parts = place(root, Math.min(natural(root), most));
@@ -65,6 +66,55 @@ for (const most of [240, 404, 504, 1344]) {
 check("a list of pictures: each keeps its height", place(describe(list()), 100).map(k => k.height), [40, 40, 40, 40, 40]);
 for (const [name, style] of [["a size of its own", { width: 48, height: 48 }], ["no size", {}], ["a round one", { width: 20, height: 20, borderRadius: "50%" }]])
     check(`a picture with ${name} keeps it`, describe(image(style)).st.fixed, 1);
+
+// ---- windows that outside plugins build in their own way ----
+const odd = await bundle({ ts: `
+    import { ModalContent, ModalFooter, ModalHeader, ModalRoot } from "@utils/modal";
+    const h = globalThis.__cinder.h;
+    const text = height => h("div", { style: { height } }, h("div", { style: { height } }, "text"));   // as high as its text
+    const head = () => ModalHeader({ children: text(24) }), foot = () => ModalFooter({ children: text(38) });
+    const root = (...children) => ModalRoot({ children });
+    export const shapes = {
+        "a <form> around both": () => root(head(), h("form", {}, ModalContent({ children: text(700) }), foot())),
+        "a <form> in a <div>": () => root(head(), h("div", {}, h("form", {}, ModalContent({ children: text(700) }), foot()))),
+        "a <form> that clips": () => root(head(), h("form", { style: { overflow: "hidden" } }, ModalContent({ children: text(700) }), foot())),
+        "two ModalContents": () => root(head(), ModalContent({ children: text(700) }), ModalContent({ children: text(300) }), foot()),
+        "a <form> with two": () => root(head(), h("form", {}, ModalContent({ children: text(700) }), ModalContent({ children: text(300) }), foot())),
+    };
+    export const long = {
+        "no ModalContent": () => root(head(), h("div", {}, text(700)), foot()),
+        "a <form> without one": () => root(head(), h("form", {}, text(700), foot())),
+        "a <form> with much beside it": () => root(head(), h("form", {}, text(700), ModalContent({ children: text(700) }), foot())),
+        "much beside ModalContent": () => root(head(), text(700), ModalContent({ children: text(700) }), foot()),
+        "ModalContent in a row": () => root(head(), h("div", { style: { display: "flex" } }, ModalContent({ children: text(700) })), foot()),
+    };
+    export const small = () => root(head(), h("form", {}, ModalContent({ children: text(20) }), foot()));
+` });
+// Boxes whose end is past the end of what holds them, where that doesn't scroll. And how high the lowest scrolling one is.
+function lost(n, height, path = "window") {
+    if (n.t !== "div" || !n.c?.length || !column(n)) return [];
+    const parts = place(n, height), end = Math.max(...parts.map(p => p.top + p.height)) + (n.st.p?.[2] ?? 0);
+    return [...end > height + 0.1 && !n.st.scroll ? [`${path}: ${end} in ${height}`] : [],
+        ...n.st.scroll && height < 36 - 0.1 ? [`${path}: only ${height} high`] : [],
+        ...parts.flatMap((p, i) => lost(p.n, p.height, `${path} > ${i}`))];
+}
+// Where the last box ends (the footer), without scrolling the boxes around it.
+function footerEnd(n, height, top = 0) {
+    const p = place(n, height).at(-1);
+    return p.n.dir === "col" && p.n.c?.length ? footerEnd(p.n, p.height, top + p.top) : top + p.top + p.height;
+}
+for (const discord of [504, 680, 750, 1440]) {
+    const room = Math.max(240, discord - 96);
+    for (const [name, make] of Object.entries({ ...odd.shapes, ...odd.long })) {
+        const w = describe(make()), height = Math.min(natural(w), room);
+        check(`${discord} px, ${name}: everything can be reached`, lost(w, height), []);
+        if (name in odd.shapes) ok(`${discord} px, ${name}: the footer is there without scrolling`, footerEnd(w, height) <= height + 0.1, `ends at ${footerEnd(w, height)} of ${height}`);
+    }
+}
+const little = describe(odd.small());
+check("a small window isn't made higher", place(little.c[1], natural(little.c[1])).map(p => p.height), little.c[1].c.map(content));
+const ids = Object.values(odd.shapes).map(make => { const all = []; (function walk(n) { if (n.st?.sid) all.push(n.st.sid); n.c?.forEach(walk); })(describe(make())); return all; });
+ok("each scrolling box has an id of its own", ids.every(a => a.length > 1 && new Set(a).size === a.length));
 
 // The background is the theme's (tree_window.h), but a window with one of its own keeps that.
 const { own, none } = await bundle({ ts: `
