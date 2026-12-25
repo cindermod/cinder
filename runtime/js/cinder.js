@@ -2684,7 +2684,7 @@
                 dropKeyCmds("the channel changed");
             return runFlux(type, () => ({ type, ...action }));
         },
-        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
+        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when

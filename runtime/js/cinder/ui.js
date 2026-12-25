@@ -375,6 +375,8 @@ export function removeSlotRenderer(slot, fn) {
     schedule();
 }
 
+// A plugin's window, and its components among its settings (Cinder shows those in a window).
+const IN_A_WINDOW = /^(modal|setting):/;
 const prefixOf = (name, s) => name + "@" + (s.epoch ?? 0) + ":";
 
 function renderSlot(name, s) {
@@ -387,6 +389,9 @@ function renderSlot(name, s) {
         }
         return describe(trees, clicks, prefix);
     });
+    // Discord's window layer has no text colour of its own: a text without one is black there, in the dark theme too.
+    const text = d && IN_A_WINDOW.test(name) ? C.themeColor?.("--text-default") : null;
+    if (text) d.st.color ??= text;
     const json = d ? JSON.stringify(d) : "";
     const now = new Set(clicks);
     for (const id of s.clicks) if (!now.has(id)) forgetClick(id);

@@ -529,7 +529,8 @@ A colour written out (`#dbdee1`) stays the same in every theme, so on a light on
   web client has (`--background-modifier-accent`, `--brand-500`, `--green-360`) stand for the nearest one
   Phoenix has (the two lists in `ui/themes.cpp`).
 - `var(--name, fallback)`: the fallback, a colour or another variable, is for a name that nobody knows.
-  Without one, text and icons keep the colour of the text around them and a box has no background.
+  Without one, text and icons keep the colour of the text around them and a box has no background. In a
+  plugin's window and among its settings that is `var(--text-default)`.
 - Where Cinder can't read the theme (macOS for now, a Discord build where it isn't found), the usual
   names have a dark theme's colours, the others their fallback. So give a rarer name a fallback.
 - `@components` and the parts from `@webpack/common` (`Button`, `Card`, `Select`, `Modal`, ...) are drawn

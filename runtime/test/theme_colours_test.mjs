@@ -52,6 +52,17 @@ check("nothing changed: drawn once a second as before, no colour asked for again
 await change({ ...LIGHT });
 check("the same colours again: nothing sent", draws - d, 0);
 
+// ---- texts without a colour
+for (const slot of ["modal:x", "setting:x:y", "message:1"]) addSlotRenderer(slot, () => C.h("div", null, "plain"));
+addSlotRenderer("modal:own", () => C.h("div", { style: { color: "#010203" } }, "plain"));
+const plainText = () => ["modal:x", "setting:x:y", "message:1", "modal:own"].map(s => hex(JSON.parse(slots.get(s)).st.color));
+await change(DARK);
+check("in a window they have the theme's text colour, Discord gives none there", plainText(), ["#f3f3f4ff", "#f3f3f4ff", undefined, "#010203ff"]);
+await change(LIGHT);
+check("... of the theme on screen", plainText(), ["#2e2e34ff", "#2e2e34ff", undefined, "#010203ff"]);
+await change(null);
+check("... and nothing where the theme can't be read", plainText(), [undefined, undefined, undefined, "#010203ff"]);
+
 // ---- Cinder's own components, in Phoenix's light and dark theme (the colours that they use, 2.0.101989)
 const T = Object.fromEntries(`text-default 2e2e34ff f3f3f4ff|text-muted 6c6d76ff abacb2ff|text-subtle 595a63ff c5c6caff|text-strong 28282dff ffffffff|text-link 006dd4ff 76aff6ff
 interactive-text-default 595a63ff c5c6caff|interactive-text-active 28282dff ffffffff|icon-muted 6c6d76ff abacb2ff|input-placeholder-text-default 696a73ff a4a5abff
