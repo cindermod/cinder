@@ -268,19 +268,22 @@ blinking hid it.
 
 So a request also wakes Phoenix's UI thread, with a task of Cinder's own in the queue its main loop
 works off, the one Phoenix's background work comes back through (`platform/linux/ui_task.cpp`). It
-works from any thread, and both window systems use that queue (seen working on X11; for Wayland only read in the
-code). On 2.0.101989:
+works from any thread, and both window systems use that queue. On 2.0.101989:
 
 | What | Where |
 |---|---|
 | Put a task into the queue and write to the eventfd the loop sleeps on (`ui_task_post`) | `0x146e0230` (`LinuxDispatcher::dispatch_on_main_thread(self, Runnable, Priority)`; queue `+0x30`, ping `+0x38`) |
 | Where the main loop runs tasks | `0x146e3d5c`, and `0x145ab15e` for those of timers |
 | What it reads of a task | vtable `+0`, source location `+0x28`, time it was queued `+0x30`; run is entry `+0x20` of the vtable |
+| The end of an `App::update` (`app_update_end`, `App::finish_update`) | `0x16692da0`; the count of updates under way is App `+0x5e8` (`app_pending_updates`) |
+| Where it has each changed window ask for a frame | `0x16695b4e` (`PlatformWindow`'s entry `+0x210`; on Wayland `0x146e9940`) |
 
 The task runs between frames, outside any update of the app. Requests to open and close modals run
-right there, also while Discord is hidden in the tray. For a redraw it notifies the Workspace, which starts
-Phoenix's refresh, and the frame hook does the rest as before. If the window that a request would use was
-closed, Cinder forgets its handles and waits for the next window that is drawn.
+right there, also while Discord is hidden in the tray. For a redraw it notifies the Workspace, which marks
+the window as changed. On X11 that also starts Phoenix's refresh. On Wayland the window asks for its frame only at
+the end of an `App::update`, so Cinder ends one with nothing in it (`ui_update_end`); without that the frame came
+1.6 to 2.3 seconds later, with Phoenix's next update. The frame hook does the rest as before. If the window
+that a request would use was closed, Cinder forgets its handles and waits for the next window that is drawn.
 
 Measured against a pretend Discord (2.0.101989, X11, software rendering on a busy machine), each change made
 by a timer after 13 seconds of rest, until its first pixel changed ("before" from screenshots, which adds up to a
@@ -288,13 +291,17 @@ second or two):
 
 | Change | Before | With the wake |
 |---|---|---|
-| A toast is handed to Phoenix | 10 to 47 s | 11 to 47 ms |
-| A plugin's button in the message box | not measured | 0.1 to 0.4 s |
-| A plugin's window opens | 4 to 48 s | 0.6 to 1.2 s |
-| Something changes in it | 43 to 47 s | 0.1 to 0.2 s |
-| It closes | 48 s to over a minute | 0.5 to 0.9 s |
+| A toast is handed to Phoenix | 10 to 47 s | under 10 ms |
+| A plugin's button in the message box | not measured | 0.14 to 0.17 s |
+| A plugin's window opens | 4 to 48 s | 0.4 to 0.6 s |
+| Something changes in it | 43 to 47 s | 0.1 to 0.15 s |
+| It closes | 48 s to over a minute | 0.3 to 0.4 s |
 
-The client's CPU time over 45 seconds of rest stayed the same (0.36 s before, 0.29 s after).
+On Wayland (a headless Mutter, no pictures, so by Cinder's log): a toast was handed over after 39 seconds and a
+window didn't open within 70 before; now a toast takes 0 to 3 ms and a window, a change in it and its closing are
+drawn within 0.1 s.
+
+The client's CPU time over 45 seconds of rest didn't grow (0.36 s before, 0.21 s after).
 
 `ui/frame_wake.h` decides when: at once if Phoenix drew nothing in the last 25 ms, else only if the
 request still waits 25 ms after that frame, so quick typing causes no draw of its own. At most one task
