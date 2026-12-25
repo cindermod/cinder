@@ -989,7 +989,7 @@ def session_of(pid):
         import ctypes
         from ctypes import wintypes
         n = wintypes.DWORD()
-        return n.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(n)) else None
+        return n.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(n)) else None  # pyright: ignore[reportAttributeAccessIssue]
     except AttributeError:      # (not on Windows)
         return None
 
@@ -1057,9 +1057,9 @@ def to_front(pids):
     try:
         import ctypes
         from ctypes import wintypes
-        user32, found = ctypes.windll.user32, []
+        user32, found = ctypes.windll.user32, []  # pyright: ignore[reportAttributeAccessIssue]
 
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]
         def look(hwnd, _):
             pid, r = wintypes.DWORD(), wintypes.RECT()
             user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
@@ -1085,11 +1085,11 @@ def ask_to_close(pids):
     WM_CLOSE for a window that is still there. Nothing is ended by force here."""
     import ctypes
     from ctypes import wintypes
-    user32, windows = ctypes.windll.user32, []
+    user32, windows = ctypes.windll.user32, []  # pyright: ignore[reportAttributeAccessIssue]
     send = user32.SendMessageTimeoutW
     send.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]
     def look(hwnd, _):
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
@@ -1113,7 +1113,7 @@ def same_user(process):
     """Whether this process (a handle) runs as the user that Cinder runs as."""
     import ctypes
     from ctypes import wintypes as w
-    k, adv = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+    k, adv = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")  # pyright: ignore[reportAttributeAccessIssue]
     k.GetCurrentProcess.restype, k.CloseHandle.argtypes = w.HANDLE, [w.HANDLE]
     adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
     adv.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD)]
@@ -1136,7 +1136,7 @@ def end_process(pid, exe, born):
     id can be another's by now), in this session and this user's. All of that is asked of the handle that ends it."""
     import ctypes
     from ctypes import wintypes as w
-    k = ctypes.WinDLL("kernel32")
+    k = ctypes.WinDLL("kernel32")  # pyright: ignore[reportAttributeAccessIssue]
     k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
     k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
     k.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4

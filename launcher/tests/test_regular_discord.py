@@ -10,6 +10,7 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -230,7 +231,9 @@ def test_a_window_that_goes_wrong_is_no_yes(monkeypatch):
 
 class Tk:
     """A window without a screen. does: what the user does in it."""
-    does = None
+    made: list = []
+    focus: list = []
+    does: Any = None
 
     def __init__(self, parent=None, **kw):
         self.kw, self.binds = kw, {}
@@ -329,6 +332,7 @@ def test_a_real_window_is_asked(child, how):
 def test_only_the_process_that_was_meant_is_ended(child, monkeypatch):
     p = child("stays")
     exe, born = updater.process_paths()[p.pid], updater.process_born(p.pid)
+    assert born is not None
     assert not cinder.end_process(p.pid, exe + "x", born)       # its id is another program's by now
     assert not cinder.end_process(p.pid, exe, born - 1)         # or another run's of the same program
     with monkeypatch.context() as m:
