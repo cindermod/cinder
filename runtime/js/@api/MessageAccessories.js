@@ -53,11 +53,11 @@ const provide = C.unowned(function provide() {
     if (!channelId || !accessories.size) return out;
     const channel = ChannelStore.getChannel(channelId);
     const list = MessageStore.getMessages(channelId).toArray().slice(-MESSAGES);
-    const topSlot = !!N?.messageTopSlot?.();
+    const topSlot = !!N?.messageTopSlot?.(), all = sorted();
     for (const message of list) {
         const props = { message, channel, compact: false };
         const items = [], top = [];
-        for (const [key, accessory] of sorted()) {
+        for (const [key, accessory] of all) {
             try {
                 const el = C.callOwned(accessory.render, undefined, props);
                 if (el != null && el !== false) (accessory.top && topSlot ? top : items).push(owned(el, C.ownerOf(accessory.render)));
@@ -77,12 +77,21 @@ const provide = C.unowned(function provide() {
     return out;
 });
 
+// The events that can change an accessory: about a message of the open channel, an edit or a deletion anywhere (an
+// accessory can show a message of another channel), and what a plugin with an accessory handles itself. A plugin
+// that has something new to show by itself asks for it, and once a second they are looked at anyway.
+let handled = new Set();
+const changes = (type, d) => handled.has(type) || type.startsWith("MESSAGE_") &&
+    (type === "MESSAGE_UPDATE" || type.startsWith("MESSAGE_DELETE") || !d?.channel_id || d.channel_id === SelectedChannelStore.getChannelId());
+
 let on = false, topWanted = false;
 function sync() {
+    const owners = new Set([...accessories.values()].map(a => C.ownerOf(a.render)));
+    handled = new Set([...C.plugins ?? []].filter(p => owners.has(p.name)).flatMap(p => Object.keys(p.flux ?? {})));
     // The slot "message-top" (no id) tells ui/message_top.cpp there are accessories for above messages.
     const wantTop = [...accessories.values()].some(a => a.top);
     if (wantTop !== topWanted) { topWanted = wantTop; N?.uiSet?.("message-top", wantTop ? "{}" : ""); }
-    if (accessories.size && !on) { addSlotProvider(provide); on = true; }
+    if (accessories.size && !on) { addSlotProvider(provide, changes); on = true; }
     else if (!accessories.size && on) { removeSlotProvider(provide); on = false; }
     else globalThis.__cinder.uiSchedule?.();
 }

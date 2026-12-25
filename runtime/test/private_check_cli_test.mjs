@@ -1,5 +1,6 @@
 // tools/private-check.mjs as people start it: every commit of a range, file names, merges, the hook, errors. Nothing it finds may be in its output.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,16 +35,45 @@ function newRepo() {
 
 // Every value this test uses, and pieces of them: none may be in any output.
 const SECRET = [NAME, "martha", ID, ID.slice(0, 4), AT, "mail-provider", IP, IP.slice(0, 8), "aB3d", "01abc", path.basename(dir)];
+// "ab3d", "4827" and "01abc" can also be in a commit's hash. So a whole word that is a commit of this repository, or at least its first
+// seven signs, is taken out before. Everything else counts, also a hash that isn't one of them and a word with more around the hash.
+function leaked(text, cwd = repo) {
+    const holds = t => SECRET.some(s => t.toLowerCase().includes(s.toLowerCase()));
+    if (!holds(text)) return false;
+    const hashes = (start("git", ["rev-list", "--all", "--reflog"], cwd).stdout ?? "").split("\n").filter(Boolean);
+    return holds(text.replace(/(?<![\p{L}\p{N}_])[\da-f]{7,40}(?![\p{L}\p{N}_])/gu, w => hashes.some(h => h.startsWith(w)) ? "(a commit)" : w));
+}
 let leaks = 0, runs = 0;
 function run(args, script = CHECK, cwd = repo) {
     const r = start(process.execPath, [script, ...args], cwd), text = r.stdout + r.stderr;
     runs++;
-    if (SECRET.some(s => text.toLowerCase().includes(s.toLowerCase()))) { leaks++; console.log("a detail is in the output of", args[0]); }
+    if (leaked(text, cwd)) { leaks++; console.log("a detail is in the output of", args[0]); }
     return { code: r.status, text, places: text.split("\n").filter(l => l.startsWith("  ")).map(l => l.trim()) };
 }
 
 newRepo();
 check("nothing to find", [run(["--range", "base..HEAD"]).code, run(["--staged"]).code], [0, 0]);
+
+// Commits whose hash holds a piece of a detail: the second in which one was made is chosen for that.
+function commitWith(piece) {
+    write("b.txt", `x\n${WIN} ${piece}\n`); git("add", "-A");
+    const tree = git("write-tree"), parent = git("rev-parse", "HEAD");
+    for (let second = 1700000000; second < 1720000000; second++) {
+        const who = `Alice <alice@example.com> ${second} +0000`, body = `tree ${tree}\nparent ${parent}\nauthor ${who}\ncommitter ${who}\n\ntest: a step\n`;
+        const at = createHash("sha1").update(`commit ${Buffer.byteLength(body)}\0${body}`).digest("hex").slice(0, 10).indexOf(piece);
+        if (at < 0) continue;
+        const date = `${second} +0000`;
+        const r = spawnSync("git", ["commit", "-q", "-m", "test: a step"], { cwd: repo, env: { ...env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, encoding: "utf8" });
+        return r.status ? r.stderr : git("rev-parse", "--short=10", "HEAD");
+    }
+    return "none found";
+}
+for (const piece of ["ab3d", ID.slice(0, 4), "01abc"]) {
+    const sha = commitWith(piece), r = run(["--range", "HEAD~1..HEAD"]), before = leaks;
+    check(`a hash with ${piece} in it is no detail`, [sha.includes(piece), r.places, leaked(r.text), before], [true, [`commit ${sha}, b.txt, line 2: a user's folder`], false, 0]);
+    check("... but the same piece beside it is, in a longer word, and in another hash",
+        [`${r.text} ${piece}`, r.text.replace(sha, `${sha}${piece}`), r.text.replace(sha, `x${sha}`), r.text.replace(sha, [...sha].reverse().join("") + piece)].map(t => leaked(t)), [true, true, true, true]);
+}
 
 // Each kind, in a file and in a message.
 const samples = [WIN, AT, `${ID}.`, `${IP}.`, token("gh" + "p_", 36), token("mf" + "a.", 40), ["-----BEGIN PGP", "PRIVATE", "KEY BLOCK-----"].join(" "),
@@ -109,7 +139,7 @@ commit();
 git("config", "core.hooksPath", ".githooks");
 const hooked = (...args) => {
     const r = spawnSync("git", ["commit", "-q", "--allow-empty", ...args], { cwd: repo, env: { ...env, GIT_EDITOR: "true" }, encoding: "utf8" });
-    if (SECRET.some(s => (r.stdout + r.stderr).toLowerCase().includes(s.toLowerCase()))) { leaks++; console.log("a detail is in the output of the hook"); }
+    if (leaked(r.stdout + r.stderr)) { leaks++; console.log("a detail is in the output of the hook"); }
     return r.status;
 };
 const signed = `Signed-off${"-by"}: Alice <${AT}>`, title = ["-m", "test: a step"];

@@ -361,8 +361,8 @@ update themselves and never change the official install). Cinder follows Discord
 
 - The launcher patches the newest installed build (the one `install-state` points at) on every
   start, so an update can never leave Cinder running an old build or drop the user into stock.
-- The installer registers `Cinder.exe --watch` at sign-in (HKCU Run, value "Cinder"; removed on
-  uninstall). The watcher looks at the Discord folder every two minutes and patches a new build
+- `Cinder.exe --watch` starts when Discord opens and ends about two minutes after it is closed. Nothing
+  starts at sign-in. The watcher looks at the Discord folder every two minutes and patches a new build
   as soon as Discord installs it, in a child launcher at below normal priority, so the next start
   of Cinder is instant. A build that failed is retried only when the Discord build, the runtime or
   the patcher changes.
