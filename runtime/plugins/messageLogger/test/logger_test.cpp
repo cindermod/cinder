@@ -47,7 +47,8 @@ static void settings(const char* opts) {
     if (!f) { printf("FAIL settings_test.json can't be written: another program holds it\n"); exit(1); }
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
-    Sleep(1100);   // the settings file is re-read when its time changes
+    // Read now what Cinder would see by itself within a second (settings_test.cpp tests that): the same reading, without the wait.
+    cinder_settings_init(L"settings_test.json");
 }
 static std::string create(const char* id, const char* author, const char* content, bool bot = false) {
     json d = {{"id", id}, {"channel_id", "900"}, {"content", content}, {"author", {{"id", author}, {"username", "u"}}}};
