@@ -316,7 +316,7 @@ frame lines count the wakes (`woken`). On a build where the queue isn't found, o
 different, Cinder queues nothing, says so in its log (`ui task: ...`) and in `cinder --status`, and waits for
 the next frame.
 
-Presences, which change all the time in big servers, are the exception: headers whose text from a plugin
+Presences, which change all the time in big servers, are the exception: rows whose text from a plugin
 changed are drawn again with Phoenix's next frame, and an idle Phoenix is woken for that every 3 seconds at most.
 
 Code that asks for a redraw each time it is drawn now keeps Phoenix drawing. Ask when something
