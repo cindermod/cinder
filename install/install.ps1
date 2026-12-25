@@ -132,7 +132,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:Takeover = @(); $script:NotesOff = $false; $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
+$script:WantPhoenix = $false; $script:SignIn = ''; $script:Takeover = @(); $script:NotesOff = $false; $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:Away = $null; $script:OwnDir = $null   # Linked-Elsewhere's answer; -Dir as a full path
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
@@ -1979,6 +1979,8 @@ function Do-Install {
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
     if ($fresh) {
         Gate-Note $mode $takes $regular $gateWorks
+        $script:SignIn = SignIn-Note ([bool]$script:InstalledVersion) (Copy-Used) (@('Update.exe', $script:AppExe | Where-Object { Test-Path -LiteralPath (Join-Path $script:DiscordDir $_) }).Count -gt 0)
+        if ($script:SignIn) { Say-Para $script:SignIn }
         # not asked where the answer changes nothing on this version of Discord
         if ($gateWorks -ne $false -and -not $named -and -not $Yes) {
             if ($null -eq $gateWorks) { Say-Para "Cinder can't tell yet if it can change that on this version of Discord. It says so when it's done." }
@@ -2075,7 +2077,7 @@ function Do-Install {
     elseif ($script:LCfg['paused']) { $lines += "Discord $($script:LCfg['paused']) does not work with Cinder yet. Until it does, Discord opens without Cinder." }
 
     $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or ')$(if (@($took | Where-Object { -not (Prop $_ 'created') }).Count) { ', as always' })." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
-    if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app to finish setup." }
+    if ($fresh -and $script:SignIn) { $lines += 'Sign in once in Discord to finish setup.' }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
     $lines += "(Windows 10: Settings > Apps > Apps & features > $($script:LnkName))"
@@ -2094,6 +2096,19 @@ function Shortcut-Places([string[]]$Paths) {
 # Discord's access gate, said before anything is installed: Discord opens its new desktop app
 # (Phoenix) to some accounts only. Shown for every new install, also with a Phoenix the user
 # already has: an official build that was never logged in to is just as gated.
+# Said before the first install when it is true: Cinder's copy of Discord has a login of its own. The same words and the same
+# rule are in installer/sign_in.h (sign_in::note). Used: that copy has data already, so most likely somebody is signed in there.
+$SignInOnce = "Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can't see your login."
+$SignInRegular = ' Your regular Discord stays signed in.'
+function SignIn-Note([bool]$Installed, [bool]$Used, [bool]$Regular) {
+    if ($Installed -or $Used) { return '' }
+    return $SignInOnce + $(if ($Regular) { $SignInRegular } else { '' })
+}
+# Only whether these folders are there: nothing in them is looked at.
+function Copy-Used {
+    $name = @{ stable = 'DiscordPhoenix'; ptb = 'DiscordPhoenixPTB'; canary = 'DiscordPhoenixCanary' }[$script:Side]
+    return (Is-There (Join-Path $script:LocalAppData $name)) -or (Is-There (Join-Path $script:RoamingAppData $name))
+}
 function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
@@ -2174,7 +2189,6 @@ function Plain-Plan([string]$Mode, [bool]$Takes, [bool]$Makes) {
     elseif ($Mode -eq 'Replace') { Say "  $($G.dot) be in your Start Menu as `"$(if ($Makes) { 'Discord' } else { 'Cinder' })`", and open Discord links" }
     else { Say "  $($G.dot) be its own app in your Start Menu and leave Discord unchanged" }
     Say "  $($G.dot) look after Discord updates while Discord is open"
-    if ($script:WantPhoenix) { Say "  $($G.dot) ask you to log in to Discord once, in the new app" }
 }
 
 # Discord processes started from Cinder\builds, and the watcher (Cinder\app\Cinder.exe).
