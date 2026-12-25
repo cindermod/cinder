@@ -93,6 +93,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+#ifdef __linux__
+void modal_redraw_later();           // ui/modal.cpp
+#endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
 bool click_actions_on();                                           // ui/click_actions.cpp
@@ -1072,16 +1075,23 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_TRUE;
 }
 
-// __native.decorationsChanged(): what decorators show changed (e.g. a presence, for
+// __native.decorationsChanged(canWait): what decorators show changed (e.g. a presence, for
 // PlatformIndicators). The native caches of decorator answers (message headers, member and DM rows)
 // drop what they hold, and Phoenix's windows draw again, so rows update without a hover or click.
+// canWait (presences): an idle Phoenix on Linux isn't woken for each of them, only every few seconds.
 // Not when no row has ever asked for a decoration: on a build without those hooks (Linux) presences,
 // which come several times a second in a big server, would redraw everything for nothing.
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
-JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
+JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     g_deco_gen.fetch_add(1);
-    if (g_deco_asked.load()) native_page_request_redraw();
+    if (!g_deco_asked.load()) return JS_UNDEFINED;
+#ifdef __linux__
+    if (argc > 0 && JS_ToBool(ctx, argv[0]) > 0) { modal_redraw_later(); return JS_UNDEFINED; }
+#else
+    (void)ctx, (void)argc, (void)argv;
+#endif
+    native_page_request_redraw();
     return JS_UNDEFINED;
 }
 

@@ -77,6 +77,7 @@ ELSEWHERE = {T + n for n in """
     overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     owned_body_test
     rest_request_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
+    entity_slot_test frame_wake_test ui_task_test
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
