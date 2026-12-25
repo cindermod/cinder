@@ -209,7 +209,7 @@ int wmain() {
     bool second = remember_phoenix();
     check("two recoveries: both originals", widen(read_text(launcher_json(0) + L".broken") + "|") + (first && second ? L"saved|" : L"not saved|") +
           std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|21");
-    check("and a whole file", config(), L"{}");
+    check("and a whole file, in which updates ask first", config(), L"{\"updates\": \"notify\"}");
 
     // the same size and the same first MiB, only the end differs: two files, both saved whole (keep_once: a launcher.json
     // of that size is never replaced, below)
@@ -338,7 +338,7 @@ int wmain() {
         std::wstring held = run(nullptr);
         CloseHandle(h);
         check("broken, and install.json can't be read now", held, L"not saved {\"cut");
-        check("and a moment later", run(nullptr), L"saved " + src + L"\"app_access\": true} +broken");
+        check("and a moment later", run(nullptr), L"saved " + src + L"\"app_access\": true, \"updates\": \"notify\"} +broken");
 
         // somebody's file under the name that the new settings are written to first
         pc(nullptr, "2.0.8", &good);
@@ -404,13 +404,13 @@ int wmain() {
         refresh();
         check(before_cfg ? "broken, with install.json: Cinder's copy again" : "missing, with install.json: Cinder's copy again", S.phoenix, L"2.0.8 (Cinder's own copy)");
         remember_phoenix();
-        check("and everything install.ps1 had set", config(), full_cfg);
+        check("and everything install.ps1 had set", config(), before_cfg ? full_cfg.substr(0, full_cfg.size() - 1) + L", \"updates\": \"notify\"}" : full_cfg);
     }
     pc("2.0.9", nullptr, &broken);
     put(L"Cinder\\install.json", rec.substr(0, 30));
     refresh();
     remember_phoenix();
-    check("both records broken: the defaults, whole", config(), L"{}");
+    check("both records broken: the defaults, whole, and updates ask first", config(), L"{\"updates\": \"notify\"}");
 
     pc(nullptr, "2.0.8", &broken);
     HANDLE held = CreateFileW(launcher_json(0).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -459,7 +459,8 @@ int wmain() {
         check("made by: a broken record", by("{\"mode"), L"script");
         put(L"Cinder\\install.json", "{\"discord_build\": \"2.0.9\"}");
         put(L"Cinder\\launcher.json", "{\"cut");
-        check("a broken launcher.json: the check's record doesn't switch the access choice off", widen(settings(0)), L"{\"check_update\": " + widen(quoted(ps)) + L"}");
+        check("a broken launcher.json: the check's record doesn't switch the access choice off", widen(settings(0)),
+              L"{\"check_update\": " + widen(quoted(ps)) + L", \"updates\": \"notify\"}");
     }
 
     // only finished builds
