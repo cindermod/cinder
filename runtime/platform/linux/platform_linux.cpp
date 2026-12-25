@@ -27,13 +27,14 @@ uint64_t now_ms() {
 
 // $XDG_DATA_HOME/cinder (~/.local/share/cinder); CINDER_DATA_DIR overrides it (tests, a second
 // profile). Empty: refused, and data_dir_problem() says why (the log would be in there).
-// constinit: Cinder's library asks while it is still being loaded.
+// Cinder's library asks while it is still being loaded: the mutex is there from the start, the text from its first use.
+// (Not a constinit std::string: the release is built with GCC 11, where that doesn't compile.)
 static constinit std::mutex g_problem_mu;
-static constinit std::string g_problem;
-std::string data_dir_problem() { std::lock_guard<std::mutex> lk(g_problem_mu); return g_problem; }
+static std::string& problem() { static std::string* s = new std::string; return *s; }
+std::string data_dir_problem() { std::lock_guard<std::mutex> lk(g_problem_mu); return problem(); }
 static fs::path refuse(const fs::path& d, const std::string& why) {
     std::lock_guard<std::mutex> lk(g_problem_mu);
-    g_problem = "Cinder can't use its data folder " + d.string() + ": " + why;
+    problem() = "Cinder can't use its data folder " + d.string() + ": " + why;
     return {};
 }
 fs::path data_dir() {
