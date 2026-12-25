@@ -147,6 +147,8 @@ NICE = {
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
+    "look_avatar_new look_avatar_into_any look_pictures #look_avatar_size": "moving avatars and decorations: they stand still",
+    "look_name_new look_name_into_any #look_name_size": "Discord's fonts and effects on names: they have their colours only",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",
     "#ui_element_id #ui_window_viewport #ui_scroll_handle scroll_handle_new": "long parts of pages don't scroll by themselves",
     "#ui_button_variant #ui_button_scale #ui_button_icon": "buttons have text only, or one look",
