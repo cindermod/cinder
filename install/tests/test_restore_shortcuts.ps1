@@ -274,6 +274,14 @@ try {
         if ($to -eq 'Alongside') { $null = Set-EntryPoints 'Alongside' $false } else { $null = Restore-EntryPoints }
         Check "copies of the read-only icon, $to" "$was | $(Menu-Now) | $((Read-Shortcut $own).args) | $((Read-Shortcut $copy).target.Replace("$top\", '')) $(Locked $copy) | $($script:NotBack.Count) not back" 'True True | Discord\Discord.exe original locked False, desktop False | original | Discord\Discord.exe False | 0 not back'
     }
+    # read-only before Cinder, and what it opened is gone since: it opens today's Discord, read-only as it was
+    Start-Menu $true; New-Shortcut $menu "$script:DiscordDir\phoenix-2.0.1\Discord.exe" 'old' $top 'mine' $null; [IO.File]::SetAttributes($menu, 'ReadOnly')
+    $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath); $was = Menu-Now; $null = Restore-EntryPoints
+    Check 'read-only before, and the Discord it opened is gone' "$was | $(Menu-Now) | $($script:NotBack.Count) not back" 'Cinder\app\Cinder.exe  locked True, desktop False | Discord\Discord.exe  locked True, desktop False | 0 not back'
+    # a read-only copy that opens the Cinder from before an update, in no record
+    Start-Menu $false; $copy = "$top\taskbar\Discord.lnk"; New-Shortcut $copy "$script:AppDir.prev\Cinder.exe" '' "$script:AppDir.prev" 'x' $null; [IO.File]::SetAttributes($copy, 'ReadOnly')
+    $null = Restore-EntryPoints
+    Check 'a read-only copy that opens the Cinder from before an update' "$((Read-Shortcut $copy).target.Replace("$top\", '')) $(Locked $copy) | $($script:NotBack.Count) not back" 'Discord\Discord.exe False | 0 not back'
     # it can't be given back: it goes on opening Cinder, read-only as before
     Start-Menu $false; $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath)
     function Move-Item { throw 'made up: in use' }
