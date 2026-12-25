@@ -24,6 +24,7 @@ import functools
 import io
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -74,7 +75,9 @@ RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), 
 JOBS = {"linux": ("linux", "js,sh", False), "linux-python": ("linux", "py", False), "scanner": ("linux", "cargo", False),
         "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
         "website": ("linux", "website", False)}
-WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
+# Minutes for a file that needs more than the others on Windows on ARM. What it waits for itself stays as short as elsewhere.
+LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
+WINDOWS_WORDS = re.compile(r"win32|sys\.platform|os\.name|winreg|powershell|only_vm")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -362,7 +365,8 @@ def commands(kind, picked):
     if kind == "js":
         return [("js tests", ["node", "runtime/test/run_all.mjs", *(["-v"] if len(picked) == 1 else []), *(os.path.basename(t) for t in picked)], REPO)]
     if kind == "py":
-        return [(t, [py, "-B", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", t], REPO) for t in picked]
+        return [(t, [py, "-B", "-m", "pytest", "-q", "-rfEs", "--failures-at-once", "--durations=5", "--durations-min=5",
+                     "-p", "no:cacheprovider", t], REPO) for t in picked]
     if kind == "sh":
         return [(t, ["sh", t], REPO) for t in picked]
     if kind == "native":
@@ -392,6 +396,21 @@ def start(command, folder, seconds):
         return code, out.read().decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+def shortened(said):
+    """The end, where most programs say what is wrong, and the beginning, where pytest's first failure is."""
+    return said if len(said) <= 40000 else f"{said[:20000]}\n[... {len(said) - 40000} characters left out ...]\n{said[-20000:]}"
+
+
+def slowest(said):
+    """pytest's lines about the slowest tests of a file: at most 5, and only those that took 5 s or longer (commands)."""
+    return re.findall(r"^\d+\.\d+s (?:call|setup|teardown) .*", said, flags=re.M)[-5:]
+
+
+def limit(what, minutes):
+    """Minutes for this command."""
+    return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
+
+
 def run(picked, minutes, within=None):
     """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
     left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job."""
@@ -411,18 +430,21 @@ def run(picked, minutes, within=None):
             if began >= end:
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
-            code, said = start(command, folder, min(minutes * 60, end - began))
+            code, said = start(command, folder, min(limit(what, minutes) * 60, end - began))
             # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
             result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
             last = (result or said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
+            if kind == "py" and state == "ok":      # (else they are in what it said, below)
+                for line in slowest(said):
+                    print(f"{'':<8}{line}", flush=True)
             if skipped:
                 bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
             if skipped or code != 0:
                 bad.append(what if isinstance(code, int) else f"{what}: {code}")
-                print(f"---- {what}: {code}\n{said[-20000:]}", flush=True)
+                print(f"---- {what}: {code}\n{shortened(said)}", flush=True)
     return bad, not_run
 
 

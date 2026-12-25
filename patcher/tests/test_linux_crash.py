@@ -412,7 +412,7 @@ if [ -n "${LD_PRELOAD:-}" ]; then
       segv) kill -s SEGV $$ ;;
       plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$ ;;   # a plugin that crashes on start
       exit3) exit 3 ;;
-      sleep) sleep 30 ;;
+      sleep) exec sleep 30 ;;   # (one process, as Discord is for the launcher: a signal ends all of it)
    esac
 fi
 exit 0
@@ -451,6 +451,25 @@ def start(s, mode, *args):
     r = subprocess.run([s.launcher, *args], env=s.env, capture_output=True, text=True, timeout=60)
     runs = open(os.path.join(s.t, "runs")).read().splitlines() if os.path.exists(os.path.join(s.t, "runs")) else []
     return r.returncode, runs
+
+
+@contextlib.contextmanager
+def running(s):
+    """The launcher, started and left running. Afterwards it gets a SIGTERM, and what it started has to end too: its helper in the
+    background can still be writing the last line into launcher.log, in the folder that is deleted next."""
+    p = subprocess.Popen([s.launcher], env=s.env, start_new_session=True)   # (a process group of its own)
+    try:
+        yield p
+    finally:
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=20)
+        deadline = time.time() + 20
+        with contextlib.suppress(ProcessLookupError):   # (nobody is left in it)
+            while time.time() < deadline:
+                os.killpg(p.pid, 0)
+                time.sleep(0.02)
+            os.killpg(p.pid, signal.SIGKILL)
+            raise AssertionError("20 s after the launcher something it started still runs")
 
 
 def test_shell_crashes_then_stock_then_retry():
@@ -546,15 +565,11 @@ def test_shell_a_start_that_lasts_clears_the_count_while_discord_runs():
         linux.save_state(s.root, {"crashes": {s.key: {"count": 1}}})
         with open(os.path.join(s.t, "mode"), "w") as f:
             f.write("sleep")
-        p = subprocess.Popen([s.launcher], env=s.env)
-        try:
+        with running(s) as p:
             deadline = time.time() + 20
             while state(s.root) is not None and time.time() < deadline:
                 time.sleep(0.1)
             assert state(s.root) is None and p.poll() is None   # a logout that ends both without a word changes nothing now
-        finally:
-            p.send_signal(signal.SIGTERM)
-            p.wait(timeout=20)
 
 
 # An installed release: its linux.py is this checkout's, but for the scan (its answer is the stamp).
@@ -661,13 +676,15 @@ def test_shell_forwards_sigterm_and_keeps_the_count():
         start(s, "segv")
         with open(os.path.join(s.t, "mode"), "w") as f:
             f.write("sleep")
-        p = subprocess.Popen([s.launcher], env=s.env)
-        deadline = time.time() + 20
-        while not os.path.exists(os.path.join(s.t, "runs")) and time.time() < deadline:
-            time.sleep(0.1)
-        time.sleep(0.5)
-        p.send_signal(signal.SIGTERM)
-        assert p.wait(timeout=20) == 128 + signal.SIGTERM
+        runs = os.path.join(s.t, "runs")
+        os.remove(runs)   # (the start before this one wrote it)
+        with running(s) as p:
+            deadline = time.time() + 20
+            while not os.path.exists(runs) and time.time() < deadline:
+                time.sleep(0.1)
+            assert os.path.exists(runs), "Discord was not started within 20 s"
+            time.sleep(0.5)   # (the launcher sets its traps right after it has started Discord)
+        assert p.returncode == 128 + signal.SIGTERM
         assert state(s.root)["crashes"][s.key]["count"] == 1   # neither a crash nor a good run
 
 
