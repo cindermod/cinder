@@ -97,11 +97,11 @@ constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.
 
 // Said before anything is installed: Discord opens its new desktop app to some accounts only, and
 // on most versions of Discord Cinder cannot change that (where it can, or might, there is a checkbox for it).
-constexpr wchar_t kGateNote[] =
+constexpr wchar_t kGateNote[] =   // (the risk first: on a small screen the end is cut off)
+    L"Client mods are against Discord's Terms of Service and can put your account at risk. "
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
     L"If you see \"No Access\" after signing in, Cinder may not be able to "
-    L"change that. You can still use your regular Discord app if installed. "
-    L"Client mods are against Discord's Terms of Service and can put your account at risk.";
+    L"change that. You can still use your regular Discord app if installed.";
 
 // What opens Cinder, as install.ps1 -Mode: only for stable, as PTB and Canary always have their own icon.
 constexpr int kChoiceId[2] = {201, 202};
@@ -1970,18 +1970,30 @@ std::wstring kept_text() {
            (kept_still.empty() ? L"" : L"\nSome files of yours are still in:" + kept_still + L"\nThe next install tries to move them again.");
 }
 
+// Starts Windows PowerShell without a window, and without PSModulePath: when PowerShell 7 started this program, its modules are in
+// there, which Windows PowerShell can't use. Without it, it looks in its own places.
+// (CREATE_NO_WINDOW, not DETACHED_PROCESS: powershell.exe without a console exits at once.)
+bool start_powershell(std::wstring cmd, const wchar_t* folder, PROCESS_INFORMATION* pi) {
+    std::wstring modules(GetEnvironmentVariableW(L"PSModulePath", nullptr, 0), 0);
+    if (!modules.empty()) modules.resize(GetEnvironmentVariableW(L"PSModulePath", modules.data(), (DWORD)modules.size()));
+    SetEnvironmentVariableW(L"PSModulePath", nullptr);
+    STARTUPINFOW si{sizeof si};
+    const bool started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, folder, &si, pi);
+    if (!modules.empty()) SetEnvironmentVariableW(L"PSModulePath", modules.c_str());
+    return started;
+}
+
 // install.ps1 in that Cinder's folder, without a window. Returns its exit code. *gone: what it says about Discord's shortcuts
 // that were missing and could not come back (Gone-Lines), one line each.
 DWORD run_script(const std::wstring& home, const std::wstring& args, std::wstring* gone) {
     std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
                        home + L"\\install.ps1\" " + args;
-    STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     wchar_t tmp[MAX_PATH + 1], news[MAX_PATH] = L"";
     DWORD n = GetTempPathW(MAX_PATH + 1, tmp);
     if (!n || n > MAX_PATH || !GetTempFileNameW(tmp, L"cin", 0, news)) news[0] = 0;   // (makes the file; without one it isn't said)
     SetEnvironmentVariableW(L"CINDER_GONE_NEWS", *news ? news : nullptr);
-    BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cinder_root().c_str(), &si, &pi);
+    const bool started = start_powershell(cmd, cinder_root().c_str(), &pi);
     SetEnvironmentVariableW(L"CINDER_GONE_NEWS", nullptr);
     if (!started) {
         if (*news) DeleteFileW(news);
@@ -2491,10 +2503,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
         if (whole) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
                            helper + L"\"";
-        STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
-        // CREATE_NO_WINDOW, not DETACHED_PROCESS: powershell.exe without a console exits at once.
-        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        if (start_powershell(cmd, nullptr, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
@@ -2754,6 +2764,8 @@ int place_choice(int y) {
         if (!shown) continue;
         if ((IsWindowEnabled(h) != 0) != on) EnableWindow(h, on);
         if ((SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED) != checked) SendMessageW(h, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
+        const LONG style = GetWindowLongW(h, GWL_STYLE), stop = checked ? style | WS_TABSTOP : style & ~WS_TABSTOP;
+        if (style != stop) SetWindowLongW(h, GWL_STYLE, stop);   // (Tab goes to the chosen one only: one that gets the keyboard gets chosen)
         const RECT want{px(kMargin - kRing), y, px(kWidth - kMargin + kRing), y + choice_row(i)};
         RECT is;
         GetWindowRect(h, &is);
