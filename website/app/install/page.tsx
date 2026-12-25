@@ -270,7 +270,7 @@ export default function Install() {
               </li>
               <li>Under System type, look for an x64-based processor.</li>
             </ol>
-            <p>Windows on ARM isn’t supported yet.</p>
+            <p>Cinder is made for Windows 11, 64-bit (x64). Windows on ARM isn’t supported yet.</p>
             <a className="textlink" href="/builds">
               Check Discord builds →
             </a>
