@@ -7599,7 +7599,8 @@ def _voice_sounds(img):
     """NotificationVolume: the voice engine's bundled sounds, {"play": one-shot, "loop": looped}
     (0x9b7d674 and 0x9b7bafc on 2.0.101989), both called only by the call sounds actor (the
     function naming "call sounds: the engine ended the ring"): joining, leaving and the like in a call. The one-shot takes
-    twelve arguments, its volume a float in slot 9; the loop six, its volume a float in slot 5.
+    twelve arguments, its volume a float in slot 9 (canary 2.0.102219: thirteen and slot 10, as a list
+    before it comes as pointer and length); the loop six, its volume a float in slot 5.
     Every call site must pass that float and nothing past the last slot. The fetched sounds
     (soundboard, entrance sounds) use another function, which is left alone."""
     cache = img.__dict__.setdefault("_voice_sounds_cache", {})
@@ -7607,10 +7608,10 @@ def _voice_sounds(img):
         return cache
     actor = _one({b for b, _ in funcs_referencing(img, "call sounds: the engine ended the ring")}, "voice_sounds: the call sounds actor")
     out = {}
-    for kind, last, slot in (("play", 12, 9), ("loop", 6, 5)):
-        at, end = 0x20 + 8 * (slot - 5), 0x20 + 8 * (last - 4)
+    for kind, shapes in (("play", ((12, 9), (13, 10))), ("loop", ((6, 5),))):
         hits = []
-        for f in _callees(img, actor):
+        for last, slot, f in [(*shape, f) for shape in shapes for f in _callees(img, actor)]:
+            at, end = 0x20 + 8 * (slot - 5), 0x20 + 8 * (last - 4)
             try:
                 b, e = img.func_of(f)
             except PatchError:
@@ -7628,8 +7629,10 @@ def _voice_sounds(img):
 
 def _reads_float_slot(ins, slot):
     """Whether every read of the stack argument `slot` is a movss load."""
-    reads = [x for x in ins if re.search(r"\[rbp \+ 0x[0-9a-f]+\]", x.op_str) and slot in (_stack_arg_slots(ins[:16] + [x]) or ())
-             and slot not in (_stack_arg_slots(ins[:16]) or ())]
+    start = next((k for k, x in enumerate(ins[:16]) if x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + ")), None)
+    if start is None:
+        return False
+    reads = [x for x in ins[start + 1:] if slot in (_stack_arg_slots(ins[:start + 1] + [x]) or ())]
     return bool(reads) and all(x.mnemonic == "movss" and x.op_str.startswith("xmm") for x in reads)
 
 

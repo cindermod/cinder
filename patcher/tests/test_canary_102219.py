@@ -358,3 +358,49 @@ def test_the_user_menu_hands_its_list_on(monkeypatch, builders, at):
 def test_a_user_menu_that_is_not_sure(monkeypatch, builders):
     with pytest.raises(P.PatchError, match="user menu kinds"):
         user_menu(monkeypatch, *builders)
+
+
+# ---- the call sounds: one more argument for the one-shot
+
+ACTOR = 0x1000
+
+
+def sound(last, slot, load="movss"):
+    """A function that reads its stack arguments 5 to `last`, `slot` as a float."""
+    return [("push", "rsi"), ("sub", "rsp, 0x90"), ("lea", "rbp, [rsp + 0x80]"),
+            *((load, f"xmm0, dword ptr [rbp + {8 * s + 0x18:#x}]") if s == slot else ("mov", f"rax, qword ptr [rbp + {8 * s + 0x18:#x}]")
+              for s in range(5, last + 1)), ("ret", "")]
+
+
+def call(f, last, slot, store="movss"):
+    return [*((store, f"dword ptr [rsp + {8 * s - 8:#x}], xmm8") if s == slot else ("mov", f"qword ptr [rsp + {8 * s - 8:#x}], rax")
+              for s in range(5, last + 1)), ("call", hex(f))]
+
+
+def sounds(monkeypatch, *shapes, load="movss", store="movss"):
+    funcs = {0x4000 + 0x200 * k: s for k, s in enumerate(shapes)}
+    img = Img({ACTOR: [x for f, s in funcs.items() for x in call(f, *s, store)] + [("ret", "")], **{f: sound(*s, load) for f, s in funcs.items()}})
+    monkeypatch.setattr(P, "funcs_referencing", lambda img, text: [(ACTOR, None)])
+    monkeypatch.setattr(P, "_callees", lambda img, f: set(funcs))
+    monkeypatch.setattr(P, "_callers", lambda img, f: {ACTOR})
+
+    def before(img, site):
+        run = [x for x in img.disasm(ACTOR, site)]
+        cut = max([k for k, x in enumerate(run) if x.mnemonic == "call"], default=-1)
+        return run[cut + 1:]
+    monkeypatch.setattr(P, "_last_run", before)
+    return P._voice_sounds(img)
+
+
+@pytest.mark.parametrize("play", [(12, 9), (13, 10)])
+def test_the_call_sounds(monkeypatch, play):
+    assert sounds(monkeypatch, play, (6, 5), (11, 9)) == {"play": 0x4000, "loop": 0x4200}
+
+
+@pytest.mark.parametrize("shapes, how", [
+    (((13, 9), (6, 5)), {}), (((12, 10), (6, 5)), {}), (((12, 9), (13, 10), (6, 5)), {}), (((13, 10), (13, 10), (6, 5)), {}),
+    (((13, 10), (6, 5)), {"load": "mov"}), (((13, 10), (6, 5)), {"store": "mov"}),
+])
+def test_call_sounds_that_are_not_clear(monkeypatch, shapes, how):
+    with pytest.raises(P.PatchError, match="voice_sounds"):
+        sounds(monkeypatch, *shapes, **how)
