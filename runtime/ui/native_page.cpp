@@ -70,6 +70,7 @@ extern char** environ;
 #include "ui/native_page.h"
 #include "ui/card_colors.h"
 #include "ui/page_parts.h"
+#include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "ui/text_pool.h"
@@ -291,6 +292,7 @@ std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
 void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
+void (*g_credit_cb)(size_t credit, uint64_t user, bool open) = nullptr;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
 // A plugin option changed on this page: JS runs its onChange (Vencord calls it for every change,
@@ -885,7 +887,10 @@ std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without th
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
-    if (modal_ready() && modal_request_open(credit_key(i))) return;
+    if (modal_ready() && modal_request_open(credit_key(i))) {
+        if (g_credit_cb) g_credit_cb(i, kCredits[i].user, true);   // their picture and name (js/cinder/credits.js)
+        return;
+    }
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
 }
 
@@ -2382,7 +2387,18 @@ void logs_modal(DivBuf& root) {
     if (more) native_page_request_page_redraw();   // Linux builds again for it; Windows when the offset was seen to change
 }
 
-// A credit's card: who, their role, and their Discord profile, GitHub and website.
+// What js/cinder/credits.js has for a credit: a picture or a name as Discord shows it, in a box of its own.
+// False: nothing (yet), box is as it was.
+bool credit_look(DivBuf& box, size_t i, const char* what) {
+    const std::string slot = std::string(kCreditPrefix) + std::to_string(i) + ":" + what;
+    if (!ui_inject_slot(slot)) return false;
+    column(box, 0);
+    add_slot(box, slot);
+    return true;
+}
+
+// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay for
+// somebody Discord hasn't loaded by itself: nobody is asked for here.
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
@@ -2393,17 +2409,26 @@ void credit_modal(DivBuf& root, size_t i) {
     cinder_modal(root, credit_key(i), c.name, action(K_MODAL_CLOSE, i, M_CREDIT), 440, false, [&](DivBuf& b) {
         DivBuf row, who;
         hrow(row, 16);
-        DivBuf disc;   // the initial in a flame-coloured disc
-        hrow(disc, 0);
+        DivBuf disc;
+        const bool avatar = credit_look(disc, i, "avatar");
+        if (!avatar) hrow(disc, 0);
         st_no_shrink(disc);
         st_width(disc, 56, false);
-        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); S[kJustify] = 4; }
-        st_box(disc, card::kBack, 28, -1, -1);
-        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
+        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); if (!avatar) S[kJustify] = 4; }
+        if (!avatar) {   // the initial in a flame-coloured disc
+            st_box(disc, card::kBack, 28, -1, -1);
+            add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
+        }
         add_div(row, disc);
         stack(who, 2);
         st_grow(who);
-        add_label(who, c.name, 18, 700, g_look.text);
+        DivBuf name;
+        if (credit_look(name, i, "name")) {
+            st_text(name, 18, 700, g_look.text);   // for a name without colours of its own
+            add_div(who, name);
+        } else {
+            add_label(who, c.name, 18, 700, g_look.text);
+        }
         add_label(who, pooled(std::string(c.role) + (c.github ? std::string(" \xc2\xb7 github.com/") + c.github : std::string())), 14, 0, g_look.muted);
         add_div(row, who);
         add_div(b, row);
@@ -3235,6 +3260,7 @@ bool native_page_init(uint8_t* exe) {
 #else
     vp_log("native page: ready");   // Linux redraws through modal_redraw_request
 #endif
+    user_look_init(fn<Alloc>(F_ALLOC));
     plat::start_thread(512 << 10, notif_preload);
     g_ready = true;
     return true;
@@ -3651,6 +3677,11 @@ bool native_page_modal_scroll_stale() {
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
     tree_scrolls_closed(key);
+    if (key.starts_with(kCreditPrefix)) {
+        const size_t i = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
+        if (i < kCreditCount && g_credit_cb) g_credit_cb(i, kCredits[i].user, false);
+        return;
+    }
     if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             it->second.live = false;
@@ -3826,7 +3857,54 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     add_div(out, box);
 }
 
+void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
+
+// {"t":"look","id":..,"st":{..},"c":[..], what ui/user_look.cpp reads}: a person's avatar or name as Discord's own
+// element, in a box with the node's style. "c" is Cinder's own still look: drawn where there is no such element, and
+// under a new avatar while Discord loads its pictures. Nothing says when it has them, or that it can't get them: a picture
+// that covers the whole avatar stays under it for good, so that the place is never empty. One that can be seen through, and
+// a decoration, would shine through the moving one, so they go after a moment.
+int g_tree_moving = 0;                 // in this tree
+constexpr int kTreeMovingMost = 24;    // more of them stand still
+void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
+    AnyBuf any;
+    bool early = false;
+    const bool moves = g_tree_moving < kTreeMovingMost;
+    const std::string id = user_look_id(n, moves);
+    // Without an id of its own every avatar here would share one frame number: then none is Discord's.
+    static const bool named = [] {
+        DivBuf d;
+        column(d, 0);
+        const uint8_t* inter = *(uint8_t**)(d.b + 8);
+        return kElementId && inter && inter[kElementId] == 0xff;
+    }();
+    if (!named || id.empty() || !user_look_element(n, moves, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
+    g_tree_moving++;
+    const float size = n.value("size", 0.0f);
+    const bool face = !early && n.value("k", std::string()) == "avatar" && n.contains("c") && n["c"].is_array() && !n["c"].empty() &&
+                      inline_image_solid(n.value("face", std::string()), size, size, size / 2);
+    if (early) build_tree(out, n, depth, click);
+    else if (face) build_tree(out, nlohmann::json{{"st", st}, {"c", nlohmann::json::array({n["c"][0]})}}, depth, click);
+    else { column(out, 0); tree_style(out, st); }
+    DivBuf own, t;
+    column(own, 0);
+    if (early || face) tree_style(own, nlohmann::json{{"pos", 1}, {"inset", {0, nullptr, nullptr, 0}}});
+    // Discord calls the parts of every avatar the same ("face", "decoration") and keeps under those names which frame each is
+    // at: the box around it tells them apart, by what they show
+    uint8_t* inter = *(uint8_t**)(own.b + 8);
+    memset(inter + kElementId, 0, 0x20);
+    inter[kElementId] = 2;
+    inter[kElementId + 8] = (uint8_t)id.size();
+    memcpy(inter + kElementId + 9, id.data(), id.size());
+    fn<DivChild>(F_CHILD_ANY)(t.b, own.b, any.b);
+    memcpy(own.b, t.b, kDiv);
+    add_div(out, own);
+}
+
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    if (!depth) g_tree_moving = 0;
     static const nlohmann::json kEmpty = nlohmann::json::object();
     const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
     if (n.value("dir", std::string("col")) == "row") bare_row(out); else column(out, 0);
@@ -3849,7 +3927,8 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
                 tree_input(out, c);
             } else {
                 DivBuf cd;
-                build_tree(cd, c, depth + 1, click);
+                if (c.value("t", std::string()) == "look") tree_look(cd, c, depth + 1, click);
+                else build_tree(cd, c, depth + 1, click);
                 add_layered(out, cd, c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty);
             }
         }
@@ -3985,6 +4064,7 @@ void native_page_read_entity(const void* entity, void* app) {
 }
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
+void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open)) { g_credit_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }

@@ -374,6 +374,18 @@ void close_now(const std::string& key) {
     // The poll reports it closed once Phoenix has released the modal.
 }
 
+// Tells the native pages and JS that the modal of key is closed, unless another one of that key is open
+// or about to be: a modal's close is noticed up to 250 ms late (poll), after the next one's open. UI
+// thread, g_mu not held.
+void report_closed(const std::string& key) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (modal_key_in_use(g_open_modals, g_requests, key)) return;
+    }
+    native_page_modal_closed(key);
+    if (g_closed_listener) g_closed_listener(key);
+}
+
 // Modals whose backing entity is gone were closed (by Cinder or by Phoenix): report them.
 void poll() {
     std::vector<std::string> closed;
@@ -387,18 +399,12 @@ void poll() {
         }
         if (g_open_modals.empty()) stop_poll();
     }
-    for (auto& k : closed) {
-        native_page_modal_closed(k);
-        if (g_closed_listener) g_closed_listener(k);
-    }
+    for (auto& k : closed) report_closed(k);
 }
 
 // An open request that could not be carried out: reported as a modal that closed, so the plugin
 // card that asked for it (native_page) and JS do not think it is open. UI thread, g_mu not held.
-void closed_unopened(const std::string& key) {
-    native_page_modal_closed(key);
-    if (g_closed_listener) g_closed_listener(key);
-}
+void closed_unopened(const std::string& key) { report_closed(key); }
 
 // Runs the queued requests (UI thread, between frames).
 void drain() {

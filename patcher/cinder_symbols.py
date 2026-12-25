@@ -133,6 +133,13 @@ GROUPS = [
         ("ui_app_notify", "lm", ""),
         ("scroll_handle_new", "wl", ""),
     ]),
+    ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
+        ("look_avatar_new", "w", ""),
+        ("look_avatar_into_any", "w", ""),
+        ("look_pictures", "w", ""),
+        ("look_name_new", "w", ""),
+        ("look_name_into_any", "w", ""),
+    ]),
     ("Modals and redraws: plugin modals, the frame hook (ui/modal.cpp, mac frame_mac.mm)", [
         ("modal_open", "wl", ""),
         ("modal_close", "wl", ""),

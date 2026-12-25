@@ -15,6 +15,7 @@ import numpy as np
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 import cinder_symbols   # the symbol declarations (patcher/cinder_symbols.py)
+import look_elements
 
 
 class PatchError(Exception):
@@ -9838,6 +9839,9 @@ for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook
                    ("context_menu_open", _hook("context_menu_open_fn")), ("modal_opts_vtable_lea", _modal_opts_vtable_lea),
                    ("chat_pane_type_id", _chat_pane_type_id)):
     SYMBOLS.append((_name, _fn, "discord.exe"))
+look_elements.register(sys.modules[__name__])
+
+
 # Which Windows symbols a build may lack (update.py: a warning, and the runtime leaves that feature
 # off) comes from the declarations (cinder_symbols.py); the pattern helpers are all optional. A
 # symbol registered here but not declared there counts as required (patcher/tests catches it).
