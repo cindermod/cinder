@@ -39,6 +39,7 @@
 #include "ui/themes.h"
 #ifndef _WIN32
 #include "platform/linux/ui_task.h"
+#include "ui/entity_slot.h"
 #include "ui/frame_wake.h"
 #endif
 
@@ -152,6 +153,9 @@ bool find_workspace(uint8_t (&out)[0x20]) {
         uint64_t rlen = *(const uint64_t*)(refs + 0x28);
         for (uint64_t i = 0; i < len && i < rlen; i++) {
             const uint8_t* slot = ents + i * kSlot;
+#ifndef _WIN32
+            if (!entity_slot_taken(slot, rslots + i * 16)) continue;   // it keeps what it held, a closed Workspace too
+#endif
             const void* data = *(const void* const*)(slot + 8);
             void* const* vt = *(void* const* const*)(slot + 16);
             if (!data || (uint8_t*)vt < exe || (uint8_t*)vt >= end) continue;
@@ -405,9 +409,10 @@ void drain() {
         size_t requeued = 0;   // waiting opens put back in front this pass (modal_queue.h)
         for (auto& r : todo) {
             if (r.fn || r.open) {
+                const bool ws_ok = ensure_ws();   // first: it forgets a Window that was closed
                 void* w = g_window.load();
                 void* app = g_app.load();
-                if (!w || !app || !ensure_ws()) {
+                if (!w || !app || !ws_ok) {
                     // The Workspace handle comes with Phoenix's next workspace action: wait for it a bit.
                     if (GetTickCount64() < r.until) {
                         static bool told = false;
