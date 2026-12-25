@@ -145,6 +145,10 @@ The installer with `--yes` stops there and shows the command to run.
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
   updates itself, and Cinder goes along.
+- If Discord is open and its app is to be replaced or removed, Cinder asks first. After a yes it closes Discord, does its work
+  and opens Discord again. When nobody can answer (`--yes`, or no terminal), it stops, says so and changes nothing: quit
+  Discord, also in the tray, and run it again. When only Cinder gets a new version, Discord stays open, and you have the new
+  version once you quit Discord and open it again.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
@@ -155,8 +159,8 @@ The installer with `--yes` stops there and shows the command to run.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
     work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
     as long as that one still connects.
-- Quit Discord, then run `cinder --uninstall`. It removes Cinder and puts your menu entries back. It asks whether the
-  downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
+- `cinder --uninstall` removes Cinder and puts your menu entries back. It asks whether the downloaded Discord goes too,
+  and whether to close Discord when it is open. It keeps your Cinder settings. `cinder --purge` deletes those as well, with your
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
@@ -385,7 +389,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | install.sh | install.ps1 | |
 |---|---|---|
 | (none) | (none) | Review the proposed Discord build and confirm the install. Linux can also offer to install missing prerequisites. See [Modes](#modes) for the shortcut defaults. |
-| `--update` | `-Update` | newest release, no questions (install.ps1 with `-Channel` asks which Discord build, unless `-Yes`); a Phoenix the script installed moves to a newer build. install.sh: a stable one when the release's tested build is newer than it, a PTB or Canary one whenever its own channel has a newer build the release supports; never to another channel without `--channel`. install.ps1: to the pinned build when that is newer than it, never to a build the release was not tested with; a PTB or Canary app stays in its channel, also when it has to be downloaded again |
+| `--update` | `-Update` | newest release, no questions (install.sh only asks [whether to close an open Discord](#an-open-discord-linux); install.ps1 with `-Channel` asks which Discord build, unless `-Yes`); a Phoenix the script installed moves to a newer build. install.sh: a stable one when the release's tested build is newer than it, a PTB or Canary one whenever its own channel has a newer build the release supports; never to another channel without `--channel`. install.ps1: to the pinned build when that is newer than it, never to a build the release was not tested with; a PTB or Canary app stays in its channel, also when it has to be downloaded again |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first. `-Update` does the same when Cinder is up to date and there is no Discord app at all; if it finds no build it may take, it ends with exit code 1 |
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed. [`--purge`](#what---purge-deletes) also deletes your settings, plugins, themes, plugin data and logs |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
@@ -654,6 +658,22 @@ half done:
   (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.
 - A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
 
+#### An open Discord (Linux)
+
+`install.sh` never replaces or deletes the folder of a Discord that is open: Discord loads files from there as long as it runs.
+It looks through `/proc/*/exe` for programs of this user that run from the folder, or from the one the app before was moved to, also when
+their file is deleted by now (`programs_in`). Cinder's own [renewal](updater.md#a-new-discord) has the same rule.
+
+- It looks before it downloads or changes anything, once more after the download, and once more right before the two renames.
+- In a terminal or a window it asks whether to close Discord. The answer is No unless you choose Yes, and a no changes nothing.
+  With `--yes` and no window, or with nobody to ask, it stops with "Quit Discord completely (also in the tray), then run this again. Nothing was changed."
+- It closes Discord with SIGTERM to its main program, which Discord takes like its own Quit: Discord and Cinder save first. If
+  Discord is still open after 15 seconds, it asks once more before it ends it by force. It never does that by itself.
+- At the end, and also when a later step fails, it opens Discord again, with Cinder when that is installed. It can't without a desktop
+  (over ssh, say), and doesn't promise it then. The check that runs at a start leaves the opening to the launcher.
+- When only Cinder is replaced, Discord stays open. An uninstall that keeps the app asks too, as the Cinder in that Discord would go on
+  taking `discord://` links. With nobody to ask it stops there as before.
+
 Before the download, `install.sh` checks the free space on that folder's filesystem (`df -Pk` on the
 nearest folder that exists). It needs room for the package plus the app, about 4 times the package
 (the app is about 3 times its size: `PHOENIX_UNPACKED`). With less, it stops before downloading
@@ -913,6 +933,7 @@ python install/tests/record.py "$OUT/run.cast" -- sh install/install.sh --dry-ru
 )
 sh install/tests/run_sh.sh "$OUT"                                                       # every sh scenario
 pwsh -File install/tests/run_windows.ps1 -Fixtures "$OUT" [-Shell powershell.exe] [-Quiet] # console runs, screens saved
+python -m pytest install/tests/test_open_discord.py                                     # an open Discord is never replaced or deleted (Linux)
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back

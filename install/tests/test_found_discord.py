@@ -80,7 +80,7 @@ def sh(home, tail, *args, keys=None, **given):
             if not part:
                 break
             out += part
-            if keys and (b"(arrows, Enter)" in part or b"[Y/n]" in part):
+            if keys and (b"(arrows, Enter)" in part or b"[Y/n]" in part or b"[y/N]" in part):
                 os.write(fd, keys.pop(0))
     except OSError:     # Linux: the other end is closed
         pass
