@@ -31,7 +31,6 @@ typedef unsigned long DWORD;
 #endif
 #endif
 #include <fstream>
-#include <sstream>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -76,6 +75,8 @@ extern char** environ;
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
+#include "core/notify.h"
+#include "core/picked_file.h"
 #include "core/platform.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
@@ -388,27 +389,24 @@ void set_backup_status(const std::string& s) {
     native_page_request_page_redraw();
 }
 
-std::string read_file(const std::wstring& path, bool* ok) {
-    std::ifstream f(wpath(path), std::ios::binary);
-    *ok = (bool)f;
-    std::stringstream ss;
-    if (f) ss << f.rdbuf();
-    if (f.bad()) *ok = false;
-    return ss.str();
-}
 
 #ifndef _WIN32
-// A file picked in zenity's or kdialog's dialog, "" when cancelled or there is none.
-std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
-    std::string err;
+// A file picked in the desktop's dialog, "" when cancelled, or when there is none (err: why).
+std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name, std::string& err) {
     std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "",
                                      save ? "*.json" : "*.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
-    if (!err.empty()) vp_log("backup: %s", err.c_str());
     return cinder_wide(p);
+}
+// Where an export goes when there is no dialog to choose with: a new file in Cinder's folder.
+std::string export_name(const std::filesystem::path& dir, std::string name) {
+    const std::string stem = name.substr(0, name.rfind('.'));
+    std::error_code ec;
+    for (int i = 2; std::filesystem::exists(dir / name, ec) && i < 100; i++) name = stem + "-" + std::to_string(i) + ".json";
+    return name;
 }
 #else
 // A file picked in Windows' file dialog (IFileDialog), "" when cancelled or it failed.
-std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
+std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name, std::string&) {
     IFileDialog* dlg = nullptr;
     HRESULT hr = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&dlg));
@@ -445,23 +443,33 @@ DWORD WINAPI backup_thread(LPVOID param) {
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
+    std::string err;
     if (do_export) {
         SYSTEMTIME t;
         GetLocalTime(&t);
         wchar_t name[64];
         swprintf(name, 64, L"cinder-settings-backup-%04u-%02u-%02u.json", t.wYear, t.wMonth, t.wDay);
-        std::wstring file = pick_file(true, L"Export Cinder settings", name);
+        std::wstring file = pick_file(true, L"Export Cinder settings", name, err);
+#ifdef __linux__
+        if (!err.empty()) {
+            std::filesystem::path dir = wpath(native_page_cinder_dir());
+            std::string own = export_name(dir, cinder_utf8(name));
+            set_backup_status(cinder_settings_export_to(dir / own) ? "Settings exported to " + own + " in Cinder's folder (" + err + ")."
+                : "Could not export settings: " + err + ".");
+        }
+#endif
         if (!file.empty()) {
             set_backup_status(cinder_settings_export_to(wpath(file)) ? "Settings exported."
                 : "Could not export settings. Check settings.json and choose a separate, writable file.");
         }
     } else {
-        std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr);
+        std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr, err);
+        if (!err.empty()) set_backup_status("Nothing was imported: " + err + ".");
         if (!file.empty()) {
-            bool ok;
-            std::string text = read_file(file, &ok);
+            std::string text;
+            const std::string wrong = read_picked_file(wpath(file), kBackupFileMax, text);
             nlohmann::json d = json_file(text);
-            if (!ok) set_backup_status("That file could not be read. Nothing was changed.");
+            if (!wrong.empty()) set_backup_status(wrong + " Nothing was changed.");
             else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
@@ -608,6 +616,7 @@ constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
 std::vector<std::string> g_logv;
 int g_logv_bottom = 0;   // builds left that scroll the viewer to its end (open, Refresh)
+std::atomic<const char*> g_log_copy{"Copy"};   // the Copy button's label: what came of the last click
 
 std::filesystem::path log_path() {
 #ifdef __APPLE__
@@ -674,6 +683,7 @@ std::string redact(const std::string& in) {
 }
 
 void logv_load() {
+    g_log_copy = "Copy";
     std::vector<std::string> lines;
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
@@ -906,8 +916,14 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     case K_LOG_COPY: {
         std::string all;
         for (const auto& l : logv_snapshot()) { all += l; all += '\n'; }
-        bool ok = plat::clipboard_set(all);
-        vp_log("settings: copied %zu bytes of the log (%s)", all.size(), ok ? "ok" : "failed");
+        size_t size = all.size();
+        plat::clipboard_copy(all, [size](bool ok, std::string why) {   // (Linux: another thread, a moment later)
+            vp_log("settings: copied %zu bytes of the log (%s)", size, ok ? "ok" : "failed");
+            g_log_copy = ok ? "Copied" : "Couldn't Copy";
+            if (!ok) tell_user("Couldn't copy the log" + (why.empty() ? "" : ": " + why));
+            native_page_request_redraw();
+        });
+        redraw_after_change(app);
         return;
     }
     case K_PROFILE: {   // plugin: the credit
@@ -973,7 +989,12 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
-            cinder_open_url_direct(cinder_utf8(dir));   // xdg-open opens folders too
+            std::string why;
+            std::error_code ec;
+            if (!os_open_path(dir, why)) {
+                vp_log("settings: a folder could not be opened: %s", why.c_str());
+                tell_user((std::filesystem::is_directory(wpath(dir), ec) ? "Couldn't open the folder: " : "Couldn't open the file: ") + why);
+            }
 #endif
         });
         return;
@@ -2303,7 +2324,7 @@ void logs_modal(DivBuf& root) {
         else for (auto it = lines.rbegin(); it != lines.rend(); ++it) add_label(l, pooled(*it), 12, 0, g_look.text);
         add_div(b, l);
     }, {{"cinder-logs-refresh", "Refresh", BV_SECONDARY, "Refresh", action(K_LOG_REFRESH)},
-        {"cinder-logs-copy", "Copy", BV_SECONDARY, "Copy", action(K_LOG_COPY)},
+        {"cinder-logs-copy", g_log_copy.load(), BV_SECONDARY, "Copy", action(K_LOG_COPY)},
         {"cinder-logs-open", "Open Log File", BV_SECONDARY, "File", action(K_OPEN, 0, 3)}});
     // Open at the end: once gpui has laid the list out (its max offset known), scroll to it.
     ScrollState& s = g_scrolls[kLogsModal];

@@ -178,7 +178,9 @@ before Discord starts. The old one is kept, and put back if the install fails or
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
-The doctor checks notification, clipboard, dialog, URL and network support.
+The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
+through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus
+(`dbus.cpp`); `zenity` or `kdialog` is only used where the desktop portal has no file dialog.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
 clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
