@@ -114,8 +114,8 @@ after you sign in again if the folder is new. Until then, use the full path, for
   **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again. With **Automatically update**
   on, new versions go in by themselves when Discord starts.
 - When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once.
-- The same in a terminal: `cinder --updates auto` installs new ones at the next start without asking, and `cinder --updates off`
-  stops looking, on the Updater page too. `cinder --updates notify` is the normal setting: Cinder tells you and waits.
+- In a terminal, `cinder --updates auto` is the same as **Automatically update**, and `cinder --updates notify` is the normal
+  setting: Cinder tells you and waits. `cinder --updates off` stops looking, and the Updater page then can't update either.
 - `cinder --update` installs the newest Cinder now. Quit Discord first. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)

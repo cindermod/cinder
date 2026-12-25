@@ -18,7 +18,7 @@ Use the downloads from this release for Discord Stable. On Windows, check that D
 | Download | [Windows installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) | [install.sh](https://cinder.inimi.dev/dl/install.sh) |
 | Install | Open the downloaded installer, select Stable and follow the prompts | In the download folder run `sh ./install.sh --mode alongside` |
 | Start | Open **Cinder** in the Start menu | Open **Cinder** in the app menu or run `cinder` |
-| Update | Accept the update prompt or download the latest Windows installer | Select **Update now** in the notice or on the Updater page, or quit Discord and run `cinder --update` |
+| Update | Accept the update prompt or download the latest Windows installer | Open **User Settings → Cinder Settings → Plugins → Updater**, select **Update now**, then **Restart**. Or quit Discord and run `cinder --update` |
 | Remove | **Settings → Apps → Installed apps → Cinder → Uninstall** | Quit Discord and run `cinder --uninstall` |
 
 If the installer offers a mode, **Alongside** leaves Discord’s shortcuts in place. **Replace** makes those shortcuts start Cinder. Choose Alongside if you want to switch between the two.

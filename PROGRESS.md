@@ -332,9 +332,9 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Commit title checks | ✅ | `tools/commit-title.mjs`, a `commit-msg` hook, and review of PR titles |
 | Following Discord updates | ✅ | Each start (or the Windows watcher) repatches a new Phoenix build; Linux rescans it |
 | Updating Cinder on Windows | ✅ | Checks every 6 hours and asks before it installs; can also do it by itself or stay off. Goes back to the last version if the new one can't patch Discord |
-| Updating Cinder on Linux | ✅ | `cinder --update`; tells you about a new release when you open Discord. An install from a git checkout pulls and reinstalls |
+| Updating Cinder on Linux | ✅ | The Updater page or `cinder --update`; tells you about a new release when you open Discord. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
-| Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. Windows only so far |
+| Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. On Windows and Linux; not on macOS yet |
 | Public release | ➖ | None yet, so there is nothing to update to. Until then, build from source ([docs/development.md](docs/development.md)) |
 
 ## Known issues
