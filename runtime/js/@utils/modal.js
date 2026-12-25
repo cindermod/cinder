@@ -191,7 +191,7 @@ export function ModalRoot({ children, size = ModalSize.SMALL, style }) {
     const width = WIDTH[size];
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "column", background: "var(--background-primary)",
+            display: "flex", flexDirection: "column", background: "var(--modal-background)",
             // In a low window the header and footer stay, and ModalContent gets less room and scrolls.
             maxHeight: "100vh", overflow: "hidden",
             color: "var(--text-normal, #dbdee1)", borderRadius: 8, ...(width ? { width } : {}), ...style,
@@ -213,7 +213,7 @@ export function ModalContent({ children, style }) {
 export function ModalFooter({ children, style }) {
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--background-secondary)",
+            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--modal-background)",
             borderRadius: 8, justifyContent: "flex-end", alignItems: "center", ...style,
         },
     }, children);

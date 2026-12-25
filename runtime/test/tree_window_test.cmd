@@ -1,5 +1,5 @@
 @echo off
-rem Builds and runs test\tree_window_test.cpp (how high a plugin window may be, ui\tree_window.h). MSVC.
+rem Builds and runs test\tree_window_test.cpp (how high a plugin window may be and its background, ui\tree_window.h). MSVC.
 setlocal
 cd /d "%~dp0.."
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || exit /b 1

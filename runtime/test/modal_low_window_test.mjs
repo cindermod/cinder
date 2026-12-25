@@ -65,4 +65,14 @@ for (const most of [240, 404, 504, 1344]) {
 check("a list of pictures: each keeps its height", place(describe(list()), 100).map(k => k.height), [40, 40, 40, 40, 40]);
 for (const [name, style] of [["a size of its own", { width: 48, height: 48 }], ["no size", {}], ["a round one", { width: 20, height: 20, borderRadius: "50%" }]])
     check(`a picture with ${name} keeps it`, describe(image(style)).st.fixed, 1);
+
+// The background is the theme's (tree_window.h), but a window with one of its own keeps that.
+const { own, none } = await bundle({ ts: `
+    import { ModalRoot } from "@utils/modal";
+    export const own = () => ModalRoot({ style: { background: "#123456" }, children: "x" });
+    export const none = () => ModalRoot({ style: { background: "transparent" }, children: "x" });
+` });
+check("the background: the theme's, #313338 without one", [root.st.themeBg, root.st.bg >>> 0], [1, 0x313338ff]);
+check("one of its own", [describe(own()).st.themeBg, describe(own()).st.bg >>> 0], [undefined, 0x123456ff]);
+check("none", [describe(none()).st.themeBg, describe(none()).st.bg], [undefined, undefined]);
 done();

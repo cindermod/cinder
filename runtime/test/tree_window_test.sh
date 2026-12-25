@@ -1,5 +1,5 @@
 #!/bin/sh
-# How high a plugin's window may be (ui/tree_window.h, test/tree_window_test.cpp). Run from runtime/: sh test/tree_window_test.sh
+# How high a plugin's window may be and its background (ui/tree_window.h, test/tree_window_test.cpp). Run from runtime/: sh test/tree_window_test.sh
 set -e
 cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/cinder-tree-window-test.$$

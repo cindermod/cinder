@@ -3792,7 +3792,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "h", v)) put_len(S + kHeight, 0, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
-        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
+        uint32_t bg = st["bg"].get<uint32_t>();
+        if (st.value("themeBg", 0)) bg = window_background(themes_token(g_tree_app, "background-surface-high", bg), bg);
+        put_hsla(S + kBackground + 8, bg);
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
     if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }

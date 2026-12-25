@@ -37,6 +37,9 @@ function box(v) {
     return [t, r, b, l];
 }
 
+// The background of a plugin's window (@utils/modal).
+const MODAL_BG = "var(--modal-background)";
+
 function styleOf(type, p) {
     const s = p.style ?? {};
     const st = {};
@@ -44,6 +47,7 @@ function styleOf(type, p) {
     if (color) st.color = color;
     const bg = C.parseColor?.(s.background ?? s.backgroundColor);
     if (bg) st.bg = bg;
+    if (s.background === MODAL_BG) st.themeBg = 1;   // the current theme's instead, where the native side knows it
     const size = px(s.fontSize);
     if (size) st.size = size;
     const weight = BOLD.has(type) ? 700 : parseInt(s.fontWeight);
