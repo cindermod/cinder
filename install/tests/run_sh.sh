@@ -836,6 +836,7 @@ fi
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
 # would say into the transcript (after the run's own output), and answers like a user.
 #   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
+#   ZENITY_ANSWER=nolinks No to the question about discord:// links
 mkdir -p "$out/zbin"
 cat >"$out/zbin/zenity" <<'ZEOF'
 #!/bin/sh
@@ -850,6 +851,7 @@ case "$*" in
          n=$((n + 1)); [ "${ZENITY_PROGRESS:-}" = quit ] && [ $n -ge 3 ] && exit 1
       done; exit 0 ;;
    *"is ready"*) exit 1 ;;
+   *"Open discord://"*) [ "${ZENITY_ANSWER:-}" = nolinks ] && exit 1; exit 0 ;;
    *--question*) [ "${ZENITY_ANSWER:-}" = cancel ] && exit 1; exit 0 ;;
 esac
 exit 0
@@ -883,6 +885,13 @@ has linux-window "is ready (dry run: nothing changed)"
 has linux-window "Cinder works with this version of Discord (found"
 has linux-window "--ok-label=Open Discord"
 lacks linux-window "ZENITY --error"
+lacks linux-window "Open discord://"   # (replace: the links open in Discord, which is Cinder's then)
+wrun linux-window-links linux x86_64 home-linux-phoenix 0 --mode alongside --verbose
+has linux-window-links "ZENITY --question --title=Cinder --width=520 --text=Open discord:// links, such as invites from your browser, in Discord with Cinder?"
+has linux-window-links "--default-cancel --ok-label=Yes --cancel-label=No"
+has linux-window-links "discord:// links open in Discord with Cinder: on"
+with_env ZENITY_ANSWER=nolinks wrun linux-window-nolinks linux x86_64 home-linux-phoenix 0 --mode alongside --verbose
+has linux-window-nolinks "discord:// links open in Discord with Cinder: off"
 with_env ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
 has linux-window-cancel " cancelled"
 lacks linux-window-cancel "ZENITY --error"
@@ -952,6 +961,34 @@ ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$fix/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
+
+# discord:// links next to another Discord: only after a yes, and nobody is asked with --yes.
+run linux-links-on linux x86_64 home-linux-phoenix 0 --yes --mode alongside --links on --verbose
+has linux-links-on "open discord:// links"
+has linux-links-on "discord:// links open in Discord with Cinder: on"
+lacks linux-alongside "open discord:// links"
+lacks linux-alongside "discord:// links open in"
+run linux-links-wrong linux x86_64 home-linux-phoenix 1 --yes --links maybe
+has linux-links-wrong "--links is on or off, not 'maybe'"
+run macos-links macos arm64 home-macos-empty 1 --yes --links on
+has macos-links "--links is for Linux"
+
+# What Discord's app can't run on is said before anything is downloaded (patcher/tests/test_linux_needs.py has
+# the single checks). A made-up system: no loader for ordinary programs, as on NixOS.
+sys="$out/nixos"; mkdir -p "$sys/etc" "$sys/proc/self"
+: >"$sys/etc/NIXOS"; echo "/dev/a / ext4 rw 0 0" >"$sys/proc/self/mounts"
+with_env CINDER_TEST_SYSTEM="$sys" run linux-nixos linux x86_64 home-linux-empty 0 --yes
+has linux-nixos "programs.nix-ld.enable = true"
+has linux-nixos "(a real run would stop here)"
+echo "/dev/a / ext4 rw,noexec 0 0" >"$sys/proc/self/mounts"; rm "$sys/etc/NIXOS"
+mkdir -p "$sys/lib64"; : >"$sys/lib64/ld-linux-x86-64.so.2"
+with_env CINDER_TEST_SYSTEM="$sys" run linux-noexec linux x86_64 home-linux-empty 0 --yes
+has linux-noexec "is on a filesystem mounted noexec, which runs no programs. Pick another folder with --dir."
+lacks linux-noexec "nix-ld"
+with_env CINDER_TEST_SYSTEM="$sys" run linux-riscv linux riscv64 home-linux-empty 1 --yes
+has linux-riscv "only runs on 64-bit Intel and AMD computers"
+lacks linux-riscv "Set up Discord"
+
 has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
 own_home_end || fail=$((fail + 1))
 exit $fail

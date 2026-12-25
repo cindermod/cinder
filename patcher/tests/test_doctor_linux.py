@@ -24,7 +24,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "private-share"))
     monkeypatch.setattr(linux, "scanner_runnable", lambda: False)
     monkeypatch.setattr(linux.shutil, "which",
-                        lambda p: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
+                        lambda p, path=None: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
     return root
 
 

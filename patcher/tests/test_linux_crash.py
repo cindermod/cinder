@@ -315,7 +315,13 @@ STOCK_HANDLER = "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nEx
 def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
     with temp_root() as h:
         conf, path = handler_home(h)
-        want = linux.URL_HANDLER.format(launcher=conf["launcher"], id=conf["desktop_id"])
+        # (exec_path: quotes a path such as Windows' temporary folder)
+        want = linux.URL_HANDLER.format(launcher=conf["launcher"], start=linux.linux_desktop.exec_path(conf["launcher"]), icon=conf["desktop_id"])
+
+        def text():
+            with open(path) as f:
+                return f.read()
+
         with open(path, "w") as f:
             f.write(STOCK_HANDLER)
         t = [0.0]
@@ -326,10 +332,10 @@ def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
             if t[0] == 4.0:
                 with open(path, "w") as f:
                     f.write(STOCK_HANDLER)
-            writes.append(open(path).read() == want)
+            writes.append(text() == want)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             assert linux.relink(h.root, secs=10, poll=2.0, sleep=sleep, clock=lambda: t[0]) == 0
-        assert open(path).read() == want
+        assert text() == want
         assert err.getvalue().count("pointed back") == 2, err.getvalue()
         assert t[0] == 10.0 and not os.path.exists(path + ".cinder")
 
@@ -382,7 +388,7 @@ def test_launcher_text():
     assert exited[3].strip().startswith(f'[ $told = {linux.EXIT_STOCK} ] && stock "$@"')
     assert exited[4].strip().startswith(f'[ $told = {linux.EXIT_SAFE} ] && [ -f "$0" ] && CINDERLAUNCH_SAFE=crashed exec "$0" "$@"')
     assert exited[5].strip().startswith(f'[ $told = {linux.EXIT_RELAUNCH} ] && [ -f "$0" ] && exec "$0" "$@"')
-    assert "--relink" in text and "[ -n com.discord.libdiscord ]" in text
+    assert "--relink" in text and "[ on = on ] && ( { said=" in text
     assert text.count('exec "$bin" "$@"') == 4   # stock(), Cinder uninstalled from the question or while waiting, a folder others can open
 
 
@@ -393,7 +399,7 @@ def test_the_menu_entries_have_a_way_out_without_a_terminal():
         beside = f.read()
     beside = beside[beside.index("[Desktop Entry]\nType=Application\nName=Cinder\n"):]
     beside = beside[:beside.index("--retry\"") + len("--retry")].replace('\\"$launcher\\"', '"/bin/cinder"').replace("$launcher", "/bin/cinder")
-    for text in (linux.DESKTOP.format(launcher="/bin/cinder", id="com.discord.libdiscord"), beside):
+    for text in (linux.entry_text("com.discord.libdiscord.desktop", "/bin/cinder", {}), beside):
         entry = configparser.ConfigParser(interpolation=None, strict=True)
         entry.read_string(text)
         assert entry["Desktop Entry"]["Actions"] == "cinder-safe;cinder-retry;" and entry["Desktop Entry"]["X-Cinder"] == "true"

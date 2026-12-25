@@ -62,7 +62,7 @@ def sh(folder, code, **variables):
     found = [part(rf"^{n}\(\) (?:\{{ [^\n]*\}}$|\{{\n.*?^\}}$)", SH) for n in
              ("there", "notes_unasked", "ask_notes", "ask_notes_window", "save_notes", "linux_install")]
     texts = part(r"^notes_question=[^\n]*\nnotes_text=[^\n]*$", SH)
-    v = {"action": "install", "installed_version": "", "from_checkout": "", "tty_in": "1", "dry_run": "", "answer": "2", "notes_off": "", **variables}
+    v = {"action": "install", "installed_version": "", "from_checkout": "", "tty_in": "1", "dry_run": "", "answer": "2", "notes_off": "", "links": "", **variables}
     script = "\n".join(["set -u", *(f"{k}='{x}'" for k, x in v.items()), "state_dir=$PWD/data", texts, *found,
                         'section() { echo "SECTION $1"; }; vlog() { echo "LOG $*"; }', 'menu() { echo "MENU $3"; eval "$1=\\$answer"; }',
                         'win_dialog() { echo "WINDOW $*"; return "$answer"; }', code])
