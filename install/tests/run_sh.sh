@@ -290,16 +290,35 @@ done
 # A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
 sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/share/cinder/install.conf" >"$out/su.conf" &&
    mv "$out/su.conf" "$out/home-linux-paused-su-old/.local/share/cinder/install.conf"
+su_data="$out/home-linux-paused-su-old/.local/share/cinder"
 lrun linux-selfupdate-old linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
 has linux-selfupdate-old "paused until the launcher's updater installs it"
 has linux-selfupdate-old "would write $log_out/home-linux-paused-su-old/.local/share/cinder/update-request.json"
 # for that release and exactly its build (the updater installs no other one with this request)
 has linux-selfupdate-old '"action": "install", "at": '
 has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
-# asked first (a dry run takes yes)
-has linux-selfupdate-old "would ask: Update Cinder to 0.9.0 for Discord"
-before linux-selfupdate-old "would ask: Update Cinder to 0.9.0" "asking the updater:"
+lacks linux-selfupdate-old "would ask"   # (automatic: nobody chose anything)
 lacks linux-selfupdate-old "Updating Cinder"
+# asked first in notify, and with settings that say nothing (a dry run takes yes)
+su_n=0
+for su in '{"updates": "notify"}' '{"updates": "sometimes"}' '{"updates": "au' '[]' ''; do
+   su_n=$((su_n + 1))
+   printf '%s' "$su" >"$su_data/launcher.json"
+   lrun linux-selfupdate-ask-$su_n linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+   has linux-selfupdate-ask-$su_n "would ask: Update Cinder to 0.9.0 for Discord"
+   before linux-selfupdate-ask-$su_n "would ask: Update Cinder to 0.9.0" "asking the updater:"
+done
+for su in '{"updates": "auto"}' '{"update_base": "https://example.com"}'; do
+   su_n=$((su_n + 1))
+   printf '%s' "$su" >"$su_data/launcher.json"
+   lrun linux-selfupdate-auto-$su_n linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+   lacks linux-selfupdate-auto-$su_n "would ask"
+   has linux-selfupdate-auto-$su_n "asking the updater:"
+done
+printf '{"updates":\n "off"}' >"$su_data/launcher.json"
+lrun linux-selfupdate-off linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+has linux-selfupdate-off "Cinder updates are off"
+lacks linux-selfupdate-off "asking the updater:"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
 lrun linux-paused-file    linux x86_64  home-linux-paused-file 0 --check-update --verbose

@@ -37,22 +37,34 @@ def program(path):
 
 def test_the_short_name_when_it_is_on_path(tmp_path):
     out, _ = ready(tmp_path, ["HOME/.local/bin"])
-    assert "Run cinder --update to update Cinder or cinder --uninstall to remove it." in out
+    assert "Cinder updates itself. If it should ask first, run cinder --updates notify." in out and "Run cinder --uninstall to remove it." in out
 
 
 def test_the_full_path_when_it_is_not_and_it_works(tmp_path):
     out, home = ready(tmp_path, [])
-    assert "Run ~/.local/bin/cinder --update to update Cinder or ~/.local/bin/cinder --uninstall to remove it." in out
+    assert "run ~/.local/bin/cinder --updates notify." in out and "Run ~/.local/bin/cinder --uninstall to remove it." in out
     program(home / ".local/bin/cinder")
-    r = subprocess.run(["sh", "-c", "~/.local/bin/cinder --update"], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+    r = subprocess.run(["sh", "-c", "~/.local/bin/cinder --updates notify"], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
                        capture_output=True, text=True, timeout=60)
-    assert r.stdout == "started --update\n"
+    assert r.stdout == "started --updates notify\n"
+
+
+def test_it_only_says_that_cinder_updates_itself_when_it_does(tmp_path):
+    """The user may have chosen before, and a file that says nothing may have been an "off"."""
+    for n, (text, auto) in enumerate((("{}", True), ('{"updates": "auto"}', True), ('{"updates": "notify"}', False), ('{"updates": "off"}', False),
+                                      ('{"updates": 1}', False), ('{"upd', False), ("", False), ("[]", False))):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        then = f"mkdir \"$state_dir\"\nprintf '%s' '{text}' >\"$state_dir/launcher.json\"\nsummary_install\nwant_phoenix= remove_owned= links=\nplain_plan"
+        out, _ = ready(folder, ["HOME/.local/bin"], then=then)
+        assert ("Cinder updates itself" in out, "Run cinder --update to update Cinder or cinder --uninstall to remove it." in out,
+                "look for new versions of itself, and put them in when Discord starts" in out) == (auto, not auto, auto), text
 
 
 def test_the_full_path_when_another_cinder_comes_first(tmp_path):
     program(tmp_path / "other/cinder")
     out, _ = ready(tmp_path, [tmp_path / "other", "HOME/.local/bin"])
-    assert "Run ~/.local/bin/cinder --update" in out
+    assert "run ~/.local/bin/cinder --update" in out
 
 
 def test_also_with_verbose_and_in_the_window(tmp_path):

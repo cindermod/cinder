@@ -6,7 +6,8 @@ pull) and is never touched here. The generic parts (the manifest, https-only dow
 size and SHA-256, update.json and its lock, versions, modes, requests) are launcher/updater.py's,
 which the release bundle and the installed app carry next to this file (patcher/updater.py).
 
-There is no watcher on Linux: the launcher script does both halves at a start.
+There is no watcher on Linux: the launcher script does both halves at a start. The mode is "auto" unless the user chose
+another one (mode_now).
 
 1. linux.py --update-check, in the background (Discord is not held up), when update.json is older
    than CHECK_EVERY or update-request.json is there: read the manifest, compare with app/VERSION
@@ -30,7 +31,7 @@ There is no watcher on Linux: the launcher script does both halves at a start.
 update.lock serializes checks, recovery and installs; update.json "applying" says what was under way, so a
 start after a crash or a power cut puts app.prev back first (finish_interrupted).
 """
-import contextlib, os, subprocess, sys, tarfile, time, uuid
+import contextlib, json, os, signal, subprocess, sys, tarfile, time, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The installed app and the bundle carry updater.py next to this file; a checkout has it in launcher/.
@@ -47,7 +48,7 @@ CHECK_EVERY = U.CHECK_EVERY       # 6 hours; the launcher script gates on update
 RETRY_EVERY = U.RETRY_EVERY
 APPLY_TRIES = U.APPLY_TRIES
 INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (installing_elsewhere)
-INSTALL_TIMEOUT = 600             # the new release's linux.py --install (copy and one scan: seconds)
+INSTALL_TIMEOUT = 180             # the new release's linux.py --install: seconds, but its scan may take linux.SCAN_TIMEOUT (120)
 EXIT_RELAUNCH = 6                 # --apply-staged: a new Cinder is in, start the launcher again
 SELF_UPDATE_ENV = "CINDER_SELF_UPDATE"   # set for the new release's --install: keep app.prev and update.json
 
@@ -104,8 +105,22 @@ def set_install_conf(root, **kv):
 
 def config(paths):
     """launcher.json: "updates" (auto, notify, off: the Updater page and `cinder --updates` set it)
-    and "update_base" (a test server)."""
-    return U.read_json(paths.config)
+    and "update_base" (a test server). U.Damaged when it is there but says nothing: cut short, broken by hand, not to be
+    read, or a link to nowhere."""
+    try:
+        with open(paths.config, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        return U.Damaged() if os.path.islink(paths.config) else {}
+    except (OSError, ValueError, RecursionError):
+        return U.Damaged()
+    return cfg if isinstance(cfg, dict) else U.Damaged()
+
+
+def mode_now(cfg):
+    """auto, notify or off: automatic when the user chose nothing. Also while Cinder is paused for a Discord build: a new
+    release is what ends that (_unpause). install.sh updates_mode and update_mode (runtime/core/updater_native.cpp) say the same."""
+    return U.mode_of(cfg, "auto")
 
 
 def set_mode(root, mode):
@@ -290,7 +305,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         return st, None, None
     now = time.time() if now is None else now
     cur = installed_build(root)
-    st.update(mode=U.mode_of(cfg), current=cur, checked=U.now_iso(now), checked_at=now, error=None)
+    st.update(mode=mode_now(cfg), current=cur, checked=U.now_iso(now), checked_at=now, error=None)
     base = U.base_of(cfg, {"base_url": lx.install_conf(root).get("base_url")})
     if base is U.NO_BASE:
         st.update(state="idle", error="no release location is configured for this build")
@@ -474,7 +489,7 @@ def _drain(root, lx, opener, now, tell):
 def _tick(root, lx, paths, opener, now, tell, request):
     req, scope, newest = request
     cfg = config(paths)
-    mode = U.mode_of(cfg)
+    mode = mode_now(cfg)
     st = U.load_state(paths)
     if st.get("state") in U.UNFINISHED:
         return 0
@@ -737,14 +752,14 @@ def _taken_back(paths, version, discord, before, why, now):
 
 def _unpause(root, s):
     """install.sh's pause (<data>/paused: the build, then the binary's stat) lifted when the new
-    release lists that build (or lets unlisted ones run)."""
+    release lists that build (or lets unlisted ones run). Never for one that it calls bad."""
     path = os.path.join(root, "paused")
     try:
         with open(path) as f:
             build = f.readline().strip()
     except OSError:
         return
-    if build in (s.get("discord_builds") or []) or (s.get("unlisted") == "try" and build not in (s.get("discord_bad") or [])):
+    if build not in (s.get("discord_bad") or []) and (build in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
         os.remove(path)
         _log(f"Cinder {s.get('version')} supports Discord {build}: no longer paused")
 
@@ -843,7 +858,7 @@ def _due(paths, now, restart_for=None):
         U.save_state(paths, st)
         os.utime(paths.state, (0, 0))
         return None
-    mode = U.mode_of(config(paths))
+    mode = mode_now(config(paths))
     if mode == "off":
         return None
     if restart_for and tuple(restart_for) == (s["version"], s["build"]):
@@ -857,7 +872,7 @@ def _apply(paths, root, lx, s, run, now, tell):
     version, build = s["version"], s.get("build") or s["version"]
     conf = lx.load_conf(root)
     cur = installed_build(root)
-    discord = discord_build(root, lx)
+    discord, old = discord_build(root, lx), (cur or "").split("+")[0]
     bundle = os.path.join(paths.stage(version), "bundle")
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
 
@@ -872,6 +887,12 @@ def _apply(paths, root, lx, s, run, now, tell):
         _log(f"could not record the install of Cinder {build}: nothing was changed; trying again at the next start")
         return 0
     _log(f"installing Cinder {build} (from {cur}), try {tries} of {APPLY_TRIES}")
+
+    def failed(why):
+        rolled_back(paths, version, discord, tries, why, now)
+        tell(f"Cinder {version} was not installed", f"Something went wrong, so you still have Cinder {old}. "
+             + ("Cinder tries again later." if tries < APPLY_TRIES else "Cinder waits for a newer version now.")
+             + f" To see why, run {command(root, lx)} --status in a terminal.")
     keep.copy(os.path.join(root, "linux.json"), _backup(root))   # (on the disk before app is moved: _put_back trusts it)
     try:
         lx.take_apart(root, "app.prev")   # (a file of the user's in it is kept)
@@ -879,8 +900,9 @@ def _apply(paths, root, lx, s, run, now, tell):
         _log(f"Cinder {build} was not installed: {e.filename} is in the way ({e.strerror})")
         with contextlib.suppress(OSError):
             os.remove(_backup(root))
-        rolled_back(paths, version, discord, tries, f"{e.filename} is in the way", now)
+        failed(f"{e.filename} is in the way")
         return 0
+    tell(f"Cinder is updating to {version}", "Discord opens when that is done. It usually takes a few seconds.")
     os.replace(app, prev)
     U.update_state(paths, lambda st: st["applying"].__setitem__("swapped", True))
     cmd = [sys.executable, os.path.join(bundle, "patcher", "linux.py"), "--install",
@@ -926,12 +948,20 @@ def _apply(paths, root, lx, s, run, now, tell):
         return 0
     _log(f"the install of Cinder {build} failed (exit {rc}): putting Cinder {cur} back")
     _put_back(root, lx)
-    rolled_back(paths, version, discord, tries, f"its install exited with {rc}", now)
+    failed(f"its install exited with {rc}" if rc != -1 else "its install did not run to its end")
     return 0
 
 
 def _run(cmd, env):
-    return subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, timeout=INSTALL_TIMEOUT).returncode
+    """A start waits for this. When the time is up, everything it started goes too (its scan runs in a program of its own)."""
+    p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+    try:
+        return p.wait(INSTALL_TIMEOUT)
+    except BaseException:   # (the time, or somebody ends this start)
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        raise
 
 
 def rolled_back(paths, version, discord, tries, why, now):

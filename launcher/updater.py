@@ -282,7 +282,7 @@ def display_version(paths):
 
 
 def mode_of(cfg, unset="notify"):
-    """launcher.json's "updates"; unset: what counts when it isn't there (Linux: notify). A value nobody knows, or settings
+    """launcher.json's "updates"; unset: what counts when it isn't there (mode_now here, linux_update.mode_now on Linux). A value nobody knows, or settings
     that are damaged, may have been a "notify" or an "off": never more automatic than notify."""
     if "updates" not in cfg:
         return "notify" if isinstance(cfg, Damaged) else unset

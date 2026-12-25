@@ -37,7 +37,7 @@ The `cinder` launcher:
   cinder --safe        start Discord with Cinder's plugins and themes off, this once (nothing saved changes)
   cinder --retry       forget crashes at start and failed scans, then start Discord with Cinder
   cinder --update-now  a release install: check for a new Cinder now; it goes in at the next start
-  cinder --updates M   a release install: auto (install new releases), notify (default) or off
+  cinder --updates M   a release install: auto (the default: install new releases), notify (ask first) or off
 
 A release install (the one-line installer's) updates itself (linux_update.py, docs/updater.md):
 the launcher checks for a new release in the background every 6 hours, and a release that is
@@ -45,7 +45,8 @@ downloaded (mode auto, or asked for) is installed before Discord starts, with th
 put back if it fails.
 
 Discord's builds stop connecting 14 days after they were made. The launcher warns before, and renews
-the copy the one-line installer downloaded (linux_discord.py, docs/updater.md).
+the copy the one-line installer downloaded, by itself or after a yes, as --updates says (linux_discord.py,
+docs/updater.md).
 
 At each start the launcher compares Phoenix and the runtime with the last scan (a stamp file) and
 starts Discord right away when nothing changed. After a Discord update it scans the new binary once
@@ -92,6 +93,7 @@ NOT_LINUX = frozenset(name + ".py" for name in (
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
 # long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
 SCAN_TIMEOUT = 120
+NOTIFY_SECS = 5   # how long a notification may take
 START_WAIT = 30   # and how long a second start waits for the one that is getting Cinder ready
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
@@ -182,8 +184,9 @@ def log(msg):
 
 def notify(title, body):
     if shutil.which("notify-send"):
-        # (many desktops read the text as markup)
-        subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL)
+        # (many desktops read the text as markup. A start waits for this, and nothing may show notifications yet at a login.)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
 
 
 def load_conf(root):
@@ -3258,11 +3261,12 @@ def status(root):
         except (OSError, ValueError):
             u = {}
         if isinstance(u, dict) and u:
-            mode = "notify"
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                mode = json.load(open(os.path.join(root, "launcher.json"))).get("updates") or "notify"
+            import linux_update
+            mode = linux_update.mode_now(linux_update.config(linux_update.U.Paths(root)))
+            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
             line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
-                    "staged": f"Cinder {u.get('latest')} is downloaded: it goes in at the next start",
+                    "staged": f"Cinder {u.get('latest')} is downloaded" + (": it goes in at the next start" if goes_in else
+                              f" ({cinder_command(conf)} --update-now installs it)" if mode != "off" else ", and updates are off"),
                     "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
             print(f"  updates    {mode}: {line}{when}{'; ' + str(u.get('error'))[:140] if u.get('error') else ''}")
@@ -3499,8 +3503,8 @@ def main():
     ap.add_argument("--update-now", action="store_true", help="a release install: check for a new Cinder now and "
                     "download it; it goes in at the next start of Discord")
     ap.add_argument("--updates", choices=("auto", "notify", "off"), help="a release install: install new releases by "
-                    "themselves (auto), say them and install when asked (notify, the default) or neither (off); the same "
-                    "for a new Discord in place of one that the one-line installer downloaded")
+                    "themselves when Discord starts (auto, the default), say them and install when asked (notify) or neither (off); "
+                    "the same for a new Discord in place of one that the one-line installer downloaded")
     ap.add_argument("--update-check", action="store_true", help=argparse.SUPPRESS)   # the launcher, in the background
     ap.add_argument("--discord-start", action="store_true", help=argparse.SUPPRESS)   # the launcher, before Discord
     ap.add_argument("--apply-staged", action="store_true", help=argparse.SUPPRESS)   # the launcher, before Discord
