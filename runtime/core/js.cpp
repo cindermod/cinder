@@ -115,6 +115,7 @@ bool nav_menus_has(const char* menu);                              // ui/nav_men
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
+void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open));   // ui/native_page.cpp
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
@@ -1340,6 +1341,7 @@ void install_native() {
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
+        {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, js_native(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
@@ -1639,6 +1641,11 @@ void register_plugins() {
             std::string res = call_cinder("keyDown", {std::to_string(vk), std::to_string(mods), repeat ? "1" : "0"});
             if (!res.empty()) click_actions_run_later(res);
         });
+    });
+    // Somebody's window on Cinder's page was opened or closed (js/cinder/credits.js).
+    native_page_set_credit_listener([](size_t credit, uint64_t user, bool open) {
+        std::string i = std::to_string(credit), id = std::to_string(user);
+        post([i, id, open] { call_cinder("creditShown", {i, id, open ? "1" : ""}); });
     });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
@@ -1965,7 +1972,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;

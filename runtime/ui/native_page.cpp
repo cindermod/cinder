@@ -70,6 +70,7 @@ extern char** environ;
 #include "ui/native_page.h"
 #include "ui/card_colors.h"
 #include "ui/page_parts.h"
+#include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "ui/text_pool.h"
@@ -292,6 +293,7 @@ std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
 void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
+void (*g_credit_cb)(size_t credit, uint64_t user, bool open) = nullptr;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
 // A plugin option changed on this page: JS runs its onChange (Vencord calls it for every change,
@@ -626,7 +628,8 @@ std::string notif_time(int64_t ms) {
 constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
 std::vector<std::string> g_logv;
-int g_logv_bottom = 0;   // builds left that scroll the viewer to its end (open, Refresh)
+ScrollToEnd g_logv_end;   // the viewer goes to its end (open, Refresh): ui/tree_window.h
+int g_logv_nudges = 0;    // redraws it may still ask for on the way there
 std::atomic<const char*> g_log_copy{"Copy"};   // the Copy button's label: what came of the last click
 
 std::filesystem::path log_path() {
@@ -723,7 +726,8 @@ void logv_load() {
     }
     std::lock_guard<std::mutex> lk(g_logv_mu);
     g_logv = std::move(lines);
-    g_logv_bottom = 4;
+    end_arm(g_logv_end);
+    g_logv_nudges = 4;
 }
 // Up to 512 KB of a file: read on a thread of its own, and shown when it is there.
 void logv_load_soon() {
@@ -884,7 +888,10 @@ std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without th
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
-    if (modal_ready() && modal_request_open(credit_key(i))) return;
+    if (modal_ready() && modal_request_open(credit_key(i))) {
+        if (g_credit_cb) g_credit_cb(i, kCredits[i].user, true);   // their picture and name (js/cinder/credits.js)
+        return;
+    }
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
 }
 
@@ -1105,8 +1112,8 @@ size_t kElementId = 0x390;   // Linux: field ui_element_id (0 when unknown: no s
 size_t kA11yLabel = 0, kA11yRole = 0;   // Linux: fields a11y_label and a11y_role (0 when unknown)
 // gpui Window: viewport_size (Size<Pixels>, two f32) — Linux: field ui_window_viewport (0: unknown).
 size_t kViewport = 0;
-// Interactivity: tracked_scroll_handle (Option<ScrollHandle>, null = None) — Linux: field
-// ui_scroll_handle (0: unknown, no scrollbar). A ScrollHandle is an Rc<RefCell<ScrollHandleState>>;
+// Interactivity: tracked_scroll_handle (Option<ScrollHandle>, null = None) — Linux and Windows:
+// field ui_scroll_handle (0: unknown, no scrollbar). A ScrollHandle is an Rc<RefCell<ScrollHandleState>>;
 // in the RcBox (strong, weak, borrow flag, then the state): the offset Rc<RefCell<Point>> at 0x40,
 // bounds at 0x50 and max_offset at 0x60, both written by gpui's prepaint each frame (checked by
 // the patcher's finders for the field and for ScrollHandle::new).
@@ -1493,6 +1500,9 @@ void st_scroll(DivBuf& d, const char* sid) {
         memcpy(inter + kElementId + 9, sid, n);
         S[kOverflowY] = 3;
     } else {
+        // Without an id gpui doesn't scroll it: only clipped, and the wheel does nothing (scroll_id makes ids that fit)
+        static std::atomic<bool> told{false};
+        if (n >= 0x18 && !told.exchange(true)) vp_log("ui: a scrolling box's id is %zu bytes, too long to scroll it", n);
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
     }
@@ -1504,6 +1514,7 @@ struct ScrollState {
     uint8_t* h = nullptr;
     float built[3] = {0, 0, 0};   // offset, height, max offset of the last build
     bool live = false;            // in the last build of an open modal
+    uint64_t seen = 0;            // plugin windows: the build of its window it was last in
 };
 std::unordered_map<std::string, ScrollState> g_scrolls;
 
@@ -1532,19 +1543,28 @@ bool scroll_read(const uint8_t* h, float v[3]) {
     return true;
 }
 
-// The box scrolls with handle sid's offset; gpui fills in its bounds and max offset at prepaint.
-void st_scroll_tracked(DivBuf& d, const char* sid, ScrollState& s) {
-    st_scroll(d, sid);
+// Back to the top (not while gpui has the offset borrowed).
+void scroll_to_top(uint8_t* h) {
+    uint8_t* off = h ? *(uint8_t**)(h + 0x40) : nullptr;
+    if (off && *(int64_t*)(off + 0x10) == 0) memset(off + 0x18, 0, 8);
+}
+
+// The box scrolls with the handle's offset; gpui fills in its bounds and max offset at prepaint.
+void st_track(DivBuf& d, ScrollState& s) {
     uint8_t* inter = *(uint8_t**)(d.b + 8);
     uint8_t* h = scroll_handle(s);
     if (!inter || !h || *(uint8_t**)(inter + kScrollHandle)) return;
     ((uint64_t*)h)[0]++;
     *(uint8_t**)(inter + kScrollHandle) = h;
 }
+void st_scroll_tracked(DivBuf& d, const char* sid, ScrollState& s) {
+    st_scroll(d, sid);
+    st_track(d, s);
+}
 
 // A box (relative) holding the scrolling body and, when it overflows, a thin thumb on its right
 // like Vencord's: drawn from the previous frame's bounds and max offset and the current offset.
-void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_color) {
+void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_color, float width = 8, float right = 3) {
     column(area, 0);
     if (uint8_t* S = style_of(area)) {
         S[kPosition] = 0;
@@ -1557,20 +1577,17 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
     s.live = true;
     if (!scroll_read(s.h, v)) return;
     memcpy(s.built, v, sizeof v);
-    float y = v[0], h = v[1], max = v[2];
-    if (max < 1 || h < 40) return;
-    const float inset = 4, track = h - 2 * inset;
-    float th = (std::max)(32.0f, track * h / (h + max));
-    if (th >= track) return;
+    const ScrollThumb t = scroll_thumb(v[0], v[1], v[2]);
+    if (!t.length) return;
     DivBuf thumb;
     fn<DivNew>(F_DIV)(thumb.b, &kLoc);
-    st_box(thumb, thumb_color, 4, -1, -1);
+    st_box(thumb, thumb_color, width / 2, -1, -1);
     if (uint8_t* S = style_of(thumb)) {
         S[kPosition] = 1;
-        put_len(S + kInset, 0, inset + (track - th) * y / max);   // top
-        put_len(S + kInset + 8, 0, 3.0f);                        // right
-        put_len(S + kWidth, 0, 8.0f);
-        put_len(S + kHeight, 0, th);
+        put_len(S + kInset, 0, t.top);
+        put_len(S + kInset + 8, 0, right);
+        put_len(S + kWidth, 0, width);
+        put_len(S + kHeight, 0, t.length);
     }
     add_div(area, thumb);
 }
@@ -2267,7 +2284,7 @@ void cinder_modal(DivBuf& root, const std::string& key, const char* title, uint6
     st_box(b, 0, 0, 16, 24);
     if (scroll) {
         ScrollState& s = g_scrolls[key];
-        st_scroll_tracked(b, pooled("cinder-modal-" + key), s);
+        st_scroll_tracked(b, pooled(scroll_id("cinder-modal-", key)), s);
         body(b);
         scroll_area(area, b, s, themes_token(g_app, "scrollbar-thin-thumb", 0x1a1a1eff));
         st_grow(area);
@@ -2338,7 +2355,7 @@ void logs_modal(DivBuf& root) {
         if (lines.empty()) { add_label(b, "The log is empty, or could not be read.", 14, 0, g_look.muted); return; }
         DivBuf l;
         stack(l, 2);
-        // Oldest first, scrolled to the end, needs Cinder's own scroll handle (Linux has it: field
+        // Oldest first, scrolled to the end, needs Cinder's own scroll handle (field
         // ui_scroll_handle). Without one the list starts at the top, so it is newest first instead.
         bool at_end = kScrollHandle && g_scroll_new;
         add_label(l, pooled("Last " + std::to_string(lines.size()) + " lines of " + path_text(log_path()) +
@@ -2349,26 +2366,40 @@ void logs_modal(DivBuf& root) {
     }, {{"cinder-logs-refresh", "Refresh", BV_SECONDARY, "Refresh", action(K_LOG_REFRESH)},
         {"cinder-logs-copy", g_log_copy.load(), BV_SECONDARY, "Copy", action(K_LOG_COPY)},
         {"cinder-logs-open", "Open Log File", BV_SECONDARY, "File", action(K_OPEN, 0, 3)}});
-    // Open at the end: once gpui has laid the list out (its max offset known), scroll to it.
+    // Open at the end: once gpui has laid the list out (its max offset known), scroll to it, until it is there or somebody
+    // moved it (end_step). Not while gpui has the offset borrowed.
     ScrollState& s = g_scrolls[kLogsModal];
-    int left;
+    float v[3];
+    if (!kScrollHandle || !scroll_read(s.h, v)) return;
+    uint8_t* off = *(uint8_t**)(s.h + 0x40);
+    if (*(int64_t*)(off + 0x10) != 0) return;
+    float put;
+    bool more;
     {
         std::lock_guard<std::mutex> lk(g_logv_mu);
-        left = g_logv_bottom;
-        if (left > 0) g_logv_bottom--;
+        put = end_step(g_logv_end, v[0], v[2]);
+        more = g_logv_end.on && g_logv_nudges > 0;
+        if (more) g_logv_nudges--;
     }
-    float v[3];
-    if (left > 0 && kScrollHandle && scroll_read(s.h, v)) {
-        if (v[2] > 0) {
-            uint8_t* off = *(uint8_t**)(s.h + 0x40);
-            float y = -v[2];
-            memcpy(off + 0x1c, &y, 4);
-        }
-        native_page_request_page_redraw();
+    if (put >= 0) {
+        float y = -put;
+        memcpy(off + 0x1c, &y, 4);
     }
+    if (more) native_page_request_page_redraw();   // Linux builds again for it; Windows when the offset was seen to change
 }
 
-// A credit's card: who, their role, and their Discord profile, GitHub and website.
+// What js/cinder/credits.js has for a credit: a picture or a name as Discord shows it, in a box of its own.
+// False: nothing (yet), box is as it was.
+bool credit_look(DivBuf& box, size_t i, const char* what) {
+    const std::string slot = std::string(kCreditPrefix) + std::to_string(i) + ":" + what;
+    if (!ui_inject_slot(slot)) return false;
+    column(box, 0);
+    add_slot(box, slot);
+    return true;
+}
+
+// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay for
+// somebody Discord hasn't loaded by itself: nobody is asked for here.
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
@@ -2379,17 +2410,26 @@ void credit_modal(DivBuf& root, size_t i) {
     cinder_modal(root, credit_key(i), c.name, action(K_MODAL_CLOSE, i, M_CREDIT), 440, false, [&](DivBuf& b) {
         DivBuf row, who;
         hrow(row, 16);
-        DivBuf disc;   // the initial in a flame-coloured disc
-        hrow(disc, 0);
+        DivBuf disc;
+        const bool avatar = credit_look(disc, i, "avatar");
+        if (!avatar) hrow(disc, 0);
         st_no_shrink(disc);
         st_width(disc, 56, false);
-        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); S[kJustify] = 4; }
-        st_box(disc, card::kBack, 28, -1, -1);
-        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
+        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); if (!avatar) S[kJustify] = 4; }
+        if (!avatar) {   // the initial in a flame-coloured disc
+            st_box(disc, card::kBack, 28, -1, -1);
+            add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
+        }
         add_div(row, disc);
         stack(who, 2);
         st_grow(who);
-        add_label(who, c.name, 18, 700, g_look.text);
+        DivBuf name;
+        if (credit_look(name, i, "name")) {
+            st_text(name, 18, 700, g_look.text);   // for a name without colours of its own
+            add_div(who, name);
+        } else {
+            add_label(who, c.name, 18, 700, g_look.text);
+        }
         add_label(who, pooled(std::string(c.role) + (c.github ? std::string(" \xc2\xb7 github.com/") + c.github : std::string())), 14, 0, g_look.muted);
         add_div(row, who);
         add_div(b, row);
@@ -3015,6 +3055,12 @@ bool win_dims() {
         if (eid == kNoField) vp_log("native page: the element id offset is unknown on this build, element trees do not scroll");
         else vp_log("native page: element id offset %#llx not usable (style box %#zx), element trees do not scroll", (long long)eid, kStyleBox);
     }
+    // Scrollbars, on builds whose map has both. Without them everything scrolls as it did, unseen.
+    int64_t sh = cinder_field_opt("ui_scroll_handle", 0);
+    g_scroll_new = (ScrollNew)cinder_symbol_opt("scroll_handle_new");
+    const bool apart = (sh + 8 <= box || sh >= box + 8) && (sh + 8 <= (int64_t)kElementId || sh >= (int64_t)kElementId + 0x20);
+    kScrollHandle = g_scroll_new && sh >= 0x200 && sh < 0x1000 && sh % 8 == 0 && apart ? (size_t)sh : 0;
+    if (!kScrollHandle) vp_log("native page: no scroll handle on this build, scrolling boxes have no scrollbar");
     // Widget sizes and callback slots: the patcher reads them off the code (fields ui_*, as on
     // Linux); 2.0.101989's Switch, Button and Select are larger than 2.0.101321's. The defaults
     // above are 2.0.101321's and 2.0.101652's: only there may a field be missing (2.0.101321's
@@ -3215,6 +3261,7 @@ bool native_page_init(uint8_t* exe) {
 #else
     vp_log("native page: ready");   // Linux redraws through modal_redraw_request
 #endif
+    user_look_init(fn<Alloc>(F_ALLOC));
     plat::start_thread(512 << 10, notif_preload);
     g_ready = true;
     return true;
@@ -3558,6 +3605,52 @@ bool native_page_build_modal(const std::string& key, void* out, void* window, vo
     return ok;
 }
 
+// The scrolling boxes of plugins' windows (build_tree), by window and the box's id. Their ids are new each time a window
+// opens (js/cinder/ui.js), so a closed window's handles are kept for the next boxes instead of piling up.
+struct TreeScrolls { uint64_t build = 0; std::unordered_map<std::string, ScrollState> boxes; };
+static std::unordered_map<std::string, TreeScrolls> g_tree_scrolls;
+static TreeScrolls* g_tree_window_scrolls = nullptr;   // of the window being built, null: not a window
+static std::vector<uint8_t*> g_spare_scrolls;
+
+// Only Cinder holds the handle and its offset: no element of an earlier frame does.
+static bool scroll_unused(const uint8_t* h) {
+    const int64_t* off = *(const int64_t* const*)(h + 0x40);
+    return *(const int64_t*)h == 1 && *(const int64_t*)(h + 0x10) == 0 && off && off[0] == 1 && off[2] == 0;
+}
+
+void native_tree_set_window(const std::string* key) {
+    g_tree_window_scrolls = key && kScrollHandle && g_scroll_new ? &g_tree_scrolls[*key] : nullptr;
+    if (g_tree_window_scrolls) g_tree_window_scrolls->build++;
+}
+
+// The state of the box with this id, null: it gets no scrollbar.
+static ScrollState* tree_scroll(const std::string& sid) {
+    if (!g_tree_window_scrolls || sid.empty() || sid.size() >= 0x18) return nullptr;   // longer: tree_style gives it no id
+    const uint64_t build = g_tree_window_scrolls->build;
+    ScrollState& s = g_tree_window_scrolls->boxes[sid];
+    if (s.seen == build) return nullptr;   // the same id twice in one window: they'd scroll together
+    if (!s.h)
+        if (auto it = std::find_if(g_spare_scrolls.begin(), g_spare_scrolls.end(), scroll_unused); it != g_spare_scrolls.end()) {
+            s.h = *it;
+            g_spare_scrolls.erase(it);
+            memset(s.h + 0x50, 0, 0x18);   // bounds and max offset
+            scroll_to_top(s.h);
+        }
+    if (!scroll_handle(s)) return nullptr;
+    // It wasn't in the window's last build (another tab): it begins at the top again, as gpui has it for boxes of its own.
+    if (s.seen && s.seen + 1 != build) scroll_to_top(s.h);
+    s.seen = build;
+    return &s;
+}
+
+static void tree_scrolls_closed(const std::string& key) {
+    auto it = g_tree_scrolls.find(key);
+    if (it == g_tree_scrolls.end()) return;
+    for (auto& [sid, s] : it->second.boxes)
+        if (s.h) g_spare_scrolls.push_back(s.h);
+    g_tree_scrolls.erase(it);
+}
+
 // UI thread, each frame while a modal is open: whether a Cinder modal's scrollbar is out of date
 // (scrolled, or resized since it was built). Phoenix's settings views are cached and do not
 // repaint on a scroll by themselves, so the caller then refreshes the windows.
@@ -3565,7 +3658,7 @@ bool native_page_modal_scroll_stale() {
     if (!g_ready) return false;
     SEH_TRY {
         bool stale = false;   // inside the guard (core/seh.h): not valid after a fault
-        for (auto& [k, s] : g_scrolls) {
+        auto look = [&stale](ScrollState& s) {
             float v[3];
             if (s.live && scroll_read(s.h, v) &&
                 (std::fabs(v[0] - s.built[0]) > 0.25f || std::fabs(v[1] - s.built[1]) > 0.25f ||
@@ -3573,18 +3666,27 @@ bool native_page_modal_scroll_stale() {
                 memcpy(s.built, v, sizeof v);   // one refresh per change, even if a rebuild is skipped
                 stale = true;
             }
-        }
+        };
+        for (auto& [k, s] : g_scrolls) look(s);
+        for (auto& [k, w] : g_tree_scrolls)
+            for (auto& [sid, s] : w.boxes)
+                if (s.seen == w.build) look(s);
         return stale;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
+    tree_scrolls_closed(key);
+    if (key.starts_with(kCreditPrefix)) {
+        const size_t i = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
+        if (i < kCreditCount && g_credit_cb) g_credit_cb(i, kCredits[i].user, false);
+        return;
+    }
     if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             it->second.live = false;
-            uint8_t* off = *(uint8_t**)(it->second.h + 0x40);
-            if (*(int64_t*)(off + 0x10) == 0) memset(off + 0x18, 0, 8);
+            scroll_to_top(it->second.h);
         }
         return;
     }
@@ -3594,8 +3696,7 @@ void native_page_modal_closed(const std::string& key) {
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             ScrollState& s = it->second;
             s.live = false;
-            uint8_t* off = *(uint8_t**)(s.h + 0x40);
-            if (*(int64_t*)(off + 0x10) == 0) memset(off + 0x18, 0, 8);   // reopens at the top
+            scroll_to_top(s.h);   // reopens at the top
         }
         bool was;
         {
@@ -3764,7 +3865,54 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     add_div(out, box);
 }
 
+void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
+
+// {"t":"look","id":..,"st":{..},"c":[..], what ui/user_look.cpp reads}: a person's avatar or name as Discord's own
+// element, in a box with the node's style. "c" is Cinder's own still look: drawn where there is no such element, and
+// under a new avatar while Discord loads its pictures. Nothing says when it has them, or that it can't get them: a picture
+// that covers the whole avatar stays under it for good, so that the place is never empty. One that can be seen through, and
+// a decoration, would shine through the moving one, so they go after a moment.
+int g_tree_moving = 0;                 // in this tree
+constexpr int kTreeMovingMost = 24;    // more of them stand still
+void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
+    AnyBuf any;
+    bool early = false;
+    const bool moves = g_tree_moving < kTreeMovingMost;
+    const std::string id = user_look_id(n, moves);
+    // Without an id of its own every avatar here would share one frame number: then none is Discord's.
+    static const bool named = [] {
+        DivBuf d;
+        column(d, 0);
+        const uint8_t* inter = *(uint8_t**)(d.b + 8);
+        return kElementId && inter && inter[kElementId] == 0xff;
+    }();
+    if (!named || id.empty() || !user_look_element(n, moves, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
+    g_tree_moving++;
+    const float size = n.value("size", 0.0f);
+    const bool face = !early && n.value("k", std::string()) == "avatar" && n.contains("c") && n["c"].is_array() && !n["c"].empty() &&
+                      inline_image_solid(n.value("face", std::string()), size, size, size / 2);
+    if (early) build_tree(out, n, depth, click);
+    else if (face) build_tree(out, nlohmann::json{{"st", st}, {"c", nlohmann::json::array({n["c"][0]})}}, depth, click);
+    else { column(out, 0); tree_style(out, st); }
+    DivBuf own, t;
+    column(own, 0);
+    if (early || face) tree_style(own, nlohmann::json{{"pos", 1}, {"inset", {0, nullptr, nullptr, 0}}});
+    // Discord calls the parts of every avatar the same ("face", "decoration") and keeps under those names which frame each is
+    // at: the box around it tells them apart, by what they show
+    uint8_t* inter = *(uint8_t**)(own.b + 8);
+    memset(inter + kElementId, 0, 0x20);
+    inter[kElementId] = 2;
+    inter[kElementId + 8] = (uint8_t)id.size();
+    memcpy(inter + kElementId + 9, id.data(), id.size());
+    fn<DivChild>(F_CHILD_ANY)(t.b, own.b, any.b);
+    memcpy(own.b, t.b, kDiv);
+    add_div(out, own);
+}
+
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    if (!depth) g_tree_moving = 0;
     static const nlohmann::json kEmpty = nlohmann::json::object();
     const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
     if (n.value("dir", std::string("col")) == "row") bare_row(out); else column(out, 0);
@@ -3787,13 +3935,18 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
                 tree_input(out, c);
             } else {
                 DivBuf cd;
-                build_tree(cd, c, depth + 1, click);
+                if (c.value("t", std::string()) == "look") tree_look(cd, c, depth + 1, click);
+                else build_tree(cd, c, depth + 1, click);
                 add_layered(out, cd, c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty);
             }
         }
     }
     uint64_t id = n.value("click", (uint64_t)0);
-    tree_style(out, st);
+    // A scrolling box in a plugin's window gets a scrollbar: a box around it then has its place, size and background.
+    ScrollState* scroll = st.value("scroll", 0) && kElementId ? tree_scroll(st.value("sid", std::string())) : nullptr;
+    nlohmann::json outer = nlohmann::json::object(), inner = nlohmann::json::object();
+    if (scroll) for (const auto& [k, v] : st.items()) (scroll_outer_style(k) ? outer : inner)[k] = v;
+    tree_style(out, scroll ? inner : st);
     if (id && click) {
         // "ptr": onClick / onContextMenu (pointer cursor, mouse-down listener); "hv": onMouseEnter /
         // onMouseLeave (mouse-move listener). Older descriptions have neither: a click.
@@ -3809,9 +3962,17 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
         if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id))
-            tree_style(out, nlohmann::json{{"bg", *h}});
+            if (scroll) { outer["bg"] = *h; outer.erase("themeBg"); }
+            else tree_style(out, nlohmann::json{{"bg", *h}});
 #endif
     }
+    if (!scroll) return;
+    st_track(out, *scroll);
+    if (uint8_t* S = style_of(out)) put_len(S + kFlexGrow, 1, 1.0f);   // as high as the box around it
+    DivBuf area;
+    scroll_area(area, out, *scroll, themes_token(g_tree_app, "scrollbar-thin-thumb", 0x1a1a1eff), 4, 2);   // thin: it lies over the content
+    tree_style(area, outer);
+    memcpy(out.b, area.b, kDiv);
 }
 
 bool num(const nlohmann::json& st, const char* k, float& out) {
@@ -3911,6 +4072,7 @@ void native_page_read_entity(const void* entity, void* app) {
 }
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
+void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open)) { g_credit_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }

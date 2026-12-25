@@ -71,8 +71,8 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose
 **Open Themes Folder**, put the file there, choose **Reload Themes** and switch it on.
 
-The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 87 as done,
-9 built into Cinder and 51 with partial support. These ratings refer to Windows unless a row says otherwise.
+The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 86 as done,
+9 built into Cinder and 52 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy

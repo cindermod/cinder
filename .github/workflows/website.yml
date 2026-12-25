@@ -34,6 +34,7 @@ jobs:
         run: |
           cd website
           npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund --prefix ../runtime/tools   # it bundles Cinder's JavaScript for the course
           npm test
           npm run build
           python3 check_export.py
