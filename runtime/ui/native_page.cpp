@@ -2520,6 +2520,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
+    if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2570,6 +2571,10 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
+    if (p.note) {
+        std::istringstream lines(p.note);
+        for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
+    }
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
@@ -2876,6 +2881,21 @@ void* sw_set(SwInnerStr inner, void* out, void* self, SStr* s) {
 void* sw_label_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_label, out, self, s); }
 void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_desc, out, self, s); }
 
+#if defined(_WIN32) && !defined(_M_ARM64)
+// Discord's row around a Switch (ui_switch_row) where a build no longer has it (canary 2.0.102219: its
+// row takes a finished element): a relative Div as wide as its parent, with the Switch as its only child.
+// Discord's row also sets a gap, which does nothing with one child.
+DivChild g_child_switch = nullptr;
+void* sw_row_built(void* out, void* sw) {
+    DivBuf row;
+    fn<DivNew>(F_DIV)(row.b, &kLoc);
+    if (uint8_t* S = style_of(row)) S[kPosition] = 0;
+    st_width(row, 1.0f, true);
+    g_child_switch(out, row.b, sw);
+    return out;
+}
+#endif
+
 #ifndef _WIN32
 // Optional: button style fields from the patcher (Linux: phxpatch._lx_button_style, macOS:
 // mac_ui_symbols._button_style); plain text buttons without them.
@@ -3074,6 +3094,10 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&div_flex_col;
         } else if (i == F_ALLOC && (g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc"))) {
             p = (uint8_t*)&win_alloc;
+#if !defined(_M_ARM64)
+        } else if (i == F_SW_ROW && (g_child_switch = (DivChild)cinder_symbol_opt("ui_child_switch"))) {
+            p = (uint8_t*)&sw_row_built;
+#endif
 #if defined(_M_ARM64)
         } else if (i == F_WNDPROC) {
             // Only the x64 baseline reads the redraw token off it; on ARM64 the redraws need the
