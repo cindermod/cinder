@@ -2803,12 +2803,27 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     return done
 
 
+MENU_SAVED = "start-menu.lnk"
+
+
+def menu_icon():
+    """Discord's icon in the Start menu, where install.ps1 looks for it (Menu-Icon)."""
+    return os.path.join(os.environ.get("APPDATA") or "", "Microsoft", "Windows", "Start Menu", "Programs", "Discord.lnk")
+
+
 def taken_shortcuts(record):
-    """[(Discord.lnk path, backup path)] a Replace install took over (install.json "takeover")."""
-    if record.get("mode") != "Replace" or not isinstance(record.get("takeover"), list):
+    """[(Discord.lnk path, where Discord's is saved)] for a Replace install: what it took over (install.json "takeover"), and the one
+    in the Start menu, which Discord makes when it starts and there is none. Discord can do that after the install, or write over the one
+    that Cinder made; then the record has no backup of it. install.ps1 (Restore-EntryPoints) gives it back by the name MENU_SAVED, but only
+    looks in %APPDATA%'s Start menu: a redirected one is left alone."""
+    if record.get("mode") != "Replace" or not isinstance(record.get("takeover"), list) or not record["takeover"]:
         return []
-    return [(t["path"], t["backup"]) for t in record["takeover"] if isinstance(t, dict) and t.get("kind") == "shortcut"
-            and isinstance(t.get("path"), str) and isinstance(t.get("backup"), str) and t["backup"]]
+    out = [(t["path"], t["backup"]) for t in record["takeover"] if isinstance(t, dict) and t.get("kind") == "shortcut"
+           and isinstance(t.get("path"), str) and isinstance(t.get("backup"), str) and t["backup"]]
+    menu = os.path.join(programs_dir(), "Discord.lnk")
+    if CHANNEL == "stable" and ntpath.normcase(menu) == ntpath.normcase(menu_icon()) and ntpath.normcase(menu) not in [ntpath.normcase(path) for path, _ in out]:
+        out.append((menu, os.path.join(CINDER_HOME, "takeover", MENU_SAVED)))
+    return out
 
 
 def _file_sha(path):
@@ -2839,7 +2854,7 @@ def _lnk_failed(path, digest, now):
 
 def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.change, sha=_file_sha, state_path=None, now=None):
     """Replace: the regular Discord writes its Discord.lnk again when it starts, and the user's usual icon then opens Discord
-    without Cinder. Each one the install took over (record(): install.json now) is looked at when its file changed since
+    without Cinder. Each one of taken_shortcuts (record(): install.json now) is looked at when its file changed since
     Cinder last saw it. One that starts Discord itself (a target in stock_dirs) opens Cinder again and keeps its icon. Discord's
     file is saved first, beside the original that the uninstall puts back; without that nothing is changed. The new icon is made
     in that folder too and then put in place as a whole, so a Cinder that is ended halfway leaves Discord's. One that points
@@ -2847,9 +2862,14 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
     entries = taken_shortcuts(record())
     if not entries:
         return []
-    dirs = tuple(ntpath.normcase(ntpath.abspath(d)).rstrip("\\/") + "\\" for d in stock_dirs if d)
-    # (the installer makes Discord's icon in the Start menu read-only, and notes that)
-    locked = {t["path"] for t in record().get("takeover") or [] if isinstance(t, dict) and t.get("locked") is True and isinstance(t.get("path"), str)}
+
+    def inside(folders):
+        return tuple(ntpath.normcase(ntpath.abspath(d)).rstrip("\\/") + "\\" for d in folders if d)
+
+    dirs, own = inside(stock_dirs), inside([DISCORD_SOURCE])
+    # (the installer makes Discord's icon in the Start menu read-only, so that Discord doesn't change it, and notes that)
+    locked = {ntpath.normcase(t["path"]) for t in record().get("takeover") or [] if isinstance(t, dict) and t.get("locked") is True and isinstance(t.get("path"), str)}
+    locked.add(ntpath.normcase(menu_icon()))
     seen = load_state(state_path).get("shortcuts")
     seen = dict(seen) if isinstance(seen, dict) else {}
     done, before = [], dict(seen)
@@ -2865,7 +2885,8 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
             _lnk_failed(path, digest, now)
             continue
         _LNK_RETRY.pop(path, None)
-        if not ntpath.normcase(ntpath.abspath(info["target"])).startswith(dirs):
+        # (the uninstall gives the one that no backup is recorded for to the Discord in its usual folder: only that one's is taken)
+        if not ntpath.normcase(ntpath.abspath(info["target"])).startswith(own if os.path.basename(backup) == MENU_SAVED else dirs):
             seen[path] = digest
             continue
 
@@ -2887,7 +2908,7 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
                 if not ours():
                     continue
                 shortcut.put(new, path, ours)
-                if path in locked:
+                if ntpath.normcase(path) in locked:
                     with contextlib.suppress(OSError):
                         os.chmod(path, stat.S_IREAD)
             finally:

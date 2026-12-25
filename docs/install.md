@@ -579,7 +579,8 @@ When a Discord shortcut that Cinder took over is gone from its place (another pr
 from its copy in `takeover`, if what it opened is still there. Nothing that is in that place by then is replaced. What can't come back
 is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
 When the shortcut is there, but its copy opened a Discord that Discord's own update has removed since, the shortcut starts Discord's
-exe of today. When Discord is gone from the computer, an uninstall removes the shortcuts and `discord://` links that open Cinder: Discord's
+exe of today. The one in the Start menu that Discord made itself after the install (`takeover\start-menu.lnk`) goes back the same way.
+When Discord is gone from the computer, an uninstall removes the shortcuts and `discord://` links that open Cinder: Discord's
 would open nothing. When Discord's folder is a link or can't be looked into, Discord doesn't count as gone. Without a regular Discord,
 `install.ps1 -Uninstall` also removes ones that opened the copy that Cinder downloaded, when you choose there to remove that copy too.
 

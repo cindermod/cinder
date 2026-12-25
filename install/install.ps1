@@ -2692,7 +2692,9 @@ function Gone-Discord([string]$Exe, [bool]$CopyToo) {
 # One that is gone from its place comes back from its backup, if the Discord it opens is still there, and never over something
 # that is in that place by then. When that doesn't work, nothing opens Cinder there, so an uninstall goes on: it is in
 # $script:Gone, for Gone-Lines. Gone and without a backup: the user deleted it, as the message above says.
-# One that Cinder made (created) is deleted instead: there was none before it.
+# One that Cinder made (created) is deleted instead: there was none before it. But Discord makes the one in the Start menu too, when
+# it starts and there is none, or writes over Cinder's. Cinder.exe then saved Discord's as takeover\start-menu.lnk before it pointed
+# that one at Cinder (launcher/cinder.py, taken_shortcuts): that comes back, or it starts Discord itself, and without Discord it goes.
 # -Leaving (an uninstall; -CopyToo: the copy of Discord that Cinder downloaded goes with it): when Discord is gone from the computer for
 # sure, one that opens Cinder goes too, and Discord's doesn't come back: it would open nothing.
 $script:NotBack = @()
@@ -2757,10 +2759,12 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
         ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created')
             locked = [bool](Prop $_ 'locked'); readonly = [bool](Prop $_ 'readonly') } })
     foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false; locked = $false; readonly = $false } } }
+    $menu = Menu-Icon; $menuSaved = Join-Path $script:CinderHome 'takeover\start-menu.lnk'
     $kept = @()
     foreach ($t in $list) {
         if ($t.kind -eq 'shortcut') {
             # (only in the places Cinder knows, and only from its own folder)
+            $discords = $t.path -ieq $menu -and (Is-OurBackup $menuSaved) -and (Test-Path -LiteralPath $menuSaved -PathType Leaf)
             $known = @(& $DiscordLnks) -contains $t.path; $ours = $t.backup -and (Is-OurBackup $t.backup)
             if (-not $known -or ($t.backup -and -not $ours -and -not (Test-Path -LiteralPath $t.path))) {
                 $kept += $t
@@ -2777,9 +2781,9 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
                 }
                 if ($t.created) {
                     if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
-                    elseif ($now -and (Is-OurExe $now.target)) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
-                    else { if ($t.locked) { [void](Set-ReadOnly $t.path $false) }; "left $($t.path): it no longer points at Cinder" }
-                    continue
+                    elseif (-not $now -or -not (Is-OurExe $now.target)) { if ($t.locked) { [void](Set-ReadOnly $t.path $false) }; "left $($t.path): it no longer points at Cinder" }
+                    elseif (-not $discords) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
+                    if (-not $discords -or -not $now -or -not (Is-OurExe $now.target)) { continue }
                 }
                 $saved = $ours -and (Test-Path -LiteralPath $t.backup)
                 $there = Test-Path -LiteralPath $t.path
@@ -2820,9 +2824,15 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
                     try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
+                if ($discords) {
+                    $to = $null
+                    try { Check-ShortcutBackup $menuSaved; $to = [string](Read-Shortcut $menuSaved).target } catch { "$($_.Exception.Message)" }
+                    if ($to -and [IO.File]::Exists($to)) { Act "restore $($t.path) from $menuSaved" { Copy-Whole $menuSaved $t.path }; continue }
+                }
                 $own = Discord-Own
+                if (-not $own -and $discords) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path; continue }
                 if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
-                "$($t.path): its backup is gone, so it starts $($own.target)"
+                "$($t.path): $(if ($discords) { 'Discord made it' } else { 'its backup is gone' }), so it starts $($own.target)"
                 New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
                 if ($t.readonly) { [void](Set-ReadOnly $t.path $true) }
             } catch { $kept += $t; $script:NotBack += "$($t.path): $($_.Exception.Message)"; "could not put back $($t.path): $($_.Exception.Message)" }
@@ -2830,6 +2840,12 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
     }
     $still = @($kept | ForEach-Object { $_.backup })
     foreach ($t in $list) { if ($still -notcontains $t.backup) { Remove-Later $t.backup } }
+    if (@($kept | ForEach-Object { $_.path }) -notcontains $menu -and (Is-OurBackup $menuSaved)) {
+        Remove-Later $menuSaved
+        if (Test-Path -LiteralPath $menuSaved -PathType Leaf) {
+            try { Act "remove $menuSaved" { Remove-Backup $menuSaved } } catch { "$menuSaved could not be removed: $($_.Exception.Message)" }
+        }
+    }
     $script:Record['takeover'] = $kept
 }
 # What to say about Discord's shortcuts that were gone and could not come back.
