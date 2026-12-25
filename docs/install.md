@@ -705,6 +705,11 @@ them; a second try or `-Uninstall` goes on from there.
 When a Discord shortcut that Cinder took over is gone from its place (another program deleted it), Repair and Uninstall put it back
 from its copy in `takeover`, if what it opened is still there. Nothing that is in that place by then is replaced. What can't come back
 is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
+When the shortcut is there, but its copy opened a Discord that Discord's own update has removed since, the shortcut starts Discord's
+exe of today. The one in the Start menu that Discord made itself after the install (`takeover\start-menu.lnk`) goes back the same way.
+When Discord is gone from the computer, an uninstall removes the shortcuts and `discord://` links that open Cinder: Discord's
+would open nothing. When Discord's folder is a link or can't be looked into, Discord doesn't count as gone. Without a regular Discord,
+`install.ps1 -Uninstall` also removes ones that opened the copy that Cinder downloaded, when you choose there to remove that copy too.
 
 Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of
@@ -1028,6 +1033,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    (not signed in, not after an update of its own). `--repair` takes them over again. Each
    start through Cinder also takes discord:// back, from a Cinder build and from stock Discord that Cinder
    started itself (paused or falling back), not from one the user started. That works after another Discord took it as well, because Cinder's build registers
-   itself first, and the launcher then puts `Cinder.exe` there. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
+   itself first, and the launcher then puts `Cinder.exe` there. The watcher takes the shortcuts
+   back while Discord with Cinder is open, and so does a click that finds the regular Discord open. That goes for one you
+   pointed at Discord yourself too: if you want an icon that opens Discord without Cinder, choose Alongside. On Linux Phoenix rewrites its
    handler entry at every start too: the runtime puts Cinder's back while it runs, and
    `linux.py --relink` for 2 minutes after a start without Cinder.

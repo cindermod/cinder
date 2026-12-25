@@ -351,6 +351,9 @@ later or more, without another question. Discord is not opened, and the watcher 
   the downloaded copy, which puts `app` back and starts Discord. Where Windows does not find it
   (another file system, a `discord://` link), the shortcut or link does nothing useful until the next
   sign-in; stock Discord's own `Discord.exe` works, and so does running the installer again.
+  Windows can also write `app.prev` into the shortcut that was clicked. `shortcut.open_app_again`
+  makes such a shortcut open `app\Cinder.exe` again, and names those it can't read or change; Repair and an
+  uninstall know them as Cinder's too.
 - Why not a small starter outside `app` that everything points at: it would move every registered
   path of every install, be one more unsigned program, and need an update of its own. The entry
   exists for a moment during an update and changes nothing else.
@@ -435,8 +438,14 @@ Discord the user starts keeps the handler.
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
 - **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord
   builds), plus updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs (a few seconds after it closed).
-  The launcher and the runtime start it. When Discord's updater has rewritten a `Discord.lnk` that Cinder took over, the
-  installer's Repair takes it over again.
+  The launcher and the runtime start it. In Replace mode it also looks at each `Discord.lnk` that Cinder took over
+  (`install.json` `takeover`), and at the one in the Start menu's Programs folder: Discord makes that one when it starts and there is none,
+  also after the install, or writes over the one that Cinder made (`takeover\start-menu.lnk` is Discord's then).
+  That one only when it starts the Discord in `%LOCALAPPDATA%\Discord` and the Start menu is in `%APPDATA%`: the uninstall looks nowhere else.
+  When the file of one changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
+  opens Cinder again and keeps its icon; Discord's file is saved beside the original in `takeover\`, and goes when the icon is given back.
+  The new icon is made there too and then put in place whole (when the icon is on another drive than Cinder: from a copy beside it). One that points anywhere else
+  stays; one the user pointed at Discord doesn't, as nothing tells it from Discord's (Alongside is for that). A click that finds the regular Discord open does the same, once Discord is in front.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
   `updates\<version>\app\`, starts that copy as `Cinder.exe --apply-update <version>`, and exits
@@ -690,7 +699,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 2. Launcher: crash-loop fallback, failed-build memo, `discord://` taken back from stock Cinder
    started (Windows).
 3. Patcher: a failed rebuild keeps the last good build.
-4. (Replaced: the installer's Repair takes back `Discord.lnk` files that Discord's updater rewrote.)
+4. Watcher: take back `Discord.lnk` files that the regular Discord rewrote (Replace mode).
 5. Release layout for GitHub (`make_manifest.py --flat`, `notes`, `notes_url`) and the
    interrupted-swap recovery in `install.ps1`.
 6. Self-update: check, stage, applier with rollback, modes, requests (Windows launcher).
