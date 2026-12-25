@@ -3,8 +3,12 @@
 // together. Phoenix's elements, its hover test and the symbols are stubbed below.
 // Built twice, as both files keep their state in unnamed namespaces: with ACCOUNTPANEL_CLICKS it is
 // click_actions.cpp and its stubs, without it ui_inject.cpp and the checks.
+// At the end the chat bar's buttons, from the same file: what counts as working without the gift button's hook.
 //   sh test/accountpanel_native_test.sh   (from runtime/; Linux)
+#include <algorithm>
 #include <cstdint>
+#include <set>
+#include <string>
 #include <vector>
 
 struct Pushed { void* data; const void* const* vtable; size_t list; };
@@ -56,10 +60,12 @@ CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
 void CinderFaultGuard::caught() noexcept {}
 void CinderFaultGuard::stopped() noexcept {}
-extern "C" MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
+extern "C" MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID, LPVOID* orig) { *orig = target; return MH_OK; }
 extern "C" MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
-uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
+static std::set<std::string> g_builders;   // the chat bar's buttons that the map has
+static void* button_stub(void* out, void*, void*, void*, uint64_t);
+uint8_t* cinder_symbol_opt(const char* name) { return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr; }
 int64_t cinder_field(const char*, int64_t v) { return v; }
 int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_exe_base() { return nullptr; }
@@ -92,7 +98,7 @@ size_t native_div_bytes() { return 0x88; }
 bool native_div_wrap_column(void*) { return false; }
 void* native_alloc(size_t, size_t) { return nullptr; }
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
-                      bool horizontal) { return false; }
+                      bool horizontal) { g_order.push_back("slot"); return true; }
 bool tooltip_host(void* sret) { return false; }
 void tooltip_host_skipped() {}
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) { return {}; }
@@ -133,6 +139,36 @@ static bool press(uint8_t button, uint8_t phase = 0) {
     using call_t = void(__fastcall*)(void*, uint8_t*, uint8_t, void*, void*, void*);
     ((call_t)g_pushed.at(0).vtable[3])(g_pushed[0].data, ev, phase, nullptr, nullptr, app);
     return app[kTestPropagate] == 0;
+}
+
+// The chat bar: the gift button's hook starts each pass. With the others alone the slot comes once, and never again.
+static void* button_stub(void* out, void*, void*, void*, uint64_t) { *(void**)out = out; return out; }
+static int bars_with_slot(const std::set<std::string>& builders) {
+    std::fill(std::begin(g_chat_hooked), std::end(g_chat_hooked), nullptr);
+    std::fill(std::begin(g_chat_orig), std::end(g_chat_orig), nullptr);
+    t_chat_placed = false;
+    g_builders.clear();
+    for (const std::string& b : builders) g_builders.insert("ui_site_chatbar_" + b);
+    ui_inject_install(nullptr);
+    g_order.clear();
+    alignas(16) uint8_t out[0x40], pane[0x10] = {};    // (a pane without a channel)
+    for (int bar = 0; bar < 3; bar++)
+        for (int k = 0; k < kChatKindCount; k++)
+            if (g_chat_orig[k]) ((ChatFn)chat_hook_for(k))(out, pane, nullptr, nullptr, 0);
+    return (int)std::count(g_order.begin(), g_order.end(), "slot");
+}
+static void chat_bar() {
+    ui_inject_set("chatbar-buttons", "{}");
+    static uint8_t there;       // the rest of what writing the message box takes
+    const auto writes = [] { g_set_text = (SetTextFn)&there; g_update_entity = (UpdateEntityFn)&there; g_handle_clone = (HandleCloneFn)&there;
+                             g_weak_drop = (WeakDropFn)&there; g_entity_read = (EntityReadFn)&there; return ui_inject_can_write_draft(); };
+    CHECK(bars_with_slot({"gift", "gif", "sticker", "emoji", "apps", "send"}) == 3 && ui_inject_site_on("chatbar") && writes());
+    CHECK(bars_with_slot({"gift"}) == 3 && ui_inject_site_on("chatbar") && writes());
+    CHECK(bars_with_slot({"gif", "sticker", "emoji", "apps", "send"}) == 1 && !ui_inject_site_on("chatbar") && !writes());
+    CHECK(bars_with_slot({}) == 0 && !ui_inject_site_on("chatbar") && !writes());
+    CHECK(bars_with_slot({"gift", "send"}) == 3 && writes());
+    cinder_features_not_in({(void*)&button_stub});     // queued, and then not written
+    CHECK(!ui_inject_site_on("chatbar") && !ui_inject_can_write_draft());
 }
 
 int main() {
@@ -188,6 +224,8 @@ int main() {
     g_overlay_ok = true;
     frame();
     CHECK(g_order == Order{"card"});  // and not tried again
+
+    chat_bar();
 
     printf("accountpanel_native_test: %d checks, %d failed\n", g_checks, g_bad);
     return g_bad ? 1 : 0;
