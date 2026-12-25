@@ -88,14 +88,26 @@ def test_an_opener_outside_the_table(monkeypatch):
 
 # ---- the settings footer behind its builder
 
+FOOTER = [("mov", "rbx, rcx"), ("call", "0x7000"), ("mov", "rcx, rbx"), ("mov", "rdx, rax"), ("call", "0x7200"), ("mov", "rax, rbx"), ("ret", "")]
+BOXES = [("mov", "rsi, rcx"), ("call", "0x9000"), ("mov", "qword ptr [rsi], rax"), ("mov", "qword ptr [rsi + 8], rcx"),
+         ("lea", "rax, [rip + 0x8800]"), ("mov", "qword ptr [rsi + 0x10], rax"), ("mov", "qword ptr [rsi + 0x18], 0"),
+         ("mov", "rax, rsi"), ("ret", "")]
+
+
+def but(code, old, *new):
+    """code with the instruction `old` replaced by those of new."""
+    assert old in code
+    return [y for x in code for y in (new if x == old else [x])]
+
+
 @pytest.fixture
 def footer(monkeypatch):
     TABLE, FOOT, BUILDER = 0x1000, 0x5300, 0x7000
 
-    def make(foot_args=4, more=None, hooked=True):
+    def make(foot_args=4, more=None, hooked=True, foot=None, boxes=None):
         first = OPEN if hooked else 0x4f00
-        img = Img({TABLE: [*stores(["r10"] * 12, first=first), ("ret", "")], FOOT: [("call", hex(BUILDER)), ("ret", "")],
-                   BUILDER: [("ret", "")], **(more or {})})
+        img = Img({TABLE: [*stores(["r10"] * 12, first=first), ("ret", "")], FOOT: foot or FOOTER,
+                   BUILDER: [("ret", "")], 0x7100: boxes or BOXES, 0x7200: [("jmp", "0x7100")], **(more or {})})
         if not hooked:
             img.funcs[TABLE] = [x for x in img.funcs[TABLE] if hex(FOOT) not in x.op_str]
         monkeypatch.setattr(P, "pattern_copies", lambda i, name: [OPEN])
@@ -123,6 +135,27 @@ def test_the_footer_is_the_hook_that_calls_the_builder(footer):
 ])
 def test_a_footer_that_is_not_clear(footer, how, why):
     with pytest.raises(P.PatchError, match=why):
+        P.sym_ui_site_settings_footer(footer(**how))
+
+
+@pytest.mark.parametrize("how", [
+    dict(foot=but(FOOTER, ("call", "0x7200"), ("call", "0x7100"))),                                      # without the jmp between
+])
+def test_a_footer_that_returns_an_element(footer, how):
+    assert P.sym_ui_site_settings_footer(footer(**how)) == 0x5300
+
+
+@pytest.mark.parametrize("how", [
+    dict(foot=but(FOOTER, ("mov", "rcx, rbx"), ("mov", "rcx, rdi"))),                                    # not to its out
+    dict(foot=but(FOOTER, ("mov", "rax, rbx"), ("mov", "qword ptr [rbx], rax"), ("mov", "rax, rbx"))),   # writes to it as well
+    dict(foot=but(FOOTER, ("mov", "rax, rbx"), ("mov", "rcx, rbx"), ("call", "0x9000"), ("mov", "rax, rbx"))),
+    dict(foot=[("call", "0x7000"), ("ret", "")]),
+    dict(boxes=but(BOXES, ("mov", "qword ptr [rsi + 0x18], 0"))),
+    dict(boxes=but(BOXES, ("lea", "rax, [rip + 0x8800]"), ("mov", "rax, rdi"))),
+    dict(boxes=but(BOXES, ("mov", "qword ptr [rsi + 8], rcx"), ("mov", "qword ptr [rsi + 0x20], rcx"))),
+])
+def test_a_footer_that_returns_something_else(footer, how):
+    with pytest.raises(P.PatchError, match="isn't seen to return an AnyElement"):
         P.sym_ui_site_settings_footer(footer(**how))
 
 

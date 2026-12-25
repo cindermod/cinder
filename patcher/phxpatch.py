@@ -3953,11 +3953,56 @@ def sym_composer_render(img):
     return _one(hits, "composer_render (composer.rs with the message box's parts)")
 
 
+def _kept_out(ins):
+    """The one register a function keeps its first argument in, `mov R, rcx` before its first call, or None."""
+    first = next((k for k, x in enumerate(ins) if x.mnemonic == "call"), len(ins))
+    outs = [x.op_str[:-5] for x in ins[:first] if x.mnemonic == "mov" and re.fullmatch(r"r(bx|si|di|1[2-5]), rcx", x.op_str)]
+    return outs[0] if len(outs) == 1 else None
+
+
+def _makes_any(img, f):
+    """True if f(out, ..) -> out writes an AnyElement to its out, as ui_div_into_any does: the element's two
+    words, its vtable at +0x10 and 0 at +0x18, all right after each other."""
+    ins = img.disasm(*img.func_of(f))
+    out = _kept_out(ins)
+    if not out:
+        return False
+    want = (rf"mov qword ptr \[{out}\], (r\w+)", rf"mov qword ptr \[{out} \+ 8\], (r\w+)", r"lea (r\w+), \[rip \+ 0x[0-9a-f]+\]",
+            rf"mov qword ptr \[{out} \+ 0x10\], (r\w+)", rf"mov qword ptr \[{out} \+ 0x18\], 0", rf"mov rax, {out}")
+    found = 0
+    for k in range(len(ins) - len(want) + 1):
+        m = [re.fullmatch(w, f"{x.mnemonic} {x.op_str}") for w, x in zip(want, ins[k:])]
+        found += all(m) and m[2][1] == m[3][1] and m[0][1] != m[1][1]
+    return found == 1
+
+
+def _hands_out_any(img, f):
+    """True if f(out, ..) -> out gives its out to one call alone, which writes an AnyElement to it (_makes_any,
+    maybe behind one jmp), and doesn't write to it itself."""
+    ins = [x for x in img.disasm(*img.func_of(f)) if x.mnemonic != "nop"]
+    out = _kept_out(ins)
+    if not out:
+        return False
+    uses = [k for k, x in enumerate(ins) if x.op_str != f"{out}, rcx" and re.search(rf"\b{out}\b", x.op_str)
+            and x.mnemonic not in ("push", "pop")]
+    if len(uses) != 2 or [ins[k].op_str for k in uses] != [f"rcx, {out}", f"rax, {out}"]:
+        return False
+    call = next((x for x in ins[uses[0] + 1:uses[0] + 4] if x.mnemonic == "call"), None)
+    if call is None or not call.op_str.startswith("0x"):
+        return False
+    t = int(call.op_str, 16)
+    try:
+        return _makes_any(img, _thunk_target(img, t))
+    except PatchError:
+        return False
+
+
 def sym_ui_site_settings_footer(img):
     """The settings footer on Windows. Where the function with its id is no longer the footer itself
     (canary 2.0.102219: a builder with eight arguments, which hands back a node), the footer is the
     one function that calls it. The footer is a hook of the workspace's table, called only through
-    it, with (out, u8, window, app) and no more."""
+    it, with (out, u8, window, app) and no more. The runtime puts what it returns into a Div, so it has
+    to be an AnyElement."""
     try:
         return _ui_site("ui_site_settings_footer")(img)
     except PatchError as e:
@@ -3972,6 +4017,8 @@ def sym_ui_site_settings_footer(img):
     foot = outer.pop()
     if foot not in _workspace_hooks(img) or _call_sites(img, foot) or _stack_args(img, foot) != 4:
         raise PatchError(f"{first}; {foot:#x}, which calls its builder, is not a hook of the workspace with 4 arguments")
+    if not _hands_out_any(img, foot):
+        raise PatchError(f"{first}; {foot:#x}, which calls its builder, isn't seen to return an AnyElement")
     return foot
 
 
