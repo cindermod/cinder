@@ -315,11 +315,12 @@ well; the other, the settings window's, needs somebody to look at it.
 GitHub has a workflow for it, beside those in [building.md](building.md#tests):
 
 - **before-release**, by hand: builds the unsigned files for Windows and Linux, installs, updates and uninstalls on a fresh
-  Windows with stand-ins for Discord, and scans the files with Windows Defender.
+  Windows and on the Linux distributions of `install/tests/distros`, with stand-ins for Discord, and scans the files with Windows Defender.
 
 Nothing that GitHub builds is signed today. Before that ever changes, everything the build downloads has to be pinned by its
-hash: the packages in `installer/requirements-build.txt`, and the container images, their packages and the Rust version of the
-Linux build.
+hash: the packages in `installer/requirements-build.txt`, and the packages that the Linux build installs in its containers. The
+images themselves, and with them Rust, are pinned in `runtime/tools/build_linux_release.sh` and `scanner/build_release.sh`, which
+say how to get a newer one.
 
 ## Milestones and the version
 

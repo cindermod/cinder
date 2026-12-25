@@ -11,7 +11,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 DOCKER=${DOCKER:-docker}
-IMAGE=${CINDER_BUILD_IMAGE:-ubuntu:22.04}
+# The image by its content, not only its name: a build next month starts from the same one. A newer one is a change of
+# this line: docker buildx imagetools inspect ubuntu:22.04
+IMAGE=${CINDER_BUILD_IMAGE:-ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f}
 
 [ -f third_party/quickjs/quickjs.c ] || { echo "run: git submodule update --init" >&2; exit 1; }
 if [ "${CINDER_SKIP_JS:-}" = 1 ]; then
