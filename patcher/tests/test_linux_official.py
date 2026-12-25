@@ -17,7 +17,8 @@ import linux  # noqa: E402
 import linux_official as lo  # noqa: E402
 import make_fixtures  # noqa: E402
 from make_fixtures import OFFICIAL_NEW as NEW, OFFICIAL_OLD as OLD, elf  # noqa: E402
-from test_linux_install import ELF, run_main, temp_home, write  # noqa: E402
+from linux_home import ELF, temp_home, write  # noqa: E402
+from test_linux_install import run_main  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="Discord's Linux package, with Linux paths")
 runs_launcher = unittest.skipIf(sys.platform != "linux", "Linux only: the shell launcher")
