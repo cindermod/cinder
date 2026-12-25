@@ -10,7 +10,7 @@ export const metadata = { ...hiddenMetadata('Page not found · Cinder'), referre
 
 export default function NotFound() {
   return (
-    <section className="scene lost" aria-labelledby="name">
+    <section className="scene not-found" aria-labelledby="name">
       <input className="sr" type="checkbox" id="still" />
       <div className="art" aria-hidden="true">
         <img src="/static/camp.svg" alt="" width="600" height="284" />
