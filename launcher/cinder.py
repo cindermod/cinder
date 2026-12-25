@@ -970,6 +970,292 @@ def is_stock(a, exe):
     return os.path.normcase(os.path.realpath(exe)).startswith(os.path.normcase(os.path.realpath(a.source)) + os.sep)
 
 
+REGULAR_TITLE = "Cinder: Discord is open"
+REGULAR_TEXT = "Discord is open without Cinder. Close it and open it with Cinder?"
+CLOSE_SECS = 5      # how long a Discord that was asked to close may take, and one that was ended
+UPDATER_SECS = 30   # how long Discord's own updater may take before Cinder gives up
+HANDOVER_SECS = 10  # with Cinder's Discord open already, one that still runs after so long didn't hand over to it
+
+
+def regular_roots(a):
+    """The folders of the Discord of this channel that isn't Cinder's: Discord's own, or one the user chose."""
+    return {os.path.normcase(os.path.realpath(d)) for d in (DISCORD_SOURCE, a.source)
+            if not os.path.exists(os.path.join(d, ".cinder-phoenix"))}      # (install.ps1 downloaded that one for Cinder)
+
+
+def session_of(pid):
+    """The Windows session a process runs in, or None. Two people who are signed in have one each."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        n = wintypes.DWORD()
+        return n.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(n)) else None
+    except AttributeError:      # (not on Windows)
+        return None
+
+
+def regular_procs(a):
+    """{pid: exe} of the Discord of this channel that is open in this session and isn't Cinder's: the classic app or the
+    new one. A stock Discord that Cinder started is Cinder's."""
+    roots, here = regular_roots(a), session_of(os.getpid())
+    names, found, new = {n.lower() for n in buildinfo.CHANNEL_EXES.values()}, {}, {}
+    try:
+        for pid, p in updater.process_paths().items():
+            folder = os.path.dirname(os.path.normcase(os.path.realpath(p)))
+            if os.path.basename(p).lower() in names and os.path.dirname(folder) in roots and session_of(pid) == here:
+                if re.fullmatch(r"app-[0-9.]+", os.path.basename(folder)):
+                    found[pid] = p
+                elif buildinfo.parse_version(os.path.basename(folder)):
+                    new[pid] = p
+    except (OSError, AttributeError) as e:      # (AttributeError: not on Windows)
+        log.debug("processes not listed: %s", e)
+    return found if marked_runs(load_state().get("stock_started"), new) else {**found, **new}
+
+
+def ask_window(title, text, yes, no):
+    """A question with these two buttons. True only for a click on yes, or Enter on it; False for no, Esc, the X and a window
+    that went wrong."""
+    try:
+        import tkinter as tk
+        root = tk.Tk()
+    except Exception:
+        return message_box(f"{text}\n\nYes: {yes}\nNo: {no}", MB_YESNO | MB_ICONINFORMATION) == IDYES
+    said = []
+
+    def end(what):
+        said.append(what)
+        root.destroy()
+    try:
+        root.title(title)
+        root.resizable(False, False)
+        root.attributes("-topmost", True)
+        root.protocol("WM_DELETE_WINDOW", lambda: end(False))
+        root.bind("<Escape>", lambda _: end(False))
+        tk.Label(root, text=text, justify="left", padx=16, pady=16).pack()
+        row = tk.Frame(root, padx=16)
+        row.pack(anchor="e", pady=(0, 12))
+        for label, what in ((yes, True), (no, False)):
+            b = tk.Button(row, text=label, padx=8, command=lambda what=what: end(what), default="active" if what else "normal")
+            b.bind("<Return>", lambda _, what=what: end(what))
+            b.pack(side="left", padx=(8, 0))
+            if what:
+                b.focus_set()
+        root.update_idletasks()
+        root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}+{(root.winfo_screenheight() - root.winfo_reqheight()) // 2}")
+        root.focus_force()
+        root.mainloop()
+    except Exception as e:
+        log.warning("the question's window: %s: %s", type(e).__name__, e)
+        with contextlib.suppress(Exception):
+            root.destroy()
+        return False
+    return said == [True]
+
+
+def to_front(pids):
+    """Bring a window of these processes to the front. False when they show none, as in the tray."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32, found = ctypes.windll.user32, []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def look(hwnd, _):
+            pid, r = wintypes.DWORD(), wintypes.RECT()
+            user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+            if pid.value in pids and user32.IsWindowVisible(wintypes.HWND(hwnd)):
+                small = user32.IsIconic(wintypes.HWND(hwnd))
+                user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r))
+                if small or r.right - r.left > 50 and r.bottom - r.top > 50:
+                    found.append((hwnd, small))
+            return True
+        user32.EnumWindows(look, 0)
+        for hwnd, small in found[:1]:
+            if small:
+                user32.ShowWindow(wintypes.HWND(hwnd), 9)   # SW_RESTORE
+            user32.SetForegroundWindow(wintypes.HWND(hwnd))
+        return bool(found)
+    except Exception as e:
+        log.info("could not look for Discord's window: %s: %s", type(e).__name__, e)
+        return False
+
+
+def ask_to_close(pids):
+    """Ask these programs to close, as Windows' Restart Manager does for an installer: whether they can, that they shall, and
+    WM_CLOSE for a window that is still there. Nothing is ended by force here."""
+    import ctypes
+    from ctypes import wintypes
+    user32, windows = ctypes.windll.user32, []
+    send = user32.SendMessageTimeoutW
+    send.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(hwnd, _):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+        if pid.value in pids:
+            windows.append(hwnd)
+        return True
+    user32.EnumWindows(look, 0)     # (also hidden ones: in the tray it has no other)
+    for hwnd in windows:
+        can = ctypes.c_size_t(1)
+        if send(hwnd, 0x0011, 0, 1, 0x2, 2000, ctypes.byref(can)) and not can.value:    # WM_QUERYENDSESSION, ENDSESSION_CLOSEAPP
+            log.info("Discord says that it can't close now")
+            return
+    for hwnd in windows:
+        send(hwnd, 0x0016, 1, 1, 0x2, 2000, None)       # WM_ENDSESSION
+    for hwnd in windows:
+        if user32.IsWindowVisible(wintypes.HWND(hwnd)):
+            user32.PostMessageW(wintypes.HWND(hwnd), 0x0010, 0, 0)      # WM_CLOSE
+
+
+def same_user(process):
+    """Whether this process (a handle) runs as the user that Cinder runs as."""
+    import ctypes
+    from ctypes import wintypes as w
+    k, adv = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+    k.GetCurrentProcess.restype, k.CloseHandle.argtypes = w.HANDLE, [w.HANDLE]
+    adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+    adv.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD)]
+    adv.EqualSid.argtypes = [w.LPVOID, w.LPVOID]
+    users = []
+    for h in (process, k.GetCurrentProcess()):
+        token, user, n = w.HANDLE(), ctypes.create_string_buffer(256), w.DWORD()
+        if not adv.OpenProcessToken(h, 8, ctypes.byref(token)):     # TOKEN_QUERY
+            return False
+        got = adv.GetTokenInformation(token, 1, user, len(user), ctypes.byref(n))      # TokenUser
+        k.CloseHandle(token)
+        if not got:
+            return False
+        users.append(user)
+    return bool(adv.EqualSid(*(ctypes.cast(u, ctypes.POINTER(w.LPVOID))[0] for u in users)))
+
+
+def end_process(pid, exe, born):
+    """End this process by force. Only when it is still the one that was meant: the same program, started at the same time (its
+    id can be another's by now), in this session and this user's. All of that is asked of the handle that ends it."""
+    import ctypes
+    from ctypes import wintypes as w
+    k = ctypes.WinDLL("kernel32")
+    k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+    k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    k.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
+    k.TerminateProcess.argtypes, k.CloseHandle.argtypes = [w.HANDLE, w.UINT], [w.HANDLE]
+    h = k.OpenProcess(0x1001, False, pid)       # PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        path, n, times = ctypes.create_unicode_buffer(1024), w.DWORD(1024), [w.FILETIME() for _ in range(4)]
+        if not k.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(n)) or not k.GetProcessTimes(h, *(ctypes.byref(t) for t in times)):
+            return False
+        if os.path.normcase(path.value) != os.path.normcase(exe) or (times[0].dwHighDateTime << 32 | times[0].dwLowDateTime) != born:
+            return False
+        if session_of(pid) != session_of(os.getpid()) or not same_user(h):
+            return False
+        return bool(k.TerminateProcess(h, 0))
+    finally:
+        k.CloseHandle(h)
+
+
+def regular_updating(a):
+    """Whether the updater of the Discord that isn't Cinder's runs: Update.exe, updater_bootstrap.exe or updater_launcher.exe."""
+    roots = tuple(d + os.sep for d in regular_roots(a))
+    return any(os.path.basename(p).lower().startswith("update") and os.path.normcase(os.path.realpath(p)).startswith(roots)
+               for p in updater.process_paths().values())
+
+
+def wait_until(done, secs):
+    end = time.monotonic() + secs
+    while not done():
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.25)
+    return True
+
+
+def close_regular(a):
+    """Close the Discord that isn't Cinder's, after the user said so. It is asked first; one that stays, as with "minimize to
+    tray", is ended, but never while its updater runs. Whether none is open any more."""
+    def gone():
+        return not regular_procs(a)
+    procs = {pid: (exe, updater.process_born(pid)) for pid, exe in regular_procs(a).items()}
+    if not procs:       # (closed by hand while the question was there)
+        return True
+    try:
+        ask_to_close(set(procs))
+    except Exception as e:
+        log.info("could not ask Discord to close: %s: %s", type(e).__name__, e)
+    if wait_until(gone, CLOSE_SECS):
+        log.info("the Discord without Cinder closed when it was asked to")
+        return True
+    if not wait_until(lambda: gone() or not regular_updating(a), UPDATER_SECS):
+        log.warning("the Discord without Cinder is still open: its updater is running, so it wasn't ended")
+        return False
+    ended = [pid for pid, (exe, born) in procs.items() if born and end_process(pid, exe, born)]
+    if wait_until(gone, CLOSE_SECS):
+        log.info("the Discord without Cinder didn't close when it was asked to: %s", "Cinder ended it" if ended else "it closed later")
+        return True
+    log.warning("the Discord without Cinder is still open: %d of its %d processes could be ended", len(ended), len(procs))
+    return False
+
+
+def regular_open(a):
+    """In Replace, Discord's own icon opens Cinder, and a regular Discord that is open already (in the tray, say) would stay
+    open beside Cinder's. So the user is asked, as a call may be running in it. True when this start is over."""
+    if a.stock or a.gate_only or a.build_only or load_config(RECORD_PATH).get("mode") != "Replace":
+        return False
+    cfg = load_config()
+    name, regular = pick_build(a.source, cfg), regular_procs(a)
+    if not name or is_paused(cfg, name) or not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
+        return False
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(single_instance(os.path.join(os.path.dirname(STATE_PATH), "waiting.lock"), timeout=0))
+        except TimeoutError:        # another start asks this already, or has the waiting window: it passes the link on
+            leave_link(a)
+            if not show_window(REGULAR_TITLE):
+                show_window(WAIT_TITLE)
+            return True
+        except OSError as e:
+            log.info("waiting.lock: %s", e)     # (asked without it)
+        yes = ask_window(REGULAR_TITLE, REGULAR_TEXT, "Open with Cinder", "Keep it open")
+        gc.collect()   # (that window's remains, as in wait_here)
+        log.info("Discord is open without Cinder: the user was asked, and chose to %s", "open it with Cinder" if yes else "keep it open")
+        if yes and with_window(lambda: close_regular(a), "Cinder", "Discord is closing. It opens with Cinder in a moment.", 1):
+            return False
+        regular = regular_procs(a)
+        if not regular:     # it has closed by now
+            if yes:
+                return False
+            leave_link(a)
+            return True
+        links = [args for args in (a.discord_args, *take_links()) if args]
+        if not links and not yes and not to_front(set(regular)):
+            links = [[]]
+        for args in links:      # its own exe, started again: Discord takes the link, or shows itself (from the tray)
+            start_detached(next(iter(regular.values())), args)
+    if yes:
+        message_box("Discord is still open, so Cinder didn't open a second one.\n\nQuit Discord with its icon next to the clock, "
+                    "then open it again.", MB_OK | MB_ICONINFORMATION)
+    return True
+
+
+def finishes_install(a):
+    """Whether an install was cut short, and the Discord with Cinder that this start opened shows that it works: it runs, and
+    didn't only hand over to one that was open."""
+    proc = a.started[0]
+    try:
+        if updater.load_state(updater.Paths(CINDER_HOME)).get("state") not in updater.UNFINISHED:
+            return False
+    except updater.StateUnreadable:
+        return False
+    try:
+        proc.wait(timeout=HANDOVER_SECS if a.was_open else 0)
+        return False
+    except subprocess.TimeoutExpired:
+        return True
+
+
 def marked_runs(mark, procs):
     """Whether the stock Discord that "stock_started" names is among procs (discord_procs): the same
     process, not another one that got its id later. A mark that doesn't say when it started names none."""
@@ -2392,6 +2678,7 @@ def with_window(fn, title, text, quiet, wanted=lambda: True):
         except Exception as e:
             log.warning("no window for it: %s: %s", type(e).__name__, e)
         t.join()
+        gc.collect()   # (that window's remains, as in wait_here)
     if "error" in result:
         raise result["error"]
     return result["v"]
@@ -2795,6 +3082,8 @@ def main(argv=None):
         a.runtime = buildinfo.rename_old_runtime(a.runtime, os.path.join(CINDER_HOME, "app"))
         if a.watch:
             return watch(a)
+        if regular_open(a):
+            return 0
         a.was_open, a.began = discord_exe(a) is not None, time.time()
         if not a.build_only and installing_now(a):
             return 0
@@ -2842,7 +3131,7 @@ def main(argv=None):
                 a.app_access = config_app_access(load_config())
             rc = launch(a)
         if not a.build_only:
-            if rc == 0 and buildinfo.FROZEN and a.started and not a.gate_only:     # (a Discord without Cinder proves nothing)
+            if rc == 0 and buildinfo.FROZEN and a.started and not a.gate_only and finishes_install(a):     # (a Discord without Cinder proves nothing)
                 updater.finish_cut_short(updater_paths(a, pick_build(a.source, load_config())))   # (before a watcher looks)
             start_watcher(a)
             pass_on_links(a)     # of the starts that ended while this one waited for its turn

@@ -83,7 +83,7 @@ keeps working:
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
   no environment variable for the launcher: shortcuts and Discord start it, where none would be set.
-- Without a saved base (installs by `CinderInstaller.exe`, which writes no `install.json`, or an
+- Without a saved base (installs by `CinderInstaller.exe`, which saves none, or an
   install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
   The installed version is `app\version.txt` (both installers write it), else the Apps & Features
@@ -365,7 +365,7 @@ lock, so another start is not held up). Exiting in that time with a crash status
 NTSTATUS such as `0xC0000005`, `0xC0000409`, or Rust's panic exit 101; Linux/macOS: killed by a
 signal) counts one crash for the key (build, Discord binary SHA-256, runtime SHA-256). Exit 0 is
 not a crash: a second start of the same Discord hands its link to the first one and exits. (On Windows the regular
-Discord doesn't take over a start of the one with Cinder: both are open then.) A kill from outside
+Discord doesn't take over a start of the one with Cinder: with Replace, Cinder asks first, else both are open.) A kill from outside
 (Windows: Task Manager / Stop-Process `0xFFFFFFFF`, Ctrl+C `0xC000013A`) is neither a crash nor a
 good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
 crashes in a row the user is asked: Yes starts stock Discord now and on later starts until

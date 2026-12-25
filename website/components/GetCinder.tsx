@@ -77,7 +77,7 @@ function InstallerWindow() {
           Let me in where Discord shows "No Access" (if this version allows it)
         </p>
         <div className="installer-status">
-          <p>Cinder needs Discord’s new desktop app. Only some accounts have access.</p>
+          <p>Client mods are against Discord's Terms of Service and can put your account at risk.</p>
           <p>
             <span className="track">
               <i></i>

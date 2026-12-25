@@ -174,8 +174,11 @@ def test_a_start_takes_the_links_back_once_and_starts_the_watcher(tmp_path, monk
         a.stock_opened, a.stock_proc = True, SimpleNamespace(wait=lambda timeout: did.append("ended"))
         return True
 
+    def runs(timeout):
+        raise cinder.subprocess.TimeoutExpired("Discord", timeout)
+
     def launch(a):
-        a.started = ("proc", "key", "src", str(tmp_path / "builds/phoenix-2.0.7/Discord.exe")) if how in ("cinder", "crashed") else None
+        a.started = (SimpleNamespace(wait=runs), "key", "src", str(tmp_path / "builds/phoenix-2.0.7/Discord.exe")) if how in ("cinder", "crashed") else None
         did.append("launch")
         if how == "stock":
             stock(a)
@@ -187,6 +190,7 @@ def test_a_start_takes_the_links_back_once_and_starts_the_watcher(tmp_path, monk
             stock(a)
     monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
     monkeypatch.setattr(updater, "finish_cut_short", lambda paths: did.append("in"))
+    monkeypatch.setattr(updater, "load_state", lambda paths: {"state": "applying"})
     monkeypatch.setattr(cinder, "leave_prev", lambda a, argv: False)
     monkeypatch.setattr(cinder, "update_waits", lambda a, st=None: False)
     monkeypatch.setattr(cinder, "watched_discord", lambda a: True)
