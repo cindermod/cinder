@@ -5,7 +5,7 @@ takes it for good. In a temp home, with stand-ins for the scan and for Discord.
 Run with `python -m pytest patcher/tests/test_linux_found.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, importlib.util, io, json, os, shlex, shutil, subprocess, sys, types
+import contextlib, io, json, os, runpy, shlex, shutil, subprocess, sys, types
 
 import pytest
 
@@ -249,11 +249,8 @@ def test_a_notifications_text(monkeypatch):
     said = []
     monkeypatch.setattr(shutil, "which", lambda name: name)
     monkeypatch.setattr(subprocess, "call", lambda args, **k: said.append(args[-1]) or 0)
-    spec = importlib.util.spec_from_file_location("linux_as_it_is", linux.__file__)      # (other test files silence linux.notify for the whole run)
-    assert spec and spec.loader
-    whole = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(whole)
-    whole.notify("Title", linux.found_text("/opt/a <b>b</b> & c", {}, "cinder"))
+    notify = runpy.run_path(linux.__file__)["notify"]      # (other test files silence linux.notify for the whole run)
+    notify("Title", linux.found_text("/opt/a <b>b</b> & c", {}, "cinder"))
     linux_discord.tell("Title", "a <b>b</b> & c")
     assert said == ["Found one in /opt/a &lt;b&gt;b&lt;/b&gt; &amp; c. To use it: cinder --phoenix '/opt/a &lt;b&gt;b&lt;/b&gt; &amp; c'",
                     "a &lt;b&gt;b&lt;/b&gt; &amp; c"]
