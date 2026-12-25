@@ -12,6 +12,7 @@ import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time,
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import cinder_symbols  # noqa: E402
 import ed25519  # noqa: E402
 import linux  # noqa: E402
 import map_pubkey  # noqa: E402
@@ -22,6 +23,7 @@ SEED = hashlib.sha256(b"made-up test key, not Cinder's").digest()
 PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
 MAP_SOURCE = "Cinder used the signed patch map for this Discord build"
 SCAN_SOURCE = "Cinder scanned this Discord build itself"
+LOOKED_FOR = cinder_symbols.declared("l")   # a map without these in "missing" is stale (test_linux_stale_map.py)
 
 
 def sign(m, seed=SEED):
@@ -31,14 +33,14 @@ def sign(m, seed=SEED):
 
 
 def linux_map(phoenix, **over):
-    """A signed Linux map for phoenix's binary, with over applied before signing."""
+    """A signed Linux map for phoenix's binary that lacks nothing, with over applied before signing."""
     m = {"format": 1, "status": "supported",
          "discord": {"build": "2.0.101989", "platform": "linux", "arch": "x64", "channel": "stable"},
          "cinder_min": "0.36.0",
          "files": {os.path.basename(phoenix): {"stock_sha256": linux.sha256_file(phoenix),
                                                "patched_sha256": linux.sha256_file(phoenix)}},
          "edits": [], "symbols": {"m1": {"rva": "0x2000", "head": "55"}, "m2": {"rva": "0x2010", "head": "41"}},
-         "fields": {"mf": 16}, "missing": [], "checks": {}, "signature": None}
+         "fields": {"mf": 16}, "missing": LOOKED_FOR, "checks": {}, "signature": None}
     m.update(over)
     return sign(m)
 

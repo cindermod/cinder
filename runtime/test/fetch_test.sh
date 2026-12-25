@@ -15,7 +15,7 @@ ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -shared -fPIC test/fake_libcurl.cpp 
 # PUT answers the length and type the request gave.
 port_file=$out.port
 python3 -I -c '
-import http.server, sys
+import http.server, os, sys
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def reply(self, body):
@@ -30,12 +30,19 @@ class H(http.server.BaseHTTPRequestHandler):
         said = "%s %s" % (self.headers["Content-Length"], self.headers["Content-Type"])
         self.send_response(200); self.send_header("Content-Length", str(len(said))); self.end_headers(); self.wfile.write(said.encode())
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-open(sys.argv[1], "w").write(str(s.server_address[1]))
+with open(sys.argv[1] + ".new", "w") as f: f.write(str(s.server_address[1]))
+os.rename(sys.argv[1] + ".new", sys.argv[1])   # never seen half written
 s.serve_forever()
 ' "$port_file" &
 server=$!
 trap 'kill $server 2>/dev/null; rm -f "$out" "$port_file" "$out.lib/libcurl.so.4"; rmdir "$out.lib"' EXIT
-for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$port_file" ] && break; sleep 0.2; done
+# Until the server listens or is gone; a minute is for a busy computer.
+tries=0
+while [ ! -f "$port_file" ]; do
+    kill -0 $server 2>/dev/null || { echo "the test server ended before it listened"; exit 1; }
+    [ $((tries += 1)) -le 600 ] || { echo "the test server doesn't listen after a minute"; exit 1; }
+    sleep 0.1
+done
 port=$(cat "$port_file")
 "$out" "$port"
 for refuses in nothing names "redirect limits" limits tls body hops; do
