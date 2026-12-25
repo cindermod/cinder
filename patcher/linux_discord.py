@@ -107,8 +107,9 @@ def _stat_key(path):
     return [os.path.realpath(path), st.st_size, st.st_mtime_ns, st.st_ino]
 
 
-def end_of(binary, st):
-    """When this Discord stops connecting (epoch), or None: not known, or never. Read once per file (st["binary"])."""
+def end_of(binary, st, look=True):
+    """When this Discord stops connecting (epoch), or None: not known, or never. Read once per file (st["binary"]).
+    look=False: only if it was read before."""
     if in_discords_install(binary):
         return None
     try:
@@ -117,6 +118,8 @@ def end_of(binary, st):
         return None
     known = st.get("binary")
     if not isinstance(known, dict) or known.get("stat") != key or not isinstance(known.get("built"), int):
+        if not look:
+            return None
         known = st["binary"] = {"stat": key, "built": build_time(binary) or 0}
     return known["built"] + LIFE if known["built"] else None
 

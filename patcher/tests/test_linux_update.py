@@ -1492,7 +1492,7 @@ def test_status_says_the_mode_that_counts():
         assert line.split()[1] == mode + ":" and "0.15.0 is downloaded" in line and rest in line, line
         assert rest.startswith("it goes") or "at the next start" not in line, line
     r = subprocess.run([sys.executable, os.path.join(PATCHER, "linux.py"), "--help"], env={**os.environ, "HOME": h.t}, stdout=subprocess.PIPE, text=True)
-    assert "(auto, the default)" in " ".join(r.stdout.split())
+    assert "auto (install, the default)" in " ".join(r.stdout.split())
 
 
 def test_one_round_at_a_time():
