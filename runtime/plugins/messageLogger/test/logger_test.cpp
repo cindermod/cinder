@@ -41,6 +41,9 @@ static json entry(const char* channel, const char* id) {
     return e.is_object() && e.contains(id) ? e[id] : json();
 }
 static void settings(const char* opts) {
+    static std::string last = "none yet";
+    if (last == opts) return;   // it counts already, and the same text again is no change to wait for
+    last = opts;
     Sleep(50);     // Cinder's own write may be as young as a tick of the file clock: the same time would look like no change
     FILE* f = nullptr;
     for (int i = 0; i < 100 && !(f = _wfopen(L"settings_test.json", L"wb")); i++) Sleep(100);   // a virus scanner can hold it for a moment
