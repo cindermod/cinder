@@ -496,7 +496,10 @@ export default function Install() {
                 Choose <strong>Import Settings</strong> and select that file.
               </li>
             </ol>
-            <p>Only plugins that Cinder has too are taken over. There’s no cloud sync.</p>
+            <p>
+              Only plugins that Cinder has too are taken over. There’s no cloud sync.{' '}
+              <a href="/vencord">What else is different from Vencord</a>.
+            </p>
           </details>
           <details id="themes" data-system="windows linux">
             <summary>Change Discord’s colours with a theme</summary>

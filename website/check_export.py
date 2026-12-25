@@ -14,7 +14,7 @@ REPO = HERE.parent
 OUTPUT = HERE / 'out'
 RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
 LINKS = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))
-DISCORD = LINKS['discord']
+DISCORD, GITHUB = LINKS['discord'], LINKS['github']
 
 
 LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
@@ -183,7 +183,8 @@ def check_preview(preview=False):
         if parser.placeholders and not preview:
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'contributing.html','security.html','privacy.html','guide.html','builds.html','docs.html','learn.html'}
+                'contributing.html','vencord.html','security.html','privacy.html','guide.html',
+                'builds.html','docs.html','learn.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -198,10 +199,14 @@ def check_preview(preview=False):
         # The header and the footer each have one.
         if page.links.count(('a', 'href', DISCORD)) < 2:
             raise ValueError(f'{name}: missing Discord link')
+        if ('a', 'href', GITHUB) not in page.links:
+            raise ValueError(f'{name}: missing link to the repository')
         for tag, attr, link in page.links:
             target = urlsplit(link)
             if tag == 'a' and attr == 'href':
-                if link == DISCORD:
+                if link in (DISCORD, GITHUB):   # the footer has both
+                    continue
+                if name == 'vencord.html' and link == 'https://github.com/Vendicated/Vencord':
                     continue
                 if RELEASE['released'] and name == 'install.html' and link in (RELEASE['installer'], RELEASE['github']):
                     continue

@@ -39,8 +39,8 @@ export default function Questions() {
           Phoenix, Discord’s native desktop app. You can bring your settings: Cinder reads a settings file from
           Vencord.
         </p>
-        <a className="textlink" href="/project">
-          Where Cinder comes from
+        <a className="textlink" href="/vencord">
+          Cinder for Vencord users
         </a>
       </details>
       <details>

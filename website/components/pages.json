@@ -1,10 +1,10 @@
 {
   "/": {
-    "title": "Cinder for Discord Phoenix",
+    "title": "Cinder: a mod with plugins for Discord Phoenix",
     "description": "An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app. It’s still in testing.",
     "picture": "og",
     "released": {
-      "description": "An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app."
+      "description": "A free, open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app. Based on Vencord."
     }
   },
   "/install": {
@@ -17,7 +17,12 @@
   },
   "/library": {
     "title": "Plugins for Discord Phoenix",
-    "description": "Search the plugins that come with Cinder, the Discord Phoenix mod, and see how well each one works on your system.",
+    "description": "All plugins of Cinder, the Discord Phoenix mod, from MessageLogger to Translate: what each one does and how well it works.",
+    "picture": "og-plugins"
+  },
+  "/vencord": {
+    "title": "Cinder for Vencord users",
+    "description": "Know Vencord and got Discord Phoenix? What Cinder, a separate mod based on Vencord, does the same, does differently and can’t do.",
     "picture": "og-plugins"
   },
   "/builds": {

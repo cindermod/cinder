@@ -17,7 +17,8 @@ import Updates from '../components/Updates';
 import Safe from '../components/Safe';
 import { PluginCount, Shown } from '../components/Hidden';
 import Questions from '../components/Questions';
-export const metadata = { title: 'Cinder for Discord Phoenix' };
+import { pageMetadata } from '../components/metadata';
+export const metadata = pageMetadata('/');
 
 // Some of the plugins that work on Windows, with a description that fits on one line.
 const shelf = (plugins as (string | string[])[][])
@@ -41,13 +42,13 @@ export default function Home() {
 
         <div className="welcome">
           <h1 id="name">
-            <img src="/static/cinder.svg" alt="Cinder" width="510" height="170" />
+            <img src="/static/cinder.svg" alt="Cinder" width="510" height="170" />{' '}
+            <span>
+              <SiteText field="homeTitle">Plugins for Discord Phoenix</SiteText>
+            </span>
           </h1>
-          <p>
-            <SiteText field="homeTitle">Plugins for Discord Phoenix</SiteText>
-          </p>
           <p className="preview-status">
-            Phoenix is Discord’s native desktop app.
+            Phoenix is Discord’s native desktop app. Cinder is a free mod for it, based on Vencord.
             <StatusPin />
           </p>
           <div className="actions">
@@ -70,7 +71,7 @@ export default function Home() {
             <PluginCount names={content.names} /> plugins to pick from
           </h2>
           <a className="textlink" href="/library">
-            Find one in the list
+            All plugins for Discord Phoenix
           </a>
         </div>
         <Shelf plugins={shelf} />
