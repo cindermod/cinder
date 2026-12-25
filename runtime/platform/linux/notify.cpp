@@ -124,8 +124,9 @@ private:
 
     bool notify(const Note& n, uint32_t& id) {
         static const std::string icon = [] {
-            const char* e = getenv("CINDER_DESKTOP_ID");   // (as in links_install, os.cpp)
-            return std::string(e && *e ? e : "com.discord.libdiscord");
+            for (const char* name : {"CINDER_DESKTOP_ICON", "CINDER_DESKTOP_ID"})   // (the icon of Cinder's menu entry; as in links_install, os.cpp)
+                if (const char* e = getenv(name); e && *e) return std::string(e);
+            return std::string("com.discord.libdiscord");
         }();
         dbus::Writer w;
         w.str("Cinder");

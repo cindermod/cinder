@@ -30,12 +30,23 @@ Each run:
 
 **Exit codes**, which Task Scheduler and systemd show as the run's result:
 - `0`: everything went well.
-- `1`: a target failed or a map is `experimental`: a finder needs fixing (look in `last-run.json` and `experimental/`).
+- `1`: something needs you (look in `last-run.json` and `experimental/`). Either a target failed or a map is `experimental`, and a finder needs fixing. Or a Linux build has no map because `cinder-scan` isn't there.
 - `2`: its user has the signing key, or the command still has `--key-store` or `--to` from when the job signed and published itself.
 - `3`: another run holds the lock, or a `mappipeline.py fetch` by hand is using `work/`.
 - `4`: the run itself stopped with an error (for example the disk filled up), or `last-run.json` couldn't be written.
 
-**Needs:** Python 3.11+, `brotli` 1.2 or newer (`pip install "brotli>=1.2"`), and `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux). The job never asks for anything.
+**Needs:** Python 3.11+, `brotli` 1.2 or newer (`pip install "brotli>=1.2"`), and what the scans need:
+
+- Windows and Mac maps: `patcher/requirements-scan.txt`.
+- Linux maps: `cinder-scan`, built from the job's own checkout. Without it a new Linux build gets no map, and the run ends with exit code 1. Build it in the checkout before the first run and after every update of the checkout, as the user who owns the checkout:
+
+  ```
+  cargo build --release --locked --manifest-path scanner/Cargo.toml
+  ```
+
+  That needs Rust ([rustup.rs](https://rustup.rs)) and a C compiler. The job's own user only runs the program. A job that isn't for Linux maps can leave them out: `--platforms win,osx`.
+
+The job never asks for anything.
 
 ## Disk space
 
@@ -111,7 +122,7 @@ It asks for the key (32 random bytes in base64) without echo, checks that it bel
 
 ## Rebuilding stale maps
 
-A map is stale when it was made by finders that didn't know a symbol yet ([patch-maps.md](patch-maps.md#stale-maps)). After a Cinder release with new symbols, update the job's checkout. The next run lists the stale maps; `python tools/mappipeline.py stale <root>/maps` does so at once. The job doesn't rebuild them, because a build that has a map is skipped.
+A map is stale when it was made by finders that didn't know a symbol yet ([patch-maps.md](patch-maps.md#stale-maps)). After a Cinder release with new symbols, update the job's checkout and build `cinder-scan` there again ([Needs](#the-maker)). The next run lists the stale maps; `python tools/mappipeline.py stale <root>/maps` does so at once. The job doesn't rebuild them, because a build that has a map is skipped.
 
 To rebuild the latest build of a target, move its `<name>.json` out of `<root>/maps` and run the job: it scans that build again. For an older build, run `mappipeline.py build` on its stock folder into a new folder. Then sign and publish it by hand. The tree keeps the newer map (`made`).
 

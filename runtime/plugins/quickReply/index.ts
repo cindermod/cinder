@@ -113,6 +113,7 @@ function reset() {
 export default definePlugin({
     name: "QuickReply",
     authors: [Devs.fawn, Devs.Ven, Devs.pylix],
+    requires: ["keys"],
     privacy: [],
     security: [],
     description: `Reply to (${PRIMARY_KEY} + up/down) and edit (${PRIMARY_KEY} + shift + up/down) messages via keybinds`,
@@ -164,7 +165,7 @@ export default definePlugin({
 });
 
 function getNextMessage(isUp: boolean, isReply: boolean) {
-    const channelId = SelectedChannelStore.getChannelId();
+    const channelId = SelectedChannelStore.getShownChannelIds()[0];
     if (channelId !== trackedChannelId) {
         reset();
         trackedChannelId = channelId ?? null;
@@ -218,7 +219,7 @@ function shouldMention(message: Message) {
 }
 
 function canSend() {
-    const currChannel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+    const currChannel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
     if (!currChannel) return false;
     return !currChannel.guild_id || PermissionStore.can(PermissionsBits.SEND_MESSAGES, currChannel);
 }
@@ -231,7 +232,7 @@ function nextReply(isUp: boolean) {
     if (!message) {
         return void Dispatcher.dispatch({
             type: "DELETE_PENDING_REPLY",
-            channelId: SelectedChannelStore.getChannelId(),
+            channelId: SelectedChannelStore.getShownChannelIds()[0],
         });
     }
 

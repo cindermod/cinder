@@ -60,28 +60,40 @@ expect "js: runtime set up and plugins loaded"
 expect "js: $plugins plugin(s) loaded, 0 failed"
 expect "vpcore loaded: pid="
 
-# Every plugin on, one of the user's own that is allowed, and one that isn't JavaScript.
-prepare every-plugin
-"$dir/phoenix" map > "$at/lib/vp-symbols.json"
-mkdir -m 700 "$at/data" "$at/data/userplugins"
-names | awk 'BEGIN { printf "{\"plugins\": {" } { printf "%s\"%s\": {\"enabled\": true}", (NR > 1 ? ", " : ""), $0 } END { print "}}" }' > "$at/data/settings.json"
-printf '%s\n' 'import definePlugin from "@utils/types";' \
-  'export default definePlugin({ name: "UserPluginOfTheTest", description: "", authors: [], start() {} });' > "$at/data/userplugins/own.js"
-echo '{ "plugins": 7,' > "$at/data/userplugins/broken.js"
 # core/user_plugins.h collect(): what a file is allowed with
 allowed() {
   printf '"%s": {"sha256": "%s", "allowed": true, "fresh": true}' "$1" "$( (printf '%s:%s%s:' ${#1} "$1" \
     "$(wc -c < "$at/data/userplugins/$1" | tr -d ' ')"; cat "$at/data/userplugins/$1") | sha256sum | cut -d' ' -f1)"
 }
-echo "{\"format\": 1, \"plugins\": {$(allowed own.js), $(allowed broken.js)}}" > "$at/data/user-plugins.json"
-start off "js: plugins started in "
-expect "js: $((plugins + 1)) plugin(s) loaded, 1 failed"
+# all_on NAME [LINE]: every plugin on, one of the user's own that is allowed (with LINE in it), and one that isn't JavaScript.
+all_on() {
+  prepare "$1"
+  "$dir/phoenix" map > "$at/lib/vp-symbols.json"
+  mkdir -m 700 "$at/data" "$at/data/userplugins"
+  names | awk 'BEGIN { printf "{\"plugins\": {" } { printf "%s\"%s\": {\"enabled\": true}", (NR > 1 ? ", " : ""), $0 } END { print "}}" }' > "$at/data/settings.json"
+  printf '%s\n' 'import definePlugin from "@utils/types";' "${2:-}" \
+    'export default definePlugin({ name: "UserPluginOfTheTest", description: "", authors: [], start() {} });' > "$at/data/userplugins/own.js"
+  echo '{ "plugins": 7,' > "$at/data/userplugins/broken.js"
+  echo "{\"format\": 1, \"plugins\": {$(allowed own.js), $(allowed broken.js)}}" > "$at/data/user-plugins.json"
+  start off "js: plugins started in "
+  expect "js: $((plugins + 1)) plugin(s) loaded, 1 failed"
+}
+
+# The file takes away what the core's installs came to: without it every one of the plugins starts.
+all_on every-plugin 'const n = globalThis.__native, was = n.hostInfo; n.hostInfo = () => { const i = JSON.parse(was()); delete i.states; return JSON.stringify(i); };'
 expect "cinder: crash reports off (gate patched)"
 missing=""
 for name in $(names) UserPluginOfTheTest; do
   grep -qF "plugin $name started" "$log" || missing="$missing $name"
 done
 [ -z "$missing" ] && echo "PASS log: every plugin started" || fail "log without the start of:$missing"
+
+# As it is: one that can do nothing without what this stand-in lacks stays off, and Cinder counts it (core/js.cpp plugins_lack).
+all_on without-hooks
+on=$(grep -c "js info: plugin .* started" "$log" || true)
+off=$(sed -n 's/.*features: \([0-9]*\) plugin(s) can do nothing here.*/\1/p' "$log")
+if [ "${off:-0}" -gt 0 ] && [ $((on + off)) = $((plugins + 1)) ]; then echo "PASS log: $on plugins started, $off can do nothing here"
+else fail "log: $on plugins started and ${off:-no word of any} can do nothing here, of $((plugins + 1))"; fi
 
 # Settings that can't be read
 prepare broken-settings

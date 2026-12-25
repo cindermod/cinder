@@ -416,6 +416,53 @@ class Env:
         return cinder.load_state(self.state)
 
 
+def test_only_the_main_thread_asks_and_patches(tmp_path):
+    """The look at the build runs in a thread of its own, so that a window can say that Discord is starting."""
+    main, looks, calls, real = threading.main_thread(), [], [], cinder.check_build
+
+    def look(*a, **k):
+        looks.append(threading.current_thread())
+        return real(*a, **k)
+
+    def noted(name, fn):
+        def call(*a, **k):
+            calls.append((name, threading.current_thread() is main))
+            return fn(*a, **k)
+        return call
+    for n, (what, wants) in enumerate({"a patch": {"patch"}, "a failed patch": {"patch", "question"}, "crashes": {"question"}, "without Cinder": {"stock"}}.items()):
+        (tmp_path / str(n)).mkdir()
+        e = Env(tmp_path / str(n))
+        if what in ("crashes", "without Cinder"):
+            make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+        if what == "a failed patch":
+            e.patch_result = (False, "boom")
+        if what == "crashes":
+            cinder.save_state({"crashes": {cinder.run_key(e.build): {"count": cinder.CRASH_LIMIT}}}, e.state)
+        e.fake_patcher = noted("patch", e.fake_patcher)
+        e.boxes = mock.Mock(append=noted("question", lambda text: None))
+        looks.clear()
+        calls.clear()
+        with mock.patch.object(cinder, "check_build", look), mock.patch.object(cinder, "stock_now", noted("stock", lambda src, a: True)), \
+             mock.patch.object(cinder, "ask_crash_fallback", noted("question", lambda *a: False)), \
+             mock.patch.object(cinder, "ask_previous", noted("question", lambda *a: cinder.IDYES)), \
+             mock.patch.object(cinder, "who_opens", lambda a: "stock" if what == "without Cinder" and looks else "cinder"):
+            e.run()
+        assert looks and looks[0] is not main, what
+        assert {c[0] for c in calls} == wants and all(c[1] for c in calls), (what, calls)
+
+
+def test_an_error_of_the_check_arrives_as_it_is(tmp_path):
+    e, error = Env(tmp_path), PermissionError(13, "made up")
+    with mock.patch.object(cinder, "check_build", side_effect=error):
+        try:
+            e.run()
+        except PermissionError as got:
+            assert got is error
+        else:
+            raise AssertionError("no error")
+    assert not e.started and not e.boxes
+
+
 def test_launch_up_to_date_starts_patched_without_patching(tmp_path):
     e = Env(tmp_path)
     make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())

@@ -382,6 +382,9 @@ hides a missing redraw.
 4. Move the mouse slowly over the buttons of a Cinder window, then leave it still on one: each button
    takes its hover colour when the mouse is on it and loses it when the mouse leaves.
 5. Hold a button down: the pressed colour shows while it is held. A copy button says that it copied.
+6. With the caret in no text field and the mouse outside the window, leave Discord alone for a minute in a
+   quiet chat. Something of a plugin's then (a toast, a notice, a changed button) shows at once, not
+   only when something else moves.
 
 ## MessageLogger: overlay, bulk deletes, attachments
 Windows and Linux, 2.0.101989, with the alt in a server only the test accounts read.

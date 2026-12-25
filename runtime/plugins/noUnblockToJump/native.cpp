@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstdint>
 #include "MinHook.h"
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -69,7 +70,7 @@ void start() {
     cinder_hook("jump_rejection_for_message", (void*)&check_hook, (void**)&g_orig);
 }
 #else
-void start() { vp_log("NoUnblockToJump: Windows only for now, off on this platform"); }
+void start() { cinder_feature_none(); vp_log("NoUnblockToJump: Windows only for now, off on this platform"); }
 #endif
 
 }  // namespace

@@ -461,6 +461,14 @@
       "rva": 325487874,
       "head": "415741564154534881ec9800000089cb"
     },
+    "ui_task_post": {
+      "rva": 332985760,
+      "head": "534889f04889fb488b7f304883c71089"
+    },
+    "app_update_end": {
+      "rva": 367897408,
+      "head": "534889fb488b87e80500004883f80175"
+    },
     "click_row_render": {
       "rva": 247797122,
       "head": "554157415641554154534881ec001000"
@@ -496,6 +504,22 @@
     "open_url": {
       "rva": 367962720,
       "head": "488b8700030000488b8f08030000488b"
+    },
+    "a11y_node_set": {
+      "rva": 371382117,
+      "head": "415741564154534883ec284889d34080"
+    },
+    "rail_render": {
+      "rva": 210212165,
+      "head": "554157415641554154534881ec001000"
+    },
+    "rail_remeasure": {
+      "rva": 350064688,
+      "head": "41574156534c8b3749837e1000757a49"
+    },
+    "kv_store_set": {
+      "rva": 423009004,
+      "head": "554157415641554154534881eca80000"
     }
   },
   "fields": {
@@ -541,6 +565,14 @@
     "row_message_id": 2040,
     "window_modifiers": 17382,
     "tokio_context": -5088,
-    "rest_opts_size": 672
+    "rest_opts_size": 672,
+    "a11y_label": 232,
+    "a11y_role": 1265,
+    "a11y_node_role": 124,
+    "rail_list": 880,
+    "ui_task_run": 32,
+    "ui_task_location": 40,
+    "ui_task_time": 48,
+    "app_pending_updates": 1512
   }
 }

@@ -152,7 +152,7 @@ export const activeFormats = (s: Record<string, any> = settings.store) =>
     FORMATS.filter(([id]) => s[id + "Format"] && s[id + "Wrapper"]).map(([id, name]) => ({ id, name, wrapper: String(s[id + "Wrapper"]) }));
 
 // Writes the wrapped message into the box; where this build can't write it, copies it instead.
-export function applyFormat(wrapper: string, channelId = SelectedChannelStore.getChannelId()) {
+export function applyFormat(wrapper: string, channelId = SelectedChannelStore.getShownChannelIds()[0]) {
     const draft = DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "";
     const next = toggleWrap(draft, wrapper);
     if (next === draft) return;
@@ -161,7 +161,7 @@ export function applyFormat(wrapper: string, channelId = SelectedChannelStore.ge
 }
 
 export function FormatMenu() {
-    const channelId = SelectedChannelStore.getChannelId();
+    const channelId = SelectedChannelStore.getShownChannelIds()[0];
     const empty = !(DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "").trim();
     const formats = activeFormats();
     return (
@@ -193,6 +193,7 @@ export default definePlugin({
     name: "BetterFormatting",
     description: "Text formats by wrappers when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&&, ==varied caps== and more",
     authors: [{ name: "Zerebos", id: 249746236008169473n }],
+    uses: ["composer.text", "menu.element"],   // the button; formatting on send works without
     privacy: [],
     security: [],
     settings,

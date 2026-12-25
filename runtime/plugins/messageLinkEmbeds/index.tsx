@@ -132,11 +132,11 @@ function schedule() {
 
 async function ask() {
     // In a chat that the user has left, its links are wanted again when it is next open.
-    const chat = SelectedChannelStore.getChannelId();
+    const chats = SelectedChannelStore.getShownChannelIds();
     let w: Wanted | undefined;
     while ((w = queue.shift())) {
         if (known(w.key, w.channelId, w.messageId)) { redraw(); continue; }
-        if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => m.channel_id === chat))) break;
+        if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => chats.includes(m.channel_id)))) break;
     }
     if (!w) return;
     asking = w;
@@ -364,6 +364,7 @@ export default definePlugin({
     name: "MessageLinkEmbeds",
     description: "Adds a preview to messages that link another message",
     authors: [Devs.TheSun, Devs.Ven, Devs.RyanCaoDev],
+    uses: ["image.paint"],
     privacy: [],
     security: [],
     settings,

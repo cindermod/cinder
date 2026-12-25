@@ -6,7 +6,7 @@ After each failure all of the user's own files still exist whole, at their place
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, json, os, re, stat, sys
+import contextlib, io, json, os, re, stat, subprocess, sys
 from unittest import mock
 
 import pytest
@@ -42,7 +42,8 @@ def install(h):
     t.write(os.path.join(h.root, "app.prev", "cinder-modules.txt"), "linux.py\nnet_probe.py\n../../settings.py\n/etc/x.py\n")
     t.write(os.path.join(h.root, "settings.json"), "{}")
     conf = {"python": "p", "cli": os.path.join(h.root, "app", "patcher", "linux.py"), "phoenix": "x",
-            "runtime": os.path.join(h.root, "app", "libcinder.so"), "version": "1", "source": "s"}
+            "runtime": os.path.join(h.root, "app", "libcinder.so"), "version": "1", "source": "s",
+            "icon": linux.linux_desktop.put_icon(linux.put_file)}
     linux.save_conf(h.root, conf)
     linux.write_desktop(h.root, linux.write_launcher(conf, h.root), conf)
     cmd = os.path.join(h.home, ".local", "bin", "discord")
@@ -188,6 +189,25 @@ def test_the_known_modules_are_the_ones_shipped():
     assert linux.MODULE_LIST == "cinder-modules.txt"
     here = {n[:-3] for n in os.listdir(t.PATCHER) if n.endswith(".py")} | {"updater"}
     assert here <= linux.MODULES, sorted(here - linux.MODULES)
+
+
+def test_what_is_deleted_last_starts_on_its_own():
+    """An uninstall that stopped halfway leaves linux.py with the modules it needs for the second try."""
+    with t.temp_home() as h:
+        for name in linux.APP_LAST:
+            if name.endswith(".py"):
+                with open(os.path.join(t.PATCHER, os.path.basename(name)), encoding="utf-8") as f:
+                    t.write(os.path.join(h.home, "x", name), f.read().encode())
+        r = subprocess.run([sys.executable, os.path.join(h.home, "x", "patcher", "linux.py"), "--help"], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and "--uninstall" in r.stdout, r.stderr
+
+
+def test_install_sh_knows_what_is_deleted_last():
+    """By these files it knows a folder of Cinder's, and it deletes them itself once linux.py is gone."""
+    with open(os.path.join(os.path.dirname(t.PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+        lists = [set(m.split()) for m in re.findall(r"for \w+ in (patcher/[^;]*); do", f.read())]
+    want = set(linux.APP_LAST) - {"patcher/linux.py", "libcinder.so"}
+    assert len(lists) == 2 and all(want <= names for names in lists), lists
 
 
 def test_the_app_lists_its_modules():
