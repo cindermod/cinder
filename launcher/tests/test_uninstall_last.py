@@ -114,6 +114,11 @@ SCRIPT = r"""
 # (knows .cinder-keep)
 param([switch]$Uninstall, [switch]$Yes, [switch]$KeepPhoenix, [string]$Channel)
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
+# as in install.ps1: without this the first command that is in a module takes most of a minute on Windows on ARM
+foreach ($m in 'Management', 'Utility') {
+    if (Get-Module "Microsoft.PowerShell.$m") { continue }
+    try { Import-Module "$PSHOME\Modules\Microsoft.PowerShell.$m\Microsoft.PowerShell.$m.psd1" -Global -NoClobber -Verbose:$false -ErrorAction Stop } catch { }
+}
 trap { "$_" | Out-File "$PSScriptRoot\..\script-failed.txt" -Encoding ascii; exit 1 }
 if (-not $env:LOCALAPPDATA -or $PSScriptRoot -ne "$env:LOCALAPPDATA\Cinder" -or -not $env:T_REG) { throw 'not in the test''s folder' }
 # the test's registry in the place of this process's HKCU: (Environment is in every user's real one)
