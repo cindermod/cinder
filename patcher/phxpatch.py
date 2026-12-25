@@ -9158,9 +9158,9 @@ def _switch_of_kinds(img, ins):
 
 def _check_profile_request(img, f):
     """Refuses user_profile_open unless Phoenix's own code shows the request Cinder makes: f copies 0x68 bytes;
-    the one caller that copies any kind copies kind 2 as _PROFILE_FIELDS; and the one function that reads the
-    kinds hands on (app, user, server?, server, channel?, channel, from, from len) from those fields, after a
-    look at the flag."""
+    every caller that copies any kind (two on canary 2.0.102219) copies kind 2 as
+    _PROFILE_FIELDS; and the one function that reads the kinds hands on (app, user, server?, server,
+    channel?, channel, from, from len) from those fields, after a look at the flag."""
     import re
     F, at = _PROFILE_FIELDS, {v: k for k, v in _PROFILE_FIELDS.items()}
 
