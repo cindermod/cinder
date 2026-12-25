@@ -28,6 +28,11 @@ check("every NativePatch was read", natives.filter(d => /\bNativePatch \w+\{/.te
     const known = [...Object.keys(FEATURE_SYMBOLS), ...Object.keys(LINUX_ANSWERS)];
     check("core/vpcore.cpp records each feature that this knows", known.filter(f => !recorded.has(f)), []);
     check("... this knows each that it records", [...recorded].filter(f => !known.includes(f) && !f.startsWith("hook.")), []);
+    // (color.user and the gateway's have a list for Linux and one for the others)
+    const needs = [...vpcore.matchAll(/feature_is\(\{([^}]*)\},[^{]*\{([^}]*)\}/g)].map(m => m.slice(1).map(l => [...l.matchAll(/"([\w.]+)"/g)].map(q => q[1])));
+    ok("... and the functions they stand on were read", needs.length > 12, needs.length);
+    check("... and it asks for each function that this names for them, to say which one isn't there",
+        [...new Set(needs.flatMap(([ids]) => ids))].filter(f => !needs.some(([ids, fns]) => ids.includes(f) && FEATURE_SYMBOLS[f].every(s => fns.includes(s)))), []);
     check("... and so does js/cinder.js", [...recorded].filter(f => !C.host.features().includes(f) && !f.startsWith("hook.")), []);
 }
 

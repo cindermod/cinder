@@ -617,10 +617,10 @@ static void record_features() {
                std::any_of(g_text_colours.begin(), g_text_colours.end(), [](void* at) { return !cinder_hook_not_in(at); }), {"wrapped_line_paint"}, false);
 #endif
     cinder_feature_try("image.paint", inline_pictures_on);
-    feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_send"}, false);
+    feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_gift"});
     feature_is({"slot.serverList"}, ui_inject_site_on("rail_item"), {"ui_site_rail_item"});
     feature_is({"slot.account"}, ui_inject_site_on("account_panel"), {"user_panels_child_call"});
-    feature_is({"composer.text"}, ui_inject_can_write_draft(), {"entity_read_rich_text", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
+    feature_is({"composer.text"}, ui_inject_can_write_draft(), {"ui_site_chatbar_gift", "entity_read_rich_text", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
     feature_is({"loading.quotes"}, loading_quotes_active(), {"loading_tip_text"});
     feature_is({"assets"}, asset_overrides_active(), {"asset_embedded_get"});
 #if defined(_WIN32) || defined(__linux__)
