@@ -114,20 +114,18 @@ def put(new, path, still=lambda: True):
         if e.errno != errno.EXDEV and getattr(e, "winerror", None) != 17:   # ERROR_NOT_SAME_DEVICE
             raise
     beside = f"{path}.{uuid.uuid4().hex}.cinder-new"    # (as install.ps1's Copy-Whole; both uninstallers know this name)
-    with open(beside, "xb") as f:
-        try:
+    try:
+        with open(beside, "xb") as f:
             f.write(_bytes(new))
             f.flush()
             os.fsync(f.fileno())
-            f.close()
-            if not still():
-                raise OSError("it was changed meanwhile")
-            with writable(path):
-                os.replace(beside, path)
-        finally:
-            f.close()
-            if os.path.lexists(beside):
-                os.remove(beside)
+        if not still():
+            raise OSError("it was changed meanwhile")
+        with writable(path):
+            os.replace(beside, path)
+    finally:    # (out here: on a full drive closing the file fails as well)
+        if os.path.lexists(beside):
+            os.remove(beside)
 
 
 def _bytes(path):
