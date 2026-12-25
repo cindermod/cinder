@@ -128,6 +128,7 @@ DESCRIPTIONS = {
     "ui_task_post": "the task queue of Discord's window",
     "app_update_end": "the end of a change to the window",
     "app_refresh_windows": "the refresh of all windows",
+    "list_rows_outdate": "the refresh of list rows",
     # Themes and toasts
     "theme_current": "the current theme",
     "theme_resolve": "the theme colour lookup",
@@ -379,7 +380,7 @@ GROUPS = [
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "global_banner_", "smolstr_")),
     ("taskbar", ("tray_",)),
-    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
+    ("lists", ("member_row_", "list_rows_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
     ("voice", ("ringtone_", "voice_", "rtc_", "volume_", "spotify_", "sound_")),
     ("status", ("idle_",)),

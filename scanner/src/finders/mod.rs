@@ -11,6 +11,7 @@ pub mod links;
 pub mod menus;
 pub mod misc;
 pub mod modal;
+pub mod names;
 pub mod native;
 pub mod navigation;
 pub mod navmenus;
@@ -169,6 +170,9 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("open_url", "clipboard", links::symbol),
     ("a11y_node_set", "access", access::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
+    ("header_time_build", "names", names::symbol),
+    ("header_author_name", "names", names::symbol),
+    ("list_rows_outdate", "themes", themes::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -197,6 +201,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
+    (names::header_fields, Some("names")),    // header_name_color
 ];
 
 pub struct Found {
@@ -543,11 +548,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_131() {
+    fn symbols_are_unique_and_134() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 134);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 134);
     }
 }
