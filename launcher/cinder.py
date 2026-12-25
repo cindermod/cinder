@@ -1604,7 +1604,7 @@ def open_discord(a, exe, first=None):
     gc.collect()   # (an earlier window's remains, as in wait_here: not on that thread)
     t = threading.Thread(target=work, daemon=True)
     t.start()
-    slow = first is not None and not called.wait(SLOW_CHECK)
+    slow = False
     if slow:
         log.info("the look at the build takes its time: a window says that Discord is starting")
     else:
