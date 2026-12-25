@@ -2182,12 +2182,12 @@ bool plain_folder(const std::wstring& path, const wchar_t* like = L"*", std::vec
 
 // Discord is gone from the computer for sure, as install.ps1 Discord-Gone.
 bool discord_gone() {
-    if (!discord_own().target.empty()) return false;
-    std::wstring dir = local_app() + L"\\" + kDiscordDir[S.channel], exe = std::wstring(L"\\") + kDiscordExe[S.channel];
+    std::wstring dir = local_app() + L"\\" + kDiscordDir[S.channel];
     if (no_entry(dir)) return true;
     std::vector<std::wstring> builds;
-    if (!plain_folder(dir, L"phoenix-*", &builds) || !no_entry(dir + exe) || !no_entry(dir + L"\\Update.exe")) return false;
-    return std::all_of(builds.begin(), builds.end(), [&](const std::wstring& b) { return plain_folder(dir + L"\\" + b) && no_entry(dir + L"\\" + b + exe); });
+    if (!plain_folder(dir, L"phoenix-*", &builds) || !no_entry(dir + L"\\" + kDiscordExe[S.channel]) || !no_entry(dir + L"\\Update.exe")) return false;
+    std::vector<std::wstring> programs;     // (any: which one is Discord's can be unknown)
+    return std::all_of(builds.begin(), builds.end(), [&](const std::wstring& b) { return plain_folder(dir + L"\\" + b, L"*.exe", &programs) && programs.empty(); });
 }
 
 // Gives Discord whatever still opens Cinder: its shortcuts start its own exe again, and so does

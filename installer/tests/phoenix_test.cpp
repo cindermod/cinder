@@ -574,6 +574,16 @@ int wmain() {
         std::wstring were = std::to_wstring(taken_shortcuts().size()) + (discord_own().target.empty() ? L", no Discord, " : L", Discord, ");
         left = give_back();
         check("Discord is gone: so are the icons", were + (exists(menu) || exists(desk) ? L"there" : L"gone") + left, L"2, no Discord, gone");
+        // a build whose program has another name, which only discord-packaging.json says
+        put(L"Discord\\phoenix-2.0.9\\Other.exe");
+        for (const char* json : {"{", "{\"runtime_executable\": \"Other.exe\"}"}) {
+            put(L"Discord\\phoenix-2.0.9\\discord-packaging.json", json);
+            for (const std::wstring& l : {menu, desk}) make_shortcut(l, app_dir() + L"\\Cinder.exe", app_dir(), L"x");
+            left = give_back();
+            check(json[1] ? "Discord's program has another name: the icons open it" : "and that name can't be read: the icons stay",
+                  std::to_wstring(taken_shortcuts().size()) + L" open Cinder, " + (exists(menu) && exists(desk) ? L"both there" : L"gone") + L", " + path_leaf(discord_own().target) + (left.empty() ? L"" : L", said so"),
+                  json[1] ? L"0 open Cinder, both there, Other.exe" : L"2 open Cinder, both there, , said so");
+        }
         for (const std::wstring& l : {menu, desk}) { SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(l.c_str()); }
         if (SUCCEEDED(com)) CoUninitialize();
     }

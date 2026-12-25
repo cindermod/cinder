@@ -580,8 +580,8 @@ from its copy in `takeover`, if what it opened is still there. Nothing that is i
 is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
 When the shortcut is there, but its copy opened a Discord that Discord's own update has removed since, the shortcut starts Discord's
 exe of today. When Discord is gone from the computer, an uninstall removes the shortcuts and `discord://` links that open Cinder: Discord's
-would open nothing. That also goes for ones that opened the copy that Cinder downloaded, when that is removed too. When Discord's folder is a
-link or can't be looked into, Discord doesn't count as gone.
+would open nothing. When Discord's folder is a link or can't be looked into, Discord doesn't count as gone. Without a regular Discord,
+`install.ps1 -Uninstall` also removes ones that opened the copy that Cinder downloaded, when you choose there to remove that copy too.
 
 Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of

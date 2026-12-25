@@ -91,8 +91,15 @@ try {
     # what an uninstall of Discord can leave in its folder
     Taken @('app.ico', 'phoenix-2.0.9\left.txt') $true; New-Shortcut $backup "$script:DiscordDir\phoenix-2.0.9\Discord.exe" 'before' $top 'x' $null; $null = Restore-EntryPoints -Leaving
     Check 'Discord is gone, but its folder is still there' "$(Test-Path -LiteralPath $lnk) | $(State)" 'False |  | kept 0 | 0 not back'
+    Taken @('Update.exe') $false; $null = Restore-EntryPoints -Leaving
+    Check 'only its updater there, an uninstall' (State) 'Discord\Update.exe --processStart Discord.exe | kept 0 | 0 not back'
+    # a build whose program has another name, which only discord-packaging.json says
+    foreach ($json in '{"runtime_executable": "Other.exe"}', '{') {
+        Taken @('phoenix-2.0.9\Other.exe') $false; [IO.File]::WriteAllText("$script:DiscordDir\phoenix-2.0.9\discord-packaging.json", $json); $null = Restore-EntryPoints -Leaving
+        Check "Discord's program has another name: $json" (State) $(if ($json -eq '{') { 'Cinder\app\Cinder.exe | kept 1 | 1 not back' } else { 'Discord\phoenix-2.0.9\Other.exe | kept 0 | 0 not back' })
+    }
     # Discord can't be seen, but isn't gone for sure: its folder (or one in it) is a link to a drive that is away, or can't be looked into
-    foreach ($why in 'a link', 'a link in it', 'a link to an empty folder', 'locked', 'locked in it') { foreach ($with in $true, $false) {
+    foreach ($why in 'a link', 'a link in it', 'a link to an empty folder', 'a link to an empty folder in it', 'locked', 'locked in it') { foreach ($with in $true, $false) {
         Taken @() $with; $at = "$script:DiscordDir$(if ($why -like '*in it') { '\phoenix-2.0.9' })"; New-Item -ItemType Directory -Force -Path (Split-Path $at) | Out-Null
         if ($with) { New-Shortcut $backup "$at\Discord.exe" 'before' $top 'the original' $null }
         if ($why -like 'a link*') { New-Item -ItemType Directory -Path "$top\far" | Out-Null; New-Item -ItemType Junction -Path $at -Value "$top\far" | Out-Null; if ($why -notlike '*empty*') { [IO.Directory]::Move("$top\far", "$top\away") } }

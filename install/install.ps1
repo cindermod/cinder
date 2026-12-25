@@ -2649,12 +2649,16 @@ function Surely-Gone([string]$Folder, [string]$Rest) {
     return $false
 }
 
-# Discord is gone from the computer for sure: its folder is, or there is no Discord in it.
+# Discord is gone from the computer for sure: its folder is, or there is no Discord in it (nor any program in a build of it: which one
+# is Discord's can be unknown).
 function Discord-Gone {
-    if (Discord-Own) { return $false }
     if (Surely-Gone $script:DiscordDir '') { return $true }
-    try { $builds = @([IO.Directory]::GetFileSystemEntries($script:DiscordDir, 'phoenix-*') | ForEach-Object { "$(Split-Path -Leaf $_)\$($script:AppExe)" }) } catch { return $false }
-    foreach ($f in @($script:AppExe, 'Update.exe') + $builds) { if (-not (Surely-Gone $script:DiscordDir $f)) { return $false } }
+    foreach ($f in $script:AppExe, 'Update.exe') { if (-not (Surely-Gone $script:DiscordDir $f)) { return $false } }
+    try {
+        foreach ($b in [IO.Directory]::GetFileSystemEntries($script:DiscordDir, 'phoenix-*')) {
+            if (-not (Plain-Folder $b) -or [IO.Directory]::GetFileSystemEntries($b, '*.exe').Length) { return $false }
+        }
+    } catch { return $false }
     return $true
 }
 
