@@ -61,7 +61,7 @@ export function opusFrames(p: Uint8Array): Uint8Array[] {
 // One decoder, reset for each frame. Its state lives in these variables, which QuickJS reaches
 // faster than an object's properties.
 const ilog = (x: number) => 32 - Math.clz32(x);
-let buf = new Uint8Array(0), offs = 0, endOffs = 0, endWindow = 0, nendBits = 0, nbitsTotal = 0, rng = 0, rem = 0, val = 0, ext = 0;
+let buf: Uint8Array = new Uint8Array(0), offs = 0, endOffs = 0, endWindow = 0, nendBits = 0, nbitsTotal = 0, rng = 0, rem = 0, val = 0, ext = 0;
 
 function normalize() {
     while (rng <= 0x800000) {
