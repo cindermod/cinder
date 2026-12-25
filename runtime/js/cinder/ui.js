@@ -275,8 +275,10 @@ function convert(node, out, clicks) {
     const textBlock = !INLINE.has(type) && (!s.display || s.display === "block") && kids.length === 1 && kids[0][PLAIN] &&
         st.w === undefined && st.h === undefined && st.align === undefined && st.justify === undefined && !st.center &&
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
+    // Inline children as wide as the box (inline-block, width 100%: ServerListIndicators' two counts) each take a line.
+    const ownLines = kids.length > 1 && kids.some(k => k.st?.fullWidth);
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
-        : inlineKids && !textBlock ? "row" : "col";
+        : inlineKids && !textBlock && !ownLines ? "row" : "col";
     out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, ...spoken(type, p, hd?.ptr), c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 

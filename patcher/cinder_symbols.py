@@ -85,6 +85,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
+        ("settings_page_subnav", "l", ""),             # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -173,6 +174,8 @@ GROUPS = [
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
+        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
+        ("rail_remeasure", "l", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -400,7 +403,10 @@ LINUX_RUST_ONLY = (
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
+    "settings_page_subnav",
     "a11y_node_set",
+    "rail_render",
+    "rail_remeasure",
     "kv_store_set",
 )
 LINUX_RUST_ONLY_FIELDS = (
@@ -414,6 +420,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "a11y_label",
     "a11y_role",
     "a11y_node_role",
+    "rail_list",
     "ui_task_run",
     "ui_task_location",
     "ui_task_time",
