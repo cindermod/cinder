@@ -510,6 +510,14 @@ void load_all() {
 
 // ------------------------------------------------------------------ writing tables
 
+// The handle that a handle leads to (only Linux builds are known to have such ones). On a fault it stays one without a table.
+void open_handle(uint64_t& tag, uint8_t*& p) {
+#ifdef __linux__
+    SEH_TRY { theme_table::follow(tag, p); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
+#else
+    (void)tag, (void)p;
+#endif
+}
 uint32_t* table_of(uint64_t tag, uint8_t* p) { return theme_table::at(tag, p, kTableOff); }
 
 uint32_t read_at(const uint32_t* t, size_t i) {
@@ -627,9 +635,12 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     if (!r) return r;
     int base = base_of_theme(theme);
     g_last_base = base;
-    g_screen = live_table(r[0], (uint8_t*)r[1]);
+    uint64_t tag = r[0];
+    uint8_t* p = (uint8_t*)r[1];
+    open_handle(tag, p);
+    g_screen = live_table(tag, p);
     patch_table(g_screen, base);
-    tell_colors(g_screen ? g_screen : r[0] ? table_of(r[0], (uint8_t*)r[1]) : nullptr);
+    tell_colors(g_screen ? g_screen : tag ? table_of(tag, p) : nullptr);
     return r;
 }
 
@@ -639,6 +650,9 @@ uint8_t* current_handle(void* app, uint64_t& tag, uint8_t*& p) {
         uint8_t* theme = ((Current)g_fn[T_CURRENT])(app);
         tag = *(uint64_t*)(theme + 0x10);
         p = *(uint8_t**)(theme + 0x18);
+#ifdef __linux__
+        theme_table::follow(tag, p);
+#endif
         return theme;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;

@@ -18,6 +18,17 @@ inline bool writable(const void* p, size_t n) {
     return (mi.Protect & w) && (const uint8_t*)p + n <= (const uint8_t*)mi.BaseAddress + mi.RegionSize;
 }
 
+// A handle can lead to another one: tag 3 = Arc<handle> (Linux, since 2.0.102220). Puts the last one into tag and p. It
+// reads what p points to, so call it under a guard. Still tag 3 afterwards, also after a fault: not followed to its end, and
+// nobody's table.
+inline void follow(uint64_t& tag, uint8_t*& p) {
+    for (int i = 0; i < 8 && tag == 3 && p; i++) {
+        const uint64_t next = *(uint64_t*)(p + 0x10);
+        p = *(uint8_t**)(p + 0x18);   // both are read before either changes
+        tag = next;
+    }
+}
+
 // The table: tag 0 = the table itself, 1 = Arc<ThemeDef> (the table is table_off into it), 2 = Arc<Tokens>.
 inline uint32_t* at(uint64_t tag, uint8_t* p, size_t table_off) {
     if (!p) return nullptr;

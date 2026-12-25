@@ -24,6 +24,22 @@ int main() {
     check("an unknown tag has no table", !at(3, p, off) && !at(~0ull, p, off));
     check("no pointer, no table", !at(0, nullptr, off) && !at(1, nullptr, off));
 
+    alignas(8) uint8_t outer[0x20] = {}, middle[0x20] = {};
+    auto lead = [](uint8_t* from, uint64_t tag, uint8_t* to) { memcpy(from + 0x10, &tag, 8); memcpy(from + 0x18, &to, 8); };
+    lead(outer, 3, middle);
+    lead(middle, 2, p);
+    uint64_t tag = 3;
+    uint8_t* q = outer;
+    follow(tag, q);
+    check("a handle that leads to others ends at the last one", tag == 2 && q == p && at(tag, q, off) == (uint32_t*)(p + 0x10));
+    tag = 1; q = p;
+    follow(tag, q);
+    check("any other handle stays what it is", tag == 1 && q == p);
+    lead(outer, 3, outer);
+    tag = 3; q = outer;
+    follow(tag, q);
+    check("one that leads to itself ends, without a table", tag == 3 && !at(tag, q, off));
+
     check("writable memory is pinned once per call", pin(1, p, off, bytes) && now() == 6 && pin(2, p, off, bytes) && now() == 7);
     check("tag 0 has no count to add to", !pin(0, p, off, bytes) && now() == 7);
     check("an unknown tag changes nothing", !pin(3, p, off, bytes) && now() == 7);
