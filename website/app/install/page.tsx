@@ -619,8 +619,13 @@ export default function Install() {
             <details data-system="windows">
               <summary>Your Discord icon opens Discord without Cinder again</summary>
               <p>
-                A Discord update can change its icon back. <a href="#repair">Repair Cinder</a>, and the icon opens
-                Discord with Cinder again.
+                Discord’s own installer can change its icons back. The desktop icon, the one under “Discord Inc” in the
+                Start menu and Discord links then open regular Discord. <a href="#repair">Repair Cinder</a>, and they
+                open Discord with Cinder again.
+              </p>
+              <p>
+                With Replace, <strong>Discord</strong> in the Start menu keeps opening Cinder. Cinder makes that icon
+                read-only, so regular Discord doesn’t take it back when it starts. You can still rename or delete it.
               </p>
             </details>
             <details>
@@ -652,6 +657,10 @@ export default function Install() {
                 <li>Export a backup from Cinder settings.</li>
                 <li>Use Installed apps, or select Uninstall in the installer for your channel.</li>
               </ol>
+              <p>
+                <strong>Removing Discord too?</strong> Uninstall Cinder first. The other way round leaves icons that open
+                nothing.
+              </p>
             </div>
             <div data-system="mac">
               <h3>Uninstall on macOS</h3>
