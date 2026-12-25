@@ -156,10 +156,10 @@ def child(c):
 
         def mainloop(self, n=0):
             name = "waiting" if self.title() == cinder.WAIT_TITLE else "progress"
-            note("windows", name)
+            self.begun = name
             note("on top", bool(self.attributes("-topmost")))
             note("titles", self.title())
-            self.begun = name
+            note("windows", name)       # last: the tests wait for this one, and then read what else is noted about the window
             kids = self.winfo_children()
 
             def press():

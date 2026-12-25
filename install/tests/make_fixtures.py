@@ -264,6 +264,10 @@ def main(out=None):
     for name, how in (("home-linux-several", None), ("home-linux-several-owned", "owned"),
                       ("home-linux-several-last", "last")):
         several_phoenix(os.path.join(out, name), how)
+    # Installed by the script for a Phoenix that is gone, with others in the searched folders
+    moved = os.path.join(out, "home-linux-moved")
+    several_phoenix(moved)
+    write(os.path.join(moved, ".local", "share", "cinder", "install.conf"), "version=0.8.1+old\nmode=replace\nphoenix=/gone/bin/discord-phoenix\n")
     for how in OFFICIAL:
         official_phoenix(os.path.join(out, "home-linux-official-" + how), how)
     # Discord's own package, with nothing else there: Phoenix is there, or only half of it
@@ -384,7 +388,7 @@ def several_phoenix(h, how=None):
 
 # Builds of Discord's own package (official_discord). As text 2.0.99999 sorts after 2.0.101989, as a version before it.
 OFFICIAL_OLD, OFFICIAL_NEW = "2.0.99999", "2.0.101989"
-OFFICIAL = ("found", "last", "deleted", "garbled", "half", "electron", "channels", "canary")
+OFFICIAL = ("found", "last", "deleted", "garbled", "half", "electron", "table", "channels", "canary")
 
 
 def elf(version, whole=True):
@@ -413,6 +417,7 @@ def official_discord(h, versions=(OFFICIAL_OLD, OFFICIAL_NEW), nxt: "str | bytes
     if nxt is not None:
         write(os.path.join(cfg, "install-state", "phoenix.toml"), nxt if isinstance(nxt, bytes) else f'next = "{nxt}"\n')
     write(os.path.join(cfg, "install-state", "app.toml"), 'next = "1.0.176"\n')
+    write(os.path.join(cfg, "installer.db"), b"SQLite format 3\0" + bytes(84))
     if distribution:   # (no such file before Discord has written one)
         write(os.path.join(cfg, "launcher_settings.toml"), f'distribution = "{distribution}"\n')
     write(os.path.join(cfg, "phoenix", "app.lock"), "")                                # the data all builds share
@@ -430,6 +435,7 @@ def official_phoenix(h, how):
       "garbled"   a phoenix.toml that names nothing: the newest build by version.
       "half"      phoenix.toml names a build whose copy is not complete: the newest complete one.
       "electron"  Discord's launcher runs the regular app: not found by itself.
+      "table"     the same: the package's launcher doesn't read that line in a [table].
       "channels"  stable runs the regular app and PTB has no complete build: Canary's.
       "canary"    linux.json names Canary's old build, and stable has one too: Canary's new one."""
     h = h.replace("\\", "/")
@@ -441,12 +447,14 @@ def official_phoenix(h, how):
         official_discord(h, versions=(), half=(OFFICIAL_NEW,), folder="discordptb")
     bins = official_discord(h, nxt=b'\xff\xfenext = "2.0.\xff"\n[[' if how == "garbled" else "2.0.102170" if how == "half" else OFFICIAL_NEW,
                             half=("2.0.102170",) if how == "half" else (),
-                            distribution=None if how in ("electron", "channels") else "phoenix")
+                            distribution=None if how in ("electron", "table", "channels") else "phoenix")
+    if how == "table":
+        write(os.path.join(h, ".config", "discord", "launcher_settings.toml"), 'channel = "stable"\n[x]\ndistribution = "phoenix"\n')
     last = {"last": bins[OFFICIAL_OLD], "garbled": bins[OFFICIAL_OLD], "canary": canary.get(OFFICIAL_OLD),
             "deleted": bins[OFFICIAL_OLD].replace(OFFICIAL_OLD, "2.0.90000")}.get(how)
     if last:
         write(os.path.join(h, ".local", "share", "cinder", "linux.json"), json.dumps({"phoenix": last}, indent=2))
-    want = other if how == "electron" else os.path.relpath((canary or bins)[OFFICIAL_NEW], h)
+    want = other if how in ("electron", "table") else os.path.relpath((canary or bins)[OFFICIAL_NEW], h)
     return want.replace("\\", "/")
 
 

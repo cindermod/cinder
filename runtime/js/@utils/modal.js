@@ -191,7 +191,10 @@ export function ModalRoot({ children, size = ModalSize.SMALL, style }) {
     const width = WIDTH[size];
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "column", background: "var(--background-primary)",
+            display: "flex", flexDirection: "column", background: "var(--modal-background)",
+            // In a low window the header and footer stay, and ModalContent gets less room and scrolls, also inside a box
+            // of its own (cinder/ui.js giveWay). Where that isn't enough, or there is none, the whole window scrolls.
+            maxHeight: "100vh", overflowY: "auto",
             color: "var(--text-normal, #dbdee1)", borderRadius: 8, ...(width ? { width } : {}), ...style,
         },
     }, children);
@@ -204,14 +207,14 @@ export function ModalHeader({ children, separator = true, style }) {
 }
 
 export function ModalContent({ children, style }) {
-    // Scrolls past 520 px, as Discord's modal content does (Cinder cannot read the window's height yet).
+    // Scrolls past 520 px, and earlier when Discord's window is too low for that (ModalRoot).
     return C.h("div", { style: { display: "flex", flexDirection: "column", padding: "0 16px 16px 16px", gap: 8, maxHeight: 520, overflowY: "auto", ...style } }, children);
 }
 
 export function ModalFooter({ children, style }) {
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--background-secondary)",
+            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--modal-background)",
             borderRadius: 8, justifyContent: "flex-end", alignItems: "center", ...style,
         },
     }, children);
