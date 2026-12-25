@@ -150,17 +150,12 @@ int main(int argc, char** argv) {
     CHECK(g_broken_installs == 0 && g_fine_installs == 1);
 
     // what the installs came to, for the Plugins page; nothing about one that the list has off
-#ifdef _WIN32
-    const char* quotes = "missing";
-#else
-    const char* quotes = "no";   // nothing for it on Linux yet
-#endif
     cinder_feature("menu.message", false);
     cinder_feature("menu.message", true);
     cinder_feature("menu.user", false);
     CHECK(nlohmann::json::parse(cinder_features_json()) == nlohmann::json({{"hook.Fine", "yes"}, {"hook.Absent", "missing"}, {"hook.Waiting", "missing"},
-        {"loading.quotes", quotes}, {"menu.message", "yes"}, {"menu.user", "missing"}}));
-    CHECK(nlohmann::json::parse(cinder_health_json())["features"]["loading.quotes"] == quotes);
+        {"loading.quotes", "missing"}, {"menu.message", "yes"}, {"menu.user", "missing"}}));
+    CHECK(nlohmann::json::parse(cinder_health_json())["features"]["loading.quotes"] == "missing");
 
     // core/js.cpp plugins_lack: the pages read it from the plugin
     PluginDef def;

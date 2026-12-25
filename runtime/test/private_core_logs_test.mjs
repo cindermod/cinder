@@ -56,6 +56,7 @@ const KNOWN = {
     "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date",
         // Discord's build and the version people know it by, from the symbol map
         'build.empty() ? "(unknown version)" : build.c_str()', 'people == build ? "" : (" (" + people + ")").c_str()'],
+    "ui/channel_click.cpp": ["name"],   // a hook's fixed name
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],

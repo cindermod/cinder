@@ -86,7 +86,7 @@
         "cinder": "0.21.2",
         "gate": false,
         "release": "2.0.20261217224052.105",
-        "note": "live-tested on the stock stable build: the scan finds 224 of 226 symbols (the other two are optional), 136 plugins load. cindercore.log lists what is off on it. The Linux launcher never touches the access gate.",
+        "note": "live-tested on the stock stable build: the scan finds 227 of 229 symbols (the other two are optional), 136 plugins load. cindercore.log lists what is off on it. The Linux launcher never touches the access gate.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.101989/full.distro",
         "sha256": "8db3777b002af772e2d6240ce61cb8360a52ab2f3bd8ba2e8caeed51e3862a6e",
         "size": 336413424

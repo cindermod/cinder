@@ -186,13 +186,15 @@ void loading_quotes_install() {
     g_on = true;
     cinder_hooks_when_out(fn, [] { g_on = false; });
 #ifdef _WIN32
-    const char* when = window_shown() ? "; LATE: a Discord window was already up, its first tips were Discord's"
-                                      : "; before any Discord window (in time for the first connecting screen)";
-#else
-    const char* when = "";   // no cheap way to ask X11 or Wayland; the detour logs when the first tip came
+    bool late = window_shown();
+    vp_log("loading quotes: on at +%llu ms after start, %zu saved quotes, %llu Discord tips; %s",
+           (unsigned long long)g_installed_ms, g_pool.load()->quotes.size(), (unsigned long long)g_discord_count,
+           late ? "LATE: a Discord window was already up, its first tips were Discord's"
+                : "before any Discord window (in time for the first connecting screen)");
+#else   // no cheap way to ask X11 or Wayland; the detour logs when the first tip came
+    vp_log("loading quotes: on at +%llu ms after start, %zu saved quotes, %llu Discord tips",
+           (unsigned long long)g_installed_ms, g_pool.load()->quotes.size(), (unsigned long long)g_discord_count);
 #endif
-    vp_log("loading quotes: on at +%llu ms after start, %zu saved quotes, %llu Discord tips%s",
-           (unsigned long long)g_installed_ms, g_pool.load()->quotes.size(), (unsigned long long)g_discord_count, when);
 }
 
 bool loading_quotes_set(const std::string& json) {

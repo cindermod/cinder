@@ -119,12 +119,12 @@ void list_msg_hook(const void* captures, void* const* msg, void* window, void* a
 }
 #endif
 
-bool hook(const char* what, uint8_t* fn, void* detour, void** orig) {
+bool hook(const char* name, uint8_t* fn, void* detour, void** orig) {
     MH_STATUS st = MH_CreateHook(fn, detour, orig);
     const bool made = st == MH_OK;
-    if (st == MH_OK) st = cinder_enable_hook(fn);
+    if (st == MH_OK) st = cinder_enable_hook(fn, name);
     if (st != MH_OK && made) MH_RemoveHook(fn);
-    vp_log("channel click: hook %s%s", what, MH_StatusToString(st));
+    vp_log("channel click: hook %s (%s)", MH_StatusToString(st), name);
     return st == MH_OK;
 }
 
@@ -141,10 +141,10 @@ bool channel_click_install() {
     g_event_now = (void (*)(uint8_t*))cinder_symbol_opt("click_event_now");
     if (!g_event_now) { vp_log("channel click: off, click_event_now not found on this build"); return false; }
 #endif
-    if (!hook("", fn, (void*)&click_hook, (void**)&g_orig)) return false;
+    if (!hook("channel_list_click", fn, (void*)&click_hook, (void**)&g_orig)) return false;
 #ifdef __linux__
     // Without it the voice channels' clicks still work, which is all VoiceChatDoubleClick asks for.
-    if (uint8_t* msg = cinder_symbol_opt("channel_list_msg")) hook("(text channels) ", msg, (void*)&list_msg_hook, (void**)&g_msg_orig);
+    if (uint8_t* msg = cinder_symbol_opt("channel_list_msg")) hook("channel_list_msg", msg, (void*)&list_msg_hook, (void**)&g_msg_orig);
     else vp_log("channel click: voice channels only, channel_list_msg not found on this build");
 #endif
     return true;
