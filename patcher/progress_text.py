@@ -73,6 +73,7 @@ DESCRIPTIONS = {
     "settings_category_header": "the settings category headings",
     "settings_page_dispatch": "the settings page loader",
     "settings_page_dispatch_closure": "the settings page loader",
+    "settings_page_has_view": "the settings pages' views",
     "settings_page_subnav": "the entries under a settings page",
     "settings_category_table": "the settings category table",
     "settings_page_dispatch_table": "the settings page loader table",
