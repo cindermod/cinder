@@ -465,6 +465,29 @@ const box = (
 
 - `TooltipContainer`: shows `text` when the mouse is over its children.
 
+## `@components/UserLook` {since: 1.0.1}
+
+Shows a person as Discord does. Both elements take a `user`, from [fetchUserLook](/docs-imports#webpack-common-fetchuserlook) or a store, and load nothing but the pictures.
+
+```tsx
+import { StyledName, UserAvatar } from "@components/UserLook";
+import { UserStore } from "@webpack/common";
+
+const user = UserStore.getCurrentUser();
+const me = (
+    <div>
+        <UserAvatar user={user} size={40} />
+        <StyledName user={user} style={{ fontSize: 16 }} />
+    </div>
+);
+```
+
+- `UserAvatar`: the avatar with its decoration, `size` pixels wide. Until the picture is there, you see a letter, or your own `fallback`. `decoration={false}` leaves the decoration out.
+- `StyledName`: the name in the colours its owner chose, or as plain text without any. `name` shows another text in the same look. Give it a `fontSize`, because without one it can be 16.
+- `nameColors(displayNameStyles)`: only the colours, as a list of numbers. It's empty if there are none.
+
+On Windows, avatars, decorations and names can move as they do in Discord. On macOS and Linux, and where Cinder doesn't know Discord's own elements yet, they stand still, and names have colours but no fonts or effects.
+
 ## `@components/margins`
 
 - `Margins`: names of distances, for `className`, for example `Margins.top8`. The numbers are 8, 16 and 20.

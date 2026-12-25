@@ -33,6 +33,7 @@ test('a description for everything, and nothing else', () => {
   assert.throws(() => make(good, { exports: { '@api/Fake': ['run', 'stop'] } }), /exports stop, and no page describes it/);
   assert.throws(() => make(good, { exports: { '@api/Fake': [] } }), /run is described, but not in the code/);
   assert.throws(() => make(good, { exports: { '@api/Fake': ['run'], '@api/New': ['x'] } }), /@api\/New exports x/);
+  assert.throws(() => make(good, { exports: { '@api/Fake': ['run'], 'cinder/new': [] } }), /cinder\/new exports nothing/);
   assert.throws(() => make(good.replace('- `chatBarButton`: a button.\n', '')), /knows chatBarButton/);
   assert.throws(() => make(`${good}\n## \`@api/Gone\`\n\nText.\n`), /no module @api\/Gone/);
   assert.throws(() => make(`${good}\n- \`run\`: again.\n`), /described twice/);
