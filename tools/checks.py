@@ -48,7 +48,7 @@ NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"),
 # What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
 INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
-ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps url_handler linux_scan mapapply".split()} | \
+ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_replace linux_steps linux_discord url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
@@ -59,11 +59,12 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
-SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
+SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
-          "patcher/tests/test_linux_launcher_recovery.py": "unix", "tools/test_own_cinder.py": "unix",
+          "tools/test_own_cinder.py": "unix",
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_install linux_launcher_recovery linux_replace linux_start_lock linux_steps "
+                                                                  "sanitize_preload url_handler").split()},
           "patcher/tests/test_linux_stale_map.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in "linux_start_lock sanitize_preload".split()},
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
 RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
@@ -332,7 +333,7 @@ def nobody_runs(picked):
 
 
 def needs_build(picked, files):
-    """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
+    """Whether this system's runtime has to be built: something it is built from has changed, or a test uses what was built."""
     other = NOT_FOR.get(system())
     return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
         any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
@@ -399,7 +400,9 @@ def run(picked, minutes, within=None):
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
             code, said = start(command, folder, min(minutes * 60, end - began))
-            last = (said.strip().splitlines() or [""])[-1][:120]
+            # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
+            result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
+            last = (result or said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
@@ -425,7 +428,9 @@ def main(argv=None):
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
     a = ap.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(line_buffering=True)     # a log that is watched shows each line at once
+        # A log that is watched shows each line at once. A sign that Windows' code page lacks is a "?" there: what a test
+        # said must not stop the others, nor the list of what failed.
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:

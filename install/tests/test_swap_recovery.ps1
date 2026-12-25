@@ -13,7 +13,8 @@ $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Lock-Held', 'App-Leftovers', 'Move-Whole', 'Held-File', 'Files-In', 'Join-Halves', 'Only-In', 'Remove-Hollow', 'Raw-Path', 'Is-There', 'Is-Link') {
+$CinderUnfinished = 'install-unfinished'; $Uninstall = $CheckUpdate = $false
+foreach ($name in 'Is-Unfinished', 'Restore-OldApp', 'Lock-Held', 'App-Leftovers', 'Move-Whole', 'Held-File', 'Files-In', 'Join-Halves', 'Only-In', 'Remove-Hollow', 'Raw-Path', 'Is-There', 'Is-Link') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -100,7 +101,7 @@ App-Leftovers
 Check 'once it is released, app.prev goes back' (App-Is 'app.prev')
 Remove-Item -LiteralPath $h -Recurse -Force
 
-# it runs before Detect-System reads app\version.txt
+# it runs before Detect-System reads app\version.txt, except for -OnlyShortcuts, which changes no app
 $text = Get-Content -LiteralPath $script -Raw
-Check 'Main runs App-Leftovers before Detect-System' ($text -match "App-Leftovers\r?\n\s*Detect-System")
+Check 'Main runs App-Leftovers before Detect-System, and only -OnlyShortcuts leaves it out' ($text -match '\n\s*if \(-not \$OnlyShortcuts\) \{ App-Leftovers \}\r?\n\s*Detect-System')
 exit $fail

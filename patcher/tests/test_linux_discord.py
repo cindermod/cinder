@@ -1,0 +1,1161 @@
+"""A Discord build ends 14 days after it was made (patcher/linux_discord.py): the warning, the new build and the way
+back. The packages come from a server in this process, are made up here and hold a few bytes; the scanner, the windows
+and the notifications are stand-ins, and everything is in a temp folder. Linux only.
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_discord.py`.
+"""
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import contextlib, errno, hashlib, http.server, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, threading, time, typing, unittest
+import urllib.error
+from unittest import mock
+
+if not sys.platform.startswith("linux"):
+    raise unittest.SkipTest("Linux")
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PATCHER)
+import cinder_symbols  # noqa: E402
+import linux  # noqa: E402
+import linux_discord as LD  # noqa: E402
+
+U, DAY = LD.U, 86400
+NOW = 1_800_000_000
+OLD, NEW, NEWER = "2.0.100", "2.0.200", "2.0.300"
+COMMIT = "c0d81041bf775f11344619a0a49b349730ca8673"
+GOOD = {"version": "linux-x", "symbols": {n: {"rva": 1} for n in cinder_symbols.required("l")}, "fields": {}}
+
+
+def program(version, built, how=b"\x7fELF"):
+    """A made-up Discord: what its build leaves in it, on a program that may really run."""
+    text = f"\0discord-desktop-phoenix@2.0.20270101000000.{version.split('.')[-1]}+g{COMMIT[:7]}{built + 1260}000{COMMIT}{built}07e15621\0"
+    return how + text.encode()
+
+
+def package(binary, extra=(), cut=0):
+    """Discord's .distro, a tar here: the tests' decoder is `cat`."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as t:
+        for name, data in [("files/discord-packaging.json", b'{"version": 2, "runtime_executable": "bin/discord-phoenix"}'),
+                           ("files/bin/discord-phoenix", binary), ("files/share/x", b"x" * 5000), ("other", b"not Discord's")]:
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o4777
+            t.addfile(info, io.BytesIO(data))
+        for info in extra:
+            t.addfile(info)
+    return out.getvalue()[:-cut or None]
+
+
+class Server(http.server.ThreadingHTTPServer):
+    """Discord's feed and package server."""
+    daemon_threads = True
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server_port}"
+        self.files, self.latest, self.asked, self.agents = {}, {}, [], []
+        self.stop_after: typing.Optional[int] = None
+        self.answer: typing.Optional[bytes] = None
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def offer(self, version, data, channel="stable", latest=True, sha=None):
+        path = f"/distro/phoenix/{channel}/linux/x64/{version}/full.distro"
+        self.files[path] = data
+        entry = {"url": self.url + path, "sha256": sha or hashlib.sha256(data).hexdigest(), "size": len(data)}
+        if latest:
+            self.latest[channel] = {"host_version": [int(x) for x in version.split(".")], "package_sha256": entry["sha256"], "url": entry["url"]}
+        return entry
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        s, path = typing.cast(Server, self.server), self.path.partition("?")[0]
+        start = int((re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "") or [0, 0])[1])
+        s.asked.append((path, start))
+        s.agents.append(self.headers.get("User-Agent"))
+        if path == "/latest":
+            channel = self.path.partition("channel=")[2].partition("&")[0]
+            data = s.answer if s.answer is not None else json.dumps({"full": s.latest.get(channel)}).encode()
+        elif path in s.files:
+            data = s.files[path]
+        else:
+            self.send_error(404)
+            return
+        if start >= len(data) > 0:
+            self.send_error(416)
+            return
+        self.send_response(206 if start else 200)
+        self.send_header("Content-Length", str(len(data) - start))
+        self.end_headers()
+        self.wfile.write(data[start:s.stop_after] if path != "/latest" else data)
+
+
+class Home:
+    def __init__(self, t, server, mode="notify", left=2.0, own=True, compat=None, cinder="1.0.0"):
+        self.t, self.server, self.root = t, server, os.path.join(t, "data")
+        self.folder = os.path.join(t, "opt", "cinder-phoenix")
+        self.binary = os.path.join(self.folder, "bin", "discord-phoenix")
+        self.built = int(NOW + left * DAY) - LD.LIFE
+        self.put("opt/cinder-phoenix/discord-packaging.json", '{"version": 2, "runtime_executable": "bin/discord-phoenix"}')
+        self.put("opt/cinder-phoenix/bin/discord-phoenix", program(OLD, self.built), 0o755)
+        if own:
+            self.put("opt/cinder-phoenix/.cinder-phoenix", f"{OLD}\nstable\n")
+        os.makedirs(os.path.join(self.root, "runtime"), mode=0o700)
+        os.chmod(self.root, 0o700)
+        self.put("data/app/VERSION", cinder + "+abc\n")
+        self.put("data/app/libcinder.so", "runtime")
+        self.put("data/install.conf", f"phoenix_owned={self.folder if own else ''}\nchannel=stable\ndiscord_build={OLD}\nskipped=\n")
+        linux.save_conf(self.root, {"phoenix": self.binary, "python": sys.executable, "cli": os.path.join(PATCHER, "linux.py"), "version": cinder,
+                                    "runtime": os.path.join(self.root, "app", "libcinder.so"), "desktop_id": "none",
+                                    "launcher": os.path.join(t, "bin", "cinder")})
+        self.mode(mode)
+        self.compat(compat or {})
+        self.said, self.questions, self.maps, self.scans = [], [], {}, []
+        self.answer: typing.Optional[bool] = True
+        self.now = NOW
+
+    def put(self, name, data, mode=0o644):
+        path = os.path.join(self.t, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode())
+        os.chmod(path, mode)
+        return path
+
+    def mode(self, mode):
+        U.write_json(os.path.join(self.root, "launcher.json"), {"updates": mode})
+
+    def compat(self, builds, unlisted="try"):
+        U.write_json(os.path.join(self.root, "update.json"), {"discord": {"unlisted": unlisted, "builds": builds}})
+
+    def scan(self, scanner, phoenix, sha, report):
+        self.scans.append(phoenix)
+        with open(phoenix, "rb") as f:
+            text = f.read()
+        for version, result in self.maps.items():
+            if f".{version.split('.')[-1]}+g".encode() in text:
+                if isinstance(result, BaseException):
+                    raise result
+                return result
+        return GOOD, [], []
+
+    def ask(self, title, body, yes):
+        self.questions.append((title, body))
+        return self.answer
+
+    def look(self, **kw):
+        return LD.refresh(self.root, linux, now=self.now, say=lambda *a: self.said.append(a), question=self.ask, **kw)
+
+    def start(self):
+        return LD.start(self.root, linux, now=self.now, say=lambda *a: self.said.append(a))
+
+    @property
+    def state(self):
+        return LD.load(self.root)
+
+    def here(self, folder=None):
+        found = LD.marker(folder or self.folder)
+        with open(os.path.join(folder or self.folder, "bin", "discord-phoenix"), "rb") as f:
+            assert found is None or f".{found[0].split('.')[-1]}+g".encode() in f.read()   # (marker and app belong together)
+        return found and found[0]
+
+    def beside(self):
+        return sorted(n for n in os.listdir(os.path.dirname(self.folder)) if n != "cinder-phoenix")
+
+
+@contextlib.contextmanager
+def home(**kw):
+    server = Server()
+    with tempfile.TemporaryDirectory(prefix="cinder-it's-") as t, \
+            mock.patch.object(LD, "API", server.url + "/latest"), \
+            mock.patch.object(LD, "PACKAGE", re.compile(re.escape(server.url) + r"/distro/phoenix/[A-Za-z0-9._/-]+")), \
+            mock.patch.object(LD, "decoder", lambda folder: ["cat"]), \
+            mock.patch.object(linux, "scanner_binary", lambda env=True: "/bin/sh"), \
+            mock.patch.object(linux, "require_scanner", lambda conf=None: "/bin/sh"), \
+            mock.patch.object(linux, "signed_map", lambda *a, **k: None), \
+            mock.patch.object(linux, "runtime_load_problem", lambda so: None), \
+            mock.patch.object(linux, "notify", lambda *a: None), \
+            contextlib.redirect_stderr(io.StringIO()):
+        h = Home(t, server, **kw)
+        try:
+            with mock.patch.object(linux, "run_scanner", h.scan):
+                yield h
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+def fresh(version, **kw):
+    """A package of a build made yesterday."""
+    return package(program(version, NOW - DAY), **kw)
+
+
+# ---------------------------------------------------------------- when it ends
+
+def test_the_end_comes_from_the_builds_own_date():
+    with tempfile.TemporaryDirectory() as t:
+        def end(text):
+            path = os.path.join(t, "x")
+            with open(path, "wb") as f:
+                f.write(b"\x7fELF " + text + b" more")
+            return LD.build_time(path)
+        name = b"discord-desktop-phoenix@2.0.20261217224052.105+gc0d8104" + b"1797554194830" + COMMIT.encode()
+        assert end(name + b"179755293407e15621c12fdenv") == 1797552934            # as 2.0.101989 has it
+        assert end(name + b"env -dev.20261218001534.gc0d8104 ") == 1797552934      # the same date as text
+        assert end(name + b"env -dev.20261218001534.g1234567 ") is None            # somebody else's
+        old = b"discord-desktop-phoenix@0.1.0-dev.20261214150924.g881f4ee+integrated1797261671055881f4eef2ffeddae6182ca24385ae200c7ea08191797260964"
+        assert end(old) == 1797260964
+        assert end(b"discord-desktop-phoenix@2.0.20261217224052.105+gc0d8104") is None and end(b"") is None
+
+
+def test_the_date_is_read_once_per_file():
+    with home() as h:
+        st = {}
+        assert LD.end_of(h.binary, st) == NOW + 2 * DAY
+        with mock.patch.object(LD, "build_time", side_effect=AssertionError):
+            assert LD.end_of(h.binary, st) == NOW + 2 * DAY
+        os.utime(h.put("opt/cinder-phoenix/bin/discord-phoenix", program(NEW, NOW), 0o755), (NOW, NOW))     # (its size is the same)
+        assert LD.end_of(h.binary, st) == NOW + LD.LIFE
+
+
+def test_a_discord_in_discords_own_install_never_ends():
+    for folder, ends in (("discord/phoenix-2.0.100", False), ("DiscordPTB/phoenix-2.0.100", False), ("discordcanary/phoenix-2.0.100", False),
+                         ("discord/phoenix", True), ("discorddevelopment/phoenix-2.0.100", True), ("mydiscord/phoenix-2.0.100", True)):
+        for left in (2, -1):
+            with home(own=False, left=left) as h, mock.patch.object(LD.time, "time", lambda: NOW), \
+                    mock.patch.object(linux, "PHOENIX_LOG", os.path.join(h.t, "log")):
+                there = h.put(f"config/{folder}/bin/discord-phoenix", program(OLD, h.built), 0o755)
+                h.put("log", '{"step":"logging"} This build has expired')     # (every copy writes into the same log)
+                linux.save_conf(h.root, {**linux.load_conf(h.root), "phoenix": there})
+                assert LD.end_of(there, {}) == (NOW + left * DAY if ends else None), folder
+                h.look()
+                text = said_by(linux.status, h.root) + said_by(linux.doctor, h.root)
+                assert bool(h.said) == ends and any(w in text.lower() for w in ("works until", "ended", "expired")) == ends, (folder, text)
+                assert os.path.exists(os.path.join(h.root, "runtime", LD.END)) == ends
+
+
+# ---------------------------------------------------------------- the three modes
+
+def test_notify_asks_before_it_downloads():
+    with home() as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.answer = False
+        assert h.look() == 0
+        (title, body), = h.questions
+        assert title == "Discord stops connecting in 2 days" and NEW in body and "wasn't tested" in body
+        assert [p for p, _ in h.server.asked] == ["/latest"] and h.beside() == [] and h.start() == 0 and h.here() == OLD
+        h.look()                                    # not again at the next look,
+        h.now += 21 * 3600
+        h.look()                                    # but on the next day
+        assert len(h.questions) == 2
+        h.now += 21 * 3600
+        h.answer = True
+        h.look()
+        assert h.state["state"] == LD.READY and h.here() == OLD and h.said[-1][0] == "A new Discord is ready"
+
+
+def test_a_yes_holds_when_the_download_fails():
+    with home() as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.server.stop_after = 3000
+        h.look()
+        h.server.stop_after = None
+        h.look()
+        assert len(h.questions) == 1 and h.state["state"] == LD.READY
+
+
+def test_a_yes_holds_while_another_look_is_at_it():
+    with home() as h:
+        h.server.offer(NEW, fresh(NEW))
+        other = LD.lock(h.root)
+
+        def ask(*a):
+            other.__enter__()
+            threading.Timer(1, other.__exit__, (None, None, None)).start()
+            return True
+        LD.refresh(h.root, linux, now=h.now, say=lambda *a: None, question=ask)
+        assert h.state["state"] == LD.READY
+
+
+def test_a_clock_that_was_wrong_silences_nothing():
+    for answer in (False, None):
+        with home() as h:
+            h.server.offer(NEW, fresh(NEW))
+            h.answer, h.now = answer, NOW + DAY          # (a day ahead, then right again)
+            h.look()
+            h.now = NOW
+            h.look()
+            assert len(h.questions) == 2
+    with home(mode="off") as h:
+        h.now = NOW + 400 * DAY
+        h.look()
+        h.now = NOW
+        h.look()
+        assert ["no longer" in s[0] for s in h.said] == [True, False]
+
+
+def test_without_a_window_to_ask_in_it_names_the_command():
+    with home() as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.answer = None
+        h.look()
+        assert "--update" in h.said[-1][1] and "Discord stops connecting" in h.said[-1][0] and h.beside() == []
+
+
+def test_auto_renews_it_without_a_question():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert not h.questions and h.state["state"] == LD.READY and h.here() == OLD
+        assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
+        conf = linux.install_conf(h.root)
+        assert conf["discord_build"] == NEW and conf["phoenix"] == linux.load_conf(h.root)["phoenix"] == h.binary
+        assert stat.S_IMODE(os.stat(h.binary).st_mode) == 0o755 and h.scans and h.state["state"] == LD.TRIAL
+        with open(os.path.join(h.root, "runtime", LD.END)) as f:
+            assert int(f.read()) == NOW - DAY + LD.LIFE
+        # the start after it needs no scan, and a day later there is nothing to do
+        n, asked = len(h.scans), len(h.server.asked)
+        linux.symbol_map(h.binary, os.path.join(h.root, "symbols-cache.json"))
+        h.now += DAY
+        h.look()
+        assert len(h.scans) == n and len(h.server.asked) == asked
+
+
+def test_off_only_warns():
+    with home(mode="off") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        h.look()
+        assert h.server.asked == [] and not h.questions and len(h.said) == 1 and "in 2 days" in h.said[0][0]
+        h.now += 3 * DAY
+        h.look()
+        assert "no longer connects" in h.said[1][0] and h.said[1][2] is True and h.beside() == []   # (a window too)
+
+
+def test_nothing_is_said_or_asked_while_there_is_time():
+    for mode in U.MODES:
+        with home(mode=mode, left=3.5) as h:
+            h.server.offer(NEW, fresh(NEW))
+            h.look()
+            assert (h.server.asked, h.questions, h.said, h.here()) == ([], [], [], OLD), mode
+
+
+# ---------------------------------------------------------------- which build
+
+def listed(entry, built: object = NOW - DAY, **kw):
+    return {"status": "ok", "cinder": "0.9.0", "built": built, **entry, **kw}
+
+
+def test_a_tested_build_is_taken_early_and_before_a_newer_one():
+    for left in (10, 1, -1):
+        with home(mode="auto", left=left) as h:
+            h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW), latest=False))})
+            h.server.offer(NEWER, fresh(NEWER))
+            h.look()
+            assert h.state["ready"]["version"] == NEW, left
+
+
+def test_a_tested_build_that_ends_soon_or_needs_a_newer_cinder_is_not():
+    for wrong in ({"built": NOW - 12 * DAY}, {"cinder": "1.1.0"}, {"status": "bad"}, {"built": None}):
+        with home(mode="auto") as h:
+            h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW), latest=False), **wrong)})
+            h.server.offer(NEWER, fresh(NEWER))
+            h.look()
+            assert h.state["ready"]["version"] == NEWER, wrong
+
+
+def test_builds_a_release_refuses_stay_away():
+    for compat, unlisted in (({NEW: {"status": "bad"}}, "try"), ({}, "pause"), ({NEW: {"status": "ok", "cinder": "1.1.0"}}, "try")):
+        with home(mode="auto") as h:
+            h.compat(compat, unlisted)
+            h.server.offer(NEW, fresh(NEW))
+            h.look()
+            assert h.beside() == [] and h.here() == OLD and "stops connecting" in h.said[0][0], (compat, unlisted)
+
+
+def test_never_an_older_or_the_same_build():
+    for version in (OLD, "2.0.99"):
+        with home(mode="auto") as h:
+            h.server.offer(version, fresh(version))
+            h.look()
+            assert h.beside() == [] and "no newer Discord" in h.state["error"]
+            assert "no newer Discord" in h.said[0][1] and "--update" not in h.said[0][1]     # (that would find none either)
+            h.now += 3 * DAY
+            h.look()
+            assert "clock is wrong" in h.said[1][1]
+
+
+def test_only_the_channel_the_app_is_from():
+    with home(mode="auto") as h:
+        h.put("opt/cinder-phoenix/.cinder-phoenix", f"{OLD}\nptb\n")
+        h.server.offer(NEW, fresh(NEW))
+        h.server.offer(NEWER, fresh(NEWER), channel="ptb")
+        h.look()
+        assert h.state["ready"]["version"] == NEWER
+        h.start()
+        assert LD.marker(h.folder) == (NEWER, "ptb") and linux.install_conf(h.root)["channel"] == "ptb"
+    with home(mode="auto") as h:                    # an answer that names another channel's package, or nonsense
+        ptb = h.server.offer(NEW, fresh(NEW), channel="ptb")
+        for answer in ({"full": {"host_version": [2, 0, 200], "package_sha256": ptb["sha256"], "url": ptb["url"]}}, {"full": None}, [], {},
+                       {"full": {"host_version": ["../..", 1], "package_sha256": ptb["sha256"], "url": ptb["url"]}},
+                       {"full": {"host_version": [2, 0, 200], "package_sha256": ptb["sha256"], "url": "https://example.com/distro/phoenix/stable/x"}}):
+            h.server.answer = json.dumps(answer).encode()
+            h.look()
+            assert h.beside() == [] and h.state["error"], answer
+
+
+def test_only_discords_servers():
+    with home() as h:
+        for url in ("https://example.com/x", h.server.url + "/other", LD.API.replace("/latest", "/else?x")):
+            try:
+                LD.open_url(url)
+                raise AssertionError(url)
+            except ValueError:
+                pass
+        req = mock.Mock(full_url=h.server.url + "/distro/phoenix/a")
+        try:
+            LD._DiscordOnly().redirect_request(req, None, 302, "", {}, "https://example.com/distro/phoenix/a")
+            raise AssertionError
+        except urllib.error.URLError:
+            pass
+
+
+def test_discord_is_not_told_that_cinder_asks():
+    with home() as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert len(h.server.agents) == 2 and all(re.fullmatch(r"curl/[\d.]+", a) for a in h.server.agents)
+
+
+# ---------------------------------------------------------------- somebody else's Discord
+
+def test_a_discord_cinder_did_not_install_is_never_touched():
+    def foreign(h):
+        pass
+
+    def linked(h):                                   # the folder is a link to one that is the user's own
+        os.rename(h.folder, h.folder + "-real")
+        os.symlink(h.folder + "-real", h.folder)
+
+    def elsewhere(h):                                # Cinder's download is there, but another one is used
+        path = h.put("mine/bin/discord-phoenix", program(OLD, h.built), 0o755)
+        linux.save_conf(h.root, {**linux.load_conf(h.root), "phoenix": path})
+
+    for own, change in ((False, foreign), (True, linked), (True, elsewhere)):
+        for left in (2, -1):
+            with home(mode="auto", own=own, left=left) as h:
+                change(h)
+                h.server.offer(NEW, fresh(NEW))
+                before = h.beside()
+                h.look()
+                h.start()
+                assert h.server.asked == [] and h.beside() == before, change
+                (title, body, window), = h.said
+                assert "Cinder didn't install it" in body and window == (left < 0)
+
+
+# ---------------------------------------------------------------- what can go wrong
+
+def test_a_download_that_stops_goes_on_later():
+    with home(mode="auto") as h:
+        entry = h.server.offer(NEW, fresh(NEW))
+        h.server.stop_after = 4000
+        h.look()
+        assert h.here() == OLD and h.start() == 0 and "stopped at 4000" in h.state["error"] and "It tries again later" in h.said[0][1]
+        assert len(h.beside()) == 1
+        age = time.time() - os.path.getmtime(LD.state_path(h.root))
+        assert LD.CHECK_EVERY - LD.RETRY_EVERY - 60 < age < LD.CHECK_EVERY      # the launcher asks again in half an hour
+        h.server.stop_after = None
+        h.look()
+        assert h.server.asked[-1] == (entry["url"][len(h.server.url):], 4000) and (h.state["state"], h.state["error"]) == (LD.READY, None)
+        assert h.beside() == [".cinder-phoenix.cinder-next"]
+
+
+def test_a_package_that_is_not_what_discord_named():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW), sha="0" * 64)
+        h.look()
+        assert h.beside() == [] and h.here() == OLD and "SHA-256" in h.state["error"]
+        assert time.time() - os.path.getmtime(LD.state_path(h.root)) < 60      # not the whole download again in half an hour
+
+
+def downloads(h):
+    return sum(p != "/latest" for p, _ in h.server.asked)
+
+
+def test_a_package_at_fault_is_not_loaded_again_for_a_while():
+    for data, sha in ((fresh(NEW), "0" * 64), (b"nothing", None), (fresh(NEW, cut=6000), None)):
+        for mode in ("auto", "notify"):
+            with home(mode=mode, left=-1) as h:              # (it has ended: every start looks)
+                h.server.offer(NEW, data, sha=sha)
+                for _ in range(3):
+                    h.look()
+                    h.now += 600
+                    assert downloads(h) == 1 and "could not get Discord " + NEW in h.state["error"] and h.beside() == [], (mode, h.state, h.server.asked)
+                h.server.offer(NEW, fresh(NEW))
+                h.now += LD.CHECK_EVERY
+                h.look()
+                assert h.state["state"] == LD.READY and downloads(h) == 2 and len(h.questions) == (mode == "notify")
+
+
+def test_a_half_download_that_was_damaged_starts_again_once():
+    for sha, wanted in ((None, 2), ("0" * 64, 2)):            # (the half goes on, then the whole one: good, or wrong as well)
+        with home(mode="auto") as h:
+            h.server.offer(NEW, fresh(NEW), sha=sha)
+            h.server.stop_after = 4000
+            h.look()
+            half, = (os.path.join(os.path.dirname(h.folder), n) for n in h.beside())
+            with open(half, "r+b") as f:
+                f.write(b"\0" * 500)
+            h.server.stop_after = None
+            h.server.asked.clear()
+            h.look()
+            assert [start for p, start in h.server.asked if p != "/latest"] == [4000, 0] and downloads(h) == wanted
+            assert (h.state.get("state") == LD.READY) == (sha is None) and bool(h.state.get("skip")) == (sha is not None)
+
+
+def test_a_clock_too_far_ahead_downloads_once():
+    for mode in ("auto", "notify"):
+        with home(mode=mode) as h:
+            h.server.offer(NEW, fresh(NEW))
+            h.now += 40 * DAY
+            for _ in range(6):
+                h.look()
+                assert h.start() == 0
+                h.now += LD.CHECK_EVERY
+            assert downloads(h) == 1 and h.scans == [] and h.beside() == [] and "clock is wrong" in h.state["error"]
+            assert all("clock is wrong" in body and "--update" not in body for _, body, _ in h.said[-2:])
+            h.now = NOW                                      # set right: it is a good one after all
+            h.look()
+            assert h.state["state"] == LD.READY and h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
+
+
+def test_a_failure_that_is_not_the_packages_keeps_it():
+    killed = ["sh", "-c", "head -c 3000; kill -9 $$"]
+    for what in ("decoder", "scanner", "marker"):
+        with home(mode="auto", left=-1) as h:
+            h.server.offer(NEW, fresh(NEW))
+            real = os.rename
+
+            def rename(a, b):
+                if b == LD.beside(h.folder):
+                    raise PermissionError(errno.EACCES, "no")
+                real(a, b)
+            if what == "scanner":
+                h.maps[NEW] = SystemExit("cinder: the scan failed (killed)")
+            with mock.patch.object(LD, "decoder", lambda folder: killed if what == "decoder" else ["cat"]), \
+                    mock.patch.object(os, "rename", rename if what == "marker" else real):
+                for _ in range(3):
+                    h.look()
+                    assert [n for n in h.beside() if n.endswith(".distro")] == h.beside() != [], what
+            assert downloads(h) == 1 and not h.state.get("skip") and not h.state.get("refused") and h.state["error"], what
+            h.maps.clear()
+            h.look()
+            assert h.state["state"] == LD.READY and downloads(h) == 1 and h.beside() == [".cinder-phoenix.cinder-next"], what
+
+
+def test_nothing_is_downloaded_that_can_not_be_unpacked():
+    def none(folder):
+        raise OSError("install the program brotli")
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        with mock.patch.object(LD, "decoder", none):
+            h.look()
+        assert downloads(h) == 0 and h.beside() == [] and "brotli" in h.said[0][1]
+
+
+def test_an_uninstall_during_the_download_leaves_nothing():
+    for when in ("download", "scan", "end"):
+        with home(mode="auto") as h:
+            h.server.offer(NEW, fresh(NEW))
+
+            def uninstall():
+                shutil.rmtree(h.folder)
+                shutil.rmtree(h.root)
+
+            def opener(url, *a):
+                if when == "download" and "/distro/" in url:
+                    uninstall()
+                return LD.open_url(url, *a)
+
+            def scan(*a):
+                if when == "scan":
+                    uninstall()
+                return h.scan(*a)
+
+            def spares(folder):
+                if when == "end":
+                    uninstall()
+            with mock.patch.object(linux, "run_scanner", scan), mock.patch.object(LD, "drop_all_but_ready", spares):
+                h.look(opener=opener)
+            assert not os.path.lexists(h.folder) and h.beside() == [], when
+            assert not os.path.exists(LD.state_path(h.root)), when
+
+
+def test_a_full_disk():
+    small = shutil._ntuple_diskusage(10**6, 10**6 - 1000, 1000)
+    with home(mode="auto", left=10) as h:
+        h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW)))})
+        with mock.patch.object(shutil, "disk_usage", return_value=small):
+            h.look()
+        assert h.beside() == [] and h.here() == OLD and "free space" in h.said[0][1]
+    for what in ("package", "unpack"):
+        with home(mode="auto") as h:
+            h.server.offer(NEW, fresh(NEW))
+            full = OSError(errno.ENOSPC, "No space left on device")
+            real, seen = os.fsync, []
+
+            def fsync(fd):
+                name = os.readlink(f"/proc/self/fd/{fd}")
+                if ".cinder-next" in name and (".distro" in name) == (what == "package"):
+                    seen.append(name)
+                    raise full
+                real(fd)
+            with mock.patch.object(os, "fsync", fsync):
+                h.look()
+            assert seen and h.beside() == [] and h.here() == OLD and h.start() == 0 and "No space" in h.state["error"], what
+            h.look()
+            assert h.state["state"] == LD.READY
+
+
+def test_a_broken_or_wicked_package():
+    out = tarfile.TarInfo("files/../../evil")
+    link = tarfile.TarInfo("files/link")
+    link.type, link.linkname = tarfile.SYMTYPE, "../../data"
+    hard = tarfile.TarInfo("files/hard")
+    hard.type, hard.linkname = tarfile.LNKTYPE, "/etc/hostname"
+    for data in (fresh(NEW, cut=6000), fresh(NEW, extra=[out]), fresh(NEW, extra=[link]), fresh(NEW, extra=[hard]), b"nothing", package(b"no program")):
+        with home(mode="auto") as h:
+            h.server.offer(NEW, data)
+            h.look()
+            assert h.beside() == [] and h.here() == OLD and h.state["error"] and h.start() == 0
+            assert not os.path.exists(os.path.join(h.t, "evil"))
+
+
+def test_a_decoder_that_fails():
+    with home(mode="auto") as h, mock.patch.object(LD, "decoder", lambda folder: ["sh", "-c", "cat; exit 3"]):
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert h.beside() == [] and h.here() == OLD and "decoder" in h.state["error"]
+
+
+def test_a_build_the_scan_does_not_like_is_refused_until_cinder_changes():
+    part = {**GOOD, "symbols": dict(list(GOOD["symbols"].items())[1:])}
+    for result in (linux.ScanFailed("cinder-scan hung"), (part, [], []), (GOOD, [["x", linux.INTERNAL_ERROR + ": y"]], [])):
+        with home(mode="auto") as h:
+            h.server.offer(NEW, fresh(NEW))
+            h.maps[NEW] = result
+            h.look()
+            assert h.beside() == [] and h.here() == OLD and "doesn't work with this Cinder" in h.state["error"]
+            n = len(h.server.asked)
+            h.look()
+            assert [p for p, _ in h.server.asked[n:]] == ["/latest"]        # not downloaded again
+            h.maps.clear()
+            with mock.patch.object(linux, "patcher_hash", return_value="another"):
+                h.look()
+            assert h.state["state"] == LD.READY
+
+
+def test_a_scan_that_could_not_run_says_nothing_about_the_build():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.maps[NEW] = SystemExit("cinder: the scan failed (killed)")
+        h.look()
+        assert not h.state.get("state") and not h.state.get("refused") and h.here() == OLD
+
+
+def test_a_new_cinder_scans_the_waiting_discord_again():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        h.maps[NEW] = linux.ScanFailed("no")
+        with mock.patch.object(linux, "patcher_hash", return_value="another"):
+            assert h.start() == 0
+        assert h.here() == OLD and h.beside() == [] and h.state["state"] == ""
+
+
+def program_of(name):
+    return shutil.which(name) or "/bin/" + name
+
+
+def runs(folder):
+    """A program from this folder that runs until it is killed. (A copy of sh: sleep may be one that goes by its name.)"""
+    path = os.path.join(folder, "bin", "helper")
+    shutil.copy(program_of("sh"), path)
+    return subprocess.Popen([path, "-c", "read x"], stdin=subprocess.PIPE)
+
+
+def test_a_running_discord_is_never_touched():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        p = runs(h.folder)
+        try:
+            h.look()
+            assert h.state["state"] == LD.READY and h.start() == 0 and h.here() == OLD
+        finally:
+            p.kill()
+            p.communicate()
+        assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
+
+
+class Killed(BaseException):
+    pass
+
+
+def test_a_swap_that_is_cut_short_anywhere():
+    for at in range(8):
+        for when in ("before", "after"):
+            with home(mode="auto") as h:
+                h.server.offer(NEW, fresh(NEW))
+                h.look()
+                real, count = os.rename, [0]
+
+                def rename(a, b, *k):
+                    count[0] += 1
+                    if count[0] == at + 1 and when == "before":
+                        raise Killed
+                    real(a, b, *k)
+                    if count[0] == at + 1:
+                        raise Killed
+                with mock.patch.object(os, "rename", rename), mock.patch.object(LD.U, "write_json", _json_with(rename)):
+                    with contextlib.suppress(Killed):
+                        h.start()
+                h.start()
+                assert h.here() == NEW and h.state["state"] == LD.TRIAL and h.beside() == [".cinder-phoenix.cinder-old"], (at, when)
+                assert linux.install_conf(h.root)["discord_build"] == NEW
+
+
+def _json_with(rename):
+    """write_json as it is, but a cut at its rename is a cut there too."""
+    def write(path, obj):
+        with open(path + ".x", "w") as f:
+            json.dump(obj, f)
+        rename(path + ".x", path)
+    return write
+
+
+def test_the_new_app_can_not_be_moved_in():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        real = os.rename
+
+        def rename(a, b, *k):
+            if a.endswith(".cinder-next"):
+                raise OSError(errno.EXDEV, "no")
+            real(a, b, *k)
+        with mock.patch.object(os, "rename", rename):
+            assert h.start() == 0
+        assert h.here() == OLD and h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
+
+
+def test_an_app_that_can_not_be_moved_keeps_its_warnings():
+    with home(mode="auto") as h:                    # (its folder is a mount point, say)
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        with mock.patch.object(os, "rename", side_effect=OSError(errno.EBUSY, "busy")):
+            assert h.start() == 0
+        assert h.here() == OLD and h.state["state"] == LD.READY
+        h.now += 3 * DAY
+        h.look()
+        assert h.said[-1][0] == "A new Discord is ready" and h.said[-1][2] is True
+
+
+def test_a_download_for_a_discord_that_is_no_longer_used_goes():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert h.beside() == [".cinder-phoenix.cinder-next"]
+        path = h.put("mine/bin/discord-phoenix", program(OLD, h.built), 0o755)
+        linux.save_conf(h.root, {**linux.load_conf(h.root), "phoenix": path})
+        h.look()
+        assert h.beside() == [] and h.here() == OLD and h.state["state"] == ""
+
+
+def test_an_update_by_hand_in_between():
+    with home(mode="auto") as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        h.put("opt/cinder-phoenix/.cinder-phoenix", f"{NEWER}\nstable\n")
+        h.put("opt/cinder-phoenix/bin/discord-phoenix", program(NEWER, NOW), 0o755)
+        assert h.start() == 0 and h.here() == NEWER and h.beside() == []
+
+
+def test_two_looks_at_once():
+    with home(mode="auto") as h, LD.lock(h.root):
+        h.server.offer(NEW, fresh(NEW))
+        assert h.look() == 0 and h.server.asked == []
+
+
+# ---------------------------------------------------------------- the new one on trial
+
+def swapped(h):
+    h.server.offer(NEW, fresh(NEW))
+    h.look()
+    assert h.start() == linux.EXIT_RELAUNCH
+
+
+def test_a_new_discord_that_crashes_gives_way_to_the_old_one():
+    with home(mode="auto") as h, mock.patch.object(LD, "tell", lambda *a: h.said.append(a)), \
+            mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        assert linux.exited(h.root, "k", 139, 2) == 0 and h.here() == NEW
+        assert linux.exited(h.root, "k", 143, 2) == 0 and linux.exited(h.root, "k", 0, 2) == 0      # (ended from outside; a link handed over)
+        assert linux.exited(h.root, "k", 139, 2) == linux.EXIT_RELAUNCH
+        assert h.here() == OLD and h.beside() == [] and h.said[-1][0] == "The old Discord is back"
+        assert linux.install_conf(h.root)["discord_build"] == OLD
+        n = len(h.server.asked)
+        h.look()
+        assert [p for p, _ in h.server.asked[n:]] == ["/latest"] and h.beside() == []       # not that one again
+
+
+def test_but_not_to_one_that_no_longer_connects():
+    with home(mode="auto", left=-1) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        assert linux.exited(h.root, "k", 139, 2) == 0
+        assert linux.exited(h.root, "k", 139, 2) == linux.EXIT_STOCK and h.here() == NEW
+
+
+def test_an_exit_does_not_wait_for_a_download():
+    with home() as h, LD.lock(h.root):
+        LD.save(h.root, {"state": ""})
+        t0 = time.monotonic()
+        assert linux.exited(h.root, "k", 139, 2) == 0 and time.monotonic() - t0 < 5
+
+
+def test_a_new_discord_that_runs_ends_the_trial():
+    with home(mode="auto") as h:
+        swapped(h)
+        assert h.beside() == [".cinder-phoenix.cinder-old"]
+        h.look()
+        assert h.beside() == [".cinder-phoenix.cinder-old"]            # nothing runs yet
+        with mock.patch.object(LD, "running_for", return_value=linux.CRASH_SECS):
+            h.look()
+        assert h.beside() == [] and h.state["state"] == "" and h.here() == NEW
+
+
+def settled(h):
+    with mock.patch.object(LD, "running_for", return_value=linux.CRASH_SECS):
+        h.look()
+
+
+def test_a_new_discord_brings_the_list_of_its_files():
+    """What install.sh writes for a download, so that both know what is Cinder's to delete."""
+    script = os.path.join(PATCHER, "..", "install", "install.sh")
+    with open(script, encoding="utf-8") as f:
+        text = f.read()
+    theirs = text[text.index("phoenix_list() {"):]
+    theirs = theirs[:theirs.index("\n}\n") + 3]
+    with home(mode="auto") as h:
+        swapped(h)
+        with open(os.path.join(h.folder, LD.FILES), "rb") as f:
+            ours = f.read()
+        os.symlink("bin", os.path.join(h.folder, "a link"))
+        os.mkdir(os.path.join(h.folder, "ö dir"))
+        out = os.path.join(h.t, "list")
+        assert subprocess.run(["sh", "-c", theirs + 'phoenix_list "$1" "$2"', "sh", h.folder, out]).returncode == 0
+        with open(out, "rb") as f:
+            now = f.read()
+        assert b"".join(sorted(LD.contents(h.folder))) == now
+        assert set(now.splitlines()) - set(ours.splitlines()) == {b"link ./a link\tbin", "dir ./ö dir".encode()} and b" ./bin/discord-phoenix\n" in ours
+
+
+def test_a_persons_files_in_the_old_app_are_kept():
+    for known in (True, False):
+        with home(mode="auto") as h:
+            if known:
+                with open(os.path.join(h.folder, LD.FILES), "wb") as f:
+                    f.writelines(sorted(LD.contents(h.folder)))
+            time.sleep(0.05)   # (file times move in steps of some milliseconds: later than the install)
+            h.put("opt/cinder-phoenix/mine/notes", "mine")
+            h.put("opt/cinder-phoenix.kept/x", "from before")
+            h.put("opt/cinder-phoenix.old/x", "a copy of the person's own")
+            swapped(h)
+            settled(h)
+            kept = h.folder + ".kept-2"
+            assert h.beside() == ["cinder-phoenix.kept", "cinder-phoenix.kept-2", "cinder-phoenix.old"], known
+            found = sorted(os.path.relpath(os.path.join(d, n), kept) for d, _, files in os.walk(kept) for n in files)
+            assert found == (["mine/notes"] if known else ["bin/discord-phoenix", "discord-packaging.json", "mine/notes"])
+            assert kept in h.said[-1][1] and h.here() == NEW and h.state["state"] == ""
+
+
+def test_an_old_app_without_a_list_goes_when_nothing_was_changed():
+    with home(mode="auto") as h:
+        swapped(h)
+        assert not os.path.exists(os.path.join(LD.aside(h.folder), LD.FILES))
+        settled(h)
+        assert h.beside() == [] and "kept" not in str(h.said)
+
+
+def test_an_app_with_another_disk_in_it_stays():
+    with home(mode="auto") as h:
+        swapped(h)
+        with mock.patch.object(LD.buildinfo, "mounted_in", return_value=True):
+            settled(h)
+        assert h.beside() == [".cinder-phoenix.cinder-old"] and LD.marker(LD.aside(h.folder)) and h.here() == NEW
+
+
+def test_how_long_it_runs():
+    with home() as h:
+        assert LD.running_for(h.folder) == 0
+        p = runs(h.folder)
+        try:
+            time.sleep(1.1)
+            assert 1 <= LD.running_for(h.folder) < 40
+        finally:
+            p.kill()
+            p.communicate()
+
+
+# ---------------------------------------------------------------- builds known not to work
+
+def test_a_bad_build_pauses_cinder_also_in_a_discord_cinder_did_not_download():
+    rid = "2.0.20270101000000.100"
+    for own in (True, False):
+        with home(own=own, mode="off", left=10) as h:
+            paused = os.path.join(h.root, "paused")
+            h.look()
+            assert not os.path.exists(paused)
+            h.compat({OLD: {"status": "bad", "release": rid}})
+            h.look()
+            h.look()
+            with open(paused) as f:
+                build, binary = f.read().split("\n")[:2]
+            assert build == (OLD if own else rid) and binary == linux.stamp(h.binary, h.binary).split("|")[0]
+            assert len(h.said) == 1 and "without Cinder" in h.said[0][1]
+            h.compat({OLD: {"status": "ok", "cinder": "2.0.0", "release": rid}})        # (fixed, but not in this Cinder)
+            h.look()
+            assert os.path.exists(paused)
+            for back, unlisted, lifted in (({OLD: {"status": "ok", "cinder": "1.0.0", "release": rid}}, "pause", True), ({}, "pause", False), ({}, "try", True)):
+                h.put("data/paused", f"{build}\n{binary}\n")
+                h.compat(back, unlisted)
+                h.look()
+                assert os.path.exists(paused) != lifted, (back, unlisted)
+
+
+def test_a_bad_build_is_replaced_at_any_time():
+    with home(mode="auto", left=10) as h:
+        h.compat({OLD: {"status": "bad"}})
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert h.state["ready"]["version"] == NEW
+
+
+# ---------------------------------------------------------------- unpacking for real, and what the user reads
+
+def test_the_real_decoders():
+    if not shutil.which("node"):
+        raise unittest.SkipTest("node makes the brotli stream")
+    data = b"Discord" * 100000
+    packed = subprocess.run(["node", "-e", "process.stdin.pipe(require('zlib').createBrotliCompress()).pipe(process.stdout)"],
+                            input=data, stdout=subprocess.PIPE, check=True).stdout
+    assert subprocess.run(LD.decoder("/nowhere/x"), input=packed, stdout=subprocess.PIPE, check=True).stdout == data
+    assert subprocess.run(LD.decoder("/nowhere/x"), input=packed[:-9], capture_output=True).returncode != 0
+
+
+def test_tell_falls_back_to_a_window():
+    with tempfile.TemporaryDirectory() as t:
+        for name, rc in (("zenity", 0), ("notify-send", 1)):
+            with open(os.path.join(t, name), "w") as f:
+                f.write(f'#!/bin/sh\necho "{name} $*" >>"{t}/log"\nexit {rc}\n')
+            os.chmod(os.path.join(t, name), 0o755)
+        with mock.patch.dict(os.environ, {"PATH": t + ":" + os.environ["PATH"], "DISPLAY": ":9"}):
+            LD.tell("Title", "Body")
+            end = time.monotonic() + 10
+            while "zenity" not in open(os.path.join(t, "log")).read() and time.monotonic() < end:
+                time.sleep(0.05)
+            log = open(os.path.join(t, "log")).read()
+            assert "notify-send -a Cinder Title Body" in log and "zenity --info" in log
+            assert LD.ask("Title", "Body", "Download") is True
+        with mock.patch.dict(os.environ, {"PATH": t}), mock.patch.object(LD, "_screen", return_value=False):
+            assert LD.ask("Title", "Body", "Download") is None
+        for rc, answer in ((1, False), (5, False), (255, None)):       # no, nobody answered, a window that never opened
+            with open(os.path.join(t, "zenity"), "w") as f:
+                f.write(f"#!/bin/sh\nexit {rc}\n")
+            with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}):
+                assert LD.ask("Title", "Body", "Download") is answer, rc
+
+
+def said_by(fn, *a):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        fn(*a)
+    return out.getvalue()
+
+
+def test_status_and_doctor_say_when_it_ends():
+    with mock.patch.object(LD.time, "time", lambda: NOW):
+        with home(left=10) as h:
+            assert "works until" in said_by(linux.status, h.root) and "in 10 days" in said_by(linux.doctor, h.root)
+        with home(left=-1) as h:
+            text = said_by(linux.status, h.root)
+            assert "ENDED on" in text and "--update" in text and "warn  Discord" in said_by(linux.doctor, h.root)
+        with home(left=2, own=False) as h:
+            text = said_by(linux.status, h.root)
+            assert "where you got it" in text and "get a new one: quit" not in text
+
+
+def test_what_to_do_without_an_install():
+    with tempfile.TemporaryDirectory() as t:
+        os.chmod(t, 0o700)
+        with mock.patch.object(linux, "REPO", os.path.join(t, "bundle")):
+            text = said_by(linux.status, t)
+            assert linux.INSTALL_COMMAND in text and "install-linux.sh" not in text
+            with contextlib.suppress(SystemExit):
+                linux.update(t)
+        assert "install-linux.sh" in said_by(linux.status, t)      # (from a checkout)
+
+
+# ---------------------------------------------------------------- the launcher script
+
+SPY = """#!/bin/sh
+case "$1" in *buildinfo.py) cat >/dev/null; exit 0 ;; esac
+echo "$2 $3 $4" >>"$T/calls"
+[ "$2" = --discord-start ] && { echo '{"state": "trial"}' >"$T/data/discord.json"; exit 6; }
+[ "$2" = --exited ] && [ -f "$T/back" ] && { rm "$T/back"; exit 6; }
+exit 0
+"""
+
+
+def launch(h, state=None, end=None, age=0, discord="exit 0", wait=None, **consts):
+    """The calls the real launcher script makes with a stand-in linux.py and Discord."""
+    h.put("spy", SPY, 0o755)
+    h.put("discord", f'#!/bin/sh\necho discord >>"$T/calls"\n{discord}\n', 0o755)
+    conf = {**linux.load_conf(h.root), "python": os.path.join(h.t, "spy"), "phoenix": os.path.join(h.t, "discord")}
+    with contextlib.ExitStack() as stack:
+        for k, v in consts.items():
+            stack.enter_context(mock.patch.object(linux, k, v))
+        launcher = linux.write_launcher(conf, h.root)
+    h.put("data/runtime/stamp", linux.stamp(conf["phoenix"], conf["runtime"]))
+    h.put("data/runtime/libcinder.so", "")
+    if state is not None:
+        t = time.time() - age
+        os.utime(h.put("data/discord.json", json.dumps({"state": state}, indent=1)), (t, t))
+    if end is not None:
+        h.put("data/runtime/discord-end", f"{end}\n")
+    t0 = time.monotonic()
+    r = subprocess.run(["sh", launcher], env={**os.environ, "T": h.t, "PATH": os.environ["PATH"]}, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+    took = time.monotonic() - t0
+    stop = time.monotonic() + (wait or 1)
+    while time.monotonic() < stop:
+        time.sleep(0.05)
+    with open(os.path.join(h.t, "calls")) as f:
+        return [x.split() for x in f.read().splitlines()], r.returncode, took
+
+
+def test_the_launcher_looks_every_6_hours_and_at_every_start_after_the_end():
+    later = int(time.time()) + 9999
+    for state, end, age, due in ((None, None, 0, True), ("", later, 60, False), ("", None, 60, False), ("", later, 7 * 3600, True),
+                                 ("", 1000, 60, True), ("", "rubbish", 60, False), ("", later, -7 * DAY, True)):   # (last: the clock was wrong)
+        with home() as h:
+            calls, rc, _ = launch(h, state, end, age)
+            assert rc == 0 and (["--update-check"] in calls) == due and ["discord"] in calls and ["--discord-start"] not in calls, (state, end, age)
+
+
+def test_the_launcher_puts_a_ready_discord_in_first():
+    for state in (LD.READY, LD.SWAPPING):
+        with home() as h:
+            calls, rc, _ = launch(h, state, int(time.time()) + 9999)
+            assert calls == [["--discord-start"], ["discord"]] and rc == 0
+
+
+def test_the_launcher_starts_again_when_the_old_one_is_back():
+    with home() as h:
+        h.put("back", "")
+        calls, _, _ = launch(h, LD.TRIAL, int(time.time()) + 9999, discord='[ -f "$T/back" ] && exit 9; exit 0')
+        assert [c[0] for c in calls] == ["discord", "--exited", "discord"]
+
+
+def test_the_launcher_looks_while_discord_runs():
+    later = int(time.time()) + 9999
+    with home() as h:                                # on trial: once it has run for a while
+        calls, _, took = launch(h, LD.TRIAL, later, discord="sleep 7", CRASH_SECS=0)
+        assert [c[0] for c in calls] == ["discord", "--update-check"] and took < 12
+    with home() as h:                                # else only when a look is due, and it ends with Discord
+        calls, _, _ = launch(h, "", later, discord="sleep 7", LOOK_EVERY=0)
+        assert [c[0] for c in calls] == ["discord"]
+    with home() as h:
+        calls, _, _ = launch(h, "", later, discord='touch -d "7 hours ago" "$T/data/discord.json"; sleep 7', wait=7, LOOK_EVERY=0)
+        assert [c[0] for c in calls] == ["discord", "--update-check"]
+
+
+def in_session(sid):
+    """The programs of this session that run, and the files they hold."""
+    found = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        with contextlib.suppress(OSError, ValueError):
+            with open(f"/proc/{pid}/stat") as f:
+                state, _, _, its = f.read().rpartition(")")[2].split()[:4]
+            if int(its) == sid and state != "Z":
+                found[pid] = [os.readlink(f"/proc/{pid}/fd/{fd}") for fd in os.listdir(f"/proc/{pid}/fd")]
+    return found
+
+
+def test_the_look_leaves_nothing_behind():
+    """No program, lock or terminal is held once Discord has ended, also when the launcher itself was killed before."""
+    for killed in (False, True):
+        with home() as h:
+            launch(h, "", int(time.time()) + 9999, discord=': >"$T/up"; sleep 3', LOOK_EVERY=0 if killed else 60)
+            os.remove(os.path.join(h.t, "up"))
+            os.remove(os.path.join(h.root, "runtime", "stamp"))          # (so that this start takes the lock)
+            with open(os.path.join(h.t, "terminal"), "w") as out:
+                p = subprocess.Popen(["sh", os.path.join(h.t, "bin", "cinder")], env={**os.environ, "T": h.t}, stdin=subprocess.DEVNULL,
+                                     stdout=out, stderr=out, start_new_session=True)
+            stop = time.monotonic() + 20
+            while not os.path.exists(os.path.join(h.t, "up")) and time.monotonic() < stop:
+                time.sleep(0.05)
+            time.sleep(0.3)
+            programs = in_session(p.pid)
+            looks = [f for pid, f in programs.items() if os.path.join(h.t, "terminal") not in f]
+            assert len(looks) == 2, programs                             # (the loop and its sleep)
+            assert os.path.exists(os.path.join(h.root, "runtime", "start.lock"))
+            assert not any(name.endswith("start.lock") for files in programs.values() for name in files), programs
+            if killed:
+                p.kill()
+            p.wait(timeout=30)
+            stop = time.monotonic() + (20 if killed else 2)
+            while in_session(p.pid) and time.monotonic() < stop:
+                time.sleep(0.1)
+            assert not in_session(p.pid), killed
+
+
+def test_swap_crash_and_way_back_with_the_real_programs():
+    """The real launcher and linux.py: a new Discord goes in, ends with an error twice, and the old one starts again."""
+    with open(program_of("sh"), "rb") as f:                # (ends at once: nothing to read)
+        good = f.read()
+    with open(program_of("false"), "rb") as f:
+        broken = f.read()
+    now = int(time.time())
+    with home(mode="auto") as h:
+        h.now = now
+        h.put("opt/cinder-phoenix/bin/discord-phoenix", program(OLD, now - 12 * DAY, good), 0o755)
+        h.server.offer(NEW, package(program(NEW, now - DAY, broken)))
+        with mock.patch.object(linux, "scanner_binary", lambda env=True: os.environ["CINDER_SCAN"]), \
+                mock.patch.dict(os.environ, {"CINDER_SCAN": h.put("scan", "#!/bin/sh\nexit 1\n", 0o755)}):
+            linux.symbol_map(h.binary, os.path.join(h.root, "symbols-cache.json"))
+            h.look()
+            assert h.state["state"] == LD.READY, h.state
+            launcher = linux.write_launcher(linux.load_conf(h.root), h.root)
+            env = {**os.environ, "CINDER_DATA_DIR": h.root, "PATH": os.environ["PATH"], "https_proxy": "http://127.0.0.1:9", "DISPLAY": "",
+                   "WAYLAND_DISPLAY": "", "XDG_DATA_HOME": os.path.join(h.t, "xdg")}
+
+            def start():
+                return subprocess.run(["sh", launcher], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            first = start()
+            assert first.returncode == 1 and h.here() == NEW and h.state["state"] == LD.TRIAL, (first, h.state)
+            second = start()
+            assert second.returncode == 0 and h.here() == OLD and h.beside() == [], (second, h.state)
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skip", name, e)
+                continue
+            print("ok  ", name)

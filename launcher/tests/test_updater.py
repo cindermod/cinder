@@ -557,6 +557,17 @@ def test_discord_opened_during_the_patch_is_not_a_try():
             assert len(said) == n + 1 and "Discord was opened" in said[-1]
 
 
+def test_settings_that_cannot_be_read_put_the_update_back_and_do_not_count_as_a_try():
+    h, _ = _staged_home()
+    updater.write_json(h.paths.config, {"paused": "2.0.7"})
+    before, runs = h.read("app", "Cinder.exe"), []
+    with mock.patch.object(updater, "read_patiently", side_effect=updater.SettingsUnreadable(13, "held")):
+        assert updater.apply_update(h.paths, "0.15.0", run=lambda c: runs.append(c) or 0, start=h.start, procs={}, discord_build="2.0.7") == 1
+    st: dict = h.state()
+    assert not runs and h.read("app", "Cinder.exe") == before and updater.read_json(h.paths.config) == {"paused": "2.0.7"}
+    assert st["state"] == "staged" and st["last"]["result"] == "retry" and "a file it needs was in use" in st["error"] and updater.attempts(st, "0.15.0") == 0
+
+
 def test_an_old_build_in_use_without_discord_waits_between_the_tries():
     """Closed again by the time it is back, or something else has it open: every 30 minutes, later every 6 hours, each time in the log, never given up."""
     h, w = _staged_home()
@@ -571,9 +582,22 @@ def test_an_old_build_in_use_without_discord_waits_between_the_tries():
             st = h.state()
             assert st["state"] == "staged" and st["attempts"]["count"] == 0 and "try again later" in st["error"]
             assert updater.held_off(st, "0.15.0", now + every - 1) and h.tick(w, now=now + 60) is None
-            assert len(said) == n + slow and "Discord was opened" in said[-1]
+            assert len(said) == n + slow and "a file it needs was in use" in said[-1]
             assert sum("every 6 hours" in s for s in said) == slow
             now += every + 1
+
+
+def test_a_cinder_that_is_about_to_end_is_no_open_discord():
+    """Else nobody opens Discord after it."""
+    h, w = _staged_home()
+    app = os.path.join(h.paths.app, "Cinder.exe")
+    for name, opens in ((app, True), (os.path.join(h.paths.builds, "x", "Discord.exe"), False)):
+        procs = {}
+        with mock.patch.object(updater, "_warn", lambda *a: None):
+            assert updater.apply_update(h.paths, "0.15.0", run=lambda c: procs.update({42: name}) or updater.EXIT_IN_USE, start=h.start, procs=procs,
+                                        restart=True, discord_build="2.0.7") == 1
+        assert h.started == [(app, ["--watch"]), *([(app, [])] if opens else [])]
+        h.started.clear()
 
 
 def test_a_release_given_up_leaves_no_retry_window():
@@ -633,7 +657,7 @@ def test_a_rollback_that_could_not_finish_is_finished_later():
     exe, args = h.started[0]
     assert exe == os.path.join(h.paths.stage("0.15.0"), "app", "Cinder.exe") and "--roll-back" in args
     h.started.clear()
-    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True, procs={})
     assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and h.state()["state"] == "staged"
     assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
 
@@ -645,7 +669,7 @@ def test_an_applier_that_was_killed_is_rolled_back():
     st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": True})
     updater.save_state(h.paths, st)                                    # and nobody holds update.lock
     assert h.tick(w) == "exit" and "--roll-back" in h.started[-1][1]
-    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True, procs={})
     assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
 
 
