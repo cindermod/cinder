@@ -84,3 +84,49 @@ def test_an_opener_outside_the_table(monkeypatch):
     assert finders[0](img) == OPEN
     with pytest.raises(P.PatchError, match="0 of its 1 matches are hooks"):
         finders[1](img)
+
+
+# ---- the settings footer behind its builder
+
+@pytest.fixture
+def footer(monkeypatch):
+    TABLE, FOOT, BUILDER = 0x1000, 0x5300, 0x7000
+
+    def make(foot_args=4, more=None, hooked=True):
+        first = OPEN if hooked else 0x4f00
+        img = Img({TABLE: [*stores(["r10"] * 12, first=first), ("ret", "")], FOOT: [("call", hex(BUILDER)), ("ret", "")],
+                   BUILDER: [("ret", "")], **(more or {})})
+        if not hooked:
+            img.funcs[TABLE] = [x for x in img.funcs[TABLE] if hex(FOOT) not in x.op_str]
+        monkeypatch.setattr(P, "pattern_copies", lambda i, name: [OPEN])
+        monkeypatch.setattr(P, "_string_funcs", lambda i, text: {BUILDER})
+        monkeypatch.setattr(P, "_stack_args", lambda i, f: {FOOT: foot_args, BUILDER: 8}.get(f, 4))
+        return img
+
+    def known(name):
+        def find(img):
+            raise P.PatchError(f"{name}: expected 1 site, found 0")
+        return find
+    monkeypatch.setattr(P, "_ui_site", known)
+    return make
+
+
+def test_the_footer_is_the_hook_that_calls_the_builder(footer):
+    assert P.sym_ui_site_settings_footer(footer()) == 0x5300
+
+
+@pytest.mark.parametrize("how, why", [
+    (dict(foot_args=5), "not a hook of the workspace with 4 arguments"),
+    (dict(more={0x8000: [("call", "0x5300"), ("ret", "")]}), "not a hook"),          # called by itself too
+    (dict(more={0x8000: [("call", "0x7000"), ("ret", "")]}), "called in 2 functions"),
+    (dict(hooked=False), "not a hook"),
+])
+def test_a_footer_that_is_not_clear(footer, how, why):
+    with pytest.raises(P.PatchError, match=why):
+        P.sym_ui_site_settings_footer(footer(**how))
+
+
+def test_a_footer_as_before_is_taken_as_it_is(footer, monkeypatch):
+    img = footer()
+    monkeypatch.setattr(P, "_ui_site", lambda name: lambda img: 0x9000)
+    assert P.sym_ui_site_settings_footer(img) == 0x9000

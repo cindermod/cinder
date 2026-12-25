@@ -3881,6 +3881,28 @@ def _ui_site(name):
     return find
 
 
+def sym_ui_site_settings_footer(img):
+    """The settings footer on Windows. Where the function with its id is no longer the footer itself
+    (canary 2.0.102219: a builder with eight arguments, which hands back a node), the footer is the
+    one function that calls it. The footer is a hook of the workspace's table, called only through
+    it, with (out, u8, window, app) and no more."""
+    try:
+        return _ui_site("ui_site_settings_footer")(img)
+    except PatchError as e:
+        first = e
+    text = _UI_SITES["ui_site_settings_footer"][1]
+    inner = _string_funcs(img, text)
+    if len(inner) != 1:
+        raise PatchError(f"{first}; {len(inner)} functions with {text!r}")
+    outer = {img.func_of(c)[0] for c in _call_sites(img, inner.pop())}
+    if len(outer) != 1:
+        raise PatchError(f"{first}; its builder is called in {len(outer)} functions")
+    foot = outer.pop()
+    if foot not in _workspace_hooks(img) or _call_sites(img, foot) or _stack_args(img, foot) != 4:
+        raise PatchError(f"{first}; {foot:#x}, which calls its builder, is not a hook of the workspace with 4 arguments")
+    return foot
+
+
 def _symbol_any(img, name):
     """A symbol by its pattern, else its native fallback finder."""
     try:
@@ -9202,7 +9224,7 @@ for _name in ("new_node", "add_cached", "keyed_element"):
     SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
-SYMBOLS.append(("ui_site_settings_footer", _ui_site("ui_site_settings_footer"), "discord.exe"))
+SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
 # Phoenix's allocator, for alloc_or_oom where that wrapper is gone (2.0.101989).
