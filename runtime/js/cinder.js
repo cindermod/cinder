@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest safeMode stores timers ui url userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -350,6 +350,8 @@
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && onByDefault(p));
     }
+    // In a start without plugins (core/safe_mode.h): those the user has on that would protect something.
+    const savedProtectors = () => plugins.filter(p => !requiredOf(p) && protects(p.name) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
     // nothing is missing (always on a desktop core).
     function hostNotes(p) {
@@ -369,7 +371,7 @@
     const host = {
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
-        usable: hostUsable, notes: hostNotes, offWanted,
+        usable: hostUsable, notes: hostNotes, offWanted, savedProtectors,
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------

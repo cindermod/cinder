@@ -367,7 +367,12 @@ def scanner_source(repo):
 def built_from(program):
     """The checksum of the source that a cinder-scan was built from, or None: it is from before they had one."""
     with open(program, "rb") as f:
-        found = re.search(re.escape(SOURCE_MARK) + rb"([0-9a-f]{64})", f.read())
+        return source_in(f.read())
+
+
+def source_in(data):
+    """built_from for a cinder-scan that has been read already."""
+    found = re.search(re.escape(SOURCE_MARK) + rb"([0-9a-f]{64})", data)
     return found[1].decode() if found else None
 
 

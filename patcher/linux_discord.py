@@ -1020,6 +1020,7 @@ def _point_at(root, lx, folder):
         conf["phoenix"] = binary
         lx.save_conf(root, conf)
         lx.write_launcher(conf, root)
+    lx.carry_trial(root)
 
 
 def settle(root, st, folder, say):

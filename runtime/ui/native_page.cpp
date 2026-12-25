@@ -66,6 +66,7 @@ extern char** environ;
 #include "core/plugin_authors.h"
 #include "core/plugins.h"
 #include "core/plugin_notes.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
@@ -2367,6 +2368,21 @@ void cinder_banner(DivBuf& root) {
     add_div(root, box);
 }
 
+// On the pages where something can be done about it: why nothing of Cinder runs, and the way back.
+void safe_mode_card(DivBuf& root) {
+    if (!cinder_safe_start()) return;
+    info_card(root, "Plugins and themes are off this time",
+              {cinder_safe_mode() == SafeMode::Crashed ? "Discord closed right after its last starts with Cinder, so this start leaves them out."
+                                                       : "You started Discord with Cinder's plugins off.",
+               "Nothing you saved has changed. Turn off the plugin or theme you added or changed last, then restart Discord: the others are on again then."}, true);
+    space(root, 12);
+    if (relaunch_possible()) {
+        quick_actions(root, {{"cinder-safe-relaunch", "Relaunch Discord", "Redo", action(K_RELAUNCH)}});
+        space(root, 12);
+    }
+    space(root, 8);
+}
+
 // The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
@@ -2376,6 +2392,7 @@ void build_cinder(DivBuf& root) {
         info_card(root, "Settings recovery", {pooled(warning)}, true);
         space(root, 20);
     }
+    safe_mode_card(root);
     cinder_banner(root);
     space(root, 20);
     {
@@ -2593,6 +2610,11 @@ void plugin_modal(DivBuf& root, const PluginDef& p, size_t i) {
     add_div(root, area);
 }
 
+// In a start with plugins off a switch shows what is saved, which is what counts at the next start.
+bool switch_on(const PluginDef& p) {
+    return cinder_safe_start() ? cinder_setting_bool(p.name, "enabled", p.enabledByDefault) : cinder_plugin_enabled(p.name, p.enabledByDefault);
+}
+
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
     std::vector<size_t> order(ps.size());
@@ -2619,6 +2641,7 @@ void build_plugins(DivBuf& root) {
         vp_log("native page: dev expand %s (%s)", ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name, open ? "modal requested" : "already open");
         dev_pending = (size_t)-1;
     }
+    safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});
     space(root, 20);
@@ -2633,7 +2656,7 @@ void build_plugins(DivBuf& root) {
     std::vector<size_t> shown;
     for (size_t i : order) {
         const PluginDef& p = ps[i];
-        bool enabled = cinder_plugin_enabled(p.name, p.enabledByDefault);
+        bool enabled = switch_on(p);
         if ((filter == 1 && !enabled) || (filter == 2 && enabled) || (filter == 3 && p.options.empty() && p.components.empty())) continue;
         if (!contains_ci(p.name, query) && !contains_ci(p.description, query)) continue;
         shown.push_back(i);
@@ -2652,7 +2675,7 @@ void build_plugins(DivBuf& root) {
             if (k + j >= shown.size()) { grid_filler(r); continue; }
             size_t i = shown[k + j];
             { std::lock_guard<std::mutex> lk(g_expand_mu); open[j] = g_expanded.count(i) && !g_in_modal.count(i); }
-            plugin_card(r, ps[i], i, cinder_plugin_enabled(ps[i].name, ps[i].enabledByDefault));
+            plugin_card(r, ps[i], i, switch_on(ps[i]));
         }
         add_div(grid, r);
         for (size_t j = 0; j < 2; j++) if (open[j]) plugin_settings(grid, ps[shown[k + j]], shown[k + j]);
@@ -2666,7 +2689,8 @@ void build_themes(DivBuf& root, bool own_page) {
         add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
         return;
     }
-    if (!own_page) {
+    if (own_page) safe_mode_card(root);
+    else {
         DivBuf h;
         section(h, "Themes");
         add_div(root, h);

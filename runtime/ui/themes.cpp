@@ -20,6 +20,7 @@
 #include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/json_get.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/utf8_text.h"
@@ -532,7 +533,7 @@ void choose() {
     for (auto& over : g_file_over) over.clear();
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
-            if (f.info.file == name)
+            if (f.info.file == name && !cinder_safe_start())   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
     compose();
 }
@@ -889,9 +890,7 @@ uint8_t* builtin_def_guarded(uint32_t id) {
     return def;
 }
 bool copy_guarded(void* dst, const void* src, size_t n) {
-    bool ok = true;
-    SEH_TRY { memcpy(dst, src, n); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-    return ok;
+    SEH_TRY { memcpy(dst, src, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // The light theme's default colours: Phoenix's built-in light table, with what Cinder wrote into it

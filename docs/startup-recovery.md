@@ -4,10 +4,20 @@ What happens to Discord when something is wrong, what you see, and what helps. F
 Linux. macOS has its own part in [mac-install.md](mac-install.md).
 
 **This page describes Cinder with #341 (settings), #342 (log and lock), #345 (second start on Windows) and #346 (second
-start on Linux).** Checked against their code on 23 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
+start on Linux), and on Linux with plugins off after crashes.** Checked against their code on 23 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
 
 "Opens" means that the launcher starts the program: whether Discord then connects or signs in is another matter.
 "Without Cinder" is your normal Discord, just as it was installed.
+
+## On Linux: Discord with Cinder's plugins off, this once
+
+A plugin or a theme that makes Discord crash or hang can be turned off again from Discord itself. Quit Discord, right-click its
+icon in the app menu and choose **Start with Cinder's plugins off**, or run `cinder --safe`. Cinder and its settings pages are there, and your
+plugins and themes are off for this start. What you turned on stays saved. Turn off what you added or changed last, on Cinder's own pages in
+Discord's settings, then restart Discord. After two crashes in a row Cinder does this by itself.
+
+Only what Cinder itself needs stays as it was, and NoTrack. Other plugins that protect something of yours, for example by not sending
+that you are typing, are off too: a notice in Discord names the ones you had turned on.
 
 ## The way out: Discord without Cinder, this once
 
@@ -69,7 +79,10 @@ Your settings stay ([install.md](install.md#modes)).
 | **Cinder can't get ready for this Discord** | Yes, without Cinder | The notice "Cinder could not start". The next start tries again. Only when the scan of Discord itself failed the same way twice in a row, it opens without Cinder until Discord or Cinder updates. To try sooner: `cinder --retry` |
 | **The check for a new version gets no answer** | Yes | After 2 seconds "Getting Discord ready. It opens in a moment.", after 10 seconds at most it goes on without the check. `cinder --status` says so |
 | **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most (60 while a Cinder update is installed), and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
-| **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates, or until `cinder --retry`. Ending Discord yourself doesn't count |
+| **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, with plugins and themes off for this start | "Cinder's plugins and themes are off this time". Turn off what you added or changed last, then restart Discord. Ending Discord yourself doesn't count, nor does the system ending it (logout, too little memory) |
+| **It crashes with plugins off as well** | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates. To try sooner: right-click its icon in the app menu and choose **Try again with Cinder**, or run `cinder --retry` |
+| **It crashes twice in a row right after Cinder updated itself** (only with the one-line installer) | Yes, with the Cinder from before | "Cinder ... was taken back". That version isn't installed again; the next one is. Only until the new version once ran for 90 seconds. `cinder --status` and the Updater page say it too |
+| **It crashes twice in a row with a new patch map** | Yes, with Cinder | "Cinder is getting ready". Cinder scans Discord itself, which can take a minute, and doesn't use that map again |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: "Cinder could not start", at every start until you install Cinder again |
 | **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
@@ -105,7 +118,7 @@ This is the same on both systems.
 | What Cinder did inside Discord | `cindercore.log` | `cindercore.log`, `health.json` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
 
-The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 of 2)"
+The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 in a row)", on Windows "2 of 2",
 or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it usually couldn't be written: look at the disk and the folder's permissions first.
 
 When Discord itself crashes with Cinder in it, the end of `cindercore.log` says where: a line that starts with `crash?`, the kind of fault, the file and the place in it,
@@ -115,7 +128,7 @@ A crash that Discord survives can leave such lines too, hence the question mark.
 ## How this was checked
 
 From the code, and by the tests of each part: `launcher/tests/test_launcher.py` and `test_second_start.py`, `patcher/tests/test_linux_crash.py`,
-`test_linux_check_deadline.py` and `test_linux_start_lock.py`, `runtime/test/settings_test.cpp`. They use made-up programs and folders.
+`test_linux_update.py`, `test_linux_maps.py`, `test_linux_check_deadline.py` and `test_linux_start_lock.py`, `runtime/test/settings_test.cpp` and `safe_mode_test.cpp`. They use made-up programs and folders.
 Nobody has filled a real disk or let a real virus scanner take a file for this page.
 
 The reasons behind it are in [updater.md](updater.md).

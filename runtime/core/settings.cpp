@@ -632,6 +632,7 @@ bool cinder_setting_bool(const char* name, const char* key, bool def) {
 // freed (a few at start-up).
 using Blocked = std::set<std::string, std::less<>>;
 static std::atomic<const Blocked*> g_off_plugins{nullptr};
+static std::atomic<bool (*)(const std::string&)> g_kept_on{nullptr};   // cinder_plugin_block_rest
 
 void cinder_plugin_block(const std::string& name) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -641,7 +642,9 @@ void cinder_plugin_block(const std::string& name) {
     g_off_plugins.store(next);
 }
 
+void cinder_plugin_block_rest(bool (*keep)(const std::string&)) { g_kept_on = keep; }
 bool cinder_plugin_blocked(const char* name) {
+    if (auto keep = g_kept_on.load(std::memory_order_relaxed); keep && !keep(name)) return true;
     const Blocked* b = g_off_plugins.load();
     return b && b->find(std::string_view(name)) != b->end();
 }
