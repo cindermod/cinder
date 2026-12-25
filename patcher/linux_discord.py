@@ -11,9 +11,10 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
    hours, also while Discord runs, and at every start once the build has ended): picks a build,
    downloads it next to the app, checks its SHA-256, unpacks it there and scans it. The installed app
    isn't touched. A build a Cinder release was tested with (the signed manifest's compat list) is
-   taken as soon as there is one, or, when nobody is asked, once the installed one has EARLY seconds or less left; the newest one Discord offers only when the installed one has WARN
-   seconds or less left, and only when the scan finds everything Cinder needs. The package is about 340 MB,
-   so there is a pause before a build is downloaded whole again (AGAIN).
+   taken as soon as there is one, or, when nobody is asked, once the installed one has EARLY seconds
+   or less left; the newest one Discord offers only when the installed one has WARN seconds or less
+   left, and only when the scan finds everything Cinder needs. The package is about 340 MB, so there
+   is a pause before a build is downloaded whole again (AGAIN).
 2. start(), before Discord starts (linux.py --discord-start): two renames, only while no program runs
    from the app's folder. The old app stays aside (.<folder>.cinder-old) until the new one has run for a while.
 3. ran(), after Discord ended (linux.py --exited): the new one crashing at its start CRASH_LIMIT times

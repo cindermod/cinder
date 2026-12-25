@@ -107,7 +107,7 @@ Commands:
   cinder --phoenix FOLDER      use the Discord in this folder from now on, and open it
   cinder --update              install the newest Cinder (in a source checkout: pull and rebuild)
   cinder --update-now          download the newest Cinder; it goes in at the next start
-  cinder --updates MODE        new versions: auto (install, the default), notify (only say so) or off
+  cinder --updates MODE        new versions: auto (the default: install), notify (only say) or off
   cinder --links on            open discord:// links with Cinder (off: no longer)
   cinder --uninstall           remove Cinder and keep your settings
   cinder --uninstall --purge   remove Cinder, your settings, themes and own plugins

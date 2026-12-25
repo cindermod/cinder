@@ -645,8 +645,8 @@ def test_a_try_that_loads_nothing_costs_no_pause():
 
     def offline(url, *a):
         raise urllib.error.URLError(OSError(errno.ENETUNREACH, "Network is unreachable"))
-    for what in ("network", "room"):
-        with home(mode=None) as h:
+    for what, left in (("network", 2), ("room", 2), ("network", -1), ("room", -1)):
+        with home(mode=None, left=left) as h:
             h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW)))})     # (known from the release: only the package is asked for)
             for _ in range(20):
                 if what == "network":
@@ -656,7 +656,7 @@ def test_a_try_that_loads_nothing_costs_no_pause():
                         h.look()
                 h.now += LD.RETRY_EVERY
                 assert h.beside() == [] and not h.state.get("state") and not h.state.get("whole"), what
-                assert not any("downloads a new one now" in body for _, body, *_ in h.said)      # (also once it has ended)
+                assert not any("downloads a new one now" in body for _, body, *_ in h.said), (what, left)      # (none is on its way)
             h.look()
             assert h.state["state"] == LD.READY, (what, h.state)
 
