@@ -327,6 +327,13 @@ def test_the_rows_message_id():
     assert base["pattern"] == alt["pattern"][:2] + ["mov r, qword ptr m"] + alt["pattern"][2:] and base["at"] == alt["at"] + 1
 
 
+def test_the_character_counters_rest():
+    import fields
+    lea, add = fields.ALT_WINDOWS["char_counter_remaining"]
+    # canary 2.0.102220: the same reads after an add instead of a lea
+    assert add == lea | {"pattern": ["add r, i"] + lea["pattern"][1:]}
+
+
 # ---- the user menu's builder, with the menu of an unknown user on the same list
 
 KIND, ITEMS, COLLECT, DROP = 0x1000, 0x1100, 0x1300, 0x1400

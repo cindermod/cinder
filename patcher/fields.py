@@ -84,7 +84,10 @@ ALT_WINDOWS = {
                                         "lea r, m", "mov qword ptr m, r", "mov qword ptr m, i"], "at": 2, "what": "disp"}],
     # 2.0.101989: the render reads the kind and the remaining count up front (`mov ecx, [rcx];
     # mov rbx, [rsi + 8]`) and only then tests the kind
+    # canary 2.0.102220: the same with `add rdi, 0x10` in front instead of a lea
     "char_counter_remaining": [{"pattern": ["lea r, m", "mov r, dword ptr m", "mov r, qword ptr m",
+                                            "movupd r, xmmword ptr m"], "at": 2, "what": "disp"},
+                               {"pattern": ["add r, i", "mov r, dword ptr m", "mov r, qword ptr m",
                                             "movupd r, xmmword ptr m"], "at": 2, "what": "disp"}],
     # 2.0.101652: counter_state inlined, the props stored field by field
     "char_counter_upsell": [{"pattern": ["mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r",
