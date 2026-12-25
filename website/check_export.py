@@ -13,10 +13,14 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
 RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
-DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
+LINKS = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))
+DISCORD = LINKS['discord']
 
 
 LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
+CONTRIBUTING_LINKS = {'https://github.com/cindermod/cinder/' + page for page in (
+    'issues', 'issues/new/choose', 'discussions/categories/ideas', 'discussions/categories/show-and-tell',
+    'blob/develop/CONTRIBUTING.md', 'blob/develop/CODE_OF_CONDUCT.md', 'blob/develop/AGENTS.md')}
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',
@@ -164,7 +168,7 @@ def check_preview(preview=False):
         if parser.placeholders and not preview:
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','privacy.html','guide.html','builds.html','docs.html','learn.html'}
+                'contributing.html','security.html','privacy.html','guide.html','builds.html','docs.html','learn.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -202,6 +206,8 @@ def check_preview(preview=False):
                 if name.startswith('docs') and is_docs_link(link):
                     continue
                 if name == 'learn.html' and link in LEARN_LINKS:
+                    continue
+                if name == 'contributing.html' and (link in CONTRIBUTING_LINKS or link and link == LINKS['board']):
                     continue
                 if name == 'project.html' and target.scheme == 'https' and target.netloc in (
                         'github.com', 'inimi.dev', 'soulthread.dev'):

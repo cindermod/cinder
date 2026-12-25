@@ -28,6 +28,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 Cinder
               </a>
               <a href="/project#team">Contributors</a>
+              <a href="/contributing">Contribute</a>
               <a href="/install">Install</a>
               <a href="/security">Security</a>
               <a href="/privacy">Privacy</a>

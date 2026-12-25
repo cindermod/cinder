@@ -52,6 +52,9 @@ export default function Developers() {
           The <a href="/docs">plugin reference</a> has every field, hook and import, with a search. The rest is in the
           Cinder repository.
         </p>
+        <p>
+          Your plugin works, or you’d like to help with something else? <a href="/contributing">All ways to help Cinder</a>
+        </p>
         <div className="dev-links">
           <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">
             The plugin guide in one file

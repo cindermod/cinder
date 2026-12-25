@@ -526,6 +526,17 @@ nav .install-link:hover { background:#ffd094 }
 .plugin-api > div { display:grid; grid-template-columns:26% 1fr; gap:15px; padding:22px 0; border-top:1px solid var(--line) }
 .plugin-api dt { font-weight:700; font-size:1.1rem }
 .plugin-api dd { color:var(--sub) }
+.contributing .thanks { margin-top:16px; color:var(--text); font-weight:650; font-size:1.08rem }
+.ways { margin:0; padding:0; list-style:none; counter-reset:way; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:18px }
+.ways li { counter-increment:way; display:flex; flex-direction:column; padding:22px 24px 14px; border-radius:14px; background:var(--panel); border:1px solid var(--line) }
+.ways h3 { font-size:1.2rem; letter-spacing:-.02em }
+.ways h3::before { content:counter(way) "  "; color:var(--peach); white-space:pre }
+.ways .go { display:flex; flex-wrap:wrap; gap:0 22px; margin-block:auto 0 }
+.ways .go a { display:inline-flex; align-items:center; min-height:44px; font-weight:650 }
+.expect { padding-left:20px; list-style:disc; max-width:67ch }
+.expect li { margin-block:12px }
+.contributing .actions { justify-content:flex-start }
+#last .help { margin-top:26px }
 .dev-links { display:flex; flex-wrap:wrap; gap:0 24px }
 .dev-links a { display:inline-flex; min-height:44px; align-items:center }
 @media(max-width:990px) {
