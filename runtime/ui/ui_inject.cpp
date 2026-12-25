@@ -247,6 +247,7 @@ EntityReadFn g_entity_read = nullptr;
 std::mutex g_draft_mu;
 std::string g_draft;
 void (*g_draft_listener)(bool empty) = nullptr;
+void (*g_box_listener)(uint64_t channel, const std::string& text) = nullptr;   // UI thread, each chat bar build
 constexpr size_t kStateText = 0x30, kHandleTypeId = 0x10;
 size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: +0x1848)
 // The RichTextState TypeId Entity::read checks against (its pcmpeqb operand). The handle at
@@ -392,6 +393,9 @@ void write_pending_replace(void* pane, uint64_t cx) {
     }
 }
 
+struct PaneChannel { bool ok; uint8_t tag; uint64_t id; };
+PaneChannel pane_channel(const uint8_t* pane);
+
 void read_draft(void* pane, uint64_t cx) {
     if (!g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
@@ -408,6 +412,10 @@ void read_draft(void* pane, uint64_t cx) {
         g_entity_read = nullptr;
         text.clear();
         vp_log("ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off");
+    }
+    if (g_box_listener) {   // (0: not known, and from now on nothing is)
+        const PaneChannel pc = pane_channel((const uint8_t*)pane);
+        if (!ok || (pc.ok && pc.tag == 1)) g_box_listener(ok ? pc.id : 0, text);
     }
     // Empty as the chat bar props mean it: nothing but whitespace.
     auto blank = [](const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; };
@@ -450,7 +458,6 @@ bool g_pane_layout_bad = false;   // UI thread only
 
 // The pane's Option<ChannelId> as read (ok false: not read, or a fault). A function of its own so
 // that nothing read_channel uses afterwards is written inside the guard (core/seh.h).
-struct PaneChannel { bool ok; uint8_t tag; uint64_t id; };
 PaneChannel pane_channel(const uint8_t* pane) {
     SEH_TRY {
 #ifdef __linux__
@@ -995,6 +1002,16 @@ bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
     if (!g_entity_read || !pane || !cx || !read_draft_raw((void*)pane, cx, &p, &n)) return false;
     out->assign(n, '\0');
     return copy_guarded(out->data(), p, n);
+}
+
+// fn gets the channel and the text of each message box as its chat bar is built (UI thread); channel 0
+// once the box can't be read any more.
+void ui_inject_set_box_listener(void (*fn)(uint64_t channel, const std::string& text)) { g_box_listener = fn; }
+
+// The channel of a ChatPaneView, 0 when it has none or isn't that view.
+uint64_t ui_inject_pane_channel(const void* pane) {
+    const PaneChannel pc = pane ? pane_channel((const uint8_t*)pane) : PaneChannel{};
+    return pc.ok && pc.tag == 1 ? pc.id : 0;
 }
 
 std::string ui_inject_draft() {

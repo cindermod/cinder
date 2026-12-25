@@ -17,10 +17,12 @@
 // Phoenix's answer. The checks on the message's request hold for a picked GIF, as ever.
 #include <windows.h>
 #include "core/seh.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 #include "MinHook.h"
 #include "core/symbols.h"
 #include "core/enter_guard.h"
@@ -35,6 +37,8 @@ int cinder_js_pre_send(const std::string& text, uint64_t channel_id);      // co
 void cinder_set_composer_at_enter(bool on);                                // core/js.cpp
 bool ui_inject_box_text(const void* handle, void* app, std::string* out);  // ui/ui_inject.cpp
 bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out);
+uint64_t ui_inject_pane_channel(const void* pane);
+void ui_inject_set_box_listener(void (*fn)(uint64_t channel, const std::string& text));
 
 namespace {
 
@@ -51,6 +55,47 @@ const void* g_change_ret = nullptr;
 // The submit hook is in. Without it a command that goes past Phoenix's pickers would be posted, so then
 // the hooks below change nothing.
 std::atomic<bool> g_submit_in{false};
+
+// A command chosen from Phoenix's own list, by channel (UI thread only): the box then shows whose it is
+// and what it asks for, so Enter is Phoenix's, also when one of Cinder's has the same name. It holds while
+// the box starts with that name.
+struct Picked { uint64_t channel; std::string name; };
+std::vector<Picked> g_picked;
+bool g_submitted = false;   // submit_classify was asked since it was last set to false (UI thread only)
+constexpr size_t kMostPicked = 32;
+
+// "/name" at the start of a text, "" when it starts otherwise.
+std::string first_word(const std::string& s) {
+    const size_t i = enter_start(s);
+    if (i >= s.size() || s[i] != '/') return {};
+    size_t e = i;
+    while (e < s.size() && !enter_space(s, e)) e++;
+    return s.substr(i, e - i);
+}
+
+void unpick(uint64_t channel) { std::erase_if(g_picked, [&](const Picked& p) { return p.channel == channel; }); }
+
+void pick(uint64_t channel, const std::string& text) {
+    std::string name = first_word(text);
+    if (!channel || name.size() < 2) return;
+    unpick(channel);
+    if (g_picked.size() >= kMostPicked) g_picked.erase(g_picked.begin());
+    g_picked.push_back({channel, std::move(name)});
+}
+
+// channel 0: in any of them
+bool picked(uint64_t channel, const std::string& text) {
+    if (g_picked.empty()) return false;
+    const std::string name = first_word(text);
+    return std::any_of(g_picked.begin(), g_picked.end(), [&](const Picked& p) { return (!channel || p.channel == channel) && p.name == name; });
+}
+
+// Each time a chat bar is built: a box that starts otherwise (sent, emptied, typed anew) has no chosen command.
+void box_drawn(uint64_t channel, const std::string& text) {
+    if (g_picked.empty()) return;
+    if (!channel) g_picked.clear();   // boxes can't be read any more
+    else if (!picked(channel, text)) unpick(channel);
+}
 
 bool read_text(const char* t, size_t n, std::string* out) {
     SEH_TRY {
@@ -73,6 +118,7 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
         if (other.fetch_add(1) < 5) vp_log("composer: not Enter in the message box (a picked GIF), left to Phoenix");
         return g_orig(out, client, channel, text, len, a6, a7);
     }
+    g_submitted = true;
     std::string all;
     // All of it, whatever its length: the plugins' checks below hold for a long message too.
     bool have = out && text && channel && len > 0 && read_text(text, len, &all);
@@ -94,7 +140,7 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
         return keep(out);
     };
     size_t i = have ? enter_start(all) : 0;
-    if (!have || i >= all.size() || all[i] != '/') return to_phoenix();
+    if (!have || i >= all.size() || all[i] != '/' || picked(channel, all)) return to_phoenix();
     // Only "/..." of a length Discord takes as a message is run as a command.
     if (enter_characters(all) > kEnterMaxCharacters) return cinder_js_too_long_command(all) ? keep(out) : to_phoenix();
     int ran = cinder_js_run_command(all, channel);
@@ -123,7 +169,7 @@ bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
     static std::atomic<int> seen{0};
     if (i < d.size() && d[i] == '/' && seen.fetch_add(1) < 5)
         vp_log("composer: Enter on \"/...\", %zu bytes", d.size());
-    if (i < d.size() && d[i] == '/' && cinder_js_has_command(d)) {
+    if (i < d.size() && d[i] == '/' && !picked(0, d) && cinder_js_has_command(d)) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, sent as typed");
         return false;
@@ -180,20 +226,43 @@ uint64_t __fastcall picker_move_hook(uint8_t* pane, int64_t delta, uint64_t cx) 
 
 uint64_t __fastcall picker_enter_hook(uint8_t* pane, void* window, uint64_t cx) {
     std::string text;
-    uint64_t row = 0;
+    uint64_t row = 0, channel = 0;
     if (g_submit_in && pane && lists_commands(pane, &row) && ui_inject_pane_text(pane, cx, &text)) {
+        channel = ui_inject_pane_channel(pane);
         const bool chosen = !text.empty() && text == g_moved_text && row == g_moved_row;
         g_moved_text.clear();
         const size_t i = enter_start(text);
         if (!chosen && i < text.size() && text[i] == '/' && cinder_js_has_command(text)) {
             const bool ok = highlight_nothing(pane);
+            if (ok) { unpick(channel); channel = 0; }
             static std::atomic<int> logged{0};
             if (logged.fetch_add(1) < 5)
                 vp_log("composer: Cinder command, the command picker's row %s", ok ? "skipped" : "could not be skipped");
         }
     }
-    return g_orig_enter(pane, window, cx);
+    g_submitted = false;
+    const uint64_t r = g_orig_enter(pane, window, cx);
+    // No send: a row was chosen, and its name is in the box.
+    if (channel && !g_submitted && ui_inject_pane_text(pane, cx, &text)) pick(channel, text);
+    return r;
 }
+
+#ifdef __linux__
+// Every row chosen with Enter, Tab or a click ends in picker_accept (elsewhere a command chosen with Tab or
+// a click isn't noticed yet). It is asked for all pickers, so only a box that held nothing but the
+// start of a command counts: a name or an emoji chosen behind Cinder's "/hi " leaves the command Cinder's.
+// The query's text and length, what is known of the row, the window and the context (on the stack) go on as they came.
+using PickerAccept = uint64_t (__fastcall*)(uint8_t* pane, void* row, uint64_t query, uint64_t query_len, void* how, void* window, uint64_t cx);
+PickerAccept g_orig_accept = nullptr;
+
+uint64_t __fastcall picker_accept_hook(uint8_t* pane, void* row, uint64_t query, uint64_t query_len, void* how, void* window, uint64_t cx) {
+    std::string before, after;
+    const bool command = g_submit_in && pane && ui_inject_pane_text(pane, cx, &before) && !before.empty() && first_word(before) == before;
+    const uint64_t r = g_orig_accept(pane, row, query, query_len, how, window, cx);
+    if (command && ui_inject_pane_text(pane, cx, &after)) pick(ui_inject_pane_channel(pane), after);
+    return r;
+}
+#endif
 
 // Both or neither: without the arrow keys a bot command with a Cinder command's name could no longer be
 // chosen with the keyboard.
@@ -213,7 +282,15 @@ void picker_install() {
     if (st == MH_OK) st = cinder_enable_hook(move);
     if (st == MH_OK) st = cinder_enable_hook(enter);
     if (st != MH_OK) cinder_hooks_unit_fail();
+    if (st == MH_OK) ui_inject_set_box_listener(&box_drawn);
     vp_log("composer: Enter in the command picker @ +%#llx: %s", (unsigned long long)(enter - cinder_exe_base()), MH_StatusToString(st));
+#ifdef __linux__
+    if (st != MH_OK) return;
+    uint8_t* accept = cinder_symbol_opt("picker_accept");
+    MH_STATUS sa = accept ? MH_CreateHook(accept, (void*)&picker_accept_hook, (void**)&g_orig_accept) : MH_ERROR_NOT_EXECUTABLE;
+    if (sa == MH_OK) sa = cinder_enable_hook(accept);
+    vp_log("composer: a command chosen with Tab or a click: %s", accept ? MH_StatusToString(sa) : "not found on this build, one of Cinder's with the same name goes first");
+#endif
 }
 
 }  // namespace

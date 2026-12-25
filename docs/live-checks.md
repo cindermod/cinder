@@ -381,6 +381,8 @@ says "ready" for "Slash commands and checks at Enter" first; if not, stop here.
    Also in a server with bots, while Discord's command list is open with one of its entries marked: the log says
    "Cinder command, the command picker's row skipped", and nothing goes to the bot. Then the same text with the
    arrow keys down and up before Enter: the marked entry is taken.
+   If a bot has a command with the name of one of Cinder's: choose it with Tab, then with a click, and press Enter.
+   It goes to the bot each time. Typed in full, the name runs Cinder's.
 3. `/hi @` and the first letters of a name, with the list of names open: Enter completes the name and
    runs nothing. The next Enter runs the command. The same with `#` and a channel, `:` and an emoji.
 4. ShowHiddenChannels on, in a channel you can't see: Enter keeps the text in the box. Its note comes with the next

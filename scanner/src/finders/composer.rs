@@ -25,6 +25,9 @@
 //!     closed), picker_index (the marked row) and picker_kind (the character that opened it), which must be
 //!     the same in both and in the pane's send. The runtime writes a row past the last one, and picker_enter
 //!     must then take its own "no row" way: close the picker and call the pane's send (`picker_ends`).
+//!   - picker_accept: `f(&mut ChatPaneView, row, query ptr, query len, &how, &mut Window, &mut Context)`, the last
+//!     on the stack: what puts a chosen row into the box, for Enter, Tab and a click. The one call with these
+//!     in the function that picker_enter gives a marked row to (`accepts`, `takes_row`).
 //!
 //! The text in the box (runtime/ui/ui_inject.cpp):
 //!
@@ -57,7 +60,7 @@ const RESET_SLOT: i64 = 0x18;
 /// pane: the chat pane's send; composer: the box's handle in the pane, as autocomplete_enter gets it.
 struct Enter { classify: u64, classify_ret: u64, picker: u64, picker_ret: u64, pane: u64, composer: i64 }
 /// The command picker; its offsets in the pane.
-struct Pick { enter: u64, step: u64, state: i64 }
+struct Pick { enter: u64, step: u64, accept: Option<u64>, state: i64 }
 struct Text { type_id: u64, set_text: u64, clone: u64, drop: u64, composer: i64 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -68,6 +71,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "autocomplete_enter_ret" => enter(s)?.picker_ret,
         "picker_enter" => pick(s)?.enter,
         "picker_move" => pick(s)?.step,
+        "picker_accept" => match pick(s)?.accept { Some(f) => f, None => miss!("the marked row's way into the box is not as expected") },
         "rich_text_type_id" => text(s)?.type_id,
         "rich_text_set_text" => text(s)?.set_text,
         "entity_handle_clone" => text(s)?.clone,
@@ -156,13 +160,16 @@ fn arguments(ins: &[Ins]) -> usize {
 }
 
 /// Whether a function reads above its frame: an argument on the stack.
-fn stack_arguments(ins: &[Ins]) -> bool {
+fn stack_arguments(ins: &[Ins]) -> bool { !stack_places(ins).is_empty() }
+
+/// Where a function reads above its frame: 8 is its first argument on the stack (0 the return address).
+fn stack_places(ins: &[Ins]) -> BTreeSet<i64> {
     let frame: i64 = ins[..first_call(ins)].iter().take_while(|x| !x.mnemonic.starts_with('j')).map(|x| match x.mnemonic.as_str() {
         "push" => 8,
         "sub" => x.op_str.strip_prefix("rsp, ").and_then(parse_int).unwrap_or(0),
         _ => 0,
     }).sum();
-    ins.iter().filter_map(|x| rmatch(r".*\[rsp \+ (0x[0-9a-f]+|\d)\]", &x.op_str)).filter_map(|m| parse_int(&m[1])).any(|o| o >= frame)
+    ins.iter().filter_map(|x| rmatch(r".*\[rsp \+ (0x[0-9a-f]+|\d)\]", &x.op_str)).filter_map(|m| parse_int(&m[1])).filter(|&o| o >= frame).map(|o| o - frame).collect()
 }
 
 /// Whether `ins` hands its five arguments on to `f` as they came, once, and returns the first.
@@ -428,6 +435,13 @@ fn pick(s: &Scan) -> R<Arc<Pick>> {
             hits.insert(f);
         }
         let enter = one(hits, &format!("picker_enter ({})", why.join("; ")))?;
+        let accept = match chooses(&s.lx_body(enter, None)?, state) {
+            Some(f) => match accepts(&s.lx_body(f, None)?, state) {
+                Some(a) if takes_row(&s.lx_body(a, None)?, native::symbol(s, "ui_update_entity")?, e.composer) => Some(a),
+                _ => None,
+            },
+            None => None,
+        };
         let (mut hits, mut why) = (BTreeSet::new(), Vec::new());
         for thunk in entries(s, enter)? {
             for at in s.qword_hits(thunk) {
@@ -441,7 +455,7 @@ fn pick(s: &Scan) -> R<Arc<Pick>> {
                 hits.insert(step);
             }
         }
-        Ok(Pick { enter, step: one(hits, &format!("picker_move ({})", why.join("; ")))?, state })
+        Ok(Pick { enter, step: one(hits, &format!("picker_move ({})", why.join("; ")))?, accept, state })
     })
 }
 
@@ -492,6 +506,46 @@ fn picker_ends(ins: &[Ins], state: i64) -> Option<u64> {
     let sends = rmatch(r"r\w+$", &end[last].op_str).is_some()
         && arg(end, last, "rdi") == Some(pane.as_str()) && arg(end, last, "rsi") == Some(window.as_str()) && arg(end, last, "rdx") == Some(cx.as_str());
     sends.then(|| parse_int(&ask.op_str).map(|v| v as u64)).flatten()
+}
+
+/// What picker_enter gives an open picker with a usable row to: `f(pane, window, context)`, the call its
+/// test of the marked row jumps to (see `picker_ends`).
+fn chooses(ins: &[Ins], state: i64) -> Option<u64> {
+    let usable = picker_ends(ins, state)?;
+    let head = &ins[..first_call(ins)];
+    let (pane, window, cx) = (kept(head, "rdi")?, kept(head, "rsi")?, kept(head, "rdx")?);
+    let ask = ins.iter().position(|x| is(x, "call", &format!("{usable:#x}")))?;
+    let to = parse_int(&ins.get(ask + 2)?.op_str)?;
+    let arm = &ins[ins.iter().position(|x| x.address == to as u64)?..];
+    let k = first_call(arm);
+    let ok = arg(arm, k, "rdi") == Some(pane.as_str()) && arg(arm, k, "rsi") == Some(window.as_str()) && arg(arm, k, "rdx") == Some(cx.as_str());
+    ok.then(|| parse_int(&arm.get(k)?.op_str).map(|v| v as u64)).flatten()
+}
+
+/// In `f(pane, window, context)` of the marked row: the one call that gets the pane, a row on this
+/// function's stack, the window in r9 and the context on the stack.
+fn accepts(ins: &[Ins], state: i64) -> Option<u64> {
+    let head = &ins[..first_call(ins)];
+    let (pane, window, cx) = (kept(head, "rdi")?, kept(head, "rsi")?, kept(head, "rdx")?);
+    if !is(head.iter().find(|x| x.mnemonic == "cmp")?, "cmp", &format!("dword ptr [rdi + {state:#x}], 2")) || arguments(&no_jumps(head)) != 3 { return None; }
+    let hits: BTreeSet<u64> = (0..ins.len()).filter(|&k| ins[k].mnemonic == "call").filter(|&k| {
+        let since = ins[..k].iter().rposition(|x| x.mnemonic == "call").map_or(0, |c| c + 1);
+        let row = arg(ins, k, "rsi").and_then(|r| if r.starts_with('[') { Some(r) } else { ins[..k].iter().rev().find_map(|x| x.op_str.strip_prefix(&format!("{r}, ")).filter(|_| x.mnemonic == "lea")) });
+        arg(ins, k, "rdi") == Some(pane.as_str()) && row.is_some_and(|r| stack(r).is_some()) && arg(ins, k, "r9") == Some(window.as_str())
+            && ["rdx", "rcx", "r8"].iter().all(|r| arg(ins, k, r).is_some())
+            && ins[since..k].iter().any(|x| is(x, "mov", &format!("qword ptr [rsp], {cx}")))
+    }).filter_map(|k| parse_int(&ins[k].op_str).map(|v| v as u64)).collect();
+    one(hits, "the marked row's way into the box").ok()
+}
+
+/// `f(pane, row, query ptr, query len, how, window, context)`: six arguments in registers, one and only
+/// one on the stack, no floating point ones; it updates the pane's message box.
+fn takes_row(ins: &[Ins], update: u64, composer: i64) -> bool {
+    let head = &ins[..first_call(ins)];
+    let Some(pane) = kept(head, "rdi") else { return false };
+    let to_update = format!("{update:#x}");
+    arguments(head) == 6 && stack_places(ins) == BTreeSet::from([8]) && !head.iter().any(|x| x.op_str.contains("xmm"))
+        && (0..ins.len()).any(|k| is(&ins[k], "call", &to_update) && arg(ins, k, "rsi") == Some(&format!("[{pane} + {composer:#x}]")))
 }
 
 /// `bool f(&state)`, a leaf: false for a row that is not below the count.
@@ -924,6 +978,34 @@ mod tests {
         assert!(none_past_the_last(&code(USABLE)));
         for (from, to) in [("jae", "ja"), ("[rdi + 0x48]", "[rdi + 0x40]"), ("xor eax, eax", "mov al, 1")] {
             assert!(!none_past_the_last(&code(&USABLE.replacen(from, to, 1))), "{from} -> {to}");
+        }
+    }
+
+    /// 2.0.101989's function for the marked row (picker_enter's `choose`), shortened.
+    const MARKED_ROW: &str = "push rbx; sub rsp, 0x348; mov r14, rdx; mov r15, rdi; cmp dword ptr [rdi + 0x980], 2; je @end; mov rbx, rsi; lea r12, [r15 + 0x980]; \
+        mov rdi, r12; call 0x14019957; lea rsi, [rsp + 0xe8]; mov rdi, r15; mov rdx, r14; call 0xea2c11a; lea rsi, [rsp + 0xe8]; mov rdi, r15; mov rdx, rbx; \
+        mov rcx, r14; call 0xe999de7; lea r12, [rsp + 0x218]; mov rdi, r12; call 0x1000000; mov rdx, qword ptr [rsp + 0xc8]; mov rcx, qword ptr [rsp + 0xd0]; \
+        mov qword ptr [rsp], r14; lea r8, [rsp + 0x10]; mov rdi, r15; mov rsi, r12; mov r9, rbx; call 0xea2a347; end: add rsp, 0x348; ret";
+    /// 2.0.101989's picker_accept, its head and one of its updates of the box.
+    const TAKES: &str = "push rbp; push r15; push r14; push r13; push r12; push rbx; sub rsp, 0x128; mov r13, r9; mov qword ptr [rsp + 0x30], r8; mov rbx, rsi; \
+        mov r12, rdi; mov r15, qword ptr [rsp + 0x160]; mov qword ptr [rsp + 0x58], rdx; mov qword ptr [rsp + 0x60], rcx; mov rdx, r15; call 0xea2c11a; \
+        lea rsi, [r12 + 0x1a90]; mov rdi, r15; call 0x16698000; ret";
+
+    #[test]
+    fn a_chosen_row_goes_into_the_box_in_one_place() {
+        assert_eq!(chooses(&code(ENTER), 0x980), Some(0xea2cf42));
+        assert_eq!(chooses(&code(&ENTER.replacen("choose: mov rdi, r15; mov rsi, r14", "choose: mov rdi, r15; mov rsi, rbx", 1)), 0x980), None);
+        assert_eq!(accepts(&code(MARKED_ROW), 0x980), Some(0xea2a347));
+        for (from, to) in [("mov qword ptr [rsp], r14", "mov qword ptr [rsp], r13"), ("mov r9, rbx", "mov r9, r14"), ("mov rdi, r15; mov rsi, r12", "mov rdi, r13; mov rsi, r12"),
+                           ("lea r12, [rsp + 0x218]", "lea r12, [r15 + 0x218]"), ("lea r8, [rsp + 0x10]", "nop"), ("[rdi + 0x980], 2", "[rdi + 0x910], 2")] {
+            assert!(MARKED_ROW.contains(from), "{from}");
+            assert_eq!(accepts(&code(&MARKED_ROW.replacen(from, to, 1)), 0x980), None, "{from} -> {to}");
+        }
+        assert!(takes_row(&code(TAKES), 0x16698000, 0x1a90));
+        for (from, to) in [("[rsp + 0x160]", "[rsp + 0x168]"), ("mov qword ptr [rsp + 0x58], rdx", "mov rax, qword ptr [rsp + 0x168]"), ("mov r13, r9", "nop"),
+                           ("[r12 + 0x1a90]", "[r12 + 0x1a58]"), ("mov rbx, rsi", "movss dword ptr [rsp + 8], xmm0")] {
+            assert!(TAKES.contains(from), "{from}");
+            assert!(!takes_row(&code(&TAKES.replacen(from, to, 1)), 0x16698000, 0x1a90), "{from} -> {to}");
         }
     }
 

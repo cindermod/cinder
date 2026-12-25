@@ -294,8 +294,13 @@ way: the picker closes, `pane_send` runs, and `submit_classify` gets the text as
 other function sees the index, because the state is dropped right there. Nothing of Phoenix's is called with
 arguments of ours, and no code path is new to Phoenix.
 
-**A bot command chosen on purpose still works:** with the arrow keys and Enter, with Tab, or with a click, also
-when it has the same name as a Cinder command. A name that is only begun (`/prev`) is no Cinder command, so Enter
+**A bot command chosen from the list stays the bot's,** also when it has the same name as a Cinder command. The
+choice only puts the command into the box, and a second Enter sends it: `submit_classify` then gets `/track` or
+`/track query:lamp`, which reads like Cinder's own `/track`. So the hook notes, for the box's channel, the name of the
+command that was chosen, and leaves Enter to Phoenix while the box starts with that name. Typed anew in full, it is
+Cinder's again. Seen where: Enter on every system, Tab and a click on Linux (`picker_accept`, section 9.2). Where a
+choice isn't seen, Cinder's command with that name runs. A space typed after the full name makes Phoenix show the
+bot's command too; that is no choice from the list, and Cinder's runs. A name that is only begun (`/prev`) is no Cinder command, so Enter
 chooses the highlighted row as always. One case changes: when a bot command begins with the full name of a Cinder
 command (`/preview` and a bot's `/previewer`), Enter on the typed `/preview` runs Cinder's.
 
@@ -363,11 +368,17 @@ The same code as on Windows (section 8), found the same way: `pane_send` looks a
 | `picker_enter`, entry 6 | `0xeafcbd6` | `0xea2cabc` |
 | `picker_move`, entry 5 | `0xeafc4c4` | `0xea2c3aa` |
 | the table | `0x1a500ae0` | `0x1ad6e4c8` |
+| `picker_accept` | `0xeafa484` | `0xea2a347` |
 | state, index, kind | `+0x910`, `+0x9b8`, `+0x9c0` | `+0x980`, `+0xa28`, `+0xa30` |
 
 The finder follows `picker_enter` for a row past the last one: the copy of the row is skipped, `usable`
 (`0x140190c8`) answers false, the state is dropped and set to closed, and the last call is the pane's send with
 the same three arguments. Any other shape is a miss, and then neither hook goes in.
+
+`picker_accept` `(pane, row, query ptr, query len, how, window, context)`, the context on the stack, puts a chosen row
+into the box, for all pickers. `picker_enter` and Tab reach it through one function (`0xea2cf42`), three click handlers
+call it themselves. A row counts as a chosen command only if the box held nothing but the start of a command before
+(section 8): a name chosen behind `/hi ` changes nothing. Without it, only a choice made with Enter is seen.
 
 ### 9.3 What `autocomplete_enter` asks
 
@@ -388,6 +399,8 @@ Phoenix would post the command, so they then change nothing (`g_submit_in`).
 
 - `/hi` (a CustomCommands tag) with Discord's command list open and a bot's row marked: only the tag's words were
   sent, and the box was empty. After arrow keys the marked bot command was taken, as without Cinder.
+- A bot's `/track` with a required option beside a tag of the same name: chosen from the list with the arrow keys or
+  Tab, filled in and sent, it went to the bot. `/track` typed in full ran the tag.
 - `/hi @Mari` with the names open: the first Enter completed the name, the second ran the command.
 - A message a plugin cancelled stayed with its text, reply and file, and went out once after the word was gone.
 - A picked GIF was sent once with `/hi` in the box, and `/hi` stayed there.

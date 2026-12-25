@@ -241,6 +241,7 @@ GROUPS = [
         ("autocomplete_enter_ret", "l", ""),
         ("picker_enter", "wl", ""),                    # Enter with a row of the "/" picker highlighted
         ("picker_move", "wl", ""),
+        ("picker_accept", "l", ""),                    # a row of any picker chosen: Enter, Tab or a click
         ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
@@ -399,6 +400,7 @@ LINUX_RUST_ONLY = (
     "autocomplete_enter_ret",
     "picker_enter",
     "picker_move",
+    "picker_accept",
     "rich_text_type_id",
     "rich_text_set_text",
     "entity_handle_clone",

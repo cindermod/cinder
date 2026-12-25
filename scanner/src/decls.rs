@@ -137,6 +137,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("autocomplete_enter_ret", 12, false),
     ("picker_enter", 12, false),
     ("picker_move", 12, false),
+    ("picker_accept", 12, false),
     ("menu_user_build", 13, false),
     ("menu_user_collect", 13, false),
     ("menu_user_kind_build", 13, false),

@@ -171,6 +171,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("autocomplete_enter_ret", "composer", composer::symbol),
     ("picker_enter", "composer", composer::symbol),
     ("picker_move", "composer", composer::symbol),
+    ("picker_accept", "composer", composer::symbol),
     ("rich_text_type_id", "composer", composer::symbol),
     ("rich_text_set_text", "composer", composer::symbol),
     ("entity_handle_clone", "composer", composer::symbol),
@@ -555,11 +556,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_141() {
+    fn symbols_are_unique_and_142() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
     }
 }

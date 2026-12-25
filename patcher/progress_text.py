@@ -217,6 +217,7 @@ DESCRIPTIONS = {
     "autocomplete_enter_ret": "Enter in the lists, part 2",
     "picker_enter": "Enter in the command picker",
     "picker_move": "arrow keys in the command picker",
+    "picker_accept": "choosing in the command picker",
     "composer_sticker_draft": "the picked sticker's check",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",

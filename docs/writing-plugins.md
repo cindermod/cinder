@@ -763,7 +763,9 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
   values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name
   typed in full, also while Phoenix's command picker highlights another one (it matches loosely:
-  `/preview a` lists `/mix`). The bot's command is still there with the arrow keys, Tab or a click.
+  `/preview a` lists `/mix`). The bot's command is still there with the arrow keys, Tab or a click,
+  and what is chosen like that goes to the bot. (On Windows, one with exactly the name of Cinder's has to be
+  chosen with Enter: a choice with Tab or a click isn't noticed there yet.)
   On a build where Cinder's log says "a highlighted bot command goes first", Enter picks the
   highlighted row instead, and a space after the name does not change that: press Escape first.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins

@@ -47,6 +47,9 @@ bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
     return true;
 }
 
+uint64_t ui_inject_pane_channel(const void*) { return 0; }   // (chosen commands: composer_native_test)
+void ui_inject_set_box_listener(void (*)(uint64_t, const std::string&)) {}
+
 static uint64_t& index_() { return *(uint64_t*)(g_pane + kIndex); }
 static uint32_t& state_() { return *(uint32_t*)(g_pane + kState); }
 static uint32_t& kind_() { return *(uint32_t*)(g_pane + kKind); }

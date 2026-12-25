@@ -1,8 +1,8 @@
 // The submit hook of the message box (ui/composer.cpp) without Phoenix: a text over 4000 characters that
 // starts one of Cinder's commands stays in the box, wherever the command starts; any other goes to
 // Phoenix as it came. Plugins are asked about a message of any length. Only the message box's own Enter
-// is answered: a GIF picked in the picker, and another text box's Enter, get Phoenix's answer. Symbols,
-// MinHook and JS are stubbed below.
+// is answered: a GIF picked in the picker, and another text box's Enter, get Phoenix's answer. A bot's command
+// chosen from Phoenix's list is the bot's, whatever its name. Symbols, MinHook and JS are stubbed below.
 //   sh test/composer_native_test.sh   (from runtime/; Linux)
 #include <MinHook.h>
 #include <cstdarg>
@@ -28,7 +28,15 @@ static int g_pre = 0;
 
 void vp_log(const char*, ...) {}
 uint8_t* cinder_exe_base() { return g_submit; }
+// The command picker of the pane, off at first.
+static bool g_picker = false;
+static uint8_t g_enter[16], g_move[16], g_accept[16];
+static const char* g_missing = "";
 uint8_t* cinder_symbol_opt(const char* name) {
+    if (!strcmp(name, g_missing)) return nullptr;
+    if (g_picker && !strcmp(name, "picker_enter")) return g_enter;
+    if (g_picker && !strcmp(name, "picker_move")) return g_move;
+    if (g_picker && !strcmp(name, "picker_accept")) return g_accept;
     return !strcmp(name, "submit_classify") ? g_submit : !strcmp(name, "autocomplete_enter") ? g_change
         : !strcmp(name, "submit_classify_ret") ? g_submit_ret_at : !strcmp(name, "autocomplete_enter_ret") ? g_change_ret_at : nullptr;
 }
@@ -43,8 +51,16 @@ void cinder_set_composer_at_enter(bool) {}
 static std::string g_box;   // the box Enter was pressed in
 static bool g_box_read = true;
 bool ui_inject_box_text(const void*, void*, std::string* out) { if (g_box_read) *out = g_box; return g_box_read; }
-bool ui_inject_pane_text(const void*, uint64_t, std::string*) { return false; }
-int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
+constexpr uint64_t kHere = 100000000000000001ull, kThere = 100000000000000002ull;
+struct alignas(8) Pane { uint8_t rest[0x100]{}; uint32_t state = 2, kind = '/'; uint64_t row = 0, channel = kHere; } g_pane;
+static void (*g_drawn)(uint64_t, const std::string&) = nullptr;
+bool ui_inject_pane_text(const void* pane, uint64_t, std::string* out) { if (g_box_read && pane == &g_pane) *out = g_box; return g_box_read && pane == &g_pane; }
+uint64_t ui_inject_pane_channel(const void* pane) { return pane == &g_pane ? g_pane.channel : 0; }
+void ui_inject_set_box_listener(void (*fn)(uint64_t, const std::string&)) { g_drawn = fn; }
+int64_t cinder_field_opt(const char* name, int64_t absent) {
+    if (!g_picker) return absent;
+    return !strcmp(name, "picker_state") ? 0x100 : !strcmp(name, "picker_index") ? 0x108 : !strcmp(name, "picker_kind") ? 0x104 : absent;
+}
 
 // Phoenix's own: what it was given is what would be sent.
 static std::string g_sent;
@@ -65,9 +81,32 @@ static int g_change_asked = 0;
 static bool __fastcall change_orig(void*, void*, void*) { g_change_asked++; return g_has_change; }
 
 static std::map<void*, void*> g_hooks;
+// Phoenix's picker. A chosen row goes into the box through accept; with no row to choose, Enter closes the
+// picker and sends.
+using accept_t = uint64_t(__fastcall*)(uint8_t*, void*, uint64_t, uint64_t, void*, void*, uint64_t);
+using enter_t = uint64_t(__fastcall*)(uint8_t*, void*, uint64_t);
+static std::string g_row;   // the marked row's text for the box
+static void box_enter();
+static uint64_t __fastcall accept_orig(uint8_t* pane, void* row, uint64_t q, uint64_t n, void* how, void* window, uint64_t cx) {
+    CHECK(pane == (uint8_t*)&g_pane && row == &g_row && q == 2 && n == 3 && how == (void*)4 && window == (void*)5 && cx == 7);
+    g_box = g_row;
+    return 0x1122334455667788;
+}
+static uint64_t choose() {
+    g_pane.state = 2;
+    void* f = g_hooks.count(g_accept) ? g_hooks[g_accept] : (void*)&accept_orig;
+    return ((accept_t)f)((uint8_t*)&g_pane, &g_row, 2, 3, (void*)4, (void*)5, 7);
+}
+static uint64_t __fastcall enter_orig(uint8_t*, void*, uint64_t) {
+    if (g_pane.row == 0) choose();
+    else { g_pane.state = 2; box_enter(); }
+    return 1;
+}
+static uint64_t __fastcall move_orig(uint8_t*, int64_t, uint64_t) { return 1; }
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
     g_hooks[target] = detour;
-    *orig = target == g_submit ? (void*)&submit_orig : (void*)&change_orig;
+    *orig = target == g_submit ? (void*)&submit_orig : target == g_enter ? (void*)&enter_orig : target == g_move ? (void*)&move_orig
+        : target == g_accept ? (void*)&accept_orig : (void*)&change_orig;
     return MH_OK;
 }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
@@ -88,7 +127,7 @@ static uint8_t* g_from = nullptr;
 static void* __fastcall note_submit(void* out, void*, uint64_t, const char*, size_t, uint64_t, uint64_t) { g_from = (uint8_t*)_ReturnAddress(); return out; }
 static bool __fastcall note_change(void*, void*, void*) { g_from = (uint8_t*)_ReturnAddress(); return false; }
 CALLER static void box_submit(submit_t f, void* out, const std::string& t) {
-    f(out, nullptr, 100000000000000001ull, t.data(), t.size(), 6, 7);
+    f(out, nullptr, g_pane.channel, t.data(), t.size(), 6, 7);
     g_asked += 1;
 }
 CALLER static void gif_submit(submit_t f, void* out, const std::string& t) {   // a GIF picked in the picker
@@ -117,6 +156,114 @@ static bool phoenix_gets(const std::string& text) {
     bool taken = box_change((change_t)g_hooks.at(g_change));
     CHECK(taken == (g_change_asked > before));
     return taken;
+}
+
+// Enter in the message box: the picker's while it is open, else the box's own change, then the send. "" when
+// nothing left, else what went to Phoenix ("bot: ") or what Cinder ran ("cinder: "); both empty the box.
+static std::string g_went;
+static void box_enter() {
+    if (box_change((change_t)g_hooks.at(g_change))) return;
+    uint64_t out[0x48 / 8]{};
+    const int before = g_sends;
+    const std::string text = g_box;
+    box_submit((submit_t)g_hooks.at(g_submit), out, text);
+    if (g_sends == before && out[0] == 3) return;   // kept
+    g_went = (g_sends > before ? "bot: " : "cinder: ") + text;
+    g_box.clear();
+}
+static std::string enter() {
+    g_went.clear();
+    if (g_pane.state != 2) ((enter_t)g_hooks.at(g_enter))((uint8_t*)&g_pane, (void*)5, 7);
+    else box_enter();
+    return g_went;
+}
+static void draw() { if (g_drawn) g_drawn(g_pane.channel, g_box); }
+static void type(const std::string& text, bool list = true) { g_box = text; g_pane.state = list ? 0 : 2; g_pane.row = 0; draw(); }
+
+// A bot in the channel has a command with the name of one of Cinder's ("tenor").
+static void chosen_commands() {
+    g_has_change = false;
+    g_picker = true;
+    CHECK(composer_install() && g_hooks.count(g_enter) && g_hooks.count(g_accept) && g_drawn);
+    g_row = "/tenor query:";
+    type("/tenor");
+    CHECK(enter() == "cinder: /tenor");   // typed in full
+    type("/tenor cat", false);
+    CHECK(enter() == "cinder: /tenor cat");
+    // Its start typed, the bot's chosen with Enter: what the box then asks for is for the bot
+    type("/ten");
+    CHECK(enter() == "" && g_box == "/tenor query:");
+    draw();
+    type("/tenor query:cat", false);
+    CHECK(enter() == "bot: /tenor query:cat");
+    draw();   // (the box is empty)
+    type("/tenor cat", false);
+    CHECK(enter() == "cinder: /tenor cat");
+    // With Tab or a click, also from the full name, and when the bot asks for nothing more
+    for (const char* t : {"/", "/te", "/tenor"}) for (const char* row : {"/tenor query:", "/tenor"}) {
+        type(t);
+        g_row = row;
+        CHECK(choose() == 0x1122334455667788);
+        draw();
+        CHECK(enter() == std::string("bot: ") + row);
+        draw();
+    }
+    // Kept in the box (a plugin's check): still the bot's
+    type("/te");
+    choose();
+    g_refuse = true;
+    CHECK(enter() == "" && g_box == "/tenor");
+    g_refuse = false;
+    draw();
+    CHECK(enter() == "bot: /tenor");
+    draw();
+    // Another channel's box is another box, and the choice waits there with its text
+    type("/te");
+    choose();
+    draw();
+    g_pane.channel = kThere;
+    type("/tenor", false);
+    CHECK(enter() == "cinder: /tenor");
+    draw();
+    g_pane.channel = kHere;
+    type("/tenor", false);
+    CHECK(enter() == "bot: /tenor");
+    draw();
+    // Chosen, then typed anew in full: Cinder's, with and without a frame between
+    type("/te");
+    choose();
+    type("/teno");
+    type("/tenor");
+    CHECK(enter() == "cinder: /tenor");
+    type("/te");
+    choose();
+    type("/tenor");
+    CHECK(enter() == "cinder: /tenor");
+    draw();
+    // A name chosen behind Cinder's command leaves it Cinder's
+    type("/tenor @al", false);
+    g_row = "/tenor <@100000000000000003>";
+    choose();
+    draw();
+    CHECK(enter() == "cinder: /tenor <@100000000000000003>");
+    draw();
+    // Boxes that can't be read any more: nothing is known to be chosen
+    type("/te");
+    g_row = "/tenor";
+    choose();
+    g_drawn(0, "");
+    CHECK(enter() == "cinder: /tenor");
+    // Without picker_accept Enter's choice is still seen
+    g_hooks.clear();
+    g_missing = "picker_accept";
+    CHECK(composer_install() && g_hooks.count(g_enter) && !g_hooks.count(g_accept));
+    type("/te");
+    CHECK(enter() == "" && g_box == "/tenor");
+    draw();
+    CHECK(enter() == "bot: /tenor");
+    draw();
+    g_missing = "";
+    g_has_change = true;
 }
 
 int main() {
@@ -241,6 +388,7 @@ int main() {
     g_box = "/tenor cat";
     CHECK(edit_change((change_t)g_hooks.at(g_change)));
     CHECK(!box_change((change_t)g_hooks.at(g_change)));
+    chosen_commands();
     // The submit hook didn't go in after all: then nothing here may lead a command past Phoenix, it would be posted
     g_when_out();
     CHECK(phoenix_gets("/tenor cat"));
