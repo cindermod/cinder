@@ -14,7 +14,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
         'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
@@ -235,6 +235,72 @@ try {
         $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $way; backup = $copy }) }; $null = Set-EntryPoints 'Replace' $false
         Check "it still opens $folder\Cinder.exe: Cinder's own icon too?" "$($script:NotBack.Count) $(Test-Path -LiteralPath "$top\programs\Cinder.lnk")" "1 $($folder -eq 'app.prev')"
     }
+
+    # Discord's icon in the Start menu is read-only while it opens Cinder, and only that one. One that was read-only before
+    # goes back like that.
+    $menu = "$top\programs\Discord.lnk"
+    function Locked([string]$Path) { return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReadOnly) }
+    function Start-Menu([bool]$Before) {
+        Taken @('Discord.exe') $false; Remove-Item -LiteralPath $lnk; $script:Record = @{}
+        foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
+        foreach ($l in $menu, $own) { New-Shortcut $l "$script:DiscordDir\Discord.exe" 'original' $top 'mine' $null }
+        if ($Before) { [IO.File]::SetAttributes($menu, 'ReadOnly') }
+    }
+    function Menu-Now { $s = Read-Shortcut $menu; return "$($s.target.Replace("$top\", '')) $($s.args) locked $(Locked $menu), desktop $(Locked $own)" }
+    function Flags { return @((To-Hash (Read-Json $script:RecordPath))['takeover'] | Where-Object { $_.kind -eq 'shortcut' } | ForEach-Object { "$(Split-Path -Leaf (Split-Path $_.path)):$([bool](Prop $_ 'locked')):$([bool](Prop $_ 'readonly'))" }) -join ' ' }
+    foreach ($before in $false, $true) {
+        Start-Menu $before
+        foreach ($time in 'an install', 'a repair') {
+            $null = Set-EntryPoints 'Replace' $false
+            Check "the Start menu's icon, read-only before: $before, $time" "$(Menu-Now) | $(Flags)" "Cinder\app\Cinder.exe  locked True, desktop False | programs:$(-not $before):$before desktop:False:False"
+            $script:Record = To-Hash (Read-Json $script:RecordPath)
+        }
+        $null = Restore-EntryPoints
+        Check "the Start menu's icon, read-only before: $before, given back" "$(Menu-Now) | $($script:NotBack.Count) not back" "Discord\Discord.exe original locked $before, desktop False | 0 not back"
+        # its copy is gone, or it is, or the record
+        foreach ($lost in 'copies', 'icon', 'record') {
+            Start-Menu $before; $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath)
+            if ($lost -eq 'copies') { Remove-Item -Path "$script:CinderHome\takeover\*.lnk" -Force }
+            if ($lost -eq 'icon') { Remove-Item -LiteralPath $menu -Force }
+            if ($lost -eq 'record') { $script:Record = @{} }
+            $null = Restore-EntryPoints
+            Check "read-only before: $before, without its $lost" "$(Menu-Now) | $($script:NotBack.Count) not back" "Discord\Discord.exe $(if ($lost -eq 'icon') { 'original' }) locked $($before -and $lost -ne 'record'), desktop False | 0 not back"
+        }
+    }
+    # a copy of the read-only icon is read-only too, over Discord's own or where there was none
+    foreach ($to in 'an uninstall', 'Alongside') {
+        Start-Menu $false; $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath)
+        $copy = "$top\taskbar\Discord.lnk"; foreach ($l in $own, $copy) { [IO.File]::Copy($menu, $l, $true) }; $was = "$(Locked $own) $(Locked $copy)"
+        if ($to -eq 'Alongside') { $null = Set-EntryPoints 'Alongside' $false } else { $null = Restore-EntryPoints }
+        Check "copies of the read-only icon, $to" "$was | $(Menu-Now) | $((Read-Shortcut $own).args) | $((Read-Shortcut $copy).target.Replace("$top\", '')) $(Locked $copy) | $($script:NotBack.Count) not back" 'True True | Discord\Discord.exe original locked False, desktop False | original | Discord\Discord.exe False | 0 not back'
+    }
+    # it can't be given back: it goes on opening Cinder, read-only as before
+    Start-Menu $false; $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath)
+    function Move-Item { throw 'made up: in use' }
+    try { $null = Restore-EntryPoints } finally { Remove-Item -LiteralPath function:Move-Item }
+    Check 'the Start menu''s icon can''t be given back' "$(Menu-Now) | $($script:NotBack.Count) not back" 'Cinder\app\Cinder.exe  locked True, desktop False | 2 not back'
+    # somebody made it open something else, and it is still read-only: that was Cinder
+    [IO.File]::SetAttributes($menu, 'Normal'); New-Shortcut $menu 'C:\Windows\notepad.exe' 'theirs' $top 'x' $null; [IO.File]::SetAttributes($menu, 'ReadOnly')
+    $null = Restore-EntryPoints
+    Check 'the Start menu''s icon opens something else by then' (Menu-Now) 'C:\Windows\notepad.exe theirs locked False, desktop False'
+    # Windows refuses to make it read-only: a line in the log, and the install goes on
+    ${function:Set-ReadOnly-Real} = ${function:Set-ReadOnly}; $script:Logged = @()
+    function Refuse { throw 'made up: refused' }
+    ${function:Set-ReadOnly} = [scriptblock]::Create(([string]${function:Set-ReadOnly}).Replace('[IO.File]::SetAttributes(', 'Refuse; [IO.File]::SetAttributes('))
+    function Log([string]$Text) { $script:Logged += $Text }
+    Start-Menu $false; $null = Set-EntryPoints 'Replace' $false
+    Check 'it can''t be made read-only: the install goes on' "$(Menu-Now) | $($script:Logged -join ', ')" "Cinder\app\Cinder.exe  locked False, desktop False | $menu could not be made read-only: made up: refused"
+    ${function:Set-ReadOnly} = ${function:Set-ReadOnly-Real}; function Log { }
+    # no other file, no folder, and nothing behind a link
+    Start-Menu $false; $far = "$top\far.lnk"; [IO.File]::WriteAllText($far, 'x')
+    $did = @(Set-ReadOnly $own $true) + @(Set-ReadOnly "$script:DiscordDir\Discord.exe" $true)
+    Remove-Item -LiteralPath $menu; New-Item -ItemType Directory -Path $menu | Out-Null; $did += Set-ReadOnly $menu $true
+    Remove-Item -LiteralPath $menu; New-Item -ItemType SymbolicLink -Path $menu -Value $far | Out-Null; $did += Set-ReadOnly $menu $true
+    Check 'nothing else is made read-only' "$did $(Locked $own) $(Locked $far)" 'False False False False False False'
+    [IO.File]::SetAttributes($own, 'ReadOnly')
+    Check 'a read-only one that opens Discord stays so' "$(Set-ReadOnly $own $false) $(Locked $own)" 'False True'
+    [IO.File]::SetAttributes($own, 'Normal')
+    Remove-Item -LiteralPath $menu
 
     # the names: shortcut-1 is there and in no record, shortcut-2 is gone but another shortcut's in the record
     Taken @('Discord.exe') $false
