@@ -109,6 +109,7 @@ def test_only_regular_bounded_installer_records(home, monkeypatch, capsys):
     assert "Discord: unknown" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="XDG_DATA_DIRS is split at every colon, and a path on Windows has one")
 def test_dialogs_of_the_desktop_portal(home, tmp_path, monkeypatch, capsys):
     """With a portal that has file dialogs no program is missing; one without them doesn't count."""
     no_actions(monkeypatch)

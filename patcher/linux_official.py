@@ -24,7 +24,8 @@ MAX_TOML = 64 * 1024
 # The launcher's sed (linux.py) and install.sh's read the same: the first line that names a build.
 NEXT = re.compile(rb'^[ \t]*next[ \t]*=[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"', re.M)
 NEXT_SED = r'^[[:blank:]]*next[[:blank:]]*=[[:blank:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*'
-SELECTED = re.compile(rb'^[ \t]*distribution[ \t]*=[ \t]*["\']phoenix["\'][ \t]*(?:#.*)?\r?$', re.M)
+# As Discord's launcher reads it (1.0.177): only in double quotes, and not in a [table].
+SELECTED = re.compile(rb'\A(?:(?![ \t]*\[).*\n)*?[ \t]*distribution[ \t]*=[ \t]*"phoenix"[ \t]*(?:#.*)?\r?(?:\n|\Z)')
 
 
 def config_dir():
@@ -181,14 +182,16 @@ def program(phoenix):
 
 
 def menu_entry(phoenix):
-    """(file name, icon) of the package's menu entry, or None. An entry of the same name in the user's folder takes its
-    place, and it is back when that one goes."""
+    """(file name, icon, window class) of the package's menu entry, or None. An entry of the same name in the user's
+    folder takes its place, and it is back when that one goes. The window class is another one than that of a Phoenix
+    installed by itself: a desktop finds the window's entry by it."""
     p = package(phoenix)
     for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if p else ():
         text = read(os.path.join(d, "applications", p + ".desktop"))
         if text:
-            icon = re.search(rb"^Icon=([^\r\n]+)", text, re.M)
-            return p + ".desktop", icon[1].decode(errors="replace").strip() if icon else p
+            found = [re.search(rb"^%s=([^\r\n]+)" % key, text, re.M) for key in (b"Icon", b"StartupWMClass")]
+            icon, window = (m[1].decode(errors="replace").strip() if m else p for m in found)
+            return p + ".desktop", icon, window
     return None
 
 
@@ -202,12 +205,21 @@ def running(phoenix, exes):
     return next((e for e in sorted(exes) if e.endswith(os.sep + BINARY) and root and root_of(e) == root), None)
 
 
+def updates_itself(root):
+    """Whether Discord can update what is in this folder: without its installer.db (an SQLite file) it turns that off."""
+    return read(os.path.join(root, "installer.db")).startswith(b"SQLite format 3\0")
+
+
 def notes(phoenix):
     """Lines for --status and --doctor."""
     at = where(phoenix)
     if not at:
         return []
-    out = [f"from Discord's own package, which keeps it up to date ({at[0]})"]
+    if updates_itself(at[0]):
+        out = [f"from Discord's own package, which keeps it up to date ({at[0]})"]
+    else:
+        out = [f"from Discord's own package ({at[0]})",
+               "Discord doesn't update this copy at the moment: its record installer.db is missing or damaged"]
     if not selected(at[0]):   # (a choice in Discord's settings; Cinder goes on with this copy)
         out.append("Discord's own launcher is set to the regular app now: this copy may no longer be updated "
                    f"({settings_file(at[0])})")

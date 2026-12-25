@@ -18,6 +18,7 @@ pub mod pictures;
 pub mod rest;
 pub mod settings;
 pub mod sites;
+pub mod tasks;
 pub mod text;
 pub mod themes;
 pub mod toast;
@@ -153,6 +154,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("menu_chain_push", "navmenus", navmenus::symbol),
     ("menu_chain_alloc", "navmenus", navmenus::symbol),
     ("toast_show", "toast", toast::symbol),
+    ("ui_task_post", "tasks", tasks::symbol),
+    ("app_update_end", "tasks", tasks::symbol),
     ("click_row_render", "menus", clicks::symbol),
     ("click_msg_edit_handler", "menus", clicks::symbol),
     ("click_msg_reply_handler", "menus", clicks::symbol),
@@ -189,6 +192,8 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
+    (tasks::update_fields, Some("tasks")),    // app_pending_updates
 ];
 
 pub struct Found {
@@ -535,11 +540,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_128() {
+    fn symbols_are_unique_and_130() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 128);
+        assert_eq!(n.len(), 130);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 128);
+        assert_eq!(n.len(), 130);
     }
 }

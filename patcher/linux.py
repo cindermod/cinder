@@ -2018,8 +2018,9 @@ def write_desktop(root, launcher, conf):
             keep.keep(path, own_backup(root, "applications"), name)
     for name in names:
         text = (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf))
-        if name == conf.get("menu_entry") and conf.get("menu_icon"):
-            text = re.sub(r"(?m)^Icon=.*$", lambda _: f"Icon={conf['menu_icon']}", text)
+        for key, of in (("Icon", "menu_icon"), ("StartupWMClass", "menu_class")) if name == conf.get("menu_entry") else ():
+            if conf.get(of):
+                text = re.sub(rf"(?m)^{key}=.*$", f"{key}={conf[of]}".replace("\\", r"\\"), text)
         put_file(os.path.join(apps, name), text)
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
@@ -2029,6 +2030,22 @@ def write_desktop(root, launcher, conf):
         os.makedirs(config_dir(), exist_ok=True)
         subprocess.call(["xdg-mime", "default", names[1], "x-scheme-handler/discord"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def restore_autostart(launcher):
+    """Discord's own program again in the entries that open Discord at login (runtime/platform/linux/autostart.cpp).
+    An Exec= that somebody changed since, so that it no longer starts Cinder's launcher, stays."""
+    for path in glob.glob(os.path.join(config_dir(), "autostart", "*.desktop")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            kept = re.search(r"(?m)^X-Cinder-Exec=(.*)\n?", text)
+            if kept:
+                text = text[:kept.start()] + text[kept.end():]
+                text = re.sub(r"(?m)^Exec=.*$", lambda now: "Exec=" + kept[1] if launcher in now[0] else now[0], text, count=1)
+                put_file(os.path.realpath(path), text, os.stat(path).st_mode & 0o777)
+        except (OSError, ValueError) as e:   # (ValueError: not UTF-8)
+            log(f"could not change {path} back: {e}. It opens Cinder's launcher at login: turn that off in Discord's settings")
 
 
 def is_old_scanner_venv(venv):
@@ -2065,7 +2082,7 @@ def install(a, root):
         if "/" in a.desktop_id:
             sys.exit(f"cinder: --desktop-id is a name such as {DEFAULT_DESKTOP_ID}, not a path: {a.desktop_id}")
         conf["desktop_id"] = a.desktop_id
-    conf["menu_entry"], conf["menu_icon"] = linux_official.menu_entry(phoenix) or ("", "")
+    conf["menu_entry"], conf["menu_icon"], conf["menu_class"] = linux_official.menu_entry(phoenix) or ("", "", "")
     if a.bindir:
         conf["launcher"] = os.path.join(os.path.abspath(os.path.expanduser(a.bindir)), "cinder")
     if os.path.isdir(launcher_path(conf)) and not os.path.islink(launcher_path(conf)):   # (before anything is replaced)
@@ -2119,6 +2136,8 @@ def install(a, root):
                 log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
     if old_desktop != desktop_files(conf):
         remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
+        if not desktop_files(conf):
+            restore_autostart(launcher)
     try:
         write_desktop(root, launcher, conf)
     except OSError as e:
@@ -2675,6 +2694,7 @@ def uninstall(root, purge, force):
     except OSError as e:
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
+    restore_autostart(launcher)   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
     if proven:
         mark(root)   # (linux.json goes now, and the first try to write it can have failed)
     remove_ours(root, (SECOND_TRY & mine) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)

@@ -701,6 +701,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         }).detach();
     }
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
+#ifdef __linux__
+    { extern void autostart_install(); autostart_install(); }   // and Discord's start at login
+#endif
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
