@@ -385,12 +385,23 @@ A map is a snapshot of what the finders knew when it was made. When a later Cind
 - **It says so.** The patcher's log (`launcher.log`) names each symbol and what it is for, and says why the feature is off. `build.json` has them in `patch_map.not_looked_for`; on Linux `cinder --status` lists them. The plugin settings page doesn't show it, and `cindercore.log` still says "not in symbol map".
 - **A newer map is picked up**:
   - when Cinder builds or prepares for any reason (a Cinder or Discord update), by comparing with the hosted map as above;
-  - on Windows by looking at most every 6 hours (`mapapply.REFRESH_EVERY`) in the background, whether the map in use is stale or not, and also when the build came from Cinder's own scan. The watcher does it while Discord is open, and the launcher once Discord has started. On Linux only while the map in use is stale: the launcher runs `linux.py --refresh-map`. Not on a Mac. It works from Discord's next start on.
+  - on Windows by looking at most every 6 hours (`mapapply.REFRESH_EVERY`) in the background, whether the map in use is stale or not, and also when the build came from Cinder's own scan. The watcher does it while Discord is open, and the launcher once Discord has started. On Linux as often: the launcher runs `linux.py --refresh-map` ([below](#a-wrong-map-on-linux)). Not on a Mac. It works from Discord's next start on.
   - On Windows only `vp-symbols.json` and `build.json` are rewritten (`mapapply.refresh_build`), so Discord may be running. The new map must have every symbol and field the build has, but for the ones it names in `removed`. One that also changes the byte edits waits in the cache for the next full build. A build from a scan takes a map that is at most 7 days older than the scan (`mapapply.OLDER_THAN_SCAN`). A build from a map of the user's own (`own_map` in `build.json`) is left alone.
 - **An older map never replaces a newer one.** `mapapply.supersedes`: a map takes another's place only if its `made` isn't earlier, it doesn't lack a symbol the other's finders looked for, and it is better in one of the two. Without `made` in either map, the one whose finders looked for more wins.
 - **What this doesn't see:**
   - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one.
-  - A **better finder** for a symbol in `missing`. The map isn't stale, so on Linux nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update.
+  - A **better finder** for a symbol in `missing`. The map isn't stale, but a rebuilt map is newer and is taken all the same.
+
+### A wrong map on Linux
+
+A map can be wrong although its finders looked for everything. So `patcher/linux_maps.py` compares the checksum of the map in use with the one `index.json` lists for the same Discord binary:
+
+- **The same:** nothing more is asked for.
+- **Another one:** that map is downloaded and checked as at a start, and is there for Discord's next start if it supersedes the one in use. A new `made` time or more symbols looked for is what counts, so a corrected map has to be made again, not only signed again.
+- **None any more,** while the index still lists other Linux maps: the map was withdrawn. Cinder scans Discord itself and deletes the map. If that scan fails, the map stays in use: a map with a mistake is better than no Cinder. An empty or broken index changes nothing.
+- **Discord crashes twice in a row at its first starts with the new map:** Cinder scans Discord itself, and doesn't take that map again (`runtime/map-refused`).
+
+No request goes out with updates off (`cinder --updates off`), with `CINDER_MAP_URL=off`, or with a map or a folder given in `CINDER_MAP_URL`. The index isn't signed: whoever controls it can make Cinder scan, but can't bring in an older or unsigned map.
 
 ### Stale maps on Linux
 
@@ -408,7 +419,7 @@ A scan takes seconds there (`cinder-scan`), so Cinder doesn't go without the new
 - **What the map says about scans still counts.** Symbols and fields in its `removed` are taken out of the scan, except those Cinder can't do without. A revoked map is refused before all this, so it isn't there when the scan fails either.
 - **A failed scan is tried once more,** at Discord's next start. After two failures in a row the map stays until Cinder, its scanner or Discord changes, or until you run `cinder --rescan`. The second try uses the map saved before and needs no network.
 - **A scanner that can run again** is used at the next start that has something to prepare, or by the look in the background every 6 hours, for the start after it.
-- **A saved scan stays.** No map takes its place while Cinder and Discord are the same: this Cinder's finders made it from this very file, so a map has nothing to add, and looking for one would cost a request at every start. After an update of Cinder, and with `cinder --rescan`, maps are looked at again, and one that lacks nothing saves the scan.
+- **A saved scan stays.** No map takes its place while Cinder and Discord are the same: this Cinder's finders made it from this very file, so a map has nothing to add. Only what a map says about scans counts: the look every 6 hours takes the symbols and fields in the `removed` of a newer map out of the saved scan, for Discord's next start. After an update of Cinder, and with `cinder --rescan`, maps are looked at again, and one that lacks nothing saves the scan.
 
 Tests: `patcher/tests/test_linux_stale_map.py`.
 
