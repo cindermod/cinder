@@ -7,7 +7,7 @@ import { BOOT_IMPORTS, R, bootCinder, bundle, check, done, ok } from "./harness.
 
 // Cinder's own inner parts, which are nothing for a plugin: they have no types on purpose.
 const WITHOUT = new Set(`
-cinder/collate cinder/fallbackNames cinder/lookups cinder/offNotice cinder/safeMode cinder/url cinder/userplugins cinder/vencordImport cinder/welcome
+cinder/collate cinder/credits cinder/fallbackNames cinder/lookups cinder/offNotice cinder/safeMode cinder/url cinder/userplugins cinder/vencordImport cinder/welcome
 `.trim().split(/\s+/));
 // Types without a module in js/: the build makes cinder/version, and @vencord/discord-types is the enums and the shapes of
 // Discord's objects, which are no code.

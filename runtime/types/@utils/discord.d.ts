@@ -26,8 +26,7 @@ export function openUserProfile(userId: string): Promise<void>;
 export function openInviteModal(code: string): Promise<void>;
 /** Adds a text at the end of the message box. Where that isn't possible it goes to the clipboard. */
 export function insertTextIntoChatInputBox(text: string): void;
-/** @deprecated Not on Cinder: always `undefined`. */
-export function fetchUserProfile(...args: unknown[]): Promise<undefined>;
+export { fetchUserProfile } from "cinder/userLook";
 
 /** What `confirmAction()` asks. */
 export interface ConfirmActionOptions {

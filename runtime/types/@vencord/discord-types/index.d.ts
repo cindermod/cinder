@@ -14,7 +14,9 @@ export * from "./enums";
 export interface AvatarDecorationData {
     asset: string;
     sku_id?: string;
-    expires_at?: string | null;
+    skuId?: string;
+    /** In seconds: when it ends, if it does. */
+    expires_at?: number | null;
 }
 
 /** The colours and the font that a person chose for their name. */
@@ -56,11 +58,33 @@ export interface UserJSON {
     premium_type?: PremiumType;
 }
 
+/** The picture behind a person in lists. */
+export interface Nameplate {
+    /** The start of its address at Discord. */
+    asset?: string;
+    skuId?: string;
+    [field: string]: any;
+}
+
+/** The server tag of a person, in the names that `user.primaryGuild` has. */
+export interface UserPrimaryGuild {
+    tag?: string | null;
+    badge?: string | null;
+    identityEnabled?: boolean | null;
+    identityGuildId?: string | null;
+}
+
 /** A person or a bot. `UserStore.getUser(id)` gives one. */
 export interface User extends UserJSON {
     /** The name that the person chose to show, or `null`. */
     globalName: string | null;
-    avatarDecorationData?: AvatarDecorationData | null;
+    avatarDecorationData: AvatarDecorationData | null;
+    /** The look of the name, or `null`. `StyledName` from @components/UserLook draws it. */
+    readonly displayNameStyles: DisplayNameStyles | null;
+    /** The picture behind the person in lists, or `null`. */
+    readonly nameplate: Nameplate | null;
+    /** The server tag, or `null`. It is only shown when `identityEnabled` is `true`. */
+    readonly primaryGuild: UserPrimaryGuild | null;
     /** @deprecated Not on Cinder. Use `avatarDecorationData`. */
     avatarDecoration?: undefined;
     /** The username, with `#1234` behind it for a bot. */

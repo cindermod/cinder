@@ -141,6 +141,8 @@ export {
     PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
 } from "cinder/stores";
 export { RestAPI } from "cinder/rest";
+export { fetchUserLook, UserProfileStore } from "cinder/userLook";
+export { IconUtils } from "cinder/iconUtils";
 export { openModal, openModalLazy, closeModal, closeAllModals, openMediaModal } from "@utils/modal";
 /** People that Cinder may not have seen yet. */
 export const UserUtils: {
@@ -416,8 +418,6 @@ export const GuildReadStateStore: never;
 export const GuildScheduledEventStore: never;
 /** @deprecated Not on Cinder. */
 export const i18n: never;
-/** @deprecated Not on Cinder. Use `user.getAvatarURL()`. */
-export const IconUtils: never;
 /** @deprecated Not on Cinder. */
 export const InstantInviteStore: never;
 /** @deprecated Not on Cinder. */
@@ -508,8 +508,6 @@ export const UploadHandler: never;
 export const UserGuildJoinRequestStore: never;
 /** @deprecated Not on Cinder. */
 export const UserProfileSettingsStore: never;
-/** @deprecated Not on Cinder. */
-export const UserProfileStore: never;
 /** @deprecated Not on Cinder. */
 export const UserSettingsActionCreators: never;
 /** @deprecated Not on Cinder. */

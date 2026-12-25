@@ -7,6 +7,7 @@ import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
+import { StyledName, UserAvatar } from "@components/UserLook";
 import { Devs } from "@utils/constants";
 import { confirmAction, sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
@@ -16,11 +17,13 @@ import { useAwaiter, useForceUpdater } from "@utils/react";
 import type { MessageJSON, User } from "@vencord/discord-types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
 import {
-    FluxDispatcher, Menu, MessageActions, Parser, lodash, RestAPI, SearchableSelect, Select, TabBar, TextInput, Toasts, Tooltip, UserStore, UserUtils, showToast,
+    FluxDispatcher, IconUtils, Menu, MessageActions, Parser, lodash, RestAPI, SearchableSelect, Select, TabBar, TextInput, Toasts, Tooltip, UserProfileStore,
+    UserStore, UserUtils, fetchUserLook, showToast,
     useEffect, useMemo, useReducer, useRef, useState, useStateFromStores,
 } from "@webpack/common";
 import { Canvas, loadImage } from "cinder/canvas";
 import { hostState } from "cinder/host";
+import type { UserProfile } from "cinder/userLook";
 import { type Same, is } from "./same";
 
 function Everything({ user }: { user: User }) {
@@ -79,6 +82,17 @@ void [Devs.Anybody.name, hostState("fetch") === "yes", findStoreLazy("UserStore"
 showToast("a", Toasts.Type.SUCCESS);
 MessageActions.jumpToMessage({ channelId: "1", messageId: "2", flash: true });
 FluxDispatcher.subscribe("MESSAGE_DELETE", event => { is<Same<typeof event.id, string>>(true); });
+
+async function looks() {
+    const look = await fetchUserLook("1", { profile: true });
+    if (!look) return;
+    is<Same<typeof look.profile, UserProfile | undefined>>(true);
+    IconUtils.getUserAvatarURL(look.user, true);
+    void [<UserAvatar user={look.user} fallback={null} />, <StyledName user={look.user} name="a" />, UserProfileStore.getUserProfile("1")?.pronouns.length];
+    // @ts-expect-error a look may have no colours
+    void look.displayNameStyles.colors;
+}
+void looks;
 
 // @ts-expect-error a switch needs its value
 void <FormSwitch title="a" onChange={() => { }} />;
