@@ -172,6 +172,10 @@ static void with_a_bus() {
         check("closed with Escape (the GTK portal says 2 then): nothing is said, and no second dialog", p.path.empty() && p.error.empty());
         p = pick([&] { d.wait_call("OpenFile"); d.refuse("org.freedesktop.DBus.Error.UnknownMethod"); });
         check("a portal without file dialogs: zenity", p.path == "/from/zenity" && p.error.empty());
+        for (const char* sig : {"", "s", "o"}) {
+            p = pick([&] { d.asked("OpenFile"); dbus::Writer w; if (*sig) w.str(*sig == 'o' ? "" : "started"); d.reply(sig, w); });
+            check("a portal that names no request to wait for: zenity, at once", p.path == "/from/zenity" && p.error.empty());
+        }
         p = pick([&] { d.asked("OpenFile"); d.accept(); close(d.fd); d.fd = -1; });
         check("the portal goes away while the dialog is open: zenity", p.path == "/from/zenity");
     }

@@ -38,6 +38,10 @@ PortalAnswer portal_ask(const char* interface, const char* method, const std::st
     if (!bus.call(kPortal, kPath, interface, method, "ssa{sv}", w, m, 25 * 1000)) return bus_failed();
     const auto asked = std::chrono::steady_clock::now();
     const std::string portal = m.sender, request = dbus::Reader(m.body).str();
+    if (m.signature != "o" || request.empty() || request[0] != '/') {   // no answer could ever be told to be its
+        a.fail("the desktop portal gave no request to wait for");
+        return a;
+    }
     for (;;) {
         if (bus.next(m, -1) != 1) return bus_failed();
         if (m.sender == "org.freedesktop.DBus" && m.member == "NameOwnerChanged") {

@@ -31,7 +31,6 @@ typedef unsigned long DWORD;
 #endif
 #endif
 #include <fstream>
-#include <sstream>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -75,6 +74,7 @@ extern char** environ;
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
 #include "core/notify.h"
+#include "core/picked_file.h"
 #include "core/platform.h"
 #include "core/utf8_text.h"
 
@@ -385,14 +385,6 @@ void set_backup_status(const std::string& s) {
     native_page_request_page_redraw();
 }
 
-std::string read_file(const std::wstring& path, bool* ok) {
-    std::ifstream f(wpath(path), std::ios::binary);
-    *ok = (bool)f;
-    std::stringstream ss;
-    if (f) ss << f.rdbuf();
-    if (f.bad()) *ok = false;
-    return ss.str();
-}
 
 #ifndef _WIN32
 // A file picked in the desktop's dialog, "" when cancelled, or when there is none (err: why).
@@ -470,10 +462,10 @@ DWORD WINAPI backup_thread(LPVOID param) {
         std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr, err);
         if (!err.empty()) set_backup_status("Nothing was imported: " + err + ".");
         if (!file.empty()) {
-            bool ok;
-            std::string text = read_file(file, &ok);
+            std::string text;
+            const std::string wrong = read_picked_file(wpath(file), kBackupFileMax, text);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
-            if (!ok) set_backup_status("That file could not be read. Nothing was changed.");
+            if (!wrong.empty()) set_backup_status(wrong + " Nothing was changed.");
             else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
