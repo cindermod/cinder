@@ -104,14 +104,6 @@ function CopyContextMenu({ type, name, path }: { type: string; name: string; pat
     );
 }
 
-// Vencord: debounce((v: number) => SpotifyStore.setVolume(v)) from @shared/debounce (300 ms after the
-// last change), so dragging sends one volume request, not one per step.
-let volumeTimer: any;
-function setVolume(v: number) {
-    clearTimeout(volumeTimer);
-    volumeTimer = setTimeout(() => SpotifyStore.setVolume(v), 300);
-}
-
 function AlbumContextMenu({ track }: { track: any; }) {
     return (
         <Menu.Menu navId="spotify-album-menu" onClose={() => { }} aria-label="Spotify Album Menu">
@@ -128,7 +120,7 @@ function AlbumContextMenu({ track }: { track: any; }) {
                         value={SpotifyStore.volume}
                         minValue={0}
                         maxValue={100}
-                        onChange={setVolume}
+                        onChange={(v: number) => SpotifyStore.setVolumeSoon(v)}
                     />
                 )}
             />

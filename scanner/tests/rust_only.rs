@@ -4,9 +4,9 @@
 //! where the map leaves it out. The Python scan cannot be the oracle for these (it has no finder),
 //! so this is their per-symbol check; golden.sh compares the whole map.
 //!
-//!     CINDER_TEST_PHOENIX="<phoenix binary> <phoenix binary>..." cargo test --test rust_only
+//!     CINDER_GOLDEN_BINS="<phoenix binary> <phoenix binary>..." cargo test --release --test rust_only -- --include-ignored
 //!
-//! Without CINDER_TEST_PHOENIX the test says so and passes (the binaries are not in the repo).
+//! The binaries are not in the repo: a plain `cargo test` lists the test as ignored.
 use cinder_scan::image::Elf;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -25,11 +25,10 @@ fn sha256(path: &str) -> String {
 }
 
 #[test]
+#[ignore = "needs Phoenix binaries: CINDER_GOLDEN_BINS"]
 fn rust_only_symbols_match_the_reference_maps() {
-    let Ok(bins) = std::env::var("CINDER_TEST_PHOENIX") else {
-        eprintln!("CINDER_TEST_PHOENIX not set: no Phoenix binary to check the Rust-only finders on");
-        return;
-    };
+    let bins = std::env::var("CINDER_GOLDEN_BINS").unwrap_or_default();
+    assert!(!bins.trim().is_empty(), "CINDER_GOLDEN_BINS is not set: no Phoenix binary to check the Rust-only finders on");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let decls = std::fs::read_to_string(root.join("../patcher/cinder_symbols.py")).unwrap();
     let (names, fields) = (py_tuple(&decls, "LINUX_RUST_ONLY"), py_tuple(&decls, "LINUX_RUST_ONLY_FIELDS"));

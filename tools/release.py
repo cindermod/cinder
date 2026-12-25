@@ -8,7 +8,8 @@
 DIST is what `python install/make_manifest.py --collect DIST` gathered on a build machine; --asset
 adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
 `--asset CinderInstaller.zip=CinderInstaller-macos-arm64.zip`). Only the names in docs/install.md's
-"What each system gets today" table are accepted.
+"What each system gets today" table are accepted, and libcinder.so.debug, the Linux runtime's debug data:
+it goes to the GitHub release only, to read the addresses in crash reports (docs/building.md).
 
 OUT (default: a new temp folder) gets:
 
@@ -37,9 +38,9 @@ another address or a folder. It says what would stop a draft, and still ends wit
 
 Standard library only.
 """
-import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
+import argparse, hashlib, http.client, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
 from pathlib import Path
-import stat, tempfile, unicodedata, urllib.error, urllib.parse, urllib.request, zipfile, zlib
+import stat, tempfile, time, unicodedata, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 from xml.parsers.expat import ExpatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,8 +50,10 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
 sys.path.append(os.path.join(REPO, "patcher"))
 import check_linux_abi  # noqa: E402
+import linux_discord  # noqa: E402
 import make_manifest  # noqa: E402
 import mapbehind  # noqa: E402
+import mapplatforms  # noqa: E402
 import net  # noqa: E402
 import sign_release  # noqa: E402
 from installer_runtime import QJS_MARK, has_probes, runtime_evidence  # noqa: E402
@@ -100,7 +103,7 @@ def gather(dist, extra, names):
     found = {}
 
     def add(name, path):
-        if name not in names:
+        if name not in names and name != make_manifest.DEBUG_FILE:
             raise SystemExit(f"{path}: {name} is not a release asset name (docs/install.md lists: {', '.join(names)})")
         if name in found and sha256_file(found[name]) != sha256_file(path):
             raise SystemExit(f"two different files for {name}: {found[name]} and {path}")
@@ -194,28 +197,46 @@ def embedded_version(path, name):
     return None
 
 
+def version_problem(name, v, version, head):
+    """What is wrong with the version v that name says it is, None when it is version+<a prefix of head>, built from a
+    clean tree."""
+    if not v:
+        return (f"{name} does not say which Cinder build it is (build it again; make_manifest.py --collect "
+                "of this checkout records it)")
+    number, _, commit = v.partition("+")
+    if number != version:
+        return f"{name} says it is Cinder {v}, the release is {version}"
+    if commit.endswith("-dirty"):
+        return f"{name} was built from uncommitted changes ({v})"
+    if not commit:
+        return f"{name} says {v} without the commit it was built from"
+    if not head or not head.startswith(commit):
+        return f"{name} was built from commit {commit}, the release is commit {(head or '?')[:12]}"
+    return None
+
+
 def version_warnings(found, version, head):
-    """What is wrong with the versions the assets say they are: each must be version+<a prefix of
-    head>, built from a clean tree."""
-    out = []
-    for name, path in sorted(found.items()):
-        v = embedded_version(path, name)
-        if v is None:
-            continue
-        if not v:
-            out.append(f"{name} does not say which Cinder build it is (build it again; make_manifest.py --collect "
-                       "of this checkout records it)")
-            continue
-        number, _, commit = v.partition("+")
-        if number != version:
-            out.append(f"{name} says it is Cinder {v}, the release is {version}")
-        elif commit.endswith("-dirty"):
-            out.append(f"{name} was built from uncommitted changes ({v})")
-        elif not commit:
-            out.append(f"{name} says {v} without the commit it was built from")
-        elif not head or not head.startswith(commit):
-            out.append(f"{name} was built from commit {commit}, the release is commit {(head or '?')[:12]}")
-    return out
+    """What is wrong with the versions the assets say they are."""
+    said = [(name, embedded_version(path, name)) for name, path in sorted(found.items())]
+    return [w for w in (version_problem(name, v, version, head) for name, v in said if v is not None) if w]
+
+
+def linux_program_warnings(found, version, head):
+    """What is wrong with the two programs in the Linux bundle: its VERSION is written when the bundle is put together,
+    so a libcinder.so or cinder-scan of an older build would go out under this release's number."""
+    name = "cinder-linux-x86_64.tar.gz"
+    if name not in found:
+        return []
+    try:
+        with tarfile.open(found[name], "r:gz") as t:
+            library, scanner = ((t.extractfile(n) or io.BytesIO()).read() for n in ("libcinder.so", "cinder-scan"))
+    except (OSError, EOFError, KeyError, tarfile.TarError, zlib.error) as e:
+        return [f"{name}: could not read its programs ({e.__class__.__name__}: {e})"]
+    out = [version_problem(f"{name} libcinder.so", check_linux_abi.built_as(library), version, head)]
+    source = mapplatforms.scanner_source(REPO)
+    if not source or mapplatforms.source_in(scanner) != source:
+        out.append(f"{name} cinder-scan was built from other source than scanner/ of this commit (build it again: scanner/build_release.sh)")
+    return [w for w in out if w]
 
 
 # ---- the QuickJS each runtime was built with ---------------------------------------------------
@@ -281,6 +302,24 @@ def quickjs_warnings(found, expected):
                 out.append(f"{where} was built with QuickJS {c[:12]}, the submodule is {expected[:12]} "
                            "(stale objects: build it again)")
     return out
+
+
+def debug_warnings(found, debug):
+    """What is wrong with the Linux runtime's debug file: without the one of exactly this build nobody can read
+    the addresses in this release's crash reports."""
+    name = "cinder-linux-x86_64.tar.gz"
+    if name not in found:
+        return [f"{make_manifest.DEBUG_FILE} is there without {name}"] if debug else []
+    if not debug:
+        return [f"{make_manifest.DEBUG_FILE} is missing: --collect puts it beside {name}"]
+    try:
+        with open(debug, "rb") as f:
+            data = f.read()
+        for _, library in runtime_binaries(found[name], name):
+            check_linux_abi.check_debug(library, data)
+    except (OSError, ValueError, struct.error, tarfile.TarError) as e:
+        return [f"{name}: {e}"]
+    return []
 
 
 def refuse_probes(found):
@@ -417,60 +456,7 @@ def read_notes(path):
 
 # ---- the local part: out folder, assets, sums, notes, /dl tree -------------------------------
 
-def check_linux_elf(data, key):
-    """Check the release target and loader requirements without running the binaries."""
-    if len(data) < 64 or data[:7] != b"\x7fELF\x02\x01\x01":
-        raise ValueError("expected a 64-bit little-endian ELF")
-    kind, machine, version = struct.unpack_from("<HHI", data, 16)
-    scanner = key == "cinder-scan"
-    if machine != 62:
-        raise ValueError(f"expected x86-64, got e_machine {machine}")
-    if version != 1 or kind not in ((2, 3) if scanner else (3,)):
-        raise ValueError("expected an executable or PIE" if scanner else "expected a shared library")
-    phoff, = struct.unpack_from("<Q", data, 32)
-    ehsize, stride, count = struct.unpack_from("<HHH", data, 52)
-    if ehsize != 64 or stride != 56 or phoff < 64 or phoff + count * stride > len(data):
-        raise ValueError("invalid ELF program header table")
-    loads, dynamic = [], {}
-    for i in range(count):
-        typ, flags, offset, addr, _, size, _, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + i * stride)
-        if offset + size > len(data):
-            raise ValueError("truncated ELF segment")
-        if typ == 1:  # PT_LOAD
-            loads.append((addr, offset, size, flags))
-        elif typ == 3:  # PT_INTERP
-            raise ValueError("expected a static scanner" if scanner else "expected a shared library")
-        elif typ == 2:  # PT_DYNAMIC (also present in static PIE)
-            if size % 16:
-                raise ValueError("invalid dynamic table")
-            for pos in range(offset, offset + size, 16):
-                tag, value = struct.unpack_from("<QQ", data, pos)
-                if tag == 0:
-                    break
-                dynamic[tag] = value
-    if not any(size and flags & 1 for _, _, size, flags in loads):
-        raise ValueError("missing executable load segment")
-    if scanner:
-        if 1 in dynamic:  # DT_NEEDED
-            raise ValueError("expected a static scanner")
-        return
-
-    # Release preparation also runs on macOS and Windows without GNU objdump. Check version
-    # names in the dynamic string table only, so strings in bundled JS cannot affect the result.
-    start, length = dynamic.get(5, -1), dynamic.get(10, 0)  # DT_STRTAB, DT_STRSZ
-    for addr, offset, size, _ in loads:
-        if length and addr <= start and start + length <= addr + size:
-            begin = offset + start - addr
-            strings = data[begin:begin + length]
-            break
-    else:
-        raise ValueError("missing dynamic string table")
-    versions = re.findall(rb"(?:^|\0)(GLIBC|GLIBCXX|CXXABI)_([0-9]+(?:\.[0-9]+)+)(?=\0)", strings)
-    if not any(lib == b"GLIBC" for lib, _ in versions):
-        raise ValueError("no GLIBC version requirements found")
-    for lib, number in versions:
-        if tuple(map(int, number.split(b"."))) > check_linux_abi.FLOOR[lib.decode()]:
-            raise ValueError(f"{lib.decode()}_{number.decode()} exceeds Phoenix's ABI floor")
+check_linux_elf = check_linux_abi.check
 
 
 def check_linux_bundle(path, name):
@@ -587,6 +573,7 @@ def build(args):
         build_id = f"{version}+{h}" if h else version
     tag = f"v{version}"
     found = gather(args.dist, args.asset, names)
+    debug = found.pop(make_manifest.DEBUG_FILE, None)
     if not found:
         raise SystemExit("no assets: give --dist DIST (from make_manifest.py --collect) and/or --asset PATH")
     for name, path in found.items():
@@ -624,6 +611,10 @@ def build(args):
         dst = os.path.join(assets, name)
         shutil.copy2(src, dst)
         rows.append({"name": name, "path": dst, "size": os.path.getsize(dst), "sha256": sha256_file(dst)})
+    download = [r["name"] for r in rows]
+    if debug:
+        debug = shutil.copy2(debug, os.path.join(assets, make_manifest.DEBUG_FILE))
+        rows.append({"name": make_manifest.DEBUG_FILE, "path": debug, "size": os.path.getsize(debug), "sha256": sha256_file(debug)})
     with open(os.path.join(assets, "SHA256SUMS"), "w", encoding="utf-8", newline="\n") as f:
         f.write("".join(f"{r['sha256']}  {r['name']}\n" for r in rows))
     sums = os.path.join(assets, "SHA256SUMS")
@@ -632,13 +623,15 @@ def build(args):
     # Check the exact copies to be published. A concurrent build can replace the source files.
     found = {name: os.path.join(assets, name) for name in found}
     refuse_probes(found)
-    notes = own + "\n" if own else release_notes(version, messages, prev, [r["name"] for r in rows])
+    notes = own + "\n" if own else release_notes(version, messages, prev, download + ["SHA256SUMS"])
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD")),
+        "warnings": version_warnings(found, version, head) + linux_program_warnings(found, version, head)
+                    + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
+                    + debug_warnings(found, debug) + pin_problem(manifest),
         "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
         "notice": notice_line(own, short, messages),
@@ -710,7 +703,7 @@ def print_plan(plan, args, out=sys.stdout):
     p()
     p(f"/dl tree (install.sh / install.ps1 read it): {plan['dl']}")
     p("  index.html, install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
-      f"{plan['version']}/ ({len(plan['assets']) - 1} files)")
+      f"{plan['version']}/ ({sum(r['name'] in plan['names'] for r in plan['assets'])} files)")
     if plan["manifest_missing"]:
         p(f"  the installers say 'not available yet' on: {', '.join(plan['manifest_missing'])}")
     if args.dl_out:
@@ -865,6 +858,25 @@ def override_problems(args):
         if os.environ.get(k, "").strip():
             problems.append(f"{k} is set; unset it, a draft takes its version from the commit titles")
     return problems
+
+
+PIN_DAYS = 5   # a release whose Discord ends sooner would need the next one at once
+
+
+def pin_problem(manifest, now=None):
+    """Why the Linux Discord this release names isn't fit to go out (empty: it is): a build stops connecting 14 days
+    after Discord made it."""
+    if "linux-x86_64" in manifest.get("missing", ()):   # (this release has no Linux part)
+        return []
+    entry = manifest["discord"].get("linux-x86_64") or {}
+    pin = entry.get("pin")
+    if pin is None:
+        return []
+    left = entry["builds"][pin]["built"] + linux_discord.LIFE - (time.time() if now is None else now)
+    if left >= PIN_DAYS * 86400:
+        return []
+    how = f"stops connecting in {left / 86400:.1f} days" if left > 0 else f"stopped connecting {-left / 86400:.1f} days ago"
+    return [f"the Linux pin in install/compat.json, Discord {pin}, {how}: test a newer build and pin that (at least {PIN_DAYS} days left)"]
 
 
 def local_problems(plan, args):

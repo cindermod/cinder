@@ -155,8 +155,9 @@ u64 __fastcall tab_new_hook(u64 out, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6) {
 
 // `mov byte ptr [reg + disp32], al`: optional REX (0x40-0x4f, no REX.R), 88, ModRM mod 10 / reg 000
 // (al) / rm not 100 (no SIB). The patcher checked that al is 1 there.
-bool read_tab_view(const uint8_t* p, uint32_t* view) {
+bool read_tab_view(const uint8_t* at, uint32_t* view) {
     SEH_TRY {
+        const uint8_t* p = at;
         if ((p[0] & 0xF0) == 0x40) {
             if (p[0] & 0x04) return false;   // REX.R: not al
             ++p;
@@ -185,8 +186,9 @@ void start_tab(uint8_t* exe) {
 
 // `mov byte ptr [reg + disp32], 4`: C6, ModRM mod 10 / reg 000 / rm not 100 (no SIB), with an
 // optional REX.B (41) for r8-r15. The patcher checked the rest of the handler.
-bool read_view(const uint8_t* p, uint32_t* view) {
+bool read_view(const uint8_t* at, uint32_t* view) {
     SEH_TRY {
+        const uint8_t* p = at;
         if (p[0] == 0x41) ++p;
         if (p[0] != 0xC6 || (p[1] & 0xF8) != 0x80 || (p[1] & 7) == 4 || p[6] != kFavorites) return false;
         int32_t d;

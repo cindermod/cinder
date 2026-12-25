@@ -22,6 +22,8 @@ Asset names say what they are and for which os-arch (os-arch as the installers n
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
   cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (linux.py's
                                          app_modules) + VERSION + LICENSE + THIRD_PARTY_NOTICES.md
+  libcinder.so.debug                     that libcinder.so's debug data, for the GitHub release only (docs/building.md):
+                                         no installer reads it, and it isn't in the manifest
   CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
 
 Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
@@ -37,7 +39,7 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
+import argparse, datetime, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -46,6 +48,7 @@ from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, sha256_file  # noqa: E402  (
 from linux import app_modules  # noqa: E402  (what linux.py --install copies)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
+sys.path += [os.path.join(REPO, "runtime", "tools"), os.path.join(REPO, "tools")]   # check_linux_abi, mapplatforms: for --collect
 OS_ARCHES = ("windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64")
 ASSET_RE = re.compile(r"(?P<kind>cinder|cindercore|CinderInstaller)-(?P<os>windows|linux|macos)-(?P<arch>x86_64|aarch64|arm64)"
                       r"\.(?P<ext>zip|dll|exe|tar\.gz)")
@@ -58,6 +61,7 @@ ROLES = {
     ("CinderInstaller", "macos", "zip"): "installer",
 }
 SCRIPTS = ("install.sh", "install.ps1")
+DEBUG_FILE = "libcinder.so.debug"   # kept beside the Linux bundle, never installed
 # Discord's package servers: the rule of the installers and tools/discord_manifests.py (tools/test_package_address.py)
 DISCORD_URL_RE = re.compile(r"https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/(?!.*\.\.)[A-Za-z0-9._/-]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
@@ -66,7 +70,6 @@ VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 def elf_interp(path):
     """The program interpreter a 64-bit little-endian x86-64 ELF asks for (PT_INTERP), or "" for a
     static one. Anything else (another machine, a script) stops the build."""
-    import struct
     with open(path, "rb") as f:
         head = f.read(64)
         if len(head) < 64 or head[:6] != b"\x7fELF\x02\x01":
@@ -107,6 +110,10 @@ def classify(name):
     return os_, arch, role
 
 
+# What install.sh linux_phoenix_build calls a Discord that Cinder didn't download.
+RELEASE_ID_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]{8,}(?:\.[0-9]+)*|sha256-[0-9a-f]{12}")
+
+
 def check_compat(compat):
     """compat.json minus _doc, checked. Raises ValueError on anything the installers would choke on."""
     out = {}
@@ -119,9 +126,11 @@ def check_compat(compat):
         for v, b in builds.items():
             if not VERSION_RE.fullmatch(v):
                 raise ValueError(f"compat.json {key}: {v} is not a Discord build number (a.b.c)")
+            if "release" in b and not RELEASE_ID_RE.fullmatch(str(b["release"])):
+                raise ValueError(f"compat.json {key} {v}: release must be the id in Discord's binary (2.0.<date>.<n> or sha256-<12 digits>)")
             if b.get("status") == "bad":     # known not to work: wins over a signed patch map
-                if not key.startswith("windows-"):
-                    raise ValueError(f"compat.json {key} {v}: only the Windows installer knows the status bad")
+                if not key.startswith(("windows-", "linux-")):
+                    raise ValueError(f"compat.json {key} {v}: only the Windows and Linux installers know the status bad")
                 if v == entry.get("pin") or "url" in b or "cinder" in b:
                     raise ValueError(f"compat.json {key} {v}: a bad build has no url or cinder, and isn't the pin")
                 continue
@@ -133,6 +142,8 @@ def check_compat(compat):
                 raise ValueError(f"compat.json {key} {v}: url must be https://*.dl2.discordapp.net/distro/phoenix/... or https://dl.discordapp.net/distro/phoenix/...")
             if "url" in b and (not re.fullmatch(r"[0-9a-f]{64}", str(b.get("sha256", ""))) or not isinstance(b.get("size"), int)):
                 raise ValueError(f"compat.json {key} {v}: a build with a url needs its sha256 and size")
+            if key.startswith("linux-") and "url" in b and not (type(b.get("built")) is int and 1_700_000_000 < b["built"] < 4_000_000_000):
+                raise ValueError(f"compat.json {key} {v}: a Linux build with a url needs built, when Discord made it (seconds since 1970)")
         pin = entry.get("pin")
         if pin is not None and "url" not in builds.get(pin, {}):
             raise ValueError(f"compat.json {key}: pin {pin} needs a build entry with url, sha256 and size")
@@ -212,19 +223,31 @@ def collect(dist):
     if os.path.isfile(so):
         # A lib built on a newer distro than Phoenix's floor does not load on older systems, and
         # then Discord does not start: build it with runtime/tools/build_linux_release.sh.
-        sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
         import check_linux_abi
-        bad = check_linux_abi.too_new(so)
-        if bad:
-            raise SystemExit(f"{so} needs {', '.join(bad)}, newer than Phoenix's floor; "
-                             "build it with runtime/tools/build_linux_release.sh")
+        import mapplatforms
+        try:
+            with open(so, "rb") as f:
+                library = f.read()
+            check_linux_abi.check(library)
+            with open(so + ".debug", "rb") as f:
+                check_linux_abi.check_debug(library, f.read())
+        except (OSError, ValueError, struct.error) as e:
+            raise SystemExit(f"{so}: {e}; build it with runtime/tools/build_linux_release.sh")
         # The scanner ships static (musl), so it runs on any distribution: scanner/build_release.sh.
         scan = os.path.join(REPO, "scanner", "out", "cinder-scan")
         if not os.path.isfile(scan):
             raise SystemExit(f"{scan} is missing: build it with scanner/build_release.sh")
         if elf_interp(scan):
             raise SystemExit(f"{scan} is dynamically linked ({elf_interp(scan)}); build it with scanner/build_release.sh")
+        # VERSION is written now: files of an older build would go out under this commit's number.
         _, full = cinder_version()
+        built = check_linux_abi.built_as(library)
+        if built.replace("-dirty", "") != full.replace("-dirty", "") or (built != full and built.endswith("-dirty")):
+            raise SystemExit(f"{so} was built as Cinder {built or '(it does not say)'}, and this checkout is {full}: "
+                             "build it again with runtime/tools/build_linux_release.sh")
+        source = mapplatforms.scanner_source(REPO)
+        if source and mapplatforms.built_from(scan) != source:
+            raise SystemExit(f"{scan} was built from other source than scanner/ has now: build it again with scanner/build_release.sh")
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
             # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
@@ -241,6 +264,8 @@ def collect(dist):
             info.mode = 0o644
             t.addfile(info, io.BytesIO(data))
         note("cinder-linux-x86_64.tar.gz")
+        shutil.copy2(so + ".debug", os.path.join(dist, DEBUG_FILE))
+        note(DEBUG_FILE)
     if not done:
         print("nothing built yet: runtime/out, installer/out and installer/out/mac are empty")
     return done
@@ -267,7 +292,7 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         version, build = cinder_version()
     build = build or version
     compat = check_compat(json.load(open(compat_path, encoding="utf-8")))
-    names = sorted(n for n in os.listdir(dist) if os.path.isfile(os.path.join(dist, n)))
+    names = sorted(n for n in os.listdir(dist) if os.path.isfile(os.path.join(dist, n)) and n != DEBUG_FILE)
     if os.path.isdir(out) and os.listdir(out):
         raise SystemExit(f"{out} is not empty; give an empty or new folder")
     sub = "" if flat else version
@@ -327,9 +352,9 @@ def manifest_text(m):
     for key, entry in m["discord"].items():
         rows.append(("unlisted", key, entry.get("unlisted", "pause")))
         for v, b in entry.get("builds", {}).items():
-            rows.append(("compat", key, v, b["status"], b.get("cinder", "-"), 1 if b.get("gate") else 0))
+            rows.append(("compat", key, v, b["status"], b.get("cinder", "-"), 1 if b.get("gate") else 0, b.get("release", "-")))
             if "url" in b:
-                rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0))
+                rows.append(("phoenix", key, v, b["size"], b["sha256"], b["url"], 1 if v == entry.get("pin") else 0, b.get("built", 0)))
     for r in rows:
         for v in r:
             if "\t" in str(v) or "\n" in str(v):

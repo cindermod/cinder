@@ -22,7 +22,7 @@ On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import functools, hashlib, io, json, os, shutil, struct, subprocess, sys, tarfile, tempfile, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -82,6 +82,64 @@ def tar_bytes(files):
 
 
 ELF_X64 = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + b"\x02\x00\x3e\x00" + b"\0" * 200
+
+
+def elf_sections(data, contents):
+    """Adds a section table to an ELF64 fixture: contents is [(name, type, link, bytes)], numbered from 1."""
+    names = b"\0" + b"".join(name.encode() + b"\0" for name, *_ in contents) + b".shstrtab\0"
+    heads = bytes(64)
+    for name, kind, link, body in [*contents, (".shstrtab", 3, 0, names)]:
+        heads += struct.pack("<IIQQQQIIQQ", names.index(name.encode() + b"\0"), kind, 0, 0, len(data), len(body), link, 0, 1, 0)
+        data += body
+    struct.pack_into("<Q", data, 40, len(data))
+    struct.pack_into("<HHH", data, 58, 64, len(contents) + 2, len(contents) + 1)
+    data += heads
+
+
+def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, needed=None, stack=6, build=b"one build", debug=False,
+              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13", exports=("execvp", "posix_spawnp", "sigaction", "signal", "vp_init")):
+    """An ELF64 that nothing can run, with what the release checks read: runtime/tools/check_linux_abi.py. What the
+    template has after ELF_X64 (a build marker) stays at the end. build makes the build id; debug: its debug data inside.
+    needed: the libraries it asks for. stack: the flags of its stack (1 = code can run on it)."""
+    data = bytearray(template[:64])
+    dynamic = library or bool(needed)
+    needed = ("libstdc++.so.6", "libc.so.6") if needed is None else needed
+    count = 1 + dynamic + interp + library
+    struct.pack_into("<HHI", data, 16, 3 if dynamic else 2, machine, 1)
+    struct.pack_into("<Q", data, 32, 64)
+    struct.pack_into("<HHH", data, 52, 64, 56, count)
+    data += bytes(56)  # executable PT_LOAD, filled after the final size is known
+    base, table, strings = 0x400000, b"", b""
+    if dynamic:
+        offset = 64 + count * 56
+        strings = b"\0" + versions + b"\0" + b"".join(n.encode() + b"\0" for n in needed)
+        table = b"".join(struct.pack("<QQ", 1, strings.index(b"\0" + n.encode() + b"\0") + 1) for n in needed)
+        table += struct.pack("<QQQQQQ", 5, base + offset + len(table) + 48, 10, len(strings), 0, 0)
+        data += struct.pack("<IIQQQQQQ", 2, 4, offset, base + offset, 0, len(table), len(table), 8)
+    if interp:
+        data += struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 1, 1, 1)
+    if library:
+        data += struct.pack("<IIQQQQQQ", 0x6474E551, stack, 0, 0, 0, 0, 0, 16)
+    data += table + strings
+    if library:
+        note = struct.pack("<III", 4, 20, 3) + b"GNU\0" + hashlib.sha1(build).digest()
+        names = b"\0" + b"".join(n.encode() + b"\0" for n in ("malloc", "_ZWeak", *exports))
+        # (name, info: weak or global function, other, section: 0 is a library's below): malloc is wanted, _ZWeak a C++ template
+        symbols = bytes(24) + b"".join(struct.pack("<IBBHQQ", names.index(b"\0" + n.encode() + b"\0") + 1, 0x22 if n == "_ZWeak" else 0x12, 0, n != "malloc", 0, 0)
+                                       for n in ("malloc", "_ZWeak", *exports))
+        elf_sections(data, [(".note.gnu.build-id", 7, 0, note), (".dynsym", 11, 3, symbols), (".dynstr", 3, 0, names)]
+                     + [(".debug_info", 1, 0, b"debug data")] * debug)
+    data += template[len(ELF_X64):]
+    struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, base, 0, len(data), len(data), 4096)
+    return bytes(data)
+
+
+def version_js(built):
+    """What libcinder.so has inside to say which build it is (runtime/tools/embed_js.py): built is "1.2.3+1a2b3c4"."""
+    version, _, commit = built.partition("+")
+    return f'\0export const version = "{version}";\nexport const gitHash = "{commit}";\n\0'.encode()
+
+
 PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.hnc.Discord</string>
 <key>CFBundleShortVersionString</key><string>{v}</string></dict></plist>
@@ -142,7 +200,8 @@ def main(out=None):
         url, sha, size = pins[PINNED]
         compat[osarch] = {"pin": PINNED, "builds": {
             PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
-                     "gate": False, "url": url, "sha256": sha, "size": size}}}
+                     "gate": False, "url": url, "sha256": sha, "size": size,
+                     **({"built": int(time.time()) - 86400} if osarch.startswith("linux") else {})}}}   # (Discord stops a build after 14 days)
         if osarch.startswith("windows"):
             del compat[osarch]["builds"][PINNED]["gate"]   # not known, as in install/compat.json
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
