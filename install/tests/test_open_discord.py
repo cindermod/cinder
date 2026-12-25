@@ -286,6 +286,31 @@ def test_an_uninstall_and_discord_is_opened_again(h):
         sh(h.home, f"dry_run=; for p in $(programs_in '{h.own}'); do kill -KILL $p; done")
 
 
+def test_another_program_beside_discord(h):
+    """--phoenix can name a program that lies among others. Those are no Discord, and nobody closes them."""
+    shutil.rmtree(h.data)
+    tools = h.home / "tools"
+    tools.mkdir()
+    for name in ("discord-phoenix", "other"):
+        shutil.copy(h.program, tools / name)
+    record(h.home, tools / "discord-phoenix")
+    other = h.open(tools / "other")
+    code, said = h.run(UNINSTALL, action="uninstall", keys=[b"y\r"])
+    assert code == 0 and "is open" not in said and other.poll() is None, said
+    p = h.open(tools / "discord-phoenix")
+    code, said = h.run(UNINSTALL, action="uninstall", keys=[b"y\r"])
+    assert code == 0 and ASKS in said and p.wait(5) == 0 and other.poll() is None, said
+
+
+def test_a_folder_that_is_not_cinders(h):
+    """--dir names one with other things in it. Cinder doesn't touch that, so what runs from there isn't closed either."""
+    mine = h.home / "programs"
+    p = h.open(h.copy(mine))
+    (mine / "discord-packaging.json").unlink()
+    code, said = h.run(NEWER + "do_install", action="install", channel="stable", dir_arg=mine, keys=[b"\r"] * 3 + [b"y\r"] * 3)
+    assert code == 1 and "has files Cinder did not put there" in said and "is open" not in said and p.poll() is None, said
+
+
 def test_the_copy_that_is_no_longer_used(h):
     """--phoenix with another one: the old copy is removed, once Discord is closed."""
     p, other = h.open(), h.home / "Downloads" / "phx"

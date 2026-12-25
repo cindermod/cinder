@@ -2503,29 +2503,32 @@ programs_in() {
    return 0
 }
 
-# discord_in_way: does a program run from a folder that this run replaces or deletes? $open_pids: which ones.
+# discord_in_way: does a program run from a folder that this run replaces or deletes? $open_pids: which ones. Without the marker
+# neither happens (install_phoenix, remove_owned_phoenix): what runs there is something else, and is left alone.
 discord_in_way() {
    open_pids=
    [ "$os" = linux ] || return 1
    set --
-   for dw in ${want_phoenix:+"$(phoenix_home)"} ${remove_owned:+"$remove_owned"}; do set -- "$@" "$dw" "$(phoenix_aside "$dw")"; done
+   for dw in ${want_phoenix:+"$(phoenix_home)"} ${remove_owned:+"$remove_owned"}; do
+      for dw_in in "$dw" "$(phoenix_aside "$dw")"; do [ ! -f "$dw_in/.cinder-phoenix" ] || set -- "$@" "$dw_in"; done
+   done
    [ $# -gt 0 ] || return 1
    open_pids=$(programs_in "$@")
    [ -n "$open_pids" ]
 }
 
-# cinders_discord_open: does the Discord that Cinder starts run now? In the folder of Discord's own package also as another
-# build: after an update the old one runs on. $open_pids as above.
+# cinders_discord_open: does the Discord that Cinder starts run now? Only its own program counts: --phoenix can name one that
+# lies among others. In the folder of Discord's own package also another build: after an update the old one runs on (linux.py
+# discord_running). $open_pids as above.
 cinders_discord_open() {
    open_pids=
-   [ "$os" = linux ] && [ -n "$phx" ] || return 1
-   co_dir=$(linux_phoenix_root "$phx")
-   [ -d "$co_dir" ] || co_dir=$(dirname "$co_dir")
-   if linux_official "$phx" >/dev/null; then
-      for co_p in $(programs_in "${co_dir%/phoenix-*}"); do
-         case $(readlink "/proc/$co_p/exe" 2>/dev/null) in */phoenix-*/bin/discord-phoenix*) open_pids="$open_pids $co_p" ;; esac
-      done
-   else open_pids=$(programs_in "$co_dir"); fi
+   [ "$os" = linux ] && [ -n "$phx" ] && co_exe=$(readlink -f "$phx") && [ -n "$co_exe" ] || return 1
+   co_dir=$(dirname "$co_exe")
+   ! linux_official "$phx" >/dev/null || co_dir=${co_exe%/phoenix-*}
+   for co_p in $(programs_in "$co_dir"); do
+      co_is=$(readlink "/proc/$co_p/exe" 2>/dev/null)
+      case ${co_is%" (deleted)"} in "$co_exe" | "$co_dir"/phoenix-*/bin/discord-phoenix) open_pids="$open_pids $co_p" ;; esac
+   done
    [ -n "$open_pids" ]
 }
 
