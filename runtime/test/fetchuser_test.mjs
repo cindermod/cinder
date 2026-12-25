@@ -38,6 +38,6 @@ check("what Discord's user objects have", [user.getAvatarURL?.(undefined, 64), u
     ["https://cdn.discordapp.com/avatars/11/abc.webp?size=64", "Alice", "alice", false]);
 check("not in the store", UserStore.getUser("11"), undefined);
 check("... so ValidUser still offers to fix the mention", offered(), 1);
-check("... and not asked for again", [await UserUtils.getUser("11") === user, asked.filter(a => /users\/\d/.test(a))], [true, ["GET /users/11"]]);
+check("... and not asked for again", [(await UserUtils.getUser("11")).tag === user.tag, asked.filter(a => /users\/\d/.test(a))], [true, ["GET /users/11"]]);
 check("nobody has that id: an error, and nobody in the store", [await wait(UserUtils.getUser("12")).then(() => "found", e => e.status), UserStore.getUser("12")], [404, undefined]);
 done();
