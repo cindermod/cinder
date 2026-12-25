@@ -177,3 +177,31 @@ def test_an_uninstall_knows_what_a_power_cut_left(root, tmp_path, write, name):
     else:
         linux.remove_desktop(root, [name])
         assert not os.listdir(folder)
+
+
+def test_the_look_in_the_background_deletes_what_ended_runs_left(root, monkeypatch):
+    """After a day, and only names that are Cinder's. (os.nice would last for all the tests.)"""
+    left = ["symbols-cache.json.new", ".symbols-cache.json.ab_d3fgh.cinder-new", "linux.json.ab_d3fgh.tmp", "update.json.ab_d3fgh.tmp",
+            "discord.json.ab_d3fgh.tmp", ".install.conf.aB3xY9", ".log.aB3xY9", "install.conf.tmp", "runtime/say.aB3xY9",
+            "runtime/libcinder.so.new", "runtime/.libcinder.so.ab_d3fgh.cinder-new", "maps/tmpab_d3fgh"]
+    stay = ["linux.json", "symbols-cache.json", "install.conf", "update.json", "notes.tmp", ".log.mine", "linux.json.mine.tmp", "settings.json",
+            "settings.json.tmp", "runtime/libcinder.so", "runtime/stamp", "runtime/say.hello", "runtime/mine.new", "maps/mine.json", "maps/template"]
+    for name in left + stay:
+        path = os.path.join(root, *name.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("{}")
+    os.makedirs(os.path.join(root, "install.sh.new"))
+
+    def there():
+        return {n for n in left + stay if os.path.exists(os.path.join(root, *n.split("/")))}
+    import linux_discord
+    monkeypatch.setattr(os, "nice", lambda n: 0, raising=False)
+    monkeypatch.setattr(linux, "private_root", lambda root: None)
+    monkeypatch.setattr(linux_discord, "refresh", lambda *a: 0)
+    monkeypatch.setenv("CINDER_DATA_DIR", root)
+    monkeypatch.setattr(sys, "argv", ["linux.py", "--update-check"])
+    assert linux.main() == 0 and there() == {*left, *stay}   # (another process can be writing them just now)
+    now = linux.time.time()
+    monkeypatch.setattr(linux.time, "time", lambda: now + linux.keep.LEFT + 60)
+    assert linux.main() == 0 and there() == set(stay) and os.path.isdir(os.path.join(root, "install.sh.new"))

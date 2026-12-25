@@ -2613,6 +2613,25 @@ def remove_maps(root, left):
     remove_empty(root, "maps")
 
 
+def drop_cut_short(root):
+    """What was written beside a file and never got its name, because the run was killed or the power went: each time under
+    another name, so nothing else would ever delete it. Only by the names Cinder gives, and only a day later (keep.LEFT):
+    until then somebody can still be writing it."""
+    ends, runtime = (".new", ".tmp", ".taking", keep.NEW, SIX), os.path.join(root, "runtime")
+    names = [p for p in OURS_FILES if p.endswith(ends)]
+    for folder, ours in ((root, lambda n: any(fnmatch.fnmatchcase(n, p) for p in names)),
+                         (runtime, lambda n: RUNTIME_SAID.fullmatch(n) or n in RUNTIME_FILES and n.endswith(".new")),
+                         (os.path.join(root, "maps"), MAP_CUT_SHORT.fullmatch)):
+        if folder != root and not is_folder(folder):
+            continue
+        with contextlib.suppress(OSError):
+            for n in os.listdir(folder):
+                path = os.path.join(folder, n)
+                with contextlib.suppress(OSError):
+                    if ours(n) and os.path.isfile(path) and not os.path.islink(path) and time.time() - os.stat(path).st_ctime > keep.LEFT:
+                        os.remove(path)
+
+
 def not_ours(root):
     """What is left in Cinder's folders (files, links, empty folders), which Cinder did not put there. Only a
     report: a folder that cannot be read is named as such, one that is gone by now is not."""
@@ -3292,6 +3311,7 @@ def main():
         if a.update_check:
             import linux_discord
             os.nice(10)   # (in the background, a new Discord unpacked and scanned included)
+            drop_cut_short(root)
             rc = linux_update.tick(root, me) if os.path.isfile(os.path.join(root, "install.sh")) else 0
             return linux_discord.refresh(root, me) or rc
         return linux_update.apply_staged(root, me, after_pid=a.after_pid, restart_for=a.restart_for)

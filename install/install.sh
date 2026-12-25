@@ -2153,6 +2153,13 @@ phoenix_leftovers() {
    fi
    remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
+   # (brotli_venv's folder: every run makes one with another name, so nothing else would ever delete it. A Python venv, or
+   # one that was cut short before there was a file in it)
+   for pl_v in "$(dirname "$pl_t")"/.cinder-brotli.??????; do
+      if [ -d "$pl_v" ] && [ ! -L "$pl_v" ] && { [ -f "$pl_v/pyvenv.cfg" ] || [ -z "$(find "$pl_v" ! -type d 2>&1 | head -n 1)" ]; }; then
+         remove_tree "$pl_v"
+      fi
+   done
 }
 
 # How much bigger the app is than Discord's package (2.0.101989: 336 MB unpacks to 1.0 GB).

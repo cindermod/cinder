@@ -684,11 +684,14 @@ if [ "$(uname -s)" = Linux ]; then
    # them; a dry run changes nothing outside its temp folder, so it leaves them.
    lo="$out/home-linux-leftover"; mkdir -p "$lo/.local/opt/.cinder-phoenix.cinder-new"
    : >"$lo/.local/opt/.cinder-phoenix.cinder-download"
+   mkdir -p "$lo/.local/opt/.cinder-brotli.aB3xY9/bin" "$lo/.local/opt/.cinder-brotli.Zz1234/lib" "$lo/.local/opt/.cinder-brotli.mydata"
+   : >"$lo/.local/opt/.cinder-brotli.aB3xY9/pyvenv.cfg"; echo mine >"$lo/.local/opt/.cinder-brotli.mydata/notes"
    run linux-leftover-dry linux x86_64 home-linux-leftover 0 --yes
-   lo_dry=$(ls -A "$lo/.local/opt" | tr '\n' ' ')
+   lo_dry=$(LC_ALL=C ls -A "$lo/.local/opt" | tr '\n' ' ')
    sh -c '. "$1"; os=linux dry_run= dir_arg= phx_owned= prev_owned= owned_default=$2/.local/opt/cinder-phoenix; phoenix_leftovers' \
       sh "$out/install-lib.sh" "$lo"
-   if [ "$lo_dry" = ".cinder-phoenix.cinder-download .cinder-phoenix.cinder-new " ] && [ -z "$(ls -A "$lo/.local/opt")" ]; then
+   if [ "$lo_dry" = ".cinder-brotli.Zz1234 .cinder-brotli.aB3xY9 .cinder-brotli.mydata .cinder-phoenix.cinder-download .cinder-phoenix.cinder-new " ] &&
+      [ "$(ls -A "$lo/.local/opt")" = .cinder-brotli.mydata ]; then
       printf 'ok    %-26s a dry run keeps them, a real one deletes them\n' linux-leftover
    else printf 'FAIL  %-26s after the dry run: %s; after: %s\n' linux-leftover "$lo_dry" "$(ls -A "$lo/.local/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
 fi

@@ -553,7 +553,10 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   again after 30 minutes, 3 times, then given up for this Discord build (`cinder --status` says
   so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
   that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the
-  next start the same way.
+  next start the same way. The app that failed (`app.failed`) goes then too.
+- after a power cut: a file is written beside the old one under a name of its own, and takes its place only when it is on the
+  disk (`whole` in `patcher/keep.py`). One that never got its place, and the notes that the launcher's helpers leave when they are
+  killed, are deleted by the background check a day later.
 - take back: a release that goes in over one that ran is on trial. If Discord then crashes twice in a
   row, the release before it comes back the same way (`app.prev`, `linux.json`, launcher and menu
   entries; the saved `install.sh` stays the newer one), and Discord starts with it at once. `update.json` `last` is

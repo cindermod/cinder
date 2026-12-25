@@ -963,6 +963,18 @@ def test_an_install_cut_short_is_put_back():
     assert not LU.finish_interrupted(h.root, h.lx(), now=3001)
 
 
+def test_an_app_that_failed_goes_when_the_way_back_was_cut_short():
+    """The old one is in again, and the power went before the failed one was deleted. No later update would delete it."""
+    for crashed in ({}, {"crashed": WHY, "was": "idle"}):
+        h = staged_home()
+        shutil.copytree(os.path.join(h.paths.stage("0.15.0"), "bundle"), os.path.join(h.root, "app.failed"))
+        U.update_state(h.paths, lambda st: st.update(state="applying", attempts={"version": "0.15.0", "count": 1},
+                                                     applying={"version": "0.15.0", "from": OLD, "swapped": True, **crashed}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert LU.finish_interrupted(h.root, h.lx(), now=3000)
+        assert h.read("app", "VERSION").strip() == OLD and not os.path.exists(os.path.join(h.root, "app.failed")), crashed
+
+
 # ---------------------------------------------------------------- a release that crashes at its first starts
 
 WHY = "Discord closed 2 times right after starting with it"

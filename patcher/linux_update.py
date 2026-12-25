@@ -976,6 +976,8 @@ def _recover(paths, root, lx, now):
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
     if _superseded(paths, a.get("version"), recovering=True):
         return True
+    # The app that failed, when the power went after _put_back had moved it aside. (With app.prev there, _put_back does this.)
+    lx.tidy_up(root, "app.failed")
     if a.get("crashed") and a.get("from"):   # (take_back, cut short)
         _previous_back(root, lx, a["from"])
         _taken_back(paths, a.get("version"), discord_build(root, lx), a["from"], a["crashed"], time.time() if now is None else now)
