@@ -2554,6 +2554,7 @@ def watch_rounds(a):
                 woke = idle(a.interval, closes=closes)
                 continue
             settings_read(a, cfg)
+            reassert_url_handler(cfg)   # (a Discord that was started without the launcher took discord:// too)
             if woke in ("restart", "closed"):   # only the update: Discord is about to close or has closed, nothing else changed
                 again, woke = woke == "restart", None
                 if buildinfo.FROZEN and update_round(a, cfg, pick_build(a.source, cfg)) == "exit":
@@ -2631,7 +2632,6 @@ def watch_rounds(a):
                 elif not reason:
                     held = None
                     refresh_map(a, name)
-            reassert_url_handler(cfg)   # (a Discord that was started without the launcher took discord:// too)
             if buildinfo.FROZEN and not isinstance(cfg, Unread) and update_round(a, cfg, current) == "exit":
                 return "update"
         except Exception:
@@ -2779,19 +2779,20 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     """Replace mode (launcher.json url_handler): Discord registers discord:// (command and icon) to
     its own exe whenever it starts, and Cinder's build is a Discord.exe under Cinder\\builds, so the
     handler drifts to that copy (which goes away with the next Discord update or an uninstall). Put
-    Cinder's back, but only over a value that points into Cinder's folder: one written by Discord's
-    own install stays, unless stock_dirs names it (stock Discord that Cinder itself started, while
-    a build is paused or falls back: Cinder.exe starts stock for links then too). Returns the
-    subkeys it rewrote."""
+    Cinder's back, but only over a value that points into this Cinder's folder: that of the Cinder for PTB
+    or Canary (Cinder\\ptb, Cinder\\canary) stays, and so does one written by Discord's own install,
+    unless stock_dirs names it (stock Discord that Cinder itself started, while a build is paused or
+    falls back: Cinder.exe starts stock for links then too). Returns the subkeys it rewrote."""
     # folder paths ending in a separator: "...\\Discord\\" must not match "...\\DiscordPTB\\"
     ours = [os.path.normcase(os.path.abspath(d)).lower().rstrip("\\/") + "\\" for d in [home or CINDER_HOME, *stock_dirs] if d]
+    others = [ours[0] + ch + "\\" for ch in ("ptb", "canary")]
     done = []
     for sub, want in (("shell\\open\\command", cfg.get("url_handler")), ("DefaultIcon", cfg.get("url_icon"))):
         if not isinstance(want, str) or not want:
             continue
         try:
             now = read(sub)
-            if now and now != want and any(d in now.lower() for d in ours):
+            if now and now != want and any(d in now.lower() for d in ours) and not any(d in now.lower() for d in others):
                 write(sub, want)
                 done.append(sub)
         except OSError as e:

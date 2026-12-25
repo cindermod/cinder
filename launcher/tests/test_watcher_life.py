@@ -240,6 +240,20 @@ def test_the_watcher_takes_the_links_back_too(pc, links, who, cfg, back):
     assert links.reg == ({"shell\\open\\command": LINK, "DefaultIcon": ICON} if back else before)
 
 
+def test_the_watcher_looks_at_the_links_before_anything_slow(pc, links, monkeypatch):
+    """A round can wait for a download, a window or a build, and it can fail."""
+    links.take(links.build)
+    seen = []
+
+    def pick(source, cfg):
+        seen.append(dict(links.reg))
+        raise OSError("no folder")
+    monkeypatch.setattr(cinder, "pick_build", pick)
+    pc.discord = [True, False]
+    assert cinder.watch(pc.a) == 0
+    assert seen and seen[0] == {"shell\\open\\command": LINK, "DefaultIcon": ICON}
+
+
 # ---- what a start does
 
 @pytest.mark.parametrize("gate_only, previous", [(False, False), (True, False), (False, True)])
