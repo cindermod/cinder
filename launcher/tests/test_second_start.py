@@ -191,13 +191,14 @@ def w(tmp_path, fake_discord):
     pytest.importorskip("tkinter")
     w = World(tmp_path, fake_discord)
     yield w
-    print(read_text(os.path.join(w.dir, "log"))[-6000:])       # (only in this pull request: when each start did what)
+    said = read_text(os.path.join(w.dir, "log"))        # (only in this pull request: who waited for open.lock, and how long)
     w.go()
     for p in w.kids:
         if p.poll() is None:
             p.kill()
         p.communicate()
     w.quit()
+    assert "open.lock: " not in said, said[-6000:]
 
 
 @pytest.mark.parametrize("ok", [True, False])
