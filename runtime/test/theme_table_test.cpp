@@ -4,6 +4,8 @@
 #include <cstring>
 #include "ui/theme_table.h"
 
+void vp_log(const char*, ...) {}
+
 static int n, bad;
 static void check(const char* name, bool ok) { n++; if (!ok) bad++; printf("%s %s\n", ok ? "PASS" : "FAIL", name); }
 

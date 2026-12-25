@@ -65,6 +65,7 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* e) {
         vp_log("crash?   stack[%d] %s", i, place(v, at, sizeof at));
         shown++;
     }
+    cinder_log_flush();   // Discord may be gone in a moment
     return EXCEPTION_CONTINUE_SEARCH;
 }
 }  // namespace

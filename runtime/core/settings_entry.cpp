@@ -12,6 +12,7 @@
 //     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself,
 //   - Linux, where Phoenix has views of their own for the borrowed pages (2.0.102218): it is told
 //     that they have none, or it would show those views and never call the body dispatcher.
+//   - sub-entries (newer builds list a page's sections under it): none for the borrowed pages.
 // Accounts that already see the real pages (staff, or a build that shows them) get Cinder's pages
 // in their place too, or Cinder would have no settings UI there (one can be kept: the Cinder
 // setting keepStaffPage). Everything stays off unless every piece is found. See
@@ -57,6 +58,9 @@ Visible g_visible = nullptr;
 Title g_title = nullptr;
 Header g_header = nullptr;
 PageChanged g_changed = nullptr;
+// settings_page_subnav: (out Option<sub-entries>*, host state, page, window, cx) -> out
+using Subnav = void* (*)(void* out, void* state, uint8_t page, void* window, void* cx);
+Subnav g_subnav = nullptr;
 // host::section: (out AnyElement*, host_state, data, vtable, window, cx) -> out
 using Dispatch = void* (*)(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx);
 Dispatch g_dispatch = nullptr;
@@ -231,6 +235,12 @@ void* hook_title(uint8_t* out, uint8_t page) {
 #endif
     write_smol(out, kNames[i]);
     return out;
+}
+
+// The entries Phoenix lists under a page in the sidebar. The borrowed Developer Options page has two of its own,
+// "Overrides" and "Logging", which would stand under Cinder's Themes and lead nowhere.
+void* hook_subnav(void* out, void* state, uint8_t page, void* window, void* cx) {
+    return g_subnav(out, state, settings_subnav_page(ours() && index_of(page) >= 0, page), window, cx);
 }
 
 // out: {u32 kind, SmolStr text @ +8}; kind 2 is what Phoenix uses for this category.
@@ -498,5 +508,8 @@ void settings_entry_install() {
 #endif
     if (native_page_init(cinder_exe_base()) && !cinder_hook(name, detour, orig))
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
+    // Older builds have no sub-entries, and no such function. Without the hook the page works all the same.
+    if (cinder_symbol_opt("settings_page_subnav") && !cinder_hook("settings_page_subnav", (void*)&hook_subnav, (void**)&g_subnav))
+        vp_log("settings entry: sub-entries hook failed, Discord's own show under Cinder's page");
     g_active = true;
 }

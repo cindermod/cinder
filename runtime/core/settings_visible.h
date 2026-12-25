@@ -14,6 +14,11 @@
 // settings_page_vec and its helpers: at most two frames between.
 constexpr int kSidebarDepth = 3;
 
+// The page to ask Discord's settings_page_subnav for: that function gives a page's entries of its own in the sidebar, which
+// newer builds list under the page ("Overrides" and "Logging" under Developer Options). A page that is Cinder's
+// has none: for page 0 Discord's function answers "no entries" before it reads anything (the scan checks that).
+constexpr uint8_t settings_subnav_page(bool cinders, uint8_t page) { return cinders ? 0 : page; }
+
 // fns: the functions holding the return addresses above the hook, the nearest first (nullptr
 // where one is not known). True when the sidebar is one of the first kSidebarDepth.
 constexpr bool sidebar_asks(const void* const* fns, int n, const void* sidebar) {

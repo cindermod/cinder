@@ -62,6 +62,9 @@ int main() {
     check("view answer: Cinder's page", settings_view_answer(true, true), false);
     check("view answer: another page", settings_view_answer(false, true), true);
     check("view answer: another page without one", settings_view_answer(false, false), false);
+    // The entries under a page in the sidebar: none under Cinder's, Discord's own under the others.
+    check("sub-entries: none under Cinder's page", settings_subnav_page(true, 24) == 0, true);
+    check("sub-entries: Discord's under its own", settings_subnav_page(false, 24) == 24 && settings_subnav_page(false, 2) == 2, true);
     printf("%d failed\n", fails);
     return fails != 0;
 }

@@ -35,6 +35,9 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     if name == "icon_names" {
         return icon_names(s);
     }
+    if name == "settings_page_subnav" {
+        return page_subnav(s);
+    }
     let t = find(s)?;
     if name == "settings_page_has_view" {
         return page_has_view(s, &t);
@@ -67,6 +70,38 @@ pub fn icon_names(s: &Scan) -> R<u64> {
     let hits = s.strings("A Accessibility Achievements Activities ");
     let Some(&h) = hits.first() else { miss!("icon_names: icon name list not found") };
     Ok(h + 2)
+}
+
+/// The settings sidebar's sub-entries, `(out: rdi, state: rsi, page: dl, window: rcx, cx: r8) -> out`, an Option: the
+/// one function that names Developer Options' own list. Older builds list no sub-entries (Absent). It has to begin with
+/// `movzx eax, dl; dec eax; cmp eax, <last page - 1>; ja <none>`, so that page 0, which Cinder asks it for, gets None.
+fn page_subnav(s: &Scan) -> R<u64> {
+    const LIST: &str = "us-developer-options-subnav";
+    if s.strings(LIST).is_empty() {
+        return Err(Miss::Absent("settings sub-entries: this build has none".into()));
+    }
+    let f = one(s.funcs_referencing(LIST)?.into_iter().map(|f| f.0), "settings sub-entries")?;
+    let (b, e) = s.func_of(f)?;
+    let ins = s.disasm(b, e.min(b + 0x80))?;
+    let ops: Vec<(&str, &str)> = ins.iter().take(24).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
+    let page = ops.iter().position(|&o| o == ("movzx", "eax, dl"));
+    let dec = ops.iter().position(|&o| o == ("dec", "eax"));
+    let bound = ops.iter().position(|&(m, o)| m == "cmp" && o.strip_prefix("eax, ").and_then(parse_int)
+        .is_some_and(|n| (SETTINGS_BORROWED_PAGE as i64 - 1..32).contains(&n)));
+    let none = match (page, dec, bound) {
+        (Some(p), Some(d), Some(c)) if p < d && d < c && ops.get(c + 1).is_some_and(|o| o.0 == "ja") => parse_int(ops[c + 1].1),
+        _ => None,
+    };
+    let Some(none) = none else { miss!("settings sub-entries: the page's bound check is not recognised") };
+    // Out of bounds: the -1 of an empty Option and the way out, no call.
+    let out = s.disasm(none as u64, none as u64 + 0x30)?;
+    let ret = out.iter().position(|x| x.mnemonic == "ret");
+    if !ops.iter().any(|&(m, o)| m == "mov" && o.ends_with(", 0xffffffffffffffff")) || out.first().is_none_or(|x| x.mnemonic != "mov")
+        || ret.is_none_or(|r| out[..r].iter().any(|x| x.mnemonic == "call" || x.mnemonic == "jmp"))
+    {
+        miss!("settings sub-entries: page 0 is not known to have none");
+    }
+    Ok(b)
 }
 
 /// `_linux_settings(img)`, cached like Python's (see `jump_raised`).
