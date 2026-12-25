@@ -155,6 +155,7 @@ int64_t cinder_field_opt(const char* name, int64_t absent) {
     return it == f.end() ? absent : it->second;
 }
 int64_t cinder_field(const char* name, int64_t base) { return cinder_field_opt(name, base); }
+uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }   // ui/themes.cpp
 void ui_inject_add_hover(uint8_t*, uint64_t) {}
 bool click_actions_hovered(uint64_t) { return false; }
 void modal_redraw_watch_field(const void*) {}

@@ -11,6 +11,7 @@ out=${TMPDIR:-/tmp}/cinder-plugin-texts-test.$$
 [ -z "$SAN_FLAGS" ] || rest="-no-pie -Wl,--unresolved-symbols=ignore-all"
 ${CXX:-c++} -std=c++20 -O1 -g $SAN_FLAGS -ffunction-sections -fdata-sections -I. -Iplatform/linux/include \
   -Ithird_party/minhook/include -Ithird_party/json test/plugin_texts_test.cpp ui/native_page.cpp core/smolstr.cpp \
+  platform/linux/win32.cpp \
   -Wl,--gc-sections ${rest:-} -pthread -o "$out"
 rc=0
 "$out" || rc=1
