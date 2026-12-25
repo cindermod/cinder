@@ -776,10 +776,10 @@ JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NewBool(ctx, asset_overrides_active());
     return JS_NewBool(ctx, asset_overrides_set(arg_json_text(ctx, argv[0])));
 }
-// assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
-// only for now: the patcher finds asset_embedded_get only in the Windows build).
+// assetOverridesPlatform(): whether this platform's Cinder can override assets at all (not on macOS yet:
+// no asset_embedded_get there).
 JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
-#if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
+#if (defined(_WIN32) && !defined(_M_ARM64)) || defined(__linux__)   // Windows ARM64: its hook is not ported yet
     return JS_TRUE;
 #else
     return JS_FALSE;
@@ -792,10 +792,10 @@ JSValue n_loading_quotes(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
     if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NewBool(ctx, loading_quotes_active());
     return JS_NewBool(ctx, loading_quotes_set(arg_json_text(ctx, argv[0])));
 }
-// loadingQuotesPlatform(): whether this platform's Cinder can show them at all (Windows only for
-// now: the patcher finds loading_tip_text only in the Windows build).
+// loadingQuotesPlatform(): whether this platform's Cinder can show them at all (not on macOS
+// yet: no loading_tip_text there).
 JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) {
-#if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
+#if (defined(_WIN32) && !defined(_M_ARM64)) || defined(__linux__)   // Windows ARM64: its hook is not ported yet
     return JS_TRUE;
 #else
     return JS_FALSE;

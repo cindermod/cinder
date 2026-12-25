@@ -25,13 +25,8 @@ State& st() { static State* s = new State; return *s; }
 
 // What has no way in on Linux yet: the patcher looks for none of its symbols there (test/linux_features_test.mjs
 // compares this with patcher/cinder_symbols.py). Everything else that is off was not found in this build.
-#ifdef __linux__
-const std::set<std::string, std::less<>> kNotHere = {
-    "assets", "loading.quotes",
-};
-#else
-const std::set<std::string, std::less<>> kNotHere;
-#endif
+// Nothing is left of that list; it stays for a feature that comes to Windows first.
+const std::set<std::string, std::less<>> kNotHere = {};
 
 nlohmann::json features_locked(State& s) {
     nlohmann::json j = nlohmann::json::object();

@@ -631,7 +631,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_broken_apply(dir);   // (the constructor loaded the map)
 #ifndef __APPLE__
         // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
-        if (g_map_early && g_crash_off && hooks_ready()) gateway_out_install();
+        // With it, in one stop of Phoenix's threads, what its first frames ask for: the connecting screen's tip and its icons.
+        if (g_map_early && g_crash_off && hooks_ready()) {
+            cinder_hooks_begin("first frame");
+            gateway_out_install();
+            loading_quotes_install();
+            asset_overrides_install();
+            cinder_hooks_apply();
+        }
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
@@ -708,11 +715,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef __linux__   // (in since before Phoenix's main(): platform/linux/keys.cpp, relaunch.cpp; the others start early on Windows)
     cinder_feature("keys", linux_keys_on());
     cinder_feature("links.hook", true);
-    for (const char* f : {"loading.quotes", "assets"}) cinder_feature(f, false);
-#else
+#endif
     cinder_feature("loading.quotes", loading_quotes_active());
     cinder_feature("assets", asset_overrides_active());
-#endif
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }

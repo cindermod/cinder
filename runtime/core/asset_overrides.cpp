@@ -23,6 +23,7 @@
 #include <vector>
 #include "MinHook.h"
 #include "core/asset_overrides.h"
+#include "core/hook_batch.h"
 #include "core/log.h"
 #include "core/plugins.h"
 #include "core/settings.h"
@@ -164,6 +165,7 @@ void asset_overrides_install() {
     }
     if (!cinder_hook("asset_embedded_get", (void*)&hook_get, (void**)&g_orig)) return;
     g_on = true;
+    cinder_hooks_when_out(cinder_symbol_opt("asset_embedded_get"), [] { g_on = false; });
     vp_log("asset overrides: on, %zu of %zu native override(s) (their plugins on)%s", on, statics().size(),
            g_alloc ? "" : ", no rust_alloc: path overrides only");
 }

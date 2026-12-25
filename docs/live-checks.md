@@ -43,6 +43,7 @@ Windows check below is not done by it.
 | BetterSearch's `slop` and `includeNsfw` in the search request | 2.0.102170 |
 | CustomIdle (1 minute), DisableCallIdle, NoPendingCount's Friends row, PictureInPicture with a video | 2.0.102170 |
 | QuickReply's reply and edit keys (X11) | 2.0.102170 |
+| LoadingQuotes on the loading screen, `@api/Assets` with an icon of Discord's and one of the plugin's | both |
 | All plugins on and all off, plugins switched while channels change | both |
 | 76 starts, 56 on X11 (four at a time) and 20 on Wayland, half with every plugin, each ended with Ctrl+Q: no crash, hang or error | both |
 | 26 minutes of `soak.py` with every plugin, twice: 10 things a second from other people, menus, settings, plugins and themes switched, window resized and minimised, connection lost: no crash or hang | both |

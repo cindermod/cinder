@@ -6,7 +6,7 @@
 
 // Cinder extension (Vencord changes Discord's web assets with webpack patches and CSS instead):
 // another file in place of one of Phoenix's embedded assets, by path ("mana/status-idle.svg",
-// "lottie/WavingHand.json"). Windows only (core/asset_overrides.cpp hooks Phoenix's asset lookup).
+// "lottie/WavingHand.json"). Windows and Linux (core/asset_overrides.cpp hooks Phoenix's asset lookup).
 //
 //   addAssetOverride(path, replacement)  `path` loads as `replacement` from now on:
 //                                          "other/path.svg" or { path }: another embedded asset,
@@ -15,7 +15,7 @@
 //                                        True when this build applies it.
 //   removeAssetOverride(path)            takes it away again (in your plugin's stop()).
 //   assetOverridesSupported()            whether this build applies them at all.
-//   assetOverridesPlatformSupported()    whether this platform can (Windows only for now).
+//   assetOverridesPlatformSupported()    whether this platform can (not macOS yet).
 //
 // Phoenix keeps an SVG it has drawn (per path and size), so an override reaches icons drawn after
 // it is in: ones already on screen change after a restart. A native plugin that changes icons

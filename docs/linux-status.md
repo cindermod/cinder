@@ -17,11 +17,11 @@ is what [PROGRESS.md](../PROGRESS.md) and [plugin-status.md](plugin-status.md) s
 
 ## In short
 
-Of 136 bundled plugins: 110 work, 16 work partly, 2 are off and say so, 8 can't be tested here. None is known to be
+Of 136 bundled plugins: 111 work, 16 work partly, 1 is off and says so, 8 can't be tested here. None is known to be
 broken.
 
-- **Less than Windows**: LoadingQuotes, NoSystemBadge, oneko, ShowHiddenChannels, TypingTweaks; also `@api/Assets`,
-  text channel rows for plugins, and Ctrl+Shift+F10.
+- **Less than Windows**: NoSystemBadge, oneko, ShowHiddenChannels, TypingTweaks; also text channel rows for plugins, and
+  Ctrl+Shift+F10.
 - **More than Windows 2.0.101989**: plugin items in the emoji picker's menu
   (CopyEmojiMarkdown, ExpressionManager).
 - **Needs a program**: zenity or kdialog to pick files, xdg-open for links, notify-send for notifications, speech-dispatcher
@@ -48,8 +48,8 @@ broken.
 | Slash commands | works | typed in full and sent; Discord's list doesn't show them | both | Same |
 | Plugin keys | works | on X11. Not tried on Wayland | both | Same. Ctrl+Shift+F10 only on Windows |
 | Files picked by a plugin | works | with zenity (kdialog not tried); without either the plugin says so | both | Windows has its own dialog |
-| Replacing Discord's own icons (`@api/Assets`) | off, says so | - | - | **Only on Windows** |
-| Sentences on the loading screen | off, says so | - | - | **Only on Windows** |
+| Replacing Discord's own icons (`@api/Assets`) | works | another of Discord's icons, and a drawing of the plugin's own, in the channel list and in mentions. The dots that show who is online are shapes, not files | both | Same code |
+| Sentences on the loading screen | works | from the first frame on | both | Same code. Not checked on Windows |
 | Sounds, speech, tray | not testable here | no sound card, no tray | - | Written for both |
 | Updates | not seen | there is no release to update to; the Updater page names the command | - | Both check every 6 hours and ask, on Linux when Discord starts. Installed from a checkout: `cinder --update` |
 | `cinder --doctor` | works | names the helpers that are missing (zenity, xdg-open) | any | Windows has its own |
@@ -111,7 +111,7 @@ broken.
 | JumpToTop | works | opens the first message | 2.0.102170 | Same |
 | KeepCurrentChannel | works | the channel is open again after a restart | 2.0.102170 | Same |
 | KeywordNotify | works | the message is marked, counted and announced | 2.0.102170 | Same code. Not checked on Windows |
-| LoadingQuotes | off, says so | its card says "Not available on this platform: the sentences on the loading screen" | 2.0.102170 | **Only on Windows**, where it was not checked live |
+| LoadingQuotes | works | its sentences under "Did you know" while Discord connects | both | Same code. Not checked on Windows |
 | MemberCount | works | the numbers | both | Same |
 | MessageClickActions | works | double-click to edit or reply, Backspace+click to delete | 2.0.102170 | Same |
 | MessageLatency | works | the icon after the time | 2.0.102170 | Same |

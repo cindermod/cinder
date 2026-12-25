@@ -9,17 +9,24 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
 #include "MinHook.h"
+#include "core/hook_batch.h"
 #include "core/json_get.h"
 #include "core/loading_quotes.h"
 #include "core/log.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#ifndef _WIN32
+#include <time.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -58,10 +65,8 @@ uint64_t mix(uint64_t x) {   // splitmix64's finaliser
 
 // Whether this process already shows a window: Phoenix's connecting screen is its first, so a
 // window up before the hook means its first tips were Discord's (the detour never sees those).
+#ifdef _WIN32
 bool window_shown() {
-#ifndef _WIN32
-    return false;
-#else
     bool shown = false;
     EnumWindows([](HWND w, LPARAM p) -> BOOL {
         DWORD pid = 0;
@@ -71,13 +76,26 @@ bool window_shown() {
         return FALSE;
     }, (LPARAM)&shown);
     return shown;
-#endif
 }
+#endif
 
 // Milliseconds since this process started (0 if unknown).
 uint64_t since_start_ms() {
 #ifndef _WIN32
-    return 0;   // (the symbol is Windows only: the hook never installs elsewhere)
+    // /proc/self/stat: the 22nd field is the start in ticks since boot; the name in brackets can hold anything
+    char buf[1024];
+    FILE* f = fopen("/proc/self/stat", "r");
+    if (!f) return 0;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    const char* p = strrchr(buf, ')');
+    for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
+    const long hz = sysconf(_SC_CLK_TCK);
+    timespec t{};
+    if (!p || hz <= 0 || clock_gettime(CLOCK_BOOTTIME, &t) != 0) return 0;
+    const uint64_t t0 = strtoull(p + 1, nullptr, 10) * 1000 / (uint64_t)hz, t1 = (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+    return t1 > t0 ? t1 - t0 : 0;
 #else
     FILETIME created, a, b, c, now;
     if (!GetProcessTimes(GetCurrentProcess(), &created, &a, &b, &c)) return 0;
@@ -140,11 +158,16 @@ const Pool* make_pool(const nlohmann::json& all, bool enabled_only) {
     return p;
 }
 
-// The bound idx is checked against at the start of loading_tip_text: `cmp rdx, imm8` (0x39 on
-// 2.0.101321 to 101989: 58 tips). 0 when it is not there (the hook stays off).
+// The bound idx is checked against at the start of loading_tip_text: `cmp rdx, imm8`, on Linux `cmp rsi, imm8`
+// (0x39 on 2.0.101321 to 102170: 58 tips). 0 when it is not there (the hook stays off).
 uint64_t tip_count(const uint8_t* fn) {
+#ifdef _WIN32
+    constexpr uint8_t kIdx = 0xFA;
+#else
+    constexpr uint8_t kIdx = 0xFE;
+#endif
     for (int i = 0; i + 4 <= 0x40; i++)
-        if (fn[i] == 0x48 && fn[i + 1] == 0x83 && fn[i + 2] == 0xFA) return (uint64_t)fn[i + 3] + 1;
+        if (fn[i] == 0x48 && fn[i + 1] == 0x83 && fn[i + 2] == kIdx) return (uint64_t)fn[i + 3] + 1;
     return 0;
 }
 
@@ -153,7 +176,7 @@ uint64_t tip_count(const uint8_t* fn) {
 void loading_quotes_install() {
     uint8_t* fn = cinder_symbol_opt("loading_tip_text");
     if (!fn) { vp_log("loading quotes: loading_tip_text not in this build's map, off"); return; }
-    if (!cinder_symbol_opt("smolstr_new")) { vp_log("loading quotes: no SmolStr::new on this build, off"); return; }
+    if (!cinder_smolstr_can_make()) { vp_log("loading quotes: no SmolStr::new on this build, off"); return; }
     g_discord_count = tip_count(fn);
     if (g_discord_count < 8) { vp_log("loading quotes: loading_tip_text does not start as expected, off"); return; }
     g_seed = mix((uint64_t)std::chrono::steady_clock::now().time_since_epoch().count() ^ ((uint64_t)GetCurrentProcessId() << 32));
@@ -161,11 +184,15 @@ void loading_quotes_install() {
     if (!cinder_hook("loading_tip_text", (void*)&hook_tip, (void**)&g_orig)) return;
     g_installed_ms = since_start_ms();
     g_on = true;
-    bool late = window_shown();
-    vp_log("loading quotes: on at +%llu ms after start, %zu saved quotes, %llu Discord tips; %s",
-           (unsigned long long)g_installed_ms, g_pool.load()->quotes.size(), (unsigned long long)g_discord_count,
-           late ? "LATE: a Discord window was already up, its first tips were Discord's"
-                : "before any Discord window (in time for the first connecting screen)");
+    cinder_hooks_when_out(fn, [] { g_on = false; });
+#ifdef _WIN32
+    const char* when = window_shown() ? "; LATE: a Discord window was already up, its first tips were Discord's"
+                                      : "; before any Discord window (in time for the first connecting screen)";
+#else
+    const char* when = "";   // no cheap way to ask X11 or Wayland; the detour logs when the first tip came
+#endif
+    vp_log("loading quotes: on at +%llu ms after start, %zu saved quotes, %llu Discord tips%s",
+           (unsigned long long)g_installed_ms, g_pool.load()->quotes.size(), (unsigned long long)g_discord_count, when);
 }
 
 bool loading_quotes_set(const std::string& json) {

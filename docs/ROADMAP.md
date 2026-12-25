@@ -17,8 +17,8 @@ each of them:
 
 | Gate | Today | v1 |
 |---|---|---|
-| Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 (estimates). Measured: symbols declared, Windows 239, macOS 132, Linux 226 | ≥ 48 on every OS; any row still off says why, in the app |
-| A new Phoenix build, from download to "every locator checked" | one command per OS: `tools/fetch_phoenix.py`, then `cinder-scan check` (Linux) or `patcher/check.py` (Windows, macOS) with `--baseline` (M1.1); porting what it finds missing is still manual. 40–56% of symbols were unresolved on each of the last two updates before fixes. Linux 2.0.101989 is pinned in `compat.json` (#121) as 2.0.102170 is, and the scan finds 224 of the 226 Linux symbols on both (the other two are optional). | one command per OS, run against every supported build; a supported build is pinned within days |
+| Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 (estimates). Measured: symbols declared, Windows 239, macOS 132, Linux 228 | ≥ 48 on every OS; any row still off says why, in the app |
+| A new Phoenix build, from download to "every locator checked" | one command per OS: `tools/fetch_phoenix.py`, then `cinder-scan check` (Linux) or `patcher/check.py` (Windows, macOS) with `--baseline` (M1.1); porting what it finds missing is still manual. 40–56% of symbols were unresolved on each of the last two updates before fixes. Linux 2.0.101989 is pinned in `compat.json` (#121) as 2.0.102170 is, and the scan finds 226 of the 228 Linux symbols on both (the other two are optional). | one command per OS, run against every supported build; a supported build is pinned within days |
 | What a user sees when something is off | log lines; `--doctor` on all three (#303) for the install; `cinder --status` on Linux only, and it misses ≈24 off items | every off feature and affected plugin listed in the app and in `--status` on all OSes |
 | A Vencord plugin, unedited, loads in Cinder | 173 of 188, 70 of them with a part Cinder calls (`runtime/test/vencordcompat_test.mjs`) | ≥ 130 of 188, with a warning for each part Phoenix can't do |
 | A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
@@ -86,12 +86,11 @@ Milestones overlap; within each, items are in priority order.
 
 ### M2. Platform parity (the largest block)
 
-- **Linux**: Linux declares 226 symbols; 49 of Windows' 239 have no Linux twin. Most of those
+- **Linux**: Linux declares 228 symbols; 47 of Windows' 239 have no Linux twin. Most of those
   aren't needed there: the function is inlined and Cinder hooks another place, or another build of
   Phoenix has it. What is still missing for users:
-  1. LoadingQuotes (`loading_tip_text`) and replaced assets (`asset_embedded_get`);
-  2. icons on names whose effect runs (`display_name_*`, `paint_glyph*`);
-  3. clicks on text channel rows; the DM list's category headers are off on Windows too.
+  1. icons on names whose effect runs (`display_name_*`, `paint_glyph*`);
+  2. clicks on text channel rows; the DM list's category headers are off on Windows too.
 - **macOS**: first settle on one model: keep the twin files, or move the arm64 differences (sret thunks,
   pre-hooks) under the shared files, the way Linux moved Win32 under them. Then port what is off:
   modals, themes, the user, channel and server menus, drafts, slash commands, clicks, keybinds and
