@@ -74,7 +74,9 @@ ELSEWHERE = {T + n for n in """
     linux_start_test
     nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
     overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
-    rest_request_test safe_mode_test safe_mode_themes_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
+    owned_body_test
+    rest_request_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
+    safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
