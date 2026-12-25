@@ -9397,8 +9397,9 @@ SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discor
 
 def _workspace_hooks(img):
     """Phoenix's workspace hook table (open modal, close modal, open context menu, ...) is filled
-    by one function: a run of `lea r11, [rip+fn]; mov [rcx+slot], r11`. Returns {fn: slot}.
-    Found from the modal opener's pattern: the one function that takes its address."""
+    by one function: a run of `lea r, [rip+fn]; mov [table+slot], r`, through any register (r11 for
+    most on 2.0.102170, r10 on canary 2.0.102219). Returns {fn: slot}. Found from the modal opener's
+    pattern: the one function that takes its address."""
     cache = img.__dict__.setdefault("_hooks_cache", {})
     if "map" in cache:
         return cache["map"]
@@ -9409,15 +9410,19 @@ def _workspace_hooks(img):
     if len(writers) != 1:
         raise PatchError(f"modal opener's address is taken in {len(writers)} functions")
     beg, end = img.func_of(writers.pop())
-    out, ins = {}, img.disasm(beg, end)
+    runs, ins = [{}], img.disasm(beg, end)
     for a, b in zip(ins, ins[1:]):
-        if a.mnemonic == "lea" and a.op_str.startswith("r11, [rip") and b.mnemonic == "mov" \
-                and b.op_str.startswith("qword ptr [rcx + ") and b.op_str.endswith("], r11"):
-            out[rip_target(a)] = int(b.op_str.split("+ ")[1].split("]")[0], 16)
-    if len(out) < 8:
-        raise PatchError(f"hook table writer stores {len(out)} hooks")
-    cache["map"] = out
-    return out
+        lea = re.fullmatch(r"(r\w+), \[rip [+-] (?:0x)?[0-9a-f]+\]", a.op_str) if a.mnemonic == "lea" else None
+        mov = re.fullmatch(r"qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\], (r\w+)", b.op_str) if b.mnemonic == "mov" else None
+        if lea and mov and lea[1] == mov[3] != mov[1]:
+            runs[-1].setdefault(mov[1], {})[rip_target(a)] = int(mov[2], 16)
+        elif a.mnemonic == "call" or a.op_str.split(",")[0] in runs[-1]:
+            runs.append({})      # the register that held the table may hold something else from here
+    out = [t for run in runs for t in run.values() if opener[0] in t]
+    if len(out) != 1 or len(out[0]) < 8:
+        raise PatchError(f"hook table writer stores {[len(t) for t in out] or 0} hooks")
+    cache["map"] = out[0]
+    return out[0]
 
 
 def _hook(pattern_name):
