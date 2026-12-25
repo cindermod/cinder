@@ -23,10 +23,28 @@ static std::string entry(const std::string& exec) {   // as Phoenix 2.0.102204 w
     return "[Desktop Entry]\nType=Application\nExec=" + exec + "\nHidden=false\nNoDisplay=false\nName=Discord\nIcon=discord\nX-GNOME-Autostart-enabled=true\n";
 }
 
+static std::string g_launcher;
+static std::string with_cinder(const std::string& app, const std::string& args = "") {
+    return "/bin/sh -c \"[ -x '" + g_launcher + "' ] && exec '" + g_launcher + "'" + args + "; exec '" + app + "'" + args + "\"";
+}
+// What a login runs: the entry's Exec= value, whose one quoted argument means the same to a shell.
+static std::string login(const std::string& file) {
+    std::string text = slurp(file), exec = text.substr(text.find("\nExec=") + 6);
+    exec.resize(exec.find('\n'));
+    std::string said;
+    if (FILE* p = popen(exec.c_str(), "r")) {
+        char b[256];
+        while (fgets(b, sizeof b, p)) said += b;
+        pclose(p);
+    }
+    return said;
+}
+
 int main() {
     const std::string config = getenv("XDG_CONFIG_HOME"), usr = std::string(getenv("MARK_DIR")) + "/usr", launcher = getenv("CINDER_LAUNCHER");
     const std::string dir = config + "/autostart", file = dir + "/discord.desktop", settings = config + "/discord/launcher_settings.toml";
-    const std::string package = usr + "/share/discord/discord", other = dir + "/other.desktop";
+    const std::string package = usr + "/share/discord/discord", other = dir + "/discord-ptb.desktop";   // (a name Phoenix has too)
+    g_launcher = launcher;
     char self[4096] = {};
     CHECK(readlink("/proc/self/exe", self, sizeof self - 1) > 0);
     CHECK(autostart_settle(dir, launcher) == 0);   // no such folder
@@ -38,11 +56,54 @@ int main() {
             for (const std::string& exec : {kept, "\"" + app + "\"" + args}) {
                 write(file, entry(exec));
                 CHECK(autostart_settle(dir, launcher) == 1);
-                CHECK(slurp(file) == entry("\"" + launcher + "\"" + args + "\nX-Cinder-Exec=" + exec));
+                CHECK(slurp(file) == entry(with_cinder(app, args) + "\nX-Cinder-Exec=" + exec));
                 CHECK(autostart_settle(dir, launcher) == 0);   // once
             }
         }
     }
+    // Each name Phoenix has for its entry, and no other: that one is the user's own.
+    for (const char* n : {"com.discord.libdiscord", "discord-ptb", "discord-canary", "discord-development"}) {
+        write(dir + "/" + n + ".desktop", entry(package));
+        CHECK(autostart_settle(dir, launcher) == 1);
+        unlink((dir + "/" + n + ".desktop").c_str());
+    }
+    for (const char* n : {"mine", "discord-phoenix", "com.discordapp.Discord"}) {
+        write(dir + "/" + n + ".desktop", entry(package));
+        CHECK(autostart_settle(dir, launcher) == 0 && slurp(dir + "/" + n + ".desktop") == entry(package));
+        unlink((dir + "/" + n + ".desktop").c_str());
+    }
+    // A login opens Cinder, and Discord when somebody deleted Cinder's folders. The file's mode stays.
+    write(file, entry(package + " --start-minimized"));
+    chmod(file.c_str(), 0600);
+    CHECK(autostart_settle(dir, launcher) == 1);
+    struct stat st = {};
+    CHECK(stat(file.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+    CHECK(login(file) == "cinder --start-minimized\n");
+    CHECK(rename(launcher.c_str(), (launcher + ".gone").c_str()) == 0);
+    CHECK(login(file) == "discord --start-minimized\n");
+    CHECK(rename((launcher + ".gone").c_str(), launcher.c_str()) == 0);
+    // A path that can't be quoted for both the entry and sh: the launcher alone.
+    const std::string odd = std::string(getenv("MARK_DIR")) + "/it's $1";
+    CHECK(symlink(launcher.c_str(), odd.c_str()) == 0);
+    write(file, entry(package + " --start-minimized"));
+    CHECK(autostart_settle(dir, odd) == 1);
+    CHECK(slurp(file) == entry("\"" + odd + "\" --start-minimized\nX-Cinder-Exec=" + package + " --start-minimized"));
+    CHECK(autostart_settle(dir, odd) == 0);
+    // Somebody changed the line after Cinder: theirs stays, also when the regular app is chosen.
+    const std::string changed = entry("/bin/true\nX-Cinder-Exec=" + package);
+    write(file, changed);
+    CHECK(autostart_settle(dir, launcher) == 0 && slurp(file) == changed);
+    write(settings, "distribution = \"app\"\n");
+    CHECK(autostart_settle(dir, launcher) == 0 && slurp(file) == changed);
+    write(settings, "distribution = \"phoenix\"\n");
+    // A link into a folder where somebody keeps their settings.
+    const std::string kept = config + "/kept";
+    write(kept, entry(package));
+    unlink(file.c_str());
+    CHECK(symlink(kept.c_str(), file.c_str()) == 0);
+    CHECK(autostart_settle(dir, launcher) == 0 && slurp(kept) == entry(package));
+    CHECK(lstat(file.c_str(), &st) == 0 && S_ISLNK(st.st_mode));
+    unlink(file.c_str());
     // Another program's entry, and one that names no program, stay as they are.
     for (const std::string& text : {entry("/bin/true"), entry("env X=1 " + package), entry(""), std::string("[Desktop Entry]\n")}) {
         write(other, text);
@@ -73,7 +134,7 @@ int main() {
     autostart_install();   // leaves the entries alone: no thread
     setenv("CINDER_DESKTOP_ID", "com.example.app", 1);
     autostart_install();
-    const std::string ours = entry("\"" + launcher + "\"\nX-Cinder-Exec=" + package), theirs = entry(package);
+    const std::string ours = entry(with_cinder(package) + "\nX-Cinder-Exec=" + package), theirs = entry(package);
     auto becomes = [&](const std::string& want) {
         for (int i = 0; i < 1000 && slurp(file) != want; i++) usleep(20 * 1000);
         return slurp(file) == want;

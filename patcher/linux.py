@@ -2032,16 +2032,18 @@ def write_desktop(root, launcher, conf):
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def restore_autostart():
-    """Discord's own program again in the entries that open Discord at login (runtime/platform/linux/autostart.cpp)."""
+def restore_autostart(launcher):
+    """Discord's own program again in the entries that open Discord at login (runtime/platform/linux/autostart.cpp).
+    An Exec= that somebody changed since, so that it no longer starts Cinder's launcher, stays."""
     for path in glob.glob(os.path.join(config_dir(), "autostart", "*.desktop")):
         try:
             with open(path, encoding="utf-8") as f:
                 text = f.read()
             kept = re.search(r"(?m)^X-Cinder-Exec=(.*)\n?", text)
             if kept:
-                text, theirs = text[:kept.start()] + text[kept.end():], "Exec=" + kept[1]
-                put_file(path, re.sub(r"(?m)^Exec=.*$", lambda _: theirs, text, count=1))
+                text = text[:kept.start()] + text[kept.end():]
+                text = re.sub(r"(?m)^Exec=.*$", lambda now: "Exec=" + kept[1] if launcher in now[0] else now[0], text, count=1)
+                put_file(os.path.realpath(path), text, os.stat(path).st_mode & 0o777)
         except (OSError, ValueError) as e:   # (ValueError: not UTF-8)
             log(f"could not change {path} back: {e}. It opens Cinder's launcher at login: turn that off in Discord's settings")
 
@@ -2135,7 +2137,7 @@ def install(a, root):
     if old_desktop != desktop_files(conf):
         remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
         if not desktop_files(conf):
-            restore_autostart()
+            restore_autostart(launcher)
     try:
         write_desktop(root, launcher, conf)
     except OSError as e:
@@ -2692,7 +2694,7 @@ def uninstall(root, purge, force):
     except OSError as e:
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
-    restore_autostart()   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
+    restore_autostart(launcher)   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
     if proven:
         mark(root)   # (linux.json goes now, and the first try to write it can have failed)
     remove_ours(root, (SECOND_TRY & mine) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
