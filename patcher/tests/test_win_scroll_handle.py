@@ -15,7 +15,8 @@ I = namedtuple("I", "mnemonic op_str address")
 
 
 def lines(text, at):
-    return [I(*(x.strip().split(" ", 1) + [""])[:2], at + 4 * k) for k, x in enumerate(text.strip().splitlines())]
+    parts = [x.strip().partition(" ") for x in text.strip().splitlines()]
+    return [I(mnemonic, ops, at + 4 * k) for k, (mnemonic, _, ops) in enumerate(parts)]
 
 
 def scan(monkeypatch, funcs):
