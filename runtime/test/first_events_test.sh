@@ -147,6 +147,7 @@ int main(int argc, char** argv) {
     }
     if (!strcmp(argv[1], "ready")) {
         event("INITIAL_GUILD", R"({"id":"100000000000000009","channels":[]})");
+        until(log, "js: INITIAL_GUILD waited ");   // (the log is written by a thread of its own)
         const bool waited = logged(log, "js: INITIAL_GUILD waited ") && !logged(log, " and went on without: ");
         const std::string ready = event("READY", R"({"v":9,"user":{"id":"100000000000000001","username":"alice"},"guilds":[],"session_id":"abc"})");
         printf("INITIAL_GUILD waited for the plugins to start: %d\nREADY as a plugin changed it: %d\n", waited, ready.find("\"changed\":true") != std::string::npos);
