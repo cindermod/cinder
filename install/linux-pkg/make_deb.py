@@ -34,8 +34,8 @@ DEPENDS = "python3 (>= 3.9), python3-brotli | brotli, curl | wget, openssh-clien
 # before anything is installed when a system is too old; and what its features use.
 DISCORD_DEPENDS = ("libc6 (>= 2.35), libstdc++6 (>= 12), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, "
                    "mesa-vulkan-drivers | vulkan-icd, libwayland-client0")
-DISCORD_RECOMMENDS = ("libfontconfig1, libpulse0, libnss3, libnspr4, libatk-bridge2.0-0, libcups2, libgbm1, libva2, libva-drm2, "
-                      "libpipewire-0.3-0, libegl1, xdg-utils")
+DISCORD_RECOMMENDS = ("libfontconfig1, libpulse0, libnss3, libnspr4, libatk-bridge2.0-0, libcups2, libgbm1, libcairo2, libpango-1.0-0, "
+                      "libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libva2, libva-drm2, libpipewire-0.3-0, libegl1, xdg-utils")
 MTIME = 0   # fixed, so the same inputs give the same .deb
 
 

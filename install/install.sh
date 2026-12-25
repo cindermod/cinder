@@ -3369,6 +3369,14 @@ pkg_names() {
          dnf:atk-bridge) pn_p=at-spi2-atk ;; zypper:atk-bridge) pn_p=libatk-bridge-2_0-0 ;;
          pacman:cups) pn_p=libcups ;; dnf:cups) pn_p=cups-libs ;; *:cups) pn_p=libcups2 ;;
          pacman:gbm) pn_p=mesa ;; dnf:gbm) pn_p=mesa-libgbm ;; *:gbm) pn_p=libgbm1 ;;
+         apt:cairo | zypper:cairo) pn_p=libcairo2 ;; *:cairo) pn_p=cairo ;;
+         apt:pango) pn_p=libpango-1.0-0 ;; zypper:pango) pn_p=libpango-1_0-0 ;; *:pango) pn_p=pango ;;
+         apt:xcomposite) pn_p=libxcomposite1 ;; pacman:xcomposite) pn_p=libxcomposite ;;
+         dnf:xcomposite) pn_p=libXcomposite ;; zypper:xcomposite) pn_p=libXcomposite1 ;;
+         apt:xdamage) pn_p=libxdamage1 ;; pacman:xdamage) pn_p=libxdamage ;;
+         dnf:xdamage) pn_p=libXdamage ;; zypper:xdamage) pn_p=libXdamage1 ;;
+         apt:xfixes) pn_p=libxfixes3 ;; pacman:xfixes) pn_p=libxfixes ;; dnf:xfixes) pn_p=libXfixes ;; zypper:xfixes) pn_p=libXfixes3 ;;
+         apt:xrandr) pn_p=libxrandr2 ;; pacman:xrandr) pn_p=libxrandr ;; dnf:xrandr) pn_p=libXrandr ;; zypper:xrandr) pn_p=libXrandr2 ;;
          pacman:va* | dnf:va*) pn_p=libva ;; *:va) pn_p=libva2 ;; *:va-drm) pn_p=libva-drm2 ;;
          apt:pipewire) pn_p=libpipewire-0.3-0 ;; pacman:pipewire) pn_p=libpipewire ;;
          dnf:pipewire) pn_p=pipewire-libs ;; zypper:pipewire) pn_p=libpipewire-0_3-0 ;;
@@ -3508,6 +3516,12 @@ libnspr4.so|nspr|for Activities, apps and adding a card
 libatk-bridge-2.0.so.0|atk-bridge|for Activities, apps and adding a card
 libcups.so.2|cups|for Activities, apps and adding a card
 libgbm.so.1|gbm|for Activities, apps and adding a card
+libcairo.so.2|cairo|for Activities, apps and adding a card
+libpango-1.0.so.0|pango|for Activities, apps and adding a card
+libXcomposite.so.1|xcomposite|for Activities, apps and adding a card
+libXdamage.so.1|xdamage|for Activities, apps and adding a card
+libXfixes.so.3|xfixes|for Activities, apps and adding a card
+libXrandr.so.2|xrandr|for Activities, apps and adding a card
 libva.so.2|va|for hardware video
 libva-drm.so.2|va-drm|for hardware video
 libpipewire-0.3.so.0|pipewire|for screen sharing on Wayland
