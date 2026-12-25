@@ -51,8 +51,8 @@ body:
     attributes:
       label: Does it also happen without Cinder?
       description: |
-        Quit Discord completely, then open it without Cinder. On Linux: run `cinder --stock` in a terminal. On a Mac: hold Option while you open Cinder. On Windows: [how to do it](https://github.com/cindermod/cinder/blob/develop/docs/startup-recovery.md#the-way-out-discord-without-cinder-this-once).
-        It worked if nothing of Cinder is in Discord's settings.
+        Quit Discord completely, also in the tray, then open it without Cinder. On Linux: run `cinder --stock` in a terminal. On a Mac: hold Option while you open Cinder. On Windows: [how to do it](https://github.com/cindermod/cinder/blob/develop/docs/startup-recovery.md#the-way-out-discord-without-cinder-this-once).
+        It worked if Discord's settings show nothing of Cinder.
       options:
         - "No, only with Cinder"
         - "Yes, also without it"
