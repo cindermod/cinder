@@ -264,6 +264,10 @@ def main(out=None):
     for name, how in (("home-linux-several", None), ("home-linux-several-owned", "owned"),
                       ("home-linux-several-last", "last")):
         several_phoenix(os.path.join(out, name), how)
+    # Installed by the script for a Phoenix that is gone, with others in the searched folders
+    moved = os.path.join(out, "home-linux-moved")
+    several_phoenix(moved)
+    write(os.path.join(moved, ".local", "share", "cinder", "install.conf"), "version=0.8.1+old\nmode=replace\nphoenix=/gone/bin/discord-phoenix\n")
     for how in OFFICIAL:
         official_phoenix(os.path.join(out, "home-linux-official-" + how), how)
     # Discord's own package, with nothing else there: Phoenix is there, or only half of it
