@@ -10,6 +10,7 @@ import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -230,7 +231,9 @@ def test_a_window_that_goes_wrong_is_no_yes(monkeypatch):
 
 class Tk:
     """A window without a screen. does: what the user does in it."""
-    does = None
+    made: list = []
+    focus: list = []
+    does: Any = None
 
     def __init__(self, parent=None, **kw):
         self.kw, self.binds = kw, {}
@@ -248,16 +251,25 @@ class Tk:
     def __getattr__(self, name):
         if name.startswith("winfo"):
             return lambda: 100
-        return lambda *a, **k: Tk.focus.append(self.kw["text"]) if name == "focus_set" else None
+        return lambda *a, **k: Tk.focus.append(self.kw["text"]) if name == "focus_force" else None
 
 
 @pytest.mark.parametrize("does, answer", [(lambda b, root: b["Yes"].kw["command"](), True), (lambda b, root: b["No"].kw["command"](), False),
                                           (lambda b, root: b["Yes"].binds["<Return>"](None), True), (lambda b, root: b["No"].binds["<Return>"](None), False),
+                                          (lambda b, root: b[Tk.focus[-1]].binds["<Return>"](None), False),   # Enter, and nothing chosen before
+                                          (lambda b, root: b[Tk.focus[-1]].kw["command"](), False),           # Space, the same
                                           (lambda b, root: root.binds["X"](), False), (lambda b, root: root.binds["<Escape>"](None), False)])
 def test_the_question(monkeypatch, does, answer):
     Tk.made, Tk.focus, Tk.does = [], [], staticmethod(does)
     monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(Tk=Tk, Label=Tk, Frame=Tk, Button=Tk))
-    assert cinder.ask_window("title", "text", "Yes", "No") is answer and Tk.focus == ["Yes"]
+    assert cinder.ask_window("title", "text", "Yes", "No") is answer and Tk.focus == ["No"]
+
+
+def test_without_a_window_of_its_own_enter_is_no_too(monkeypatch):
+    boxes = []
+    monkeypatch.setitem(sys.modules, "tkinter", None)
+    monkeypatch.setattr(cinder, "message_box", lambda text, flags: boxes.append(flags) or 7)
+    assert cinder.ask_window("title", "text", "Yes", "No") is False and boxes[0] & cinder.MB_DEFBUTTON2
 
 
 def test_a_windows_remains_are_freed_on_the_thread_that_had_it(pc, monkeypatch):
@@ -329,6 +341,7 @@ def test_a_real_window_is_asked(child, how):
 def test_only_the_process_that_was_meant_is_ended(child, monkeypatch):
     p = child("stays")
     exe, born = updater.process_paths()[p.pid], updater.process_born(p.pid)
+    assert born is not None
     assert not cinder.end_process(p.pid, exe + "x", born)       # its id is another program's by now
     assert not cinder.end_process(p.pid, exe, born - 1)         # or another run's of the same program
     with monkeypatch.context() as m:

@@ -101,7 +101,7 @@ App-Leftovers
 Check 'once it is released, app.prev goes back' (App-Is 'app.prev')
 Remove-Item -LiteralPath $h -Recurse -Force
 
-# it runs before Detect-System reads app\version.txt
+# it runs before Detect-System reads app\version.txt, except for -OnlyShortcuts, which changes no app
 $text = Get-Content -LiteralPath $script -Raw
-Check 'Main runs App-Leftovers before Detect-System' ($text -match "App-Leftovers\r?\n\s*Detect-System")
+Check 'Main runs App-Leftovers before Detect-System, and only -OnlyShortcuts leaves it out' ($text -match '\n\s*if \(-not \$OnlyShortcuts\) \{ App-Leftovers \}\r?\n\s*Detect-System')
 exit $fail

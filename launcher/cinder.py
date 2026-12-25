@@ -989,7 +989,7 @@ def session_of(pid):
         import ctypes
         from ctypes import wintypes
         n = wintypes.DWORD()
-        return n.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(n)) else None
+        return n.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(n)) else None  # pyright: ignore[reportAttributeAccessIssue]
     except AttributeError:      # (not on Windows)
         return None
 
@@ -1013,13 +1013,13 @@ def regular_procs(a):
 
 
 def ask_window(title, text, yes, no):
-    """A question with these two buttons. True only for a click on yes, or Enter on it; False for no, Esc, the X and a window
-    that went wrong."""
+    """A question with these two buttons. True only for a click on yes, or Enter or Space on it; False for no, Esc, the X and a
+    window that went wrong. The keyboard starts on no: the window comes up by itself, and somebody may be typing."""
     try:
         import tkinter as tk
         root = tk.Tk()
     except Exception:
-        return message_box(f"{text}\n\nYes: {yes}\nNo: {no}", MB_YESNO | MB_ICONINFORMATION) == IDYES
+        return message_box(f"{text}\n\nYes: {yes}\nNo: {no}", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES
     said = []
 
     def end(what):
@@ -1038,11 +1038,9 @@ def ask_window(title, text, yes, no):
             b = tk.Button(row, text=label, padx=8, command=lambda what=what: end(what), default="active" if what else "normal")
             b.bind("<Return>", lambda _, what=what: end(what))
             b.pack(side="left", padx=(8, 0))
-            if what:
-                b.focus_set()
         root.update_idletasks()
         root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}+{(root.winfo_screenheight() - root.winfo_reqheight()) // 2}")
-        root.focus_force()
+        b.focus_force()   # (no)
         root.mainloop()
     except Exception as e:
         log.warning("the question's window: %s: %s", type(e).__name__, e)
@@ -1057,9 +1055,9 @@ def to_front(pids):
     try:
         import ctypes
         from ctypes import wintypes
-        user32, found = ctypes.windll.user32, []
+        user32, found = ctypes.windll.user32, []  # pyright: ignore[reportAttributeAccessIssue]
 
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]
         def look(hwnd, _):
             pid, r = wintypes.DWORD(), wintypes.RECT()
             user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
@@ -1085,11 +1083,11 @@ def ask_to_close(pids):
     WM_CLOSE for a window that is still there. Nothing is ended by force here."""
     import ctypes
     from ctypes import wintypes
-    user32, windows = ctypes.windll.user32, []
+    user32, windows = ctypes.windll.user32, []  # pyright: ignore[reportAttributeAccessIssue]
     send = user32.SendMessageTimeoutW
     send.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]
     def look(hwnd, _):
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
@@ -1113,7 +1111,7 @@ def same_user(process):
     """Whether this process (a handle) runs as the user that Cinder runs as."""
     import ctypes
     from ctypes import wintypes as w
-    k, adv = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")
+    k, adv = ctypes.WinDLL("kernel32"), ctypes.WinDLL("advapi32")  # pyright: ignore[reportAttributeAccessIssue]
     k.GetCurrentProcess.restype, k.CloseHandle.argtypes = w.HANDLE, [w.HANDLE]
     adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
     adv.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD)]
@@ -1136,7 +1134,7 @@ def end_process(pid, exe, born):
     id can be another's by now), in this session and this user's. All of that is asked of the handle that ends it."""
     import ctypes
     from ctypes import wintypes as w
-    k = ctypes.WinDLL("kernel32")
+    k = ctypes.WinDLL("kernel32")  # pyright: ignore[reportAttributeAccessIssue]
     k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
     k.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
     k.GetProcessTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(w.FILETIME)] * 4
