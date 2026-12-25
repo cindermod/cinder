@@ -15,6 +15,8 @@ REPO = HERE.parent
 OUTPUT = HERE / 'out'
 RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
+# The Linux package lies next to install.sh, not in the version's folder (install/dl_page.py).
+DEB = f"https://cinder.inimi.dev/dl/cinder-setup_{RELEASE['version']}_all.deb"
 
 
 PRIVACY_LINKS = {
@@ -180,7 +182,8 @@ def check_preview(preview=False):
             if tag == 'a' and attr == 'href':
                 if link == DISCORD:
                     continue
-                if RELEASE['released'] and name == 'install.html' and link in (RELEASE['installer'], RELEASE['github']):
+                downloads = [RELEASE['installer'], RELEASE['github']] + [DEB] * ('linux' in RELEASE['systems'])
+                if RELEASE['released'] and name == 'install.html' and link in downloads:
                     continue
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue
