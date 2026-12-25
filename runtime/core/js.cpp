@@ -2379,7 +2379,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         return {};
     }
     // While JS starts, the JS lock can be held for seconds (cinder_js_init loads every plugin under
-    // it, a plugin's start may take its 3 s): a request waits at most kHttpStartupWaitMs on Phoenix's
+    // it, a plugin's start may take its 3 s or more): a request waits at most kHttpStartupWaitMs on Phoenix's
     // REST worker. Then it goes as for a fault: refused or changed where a protecting plugin that is on
     // covers its route (core/http_guard.h, from the list cinder.js gave last), else as it came.
     // Typing has its own hold (core/http.cpp).
