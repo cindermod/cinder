@@ -2836,7 +2836,7 @@ def update_opens(a, paths):
     """The program that installs an update now, asked to open Discord after it (with this start's link), or None. It says in
     launcher-state.json that it can be asked ("applier"), from its beginning until it looks for that wish at its end
     (apply_update). When it runs and doesn't say so, it is just starting or ending: then it is looked at for a moment. One that
-    runs for HANG_SECS already may hang, and nobody waits for that."""
+    runs for HANG_SECS already may hang, and nobody waits for that. When that look takes longer, a window says why."""
     pids = []
 
     def wish(st):
@@ -2846,8 +2846,10 @@ def update_opens(a, paths):
         if a.discord_args:
             st["links"] = [*left_links(st), [now, list(a.discord_args)]][-10:]
         return True
-    end = time.monotonic() + updater.LAUNCHER_ENDS
-    try:
+
+    def look():
+        nonlocal pids
+        end = time.monotonic() + updater.LAUNCHER_ENDS
         while (found := installers(paths)) and time.monotonic() < end:
             pids, exe = found
             st = load_state()
@@ -2860,6 +2862,10 @@ def update_opens(a, paths):
                 st = load_state()   # (it may not have been saved; without an applier in it, the wish was taken already)
                 return exe if "applier" not in st or st.get("update_wish", "none") != "none" else None
             time.sleep(0.1)
+        return None
+    try:
+        if installers(paths):
+            return with_window(look, UPDATE_TITLE, UPDATE_TEXT, 1)
     except (OSError, ValueError, AttributeError) as e:   # (AttributeError: not on Windows)
         log.info("could not look for a running update: %s", e)
     return None
