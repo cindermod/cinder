@@ -560,6 +560,27 @@ def test_a_click_sees_a_window_while_the_install_is_still_starting(new, monkeypa
     assert windows == ([(cinder.UPDATE_TITLE, cinder.UPDATE_TEXT)] if says in ("late", "never") else [])
 
 
+@pytest.mark.parametrize("then", ["silent", "says it", "another start"])
+def test_a_start_waits_in_vain_only_once(new, monkeypatch, then):
+    """main() asks before and after the check for a new Discord. The second time is one look, which still sees an answer."""
+    windows, naps, now = [], [], [1000.0]
+
+    def sleep(secs):
+        naps.append(secs)
+        now[0] += secs
+    monkeypatch.setattr(cinder, "time", SimpleNamespace(monotonic=lambda: now[0], time=time.time, sleep=sleep))
+    monkeypatch.setattr(cinder, "with_window", lambda fn, *a: windows.append(1) or fn())
+    new.procs = {5: new.exe}
+    assert cinder.update_opens(new.a, new.paths) is None
+    assert now[0] - 1000 == pytest.approx(updater.LAUNCHER_ENDS, abs=0.11) and windows == [1]
+    naps.clear()
+    if then == "says it":
+        cinder.update_state(lambda st: st.update(applier=5, applier_at=time.time()))
+    again = SimpleNamespace(discord_args=[]) if then == "another start" else new.a
+    assert cinder.update_opens(again, new.paths) == (new.exe if then == "says it" else None)
+    assert bool(naps) == (then == "another start")
+
+
 @pytest.mark.parametrize("what", ["--stock", "--gate-only", "the state can't be saved", "not on the PC any more"])
 def test_who_does_not_wait_for_an_install(new, monkeypatch, what):
     """Discord without Cinder opens as asked for; and a wish that can't be written down is none, so that start goes on."""
