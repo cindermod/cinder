@@ -9,10 +9,11 @@ import { defaults, knowsPin, publishedSettings, settings as check, settingsFor }
 import { automaticPin, pinFor, pinIsOld, releaseNow } from '../components/pin.mjs';
 import { server } from '../admin/server.mjs';
 
-test('the preview label replaces the old default and keeps custom button text', () => {
+test('old default button labels follow the release, custom button text stays', () => {
   const saved = { homeButton: 'Install Cinder', homeTitle: 'My title' };
   const page = publishedSettings(saved);
-  assert.equal(page.homeButton, 'Preview installation');
+  assert.equal(page.homeButton, '');
+  assert.equal(publishedSettings({ homeButton: 'Preview installation' }).homeButton, '');
   assert.equal(page.homeTitle, saved.homeTitle);
   assert.equal(saved.homeButton, 'Install Cinder');
   assert.equal(publishedSettings({ homeButton: 'Read the guide' }).homeButton, 'Read the guide');

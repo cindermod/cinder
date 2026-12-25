@@ -9,8 +9,12 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-These commands work as soon as the [install page](https://cinder.inimi.dev/install) shows a release
-for your system. You can also [build Cinder from source](development.md). On Linux, start with [the steps below](#linux-step-by-step).
+**The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works.
+It also downloads Discord's new app if you don't have it. Only if you already have that app and opened it once, you can
+use [the installer with a window](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) instead.
+
+**Linux and macOS come later.** Everything about them on this page is for then. Until then you can
+[build Cinder from source](development.md).
 
 `https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
@@ -28,18 +32,27 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 On Windows, the PowerShell command and the installer window offer the same two modes for Stable. Replace is the default:
 
 - **Replace** looks like the real Discord. Discord's own shortcuts and links open Discord with Cinder, with Discord's name
-  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, you get one named Discord in the Start menu.
+  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, you get one named **Discord** in the
+  Start menu. If something else there has that name already, Cinder gets an icon of its own.
   Cinder makes Discord's icon in the Start menu read-only, so that Discord doesn't change it back when it starts. Alongside and an uninstall undo that.
+  Your regular Discord may take the links back, for example after its own update. Opening Discord with Cinder once puts that right.
+  If you run Discord's own installer again, its desktop icon and the one under "Discord Inc" in the Start menu open the regular
+  Discord, too. `-Repair`, or **Repair / Update** in the window, brings them back. To remove both, uninstall Cinder before Discord.
 - **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
 
 The PowerShell command can also download Discord's new app. The window needs it on the PC already.
 PTB and Canary always install alongside Stable.
+
+If Discord opens by itself with Windows, that is your regular Discord, without Cinder. With Replace, click its icon and Cinder
+asks to switch.
 
 On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
 On Linux, the installer chooses a mode based on the Discord app it finds and names the app to
 open at the end. See [Modes](#modes) to override that choice.
 
 ## Linux, step by step
+
+**Not yet.** There is no release for Linux, so these steps don't work for now. [Build from source](development.md#linux) instead.
 
 ### What you need
 
@@ -148,6 +161,9 @@ about to stop working, it asks you what to do. If you have Discord's own app and
 that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should
 update itself.
 
+If you haven't opened Cinder for a few weeks, the Discord that Cinder downloaded can be too old to work. Cinder then
+gets the new one before it opens Discord. A window says so, and it can take a few minutes.
+
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded only changes with `cinder --update`, or when you run
 `sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.
@@ -165,6 +181,8 @@ See [Cinder updates](updater.md) for automatic update settings and
 [the compatibility check](#discord-update-gate---check-update) for details.
 
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
+
+**Not yet.** The package comes with the first release for Linux.
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
 can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
@@ -208,6 +226,8 @@ refuses a CRLF script or `.desktop`. Fedora (`.rpm`) and Arch (AUR) packages wou
 exists yet.
 
 ## What each system gets today
+
+The first release has the Windows x64 files only. The rows for Linux and macOS show what a release for them will have.
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
@@ -352,7 +372,7 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     the taskbar that starts stock Discord is backed up to `%LOCALAPPDATA%\Cinder\takeover\` and
     pointed at `Cinder.exe` (keeping Discord's icon); `HKCU\Software\Classes\discord\shell\open\command`
     becomes `"Cinder.exe" -- --url -- "%1"` and its `DefaultIcon` `"Cinder.exe",0`.
-    Discord registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
+    Discord's new app registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
     Cinder's build is a `Discord.exe` under `Cinder\builds`, so the handler drifts to that copy. The
     launcher puts Cinder's back once Discord has run for 90 seconds (`launcher.json`
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
@@ -763,8 +783,10 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
    skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
 5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
-   Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. Each
+   Discord may register `discord://` to itself. The new app does that when it starts. The older one didn't in a test on Windows
+   (not signed in, not after an update of its own). `--repair` takes them over again. Each
    start through Cinder also takes discord:// back, from a Cinder build and from stock Discord that Cinder
-   started itself (paused or falling back), not from one the user started. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
+   started itself (paused or falling back), not from one the user started. That works after another Discord took it as well, because Cinder's build registers
+   itself first, and the launcher then puts `Cinder.exe` there. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
    handler entry at every start too: the runtime puts Cinder's back while it runs, and
    `linux.py --relink` for 2 minutes after a start without Cinder.

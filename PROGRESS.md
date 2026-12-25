@@ -251,7 +251,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Official Discord left untouched | ✅ | Cinder patches a copy (Windows, macOS) or uses `LD_PRELOAD` (Linux) |
 | Windows installer | ✅ | `CinderInstaller.exe`: per user, no admin, Install / Repair / Update / Uninstall, keeps settings unless asked |
 | Windows launcher | ✅ | Rebuilds the patched copy when stale; offers stock Phoenix if patching fails |
-| Windows update watcher | ✅ | Started at sign-in (`--watch`), patches each Discord update as it installs |
+| Windows update watcher | ✅ | Runs while Discord is open (`--watch`), patches each Discord update as it installs |
 | macOS installer | ✅ | `CinderInstaller.dmg` (not notarized); "Open Cinder when Discord opens" takes over Dock, links and login item ([docs/mac-install.md](docs/mac-install.md)) |
 | macOS: stock and Cinder at once | ➖ | Should work (separate data folders), not tested yet |
 | Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--rescan`, `--update`, `--uninstall`) |
@@ -330,7 +330,7 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Updating Cinder on Linux | ✅ | `cinder --update`; tells you about a new release when you open Discord. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
 | Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. Windows only so far |
-| Public release | ➖ | None yet, so there is nothing to update to. Until then, build from source ([docs/development.md](docs/development.md)) |
+| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64. Linux and Mac come later; until then, build from source ([docs/development.md](docs/development.md)) |
 
 ## Known issues
 
