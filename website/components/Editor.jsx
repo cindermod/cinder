@@ -265,7 +265,7 @@ export default function Editor({ plugins }) {
                   {!draft.announcementEnabled && (
                     <p>Paused. Your message will stay saved until you switch it on.</p>
                   )}
-                  <Announcement site={draft} preview />
+                  <Announcement draft={draft} />
                 </>
               )}
             </>

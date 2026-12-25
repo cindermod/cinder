@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { defaults, knowsPin, publishedSettings, settings as check, settingsFor } from '../admin/settings.mjs';
-import { automaticPin, pinFor, pinIsOld, releaseNow } from '../components/pin.mjs';
+import { automaticPin, pinFor, pinIsOld, releaseNow } from '../admin/pin.mjs';
+import { announcementHTML, dataJSON, include, pinHTML } from '../admin/parts.mjs';
 import { server } from '../admin/server.mjs';
 
 test('old default button labels follow the release, custom button text stays', () => {
@@ -321,9 +322,22 @@ test('the pin is saved, published and restored, and old records and editors keep
   // An editor from before the pin leaves the pin as it is.
   assert.equal(await post({ revision: 1, settings: { ...old, accent: 'mint' } }), 200);
   assert.equal((await site()).pinText, 'Ask us.');
+  // What nginx puts into the pages.
+  const page = async (path) => {
+    const r = await get('/page/' + path);
+    return r.ok ? r.text() : r.status;
+  };
+  const beta = '<span class="status-pin" data-notice="info"><strong>Beta</strong> Ask us.</span>';
+  assert.equal(await page('pin?release='), beta);
+  assert.match(await page('pin?release=1.0.0'), /Out now<\/strong> Cinder 1\.0\.0</, 'the own text is from before it');
+  assert.deepEqual(JSON.parse(await page('settings')), await (await get('/api/site')).json());
+  assert.equal(await page('announcement'), ' ');
+  for (const wrong of ['pin', 'pin?release=<b>', 'pin?release=latest', 'constructor', '', 'admin']) assert.equal(await page(wrong), 404, wrong);
   assert.equal(await post({ revision: 2, settings: { ...own, pinEnabled: false } }), 200);
   assert.equal((await site()).pinText, '', 'visitors do not get the text of a pin that is off');
   assert.equal((await admin()).settings.pinText, 'Ask us.');
+  assert.match(await page('pin?release='), /^<span class="status-pin none"/);
+  assert.doesNotMatch(await page('settings'), /Ask us/);
   assert.equal(await post({ revision: 3, restore: 0 }), 200);
   assert.deepEqual(pinFor(await site(), before), { ...automaticPin(before), tone: 'accent' });
   assert.equal(await post({ revision: 4, restore: 1 }), 200);
@@ -333,4 +347,47 @@ test('the pin is saved, published and restored, and old records and editors keep
 test('a service from before the pin gets no pin fields', () => {
   assert.deepEqual(settingsFor(old, publishedSettings(old)), old);
   assert.deepEqual(settingsFor(defaults, defaults), defaults);
+});
+
+test('no text of the owner can become a part of the page', () => {
+  const nasty = `</script><!--# include virtual="/api/admin" --><img src=x onerror=alert(1)> & "'\u2028\u2029`;
+  const json = dataJSON({ nasty });
+  assert.deepEqual(JSON.parse(json), { nasty });
+  assert.doesNotMatch(json, /[<>&\u2028\u2029]/);
+  const pin = pinHTML({ word: nasty, text: nasty, tone: nasty });
+  assert.deepEqual(pin.match(/<[^>]*>/g).length, 4, pin);
+  const site = { ...defaults, announcement: nasty, announcementTitle: nasty, announcementType: 'critical' };
+  const html = announcementHTML(site);
+  for (const text of [pin, html]) assert.doesNotMatch(text, /<!--|<img|<\/script|" -->/);
+  assert.match(html, /role="alert"/);
+  assert.match(announcementHTML(site, true), /role="group"/);
+  assert.equal(announcementHTML({ ...site, announcementEnabled: false }), '');
+  assert.equal(announcementHTML(defaults), '');
+  assert.equal(
+    include('pin', 'x', '?release=1.0.0'),
+    '<!--# block name="pin" -->x<!--# endblock --><!--# include virtual="/page/pin?release=1.0.0" stub="pin" -->',
+  );
+});
+
+test('the script in the page needs nothing from outside', async () => {
+  const { paint } = await import('../components/paint.mjs');
+  const root = { dataset: {}, classList: { toggle: (name, on) => (root[name] = on) } };
+  const styles = [];
+  const document = {
+    documentElement: root,
+    head: { append: (style) => styles.push(style) },
+    getElementById: () => styles[0],
+    createElement: () => ({}),
+  };
+  const site = { ...defaults, accent: 'mint', showScenery: false, hiddenNav: ['builds'], hiddenPlugins: ['Wave'] };
+  const run = new Function('document', 'site', `(${paint})(site)`);
+  run(document, site);
+  assert.deepEqual([root.dataset.accent, root['no-scenery'], root['no-play']], ['mint', true, false]);
+  assert.equal(
+    styles[0].textContent,
+    'header nav a[href="/builds"]{display:none}.entries > li[id="Wave"]{display:none}',
+  );
+  run(document, defaults);
+  assert.equal(styles.length, 1);
+  assert.equal(styles[0].textContent, '');
 });

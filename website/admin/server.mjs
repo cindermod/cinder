@@ -3,6 +3,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { part } from './parts.mjs';
 import { defaults, settings } from './settings.mjs';
 
 const origin = 'https://cinder.inimi.dev';
@@ -48,6 +49,22 @@ export function server({ owner, file, stats, request = fetch }) {
     });
   }
   for (const record of history) record.settings = upgrade(record.settings);
+  // What everybody may see.
+  function published() {
+    const { revision, at, settings: site } = history[0];
+    const settings = { ...site };
+    if (!site.announcementEnabled || !site.announcement.trim())
+      Object.assign(settings, { announcement: '', announcementTitle: '' });
+    if (!site.pinEnabled) Object.assign(settings, { pinWord: '', pinText: '' });
+    // The editor keeps the name and link of an author who isn't shown. Nobody else gets them.
+    settings.pluginAuthors = Object.fromEntries(
+      Object.entries(site.pluginAuthors).map(([id, author]) => [
+        id,
+        author.show === 'shown' ? author : { name: '', link: '', show: author.show },
+      ]),
+    );
+    return { revision, at, settings };
+  }
   const api = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -68,19 +85,14 @@ export function server({ owner, file, stats, request = fetch }) {
       const { pathname, searchParams } = new URL(req.url, origin);
       const get = req.method === 'GET';
       if (get && pathname === '/api/site') {
-        const { revision, at, settings: site } = history[0];
-        const settings = { ...site };
-        if (!site.announcementEnabled || !site.announcement.trim())
-          Object.assign(settings, { announcement: '', announcementTitle: '' });
-        if (!site.pinEnabled) Object.assign(settings, { pinWord: '', pinText: '' });
-        // The editor keeps the name and link of an author who isn't shown. Nobody else gets them.
-        settings.pluginAuthors = Object.fromEntries(
-          Object.entries(site.pluginAuthors).map(([id, author]) => [
-            id,
-            author.show === 'shown' ? author : { name: '', link: '', show: author.show },
-          ]),
-        );
-        return send(200, { revision, at, settings });
+        return send(200, published());
+      }
+      // nginx asks for these and puts them into the pages. Visitors can't.
+      if (get && pathname.startsWith('/page/')) {
+        const html = part(pathname.slice(6), published(), searchParams.get('release'));
+        if (html === undefined) return send(404);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.end(html);
       }
       if (get && pathname === '/api/auth/login') {
         if (pending.size >= 1000) return send(429);

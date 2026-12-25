@@ -71,8 +71,6 @@ nav a[aria-current], .textlink { color: var(--peach) }
   background:#10132de8; color:#f4efff; font-size:.9em; text-shadow:none;
 }
 .status-pin.none { visibility:hidden }
-.status-pin.waiting { visibility:hidden; animation:pin-late 0s 3s forwards }
-@keyframes pin-late { to { visibility:visible } }
 .status-pin.none::before { content:"\a0" }
 .status-pin strong { color:var(--tone,var(--peach)); margin-right:6px; font-weight:700 }
 .status-pin strong::before {
@@ -861,7 +859,7 @@ ul.points { list-style:disc }
 .announcement svg { align-self:center }
 .announcement b { display:block; margin-bottom:2px }
 @media(max-width:600px) { .announcement>div { column-gap:12px } }
-@media(prefers-reduced-motion:no-preference) { .announcement { animation:arrive .24s ease-out } }
+@media(prefers-reduced-motion:no-preference) { .later .announcement { animation:arrive .24s ease-out } }
 .page-note { border-radius:14px; margin-block:16px; text-align:left }
 
 .version-history { margin:32px 0 24px; padding:24px; background:#141731b3; border:1px solid var(--line); border-radius:18px }
