@@ -12,14 +12,18 @@ export default function Vencord() {
   return (
     <article className="inner rail story">
       <h1>
-        <SiteText field="">Cinder for Vencord users</SiteText>
+        <SiteText field="">Vencord plugins on Discord Phoenix</SiteText>
       </h1>
       <p className="lead">
-        Vencord is made for Discord’s usual app, which runs on web code. Discord Phoenix, the new native app, has no
-        web code to change. Cinder brings many Vencord plugins there.
+        Looking for Vencord for Discord Phoenix? Vencord itself is made for Discord’s usual app. Cinder, a separate mod,
+        brings many of its plugins to the new one.
       </p>
       <p>
-        Cinder is based on <a href="https://github.com/Vendicated/Vencord">Vencord</a> but is a separate project. The
+        Vencord works by changing the web code of Discord’s usual app. Discord Phoenix is a native app without that code,
+        so a mod for it has to be built differently. That’s why Cinder exists.
+      </p>
+      <p>
+        Cinder is based on <a href="https://github.com/Vendicated/Vencord">Vencord</a> but is no version of it. The
         Vencord team doesn’t make, check or support Cinder, so please ask us when something doesn’t work.
       </p>
       <section id="same">

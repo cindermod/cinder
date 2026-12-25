@@ -48,7 +48,7 @@ export default function Home() {
             </span>
           </h1>
           <p className="preview-status">
-            Phoenix is Discord’s native desktop app. Cinder is a free mod for it, based on Vencord.
+            Phoenix is Discord’s new native desktop app. Cinder is a free mod for it, based on Vencord.
             <StatusPin />
           </p>
           <div className="actions">

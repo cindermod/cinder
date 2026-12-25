@@ -58,7 +58,7 @@ export default function Install() {
     <>
       <PlatformPicker>
         <h1>
-          <SiteText field="">Install Cinder</SiteText>
+          <SiteText field="">Install Cinder for Discord</SiteText>
         </h1>
         <p className="lead">
           {windows ? (

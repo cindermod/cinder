@@ -90,11 +90,13 @@ export default function Course() {
 function Question({ saved }) {
   return (
     <section className="question" id="level">
-      <h1>How familiar are you with programming?</h1>
+      <h1>Make your own Discord plugin</h1>
       <p className="lead">
-        You make your own Cinder plugin, right here in the browser. There is nothing to install and no account to make.
-        Your answer decides how much we explain.
+        This tutorial takes you to a working Cinder plugin, right here in the browser. There is nothing to install and no
+        account to make.
       </p>
+      <h2>How familiar are you with programming?</h2>
+      <p>Your answer decides how much we explain.</p>
       <ul className="level-list">
         {Object.entries(levels).map(([level, { answer, make, steps }]) => {
           const { at, done } = progressOf(saved ?? {}, level);
@@ -151,7 +153,7 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
           </button>
         )}
       </div>
-      {/* Only one step is shown at a time, so its title is the page's. For search engines a page has one h1: the question. */}
+      {/* Only one step is shown at a time, so its title is the page's. For search engines a page has one h1: the one of the question. */}
       <h2 className="step-title" aria-level={1} tabIndex={-1}>
         {step.title}
       </h2>

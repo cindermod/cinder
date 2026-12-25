@@ -2,7 +2,7 @@
 
 Cinder uses Vencord's names, so many plugins need only small changes. What can't work is everything that changes Discord's web code, because the native app has none.
 
-This page is for people who make plugins. If you only use them, read [Cinder for Vencord users](/vencord).
+This page is for people who make plugins. If you only use them, read [Vencord plugins on Discord Phoenix](/vencord).
 
 ## Will it work?
 

@@ -5,12 +5,37 @@ export default function Questions() {
     <section className="rail late" id="questions">
       <h2>Questions</h2>
       <OpenLinked />
-      <details>
-        <summary>Can I get banned?</summary>
+      <details id="phoenix">
+        <summary>What is Discord Phoenix?</summary>
         <p>
-          It’s possible, with every client mod. Discord’s Terms of Service don’t allow modified clients, so your
+          It’s Discord’s app rebuilt in the programming language Rust: a native app instead of a web page in a window.
+          Some people call it Project Phoenix or Discord’s Rust client. Cinder is made for this app only.
+        </p>
+      </details>
+      <details id="get-phoenix">
+        <summary>How do I get Discord Phoenix?</summary>
+        <p>
+          Discord decides that. It gives early access to Nitro subscribers first, and says that everyone gets the app once
+          it’s ready.{' '}
+          <a href="https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access">
+            Discord’s help page
+          </a>{' '}
+          shows how to switch.
+        </p>
+        <p>
+          On Windows, Cinder’s installer also downloads the app from Discord if you don’t have it. What happens with an
+          account that has no access is in <a href="#access">the next question</a>.
+        </p>
+      </details>
+      <details>
+        <summary>Is Cinder safe, or can I get banned?</summary>
+        <p>
+          A ban is possible, with every client mod. Discord’s Terms of Service don’t allow modified clients, so your
           account is at risk. If you can’t afford to lose it, don’t use Cinder with it.
         </p>
+        <a className="textlink" href="/security">
+          What Cinder and its plugins can do
+        </a>
       </details>
       <details id="access">
         <summary>Do I need access to Discord’s new app?</summary>
@@ -40,14 +65,14 @@ export default function Questions() {
           Vencord.
         </p>
         <a className="textlink" href="/vencord">
-          Cinder for Vencord users
+          Vencord plugins on Discord Phoenix
         </a>
       </details>
       <details>
         <summary>Does it change my normal Discord?</summary>
         <p>
-          Discord’s own files stay as they are. On Windows and Mac, Cinder runs its own copy, so you sign in there
-          once more. On Linux it loads when you start Discord through Cinder’s launcher.
+          Discord’s own files stay as they are. On Windows and Mac, Cinder works as a patcher: it changes its own
+          copy of Discord, so you sign in there once more. On Linux it loads when you start Discord through Cinder’s launcher.
         </p>
         <p>
           On Windows, your usual Discord icon opens Discord with Cinder afterwards. If you’d rather keep it, choose

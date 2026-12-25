@@ -22,6 +22,10 @@ CONTRIBUTING_LINKS = {'https://github.com/cindermod/cinder/' + page for page in 
     'issues', 'issues/new/choose', 'discussions/categories/ideas', 'discussions/categories/show-and-tell',
     'blob/develop/CONTRIBUTING.md', 'blob/develop/CODE_OF_CONDUCT.md', 'blob/develop/AGENTS.md',
     'blob/develop/PROGRESS.md')}
+OUTSIDE = {   # the only page that may lead to each
+    ('vencord.html', 'https://github.com/Vendicated/Vencord'),
+    ('index.html', 'https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access'),
+}
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',
@@ -206,7 +210,7 @@ def check_preview(preview=False):
             if tag == 'a' and attr == 'href':
                 if link in (DISCORD, GITHUB):   # the footer has both
                     continue
-                if name == 'vencord.html' and link == 'https://github.com/Vendicated/Vencord':
+                if (name, link) in OUTSIDE:
                     continue
                 if RELEASE['released'] and name == 'install.html' and link in (RELEASE['installer'], RELEASE['github']):
                     continue
