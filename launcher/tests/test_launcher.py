@@ -2369,9 +2369,6 @@ def _newer(tmp_path, out: Union[tuple, Exception] = (2, 0, 9), age: float = 1, r
             mock.patch.object(cinder, "message_box", lambda text, flags: notes.append(text)):
         _watch(tmp_path, lambda cmd: 1, rounds, bad=set(),
                cfg={"check_update": script, **({"paused": "2.0.7"} if paused else {}), **(cfg or {})})
-        for t in threading.enumerate():
-            if t.name == "old-discord":
-                t.join(10)
     return looks, notes, _json(statefile).get("newer_discord"), asked
 
 
@@ -2546,19 +2543,6 @@ def test_the_script_and_the_launcher_agree_on_the_news():
         text = f.read()
     assert "WriteAllText($env:CINDER_CHECK_NEWS, $(if ($script:Asked) { 'asked' } else { 'download' }))" in text
     assert "$script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip; Send-News }" in text
-
-
-def test_a_note_when_discords_own_app_stays_behind(tmp_path):
-    ago = lambda days: int(time.time() - days * DAY)
-    looks, notes, st, _ = _newer(tmp_path, own=True)
-    assert looks == [] and notes == [] and st["since"]         # only just out
-    old = {"since": ago(4)}
-    looks, notes, st, _ = _newer(tmp_path, own=True, state=old, record={"mode": "Replace"})
-    assert looks == [] and len(notes) == 1 and "--stock" in notes[0] and "2.0.9" in notes[0] and "2.0.7" in notes[0]
-    assert _newer(tmp_path, own=True, state={**st, "next": 0})[1] == []        # once a day
-    assert len(_newer(tmp_path, own=True, state={**st, "next": 0, "told": ago(1.1)})[1]) == 1
-    assert "--stock" not in _newer(tmp_path, own=True, state=old)[1][0]        # Alongside: the usual shortcut
-    assert _newer(tmp_path, own=True, state=old, paused=True)[3] == []         # paused: that app is the one that opens
 
 
 def test_what_discords_server_says(tmp_path):

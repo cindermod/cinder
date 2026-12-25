@@ -479,6 +479,43 @@ export default function Install() {
           </aside>
         </Guide>
 
+        <section className="setup-help" aria-labelledby="after" data-system={release.systems.join(' ')}>
+          <h2 id="after">After installing</h2>
+          <p>
+            Open <strong>User Settings → Cinder Settings → Plugins</strong> in Discord, and switch on what you like. The{' '}
+            <a href="/library">list of plugins</a> says what each one does.
+          </p>
+          <details id="from-vencord">
+            <summary>Bring your settings from Vencord</summary>
+            <ol>
+              <li>Export your settings in Vencord. You get a file.</li>
+              <li>
+                Open <strong>Backup &amp; Restore</strong> in Cinder settings.
+              </li>
+              <li>
+                Choose <strong>Import Settings</strong> and select that file.
+              </li>
+            </ol>
+            <p>Only plugins that Cinder has too are taken over. There’s no cloud sync.</p>
+          </details>
+          <details id="themes" data-system="windows linux">
+            <summary>Change Discord’s colours with a theme</summary>
+            <ol>
+              <li>
+                Open <strong>Themes</strong> in Cinder settings and choose <strong>Open Themes Folder</strong>.
+              </li>
+              <li>Put the theme file into that folder.</li>
+              <li>
+                Choose <strong>Reload Themes</strong> and switch the theme on.
+              </li>
+            </ol>
+            <p>
+              Files for Discord Phoenix (<code>.json</code>) work, and so do Vencord themes (<code>.css</code>). Of
+              those, only the colours count: Discord’s new app has no layout that a theme could change.
+            </p>
+          </details>
+        </section>
+
         <section className="setup-help" aria-labelledby="troubleshooting" data-system={release.systems.join(' ')}>
           <h2 id="troubleshooting" tabIndex={-1}>Troubleshooting</h2>
           <details id="updates">

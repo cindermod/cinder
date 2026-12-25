@@ -645,6 +645,27 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
   that one has ended. This Cinder then doesn't take that build again.
 
+**On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
+Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.
+
+- **When it ends**: the same date in the binary, else the day Discord signed it, counted a day earlier. The file has some 570 MB,
+  so the watcher reads it, once for each version. A start only reads it when the signature says that the end may be here.
+- **The new one**: whoever has Discord's own app gets it from 5 days before the end, in the background and without a question.
+  `install.ps1 -CheckUpdate` downloads it from Discord's server into `Cinder\phoenix`, only when Cinder supports it. Discord's own folder is
+  never changed. Once all of it is there, the launcher puts `.cinder-renewed` into that folder and uses it (`renewed_source`). `source`
+  in `launcher.json` stays unset, and `own_app` says that the folder only stands in for Discord's own app. That one is used again as
+  soon as it is as new. Discord without Cinder is always Discord's own app.
+- **A Discord that Cinder downloaded** is renewed as before: in the background, with a question when Cinder doesn't support the new one.
+- **It goes in** with the next start of Discord, as the newest version always does. Nothing closes Discord.
+- **What the user sees**: `discord-end.json` holds the version that is open, its end, the day and time as Windows writes them for this user, whether
+  a newer one is ready and why there is none. The Updater page has a line about it, and from 5 days before the end there is a notice,
+  clearer in the last 2 days. **Update now** writes `discord-request.json` with `get`. **Restart now** writes `restart`: the watcher
+  answers with `go`, the runtime closes Discord, and the watcher opens the new version.
+- **After the end** a start gets the new one first, with a window. When Cinder doesn't support it yet, or it can't be downloaded, Cinder offers
+  Discord's own app without Cinder. That answer counts until there is a newer version for Cinder; "Open it anyway" for a day.
+- **Tries**: the look is every 6 hours, every hour once it has ended. After the third failed download in a row it is a day, or an hour once it has ended.
+  Times from the future don't count. A new version that has ended by a wrong clock as well is not downloaded again.
+
 ## macOS
 
 The same state file and modes. `cinder_mac.py` already builds into `.partial` and renames; the
@@ -668,7 +689,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   a page, too, but never during a voice call in this Discord: then one comes at the next look after it, every 10 minutes. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,
-  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit(version?, build?)`), the
+  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit(version?, build?)`, and for a new Discord `__native.discordRequest(action)` and
+  `__native.discordQuit()`), the
   rest is a JS plugin.
 
 ## Work plan (one PR each)

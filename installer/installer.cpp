@@ -56,6 +56,7 @@
 #include <utility>
 #include <vector>
 #include "pe.h"
+#include "sign_in.h"
 #include "wait.h"
 #include "../runtime/core/log_file.h"
 
@@ -93,12 +94,14 @@ constexpr const wchar_t* kChannelId[kChannels] = {L"stable", L"ptb", L"canary"};
 constexpr const wchar_t* kChannelLabel[kChannels] = {L"Stable", L"PTB", L"Canary"};
 constexpr const wchar_t* kChannelSuffix[kChannels] = {L"", L" PTB", L" Canary"};   // "Cinder PTB"
 constexpr const wchar_t* kDiscordDir[kChannels] = {L"Discord", L"DiscordPTB", L"DiscordCanary"};
+constexpr const wchar_t* kCopyData[kChannels] = {L"DiscordPhoenix", L"DiscordPhoenixPTB", L"DiscordPhoenixCanary"};   // where Cinder's copy of Discord keeps its data
 constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.exe", L"DiscordCanary.exe"};
 
 // Said before anything is installed: Discord opens its new desktop app to some accounts only, and
 // on most versions of Discord Cinder cannot change that (where it can, or might, there is a checkbox for it).
-constexpr wchar_t kGateNote[] =   // (the risk first: on a small screen the end is cut off)
-    L"Client mods are against Discord's Terms of Service and can put your account at risk. "
+constexpr wchar_t kRiskNote[] =   // (first: on a small screen the end is cut off)
+    L"Client mods are against Discord's Terms of Service and can put your account at risk. ";
+constexpr wchar_t kGateNote[] =
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
     L"If you see \"No Access\" after signing in, Cinder may not be able to "
     L"change that. You can still use your regular Discord app if installed.";
@@ -125,6 +128,7 @@ struct State {
     std::wstring status, installed, version;
     std::wstring phoenix, phoenix_dir;   // "2.0.7 (Cinder's own copy)", empty: none; and its folder
     std::wstring phoenix_version;        // "2.0.7"
+    std::wstring sign_in;                // that Discord will ask for that (sign_in.h), empty: nothing to say
     bool status_error = false, status_ok = false;
     bool access = true;       // let the user in where Discord shows "No Access" (launcher.json app_access)
     bool notes_off = false;   // "No" to kNotesQuestion, for the install that runs
@@ -2520,10 +2524,10 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     for (const wchar_t* d : kOurApps) stuck += remove_app(held, d, entry_exe, &in_apps, &discords);   // (what the entry starts goes after it)
     std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
     if (exists(home + L"\\kept-files")) stayed += (stayed.empty() ? L"" : L", ") + std::wstring(L"kept-files");   // (set_aside)
-    if (purge) {
-        stayed.clear();
+    if (purge) stayed.clear();
+    if (purge || discord_goes) {
         for (const Entry& e : held.all()) {
-            if (is_data(e)) gone(held, e);
+            if (is_data(e)) { if (purge) gone(held, e); }
             else if (same_name(e.name, L"phoenix") && e.folder() && !e.link()) {
                 // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there (folders,
                 // and the marker is a file; anything else with such a name, or a link, is not from them)
@@ -2538,6 +2542,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
                 size_t before = stuck.size();
                 for (const Entry& part : phoenix.all())
                     if (part.folder() && !part.link() && (is_build_name(part.name) || same_name(part.name, L"install-state"))) gone(phoenix, part);
+                if (stuck.size() == before) gone_file(phoenix, L".cinder-renewed");   // (launcher/cinder.py mark_renewed)
                 // (the marker last, and only when nothing else is left: a second try, and every other look at the folder,
                 // knows by it that this isn't a folder of Cinder's to delete as a whole)
                 if (stuck.size() == before && phoenix.all().size() == 1) {
@@ -2546,6 +2551,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
                 }
             }
         }
+    }
+    if (purge) {
         auto named = [&](const std::wstring& name) {   // (it, or what is in there, is in one of the other lines)
             const std::wstring all = discords + theirs + L"\n", at = L"\n" + held.path + L"\\" + name;
             return all.find(at + L"\n") != std::wstring::npos || all.find(at + L"\\") != std::wstring::npos;
@@ -2664,6 +2671,10 @@ void refresh() {
     S.phoenix_dir = p.dir;
     S.can_access = can_change_access(S.phoenix_version);
     S.installed = installed_version(S.channel);
+    // (only whether these are there: nothing in them is looked at)
+    const std::wstring copy = std::wstring(L"\\") + kCopyData[S.channel], own = local_app() + L"\\" + kDiscordDir[S.channel];
+    S.sign_in = p.version.empty() || !home_known() ? L"" : sign_in::note(!S.installed.empty(), exists(local_app() + copy) || exists(env(L"APPDATA") + copy),
+                                                                        exists(own + L"\\Update.exe") || exists(own + L"\\" + kDiscordExe[S.channel]));
     S.registered = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
     S.leftover = has_leftover(S.channel);
     S.version = payload_version();
@@ -2718,11 +2729,12 @@ void start(bool install) {
     if (!elsewhere.empty())   // (do_uninstall looks again)
         ask = L"Uninstall " + lnk_name() + L"?\n\n" + cinder_home() + L" is a link to " + elsewhere + L", and that is not a folder of Cinder's. Only the link goes: nothing in there is deleted.";
     bool discord_goes = false;
-    if (!install && S.purge && elsewhere.empty()) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
+    // the Discord that Cinder downloaded is named, whether it goes too or stays
+    if (!install && elsewhere.empty() && (S.purge || kept::stands_in(cinder_home(), settings(S.channel), !newest_phoenix(discord_dir(S.channel), L"").empty()))) {
         kept::Discord d = kept::downloaded(cinder_home());
         discord_goes = kept::goes(d, cinder_home());
         if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
-        else if (!d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
+        else if (S.purge && !d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
     }
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
@@ -2846,7 +2858,8 @@ int choice_row(int i) {
     return std::max(px(26), (int)r.bottom + px(6));
 }
 int choice_height() { return choice_row(0) + choice_row(1) + px(12); }
-int wanted_height() { return px(530) + (S.offered[0] ? choice_height() : 0); }
+constexpr int kSignIn = 40;   // the height of what S.sign_in adds to the text at the bottom: two lines, sometimes a part of a third
+int wanted_height() { return px(530 + (S.uninstall_mode || S.sign_in.empty() ? 0 : kSignIn)) + (S.offered[0] ? choice_height() : 0); }
 
 // Puts them where they belong now, as they are chosen; hidden for PTB and Canary. Returns where the next thing goes.
 int place_choice(int y) {
@@ -3007,7 +3020,7 @@ void paint(HWND w) {
         std::wstring st = S.busy ? S.status + L"" : S.status;
         if (st.empty())
             st = S.uninstall_mode ? L"Click Uninstall to remove Cinder. Discord itself is never changed."
-                                  : newest::offered() ? newest::note() + L" " + kGateNote : kGateNote;
+                                  : (newest::offered() ? newest::note() + L" " : L"") + kRiskNote + (S.sign_in.empty() ? L"" : S.sign_in + L" ") + kGateNote;
         if (S.busy && S.pct >= 0) {   // known progress: the track fills up
             RECT track{m, y, rc.right - m, y + px(6)};
             round_rect(g, kBox, track, px(3));
@@ -3058,6 +3071,10 @@ void click(int b) {
             S.status_error = S.status_ok = false;
             refresh();
             read_access();
+            RECT at;   // (what is said at the bottom can need more room than for the other one)
+            GetWindowRect(S.wnd, &at);
+            const RECT r = fitted(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTONEAREST), false, at);
+            SetWindowPos(S.wnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         break;
     }

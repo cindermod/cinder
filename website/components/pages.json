@@ -25,14 +25,14 @@
     "description": "Check if Cinder, the plugin mod, has a patch map for your Discord Phoenix version, system and release channel.",
     "picture": "og"
   },
-  "/guide": {
-    "title": "Using Cinder on your computer",
-    "description": "Check your computer, choose how Discord Phoenix opens, bring your plugin settings and see what happens when Discord updates.",
-    "picture": "og"
-  },
   "/developers": {
     "title": "Make plugins for Discord Phoenix",
     "description": "Learn to write Cinder plugins for Discord Phoenix in TypeScript, from a first example to native C++ helpers and tests.",
+    "picture": "og-developers"
+  },
+  "/learn": {
+    "title": "Make your first Discord plugin",
+    "description": "Build your own Cinder plugin for Discord Phoenix step by step in your browser. You can start without knowing how to program.",
     "picture": "og-developers"
   },
   "/dev-first-plugin": {
@@ -63,6 +63,61 @@
   "/dev-testing": {
     "title": "Test and contribute plugins",
     "description": "Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder.",
+    "picture": "og-developers"
+  },
+  "/docs": {
+    "title": "Plugin reference",
+    "description": "Look up everything a Cinder plugin for Discord Phoenix can use: fields, settings, menus, events, imports and native C++.",
+    "picture": "og-developers"
+  },
+  "/docs-files": {
+    "title": "Plugin files, reloading and logs",
+    "description": "Where the file of a Discord Phoenix plugin goes, how to reload it while Discord runs, and how to read Cinder’s log.",
+    "picture": "og-developers"
+  },
+  "/docs-fields": {
+    "title": "All fields of a plugin",
+    "description": "Every field of definePlugin in Cinder, with an example: events, messages, menus, keys, start, stop and privacy notes.",
+    "picture": "og-developers"
+  },
+  "/docs-settings": {
+    "title": "Settings for plugins",
+    "description": "Give your Discord Phoenix plugin a settings page: switches, text, lists and sliders, and how to read their values.",
+    "picture": "og-developers"
+  },
+  "/docs-messages": {
+    "title": "Plugin messages and commands",
+    "description": "Change, stop or send messages from a Cinder plugin, add slash commands and show something next to a message.",
+    "picture": "og-developers"
+  },
+  "/docs-interface": {
+    "title": "Plugin menus, windows and buttons",
+    "description": "Show menu items, buttons, windows, notices and badges in Discord Phoenix from a plugin, with all of Cinder’s components.",
+    "picture": "og-developers"
+  },
+  "/docs-data": {
+    "title": "Plugin events, requests and storage",
+    "description": "Listen to Discord’s events, ask Discord or a website for data, send files and save your own data in a Cinder plugin.",
+    "picture": "og-developers"
+  },
+  "/docs-imports": {
+    "title": "All imports for plugins",
+    "description": "Every module that a Cinder plugin can import, with each function, store and component in it and what it does.",
+    "picture": "og-developers"
+  },
+  "/docs-native": {
+    "title": "Native C++ in plugins",
+    "description": "When a plugin for Discord Phoenix needs C++, who can use it, and the whole way from an empty folder to a tested plugin.",
+    "picture": "og-developers"
+  },
+  "/docs-testing": {
+    "title": "Testing a plugin",
+    "description": "Run a Cinder plugin without Discord, check what it does with messages, menus and events, and try it out before you share it.",
+    "picture": "og-developers"
+  },
+  "/docs-vencord": {
+    "title": "Vencord plugins on Cinder",
+    "description": "Bring a Vencord plugin to Discord Phoenix: what works as it is, what to use instead and what isn’t possible.",
     "picture": "og-developers"
   },
   "/project": {

@@ -155,10 +155,11 @@ function watchLeave() {
 // A scrolling box keeps its offset under an element id, so it needs one that stays the same from
 // one render to the next: a short hash of the slot (prefix) and the box's place among the slot's
 // scrolling boxes. Phoenix keeps ids of up to 23 bytes inline.
-function scrollId() {
+const scrollId = () => shortId("cs", scrollSeq++);
+function shortId(kind, seq) {
     let h = 0x811c9dc5;
     for (let i = 0; i < inputPrefix.length; i++) h = Math.imul(h ^ inputPrefix.charCodeAt(i), 0x01000193);
-    return "cs" + (h >>> 0).toString(36) + "-" + scrollSeq++;
+    return kind + (h >>> 0).toString(36) + "-" + seq;
 }
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
 
@@ -233,6 +234,7 @@ function convert(node, out, clicks) {
     }
     const type = String(node.type ?? "");
     if (type === "img") { convertImg(p, out, clicks); return; }
+    if (type === "cinder-look") { convertLook(p, out, clicks); return; }
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
         const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
         const fn = p.onChange ?? p.onInput;
@@ -339,12 +341,39 @@ function convertImg(p, out, clicks) {
         img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
 }
 
+// <cinder-look look={..}>, of @components/UserLook: a person's avatar or name as Discord's own element, which moves
+// (ui/user_look.cpp). Its children are Cinder's own still look, for every build and host that has no such element.
+// Discord keeps which frame a moving picture is at under the id. So an id stands for exactly what is shown (a number that
+// is never used again, not a hash that two can share): somebody else in the same place, another avatar or another size
+// is another id, and each keeps its motion when a list grows or is sorted.
+const looks = new Map();   // slot and look -> its number; the ones used last
+const LOOKS_MOST = 4096;
+let lookNext = Date.now(), lookTimes = new Map();   // from the clock: not the numbers of before Cinder's code was loaded again
+function lookId(look) {
+    const key = inputPrefix + "\n" + JSON.stringify(look), number = looks.get(key) ?? (lookNext++).toString(36);
+    looks.delete(key);
+    looks.set(key, number);
+    if (looks.size > LOOKS_MOST) looks.delete(looks.keys().next().value);
+    const times = lookTimes.get(number) ?? 0;   // the same person twice
+    lookTimes.set(number, times + 1);
+    return `cl${number}-${times.toString(36)}`;
+}
+const NAME_LINES = { 14: 18, 16: 20, 18: 22, 20: 24, 24: 32 };   // Discord's own line heights for names
+function convertLook(p, out, clicks) {
+    const st = styleOf("div", p), c = [];
+    convert(p.children, c, clicks);
+    if (C.host?.full()) { out.push({ t: "div", dir: "col", st, c }); return; }
+    const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: NAME_LINES[st.size ?? 16] ?? Math.ceil((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
+    out.push({ ...look, t: "look", id: lookId(look), dir: "col", st, c });
+}
+
 // Renders a tree into the native description: one root node (a column) or null when empty.
 export function describe(tree, clicks = [], prefix = "") {
     const out = [];
     inputPrefix = prefix;
     inputSeq = 0;
     scrollSeq = 0;
+    lookTimes = new Map();
     hoverSeq = 0;
     clickSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }

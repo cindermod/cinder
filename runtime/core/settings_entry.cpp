@@ -461,6 +461,10 @@ void settings_entry_install() {
                g_page_off, g_prev_off, g_npages, (void*)g_jump);
         return;
     }
+    if (!settings_pages_drawn(g_jump, g_pages, g_npages)) {
+        vp_log("settings entry: this Discord draws the borrowed pages somewhere else, no Cinder category");
+        return;
+    }
     // All or nothing: the hooks pass through until g_active is set.
     HookUnit unit;
     if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed) ||

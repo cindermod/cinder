@@ -125,7 +125,8 @@ def test_the_name_of_a_file_never_deletes_a_folder():
     assert len(folders) == 2
     assert "$e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')" in PS
     assert 'return e.folder() == (same_name(e.name, L"userplugins") || same_name(e.name, L"themes")) &&' in body(CPP, "bool is_data(const Entry& e) {")
-    assert "if (is_data(e)) gone(held, e);" in CPP
+    does = body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
+    assert "if (is_data(e)) { if (purge) gone(held, e); }" in does and does.count("is_data(") == 1
 
 
 def test_names_are_compared_as_windows_does():
@@ -272,7 +273,15 @@ def test_an_uninstall_says_what_it_really_deletes():
     assert note.index("if ($script:Away) { return") < note.index("$Purge")
     ask = body(CPP, "void start(bool install) {")
     assert ask.index("check_home(false") < ask.index("if (!elsewhere.empty())") < ask.index("kept::downloaded(") < ask.index("MessageBoxW(S.wnd, ask")
-    assert "S.purge && elsewhere.empty()" in ask
+    # The copy of Discord goes only when the question names it, and never what a link leads to. Without "delete my data" that is only
+    # the one that stands in for Discord's own app (kept.h stands_in, kept_test).
+    assert "if (!install && elsewhere.empty() && (S.purge || kept::stands_in(" in ask
+    assert re.findall(r"discord_goes = [^;]+;", ask) == ["discord_goes = false;", "discord_goes = kept::goes(d, cinder_home());"]
+    assert 'if (discord_goes) ask += L"\\n\\nThis also deletes the Discord app that Cinder downloaded:\\n" + d.folder' in ask
+    assert 'else if (S.purge && !d.folder.empty()) ask += L"\\n\\nThe Discord app that Cinder downloaded stays:' in ask
+    assert "new Job{install, install ? desktop : S.purge, discord_goes, choice}" in ask
+    does = body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
+    assert "if (!own) held.close();" in does and "if (purge || discord_goes) {" in does and "if (!discord_goes) {" in does
     for text in (PS, CPP):
         assert "also delete its folder" not in text and "and its own folder'" not in text
         assert "What you chose about updates, a pause and" in text

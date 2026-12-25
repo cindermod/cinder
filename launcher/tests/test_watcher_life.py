@@ -92,7 +92,7 @@ def test_an_update_that_goes_in_ends_it_with_its_lock(pc, monkeypatch):
     assert cinder.watch(pc.a) == 0 and pc.did == ["lock"]       # (the applier waits for the end of this process)
 
 
-@pytest.mark.parametrize("name", ["update-question", "old-discord", "bad-version"])
+@pytest.mark.parametrize("name", ["update-question", "bad-version"])
 def test_a_window_of_its_own_keeps_it(pc, name):
     pc.discord, answered = [False], threading.Event()
     t = threading.Thread(target=answered.wait, args=(30,), name=name, daemon=True)
@@ -317,14 +317,15 @@ def test_a_start_takes_the_links_back_once_and_starts_the_watcher(tmp_path, monk
     assert did == START[how]
 
 
-@pytest.mark.parametrize("ours, late, watcher, looks", [(True, True, False, True), (True, False, False, False), (False, True, False, False), (True, True, True, False)])
+@pytest.mark.parametrize("ours, late, watcher, looks", [(True, True, False, True), (True, False, False, False), (False, True, False, True), (True, True, True, False)])
 def test_an_expired_discord_is_replaced_before_it_opens(tmp_path, monkeypatch, ours, late, watcher, looks):
-    """Discord would only say that it is too old. Only one that Cinder downloaded, and not when the watcher does it."""
+    """Discord would only say that it is too old. Not when the watcher does it. ours: Cinder downloaded it, else it is Discord's own app."""
     a = SimpleNamespace(stock=False, gate_only=False, build_only=False, force=False, source=str(tmp_path / "Discord"), out=str(tmp_path / "builds"))
-    checks, said, buttons = [], [], []
+    checks, said, buttons, asked = [], [], [], []
     for name, value in {"CINDER_HOME": str(tmp_path), "load_config": lambda path=None: {"check_update": "install.ps1"}, "may_build": lambda *a: True, "is_paused": lambda *a: False,
                         "pick_build": lambda source, cfg: "phoenix-2.0.7", "opened_meanwhile": lambda a: False, "discord_looked": lambda look, rc: checks.append((look, rc)),
-                        "discord_age": lambda a, cfg: cinder.Aged("phoenix-2.0.7", (2, 0, 7), "stable", ours, {}, late, late),
+                        "discord_age": lambda a, cfg: cinder.Aged("phoenix-2.0.7", (2, 0, 7), "stable", ours, {}, late, late, not ours),
+                        "STATE_PATH": str(tmp_path / "launcher-state.json"), "ask_too_old": lambda a: asked.append(1) or False,
                         "look_for_discord": lambda a, cfg, up: "late", "check_update": lambda path, **k: checks.append((path, k)) or 0,
                         "single_instance": lambda path, timeout=900: contextlib.nullcontext()}.items():
         monkeypatch.setattr(cinder, name, value)
@@ -332,7 +333,8 @@ def test_an_expired_discord_is_replaced_before_it_opens(tmp_path, monkeypatch, o
     monkeypatch.setattr(updater, "lock_held", lambda path: watcher)
     assert cinder.check_before_start(a) is False      # (and the start goes on, with the new one)
     assert said == ([cinder.LATE_TEXT] if looks else [])
-    assert buttons == ([None] if looks else [])       # (the button would only open the one that is too old)
+    assert [b is None for b in buttons] == ([ours] if looks else [])       # (without an own app the button would only open the one that is too old)
+    assert len(asked) == (looks and not ours)
     assert checks == ([("install.ps1", {"opens": True, "look": "late"}), ("late", 0)] if looks else [])
 
 
