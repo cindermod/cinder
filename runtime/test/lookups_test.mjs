@@ -113,6 +113,22 @@ check("the shortest pause again", [await late, /for 60 s$/.test(warned[0])], [40
 await pass(60_000);
 count();
 
+// ---- a profile that this account may not see is about that person only
+answer = url => url === "/users/70/profile" ? [403, { code: 50001, message: "Missing Access" }] : [200, { id: "71", username: "alice" }];
+const theirs = got(get("70", "/profile")), next = got(get("71", "/profile")), after = got(UserUtils.getUser("70"));
+await pass(2000);
+check("Missing Access to one profile: the next ones are asked for", [await theirs, await next, await after, count()], [403, 200, "alice", ["/users/70/profile", "/users/71/profile", "/users/70"]]);
+check("... and it is remembered", [await got(get("70", "/profile")), count()], [403, []]);
+console.warn = () => { };
+for (const [what, url, body] of [["another code", "72/profile", { code: 40001 }], ["no code", "73/profile", undefined], ["the same code without a profile", "74", { code: 50001 }]]) {
+    answer = () => [403, body];
+    const first = got(get(url)), second = got(get("75", "/profile"));
+    await pass(2000);
+    check(`${what}: a pause for all`, [await first, await second, count()], [403, "paused", [`/users/${url}`]]);
+    await pass(2 * 3_600_000 + 60_000);
+}
+console.warn = warn;
+
 // ---- no answer (offline, or a rate limit)
 answer = () => [0];
 const quiet = ["60", "61"].map(id => got(UserUtils.getUser(id)));

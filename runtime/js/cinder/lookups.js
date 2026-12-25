@@ -2,7 +2,8 @@
 // plugin makes comes through here (cinder/rest), as Discord may take many of them for a scraper and the account pays for it.
 //   - one after the other, with a gap, and only while it is sure who is signed in
 //   - the same question isn't asked twice within 10 minutes, whether the answer was a person or a no
-//   - after a refusal nobody is asked about for a while, longer each time. That survives a restart
+//   - after a refusal nobody is asked about for a while, longer each time. That survives a restart. Only a profile that
+//     this account may not see is no reason for it
 //   - whoever asks meanwhile gets an error at once (paused: true), so nothing hangs and nothing is asked later by itself
 // Only these requests wait, no others. Answers are kept in memory only; the pause on disk names nobody.
 import * as DataStore from "@api/DataStore";
@@ -39,8 +40,13 @@ function checkPause() {
     if (left > 0) throw no(`not now, Discord refused or didn't answer (${Math.ceil(left / 1000)} s left)`, { paused: true });
 }
 
-function learn(e) {
+// "Missing Access" to a profile is about that one person: no server or friend in common. Any other refusal pauses, also
+// the same code for /users/:id, which everybody may ask for, and one without a code.
+const aboutThem = (url, e) => e.status === 403 && e.body?.code === 50001 && /^\/users\/\d+\/profile/.test(url);
+
+function learn(url, e) {
     const status = e?.status, now = N.now();
+    if (aboutThem(url, e)) { silent = 0; return; }
     if ([401, 403, 429].includes(status)) {
         // An hour without one, and it starts with the shortest again.
         const step = now - pause.until > HOUR ? 0 : Math.min(pause.step, REFUSED.length - 1);
@@ -54,7 +60,7 @@ function learn(e) {
     else silent = 0;
 }
 
-async function turn(gen, send) {
+async function turn(gen, url, send) {
     await load();
     checkPause();
     for (const end = N.now() + SIGN_IN; !C.accountCertain?.();) {
@@ -71,7 +77,7 @@ async function turn(gen, send) {
         silent = 0;
         return answer;
     } catch (e) {
-        learn(e);
+        learn(url, e);
         throw e;
     } finally { lastAt = N.now(); }
 }
@@ -87,7 +93,7 @@ export function lookup(url, send) {
     if (waiting >= MOST_WAITING) return Promise.reject(no("too many at once", { paused: true }));
     waiting++;
     const entry = { at: null };   // (null: still on its way)
-    const mine = line.then(() => turn(gen, send));
+    const mine = line.then(() => turn(gen, url, send));
     line = mine.catch(() => { });
     entry.promise = mine.then(answer => { entry.at = N.now(); return answer; }, e => {
         if (isNo(e)) entry.at = N.now();
