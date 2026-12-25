@@ -81,6 +81,7 @@ int32_t* g_jump = nullptr;              // body dispatcher's jump table (rel32 e
 int32_t g_jump_old[kMaxPages] = {};
 int32_t g_jump_empty = 0;
 
+bool g_body = false;                    // the hook that draws the pages is in
 std::atomic<bool> g_active{false};      // all hooks in place; until then every hook passes through
 std::atomic<int> g_mode{0};             // 0 = not known yet, 1 = Cinder pages (decided on first use)
 std::atomic<int> g_shown{-1};           // Cinder page index on screen, -1 = none
@@ -506,10 +507,11 @@ void settings_entry_install() {
         orig = (void**)&g_dispatch;
     }
 #endif
-    if (native_page_init(cinder_exe_base()) && !cinder_hook(name, detour, orig))
+    if (native_page_init(cinder_exe_base()) && !(g_body = cinder_hook(name, detour, orig)))
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
     // Older builds have no sub-entries, and no such function. Without the hook the page works all the same.
     if (cinder_symbol_opt("settings_page_subnav") && !cinder_hook("settings_page_subnav", (void*)&hook_subnav, (void**)&g_subnav))
         vp_log("settings entry: sub-entries hook failed, Discord's own show under Cinder's page");
     g_active = true;
 }
+bool settings_entry_on() { return g_active && g_body && native_page_widgets(); }

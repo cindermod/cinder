@@ -9,6 +9,7 @@
 // Each site is checked like every other hook: the symbol map first, else a fixed RVA whose first
 // 16 bytes must match this build. A site that is not found leaves its slot empty.
 #include <windows.h>
+#include "core/features.h"
 #include "core/seh.h"
 #include <algorithm>
 #include <atomic>
@@ -162,6 +163,7 @@ const Site kSites[] = {
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
 bool g_account_hooked = false;   // the account_panel site is hooked (not on 2.0.101989)
+bool g_account_cards = false;    // ... or its cards take the slot (user_panels_install)
 bool g_footer_inline = false;   // Linux: its slot goes between the build line and the links
 SiteFn g_orig[kSiteCount] = {};
 bool g_hooked[kSiteCount] = {};   // MH_EnableHook succeeded (g_orig is set by MH_CreateHook alone)
@@ -225,6 +227,7 @@ const ChatKind kChatKinds[] = {
 constexpr int kChatKindCount = sizeof kChatKinds / sizeof kChatKinds[0];
 using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
+void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
 
 void chat_decorate(void* sret) {
@@ -923,6 +926,14 @@ void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
     }
 }
 
+// Whether a site of kSites took its hook, or ("chatbar") any button of the message box did, or ("account_panel") its cards.
+bool ui_inject_site_on(const char* name) {
+    if (strcmp(name, "chatbar") == 0) return std::any_of(std::begin(g_chat_hooked), std::end(g_chat_hooked), [](void* at) { return at && !cinder_hook_not_in(at); });
+    if (g_account_cards && strcmp(name, "account_panel") == 0) return true;
+    for (int i = 0; i < kSiteCount; i++)
+        if (kSites[i].name && strcmp(kSites[i].name, name) == 0) return g_hooked[i];
+    return false;
+}
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
 
 void ui_inject_append_draft(const std::string& text) {
@@ -1007,7 +1018,7 @@ bool ui_inject_install(uint8_t* exe) {
         if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
         MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
         if (st == MH_OK) st = cinder_enable_hook(p);
-        if (st == MH_OK) chat++;
+        if (st == MH_OK) { chat++; g_chat_hooked[i] = p; }
         else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
     }
     if (chat) on++;
@@ -1052,7 +1063,7 @@ bool ui_inject_install(uint8_t* exe) {
     else if (!native_page_ready())
         vp_log("ui: no native page, accountpanel-above off");
     else
-        user_panels_install(exe);
+        g_account_cards = user_panels_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

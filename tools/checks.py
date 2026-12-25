@@ -63,7 +63,7 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
-SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
+SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap icon_after_update installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "distros found_discord no_terminal ready_message real_wget update_channel".split()},
           "tools/test_own_cinder.py": "unix",
           **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
@@ -379,7 +379,7 @@ def goes_into_build(f, on):
 def needs_build(picked, files):
     """Whether this system's runtime has to be built: something it is built from has changed, or a test uses what was built."""
     return any(goes_into_build(f, system()) for f in files) or \
-        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
+        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]((?:qjs|obj)\b|libcinder\.so)", text(t)) for t in picked)
 
 
 def needs_dry_runs(picked, files):

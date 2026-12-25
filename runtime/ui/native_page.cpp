@@ -2520,6 +2520,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
+    if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2570,6 +2571,10 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
+    if (p.note) {
+        std::istringstream lines(p.note);
+        for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
+    }
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
@@ -2876,6 +2881,26 @@ void* sw_set(SwInnerStr inner, void* out, void* self, SStr* s) {
 void* sw_label_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_label, out, self, s); }
 void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_desc, out, self, s); }
 
+#if !defined(__APPLE__) && !defined(_M_ARM64)
+// Discord's row around a Switch (ui_switch_row) where a build no longer has it (canary 2.0.102219: its
+// row takes a finished element): a relative Div as wide as its parent, with the Switch as its only child.
+// Discord's row also sets a gap, which does nothing with one child. On Linux each page has the row built in
+// since 2.0.102218: a box as wide as its parent, with spacing(12) above and below.
+DivChild g_child_switch = nullptr;
+void* sw_row_built(void* out, void* sw) {
+    DivBuf row;
+    fn<DivNew>(F_DIV)(row.b, &kLoc);
+#ifdef _WIN32
+    if (uint8_t* S = style_of(row)) S[kPosition] = 0;
+#else
+    st_box(row, 0, 0, spacing(12), -1);
+#endif
+    st_width(row, 1.0f, true);
+    g_child_switch(out, row.b, sw);
+    return out;
+}
+#endif
+
 #ifndef _WIN32
 // Optional: button style fields from the patcher (Linux: phxpatch._lx_button_style, macOS:
 // mac_ui_symbols._button_style); plain text buttons without them.
@@ -2903,17 +2928,6 @@ void* lx_alloc(size_t align, size_t size) {
 using SelOptNewStr = void* (*)(void* out, const char* v, size_t vn, const char* l, size_t ln);
 SelOptNewStr g_sel_opt_str = nullptr;
 void* lx_sel_opt_new(void* out, const char* v, size_t vn, SStr* l) { return g_sel_opt_str(out, v, vn, l->ptr, l->len); }
-
-// Phoenix's row around a Switch, where a build has it built into each of its pages (canary 2.0.102218): a box as
-// wide as its parent with spacing(12) above and below, and the Switch in it.
-DivChild g_child_switch = nullptr;
-void* lx_switch_row(void* out, void* sw) {
-    DivBuf d;
-    fn<DivNew>(F_DIV)(d.b, &kLoc);
-    st_width(d, 1.0f, true);
-    st_box(d, 0, 0, spacing(12), -1);
-    return g_child_switch(out, d.b, sw);
-}
 
 // Sizes and slots of this build's widgets, read by the patcher ("ui_*" fields). Each must fit the
 // buffers above; a slot (Rc pointer + vtable) must lie inside its widget.
@@ -3077,7 +3091,7 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_SEL_OPT_NEW && (g_sel_opt_str = (SelOptNewStr)cinder_symbol_opt("ui_select_option_new_str"))) {
             p = (uint8_t*)&lx_sel_opt_new;
         } else if (i == F_SW_ROW && (g_child_switch = (DivChild)cinder_symbol_opt("ui_child_switch"))) {
-            p = (uint8_t*)&lx_switch_row;
+            p = (uint8_t*)&sw_row_built;
         } else if (i == F_WNDPROC) {
             // No window procedure on Linux; redraws come from Phoenix's own refreshes.
 #else
@@ -3087,6 +3101,10 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&div_flex_col;
         } else if (i == F_ALLOC && (g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc"))) {
             p = (uint8_t*)&win_alloc;
+#if !defined(_M_ARM64)
+        } else if (i == F_SW_ROW && (g_child_switch = (DivChild)cinder_symbol_opt("ui_child_switch"))) {
+            p = (uint8_t*)&sw_row_built;
+#endif
 #if defined(_M_ARM64)
         } else if (i == F_WNDPROC) {
             // Only the x64 baseline reads the redraw token off it; on ARM64 the redraws need the

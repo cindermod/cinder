@@ -311,14 +311,17 @@ def test_the_first_cinder_with_canarys_text_input(allow):
 
 
 def test_the_bigger_button_of_canary(allow, monkeypatch):
-    # Windows 2.0.102219, Linux 2.0.102218. A released Cinder for Windows has room for 0x360 bytes; Linux has no release yet
+    # Windows 2.0.102219, Linux 2.0.102218. Cinder 1.0.0 for Windows has room for 0x360 bytes; Linux has no release yet
     m = a_map(("linux", "x64"), channel="canary")
     m["fields"]["ui_button_size"] = 0x378
     assert mn.missing(m) == {}
     m = a_map(channel="canary")
     for size in (0x361, 0x378, 0x400):
-        m["fields"]["ui_button_size"] = size
-        assert mn.missing(m)["pages"].names == [f"ui_button_size (a field: no released Cinder takes {size:#x} yet)"]
+        m["fields"]["ui_button_size"], m["cinder_min"] = size, "1.0.0"
+        assert mn.missing(m)["pages"].names == [
+            f"ui_button_size (a field: only Cinder 1.0.1 and later take {size:#x}, and the map's cinder_min is 1.0.0)"]
+        m["cinder_min"] = "1.0.1"
+        assert mn.missing(m) == {}
     monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("ui_button_size", 0x378): "1.2.0"})
     m["fields"]["ui_button_size"], m["cinder_min"] = 0x378, "1.1.9"
     assert set(mn.missing(m)) == {"pages", "plugins"} and "only Cinder 1.2.0 and later take 0x378" in (mn.why_not(m) or "")
@@ -355,14 +358,30 @@ def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
 def test_the_new_design_of_the_notice_bar(allow):
     old, new = "message_notice_new", "global_banner_new"
     m = a_map(channel="canary")
+    m["cinder_min"] = "1.0.0"
     head = m["symbols"][old]
     assert mn.missing(m) == {}                                                   # only the old one, as every Cinder knows it
     m["symbols"][new] = head
     assert mn.missing(m) == {}                                                   # both: 0.96.0 takes it too
     del m["symbols"][old]
-    assert mn.missing(m)["notices"].names == [f"{new} (no released Cinder takes it yet)"]
+    assert mn.missing(m)["notices"].names == [f"{new} (only Cinder 1.0.1 and later take it, and the map's cinder_min is 1.0.0)"]
+    m["cinder_min"] = "1.0.1"
+    assert mn.missing(m) == {}
     del m["symbols"][new]
     assert "notices" in mn.missing(m)
+
+
+def test_a_switch_without_discords_row(allow):
+    old, new = "ui_switch_row", "ui_child_switch"
+    m = a_map(channel="canary")
+    head = m["symbols"].pop(old)
+    assert {"pages", "plugins"} <= set(mn.missing(m))                            # neither
+    m["symbols"][new], m["cinder_min"] = head, "1.0.0"
+    assert mn.missing(m)["pages"].names == [f"{new} (only Cinder 1.0.1 and later take it, and the map's cinder_min is 1.0.0)"]
+    m["cinder_min"] = "1.0.1"
+    assert mn.missing(m) == {}
+    m["symbols"][old], m["cinder_min"] = head, "1.0.0"
+    assert mn.missing(m) == {}
 
 
 @pytest.mark.parametrize("field, value, said", [
@@ -646,6 +665,13 @@ def test_startcheck_a_good_start(platform):
     assert {k: v[0] for k, v in found.items()} == dict.fromkeys(startcheck.LINES[platform], "ready")
 
 
+def test_startcheck_names_a_part_that_discord_lost():
+    whole, lost = "features: every part that Cinder has for this platform is in", "features: not in this version of Discord: text.typing"
+    gone, silent = (startcheck.check(log, "linux") for log in (a_log("linux", {whole}, (lost,)), a_log("linux", {whole})))
+    assert gone and gone["parts"] == ("off", lost)
+    assert silent and silent["parts"][0] == "no word"
+
+
 def test_startcheck_says_what_is_off(tmp_path, capsys):
     off = "native page: flex not found on this build, native pages off"
     log = a_log("osx", {"native page: ready", "hook settings_page_dispatch", "inline icons: ready"},
@@ -682,7 +708,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

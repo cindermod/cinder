@@ -104,7 +104,7 @@ GROUPS = [
         ("ui_child_any", "wlm", ""),
         ("ui_child_button", "wlm", ""),
         ("ui_child_text_input", "wlm", ""),
-        ("ui_child_switch", "lm", ""),                 # Linux: where ui_switch_row is inlined; no runtime lookup on macOS
+        ("ui_child_switch", "wlm", ""),                # Windows, Linux: only where a build has no ui_switch_row
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
         ("ui_deferred_into_any", "wm", ""),
