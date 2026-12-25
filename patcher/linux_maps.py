@@ -4,7 +4,8 @@ Linux only. The launcher runs `linux.py --refresh-map` in the background at most
 While the symbols come from a signed map, look() compares it with the server's index.json:
 - the same checksum: nothing to do, one small request;
 - another one: the map is downloaded and checked as at a start (signature, this binary, the Cinder it needs, not
-  revoked), and taken only if it supersedes the one in use;
+  revoked), and taken only if it supersedes the one in use. One that is not taken is not downloaded again; one that
+  could not be downloaded is, at the next look;
 - the one in use is no longer offered: it was withdrawn, and Cinder scans Discord itself.
 While they come from Cinder's own scan, a map only takes away what it marks as wrong in scans ("removed").
 What comes of it is there for Discord's next start; the running one is not touched. A map that Discord crashes
@@ -167,11 +168,17 @@ def look(lx, phoenix, runtime, root):
         return _scan_instead(lx, phoenix, runtime, root, exe_sha, hit, path)
     if offers == hit.get("offered"):   # looked at already, and not taken
         return "none newer"
-    m = lx.signed_map(phoenix, exe_sha, root, to_use=False, deadline=mapapply.REFRESH_DEADLINE)
+    unread = []
+    m = lx.signed_map(phoenix, exe_sha, root, to_use=False, deadline=mapapply.REFRESH_DEADLINE, unread=unread)
+    if unread:
+        lx.log("could not download a patch map that the server offers; the next look tries again")
+        offers = None               # not looked at, whatever else comes of this look
     if not hit.get("patch_map"):
         return _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, lx.map_entry(m, exe_sha)["removed"] if m else [])
     if m is None or not mapapply.supersedes(m, hit.get("made", 0), hit.get("not_looked_for") or ()):
         _change(root, exe_sha, hit, offered=offers)
+        if unread:
+            return ""
         lx.log("no newer patch map yet")
         return "none newer"
     with _start_lock(root) as mine:
@@ -189,12 +196,12 @@ def look(lx, phoenix, runtime, root):
 
 def _take_away(lx, phoenix, runtime, root, exe_sha, hit, offers, removed):
     """What a signed map says that scans get wrong in this Discord goes from the saved scan. Nothing else of the map is
-    used: the scan is from this Cinder's own finders."""
+    used: the scan is from this Cinder's own finders. offers: None when not all of the maps could be read."""
     new = copy.deepcopy(hit)
     new["errors"] = lx.without_removed(new["map"], new["errors"], removed, types.SimpleNamespace(found={}))
     if new["map"] == hit["map"]:
         _change(root, exe_sha, hit, offered=offers)
-        return "none newer"
+        return "none newer" if offers else ""
     with _start_lock(root) as mine:
         if not mine or not _change(root, exe_sha, hit, map=new["map"], errors=new["errors"], offered=offers):
             return ""
