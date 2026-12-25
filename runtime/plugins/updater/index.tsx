@@ -483,7 +483,7 @@ export default definePlugin({
     description: "Shows Cinder's version and updates, with the changelog; Cinder updates itself from its launcher",
     authors: [Devs.Ven, Devs.Inimi],
     privacy: [
-        { text: "Cinder asks its own server for new versions and for patch maps. On Windows it downloads new versions by itself. Updates can be turned off in launcher.json.",
+        { text: "Cinder gets patch maps and updates from its own server, on Windows by itself. launcher.json can turn updates off.",
           contacts: ["cinder.inimi.dev"] },
     ],
     security: [],
