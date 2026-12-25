@@ -326,8 +326,10 @@ bool send(Job& j) {
             error = "HTTP " + std::to_string(status);
             detail = ", Discord's code " + std::to_string(e.code);
         } else {
-            error = "request failed";   // network error, rate limit, ...: not decoded, so the log has which kind of error it was
-            detail = ", kind " + std::to_string(out[1]);
+            // network error, rate limit, ...: not decoded, so the log has which kind of error it was. Only a small number:
+            // what else is in there may be an address, and logs get shared.
+            error = "request failed";
+            detail = (uint64_t)out[1] < 256 ? ", kind " + std::to_string(out[1]) : std::string(", kind unknown");
         }
     } else {
         status = *(uint16_t*)((uint8_t*)out + 0x60);

@@ -1765,7 +1765,7 @@ constexpr const wchar_t* kOurFiles[] = {
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
     L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
     // written beside a file and renamed over it: left behind when that was cut short
-    L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
+    L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"shortcut.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
     L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
     L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new", L"update-request.json.new",
     L".log-<guid>",
@@ -2082,24 +2082,49 @@ Own discord_own() {
     return !v.empty() ? Own{build + L"\\" + app_exe(build, S.channel), L"", build, ico} : Own{};   // (it has one: newest_phoenix)
 }
 
+// Where Discord's own shortcuts can be: install.ps1's $DiscordLnks.
+std::vector<std::wstring> discord_lnks() {
+    std::vector<std::wstring> out;
+    if (S.channel != 0) return out;   // a PTB/canary Cinder takes over nothing
+    std::wstring programs = known_folder(FOLDERID_Programs);
+    for (const std::wstring& dir : {programs, programs + L"\\Discord Inc", known_folder(FOLDERID_Desktop),
+                                    known_folder(FOLDERID_RoamingAppData) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"})
+        if (absolute(dir)) out.push_back(dir + L"\\Discord.lnk");   // (else Windows didn't say where that is)
+    return out;
+}
 // Discord's own shortcuts that open Cinder now, whatever install.json says (it can be broken or gone).
 std::vector<std::wstring> taken_shortcuts() {
     std::vector<std::wstring> out;
-    if (S.channel != 0) return out;   // a PTB/canary Cinder takes over nothing
-    std::wstring programs = known_folder(FOLDERID_Programs), exe = app_dir() + L"\\Cinder.exe";
-    for (const std::wstring& dir : {programs, programs + L"\\Discord Inc", known_folder(FOLDERID_Desktop),
-                                    known_folder(FOLDERID_RoamingAppData) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"}) {
-        if (!absolute(dir)) continue;   // (Windows didn't say where that is)
-        std::wstring lnk = dir + L"\\Discord.lnk";
+    std::wstring exe = app_dir() + L"\\Cinder.exe", prev = app_dir() + L".prev\\Cinder.exe";   // (prev: install.ps1 Is-OurExe)
+    for (const std::wstring& lnk : discord_lnks()) {
         IShellLinkW* sl = nullptr;
         IPersistFile* pf = nullptr;
         wchar_t to[MAX_PATH * 2] = L"";
         if (exists(lnk) && SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl))) &&
             SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Load(lnk.c_str(), STGM_READ)) &&
-            sl->GetPath(to, MAX_PATH * 2, nullptr, SLGP_RAWPATH) == S_OK && _wcsicmp(to, exe.c_str()) == 0)
+            sl->GetPath(to, MAX_PATH * 2, nullptr, SLGP_RAWPATH) == S_OK && (_wcsicmp(to, exe.c_str()) == 0 || _wcsicmp(to, prev.c_str()) == 0))
             out.push_back(lnk);
         if (pf) pf->Release();
         if (sl) sl->Release();
+    }
+    return out;
+}
+
+// Copies of an icon beside it, from a Cinder or an install that was ended before one took the icon's place: install.ps1's Remove-HalfIcons.
+std::vector<std::wstring> half_icons() {
+    std::vector<std::wstring> out, lnks = discord_lnks();
+    for (REFKNOWNFOLDERID id : {FOLDERID_Programs, FOLDERID_Desktop})
+        for (const wchar_t* more : {L"", L" (try again)"}) lnks.push_back(lnk_in(id, lnk_name() + more));
+    for (const std::wstring& lnk : lnks) {
+        if (lnk.empty()) continue;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((lnk + L".*.cinder-new").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && matches((path_leaf(lnk) + L".<guid>.cinder-new").c_str(), fd.cFileName))
+                out.push_back(lnk.substr(0, lnk.find_last_of(L'\\') + 1) + fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
     }
     return out;
 }
@@ -2140,20 +2165,49 @@ void remove_link(std::wstring key) {
     if (reg_left(kLink, {L"", L"URL Protocol"}) == 0) RegDeleteKeyW(HKEY_CURRENT_USER, kLink.c_str());
 }
 
+// This file or folder has no entry in a folder that is there. Not seeing it isn't enough: a drive can be away for now.
+bool no_entry(const std::wstring& path) { return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND; }
+
+// A folder that is no link, and that Windows can look into; names: what in it is called like that.
+bool plain_folder(const std::wstring& path, const wchar_t* like = L"*", std::vector<std::wstring>* names = nullptr) {
+    DWORD a = GetFileAttributesW(path.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    WIN32_FIND_DATAW d;
+    HANDLE f = FindFirstFileW((path + L"\\" + like).c_str(), &d);
+    if (f == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    do { if (names) names->push_back(d.cFileName); } while (FindNextFileW(f, &d));
+    bool all = GetLastError() == ERROR_NO_MORE_FILES;
+    FindClose(f);
+    return all;
+}
+
+// Discord is gone from the computer for sure, as install.ps1 Discord-Gone.
+bool discord_gone() {
+    std::wstring dir = local_app() + L"\\" + kDiscordDir[S.channel];
+    if (no_entry(dir)) return true;
+    std::vector<std::wstring> builds;
+    if (!plain_folder(dir, L"phoenix-*", &builds) || !no_entry(dir + L"\\" + kDiscordExe[S.channel]) || !no_entry(dir + L"\\Update.exe")) return false;
+    std::vector<std::wstring> programs;     // (any: which one is Discord's can be unknown)
+    return std::all_of(builds.begin(), builds.end(), [&](const std::wstring& b) { return plain_folder(dir + L"\\" + b, L"*.exe", &programs) && programs.empty(); });
+}
+
 // Gives Discord whatever still opens Cinder: its shortcuts start its own exe again, and so does
 // discord:// (without Discord Cinder's part of it goes). Returns what could not be done, one line each.
 std::wstring give_back() {
     std::wstring left;
     Own own = discord_own();
+    const bool gone = discord_gone();
     for (const std::wstring& lnk : taken_shortcuts()) {
-        if (own.target.empty()) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
+        if (own.target.empty() && !gone) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
         // (install.ps1 makes the one in the Start menu read-only, and a copy of it is that too: Set-ReadOnly)
         DWORD is = GetFileAttributesW(lnk.c_str());
         bool open = is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_READONLY) && !(is & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
                     SetFileAttributesW(lnk.c_str(), is & ~FILE_ATTRIBUTE_READONLY);
-        if (!make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon) && open) SetFileAttributesW(lnk.c_str(), is);
+        // (without Discord it goes: it would open nothing)
+        bool done = gone ? DeleteFileW(lnk.c_str()) != 0 : make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
+        if (!done && open) SetFileAttributesW(lnk.c_str(), is);
     }
-    if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
+    if (gone || !own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
     for (const std::wstring& key : {kLinkCommand, kLinkIcon}) {
         if (!link_taken(key)) continue;
         if (own.target.empty() || !own.args.empty()) remove_link(key);   // Discord registers it again when it starts
@@ -2449,6 +2503,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     gone_lnk(start_menu_lnk());
     gone_lnk(desktop_lnk());
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"}) gone_lnk(lnk_in(FOLDERID_Programs, lnk_name() + n));
+    for (const std::wstring& lnk : half_icons()) DeleteFileW(lnk.c_str());
     if (!own) {   // Cinder's folder is a link to somebody else's: the link goes, and nothing else
         OpenFolder above(home.substr(0, home.find_last_of(L'\\')));
         Entry link = above.find(path_leaf(home));

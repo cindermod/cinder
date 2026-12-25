@@ -627,7 +627,8 @@ std::string notif_time(int64_t ms) {
 constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
 std::vector<std::string> g_logv;
-int g_logv_bottom = 0;   // builds left that scroll the viewer to its end (open, Refresh)
+ScrollToEnd g_logv_end;   // the viewer goes to its end (open, Refresh): ui/tree_window.h
+int g_logv_nudges = 0;    // redraws it may still ask for on the way there
 std::atomic<const char*> g_log_copy{"Copy"};   // the Copy button's label: what came of the last click
 
 std::filesystem::path log_path() {
@@ -724,7 +725,8 @@ void logv_load() {
     }
     std::lock_guard<std::mutex> lk(g_logv_mu);
     g_logv = std::move(lines);
-    g_logv_bottom = 4;
+    end_arm(g_logv_end);
+    g_logv_nudges = 4;
 }
 // Up to 512 KB of a file: read on a thread of its own, and shown when it is there.
 void logv_load_soon() {
@@ -1497,6 +1499,9 @@ void st_scroll(DivBuf& d, const char* sid) {
         memcpy(inter + kElementId + 9, sid, n);
         S[kOverflowY] = 3;
     } else {
+        // Without an id gpui doesn't scroll it: only clipped, and the wheel does nothing (scroll_id makes ids that fit)
+        static std::atomic<bool> told{false};
+        if (n >= 0x18 && !told.exchange(true)) vp_log("ui: a scrolling box's id is %zu bytes, too long to scroll it", n);
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
     }
@@ -2278,7 +2283,7 @@ void cinder_modal(DivBuf& root, const std::string& key, const char* title, uint6
     st_box(b, 0, 0, 16, 24);
     if (scroll) {
         ScrollState& s = g_scrolls[key];
-        st_scroll_tracked(b, pooled("cinder-modal-" + key), s);
+        st_scroll_tracked(b, pooled(scroll_id("cinder-modal-", key)), s);
         body(b);
         scroll_area(area, b, s, themes_token(g_app, "scrollbar-thin-thumb", 0x1a1a1eff));
         st_grow(area);
@@ -2360,23 +2365,26 @@ void logs_modal(DivBuf& root) {
     }, {{"cinder-logs-refresh", "Refresh", BV_SECONDARY, "Refresh", action(K_LOG_REFRESH)},
         {"cinder-logs-copy", g_log_copy.load(), BV_SECONDARY, "Copy", action(K_LOG_COPY)},
         {"cinder-logs-open", "Open Log File", BV_SECONDARY, "File", action(K_OPEN, 0, 3)}});
-    // Open at the end: once gpui has laid the list out (its max offset known), scroll to it.
+    // Open at the end: once gpui has laid the list out (its max offset known), scroll to it, until it is there or somebody
+    // moved it (end_step). Not while gpui has the offset borrowed.
     ScrollState& s = g_scrolls[kLogsModal];
-    int left;
+    float v[3];
+    if (!kScrollHandle || !scroll_read(s.h, v)) return;
+    uint8_t* off = *(uint8_t**)(s.h + 0x40);
+    if (*(int64_t*)(off + 0x10) != 0) return;
+    float put;
+    bool more;
     {
         std::lock_guard<std::mutex> lk(g_logv_mu);
-        left = g_logv_bottom;
-        if (left > 0) g_logv_bottom--;
+        put = end_step(g_logv_end, v[0], v[2]);
+        more = g_logv_end.on && g_logv_nudges > 0;
+        if (more) g_logv_nudges--;
     }
-    float v[3];
-    if (left > 0 && kScrollHandle && scroll_read(s.h, v)) {
-        if (v[2] > 0) {
-            uint8_t* off = *(uint8_t**)(s.h + 0x40);
-            float y = -v[2];
-            memcpy(off + 0x1c, &y, 4);
-        }
-        native_page_request_page_redraw();
+    if (put >= 0) {
+        float y = -put;
+        memcpy(off + 0x1c, &y, 4);
     }
+    if (more) native_page_request_page_redraw();   // Linux builds again for it; Windows when the offset was seen to change
 }
 
 // What js/cinder/credits.js has for a credit: a picture or a name as Discord shows it, in a box of its own.
