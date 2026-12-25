@@ -372,6 +372,37 @@ def test_the_recorded_one_in_cinders_own_folder_without_a_record(tmp_path):
     assert code == 0 and "uses=[1]" in said and "no record of downloading" not in said, said
 
 
+def test_a_chosen_copy_is_recorded_when_cinder_is_up_to_date(tmp_path):
+    """--update with a folder: this release is in, linux.json names the program, and only phoenix_owned is missing."""
+    own, exe = own_copy(tmp_path)
+    for how in ("phoenix_arg", "dir_arg"):
+        shutil.rmtree(tmp_path / ".local" / "share", ignore_errors=True)
+        record(tmp_path, exe)
+        code, said = sh(tmp_path, "do_install", action="update")
+        assert code == 0 and "Up to date" in said and "uses=" not in said, said
+        code, said = sh(tmp_path, RECORDS.replace("return 0", "return 1"), action="update", **{how: own})
+        assert code == 0 and f"uses=[{exe}]" in said and "Up to date" not in said, said
+        code, said = sh(tmp_path, "do_install", action="update", **{how: own})
+        assert code == 0 and "Up to date" in said and "uses=" not in said and "no record of downloading" not in said, said
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_run_that_stops_after_discords_download(tmp_path, named):
+    """Discord's app is in, and then a later step fails: the next run goes on with that copy, without a question."""
+    own = tmp_path / ("apps/discord" if named else ".local/opt/cinder-phoenix")
+    how = {"dir_arg": own} if named else {}
+    exe = own / "bin" / "discord-phoenix"
+    tail = f"""draw_plan() {{ dry_run=; }}
+get_phoenix() {{ mkdir -p '{own}/bin'; printf '\\177ELF' >'{exe}'; echo '{{}}' >'{own}/discord-packaging.json'; printf '2.0.200\\npinned\\n' >'{own}/.cinder-phoenix'; }}
+download() {{ echo "the download stopped"; exit 1; }}
+do_install"""
+    code, said = sh(tmp_path, tail, action="install", yes="1", **how)
+    assert code == 1 and "the download stopped" in said and exe.exists(), said
+    code, said = sh(tmp_path, RECORDS.replace("return 0", "return 1"), action="install", yes="1", **how)
+    assert code == 0 and f"uses=[{exe}]" in said and "Cinder found" not in said, said
+    assert f"phoenix_owned={own}\n" in (tmp_path / ".local" / "share" / "cinder" / "install.conf").read_text()
+
+
 def test_the_program_is_in_its_folder(tmp_path):
     """discord-packaging.json's path, and the usual names, with links resolved (linux.py: test_linux_found.py)."""
     def program(folder):

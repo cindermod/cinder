@@ -2504,9 +2504,10 @@ do_install() {
    fi
 
    # (an install made some other way is taken over: no install.conf or saved install.sh yet)
-   # (a Discord that was chosen in this run and is not the recorded one has to be recorded)
+   # (a Discord that was chosen in this run and is not the recorded one has to be recorded, and so has a copy that is
+   # Cinder's from this run on)
    same_cinder='' new_phoenix=''
-   if [ "$phx_how" = search ] || { [ -n "$phx_named" ] &&
+   if [ "$phx_how" = search ] || { [ "$os" = linux ] && [ -n "$phx_owned" ] && ! same_folder "$phx_owned" "$prev_owned"; } || { [ -n "$phx_named" ] &&
       [ "$(readlink -f "$phx")" != "$(readlink -f "$(json_last_phoenix)")" ]; }; then new_phoenix=1; fi
    [ "$action" = update ] && [ -z "$new_phoenix" ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
       [ "$installed_version" = "$release_build" ] && same_cinder=1
@@ -2612,6 +2613,8 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
       if [ "$os" = linux ]; then
          ph=$(phoenix_home)
          phx=$(linux_phoenix_binary "$ph" 2>/dev/null || echo "$ph/bin/discord-phoenix") phx_owned=$ph
+         # (now, and not only in save_record: when a later step stops this run, the next one knows this copy)
+         { [ -n "$prev_owned" ] && [ -f "$prev_owned/.cinder-phoenix" ]; } || conf_set phoenix_owned "$phx_owned"
       else phx=$owned_default/Discord.app phx_owned=$phx; fi
       phx_version=$pick_version phx_channel=${pick_channel:-pinned}
    fi
