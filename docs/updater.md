@@ -584,6 +584,10 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   the launcher starts again from its new script (exit 6). `app.prev` stays until the next update.
   A notification says that Cinder is updating before anything moves, and another one what came of it. The start waits for this, so
   it has a limit: after 3 minutes the install is stopped with everything it started, and counts as failed. It needs no network.
+- a full disk: without room for the release nothing is downloaded, and one that is downloaded waits without costing a try.
+  `cinder --status` says how much is missing.
+- a release that calls the installed Discord `bad` isn't offered for it, with one exception: when Cinder renews this Discord and the
+  release lists another one that needs a newer Cinder than the installed one. Then it goes in first, and that Discord after it.
 - a pause (`paused`, for a Discord build) doesn't keep a downloaded release out: a newer Cinder is what ends most pauses. The pause goes
   only when the release that went in lists this Discord build as working, or lets builds run that it doesn't list. A build that the
   release calls `bad` stays paused.
@@ -643,22 +647,23 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   set right, times and files from the future don't count: Cinder looks, asks and warns as usual. When the new build has ended by that
   clock too, Cinder says so, and doesn't download it again until the clock says otherwise.
 - **Which build**: one a release was tested with (`compat.json` of the newest signed manifest, `cinder` not newer than the
-  installed one, more than 3 days left) as soon as there is one. Else Discord's newest of the same channel, but only when
+  installed one, more than 3 days left) as soon as there is one; in `auto`, where nobody is asked, once the installed one has 7 days
+  or less left, so that a new Cinder release doesn't mean a new Discord each time. Else Discord's newest of the same channel, but only when
   the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused
   by this Cinder's scan.
 - **The mode** is the one of Cinder's own updates, `cinder --updates`: `auto`, the default, doesn't ask; `notify` asks in a window
   (zenity, kdialog) before the download, once a day; `off` asks Discord nothing and only warns, and a Discord that was ready
-  doesn't go in any more. Without a window to ask in, a notification names `cinder --update`.
+  doesn't go in any more. The question is about the download: one that is ready still goes in after a change to `notify`. Without a window to ask in, a notification names `cinder --update`.
 - **What it says when nobody was asked**: that a new Discord is ready, why Cinder got it, when it goes in and how to be asked
-  instead; then, at the start that puts it in, which one took the place of which. When the installed one has ended already, it
+  before the next one; then, at the start that puts it in, which one took the place of which. When the installed one has ended already, it
   also says before the download that a new one is on its way, since that Discord can't connect.
 - **Download**: `.<name>.cinder-next*` beside the app, on the same disk. A download that was cut short goes on where it stopped. The
   SHA-256 from Discord's answer has to fit. Then it is unpacked, scanned (everything Cinder requires has to be found) and marked
   ready. Until then the installed app isn't touched. After a failure the unpacked files go. The package stays for the next try, unless
   the disk is full or the package itself is at fault (wrong SHA-256, can't be read): then it goes, and that build isn't downloaded
   again for 6 hours, also not at a start. Discord's servers see the same `User-Agent` as from `install.sh`'s curl.
-- **How much, when and how often**: a package is about 340 MB, and a build lasts 14 days, so this is about 340 MB every 11 to 14
-  days. The download runs in the background and holds up no start. One that nobody asked for begins when Discord has run for a minute,
+- **How much, when and how often**: a package is about 340 MB, and a build lasts 14 days, so this is about 340 MB every one to two
+  weeks. The download runs in the background and holds up no start. One that nobody asked for begins when Discord has run for a minute,
   unless the installed one has ended. Four times the package's size has to be free on that disk. The same build is never downloaded whole again
   and again: a second time at the next look, a third time after a day, and then every 3 days (`whole` in `discord.json`, written before a
   download begins). The rest of a download that was cut short doesn't count.

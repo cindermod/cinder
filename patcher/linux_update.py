@@ -31,7 +31,7 @@ another one (mode_now).
 update.lock serializes checks, recovery and installs; update.json "applying" says what was under way, so a
 start after a crash or a power cut puts app.prev back first (finish_interrupted).
 """
-import contextlib, json, os, signal, subprocess, sys, tarfile, time, uuid
+import contextlib, json, os, shutil, signal, subprocess, sys, tarfile, time, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The installed app and the bundle carry updater.py next to this file; a checkout has it in launcher/.
@@ -49,6 +49,7 @@ RETRY_EVERY = U.RETRY_EVERY
 APPLY_TRIES = U.APPLY_TRIES
 INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (installing_elsewhere)
 INSTALL_TIMEOUT = 180             # the new release's linux.py --install: seconds, but its scan may take linux.SCAN_TIMEOUT (120)
+ROOM = 8                          # a release takes about this many times its download: that, unpacked, and the app made from it
 EXIT_RELAUNCH = 6                 # --apply-staged: a new Cinder is in, start the launcher again
 SELF_UPDATE_ENV = "CINDER_SELF_UPDATE"   # set for the new release's --install: keep app.prev and update.json
 
@@ -142,6 +143,21 @@ def compat_version(entry, build):
     didn't download (install.sh linux_phoenix_build)."""
     builds = (entry or {}).get("builds") or {}
     return next((v for v, b in builds.items() if build and (b or {}).get("release") == build), build)
+
+
+def brings_another(root, lx, listed, discord, have):
+    """The release calls this Discord bad, so that one is off already (linux_discord.py mind_pause), and lists one that needs
+    a newer Cinder than have. Where Cinder looks after Discord, that one can only come once the release is in."""
+    builds = {v: b or {} for v, b in ((listed or {}).get("builds") or {}).items()}
+    return bool(lx.install_conf(root).get("phoenix_owned")) and builds.get(compat_version(listed, discord), {}).get("status") == "bad" \
+        and any(b.get("status") in ("ok", "partial") and (U.parse_version(b.get("cinder")) or (0,)) > have for b in builds.values())
+
+
+def need_room(folder, need):
+    """OSError when that many bytes aren't free: a full disk costs no download and no try."""
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        raise OSError(f"not enough free space in {folder}: it needs {need / 1e6:.0f} MB, {free / 1e6:.0f} MB is free")
 
 
 def assets(m):
@@ -337,7 +353,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         st.update(state="idle", error=f"Cinder {latest} was taken back: {why}; waiting for a newer release or Discord build"
                   if crashed else f"Cinder {latest} could not be installed for Discord {discord or ''} here"
                                       f"{f' ({why})' if why else ''} and was rolled back; waiting for a newer release or Discord build")
-    elif not U.supports(m, compat_version(listed, discord), OS_ARCH):
+    elif not U.supports(m, compat_version(listed, discord), OS_ARCH) and not brings_another(root, lx, listed, discord, have):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord} yet")
     elif U.parse_version(m.get("min_updater")) and U.parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"Cinder {latest} needs the installer: {command(root, lx)} --update")
@@ -386,6 +402,7 @@ def stage(paths, m, fbase, opener=U.open_url):
     if os.path.islink(paths.updates):
         raise OSError(f"{paths.updates} is a link, and Cinder does not download through it: remove the link")
     files = assets(m)
+    need_room(paths.home, files["bundle"]["size"] * ROOM)
     with U.new_stage(paths, version, receipt=True, intact=_intact) as dest:
         _stage_files(dest, m, files, fbase, opener)
     _log(f"Cinder {version} is downloaded and checked; it goes in at the next start of Discord")
@@ -731,7 +748,7 @@ def take_back(root, lx, trial, why, now=None, tell=None, run=None):
         _previous_back(root, lx, before, run)
         _taken_back(paths, version, discord_build(root, lx), before, why, now)
     (tell or lx.notify)(f"Cinder {version} was taken back",
-                        f"{why}. Cinder {before.split('+')[0]} is back and waits for a newer release.")
+                        f"{why}. Cinder {before.split('+')[0]} is back. It updates again when there is a newer version of Cinder or of Discord.")
     return before
 
 
@@ -876,6 +893,14 @@ def _apply(paths, root, lx, s, run, now, tell):
     bundle = os.path.join(paths.stage(version), "bundle")
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
 
+    try:   # (the app is about as big as the bundle, and the scan writes a little)
+        need_room(root, 2 * sum(os.path.getsize(os.path.join(d, f)) for d, _, files in os.walk(bundle) for f in files))
+    except OSError as e:
+        why = f"Cinder {version} waits: {e}"
+        U.update_state(paths, lambda st: st.update(error=why))
+        _log(why)
+        return 0
+
     def begin(st):
         n = U.attempts(st, version) + 1
         st.update(state="applying", attempts={"version": version, "count": n},
@@ -891,7 +916,7 @@ def _apply(paths, root, lx, s, run, now, tell):
     def failed(why):
         rolled_back(paths, version, discord, tries, why, now)
         tell(f"Cinder {version} was not installed", f"Something went wrong, so you still have Cinder {old}. "
-             + ("Cinder tries again later." if tries < APPLY_TRIES else "Cinder waits for a newer version now.")
+             + ("Cinder tries again later." if tries < APPLY_TRIES else "Cinder waits for a newer version of itself or of Discord now.")
              + f" To see why, run {command(root, lx)} --status in a terminal.")
     keep.copy(os.path.join(root, "linux.json"), _backup(root))   # (on the disk before app is moved: _put_back trusts it)
     try:
@@ -953,15 +978,26 @@ def _apply(paths, root, lx, s, run, now, tell):
 
 
 def _run(cmd, env):
-    """A start waits for this. When the time is up, everything it started goes too (its scan runs in a program of its own)."""
-    p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+    """A start waits for this. When the time is up, or somebody ends this start (a terminal that is closed), everything it
+    started goes too (its scan runs in a program of its own), so nothing writes to app/ when the next start puts it back."""
+    def ended(num, _frame):
+        sys.exit(128 + num)
+    was = [s for s in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(s) == signal.SIG_DFL]
+    for s in was:
+        signal.signal(s, ended)
+    p = None
     try:
+        p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
         return p.wait(INSTALL_TIMEOUT)
-    except BaseException:   # (the time, or somebody ends this start)
-        with contextlib.suppress(OSError):
-            os.killpg(p.pid, signal.SIGKILL)
-        p.wait()
+    except BaseException:
+        if p:
+            with contextlib.suppress(OSError):
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
         raise
+    finally:
+        for s in was:
+            signal.signal(s, signal.SIG_DFL)
 
 
 def rolled_back(paths, version, discord, tries, why, now):

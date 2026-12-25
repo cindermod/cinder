@@ -6,7 +6,7 @@ list is read. On Linux the launcher script's two calls are run too, with a stand
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import base64, contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import base64, contextlib, hashlib, io, json, os, re, shutil, signal, subprocess, sys, tarfile, tempfile, threading, time, types, unittest
 from typing import Any
 from unittest import mock
 
@@ -589,7 +589,7 @@ def test_a_release_that_never_goes_in_is_not_tried_for_ever():
     assert [t for t, _ in h.told[:6]] == ["Cinder is updating to 0.15.0", "Cinder 0.15.0 was not installed"] * 3 and len(h.told) == 6, h.told
     ends = [body for _, body in h.told[1:6:2]]
     assert all("you still have Cinder 0.14.0" in b and "--status" in b for b in ends)
-    assert ["tries again later" in b for b in ends] == [True, True, False] and "waits for a newer version" in ends[2]
+    assert ["tries again later" in b for b in ends] == [True, True, False] and "waits for a newer version of itself or of Discord" in ends[2]
     newer = Web(version="0.16.0", build="0.16.0+x", tar=bundle_tar("0.16.0+x"))
     h.install_rc = 0
     h.tick(newer, now=10**7)
@@ -614,6 +614,73 @@ def test_an_install_that_hangs_is_stopped_with_everything_it_started():
         time.sleep(0.05)
     assert len(started) == 2 and not any(map(_alive, started))
     assert LU.INSTALL_TIMEOUT > linux.SCAN_TIMEOUT      # (a slow scan is not a hang)
+
+
+def test_an_install_ends_with_the_start_it_belongs_to():
+    """A terminal that is closed: nothing may go on writing to app/ when the next start puts the old release back."""
+    if sys.platform != "linux":
+        raise unittest.SkipTest("Linux")
+    h = staged_home(None)
+    pids = os.path.join(h.t, "pids")
+    script = write(os.path.join(h.t, "slow.sh"), f'echo $$ >>"{pids}"; sh -c \'echo $$ >>"{pids}"; exec tail -f /dev/null\' & wait\n')
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        write(pids, "")
+
+        def end():
+            for _ in range(200):
+                if len(h.read("..", "pids").split()) == 2:
+                    break
+                time.sleep(0.05)
+            os.kill(os.getpid(), sig)
+        before = signal.signal(sig, signal.SIG_DFL)
+        try:
+            threading.Thread(target=end).start()
+            try:
+                LU._run(["sh", script], dict(os.environ))
+                raise AssertionError("the install went on")
+            except SystemExit as e:
+                assert e.code == 128 + sig
+            assert signal.getsignal(sig) == signal.SIG_DFL
+        finally:
+            signal.signal(sig, before)
+        started, end_by = h.read("..", "pids").split(), time.monotonic() + 10
+        while time.monotonic() < end_by and any(map(_alive, started)):
+            time.sleep(0.05)
+        assert len(started) == 2 and not any(map(_alive, started)), sig
+
+
+def test_a_full_disk_costs_no_download_and_no_try():
+    full = shutil._ntuple_diskusage(10**9, 10**9 - 1, 1)
+    h, w = Home(None), Web()
+    with mock.patch.object(LU.shutil, "disk_usage", return_value=full):
+        for n in range(20):                               # (nobody asked for it, so nobody would stop it)
+            h.tick(w, now=1000 + n * LU.RETRY_EVERY)
+    assert set(w.asked) == {BASE + "/manifest.json"} and "not enough free space" in h.state()["error"] and h.state()["state"] == "failed"
+    h.tick(w, now=10**6)
+    assert h.state()["state"] == "staged"
+    # it filled up later: every start opens Discord with the old one, and the release is not given up for that
+    with mock.patch.object(LU.shutil, "disk_usage", return_value=full):
+        for n in range(LU.APPLY_TRIES + 2):
+            assert h.apply(now=10**6 + n * 3600) == 0 and not h.runs and not h.told
+    st = h.state()
+    assert st["state"] == "staged" and not st.get("attempts") and "not enough free space" in st["error"]
+    assert h.apply(now=2 * 10**6) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == NEW and not h.state().get("error")
+
+
+def test_a_release_goes_in_for_the_discord_that_has_to_come_after_it():
+    """It calls the installed Discord bad, and the one to take its place needs this release: without it neither would come."""
+    def web(**new):
+        w = Web(builds=(), unlisted="try")
+        w.manifest["discord"]["linux-x86_64"]["builds"] = {DISCORD: {"status": "bad"}, "2.0.9": {"status": "ok", "cinder": "0.15.0", **new}}
+        return w
+    for own, new, goes_in in ((True, {}, True), (True, {"cinder": "0.14.0"}, False), (True, {"status": "bad"}, False), (False, {}, False)):
+        h = Home(None)
+        if own:
+            LU.set_install_conf(h.root, phoenix_owned="/opt/cinder-phoenix")
+        write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
+        h.tick(web(**new), now=1000)
+        assert (h.apply(now=2000) == LU.EXIT_RELAUNCH) == goes_in, (own, new)
+        assert os.path.exists(os.path.join(h.root, "paused"))      # (the bad one stays without Cinder)
 
 
 def _alive(pid):
@@ -1253,7 +1320,7 @@ def test_a_release_that_crashes_is_taken_back_once_and_skipped():
     assert_revoked_maps_stay_away(h)
     st = h.state()
     assert st["state"] == "idle" and "applying" not in st and st["current"] == OLD and "0.15.0 was taken back: " + WHY in st["error"], st
-    assert h.told == [("Cinder 0.15.0 was taken back", WHY + ". Cinder 0.14.0 is back and waits for a newer release.")]
+    assert h.told == [("Cinder 0.15.0 was taken back", WHY + ". Cinder 0.14.0 is back. It updates again when there is a newer version of Cinder or of Discord.")]
     # not offered again, also when asked for; a newer release is
     h.told.clear()
     h.tick(Web(), now=10**6)
