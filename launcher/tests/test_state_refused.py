@@ -228,7 +228,7 @@ def test_the_watcher_reads_the_folder_again(pc, elsewhere, refuse, monkeypatch):
         pass
     seen = []
 
-    def idle(seconds):
+    def idle(seconds, closes=None):
         seen.append(a.source)
         if len(seen) == 2:
             raise Done
@@ -274,7 +274,7 @@ def test_the_watcher_does_nothing_in_a_round_without_the_settings(pc, refuse, mo
     class Done(BaseException):
         pass
 
-    def idle(seconds):
+    def idle(seconds, closes=None):
         raise Done
     pc.configure(paused="2.0.7")
     monkeypatch.setattr(cinder, "CONFIG_PATH", pc.config)
