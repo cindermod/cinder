@@ -1,0 +1,7 @@
+{
+    // Plugins as somebody outside of Cinder writes them, checked as strictly as TypeScript can (tools/lint.py). A line below
+    // "@ts-expect-error" has to be a mistake: if the types let it through, that is an error.
+    "extends": "../../tsconfig.json",
+    "compilerOptions": { "strict": true, "noImplicitAny": true, "noUnusedLocals": false },
+    "include": ["*.ts", "*.tsx", "../../types/**/*.d.ts"]
+}
