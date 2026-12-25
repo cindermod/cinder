@@ -7,7 +7,7 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 const dialogs = [];   // open dialogs' ids, answered with answer()
 let names = null;   // what the core was told (__native.commandNames)
 const C = bootCinder({ now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
-    { allowErrors: /executing command "hold" \(a text\)$/ });
+    { allowErrors: /executing command "(hold" \(a text\)$|broken")/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };
@@ -109,6 +109,17 @@ await settle();
 globalThis.__cinderFileDone(dialogs.shift(), "", "", undefined);
 await settle();
 check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
+
+// A command that fails says what went wrong. Phoenix's JavaScript (QuickJS) has only the places in an
+// error's stack, V8 the message too: it is there once either way.
+let thrown;
+registerCommand({ name: "broken", description: "x", execute() { throw thrown; } });
+const note = async e => { thrown = e; bot.length = 0; C.runCommand("/broken", "10"); await settle(); return bot.at(-1)?.split("```")[1].trim(); };
+const places = "    at <anonymous> (js/x.js:1:2)";
+check("a failure: the reason and the places", await note(Object.assign(new Error("HTTP 500"), { stack: places + "\n" })), "Error: HTTP 500\n" + places);
+check("a stack with the reason in it: once", await note(Object.assign(new Error("HTTP 500"), { stack: "Error: HTTP 500\n" + places })), "Error: HTTP 500\n" + places);
+check("no error object", [await note("a text"), await note(undefined), await note(Object.assign(new Error(), { stack: "" }))], ["a text", "undefined", "Error"]);
+unregisterCommand("broken");
 
 // The core keeps the names, so that a command isn't posted as a message when JavaScript can't run it.
 check("the core knows every command", names, [...C.commands.keys()]);
