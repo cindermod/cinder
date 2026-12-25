@@ -12,8 +12,6 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cinder  # noqa: E402
 import buildinfo  # noqa: E402
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "patcher", "tests"))
-import faults  # noqa: E402
 
 PHASH = "p" * 64
 cinder.updater.set_run_once = lambda name, command: None   # never the real RunOnce key
@@ -518,7 +516,7 @@ def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
     src_dir, runtime, build = _setup(tmp_path)
     rounds, wakes, full = [], ["restart"], []
 
-    def fake_idle(_):
+    def fake_idle(_, closes=None):
         if not wakes:
             raise _Stop
         return wakes.pop(0)
@@ -531,8 +529,9 @@ def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
             mock.patch.object(cinder.updater, "clean_stages", lambda p: None), \
             mock.patch.object(cinder, "idle", fake_idle), \
             mock.patch.object(cinder, "update_round", lambda a, cfg, name: rounds.append(name)), \
-            mock.patch.object(cinder, "reassert_url_handler", lambda *x, **k: full.append(1)), \
-            mock.patch.object(cinder, "retake_shortcuts", lambda *x, **k: None), \
+            mock.patch.object(cinder, "watched_discord", lambda a: True), \
+            mock.patch.object(cinder, "refresh_map", lambda a, name: None), \
+            mock.patch.object(cinder, "check_build", lambda *x, **k: full.append(1)), \
             mock.patch.object(cinder.subprocess, "call", lambda *x, **k: 0):
         try:
             cinder.watch(a)
@@ -1098,6 +1097,7 @@ def _launch_without_log(e):
             mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()), \
             mock.patch.object(cinder, "retry_shortcut"), mock.patch.object(cinder, "refresh_map"), \
             mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or e.answer), \
+            mock.patch.object(cinder, "CONFIRM_SECS", 0), \
             mock.patch.object(cinder, "start_detached", return_value=None) as start:
         rc = cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime, "--", *args])
         assert os.path.join(home, "launcher.lock") in [c.args[0] for c in lock.call_args_list]
@@ -1129,7 +1129,7 @@ def test_a_log_that_is_really_refused_is_named_nowhere(tmp_path):
                     mock.patch.object(cinder, "CINDER_HOME", home), mock.patch.object(cinder, "STATE_PATH", e.state), \
                     mock.patch.object(cinder, "LOG_PATH", path), mock.patch.object(cinder, "LOCAL", home), \
                     mock.patch.object(cinder, "installing_now", return_value=False), \
-                    mock.patch.object(cinder, "launch", wraps=cinder.launch) as launch, \
+                    mock.patch.object(cinder, "CONFIRM_SECS", 0), mock.patch.object(cinder, "launch", wraps=cinder.launch) as launch, \
                     mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or 7), \
                     mock.patch.object(cinder, "start_detached", lambda exe, args=(): starts.append(exe)), \
                     contextlib.redirect_stderr(io.StringIO()) as said:
@@ -1411,7 +1411,7 @@ def test_the_stock_marker_goes_only_when_its_discord_is_gone(tmp_path):
         assert len(e.started) == 1 and ("stock_started" in e.state_now()) == stays, now
 
 
-def test_the_watcher_takes_links_back_only_from_the_stock_discord_cinder_started(tmp_path):
+def test_links_are_taken_back_only_from_the_stock_discord_cinder_started(tmp_path):
     """stock_started names one process. Another stock Discord is the user's own and keeps discord://.
     (What reassert_url_handler does with the folder it gets has a test of its own.)"""
     good = {"at": "x", "pid": 4711, "born": 1}
@@ -1477,7 +1477,7 @@ def _watch(tmp_path, rcs, rounds, cfg=None, bad: Union[OSError, set, list] = OSE
             raise type(bad)(*bad.args)     # a new one: a kept traceback would keep the watcher's lock too
         return bad
 
-    def fake_sleep(_):
+    def fake_sleep(_, closes=None):
         left[0] -= 1
         passed[0] += passes
         if left[0] <= 0:
@@ -1763,14 +1763,14 @@ def test_every_result_has_a_number_of_its_own():
     # and what the installers read, in their own languages
     with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
         text = f.read()
-        assert f"if ($p.ExitCode -eq {cinder.EXIT_PAUSED}) {{   # (launcher/cinder.py EXIT_PAUSED)" in text
+        assert f"if ($p.ExitCode -eq {cinder.EXIT_PAUSED}) {{ $script:MapGone = $true }}   # (launcher/cinder.py EXIT_PAUSED)" in text
         assert f"if ($p.ExitCode -eq {buildinfo.IN_USE}) {{   # (launcher/updater.py EXIT_IN_USE)" in text
-        assert f"if ($p.ExitCode -ne {buildinfo.IN_USE}) {{ throw }}" in text
+        assert f"if ($p.ExitCode -notin 0, {cinder.EXIT_PAUSED}, {buildinfo.IN_USE}) {{ throw " in text
     with open(os.path.join(REPO, "installer", "installer.cpp"), encoding="utf-8") as f:
         text = f.read()
         assert f"if (code == {cinder.EXIT_PAUSED})   // launcher/cinder.py EXIT_PAUSED" in text
         assert f"if (code == {buildinfo.IN_USE})   // launcher/updater.py EXIT_IN_USE" in text
-        assert f"start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0, &refused)" in text
+        assert f"(code == {buildinfo.IN_USE} || previous.watched) && start_watcher(exe, app, code == {buildinfo.IN_USE} ? 5000 : 0, &refused)" in text
 
 
 def test_only_a_setup_that_has_ended_can_have_failed():
@@ -2190,6 +2190,9 @@ def test_the_script_opens_discord_only_for_a_click(tmp_path):
     with mock.patch.object(cinder.subprocess, "call", lambda cmd, env=None, **k: envs.append(env) or 0):
         assert cinder.check_update(script) == 0 and cinder.check_update(script, opens=True) == 0
     assert envs[0] is None and envs[1] == {**os.environ, "CINDER_OPENS_DISCORD": "1"}
+    with mock.patch.object(cinder, "patient_call", lambda cmd, env: envs.append(env) or 0):     # (an expired Discord, at a start)
+        assert cinder.check_update(script, look="late") == 0 and cinder.check_update(script, opens=True, look="late") == 0
+    assert "CINDER_OPENS_DISCORD" not in envs[2] and envs[3]["CINDER_OPENS_DISCORD"] == "1" and envs[3]["CINDER_NEWER_DISCORD"] == "late"
     with open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8") as f:
         assert "if (-not $env:CINDER_OPENS_DISCORD " in f.read()
 
@@ -2618,225 +2621,6 @@ def test_url_handler_taken_back_from_stock_discord_cinder_started():
                                        home=r"C:\Users\u\AppData\Local\Cinder",
                                        stock_dirs=[r"C:\Users\u\AppData\Local\Discord"])
     assert done == [] and reg["shell\\open\\command"] == ptb            # Discord PTB's own stays
-
-
-# ---------------------------------------------------------------- Discord.lnk (Replace mode)
-
-def _lnks(tmp_path, n=2):
-    """A Replace install's record with n taken-over shortcuts; each .lnk is a small fake file whose
-    content stands for its target (read back by a fake reader)."""
-    cinder._LNK_RETRY.clear()
-    rec = {"mode": "Replace", "takeover": [{"kind": "protocol"}]}
-    exe = str(tmp_path / "Cinder" / "app" / "Cinder.exe")
-    for i in range(n):
-        path = write(str(tmp_path / f"menu{i}" / "Discord.lnk"), exe)
-        rec["takeover"].append({"kind": "shortcut", "path": path, "backup": str(tmp_path / "Cinder" / "takeover" / f"shortcut-{i + 1}.lnk")})
-    return rec, exe
-
-
-class FakeLnk:
-    def __init__(self):
-        self.reads, self.writes = [], []
-
-    def read(self, path):
-        self.reads.append(path)
-        return {"target": open(path).read(), "args": "", "icon": r"C:\Users\u\AppData\Local\Discord\app.ico,0"}
-
-    def write(self, path, target, workdir, icon):
-        self.writes.append((path, target, workdir, icon))
-        with open(path, "w") as f:
-            f.write(target)
-
-
-STOCK = r"C:\Users\u\AppData\Local\Discord"
-
-
-def test_the_first_shortcut_backup_is_never_replaced(tmp_path):
-    rec, exe = _lnks(tmp_path)
-    path, backup = rec["takeover"][1]["path"], rec["takeover"][1]["backup"]
-    write(backup, "the user's own")
-    fake = FakeLnk()
-    for i, n in enumerate(("one", "two", "one")):                # Discord's updater writes it again and again
-        write(path, STOCK + rf"\{n}\Discord.exe")
-        assert _retake(tmp_path, rec, exe, fake) == [path] and open(path).read() == exe, i
-    folder = os.path.dirname(backup)
-    assert {f: open(os.path.join(folder, f)).read() for f in os.listdir(folder)} == {
-        "shortcut-1.lnk": "the user's own", "shortcut-1.lnk.kept-1": STOCK + r"\one\Discord.exe",
-        "shortcut-1.lnk.kept-2": STOCK + r"\two\Discord.exe"}
-
-
-def test_every_step_of_taking_a_shortcut_back_fails_once(tmp_path):
-    """The user's original stays as it is, Discord's new file is there whole or saved, "taken" is only said when
-    it is, and a later round finishes."""
-    for mode in faults.MODES:
-        n = 0
-        while True:
-            n += 1
-            home = tmp_path / f"{mode}-{n}"
-            home.mkdir()
-            rec, exe = _lnks(home)
-            path, backup = rec["takeover"][1]["path"], rec["takeover"][1]["backup"]
-            write(backup, "the user's own")
-            write(path, STOCK + r"\Discord.exe")
-            cinder._LNK_RETRY.clear()
-            done = None
-            with faults.Faults(str(home), n, mode) as f:
-                try:
-                    done = _retake(home, rec, exe, FakeLnk())
-                except OSError:
-                    done = []
-            if len(f.steps) < n:
-                break
-            where = f"{mode}, step {n}: {f.steps[n - 1]}"
-            saved = [open(os.path.join(os.path.dirname(backup), x)).read() for x in os.listdir(os.path.dirname(backup))
-                     if not x.endswith(cinder.keep.PART)]
-            assert open(backup).read() == "the user's own", where
-            assert STOCK + r"\Discord.exe" in [open(path).read(), *saved], where
-            if done:
-                assert open(path).read() == exe, where
-            cinder._LNK_RETRY.clear()
-            if open(path).read() == STOCK + r"\Discord.exe":
-                assert _retake(home, rec, exe, FakeLnk()) == [path], where
-        assert n > 5, n
-
-
-def test_a_shortcut_that_cannot_be_saved_is_left_alone(tmp_path):
-    rec, exe = _lnks(tmp_path)
-    path = write(rec["takeover"][1]["path"], STOCK + r"\Discord.exe")
-
-    def fails(*a):
-        raise OSError(28, "No space left on device")
-    with mock.patch.object(cinder.keep, "keep", fails):
-        assert _retake(tmp_path, rec, exe, FakeLnk()) == []
-    assert open(path).read() == STOCK + r"\Discord.exe"
-    cinder._LNK_RETRY.clear()
-    assert _retake(tmp_path, rec, exe, FakeLnk()) == [path]
-
-
-def _retake(tmp_path, rec, exe, fake):
-    return cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write,
-                                   state_path=str(tmp_path / "launcher-state.json"))
-
-
-def test_shortcut_discord_rewrote_is_taken_back(tmp_path):
-    rec, exe = _lnks(tmp_path)
-    fake = FakeLnk()
-    assert _retake(tmp_path, rec, exe, fake) == []              # first look: both point at Cinder
-    path = rec["takeover"][1]["path"]
-    write(path, STOCK + r"\Update.exe")                          # Discord's updater wrote it again
-    assert _retake(tmp_path, rec, exe, fake) == [path]
-    assert open(path).read() == exe and fake.writes[0][3].startswith(STOCK)    # Discord's icon kept
-    assert open(rec["takeover"][1]["backup"]).read() == STOCK + r"\Update.exe"   # (there was none: uninstall puts it back)
-    fake.reads.clear()
-    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == [path]      # Cinder's file read once, recorded
-    fake.reads.clear()
-    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == []          # unchanged files: not read
-
-
-def test_shortcut_the_user_changed_is_left_alone(tmp_path):
-    rec, exe = _lnks(tmp_path, 1)
-    fake = FakeLnk()
-    path = rec["takeover"][1]["path"]
-    write(path, r"C:\Games\Other.exe")
-    assert _retake(tmp_path, rec, exe, fake) == [] and fake.writes == []
-    assert open(path).read() == r"C:\Games\Other.exe"
-
-
-def test_shortcuts_left_alone_in_alongside_mode_and_when_missing(tmp_path):
-    rec, exe = _lnks(tmp_path, 1)
-    fake = FakeLnk()
-    write(rec["takeover"][1]["path"], STOCK + r"\Update.exe")
-    assert _retake(tmp_path, dict(rec, mode="Alongside"), exe, fake) == [] and fake.reads == []
-    os.remove(rec["takeover"][1]["path"])
-    assert _retake(tmp_path, rec, exe, fake) == [] and fake.writes == []
-
-
-def test_shortcut_stock_prefix_must_be_a_folder(tmp_path):
-    rec, exe = _lnks(tmp_path, 1)
-    fake = FakeLnk()
-    write(rec["takeover"][1]["path"], STOCK + r"PTB\Update.exe")   # Discord PTB is not stock Discord
-    assert _retake(tmp_path, rec, exe, fake) == []
-
-
-def test_shortcut_that_cannot_be_read_is_looked_at_again(tmp_path):
-    rec, exe = _lnks(tmp_path, 1)
-    fake = FakeLnk()
-    path = rec["takeover"][1]["path"]
-    write(path, STOCK + r"\Update.exe")
-    real = fake.read
-    fake.read = lambda p: None                                    # locked / PowerShell failed
-    assert _retake(tmp_path, rec, exe, fake) == []
-    fake.read = real
-    assert cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write, now=time.time() + 300,
-                                   state_path=str(tmp_path / "launcher-state.json")) == [path]   # not remembered as seen
-
-
-def test_shortcut_without_a_target_is_not_seen_and_backs_off(tmp_path):
-    rec, exe = _lnks(tmp_path, 1)
-    fake = FakeLnk()
-    path = rec["takeover"][1]["path"]
-    write(path, "")                                               # half-written / broken: no target
-    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == [path]
-    fake.reads.clear()
-    with mock.patch.object(cinder.time, "time", lambda: 10 ** 9):
-        cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write,
-                                state_path=str(tmp_path / "launcher-state.json"))
-    assert fake.reads == []                                       # the same file waits
-    write(path, STOCK + r"\Update.exe")                          # the file changed: tried at once
-    assert _retake(tmp_path, rec, exe, fake) == [path]
-
-
-def test_shortcut_that_cannot_be_written_backs_off(tmp_path):
-    rec, exe = _lnks(tmp_path, 1)
-    path = rec["takeover"][1]["path"]
-    write(path, STOCK + r"\Update.exe")
-    reads = []
-
-    def read(p):
-        reads.append(p)
-        return {"target": open(p).read(), "args": "", "icon": ""}
-
-    def fail(*a):
-        raise OSError("read-only")
-    st = str(tmp_path / "launcher-state.json")
-    for t in (1000, 1060, 1100, 1300, 1400):
-        cinder.retake_shortcuts(rec, exe, [STOCK], read=read, write=fail, state_path=st, now=t)
-    assert len(reads) == 2                                       # at 1000 and 1300 (after 120 s), then not before 1540
-    assert "shortcuts" not in cinder.load_state(st) or path not in cinder.load_state(st)["shortcuts"]
-
-
-def test_read_lnk_takes_failures_as_unreadable(tmp_path):
-    def run(stdout, rc=0):
-        def fake(cmd, **kw):
-            assert kw["encoding"] == "utf-8" and cmd[-1].startswith("[Console]::OutputEncoding")
-            return cinder.subprocess.CompletedProcess(cmd, rc, stdout, "")
-        with mock.patch.object(cinder.subprocess, "run", fake):
-            return cinder._read_lnk(str(tmp_path / "x.lnk"))
-    ok = json.dumps({"target": "C:\\Users\\Jöran\\x.exe", "args": "", "icon": ""})
-    assert run(ok)["target"] == "C:\\Users\\Jöran\\x.exe"
-    assert run(ok, rc=1) is None
-    assert run('{"target":"","args":"","icon":""}') is None
-    assert run("") is None and run("garbage") is None
-
-
-def test_read_lnk_keeps_a_non_ascii_target(tmp_path):
-    if os.name != "nt":
-        return
-    target = str(tmp_path / "Jöran Åström" / "Discord.exe")
-    lnk = str(tmp_path / "Discord.lnk")
-    cinder._write_lnk(lnk, target, os.path.dirname(target), "")
-    info = cinder._read_lnk(lnk)
-    assert info and info["target"] == target, info
-
-
-def test_shortcut_state_is_written_only_when_it_changed(tmp_path):
-    rec, exe = _lnks(tmp_path, 1)
-    fake = FakeLnk()
-    _retake(tmp_path, rec, exe, fake)
-    calls = []
-    with mock.patch.object(cinder, "update_state", lambda fn, path=None: calls.append(path)):
-        _retake(tmp_path, rec, exe, fake)
-    assert calls == []
 
 
 # ---------------------------------------------------------------- --expand-brotli (install.ps1 on PS 5.1)

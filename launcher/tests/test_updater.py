@@ -587,6 +587,19 @@ def test_an_old_build_in_use_without_discord_waits_between_the_tries():
             now += every + 1
 
 
+def test_a_cinder_that_is_about_to_end_is_no_open_discord():
+    """Else nobody opens Discord after it."""
+    h, w = _staged_home()
+    app = os.path.join(h.paths.app, "Cinder.exe")
+    for name, opens in ((app, True), (os.path.join(h.paths.builds, "x", "Discord.exe"), False)):
+        procs = {}
+        with mock.patch.object(updater, "_warn", lambda *a: None):
+            assert updater.apply_update(h.paths, "0.15.0", run=lambda c: procs.update({42: name}) or updater.EXIT_IN_USE, start=h.start, procs=procs,
+                                        restart=True, discord_build="2.0.7") == 1
+        assert h.started == [(app, ["--watch"]), *([(app, [])] if opens else [])]
+        h.started.clear()
+
+
 def test_a_release_given_up_leaves_no_retry_window():
     h, w = _staged_home()
     assert updater.apply_update(h.paths, "0.15.0", run=lambda cmd: updater.EXIT_REPORTED, start=h.start, procs={},
@@ -644,7 +657,7 @@ def test_a_rollback_that_could_not_finish_is_finished_later():
     exe, args = h.started[0]
     assert exe == os.path.join(h.paths.stage("0.15.0"), "app", "Cinder.exe") and "--roll-back" in args
     h.started.clear()
-    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True, procs={})
     assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and h.state()["state"] == "staged"
     assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
 
@@ -656,7 +669,7 @@ def test_an_applier_that_was_killed_is_rolled_back():
     st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": True})
     updater.save_state(h.paths, st)                                    # and nobody holds update.lock
     assert h.tick(w) == "exit" and "--roll-back" in h.started[-1][1]
-    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True)
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, roll_back_only=True, procs={})
     assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
 
 

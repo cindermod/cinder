@@ -34,7 +34,9 @@ const KNOWN = {
         // names of features ("text.dmRow", "hook.PinDMs"), from the code
         'no.empty() ? "none" : no.c_str()', "missing.c_str()",
         // what core/log_clean.h made of a request's route
-        "route.c_str()"],
+        "route.c_str()",
+        // storeSizes() of cinder/stores.js: how many users, members, messages there are
+        "counts.c_str()"],
     "core/links.cpp": ["name"],
     // why: give_up() is only called with fixed string literals
     "core/notice.cpp": ["why"],

@@ -241,6 +241,8 @@ for (const [label, hookFeatures] of [["arm64, hooks off", { "gateway.events": fa
             start() { }, httpRequest: { "POST /channels/:id/messages"(b) { return b; } }, onBeforeMessageSend() { } });
         export const p = definePlugin({ name: "Plain${tag}", description: "d", authors: [], start() { this.ran = true; },
             gatewaySend: { PRESENCE_UPDATE(d) { return d; } } });
+        definePlugin({ name: "Long${tag}", description: "d", authors: [], protects: Array(1000).fill("typing"),
+            httpRequest: { "POST /channels/:id/messages"(b) { return b; } } });
     ` });
     C.sync();
     const d = describe(C);
@@ -249,6 +251,8 @@ for (const [label, hookFeatures] of [["arm64, hooks off", { "gateway.events": fa
         check(`${label}: the hook features are no`, ["gateway.send", "http.request", "message.send", "gateway.events", "rest"].map(C.host.state), ["no", "no", "no", "no", "no"]);
         check(`${label}: a plugin that protects something: off, can't be used, why`, [m.g.started, guard.unusable, guard.notes.at(-2)],
             [false, true, "Off here: it protects file names, and not all of what it needs for that is in on this platform yet"]);
+        check(`${label}: ... a long list of that is cut`, d[`Long${tag}`].notes.find(n => n.startsWith("Off here")),
+            `Off here: it protects ${Array(5).fill("that you are typing").join(", ")} and 995 more, and not all of what it needs for that is in on this platform yet`);
         check(`${label}: ... and its missing ways in are named`, guard.notes.filter(n => n.startsWith("Not available")).length >= 2, true);
         check(`${label}: an ordinary plugin with start(): on, with its line`, [m.p.started, "unusable" in plain, plain.notes],
             [true, false, ["Not available on this platform: change what Discord sends to the gateway (presence, voice state)"]]);
