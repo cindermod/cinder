@@ -7,6 +7,7 @@ pub mod composer;
 pub mod deferred;
 pub mod content;
 pub mod clipboard;
+pub mod firstframe;
 pub mod footer;
 pub mod gateway;
 pub mod gifs;
@@ -172,6 +173,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("tokio_enter", "net", rest::symbol),
     ("paint_image", "native", pictures::symbol),
     ("div_element_paint", "native", pictures::symbol),
+    ("loading_tip_text", "firstframe", firstframe::symbol),
+    ("asset_embedded_get", "firstframe", firstframe::symbol),
     ("submit_classify", "composer", composer::symbol),
     ("autocomplete_enter", "composer", composer::symbol),
     ("entity_read_rich_text", "composer", composer::symbol),

@@ -55,10 +55,10 @@ GROUPS = [
         ("rust_alloc", "wm", ""),
     ]),
     ("Loading screen: LoadingQuotes' tips on the connecting screen (core/loading_quotes.cpp)", [
-        ("loading_tip_text", "w", ""),
+        ("loading_tip_text", "wl", ""),
     ]),
     ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
-        ("asset_embedded_get", "w", ""),
+        ("asset_embedded_get", "wl", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
@@ -399,6 +399,8 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "loading_tip_text",
+    "asset_embedded_get",
     "submit_classify",
     "autocomplete_enter",
     "entity_read_rich_text",
