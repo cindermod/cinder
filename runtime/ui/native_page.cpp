@@ -199,7 +199,7 @@ struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 struct alignas(16) InputBuf { uint8_t b[0x800]; };
 constexpr size_t kInput = 0x310;
 // TextInput sizes whose layout the finders prove (patcher TEXT_INPUT_SIZES): 0x310, and 0x328 on
-// canary 2.0.102155. A map without the field means 0x310 (cinder_field_opt's default below).
+// canary 2.0.102155 (Linux: 2.0.102218). A map without the field means 0x310 (cinder_field_opt's default below).
 constexpr bool text_input_size_ok(int64_t n) {
     return (n == 0x310 || n == 0x328) && n > 0 && (uint64_t)n <= sizeof(InputBuf);
 }
@@ -2922,15 +2922,19 @@ void* sw_set(SwInnerStr inner, void* out, void* self, SStr* s) {
 void* sw_label_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_label, out, self, s); }
 void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_desc, out, self, s); }
 
-#if defined(_WIN32) && !defined(_M_ARM64)
+#if !defined(__APPLE__) && !defined(_M_ARM64)
 // Discord's row around a Switch (ui_switch_row) where a build no longer has it (canary 2.0.102219: its
 // row takes a finished element): a relative Div as wide as its parent, with the Switch as its only child.
-// Discord's row also sets a gap, which does nothing with one child.
+// Discord's row also sets a gap, which does nothing with one child. On Linux each page has the row built in
+// since 2.0.102218. Up to 2.0.102204 the row has spacing(12) above and below, too.
 DivChild g_child_switch = nullptr;
 void* sw_row_built(void* out, void* sw) {
     DivBuf row;
     fn<DivNew>(F_DIV)(row.b, &kLoc);
     if (uint8_t* S = style_of(row)) S[kPosition] = 0;
+#ifdef __linux__
+    st_box(row, 0, 0, spacing(12), -1);
+#endif
     st_width(row, 1.0f, true);
     g_child_switch(out, row.b, sw);
     return out;
@@ -3132,6 +3136,8 @@ bool native_page_init(uint8_t* exe) {
             p = (uint8_t*)&lx_alloc;
         } else if (i == F_SEL_OPT_NEW && (g_sel_opt_str = (SelOptNewStr)cinder_symbol_opt("ui_select_option_new_str"))) {
             p = (uint8_t*)&lx_sel_opt_new;
+        } else if (i == F_SW_ROW && (g_child_switch = (DivChild)cinder_symbol_opt("ui_child_switch"))) {
+            p = (uint8_t*)&sw_row_built;
         } else if (i == F_WNDPROC) {
             // No window procedure on Linux; redraws come from Phoenix's own refreshes.
 #else
@@ -3231,8 +3237,8 @@ bool native_page_init(uint8_t* exe) {
         }
     }
 #else
-    if (g_text_fields && cinder_field("ui_text_input_size", -1) != (int64_t)kInput) {
-        vp_log("native page: TextInput is not %#zx bytes on this build, no text fields", kInput);
+    if (const int64_t ti = cinder_field("ui_text_input_size", -1); g_text_fields && !text_input_size_ok(ti)) {
+        vp_log("native page: TextInput is %#llx bytes on this build, a size not proven, no text fields", (unsigned long long)ti);
         g_text_fields = false;
     }
 #endif
