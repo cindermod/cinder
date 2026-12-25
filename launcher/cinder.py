@@ -1662,6 +1662,7 @@ def _open_discord(a, exe, called=None, made=None):
                         st.pop("stock_started", None)
                 update_state(opened)
             a.link_sent = True
+            start_detached(exe, a.discord_args)     # BROKEN ON PURPOSE: a second Discord, right before this start ends
             return p
     log.info("Discord was opened meanwhile: not opening another")
     send_own_link(a)
