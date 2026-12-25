@@ -91,6 +91,7 @@ def test_a_click_doesnt_wait_for_a_slow_desktop_folder(pc, monkeypatch, way):
     monkeypatch.setattr(updater, "LAUNCHER_ENDS", 0.3)
 
     def slow():
+        monkeypatch.setattr(cinder, "with_window", lambda fn, *a, **k: fn())     # (the click's own, which only comes after a second)
         answers.append(cinder.update_opens(SimpleNamespace(discord_args=[]), pc.paths))
     pc.during = slow
     end(pc, monkeypatch, way)
