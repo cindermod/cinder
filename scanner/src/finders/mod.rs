@@ -17,6 +17,7 @@ pub mod navigation;
 pub mod navmenus;
 pub mod net;
 pub mod pictures;
+pub mod rail;
 pub mod rest;
 pub mod settings;
 pub mod sites;
@@ -179,7 +180,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
+    ("settings_page_subnav", "settings", settings::symbol),
     ("a11y_node_set", "access", access::symbol),
+    ("rail_render", "rail", rail::symbol),
+    ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
 ];
 
@@ -208,6 +212,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (rest::opts_size, Some("net")),           // rest_opts_size
     (composer::fields, Some("composer")),     // pane_composer, picker_state, picker_index, picker_kind
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
+    (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
 ];
@@ -556,11 +561,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_142() {
+    fn symbols_are_unique_and_145() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 142);
+        assert_eq!(n.len(), 145);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 142);
+        assert_eq!(n.len(), 145);
     }
 }

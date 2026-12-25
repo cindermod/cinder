@@ -26,6 +26,17 @@ int main() {
     check("null", json_str(json{{"a", nullptr}}, "a", "d") == "d" && json_bool(json{{"a", nullptr}}, "a", true));
     for (const json& j : {json(), json(3), json::array({1}), json("text"), json(json::value_t::discarded)})
         check("not an object", json_str(j, "a", "d") == "d" && json_bool(j, "a", true));
+    // files: how deep they are, and what is only text in them
+    auto nested = [](int n) { return std::string((size_t)n, '[') + std::string((size_t)n, ']'); };
+    check("as deep as a file may be", json_file(nested(kJsonFileDepth)).is_array() && !json_file(nested(kJsonFileDepth + 1)).is_array());
+    check("a million levels are refused, not read", json_file(nested(1000000)).is_discarded() && json_file(std::string(1000000, '{')).is_discarded());
+    check("beside each other isn't deep", !json_too_deep("[" + [] { std::string s; for (int i = 0; i < 5000; i++) s += "{},"; return s; }() + "0]", 2));
+    const std::string text = "[\"" + std::string(5000, '[') + "\\\"" + std::string(5000, '{') + "\"]";
+    check("brackets in a text aren't levels", !json_too_deep(text, 1) && json_file(text).is_array());
+    check("a comment only where it is allowed", json_file("{/* a */}", true).is_object() && json_file("{/* a */}").is_discarded());
+    check("cut off, or nothing", json_file("{\"a\": \"").is_discarded() && json_file("").is_discarded() && json_file("\"\\").is_discarded());
+    const json saved = {{"plugins", {{"P", {{"key", json::parse(nested(kJsonValueDepth))}}}}}};
+    check("the deepest value that is saved can be read again", json_file(saved.dump()) == saved);
     printf("\n%d/%d passed\n", total - bad, total);
     return bad ? 1 : 0;
 }

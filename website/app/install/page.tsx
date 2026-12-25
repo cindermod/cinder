@@ -2,13 +2,33 @@ import { SiteText } from '../../components/Site';
 import PlatformPicker from '../../components/PlatformPicker';
 import Platforms from '../../components/Platforms';
 import Copy from '../../components/Copy';
+import NotOut, { type Later } from '../../components/NotOut';
 import links from '../../components/links.json';
 import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
+import { comesLater, out, outFor } from '../../components/systems';
 
 export const metadata = pageMetadata('/install');
 
-const windows = release.released && release.systems.includes('windows');
+const windows = out('windows');
+
+// The steps for a system show up by themselves as soon as release.json lists it.
+function Guide({ system, children }: { system: Later; children: React.ReactNode }) {
+  return out(system) ? (
+    <section className="setup-guide" id={system}>
+      {children}
+    </section>
+  ) : (
+    <section className="get-panel" id={system}>
+      <NotOut system={system} />
+    </section>
+  );
+}
+
+function On({ systems, as: Tag = 'div', children }: { systems: string; as?: 'div' | 'details' | 'p'; children: React.ReactNode }) {
+  const here = systems.split(' ').filter(out);
+  return here.length > 0 && <Tag data-system={here.join(' ')}>{children}</Tag>;
+}
 
 function SetupHeading({ system }: { system: string }) {
   return (
@@ -43,8 +63,7 @@ export default function Install() {
         <p className="lead">
           {windows ? (
             <>
-              <strong>Out now</strong> Cinder {release.version} is here for Windows. Mac and Linux come after it,
-              so their steps show how setup will work.
+              <strong>Out now</strong> Cinder {release.version} is here for {outFor}. {comesLater}
             </>
           ) : (
             <>
@@ -179,6 +198,23 @@ export default function Install() {
                       )}{' '}
                       You won’t need administrator rights.
                     </p>
+                    <details>
+                      <summary>Edge doesn’t want to keep the file?</summary>
+                      <p>
+                        Edge may say the installer “isn’t commonly downloaded”. That’s because it’s new and we have no
+                        certificate that Windows knows. If you got it from this page, you can keep it.
+                      </p>
+                      <ol>
+                        <li>
+                          In Edge’s Downloads list, move the mouse over the file. Click the three dots on its line, then{' '}
+                          <strong>Keep</strong>.
+                        </li>
+                        <li>
+                          In the next window, click the small arrow at the right end of the blue Delete button, not the
+                          word Delete. Then click <strong>Keep anyway</strong>.
+                        </li>
+                      </ol>
+                    </details>
                     <p className="note">
                       <strong>Windows may say “Unknown publisher”.</strong> The installer has no Windows
                       certificate. <a href="/security#downloads">Review the download checks</a>.
@@ -241,12 +277,11 @@ export default function Install() {
           </aside>
         </section>
 
-        <section className="setup-guide" id="mac">
+        <Guide system="mac">
           <div>
             <SetupHeading system="macOS" />
             <p className="mac-access">
-              <strong>Apple silicon and Discord Stable only.</strong> No public installer is available yet.
-              You can review the code on GitHub and run setup from a checkout.
+              <strong>Apple silicon and Discord Stable only.</strong>
             </p>
             <fieldset className="methods">
               <legend>Installation method</legend>
@@ -277,7 +312,7 @@ export default function Install() {
                   <li>
                     <h3>Open Cinder Installer</h3>
                     <p>
-                      Once released, open <code>CinderInstaller.dmg</code> and launch{' '}
+                      Open <code>CinderInstaller.dmg</code> and launch{' '}
                       <strong>Cinder Installer</strong>. The app isn’t notarized.{' '}
                       <a href="/security#downloads">Review the download checks</a>.
                     </p>
@@ -302,7 +337,7 @@ export default function Install() {
                   <li>
                     <h3>Start the shell installer</h3>
                     <p>
-                      Once released, use the official <code>install.sh</code> in Terminal. It runs the
+                      Use the official <code>install.sh</code> in Terminal. It runs the
                       command-line version of Cinder Installer for Apple silicon.
                     </p>
                   </li>
@@ -350,9 +385,9 @@ export default function Install() {
               Check Discord builds →
             </a>
           </aside>
-        </section>
+        </Guide>
 
-        <section className="setup-guide" id="linux">
+        <Guide system="linux">
           <div>
             <SetupHeading system="Linux" />
             <fieldset className="methods">
@@ -383,7 +418,7 @@ export default function Install() {
                   <li>
                     <h3>Start the shell installer</h3>
                     <p>
-                      Once released, run the official <code>install.sh</code> in a terminal. It checks
+                      Run the official <code>install.sh</code> in a terminal. It checks
                       for required tools and finds Phoenix or offers a download.
                     </p>
                   </li>
@@ -407,7 +442,7 @@ export default function Install() {
                   <li>
                     <h3>Open the Debian package</h3>
                     <p>
-                      Once released, open <code>cinder-setup_&lt;version&gt;_all.deb</code> in your software app and
+                      Open <code>cinder-setup_&lt;version&gt;_all.deb</code> in your software app and
                       choose Install.
                     </p>
                     <p className="note">Your package manager may ask for an administrator password.</p>
@@ -442,9 +477,9 @@ export default function Install() {
               Check Discord builds →
             </a>
           </aside>
-        </section>
+        </Guide>
 
-        <section className="setup-help" aria-labelledby="troubleshooting">
+        <section className="setup-help" aria-labelledby="troubleshooting" data-system={release.systems.join(' ')}>
           <h2 id="troubleshooting" tabIndex={-1}>Troubleshooting</h2>
           <details id="updates">
             <summary>Check for updates or install one</summary>
@@ -509,7 +544,7 @@ export default function Install() {
                 </p>
               </details>
             </div>
-            <div data-system="mac">
+            <On systems="mac">
               <h3>macOS</h3>
               <ol>
                 <li>Open the latest Cinder Installer.</li>
@@ -517,15 +552,15 @@ export default function Install() {
                   Choose <strong>Repair / Update</strong>. This rebuilds Cinder’s copy of Discord.
                 </li>
               </ol>
-            </div>
-            <div data-system="linux">
+            </On>
+            <On systems="linux">
               <h3>Linux</h3>
               <Option text="cinder --update">
                 For a release install, this runs the saved installer and installs the newest release.
               </Option>
-            </div>
-            <details data-system="mac linux">
-              <summary>For the shell installer on Mac or Linux</summary>
+            </On>
+            <On systems="mac linux" as="details">
+              <summary>For the shell installer</summary>
               <Option text="--update">Installs the latest release.</Option>
               <Option text="--check-update">Checks Discord compatibility.</Option>
               <p>
@@ -533,7 +568,7 @@ export default function Install() {
                 to wait. In a terminal, press Enter to wait. If Discord needs that release, Cinder stays paused until
                 you update.
               </p>
-            </details>
+            </On>
           </details>
           <details id="repair">
             <summary>Repair a broken installation</summary>
@@ -552,7 +587,7 @@ export default function Install() {
                 </ol>
               </details>
             </div>
-            <div data-system="mac">
+            <On systems="mac">
               <h3>macOS</h3>
               <ol>
                 <li>Quit Discord.</li>
@@ -561,13 +596,13 @@ export default function Install() {
                 </li>
               </ol>
               <p>Use Discord Stable on an Apple silicon Mac.</p>
-            </div>
-            <div data-system="mac linux">
-              <h3>Shell install on Mac or Linux</h3>
+            </On>
+            <On systems="mac linux">
+              <h3>Shell install</h3>
               <Option text="--repair">
                 Run the saved <code>install.sh</code> with this option. It reinstalls the current release.
               </Option>
-            </div>
+            </On>
           </details>
           <details id="backup">
             <summary>Back up or restore settings</summary>
@@ -631,14 +666,14 @@ export default function Install() {
             <details>
               <summary>How Cinder checks a new version</summary>
               <p data-system="windows linux">
-                Windows and Linux can use a <a href="/security#maps">signed patch map</a> that matches your Discord
+                Cinder can use a <a href="/security#maps">signed patch map</a> that matches your Discord
                 files. If no map fits, Cinder can scan the new build on your computer, which can take longer. You
                 don’t need to download a map yourself.
               </p>
-              <p data-system="mac">
+              <On systems="mac" as="p">
                 The Mac launcher checks each new Discord build locally, even if a map is listed on
                 the <a href="/builds">Builds page</a>. Allow extra time on the first launch.
-              </p>
+              </On>
             </details>
           </details>
           <details id="remove">
@@ -662,15 +697,15 @@ export default function Install() {
                 nothing.
               </p>
             </div>
-            <div data-system="mac">
+            <On systems="mac">
               <h3>Uninstall on macOS</h3>
               <ol>
                 <li>Export a backup from Cinder settings.</li>
                 <li>Choose Uninstall in Cinder Installer.</li>
               </ol>
               <p>It restores the launch entries it changed and removes Cinder and its copies of Discord.</p>
-            </div>
-            <div data-system="linux">
+            </On>
+            <On systems="linux">
               <h3>Uninstall on Linux</h3>
               <ol>
                 <li>Export a backup from Cinder settings.</li>
@@ -678,17 +713,17 @@ export default function Install() {
               </ol>
               <Copy text="cinder --uninstall" label="Copy the terminal command" />
               <p>Removing the Debian package alone leaves the per-user install in place.</p>
-            </div>
+            </On>
             <p data-system="windows">
               <strong>
                 <code>-Purge</code> deletes the settings of all channels.
               </strong>
             </p>
-            <p data-system="mac linux">
+            <On systems="mac linux" as="p">
               <strong>
                 <code>--purge</code> deletes your settings.
               </strong>
-            </p>
+            </On>
             <details data-system="windows">
               <summary>With PowerShell: also delete settings, or keep Phoenix</summary>
               {windows && <Option text={withOptions}>Start with this command. Put the options behind it.</Option>}
@@ -698,14 +733,14 @@ export default function Install() {
                 Together with it: <strong>deletes the settings of all channels</strong>.
               </Option>
             </details>
-            <details data-system="mac linux">
+            <On systems="mac linux" as="details">
               <summary>With the shell installer: also delete settings, or keep Phoenix</summary>
               <Option text="--uninstall">Removes Cinder.</Option>
               <Option text="--keep-phoenix">Together with it: keeps a downloaded copy of Phoenix.</Option>
               <Option text="--purge">
                 Together with it: <strong>deletes your settings</strong>.
               </Option>
-            </details>
+            </On>
           </details>
           <p className="ask">
             Still stuck? <a href={links.discord}>Ask in our Discord server</a>. Tell us your operating

@@ -16,13 +16,16 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
       const target = document.getElementById(location.hash.slice(1));
       // A help link changes the fragment without changing the chosen system or method.
       const guide = guides.find((one) => one.contains(target));
+      const help = target?.closest<HTMLElement>('.setup-help')?.dataset.system!.split(' ');
       if (guide) selected = guide.id;
-      else if (!target?.closest('.setup-help')) selected = detected;
+      else if (!help) selected = detected;
+      // The help is only for systems that are out.
+      else if (selected && !help.includes(selected)) selected = help[0];
       const id = selected;
       links.forEach((link, i) => {
         const current = guides[i].id === id;
-        if (current && guides[i].hidden)
-          guides[i].querySelector<HTMLInputElement>('input[type=radio]')!.checked = true;
+        const first = guides[i].querySelector<HTMLInputElement>('input[type=radio]');
+        if (first && current && guides[i].hidden) first.checked = true;
         guides[i].hidden = !current;
         if (current) link.setAttribute('aria-current', 'true');
         else link.removeAttribute('aria-current');
@@ -30,10 +33,10 @@ export default function PlatformPicker({ children }: { children: React.ReactNode
       for (const note of notes) note.hidden = !!id && !note.dataset.system!.split(' ').includes(id);
       hint.textContent =
         id && id !== detected
-          ? 'Showing the ' + names[id] + ' guide'
+          ? 'Showing ' + names[id]
           : detected
             ? names[id] + ' detected on this device'
-            : 'Cinder runs on desktop computers. Pick a system to see its guide.';
+            : 'Cinder runs on desktop computers. Pick a system to see how.';
       if (target instanceof HTMLDetailsElement) target.open = true;
       // A link to one of the methods chooses it.
       if (target instanceof HTMLInputElement) target.checked = true;

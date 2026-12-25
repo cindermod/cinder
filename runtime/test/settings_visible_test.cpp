@@ -48,6 +48,10 @@ int main() {
     check("answer: category off", settings_visible_answer(true, false, true, false), false);
     check("answer: another page", settings_visible_answer(false, true, true, false), false);
     check("answer: another page, yes", settings_visible_answer(false, true, false, true), true);
+
+    // The entries under a page in the sidebar: none under Cinder's, Discord's own under the others.
+    check("sub-entries: none under Cinder's page", settings_subnav_page(true, 24) == 0, true);
+    check("sub-entries: Discord's under its own", settings_subnav_page(false, 24) == 24 && settings_subnav_page(false, 2) == 2, true);
     printf("%d failed\n", fails);
     return fails != 0;
 }

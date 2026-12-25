@@ -22,6 +22,7 @@ function Write-Right([string]$Text) { $script:right++; if (-not $Quiet) { $Text 
 $script = Join-Path $PSScriptRoot '..\install.ps1' | Resolve-Path
 $env:CINDER_BASE_URL = Join-Path $Fixtures 'release'
 $env:CINDER_FIXTURES = Join-Path $Fixtures 'fixtures'
+$env:CINDER_TEST_ARCH = 'AMD64'   # the made-up release and Discords are x64: on an ARM64 PC install.ps1 would only say that there is no release for it
 $env:CINDER_TEST_SCAN = Join-Path $Fixtures 'scan-detail.txt'   # the scan's records, replayed in First-Build
 # (-Channel asks which build, with -Update and -Repair too: nobody answers here, so those runs have -Yes)
 $runs = [ordered]@{

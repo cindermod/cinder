@@ -9,6 +9,7 @@ import StatusPin from '../components/StatusPin';
 import links from '../components/links.json';
 import homeButton from '../components/homeButton.mjs';
 import release from '../components/release.json';
+import { comesLater, outFor } from '../components/systems';
 import plugins from '../generated/plugins.json';
 import Screenshots from '../components/Screenshots';
 import Shelf from '../components/Shelf';
@@ -53,14 +54,6 @@ export default function Home() {
             <a className="primary" href="#get">
               <SiteText field="homeButton">{homeButton}</SiteText>
             </a>
-            <Shown plugins={playground}>
-              <a href="#try">
-                Try plugins{' '}
-                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                  <path d="M9 2v13m-6-6 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
-                </svg>
-              </a>
-            </Shown>
             <a href={links.discord}>
               <DiscordIcon />
               Join the Discord
@@ -103,7 +96,8 @@ export default function Home() {
       <section className="rail late" id="systems">
         <h2>Where Cinder runs</h2>
         <p className="lead">
-          Windows comes first and has the most plugins. On Mac and Linux, some things are still missing.
+          {release.released && `Cinder is out for ${outFor}. ${comesLater || ''} `}Windows has the most plugins. On Mac and
+          Linux, some things are still missing.
         </p>
         <ul className="systems" dangerouslySetInnerHTML={{ __html: content.platforms.replace(/<p>.*?<\/p>/g, '') }} />
         <p>

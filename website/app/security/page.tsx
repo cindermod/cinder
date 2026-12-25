@@ -2,6 +2,7 @@ import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
 import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
+import { out } from '../../components/systems';
 
 export const metadata = pageMetadata('/security');
 
@@ -155,8 +156,14 @@ export default function Security() {
               <p>
                 If there’s no suitable map, Cinder can scan locally. Some Windows configurations,
                 including builds with app-access changes, always scan. The Linux scanner has a 120-second
-                limit. The launcher reports whether it used a signed map or a local scan in{' '}
-                <code>cinder --status</code>. If it times out, Discord starts without Cinder. The Mac
+                limit. The launcher reports whether it used a signed map or a local scan
+                {out('linux') && (
+                  <>
+                    {' '}
+                    in <code>cinder --status</code>
+                  </>
+                )}
+                . If it times out, Discord starts without Cinder. The Mac
                 launcher currently builds its symbol information locally.
               </p>
               <h3>If the signing key is compromised</h3>

@@ -40,6 +40,7 @@ done
 "$out" "$dir/named" "named again"
 "$out" "$dir/recovery" truncated
 "$out" "$dir/recovery" again
+"$out" "$dir/deep" deep
 # "Delete all data" goes by exact names: linux.py has to know every name that was really written here.
 python3 - "$dir/recovery" "$dir/persistent" <<'EOF'
 import fnmatch, os, sys
