@@ -2,6 +2,7 @@
 //! this writes is byte for byte the one the Python scan writes.
 //!
 //! One module per group of finders; each ports the Python named in its header.
+pub mod access;
 pub mod clicks;
 pub mod clipboard;
 pub mod footer;
@@ -162,6 +163,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
+    ("a11y_node_set", "access", access::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -187,6 +189,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
 ];
 
 pub struct Found {

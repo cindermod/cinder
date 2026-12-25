@@ -165,6 +165,7 @@ NICE = {
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",
     "#request_frame_force": "pages redraw a little late on Linux",
+    "#a11y_label #a11y_role": "on Linux, the names of plugins' buttons for screen readers",
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",

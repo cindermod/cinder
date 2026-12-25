@@ -500,6 +500,10 @@
     "open_url": {
       "rva": 376096272,
       "head": "488b8700030000488b8f08030000488b"
+    },
+    "a11y_node_set": {
+      "rva": 379530373,
+      "head": "415741564154534883ec284889d34080"
     }
   },
   "fields": {
@@ -545,6 +549,9 @@
     "row_message_id": 2040,
     "window_modifiers": 17384,
     "tokio_context": -5200,
-    "rest_opts_size": 696
+    "rest_opts_size": 696,
+    "a11y_label": 232,
+    "a11y_role": 1265,
+    "a11y_node_role": 124
   }
 }

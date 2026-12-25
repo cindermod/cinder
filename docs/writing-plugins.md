@@ -722,6 +722,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `icons/Screen.svg` from Phoenix's assets. Up to 240 distinct icon/colour/size combinations.
   An icon that can't be drawn (a build without icons in text, or all 240 used) shows its
   `aria-label` as text instead, unless it is `aria-hidden`.
+- Screen readers (Linux): an element with a mouse handler is a button to them, or a link when it is
+  an `<a>` or has `role="link"`. Its name is its `aria-label`, `title` or, of an `<img>`, `alt`;
+  without one it is the text in it. So give an icon you can click an `aria-label`
+  (`ChatBarButton` takes its `tooltip`). An icon in text is read as its tooltip.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
   to keep it. The first started plugin that answers wins. Only the header changes (the member
