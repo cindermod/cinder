@@ -115,7 +115,12 @@ check("checking for 20 minutes: stale, Check offered", U.describe(old, 1000e3 + 
 const recent = new Date(Date.now() - 3600e3).toISOString();
 let t = U.tell(mk({ state: "staged", latest: "0.5.0" }), {});
 check("staged: a Restart notice", [t.notice?.button, t.notice?.action], ["Restart now", "restart"]);
-check("staged: only once", U.tell(mk({ state: "staged", latest: "0.5.0" }), t.seen).notice, undefined);
+const again = (state, mode = "notify") => !!U.tell(mk({ state: "staged", latest: "0.5.0", ...state }, { mode }), { notice: "staged|0.5.0" }).notice;
+check("staged, not agreed to: only once", again({}), false);
+check("staged and agreed to: again with each start", [again({}, "auto"), again({ wanted: true })], [true, true]);
+const later = Date.now() / 1000 + 600;
+check("... but not while it is held off", [again({ wanted: true, retry_after: later, retry_for: "0.5.0" }), again({ retry_after: later }, "auto")], [false, false]);
+check("... only this release, and only for so long", [again({ wanted: true, retry_after: later, retry_for: "0.4.0" }), again({ wanted: true, retry_after: 1, retry_for: "0.5.0" })], [true, true]);
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
 check("available, notify mode: Update now notice", [t.notice?.button, t.notice?.action], ["Update now", "install"]);
@@ -262,6 +267,14 @@ await new Promise(setImmediate);
 check("it is downloaded meanwhile: the old notice goes, the new one comes", [cleared, shown.at(-1)], [[older], "Cinder 0.7.5 is ready. It installs when you close Discord."]);
 C.noticeEvent(noticeIds.at(-1), "close");
 check("closed by the user: seen", told(), "staged|0.7.5");
+shown.length = 0;
+U.tellNow();
+info = mk({ state: "idle" }, { mode: "notify" });
+U.tellNow();
+info = mk({ state: "staged", latest: "0.7.5", wanted: true }, { mode: "notify" });
+U.tellNow();
+await new Promise(setImmediate);
+check("agreed to and closed: not again before the next start", shown, []);
 
 // The notice's button sends the release the notice showed, also after a check changed update.json.
 U.stopSoon();

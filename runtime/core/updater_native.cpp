@@ -98,8 +98,9 @@ bool job_kills_on_close() {
 }
 #endif
 
-// The sign-in watcher reads requests. If it is not running (killed, signed in before the install),
-// start one: a second watcher exits at once (it holds watch.lock), so this is always safe.
+// The watcher is there while Discord is open, and reads requests. Cinder starts one with Discord. If it is not running
+// (it was ended, or Discord started by itself again), start one: a second watcher exits at once (it holds watch.lock), so
+// this is always safe.
 void ensure_watcher() {
 #ifdef _WIN32
     if (watcher_running()) return;
@@ -148,6 +149,11 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         if (!told && !native_page_widgets()) {
             told = true;   // the Updater plugin then uses notices and toasts instead of its page
             vp_log("updater ui: settings pages off on this build");
+        }
+        static bool watched = false;
+        if (!watched && installed()) {   // once for each Discord: the plugin asks soon after its start
+            watched = true;
+            ensure_watcher();
         }
         fs::path h = home();
         json cfg = read_json(h.empty() ? h : h / "launcher.json");
