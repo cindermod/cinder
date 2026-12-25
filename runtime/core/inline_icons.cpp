@@ -183,6 +183,7 @@ struct ImgSlot {
     image_policy::FetchState fetch;
     uint8_t* arc = nullptr;
     uint8_t* pixels = nullptr;
+    bool solid = false;   // nothing shows through its disc
 };
 ImgSlot g_imgs[kSlots];
 std::atomic<bool> g_have_images{false};
@@ -883,9 +884,9 @@ namespace {
 
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
 // and builds the RenderImage. Worker thread.
-uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels) {
+uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels, bool& solid) {
 #ifndef _WIN32
-    (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
+    (void)solid; (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
     return nullptr;   // no image decoder on Linux yet (Windows uses WIC)
 #else
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -950,6 +951,7 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         *(uint64_t*)(fm + 0x20) = 0x10d01;
         *(uint64_t*)(fm + 0x28) = 1ull << 32;
         pixels = px;
+        solid = image_policy::solid_disc(px, tw, th);
         arc = a;
     } while (false);
     if (cv) cv->Release();
@@ -1002,13 +1004,15 @@ void start_downloads() {
         const uint32_t generation = next.generation;
         cinder_fetch_no_redirect("GET", next.url, {}, "", [slot, generation, mw, mh](FetchResult r) {
             uint8_t* pixels = nullptr;
+            bool solid = false;
             uint64_t id = (1ull << 40) + generation;
             auto* arc = r.status >= 200 && r.status < 300 && !r.body.empty()
-                ? decode_image(r.body, mw, mh, id, pixels) : nullptr;
+                ? decode_image(r.body, mw, mh, id, pixels, solid) : nullptr;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 auto& m = g_imgs[slot];   // loading slots cannot be evicted
                 m.pixels = pixels;
+                m.solid = solid;
                 m.arc = arc;
                 m.fetch.finish(arc != nullptr, r.status);
                 g_downloads.done();
@@ -1043,6 +1047,14 @@ bool inline_image_ready(const std::string& url, float w, float h, float radius) 
     const std::string key = image_key(url, w, h, radius);
     std::lock_guard<std::mutex> lk(g_mu);
     for (const auto& m : g_imgs) if (m.key == key) return m.arc != nullptr;
+    return false;
+}
+
+bool inline_image_solid(const std::string& url, float w, float h, float radius) {
+    if (!image_ok(url, w, h, radius)) return false;
+    const std::string key = image_key(url, w, h, radius);
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const auto& m : g_imgs) if (m.key == key) return m.arc && m.solid;
     return false;
 }
 

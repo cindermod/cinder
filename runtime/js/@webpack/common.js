@@ -120,12 +120,12 @@ export {
     VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
 } from "cinder/stores";
 
-// UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
-import { UserStore as _Users, getSessionId as _getSessionId, asUser as _asUser } from "cinder/stores";
+// UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client (cinder/lookups.js says how often).
+import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
 import { RestAPI as RestAPI_ } from "cinder/rest";
-// The answer has what Discord's user objects have (getAvatarURL ...), but doesn't go into the user store: ValidUser takes who
-// isn't in there for unknown. How often and how fast people are asked for: cinder/lookups.js. It can refuse for a while.
-const fetchUser = id => RestAPI_.get({ url: `/users/${id}` }).then(r => _asUser(r.body));
+import { fetchUser } from "cinder/userLook";
+export { fetchUserLook, UserProfileStore } from "cinder/userLook";
+export { IconUtils } from "cinder/iconUtils";
 export { RestAPI } from "cinder/rest";
 export { openModal, openModalLazy, closeModal, closeAllModals, openMediaModal } from "@utils/modal";
 export const UserUtils = {
