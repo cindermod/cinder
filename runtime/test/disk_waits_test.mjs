@@ -18,7 +18,7 @@ check("only these write a file themselves", found, {
     "core/health.cpp": 1,            // on its own thread
     "core/js.cpp": 2,                // the copy before an import, on a thread, and the answer about a new user plugin: it has to be on the disk before the plugin starts
     "core/settings.cpp": 2,          // on its writer thread, and Export Settings on the thread of the file dialog
-    "core/updater_native.cpp": 2,    // Windows, after a click in Updates: the launcher reads both at once
+    "core/updater_native.cpp": 2,    // after a click in Updates: the launcher (Windows) or linux.py reads both at once
 });
 const themes = source("ui/themes.cpp"), page = source("ui/native_page.cpp");
 const body = (s, start) => { const at = s.indexOf(start); return at < 0 ? "" : s.slice(at, s.indexOf("\n}\n", at)); };

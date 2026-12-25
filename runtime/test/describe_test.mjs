@@ -11,7 +11,7 @@ import definePlugin from "@utils/types";
 const loop: any = {}; loop.loop = loop;
 globalThis.ran = [];
 definePlugin({ name: "Odd", description: 5, authors: [{ name: 7 }, "Me", null], settings: { def: {
-    a: { type: "text", description: { no: 1 } }, b: { type: 0, description: "fine" }, c: null, d: 5 } } });
+    a: { type: "text", description: { no: 1 } }, b: { type: 0, description: "fine" }, c: null, d: 5, e: { type: 99, description: "" } } } });
 definePlugin({ name: "OneAuthor", description: "x", authors: "Me" });
 definePlugin({ name: "Big", description: "Vencord has such plugins", authors: [], settings: { def: { id: { type: 2, description: "an id", default: 0n },
     pick: { type: 4, description: "", options: [{ label: "none", value: 0n, default: true }, { label: "one", value: 1 }] } } } });
@@ -36,8 +36,8 @@ globalThis.late = true;
 const text = C.describe(), list = JSON.parse(text), of = name => list.find(p => p.name === name);
 check("every plugin is in the list", list.map(p => p.name), ["Odd", "OneAuthor", "Big", "Loop", "Cut", "Getter", "LateName", "LateAuthors", "Ids", "NoIds", "NotIds", "PlainNumber", "Good"]);
 check("description and authors are text", [of("Odd").description, of("Odd").authors, of("OneAuthor").authors], ["5", ["7", "Me", "?"], ["Me"]]);
-check("options: type a number, description text, one that is nothing left out", of("Odd").options.map(o => [o.key, o.type, typeof o.description]), [["a", -1, "string"], ["b", 0, "string"]]);
-check("... which is said once, with the setting's name", (C.describe(), logs.filter(l => /plugin Odd: its setting a isn't shown/.test(l)).length), 1);
+check("options: type a number that OptionType has or -1, description text, one that is nothing left out", of("Odd").options.map(o => [o.key, o.type, typeof o.description]), [["a", -1, "string"], ["b", 0, "string"], ["e", -1, "string"]]);
+check("... which is said once for each, with the setting's name", (C.describe(), logs.map(l => /plugin Odd: its setting (\w) isn't shown/.exec(l)?.[1]).filter(Boolean)), ["a", "e"]);
 check("a BigInt is text", [of("Big").options[0].default, of("Big").options[1].default, of("Big").options[1].options.map(o => o.value)], ["0", "0", ["0", 1]]);
 check("a default that contains itself is nothing", of("Loop").options.map(o => [o.key, o.default]), [["a", null]]);
 check("half an emoji becomes the sign for a broken character, a whole one and a backslash stay",

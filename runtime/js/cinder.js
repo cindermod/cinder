@@ -2681,7 +2681,7 @@
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
             // A setting whose type isn't one of OptionType has no row. Said once: whoever writes the plugin looks for it.
             const shown = (p, key, type) => {
-                if (Number.isInteger(type)) return type;
+                if (Object.values(OptionType).includes(type)) return type;
                 const name = `${p.name}.${key}`;
                 if (!oddTypes.has(name)) { oddTypes.add(name); console.warn(`[Cinder] plugin ${p.name}: its setting ${key} isn't shown, its type isn't one of OptionType`); }
                 return -1;
