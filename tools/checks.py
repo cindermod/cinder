@@ -65,13 +65,14 @@ NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
           "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_desktop linux_install linux_launcher_recovery linux_needs linux_official linux_replace linux_start_lock "
-                                                                  "linux_steps sanitize_preload url_handler").split()},
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_desktop linux_discord linux_install linux_launcher_recovery linux_needs linux_official linux_replace "
+                                                                  "linux_start_lock linux_steps sanitize_preload url_handler").split()},
           "patcher/tests/test_linux_stale_map.py": "unix",
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
 RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
-JOBS = {"linux": ("linux", "js,py,sh", False), "scanner": ("linux", "cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
+JOBS = {"linux": ("linux", "js,sh", False), "linux-python": ("linux", "py", False), "scanner": ("linux", "cargo", False),
+        "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
         "website": ("linux", "website", False)}
 WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)

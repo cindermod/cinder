@@ -755,7 +755,7 @@ def test_manual_install_supersedes_stale_rollback(current, entry):
     if entry == "watcher":
         assert h.tick(w, now=st["checked_at"] + 1) is None and not h.started
     else:
-        assert updater._finish_rollback(h.paths, "0.15.0") == 1
+        assert updater._finish_rollback(h.paths, "0.15.0", lambda: ()) == 1
     assert updater.installed_build(h.paths) == current
     assert h.state()["state"] == "idle" and "applying" not in h.state()
     assert h.read("app.prev", "Cinder.exe") == b"MZ Cinder old"
