@@ -1,5 +1,5 @@
 {
-  "released": false,
+  "released": true,
   "version": "1.0.0",
   "systems": ["windows"],
   "installer": "https://cinder.inimi.dev/dl/1.0.0/CinderInstaller-windows-x86_64.exe",
