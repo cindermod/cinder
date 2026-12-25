@@ -231,7 +231,7 @@ def report_progress(pct, text):
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
     "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
-    (leave_link), "applier": pid and "update_wish": seconds (update_opens)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
+    (leave_link), "update_click": pid (wait_for_watcher), "applier": pid, "applier_at" and "update_wish": seconds, or "none" (update_opens)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
     try:
         with open(path or STATE_PATH, encoding="utf-8") as f:
             st = json.load(f)
@@ -270,6 +270,8 @@ def save_state(st, path=None):
         fd, tmp = tempfile.mkstemp(prefix="launcher-state.", suffix=".tmp", dir=os.path.dirname(path))
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(st, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
         for i in range(20):
             try:
                 os.replace(tmp, path)
@@ -1997,7 +1999,7 @@ def watch_rounds(a):
         log.info("watch: %s; the next check is in %d minutes",
                  "what the user chose didn't work" if rc == CHECK_ASKED else "the download failed", wait // 60)
         return wait
-    woke, closes = None, (lambda st: update_waits(a, st) and not updater.busy(updater.Paths(CINDER_HOME), ignore={os.getpid()})) if buildinfo.FROZEN else None
+    woke, closes = None, (lambda st: closed_for_update(a, st)) if buildinfo.FROZEN else None
     while True:
         closed = buildinfo.FROZEN and not watched_discord(a)
         try:
@@ -2098,6 +2100,18 @@ def update_waits(a, st=None):
     return False
 
 
+def closed_for_update(a, st):
+    """Whether a release waited for Discord to close, and it is closed now."""
+    return update_waits(a, st) and not updater.busy(updater.Paths(CINDER_HOME), ignore={os.getpid(), *waiting_clicks()})
+
+
+def waiting_clicks():
+    """The start of Cinder that waits for the watcher to put an update in (wait_for_watcher): its pid, or nothing."""
+    pid = load_state().get("update_click")
+    exe = os.path.join(CINDER_HOME, "app", "Cinder.exe")
+    return {pid} if isinstance(pid, int) and os.path.normcase(updater.process_paths().get(pid) or "") == os.path.normcase(exe) else set()
+
+
 def idle(seconds, step=5, closes=None):
     """Sleep until the next round. Returns early: "request" when the runtime asks for something
     (update-request.json), "restart" when a staged release waits for Discord to close for a
@@ -2161,10 +2175,15 @@ def update_round(a, cfg, name):
     discord = name.removeprefix("phoenix-") if name else None
     try:
         return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
-                            ask=ask_paused_update)
+                            ask=ask_paused_update, runs=applier_runs, clicks=waiting_clicks)
     except updater.StateUnreadable as e:   # nothing was changed: the next round reads it again
         log.warning("update: %s; trying again later", e)
         return None
+
+
+def applier_runs(proc):
+    """Whether this copy, which was started to install an update, has said that it does (apply_update)."""
+    return load_state().get("applier") == proc.pid
 
 
 def shutting_down():
@@ -2221,7 +2240,8 @@ def installing_now(a):
     swapped and patched: this launcher must not wait inside it. Starts Discord without Cinder, says
     why, and returns True. When Cinder's own updater is at work, Discord opens after it, with Cinder, and its window says so."""
     paths = updater.Paths(CINDER_HOME)
-    if exe := update_opens(a, paths):
+    # (who asks for Discord without Cinder, or with its access only, gets that)
+    if exe := None if getattr(a, "stock", False) or getattr(a, "gate_only", False) else update_opens(a, paths):
         log.info("a Cinder update is being installed, and opens Discord when it is done")
         show_window(UPDATE_TITLE, exe=exe)
         return True
@@ -2234,6 +2254,8 @@ def installing_now(a):
     name = buildinfo.pick_version(a.source)
     log.info("a Cinder update is being installed: starting Discord %s without Cinder this time", name)
     if name:
+        # (it is open then: an install that ends after all opens no second one)
+        update_state(lambda st: "applier" in st and st.__setitem__("update_wish", "none"))
         open_discord(a, app_exe_path(os.path.join(a.source, name)))
     # This process runs from app\, which the applier swaps: the note closes by itself.
     message_box("Cinder is installing an update, so Discord started without Cinder this time.\n\n"
@@ -2243,29 +2265,45 @@ def installing_now(a):
 
 UPDATE_TITLE = "Cinder update"
 UPDATE_TEXT = "Cinder is putting in its update. Discord opens when it is done."
+WATCHER_SECS = 8     # how long a click right after Discord was closed waits for the watcher to begin the install (it looks every 5 s)
 UPDATE_QUIET = 0.5   # seconds an install before Discord opens may take before a window says so (the start before it took 1 or 2)
+
+
+def installers(paths):
+    """The copy of Cinder.exe that installs the release that waits: (its pids, its path), or None when none runs."""
+    version = updater.load_state(paths).get("latest")
+    if not version:
+        return None
+    exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
+    pids = [pid for pid, p in updater.process_paths().items() if os.path.normcase(p) == os.path.normcase(exe)]
+    return (pids, exe) if pids else None
 
 
 def update_opens(a, paths):
     """The program that installs an update now, asked to open Discord after it (with this start's link), or None. It says in
     launcher-state.json that it can be asked ("applier"), from its beginning until it looks for that wish at its end
-    (apply_update). When it runs and doesn't say so, it is just starting or ending: then it is looked at for a moment."""
+    (apply_update). When it runs and doesn't say so, it is just starting or ending: then it is looked at for a moment. One that
+    runs for HANG_SECS already may hang, and nobody waits for that."""
+    pids = []
+
     def wish(st):
         if st.get("applier") not in pids:
             return False
-        st["update_wish"] = now = time.time()
+        now = st["update_wish"] = time.time()
         if a.discord_args:
             st["links"] = [*left_links(st), [now, list(a.discord_args)]][-10:]
         return True
     end = time.monotonic() + updater.LAUNCHER_ENDS
     try:
-        while version := updater.load_state(paths).get("latest"):
-            exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
-            pids = [pid for pid, p in updater.process_paths().items() if os.path.normcase(p) == os.path.normcase(exe)]
-            if not pids or time.monotonic() >= end:
+        while (found := installers(paths)) and time.monotonic() < end:
+            pids, exe = found
+            st = load_state()
+            if st.get("applier") in pids and not 0 <= time.time() - (st.get("applier_at") or 0) < HANG_SECS:
+                log.warning("the update has been going in for more than %d minutes: not waiting for it", HANG_SECS // 60)
                 return None
-            if load_state().get("applier") in pids and update_state(wish):
-                return exe
+            if st.get("applier") in pids and update_state(wish):
+                st = load_state()   # (it may not have been saved; without an applier in it, the wish was taken already)
+                return exe if "applier" not in st or st.get("update_wish", "none") != "none" else None
             time.sleep(0.1)
     except (OSError, ValueError, AttributeError) as e:   # (AttributeError: not on Windows)
         log.info("could not look for a running update: %s", e)
@@ -2276,10 +2314,15 @@ def install_before_start(a, argv):
     """Before Discord is opened: a release that the user agreed to and that waits for Discord to be closed goes in now
     (updater.before_start). True when it does; Discord opens after it, also when it fails. One try for each release in
     half an hour, whatever became of it, so this never goes round in circles."""
-    if not buildinfo.FROZEN or argv and argv[0] != "--" or a.was_open or shutting_down() or \
-            updater.lock_held(os.path.join(CINDER_HOME, "watch.lock")):   # (the watcher does it itself)
+    watch_lock = os.path.join(CINDER_HOME, "watch.lock")
+    if not buildinfo.FROZEN or argv and argv[0] != "--" or a.was_open or shutting_down():
         return False
     try:
+        if updater.lock_held(watch_lock):   # the watcher does it itself, a few seconds after Discord was closed
+            if wait_for_watcher(a, watch_lock) and installing_now(a):
+                return True
+            if updater.lock_held(watch_lock):
+                return False
         updater.forget_restart(updater.Paths(CINDER_HOME))     # (no applier runs: installing_now looked for one)
         cfg = load_config()
         name = pick_build(a.source, cfg)
@@ -2296,7 +2339,7 @@ def install_before_start(a, argv):
             if load_state().get("update_start") != mark:
                 return False
             if not updater.before_start(paths, cfg, name.removeprefix("phoenix-"), start=start_detached, my_pid=os.getpid(),
-                                        runs=lambda p: load_state().get("applier") == p.pid):
+                                        runs=applier_runs):
                 return False
     except OSError as e:     # (another start is busy, or a file can't be read: Discord opens as always)
         log.info("the update waits: %s", e)
@@ -2304,6 +2347,28 @@ def install_before_start(a, argv):
     leave_link(a)
     log.info("the update goes in first, and opens Discord")
     return True
+
+
+def wait_for_watcher(a, watch_lock):
+    """Discord was closed a moment ago, and the watcher is about to put in the update that waited for that: it looks every 5
+    seconds. Waits for it, so that this start doesn't open the Cinder from before. True once it goes in."""
+    cfg = load_config()
+    if is_paused(cfg, pick_build(a.source, cfg)) or not update_waits(a):
+        return False
+    paths = updater.Paths(CINDER_HOME)
+
+    def look():
+        end = time.monotonic() + WATCHER_SECS
+        while time.monotonic() < end and updater.lock_held(watch_lock):
+            if installers(paths):
+                return True
+            time.sleep(0.25)
+        return bool(installers(paths))
+    update_state(lambda st: st.__setitem__("update_click", os.getpid()))   # (else this program keeps the watcher from it)
+    try:
+        return with_window(look, UPDATE_TITLE, UPDATE_TEXT, 1)
+    finally:
+        update_state(lambda st: st.get("update_click") == os.getpid() and st.pop("update_click"))
 
 
 def with_window(fn, title, text, quiet, wanted=lambda: True):
@@ -2354,20 +2419,21 @@ def apply_update(a):
                                       timeout=updater.BUILD_TIMEOUT)   # killed and counted as a failure
     # A click meanwhile can ask for Discord (update_opens), until the end takes that wish: both under the state's lock, so
     # that none is lost.
-    began = time.time()
-
     def wished(st):
-        at = st.get("update_wish")
-        return isinstance(at, (int, float)) and at >= began
+        return st.get("update_wish", "none") != "none"
 
     def opens():
         def take(st):
-            st.pop("applier", None)
-            asked = wished(st)
-            st.pop("update_wish", None)
+            asked = wished(st) or a.restart and st.get("update_wish") != "none"
+            for k in ("applier", "applier_at", "update_wish"):
+                st.pop(k, None)
             return asked
-        return update_state(take) or a.restart
-    update_state(lambda st: st.__setitem__("applier", os.getpid()))
+        return update_state(take)
+
+    def starts(st):
+        st.pop("update_wish", None)   # (one from before was for another install)
+        st.update(applier=os.getpid(), applier_at=time.time())
+    update_state(starts)
     return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
                                                     wait=lambda: updater.wait_pid(a.wait_pid), restart=opens,
                                                     discord_build=a.discord_build, roll_back_only=a.roll_back),

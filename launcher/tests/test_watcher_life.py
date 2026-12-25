@@ -319,11 +319,11 @@ def new(tmp_path, monkeypatch):
     def start(exe, args=()):
         n.started.append((exe, list(args)))
         if not n.dies and exe == n.exe:
-            cinder.update_state(lambda st: st.__setitem__("applier", 5))
+            cinder.update_state(lambda st: st.update(applier=5, applier_at=time.time()))
         return SimpleNamespace(pid=5, poll=lambda: 1 if n.dies else None)
     for name, value in {"CINDER_HOME": paths.home, "STATE_PATH": str(tmp_path / "launcher-state.json"), "load_config": lambda path=None: n.cfg,
                         "pick_build": lambda source, cfg: DISCORD, "updater_paths": lambda a, name: paths, "start_detached": start,
-                        "shutting_down": lambda: n.closing}.items():
+                        "shutting_down": lambda: n.closing, "WATCHER_SECS": 0.5, "with_progress": lambda title, text, fn, **k: fn()}.items():
         monkeypatch.setattr(cinder, name, value)
     monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
     stage = lambda *a, **k: {"version": "2.0.0", "build": "2.0.0", "payload": {"install.ps1": "the script"}}   # noqa: E731
@@ -492,8 +492,95 @@ def test_discord_closed_and_opened_again_at_once(new, monkeypatch, click, rc):
     assert not {"applier", "update_wish"} & set(cinder.load_state())
 
 
+@pytest.mark.parametrize("asked", [False, True])
+def test_nobody_waits_for_an_install_that_hangs(new, monkeypatch, asked):
+    """Discord opens without Cinder then, with its note, and not once more when the install ends after all. asked: somebody
+    had asked it for Discord before."""
+    note, stock = [], []
+    monkeypatch.setattr(cinder, "message_box", lambda text, *a, **k: note.append(text))
+    monkeypatch.setattr(cinder, "open_discord", lambda a, exe: stock.append(exe))
+    monkeypatch.setattr(cinder, "show_window", lambda *a, **k: None)
+    monkeypatch.setattr(cinder, "with_progress", lambda title, text, fn, **k: fn())
+    monkeypatch.setattr(cinder.buildinfo, "pick_version", lambda source: DISCORD)
+    monkeypatch.setattr(updater, "wait_pid", lambda pid: None)
+    new.procs = {os.getpid(): new.exe}
+
+    def install(*a):
+        updater.write_json(new.paths.state, {**new.state(), "state": "applying"})
+        assert not asked or cinder.installing_now(new.a) and not stock
+        cinder.update_state(lambda st: st.__setitem__("applier_at", st["applier_at"] - cinder.HANG_SECS))
+        assert cinder.installing_now(new.a) and len(stock) == len(note) == 1 and "without Cinder this time" in note[0]
+        return 0, False
+    monkeypatch.setattr(updater, "_apply", install)
+    cinder.apply_update(SimpleNamespace(apply_update="2.0.0", wait_pid=1, restart=asked, discord_build="2.0.7", roll_back=False, if_missing=False))
+    assert stock and new.started == [(new.app, ["--watch"])] and not {"applier", "applier_at", "update_wish"} & set(cinder.load_state())
+
+
+@pytest.mark.parametrize("what", ["--stock", "--gate-only", "the state can't be saved", "not on the PC any more"])
+def test_who_does_not_wait_for_an_install(new, monkeypatch, what):
+    """Discord without Cinder opens as asked for; and a wish that can't be written down is none, so that start goes on."""
+    monkeypatch.setattr(cinder, "show_window", lambda *a, **k: pytest.fail("a window"))
+    new.procs = {5: new.exe} if what != "not on the PC any more" else {}
+    cinder.update_state(lambda st: st.update(applier=5, applier_at=time.time()))
+    new.a.stock, new.a.gate_only = what == "--stock", what == "--gate-only"
+    if what == "the state can't be saved":
+        monkeypatch.setattr(cinder, "save_state", lambda st, path=None: None)
+    assert not cinder.installing_now(new.a) and "update_wish" not in cinder.load_state()
+
+
+def test_a_wish_that_was_taken_at_once_is_one(new, monkeypatch):
+    shown, save = [], cinder.save_state
+    monkeypatch.setattr(cinder, "show_window", lambda *a, **k: shown.append(1))
+    new.procs = {5: new.exe}
+    cinder.update_state(lambda st: st.update(applier=5, applier_at=time.time()))
+    monkeypatch.setattr(cinder, "save_state", lambda st, path=None: save({k: v for k, v in st.items() if k not in ("applier", "update_wish")}, path))
+    assert cinder.installing_now(new.a) and shown
+
+
+def test_the_watcher_ends_as_soon_as_the_install_runs(new, monkeypatch):
+    monkeypatch.setattr(cinder, "ask_paused_update", lambda *a: pytest.fail("a question"))
+    began = time.monotonic()
+    assert cinder.update_round(new.a, {}, DISCORD) == "exit" and goes_in(new) and time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize("why", ["agreed", "held off", "Discord is open again"])
+def test_a_click_right_after_closing_waits_for_the_watcher(new, monkeypatch, why):
+    """The watcher looks every 5 seconds. A click before that gets the new Cinder too, and nobody else waits."""
+    click, watcher, did, shown = 8, 77, [], []
+    monkeypatch.setattr(cinder, "WATCHER_SECS", 6)
+    monkeypatch.setattr(cinder, "show_window", lambda title, exe=None: shown.append(exe))
+    new.procs = {click: new.app, watcher: new.app}
+    if why == "held off":
+        updater.write_json(new.paths.state, {**new.state(), "retry_after": time.time() + 60, "retry_for": "2.0.0"})
+    new.a.was_open = why == "Discord is open again"
+    ready = threading.Event()
+
+    def watch():
+        with cinder.single_instance(os.path.join(new.paths.home, "watch.lock"), timeout=0):
+            did.append(cinder.closed_for_update(new.a, new.state()))   # (the click is a Cinder.exe like any other so far)
+            ready.set()
+            time.sleep(1.5)
+            did.append(cinder.closed_for_update(new.a, new.state()))
+            if did[-1]:
+                did.append(cinder.update_round(new.a, {}, DISCORD))
+                new.procs = {click: new.app, 5: new.exe}
+    t = threading.Thread(target=watch, daemon=True)
+    monkeypatch.setattr(cinder.os, "getpid", lambda: watcher if threading.current_thread() is t else click)
+    t.start()
+    assert ready.wait(5)
+    began = time.monotonic()
+    goes = cinder.install_before_start(new.a, [])
+    took = time.monotonic() - began
+    t.join(10)
+    if why == "agreed":
+        assert goes and did == [False, True, "exit"] and shown == [new.exe] and goes_in(new) and 1 < took < 6
+    else:
+        assert not goes and not new.started and not shown and took < 1
+    assert "update_click" not in cinder.load_state()
+
+
 def test_a_wish_from_an_install_that_was_killed_opens_nothing_later(new, monkeypatch):
-    cinder.update_state(lambda st: st.update(update_wish=time.time() - 60, applier=7))
+    cinder.update_state(lambda st: st.update(update_wish=time.time() + 60, applier=7))     # (the clock was set back since)
     monkeypatch.setattr(updater, "_apply", lambda *a: (0, False))
     monkeypatch.setattr(updater, "wait_pid", lambda pid: None)
     monkeypatch.setattr(cinder, "with_progress", lambda *a, **k: pytest.fail("a window"))

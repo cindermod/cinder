@@ -1145,13 +1145,14 @@ def _discord_among(paths, used):
 # ---------------------------------------------------------------- the watcher's round
 
 def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, procs=None, now=None,
-         handoff_wait=10, ask=None):
+         handoff_wait=10, ask=None, runs=None, clicks=lambda: ()):
     """One round of the watcher. Returns "exit" when the watcher must stop (the applier runs).
     discord_build: the current Discord build, also while Cinder is paused for it.
     ask(approval): asks the user, while Cinder is paused for that build, whether to install a
     release that supports it (stock Discord has no Updater page to ask with). approval is
     approval_of(): {"version", "build", "discord"}; a yes comes back as an "install" request that
-    names the same three, and counts only while they still match."""
+    names the same three, and counts only while they still match.
+    clicks(): starts of Cinder that only wait for this update to go in (their pids): they don't keep it from that."""
     now = time.time() if now is None else now
     if handoff_rollback(paths, start, my_pid, handoff_wait, now, procs):
         return "exit"
@@ -1290,11 +1291,11 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None
     if held_off(st, version, now) and not st.get("restart"):
         return None   # a transient failure: try again later (or now, when the user asks to restart)
-    if busy(paths, procs, ignore={my_pid}):
+    if busy(paths, procs, ignore={my_pid, *clicks()}):
         return None   # Discord with Cinder is open: it goes in once it closes
     if not _ready_to_install(paths, st, version, installed_build(paths), discord_build):
         return None
-    return hand_over(paths, st, version, discord_build, start=start, my_pid=my_pid, now=now, handoff_wait=handoff_wait)
+    return hand_over(paths, st, version, discord_build, start=start, my_pid=my_pid, now=now, handoff_wait=handoff_wait, runs=runs)
 
 
 def forget_restart(paths):
@@ -2053,7 +2054,7 @@ def _apply(paths, version, run, procs, discord_build):
         _remember(st)
         if rc == EXIT_IN_USE:
             not_a_try(st, version)
-            opened = bool(busy(paths, procs))
+            opened = _discord_among(paths, busy(paths, procs))   # (not a Cinder.exe that is about to end)
         if rc != EXIT_IN_USE or opened:
             st.pop("in_use", None)
         if not back:

@@ -576,6 +576,19 @@ def test_an_old_build_in_use_without_discord_waits_between_the_tries():
             now += every + 1
 
 
+def test_a_cinder_that_is_about_to_end_is_no_open_discord():
+    """Else nobody opens Discord after it."""
+    h, w = _staged_home()
+    app = os.path.join(h.paths.app, "Cinder.exe")
+    for name, opens in ((app, True), (os.path.join(h.paths.builds, "x", "Discord.exe"), False)):
+        procs = {}
+        with mock.patch.object(updater, "_warn", lambda *a: None):
+            assert updater.apply_update(h.paths, "0.15.0", run=lambda c: procs.update({42: name}) or updater.EXIT_IN_USE, start=h.start, procs=procs,
+                                        restart=True, discord_build="2.0.7") == 1
+        assert h.started == [(app, ["--watch"]), *([(app, [])] if opens else [])]
+        h.started.clear()
+
+
 def test_a_release_given_up_leaves_no_retry_window():
     h, w = _staged_home()
     assert updater.apply_update(h.paths, "0.15.0", run=lambda cmd: updater.EXIT_REPORTED, start=h.start, procs={},
