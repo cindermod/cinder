@@ -32,6 +32,8 @@ const KNOWN = {
     "core/import_vencord.cpp": ['*problem ? problem : "Cinder\'s plugins are off"'],
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
         "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
+        // names of features ("text.dmRow", "hook.PinDMs"), from the code
+        'no.empty() ? "none" : no.c_str()', "missing.c_str()",
         // what core/log_clean.h made of a request's route
         "route.c_str()",
         // storeSizes() of cinder/stores.js: how many users, members, messages there are
@@ -50,7 +52,7 @@ const KNOWN = {
     "core/symbols.cpp": ["name", "what", "r.batch.c_str()", "alone.c_str()", "failed.c_str()", "partners.c_str()"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
         'str_of(st, "latest", "?").c_str()'],
-    "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date"],
+    "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date", "cinder_release()"],   // (Discord's version number)
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],

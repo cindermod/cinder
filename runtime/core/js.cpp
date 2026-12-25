@@ -60,7 +60,12 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #ifndef CINDER_QJS_COMMIT
 #define CINDER_QJS_COMMIT "unknown"
 #endif
+#include "core/phoenix_version.h"
 #include "core/platform.h"
+#include "core/symbols.h"
+#ifdef __linux__
+#include <unistd.h>
+#endif
 #include "core/js_budget.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
@@ -70,6 +75,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/flux_slices.h"
 #include "core/gateway_events.h"
 #include "core/user_plugins.h"
+#include "core/features.h"
 #include "core/plugin_notes.h"
 #include "core/health.h"
 #include "core/file_writer.h"
@@ -96,11 +102,15 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+#ifdef __linux__
+void modal_redraw_later();           // ui/modal.cpp
+#endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
 bool click_actions_on();                                           // ui/click_actions.cpp
 bool click_actions_drop_key_commands();                            // ui/click_actions.cpp
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
+bool nav_menus_has(const char* menu);                              // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
@@ -336,14 +346,15 @@ int interrupt_handler(JSRuntime*, void*) {
 
 // Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
 // undefined/null or on error).
-std::string call_cinder(const char* fn, std::initializer_list<std::string> args, bool* threw = nullptr) {
+// own: call this function instead of what __cinder has under that name now.
+std::string call_cinder(const char* fn, std::initializer_list<std::string> args, bool* threw = nullptr, JSValueConst own = JS_UNDEFINED) {
     if (g_mu.dead()) {   // after a fault: failed, so a caller with a safe default uses that
         if (threw) *threw = true;
         return {};
     }
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
-    JSValue f = JS_GetPropertyStr(g_ctx, cinder, fn);
+    JSValue f = JS_IsUndefined(own) ? JS_GetPropertyStr(g_ctx, cinder, fn) : JS_DupValue(g_ctx, own);
     std::vector<JSValue> argv;
     for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
     JSValue r = js_inside(g_mu, [&] { return JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data()); });
@@ -754,12 +765,16 @@ JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) 
     return JS_FALSE;
 #endif
 }
-// serverMenus(): whether this platform's Cinder can add to the menu of a server (ui/nav_menus.cpp; Windows
-// only for now).
-JSValue n_server_menus(JSContext*, JSValueConst, int, JSValueConst*) {
+// serverMenus(): whether plugins can add to the menu of a server here (ui/nav_menus.cpp; not on macOS yet). On Linux
+// once its hook is in.
+JSValue n_server_menus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #ifdef _WIN32
+    (void)ctx;
     return JS_TRUE;
+#elif defined(__linux__)
+    return JS_NewBool(ctx, nav_menus_has("guild"));
 #else
+    (void)ctx;
     return JS_FALSE;
 #endif
 }
@@ -1091,16 +1106,23 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_TRUE;
 }
 
-// __native.decorationsChanged(): what decorators show changed (e.g. a presence, for
+// __native.decorationsChanged(canWait): what decorators show changed (e.g. a presence, for
 // PlatformIndicators). The native caches of decorator answers (message headers, member and DM rows)
 // drop what they hold, and Phoenix's windows draw again, so rows update without a hover or click.
+// canWait (presences): an idle Phoenix on Linux isn't woken for each of them, only every few seconds.
 // Not when no row has ever asked for a decoration: on a build without those hooks (Linux) presences,
 // which come several times a second in a big server, would redraw everything for nothing.
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
-JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
+JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     g_deco_gen.fetch_add(1);
-    if (g_deco_asked.load()) native_page_request_redraw();
+    if (!g_deco_asked.load()) return JS_UNDEFINED;
+#ifdef __linux__
+    if (argc > 0 && JS_ToBool(ctx, argv[0]) > 0) { modal_redraw_later(); return JS_UNDEFINED; }
+#else
+    (void)ctx, (void)argc, (void)argv;
+#endif
+    native_page_request_redraw();
     return JS_UNDEFINED;
 }
 
@@ -1121,7 +1143,9 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. "safe": plugins and themes are off for this start (core/safe_mode.h), "asked" or "crashed". Nothing about the account or the user is in it.
+// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. "safe": plugins and themes are off for this start (core/safe_mode.h), "asked" or "crashed".
+// "states": what the installs came to (core/features.h), once they ran.
+// "clientVersion": the version of the Phoenix it runs in (core/phoenix_version.h), only when it is known. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -1147,8 +1171,19 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const char* arch = "unknown";
 #endif
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
+    std::string program;
+#ifdef __linux__   // there the symbol map's name for the build doesn't say the version
+    char at[4096];
+    if (const ssize_t n = readlink("/proc/self/exe", at, sizeof at); n > 0 && (size_t)n < sizeof at) program.assign(at, (size_t)n);
+#endif
+    if (const std::string v = phoenix_version(cinder_build(), program); !v.empty()) s += ", \"clientVersion\": \"" + v + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
+    if (const auto features = cinder_features::states(); !features.empty()) {
+        json states = json::object();
+        for (const auto& [id, f] : features) states[id] = f.state;
+        s += ", \"states\": " + states.dump();
+    }
     if (cinder_safe_start()) s += cinder_safe_mode() == SafeMode::Crashed ? ", \"safe\": \"crashed\"" : ", \"safe\": \"asked\"";
 #if defined(_M_ARM64)
     // Windows ARM64: Phoenix's hooks come one part at a time (platform/win_arm64, CINDER_ARM64_HOOKS).
@@ -1555,8 +1590,13 @@ const char* arm64_off_of(const json& p) {
 // What describe() says about Cinder's own plugins, asked before any file of the user's runs: such a file can change the
 // function, or keep it from ending (userplugins::Loader::page).
 json g_own_plugins;
+JSValue g_host_ready = JS_UNDEFINED;   // Cinder's own hostReady, for plugins_lack (kept for as long as Discord runs)
 void describe_own_plugins() {
     JsScope one(10000);
+    JSValue global = JS_GetGlobalObject(g_ctx), cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
+    g_host_ready = JS_GetPropertyStr(g_ctx, cinder, "hostReady");
+    JS_FreeValue(g_ctx, cinder);
+    JS_FreeValue(g_ctx, global);
     g_own_plugins = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
     if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) g_user_plugins.own.insert(json_str(p, "name", ""));
     else vp_log("js: the list of Cinder's own plugins failed, so only the files that ran tell which plugins are the user's");
@@ -1956,6 +1996,48 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file, const ch
     return true;
 }
 
+// The hooks have gone in or not: what each plugin lacks here goes on its page, and one that can do nothing is off for
+// as long as this Discord runs. Its saved choice stays.
+static void plugins_lack() {
+    const auto features = cinder_features::states();
+    if (features.empty()) return;   // (macOS: its installs don't say what they came to yet)
+    JsScope js(3000);
+    const uint64_t t0 = plat::now_ms();
+    const json lacks = json::parse(json_from_js(call_cinder("hostReady", {}, nullptr, g_host_ready)), nullptr, false);
+    json report = json::array();
+    int off = 0, part = 0;
+    auto text = [](const std::string& t) { return t.empty() ? nullptr : keep(t); };
+    // Files of the user's ran by now, so what comes back is taken with care: an entry that isn't what is expected is left
+    // out (an exception that nobody catches here ends Discord), whose plugin it is comes from the core's own list, and so
+    // does which one may lose its switch (cinder_switch_may_go).
+    if (lacks.is_array()) for (const json& p : lacks) {
+        const std::string name = json_str(p, "name", ""), note = json_str(p, "note", "");
+        std::string why = json_str(p, "off", "");
+        const auto it = std::find_if(g_js_plugins.begin(), g_js_plugins.end(), [&](const JsPlugin& j) { return j.name == name; });
+        if (!cinder_switch_may_go(it != g_js_plugins.end() && it->required, cinder_plugin_blocked(name.c_str()))) why.clear();
+        if (name.empty() || (why.empty() && note.empty())) continue;
+        cinder_plugin_lacks(name, text(why), text(json_str(p, "part", "")), text(note));
+        if (!why.empty()) cinder_plugin_block(name), off++;
+        else part++;
+        if (!g_user_plugins.own.count(name)) continue;
+        json one = {{"name", name}, {"on", json_bool(p, "on", false)}};
+        one[why.empty() ? "lacks" : "off"] = why.empty() ? note : why;
+        report.push_back(std::move(one));
+    }
+    if (lacks.is_array()) cinder_health_plugins(report.dump(-1, ' ', false, json::error_handler_t::replace));
+    else vp_log("features: what the plugins lack here is not known, the list failed");   // (never "nothing": cinder --status says it)
+    std::string no, missing;
+    for (const auto& [id, f] : features)
+        if (f.state != "yes") {
+            std::string& to = f.state == "no" ? no : missing;
+            to += (to.empty() ? "" : ", ") + id;
+        }
+    if (missing.empty()) vp_log("features: every part that Cinder has for this platform is in");   // (tools/startcheck.py)
+    else vp_log("features: not in this version of Discord: %s", missing.c_str());
+    vp_log("features: not on this platform yet: %s", no.empty() ? "none" : no.c_str());
+    vp_log("features: %d plugin(s) can do nothing here and have no switch, %d work in part (%llu ms)", off, part, (unsigned long long)(plat::now_ms() - t0));
+}
+
 // messageMenus' answer for a message, and g_js_runs as it was then. A plugin whose patch takes longer than the budget
 // loses its items, the ones behind it are asked with a budget of their own.
 static std::string ask_message_menus(const std::string& message, uint64_t& runs) {
@@ -2003,6 +2085,13 @@ void cinder_js_start() {
         std::string s = std::to_string(id);
         post([s] { call_cinder("paneChannel", {s}); });
     });
+#ifdef __linux__
+    // Where Phoenix says you are, also when that has no chat (platform/linux/open_channel.cpp).
+    { extern void open_channel_listen(void (*)(uint64_t)); open_channel_listen([](uint64_t id) {
+        std::string s = id ? std::to_string(id) : std::string();
+        post([s] { call_cinder("openChannel", {s}); });
+    }); }
+#endif
     // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
     // sync; a READY that arrives meanwhile (or since the plugins were loaded) waits for every plugin
     // to start (g_startup), rather than being rewritten by the few started so far. The message menu
@@ -2024,6 +2113,7 @@ void cinder_js_start() {
     uint64_t t0 = plat::now_ms();
     vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
            (unsigned long long)(t0 - g_loaded_ms));
+    plugins_lack();
     g_startup.begin();
     sync_plugins();
     g_startup.end();

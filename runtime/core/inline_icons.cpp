@@ -23,6 +23,7 @@
 //     (capacity at +0x30: < 2 = inline, length = capacity; else +0x20 ptr, +0x28 len).
 //   LineLayout (Arc + 0x10): +0x08 runs ptr, +0x10 runs len (0x20 each: +0x08 glyphs ptr, +0x10 len),
 //     +0x20 font size, +0x24 width. Glyph (0x18): +0 x f32, +8 byte index usize.
+#include "core/features.h"
 #include "core/session_marker.h"
 #include "core/image_policy.h"
 #include "core/inline_icons.h"
@@ -403,6 +404,9 @@ bool g_line_colours = false;   // every painted line, rich text spans too, passe
 
 #ifdef __linux__
 bool inline_line_colours() { return g_line_colours; }
+bool inline_pictures_on() { cinder_feature_none(); return g_paint_image != nullptr; }   // (no decoder yet: inline_icons_init)
+#else
+bool inline_pictures_on() { return g_paint_image || (cinder_symbol_opt("paint_image"), false); }   // (names it for core/features.h)
 #endif
 
 bool inline_icons_init(uint8_t* exe) {
@@ -505,6 +509,35 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
     if (tip_slot >= 0) selector(m, tip_slot);
     m += "\xE2\x80\x89";             // THIN SPACE
     return m;
+}
+
+bool inline_icons_spoken(std::string& text) {
+    std::string out;
+    size_t kept = 0;   // up to here the text is in out
+    const auto* t = (const uint8_t*)text.data();
+    const size_t n = text.size();
+    for (size_t i = 0; i + 7 <= n; i++) {
+        size_t len;
+        bool img, fit, room;
+        int tip;
+        uint32_t generation;
+        if (marker_at(t, n, i, &len, &img, &fit, &tip, &room, &generation) < 0) continue;
+        out.append(text, kept, i - kept);
+        if (tip >= 0 && tip < g_tip_count.load(std::memory_order_acquire)) {
+            const std::string& name = *g_tips[tip];
+            size_t fits = (std::min)(name.size(), len - 2);   // two spaces and the name in the marker's place
+            while (fits < name.size() && fits && ((uint8_t)name[fits] & 0xC0) == 0x80) fits--;   // a whole character
+            if (!out.empty() && out.back() != ' ') out += ' ';
+            out.append(name, 0, fits);
+            if (fits && i + len < n && t[i + len] != ' ') out += ' ';
+        }
+        kept = i + len;
+        i = kept - 1;
+    }
+    if (!kept) return false;
+    out.append(text, kept, n - kept);
+    text = std::move(out);
+    return true;
 }
 
 namespace {

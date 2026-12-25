@@ -22,7 +22,7 @@ each of them:
 | What a user sees when something is off | log lines; `--doctor` on all three (#303) for the install; `cinder --status` on Linux only, and it misses ≈24 off items | every off feature and affected plugin listed in the app and in `--status` on all OSes |
 | A Vencord plugin, unedited, loads in Cinder | ≈ 92 of 188 | ≥ 130 of 188, with a warning for each part Phoenix can't do |
 | A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
-| Updating Cinder | Windows: the Updater page, with rollback (#108, #130). Linux and macOS: from outside the app | in-app updater with release notes; Discord pins follow it |
+| Updating Cinder | Windows and Linux: the Updater page, with rollback (#108, #130). macOS: from outside the app | in-app updater with release notes; Discord pins follow it |
 | Getting Cinder | Linux: one-line `install.sh` and the `.deb`, from a release built by hand. Windows and macOS: GUI installers and `install.ps1`, built by hand. `tools/release.py` drafts a GitHub release from collected builds | a GitHub release per version for Linux, macOS and Windows, built by CI, each artifact with LICENSE and THIRD_PARTY_NOTICES; the installers on all three OSes take Phoenix from Discord's pinned, hash-checked builds and handle Discord's update gate |
 
 v1 stays GPL-3.0-or-later, keeps the Vencord credit, and ships LICENSE and THIRD_PARTY_NOTICES.md in
@@ -86,18 +86,15 @@ Milestones overlap; within each, items are in priority order.
 
 ### M2. Platform parity (the largest block)
 
-- **Linux**: the runtime is there and the finders are missing. 159 of Windows' 230
-  symbols have no Linux finder (Linux declares 89, macOS 132). The largest gaps, by
-  `cinder_symbols.GROUPS`, are: native plugins 53, navigation menus 30, inline decorations 13,
-  notices 7, plugin element sites 7, native pages 7, plugin element clicks 5, REST 5, message menu 4. Navigation
-  itself works on Linux through Phoenix's discord:// handler (#98). Order by how many plugins each
+- **Linux**: the runtime is there and some finders are missing. The largest gaps, by
+  `cinder_symbols.GROUPS`, are the native plugins, inline decorations, notices and the composer. Navigation
+  itself works on Linux through Phoenix's discord:// handler (#98). Plugin items in the message menu and the
+  other right-click menus, toasts and clicks on messages are done. Order for the rest, by how many plugins each
   group unblocks:
-  1. message and other context menus;
-  2. toasts and notices;
-  3. message and member decorations, header and accessories;
-  4. composer (drafts, insert text, slash commands);
-  5. message clicks and the hover bar;
-  6. the native-plugin pipeline (11 plugins).
+  1. message and member decorations, and the message header;
+  2. composer (drafts, insert text, slash commands);
+  3. notices, the hover bar and menus that a plugin opens itself;
+  4. the native-plugin pipeline (11 plugins).
 
   Some Linux functions are inlined, so they need new hook points: `gateway_ws_next` (instant
   inject) and `WrappedLine::paint`. Paint-time recolour also needs a
@@ -163,7 +160,7 @@ works on one OS is marked so in PROGRESS.md.
   - the prompt when Discord's update gate blocks a build.
   Each takes Phoenix only from Discord's URLs as pinned and hash-checked in `compat.json`.
 - In-app updater: check, notes, update on restart, Discord pin alongside.
-  *Status:* done on Windows (#90, #108, #130). On Linux it is #206 and #207; macOS is still to do.
+  *Status:* done on Windows (#90, #108, #130) and Linux; macOS is still to do.
 - Health in the UI: the Cinder page shows what's off on this build, and the plugin list marks
   plugins that can't work here, with the reason.
 - Plugin list: search on tags and search terms, New, User plugins and Favourites filters, more info.

@@ -21,10 +21,11 @@ into maps/, with --clean-older-than delete the packages and run folders in work/
 (ownfolder.clean: only whole folders with this tool's marker; without it nothing is ever deleted), write
 last-run.json.
 
-Exit codes: 0 all went well (last-run.json says how many maps wait for a signature); 1 a target failed or a
-map is experimental (a finder needs fixing); 2 this user has the signing key, or the command has an option
-the job doesn't have; 3 another run holds the lock; 4 the run itself stopped with an error (fetch raised, the
-disk filled up, ...) or last-run.json couldn't be written. Whatever happens, last-run.json is attempted.
+Exit codes: 0 all went well (last-run.json says how many maps wait for a signature); 1 a target failed, a
+map is experimental (a finder needs fixing), or a Linux build has no map because cinder-scan isn't here; 2 this
+user has the signing key, or the command has an option the job doesn't have; 3 another run holds the lock; 4 the
+run itself stopped with an error (fetch raised, the disk filled up, ...) or last-run.json couldn't be written.
+Whatever happens, last-run.json is attempted.
 """
 import argparse
 import json
@@ -89,7 +90,7 @@ def _steps(root, maps, work, cinder_min, channels, platforms, fetch, log, summar
     for name, what in results:
         summary["targets"][name] = what
         log(f"{name}: {what}")
-        if what == "experimental" or what.startswith("failed"):
+        if what == "experimental" or what.startswith("failed") or mp.mapplatforms.NO_SCANNER in what:
             code = max(code, 1)
     set_aside_experimental(maps, os.path.join(root, "experimental"))
     summary["waiting"] = [os.path.basename(p) for p, st in mp.unsigned_maps(maps) if st in mp.SIGNABLE]

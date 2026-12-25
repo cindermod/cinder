@@ -164,7 +164,7 @@ ok("lock: assertSealed throws here", refused.startsWith("refused"));
 }
 
 // ---- the files keep their promises
-const source = f => fs.readFileSync(path.join(HERE, f), "utf8");
+const source = f => fs.readFileSync(path.join(HERE, f), "utf8").replace(/\r\n/g, "\n");     // (git may check out CRLF on Windows)
 const serverFiles = ["discord.mjs", "ws.mjs", "cert.mjs", "world.mjs", "check.mjs", "build5.mjs", "seal.mjs", "pictures.mjs", "proto.mjs"];
 const WAYS_OUT = /\bfetch\(|\b(?:https?|net|tls)\.(?:request|get|connect|createConnection)\(|new WebSocket|node:(?:net|https|dns|dgram|http2)|child_process/;
 check("the server has no way to open a connection", serverFiles.filter(f => WAYS_OUT.test(source(f))), []);

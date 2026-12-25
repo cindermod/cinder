@@ -26,6 +26,7 @@
 //
 // Adding only: hiding stock items would need their drop glue, which is not known. The menus are
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
+#include "core/features.h"
 #include "core/symbols.h"
 #include "core/context_menu.h"
 #include "core/menu_items.h"
@@ -914,6 +915,7 @@ bool learn_chain() {
     return true;
 }
 
+bool g_emoji_on = false;   // the emoji and sticker menu takes plugin items
 bool hook(Fn f, void* detour) {
     MH_STATUS st = MH_CreateHook(g_fn[f], detour, (void**)&g_orig[f]);
     if (st == MH_OK) st = cinder_enable_hook(g_fn[f], kDef[f]);
@@ -1018,6 +1020,7 @@ bool nav_menus_install() {
     if (list || (chain && records && g_item_b != 0x4b0)) {
 #endif
         menus++;
+        g_emoji_on = true;
         vp_log("menus: emoji menu: ready");
     } else {
         std::string lacks;
@@ -1045,3 +1048,21 @@ bool nav_menus_install() {
 // 2.0.101652; and there is no server or channel to open it in (phoenix_action_ready).
 bool nav_user_profile_ready() { return false; }
 bool nav_open_user_profile(uint64_t, void*, void*, void*) { return false; }
+
+// Whether a menu takes plugin items here (js/cinder.js's features "menu.<menu>"), and else the functions it lacks. After
+// the start's hooks were written.
+bool nav_menus_has(const char* menu) {
+    const std::string_view m = menu;
+    auto in = [](Fn f, bool made) {
+        if (!g_fn[f]) cinder_symbol_unchecked(kDef[f]);   // (names it for core/features.h)
+        return made && g_fn[f] && !cinder_hook_not_in(g_fn[f]);
+    };
+    auto built = [&](Fn f) { return in(f, g_orig[f] != nullptr); };
+    if (m == "user") return built(USER_BUILD);
+    if (m == "channel") return built(CHAN_BUILD) || built(GDM_BUILD);
+    if (m == "guild") return built(GUILD_BUILD);
+    if (m == "role") return in(ROLE_OPEN, g_role_open_orig != nullptr);
+    if (m == "expression") return g_emoji_on;
+    if (m == "element") return g_ok_a && (cinder_is_baseline() || cinder_symbol_unchecked("context_menu_open"));
+    return false;
+}

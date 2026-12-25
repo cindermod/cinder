@@ -18,38 +18,37 @@
 
 ## Get Cinder
 
-**Cinder is in testing.** The [install guide](https://cinder.inimi.dev/install) says which release is out.
-You can also build it from source if you have access to Phoenix, and
-[follow releases](https://github.com/cindermod/cinder/releases) on GitHub.
+**The first release is out for Windows.** Linux and Mac come later. Until then you can build Cinder there from source,
+if you have access to Phoenix.
 
-| Build from source | What works today |
-| --- | --- |
-| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes work. |
-| [Linux x86-64](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
-| [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
+**[Install on Windows](https://cinder.inimi.dev/install#windows-primary)** · Windows 11, 64-bit (x64) ·
+[What’s in it and what doesn’t work yet](https://github.com/cindermod/cinder/releases/latest)
 
-Windows ARM64, iOS and Android have no installable builds on this branch.
+The guide shows every step. It uses [the PowerShell command below](#install-with-powershell), which also gets Phoenix,
+Discord’s new desktop app, if you don’t have it.
 
-<details>
-<summary><strong>Installer commands</strong></summary>
+| System | Release | What works today |
+| --- | --- | --- |
+| Windows x64 | [Install](https://cinder.inimi.dev/install#windows-primary) or [build from source](docs/development.md#windows) | The widest plugin support, including custom menus. Themes work. |
+| Linux x86-64 | Not yet. [Build from source](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
+| Mac · Apple silicon | Not yet. [Build from source](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
-They work as soon as the [install guide](https://cinder.inimi.dev/install) shows a release for your system.
-These commands download and run an installer. You can read the [PowerShell](install/install.ps1)
-and [shell](install/install.sh) scripts first.
+Windows ARM64, iOS and Android have no release and no installable builds yet.
 
-**Windows** · PowerShell 5.1 or 7
+### Install with PowerShell
+
+Open the Start menu, type `PowerShell` and press Enter. Paste this command and press Enter again. You don’t need
+administrator rights.
 
 ```powershell
 irm https://cinder.inimi.dev/dl/install.ps1 | iex
 ```
 
-**Linux and macOS** · Terminal
+The command downloads and runs an installer, and gets Phoenix from Discord if it’s missing. You can read
+[the script](install/install.ps1) first. It works in PowerShell 5.1 and 7.
 
-```sh
-curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-```
-
-</details>
+Only if you already have Phoenix and opened it once: there’s also [an installer with a window](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe). It doesn’t
+download Phoenix.
 
 Cinder is an independent client mod based on [Vencord](https://github.com/Vendicated/Vencord).
 Discord didn’t make or endorse it. Using a modified client is against
@@ -124,8 +123,11 @@ Cinder has no usage tracking of its own. Before you turn on any plugin, it conta
   has updated, and every 6 hours for a corrected one. `CINDER_MAP_URL=off` turns it off.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix. On Windows, Cinder also asks every
   6 hours while Discord is open which version is the newest, or sooner when it got no answer or your version is too old.
+  On Linux, if the installer downloaded your Discord, Cinder asks for the newest version when yours has 3 days or less left,
+  has ended or doesn’t work with Cinder. It downloads a newer one after you say yes, or by itself with `cinder --updates auto`.
+  `cinder --updates off` turns both off.
 - GitHub, when you open the Windows installer window: it looks for a newer installer, and downloads it if you choose so.
-- PyPI, on Linux, only when the installer has to unpack Phoenix and finds nothing that can. It then gets Python’s `brotli`
+- PyPI, on Linux, only when Cinder or its installer has to unpack Phoenix and finds nothing that can. It then gets Python’s `brotli`
   package with pip, which also tells PyPI your Python version, system and processor type.
 
 These are plain downloads. The server sees your IP address, the name of the program and which file it asks for, and

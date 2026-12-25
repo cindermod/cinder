@@ -26,7 +26,7 @@ Last updated: 2026-12-23
 
 ## Plugins
 
-One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
+One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise; [docs/linux-plugins.md](docs/linux-plugins.md) has what each can do on Linux. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
 
 A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only plugins impossible. Cinder has drawn into Phoenix's UI for many such plugins since (CallTimer, ReplyTimestamp, SpotifyControls), so some of these may be worth a second look.
 
@@ -256,10 +256,10 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Official Discord left untouched | ✅ | Cinder patches a copy (Windows, macOS) or uses `LD_PRELOAD` (Linux) |
 | Windows installer | ✅ | `CinderInstaller.exe`: per user, no admin, Install / Repair / Update / Uninstall, keeps settings unless asked |
 | Windows launcher | ✅ | Rebuilds the patched copy when stale; offers stock Phoenix if patching fails |
-| Windows update watcher | ✅ | Started at sign-in (`--watch`), patches each Discord update as it installs |
+| Windows update watcher | ✅ | Runs while Discord is open (`--watch`), patches each Discord update as it installs |
 | macOS installer | ✅ | `CinderInstaller.dmg` (not notarized); "Open Cinder when Discord opens" takes over Dock, links and login item ([docs/mac-install.md](docs/mac-install.md)) |
 | macOS: stock and Cinder at once | ➖ | Should work (separate data folders), not tested yet |
-| Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--rescan`, `--update`, `--uninstall`) |
+| Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--links`, `--rescan`, `--update`, `--uninstall`) |
 | Linux: Phoenix builds | ⚠️ | The one of Discord's own package, followed through its updates (not checked live yet); else `install.sh` downloads Discord's build when there is none, and `install-linux.sh` needs one that is already there |
 | Sandbox test runs | ✅ | Windows Sandbox configs for offline test runs (`sandbox/`) |
 
@@ -332,10 +332,10 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Commit title checks | ✅ | `tools/commit-title.mjs`, a `commit-msg` hook, and review of PR titles |
 | Following Discord updates | ✅ | Each start (or the Windows watcher) repatches a new Phoenix build; Linux rescans it |
 | Updating Cinder on Windows | ✅ | Checks every 6 hours and asks before it installs; can also do it by itself or stay off. Goes back to the last version if the new one can't patch Discord |
-| Updating Cinder on Linux | ✅ | `cinder --update`; tells you about a new release when you open Discord. An install from a git checkout pulls and reinstalls |
+| Updating Cinder on Linux | ✅ | The Updater page or `cinder --update`; tells you about a new release when you open Discord. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
-| Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. Windows only so far |
-| Public release | ➖ | None yet, so there is nothing to update to. Until then, build from source ([docs/development.md](docs/development.md)) |
+| Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. On Windows and Linux; not on macOS yet |
+| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64. Linux and Mac come later; until then, build from source ([docs/development.md](docs/development.md)) |
 
 ## Known issues
 

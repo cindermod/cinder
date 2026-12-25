@@ -118,7 +118,7 @@ def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
               *(f"patcher/tests/test_linux_{n}.py" for n in linux)):
         kind = checks.tests()[t]
         assert [checks.why_not(t, kind, on) for on in ("linux", "windows", "mac")] == [None, "for Linux", "for Linux"], t
-        assert checks.wanted(t, checks.JOBS["linux-python" if kind == "py" else "linux"][1].split(","), False), t
+        assert checks.wanted(t, checks.JOBS["linux-python" if kind == "py" else "linux"][1].split(","), ""), t
     unix, windows = "install/tests/test_no_terminal.py", "launcher/tests/test_app_swap.py"
     assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
     assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
@@ -142,12 +142,47 @@ def test_a_file_for_one_system_is_listed():
     assert len(files) > 10 and [t for t in files if t not in checks.SYSTEM] == []
     assert for_one_system('import os\nif os.name == "nt":\n    raise unittest.SkipTest("x")\n')
     assert not for_one_system('import os\nif os.name == "nt":\n    import winreg\n\ndef test_a():\n    raise unittest.SkipTest("x")\n')
-    assert checks.wanted("patcher/tests/test_linux_discord.py", {"py"}, True)   # it asks sys.platform: the checks on Windows read it
+    assert checks.wanted("patcher/tests/test_linux_discord.py", {"py"}, "all")   # it asks sys.platform: the checks on Windows read it
+
+
+def test_every_launcher_test_runs_on_windows():
+    """The launcher and its updater are above all for Windows. Which words its tests use decides nothing."""
+    jobs = {name: job for name, job in checks.JOBS.items() if job[2]}
+    assert {on for on, _, _ in jobs.values()} == {"windows"}
+
+    def where(t):
+        return [name for name, (_, only, windows_py) in jobs.items() if checks.wanted(t, only.split(","), windows_py)]
+    ours = [t for t, kind in checks.tests().items() if kind == "py" and t.startswith("launcher/tests/")]
+    assert len(ours) > 20 and "launcher/tests/test_updater_stage.py" in ours
+    assert {t: where(t) for t in ours if where(t) != ["windows-launcher"]} == {t: ["windows-python"] for t in checks.WITH_THE_REST}
+    assert [t for t in ours if checks.why_not(t, "py", "windows") and checks.SYSTEM.get(t) in (None, "windows")] == []
+    assert checks.WINDOWS_TOO | checks.WITH_THE_REST <= set(checks.tests())            # no entry outlives its test
+    assert [t for t in sorted(checks.WINDOWS_TOO) if where(t) != ["windows-python"] or checks.why_not(t, "py", "windows")] == []
+    # every other one that differs there is in one of the two jobs, and in one only
+    assert [t for t, kind in checks.tests().items() if kind == "py" and len(where(t)) != checks.wanted(t, ["py"], "all")] == []
+
+
+def test_the_log_names_what_counts_as_the_same_everywhere(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+
+    def said(*args):
+        assert checks.main(["pick", "--files", "tools/checks.py", "--only", "py", *args]) == 0
+        return capsys.readouterr().out
+    parts = {p: set(re.findall(r"^  (\S+\.py)   \(", said("--windows-py", p), flags=re.M)) for p in ("launcher", "rest", "all")}
+    assert parts["launcher"] and parts["rest"] and parts["launcher"] | parts["rest"] == parts["all"] and not parts["launcher"] & parts["rest"]
+    assert f"\n{len(parts['rest'])} picked Python test files that differ on Windows are in the other part" in said("--windows-py", "launcher")
+    log, ran = said("--windows-py", "all"), parts["all"]
+    named = {f"{folder}/{n}" for folder, names in re.findall(r"^  the same everywhere, (\S+): (.*)$", log, flags=re.M) for n in names.split(", ")}
+    assert "patcher/tests/test_set_click.py" in named and not ran & named
+    assert ran | named == {t for t, kind in checks.tests().items() if kind == "py"}
+    assert f"\n{len(named)} picked Python test files are not for this run" in log
+    assert "the same everywhere" not in said() and "the same everywhere" not in said("--windows-py", "rest", "--only", "js")
+    assert checks.the_same(["launcher/tests/test_updater.py"]) == []
 
 
 def test_a_test_that_no_job_runs_is_red(monkeypatch, capsys):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    monkeypatch.setitem(checks.JOBS, "website", ("linux", "js", False))
+    monkeypatch.setitem(checks.JOBS, "website", ("linux", "js", ""))
     assert checks.main(["pick", "--files", "website/build.py"]) == 1
     assert "FAILED: website/test_site.py" in capsys.readouterr().out
 
@@ -156,9 +191,9 @@ def test_the_jobs_are_those_of_the_workflow():
     jobs = re.split(r"^  ([\w-]+):[^\n]*\n", checks.text(".github/workflows/checks.yml").split("\njobs:\n")[1], flags=re.M)
     found = {}
     for name, body in zip(jobs[1::2], jobs[2::2]):
-        for only, windows_py in re.findall(r"checks\.py run --base \S+ --only (\S+)( --windows-py)?", body):
+        for only, windows_py in re.findall(r"checks\.py run --base \S+ --only (\S+)(?: --windows-py (\w+))?", body):
             assert name not in found
-            found[name] = ("windows" if "runs-on: windows" in body else "linux", only, bool(windows_py))
+            found[name] = ("windows" if "runs-on: windows" in body else "linux", only, windows_py)
         minutes = re.search(r"checks\.py run .*--within (\d+)", body)
         limit = re.search(r"timeout-minutes: (\d+)", body)
         assert name not in found or minutes and limit and int(minutes[1]) + 7 <= int(limit[1]), name    # time for the steps before it
@@ -388,8 +423,22 @@ def test_more_time_only_on_arm(monkeypatch):
         monkeypatch.setattr(checks.platform, "machine", lambda m=machine: m)
         assert checks.limit("launcher/tests/test_uninstall_last.py", 15) == minutes and checks.limit("tools/test_version.py", 15) == 15
     assert set(checks.LONGER_ON_ARM) <= set(checks.tests())
-    for within, limit in re.findall(r"within: (\d+), limit: (\d+)", checks.text(".github/workflows/nightly.yml")):
-        assert int(within) + 30 <= int(limit)    # time for the builds before it and the programs after it
+    for file, machines in (("nightly", 4), ("before-release", 2)):
+        times = re.findall(r"within: (\d+), limit: (\d+)", checks.text(f".github/workflows/{file}.yml"))
+        assert len(times) == machines
+        for within, limit in times:
+            assert int(within) + 30 <= int(limit)    # time for the builds before it and the programs after it
+
+
+@pytest.mark.parametrize("file, only", [("nightly", "matrix.name == 'windows-arm64'"), ("before-release", "runner.arch == 'ARM64'")])
+def test_windows_on_arm_builds_capstone_first(file, only):
+    """There is no ready one for it, and pip can't build it without the compiler's environment."""
+    job = next(j for j in re.split(r"\n(?=  [\w-]+:\n)", checks.text(f".github/workflows/{file}.yml")) if "windows-11-vs2026-arm" in j)
+    steps = job.split("\n      - ")
+    build = next(i for i, s in enumerate(steps) if "run: tools\\capstone_arm64.cmd" in s)
+    assert f"        if: {only}\n        shell: cmd\n" in steps[build] and "continue-on-error" not in steps[build]
+    assert steps[build + 1].startswith("name: Install packages\n") and "patcher/requirements-test.txt" in steps[build + 1]
+    assert "-r patcher/requirements-test.txt || exit /b 1" in checks.text("tools/capstone_arm64.cmd")
 
 
 def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
@@ -404,6 +453,7 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert built("linux", "runtime/test/linux_early_hooks_test.cpp")   # it loads out/libcinder.so
     assert built("linux", "runtime/test/init_last_test.sh") and built("linux", "runtime/test/qjs_smoke.sh")
     assert not built("linux", "runtime/test/linux_minhook_test.sh")
+    assert checks.needs_build({"runtime/test/js_lacks_test.sh": 1}, ["docs/a.md"]) == (checks.system() == "linux")   # links out/obj
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
 
 

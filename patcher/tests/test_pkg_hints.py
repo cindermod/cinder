@@ -4,7 +4,7 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import hashlib, os, re, subprocess, sys, tempfile, unittest
+import hashlib, os, re, shutil, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -27,7 +27,8 @@ def stub_path(t, pm):
 
 
 def install_sh(path, script):
-    """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
+    """install.sh's functions (its last line, the call of main, left out), then script, under PATH, on a system
+    with a package manager of its own (a sandbox can have a read-only /usr; test_linux_needs.py has those)."""
     if os.name == "nt":
         raise unittest.SkipTest("runs install.sh with /bin/sh")
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
@@ -35,7 +36,7 @@ def install_sh(path, script):
     if entry != 'main "$@"':
         raise AssertionError("install.sh must end with the call of main")
     # The installer can exceed Linux's limit for a single argument to sh -c.
-    return subprocess.run(["/bin/sh", "-s"], input=lib + "\n" + script + "\n", capture_output=True, text=True,
+    return subprocess.run(["/bin/sh", "-s"], input=lib + "\nfixed_system() { :; }\n" + script + "\n", capture_output=True, text=True,
                           env={"HOME": os.environ["HOME"], "PATH": path}).stdout
 
 
@@ -50,10 +51,12 @@ def install_linux_sh(path):
 def test_package_hints_agree():
     """linux.py PKGS/INSTALL_CMD, install.sh (pkg_hint, the prerequisites offer) and install-linux.sh
     name the same packages and the same command for each package manager."""
+    import linux_needs
+    from unittest import mock
     if os.name == "nt":
         return   # (runs the shell scripts with /bin/sh)
     saved = os.environ.get("PATH", "")
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory() as t, mock.patch.object(linux_needs, "fixed_system", lambda: ""):
         for pm in PM_EXE:
             path = stub_path(t, pm)
             os.environ["PATH"] = path
@@ -61,9 +64,9 @@ def test_package_hints_agree():
                 assert linux.package_manager() == pm
                 for feature in ("dialog", "brotli"):
                     assert install_sh(path, f"pkg_hint {feature}") == linux.install_hint([feature]), (pm, feature)
-                for miss, features in ((" python3-venv", ["python", "venv"]),
+                for miss, features in ((" brotli", ["python", "brotli"]),
                                        (" python3 tar", ["python", "tar"]),
-                                       (" python3 python3-venv tar", ["python", "venv", "tar"])):
+                                       (" python3 brotli tar", ["python", "brotli", "tar"])):
                     got = install_sh(path, f"miss='{miss}'; preflight_cmds; printf '%s|%s' \"$h\" \"$pf_cmd\"")
                     hint, cmd = got.split("|")
                     want = linux.install_hint(features)
@@ -74,6 +77,18 @@ def test_package_hints_agree():
                 assert install_linux_sh(path) == linux.install_hint(["cxx", "node", "npm", "python", "cargo", "git"]), pm
             finally:
                 os.environ["PATH"] = saved
+
+
+def test_the_build_script_names_no_command_with_a_read_only_usr():
+    if os.name == "nt":
+        return
+    with tempfile.TemporaryDirectory() as t:
+        path = stub_path(t, "dnf")
+        for options, named in (("rw,relatime", True), ("ro,relatime", False)):
+            with open(os.path.join(path, "findmnt"), "w") as f:
+                f.write(f"#!/bin/sh\necho {options}\n")
+            os.chmod(os.path.join(path, "findmnt"), 0o755)
+            assert ("sudo dnf install" in install_linux_sh(path)) == named, options
 
 
 def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
@@ -116,16 +131,16 @@ def preflight_miss(t, want_phoenix, **tools):
     return install_sh(path, f"os=linux; want_phoenix={want_phoenix}; pf_missing; printf '%s' \"$miss\"")
 
 
-def test_venv_only_when_a_download_has_no_other_brotli_decoder():
+def test_brotli_only_when_a_download_has_no_other_decoder():
     cases = [
         # (download?, tools, what pf_missing reports)
-        ("1", dict(py_brotli=False, py_venv=False), " python3-venv"),
+        ("1", dict(py_brotli=False, py_venv=False), " brotli"),
         ("", dict(py_brotli=False, py_venv=False), ""),                  # no download: no decoder needed
         ("1", dict(py_brotli=True, py_venv=False), ""),                   # python3's brotli decodes it
         ("1", dict(py_brotli=False, py_venv=False, decoder="brotli"), ""),
         ("1", dict(py_brotli=False, py_venv=False, decoder="node"), ""),
         ("1", dict(py_brotli=False, py_venv=True), ""),                   # venv there: nothing to install
-        ("1", dict(python=False), " python3 python3-venv"),
+        ("1", dict(python=False), " python3 brotli"),
         ("", dict(python=False), " python3"),
     ]
     for want, tools, miss in cases:
@@ -133,9 +148,22 @@ def test_venv_only_when_a_download_has_no_other_brotli_decoder():
             assert preflight_miss(t, want, **tools) == miss, (want, tools)
 
 
-def test_a_late_discord_download_checks_for_venv_first():
+def test_the_same_file_is_known_without_cmp():
+    """Fedora's and Arch's small systems have no cmp: the user's own `discord` was then never saved and the install failed."""
+    with tempfile.TemporaryDirectory() as t:
+        path = fake_tools(t)
+        os.symlink(shutil.which("sha256sum") or shutil.which("shasum") or "none", os.path.join(path, "sha256sum"))
+        for name, text in (("a", "one"), ("b", "one"), ("c", "two")):
+            with open(os.path.join(t, name), "w") as f:
+                f.write(text)
+        out = install_sh(path, f"sha_cmd=sha256sum; cd '{t}'; for f in a b c none; do keep_same a $f && echo $f; keep_same none $f && echo no; done; "
+                               "sha_cmd=; keep_same a b && echo b; keep_same a c && echo no; sha_cmd=true; keep_same a b && echo no; :")
+        assert out == "a\nb\nb\n", out
+
+
+def test_a_late_discord_download_checks_for_brotli_first():
     """--check-update can download Discord too (install_offered, after "Update Discord"): the same
-    preflight runs before it, so a missing python3-venv stops it before the download, with the
+    preflight runs before it, so a missing brotli stops it before the download, with the
     command that installs it, not in the middle of unpacking."""
     with tempfile.TemporaryDirectory() as t:
         path = fake_tools(t, py_brotli=False, py_venv=False)
@@ -146,7 +174,7 @@ def test_a_late_discord_download_checks_for_venv_first():
                  "get_phoenix() { echo DOWNLOADED; }; say() { printf '%s\\n' \"$*\"; }; ")
         out = install_sh(path, f"{stubs} os=linux dry_run= gui=1 yes=1 want_phoenix= offers={offers} "
                                f"channel=stable state_dir={t}/state; install_offered 2>&1")
-        assert "DOWNLOADED" not in out and "python3-venv" in out, out
+        assert "DOWNLOADED" not in out and "Cinder needs: brotli." in out, out
 
 
 def test_the_brotli_venv_is_not_in_the_temp_folder():
@@ -173,6 +201,43 @@ def test_the_brotli_venv_is_not_in_the_temp_folder():
         assert not os.path.exists(os.path.join(work, "brotli-venv"))
     with tempfile.TemporaryDirectory() as t:
         assert install_sh(fake_tools(t, py_brotli=True), "brotli_python") == "python3"
+
+
+def test_the_module_from_pypi_is_one_known_file():
+    """Both copies take the same version by the same hashes, and pip runs no code to build it."""
+    import linux_discord
+    from unittest import mock
+    if os.name == "nt":
+        return
+    must = ["--only-binary", ":all:", "--require-hashes", "--no-deps", "-r"]
+    asked = []
+
+    def quiet(cmd, timeout=None):
+        if "venv" in cmd:
+            os.makedirs(cmd[-1])
+        if "pip" in cmd:
+            with open(cmd[-1]) as f:
+                asked.append((cmd, f.read()))
+        return 1 if "import brotli" in cmd else 0
+
+    with tempfile.TemporaryDirectory() as t:
+        with mock.patch.object(linux_discord, "_quiet", quiet), mock.patch.object(linux_discord.shutil, "which", lambda n: None):
+            linux_discord.decoder(os.path.join(t, "discord"))
+        path = fake_tools(t, py_brotli=False)
+        with open(os.path.join(path, "python3"), "w") as f:       # (its venv has a python that writes down what pip is asked)
+            f.write(f"""#!/bin/sh
+[ "$2" = venv ] || exit 1
+mkdir -p "$3/bin"
+printf '%s\\n' '#!/bin/sh' 'printf "%s " "$@" >"{t}/args"; for f in "$@"; do :; done; cat "$f" >"{t}/file"' >"$3/bin/python"
+chmod +x "$3/bin/python"
+""")
+        os.makedirs(os.path.join(t, "work"))
+        assert install_sh(path, f"work={t}/work state_dir={t}/state owned_default={t}/apps/phoenix dry_run=; brotli_python").endswith("/bin/python")
+        (cmd, wants), = asked
+        with open(os.path.join(t, "args")) as a, open(os.path.join(t, "file")) as f:
+            args, file = a.read().split(), f.read()
+    assert cmd[-6:-1] == must and args[-6:-1] == must, (cmd, args)
+    assert wants == file and re.fullmatch(r"brotli==[\d.]+( \\\n +--hash=sha256:[0-9a-f]{64}){7}\n", file), file
 
 
 def test_the_deb_needs_no_venv():
