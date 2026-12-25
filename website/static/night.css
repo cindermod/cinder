@@ -444,6 +444,7 @@ nav .install-link:hover { background:#ffd094 }
 .story section { margin-top:60px }
 .story h2 { margin-bottom:22px; font-size:clamp(1.7rem, 3vw, 2.2rem) }
 .story section p { margin-block:14px; max-width:67ch }
+.lead + p { margin-top:18px }
 .points { padding-left:20px; max-width:67ch }
 ul.points { list-style:disc }
 .points li { margin-block:12px }
