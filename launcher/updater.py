@@ -46,7 +46,8 @@ RETRY_EVERY = 1800   # after a failed check or download, or a failed install (tr
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
 IN_USE_TRIES = 5     # EXIT_IN_USE this often in a row without an open Discord: from then on only every IN_USE_EVERY
 IN_USE_EVERY = 6 * 3600
-LAUNCHER_ENDS = 10     # seconds an install waits for a Cinder.exe that is about to end, or still starts (less than leave_prev's wait)
+LAUNCHER_ENDS = 30     # seconds an install waits for a Cinder.exe that is about to end, or still starts (that can take 10 right after Windows started)
+NO_APP_ENDS = 10       # the same while app\ is missing: a click then starts app.prev, and the one of 1.0.0 waits 20 for app\ (leave_prev)
 START_AGAIN = (0.5, 1, 2)   # seconds between the tries to start Discord after an install, when Windows refuses it
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
@@ -1170,8 +1171,8 @@ def busy(paths, procs=None, ignore=()):
                   if pid not in ignore and any(os.path.normcase(os.path.abspath(p)).startswith(d) for d in dirs))
 
 
-def starts_end(*folders, clicks=lambda: ()):
-    """Just before a rename of folders: waits until no Cinder.exe runs from them, LAUNCHER_ENDS seconds at most.
+def starts_end(*folders, clicks=lambda: (), no_app=False):
+    """Just before a rename of folders: waits until no Cinder.exe runs from them, LAUNCHER_ENDS seconds at most (no_app: NO_APP_ENDS).
     A Cinder.exe that is still starting reads its code through its own path, piece by piece, so with the folder swapped under
     it, it breaks or mixes two releases. busy() was asked before app.new was copied, which takes seconds.
     It only waits. Whatever happens in here, the caller goes on: an update that was given up here could be given up each time,
@@ -1179,7 +1180,7 @@ def starts_end(*folders, clicks=lambda: ()):
     clicks(): starts of Cinder that only wait for this rename (their pids, leave_prev): waiting for them would be for nothing."""
     try:
         roots = tuple(os.path.normcase(os.path.abspath(d)) + os.sep for d in folders)
-        end = time.monotonic() + LAUNCHER_ENDS
+        end = time.monotonic() + (NO_APP_ENDS if no_app else LAUNCHER_ENDS)
 
         def there():
             return {pid for pid, p in process_paths().items() if pid != os.getpid() and os.path.normcase(os.path.abspath(p)).startswith(roots)}
@@ -1866,7 +1867,7 @@ def roll_back(paths, clicks=lambda: ()):
             _warn("app.prev is not put back: %s", e)
             return False
     with way_back(paths):
-        starts_end(paths.app, paths.prev, clicks=clicks)   # (before the first of the two: app\ is not missing meanwhile)
+        starts_end(paths.app, paths.prev, clicks=clicks, no_app=not moved)   # (before the first of the two: app\ is not missing meanwhile)
         if moved:
             _rename(paths.app, bad)
         try:
@@ -1907,7 +1908,7 @@ def copy_back(paths):
 def recover(paths, clicks=lambda: ()):
     """A swap cut short (power loss between the two renames): app missing, app.prev there."""
     if not os.path.isdir(paths.app) and os.path.isfile(os.path.join(paths.prev, "Cinder.exe")):
-        starts_end(paths.prev, clicks=clicks)   # (with app\ missing, a click on the shortcut starts app.prev)
+        starts_end(paths.prev, clicks=clicks, no_app=True)   # (with app\ missing, a click on the shortcut starts app.prev)
         _rename(paths.prev, paths.app)
         _warn("app was missing after an interrupted update: the previous release is back")
         return True

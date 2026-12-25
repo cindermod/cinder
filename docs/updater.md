@@ -288,8 +288,9 @@ The order is fixed, and each step can fail without leaving the user without Disc
    applier keeps a `RunOnce` entry of the current user (`CinderUpdate`, `CinderUpdate-ptb`,
    `CinderUpdate-canary`; no admin rights) that starts the downloaded copy with `--if-missing`. See
    "Cut short between the renames" below.
-   Right before the renames, here and when a release goes back, the applier waits up to 10 seconds for a
-   `Cinder.exe` that is still starting from the folder, as it reads its code from there while it starts.
+   Right before the renames, here and when a release goes back, the applier waits up to 30 seconds for a
+   `Cinder.exe` that is still starting from the folder, as it reads its code from there while it starts (right after
+   Windows started that can take 10 seconds). With `app` missing it is 10, as a click then waits for `app`.
 4. **Patch**: the new launcher builds the current Discord (`launcher.json` `paused` is lifted
    first when the release lists that build, and put back on a rollback). The patcher (#94, not the
    updater) builds into `phoenix-<ver>.partial` and swaps it in only when it is complete, so a
