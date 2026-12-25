@@ -24,21 +24,7 @@ desktop id (com.discord.libdiscord; --desktop-id ID for another, --desktop-id no
 menu alone). Entries they replace are kept and restored by --uninstall. With --desktop-id none
 discord:// links stay with whoever has them, unless --links on is given.
 
-The `cinder` launcher:
-  cinder [ARGS...]     start Discord with Cinder (ARGS, e.g. a discord:// link, go to Discord)
-  cinder --status      what is installed, for which Discord build, what was found
-  cinder --doctor      check what Discord and Cinder use on this system and say how to install what is missing
-  cinder --doctor --share (or --status --share)  print a support summary without paths or raw logs
-  cinder --phoenix P   use the Discord in the folder P from now on, and start it
-  cinder --links M     on or off: do discord:// links open in Discord with Cinder?
-  cinder --rescan      scan Discord again (normally automatic after a Discord update)
-  cinder --update      rebuild and reinstall from the checkout it was installed from
-  cinder --uninstall   remove the launcher and menu entries (settings stay; --purge removes them)
-  cinder --safe        start Discord with Cinder's plugins and themes off, this once (nothing saved changes)
-  cinder --stock       start Discord without Cinder, this once (nothing saved changes)
-  cinder --retry       forget crashes at start and failed scans, then start Discord with Cinder
-  cinder --update-now  a release install: check for a new Cinder now; it goes in at the next start
-  cinder --updates M   a release install: auto (install new releases), notify (default) or off
+The commands of the `cinder` launcher are in HELP below; `cinder ARGS...` starts Discord with Cinder and gives it ARGS.
 
 A release install (the one-line installer's) updates itself (linux_update.py, docs/updater.md):
 the launcher checks for a new release in the background every 6 hours, and a release that is
@@ -104,6 +90,28 @@ EXIT_SCAN_FAILED = 4   # --scan-only: cinder-scan ran and failed on this Discord
 EXIT_STOCK = 5         # --exited: Discord crashed at start once too often; start it without Cinder now
 EXIT_SAFE = 7          # --exited: start it again now with plugins and themes off
 EXIT_FOUND = 8         # --scan-only: Discord is gone, and the search found one that nobody has chosen
+# What `cinder --help` says to people who installed Cinder; main() adds the options for developers.
+HELP = """\
+Cinder adds plugins and themes to Discord's new app.
+
+Commands:
+  cinder                       open Discord with Cinder
+  cinder --status              show what is installed and if Discord starts with Cinder
+  cinder --doctor              check what Discord and Cinder need on this computer
+  cinder --doctor --share      print a report for a bug report, without paths or names
+  cinder --safe                open Discord with plugins and themes off, this once
+  cinder --stock               open Discord without Cinder, this once
+  cinder --retry               try again with Cinder after crashes or a failed scan
+  cinder --phoenix FOLDER      use the Discord in this folder from now on, and open it
+  cinder --update              install the newest Cinder (in a source checkout: pull and rebuild)
+  cinder --update-now          download the newest Cinder; it goes in at the next start
+  cinder --updates MODE        new versions: auto (install), notify (only say so) or off
+  cinder --links on            open discord:// links with Cinder (off: no longer)
+  cinder --uninstall           remove Cinder and keep your settings
+  cinder --uninstall --purge   remove Cinder, your settings, themes and own plugins
+
+Quit Discord completely before --safe and --stock. Anything else after cinder, such as a
+discord:// link, goes to Discord."""
 # Crash at start (docs/updater.md "Crash loop"): the launcher runs Discord as its child and reports
 # how it ended (--exited). Gone within CRASH_SECS by a crash counts one crash for the stamp (this
 # Phoenix and this runtime); linux_crash.py says what CRASH_LIMIT in a row lead to. In the end Discord
@@ -3466,45 +3474,45 @@ def main():
             return 1
         return 0
 
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--phoenix", help="the Phoenix folder or an executable in it (default: see above); an installed "
-                    "Cinder uses it from then on")
-    ap.add_argument("--check-phoenix", action="store_true", help=argparse.SUPPRESS)   # install-linux.sh, before the build
-    ap.add_argument("--runtime", help="libcinder.so to install or load (default: the installed one, else "
-                    "runtime/out/libcinder.so of this checkout)")
-    ap.add_argument("--install", action="store_true", help="install Cinder for this user")
-    ap.add_argument("--dev", action="store_true", help="with --install: load the checkout's build directly")
-    ap.add_argument("--desktop-id", help="with --install: the desktop id whose menu entry and discord:// handler "
-                    f"Cinder takes over (default {DEFAULT_DESKTOP_ID}; 'none': leave them alone)")
-    ap.add_argument("--links", choices=("on", "off"), help="open discord:// links in Discord with Cinder, or leave them "
-                    "to the app that had them (with --install: without it, on unless --desktop-id is none)")
-    ap.add_argument("--bindir", help="with --install: where the `cinder` launcher goes (default ~/.local/bin)")
-    ap.add_argument("--uninstall", action="store_true", help="remove the launcher and menu entries")
-    ap.add_argument("--purge", action="store_true", help="with --uninstall: also remove settings and plugins")
-    ap.add_argument("--force", action="store_true", help="with --uninstall: even while Discord runs")
-    ap.add_argument("--status", action="store_true", help="show what is installed and found")
-    ap.add_argument("--doctor", action="store_true", help="check what Discord and Cinder use on this system")
-    ap.add_argument("--update", action="store_true", help="pull, rebuild and reinstall from the source checkout")
-    ap.add_argument("--scan-only", action="store_true", help="write the symbol map, don't start Discord")
-    ap.add_argument("--rescan", action="store_true", help="ignore the symbol cache")
-    ap.add_argument("--refresh-map", action="store_true", help=argparse.SUPPRESS)   # the launcher's background look
-    ap.add_argument("--exited", nargs="+", metavar="STAMP RC SECS [SAFE]", help=argparse.SUPPRESS)   # the launcher
-    ap.add_argument("--running", action="store_true", help=argparse.SUPPRESS)      # the launcher: 0 while Discord runs
-    ap.add_argument("--write-launcher", action="store_true", help=argparse.SUPPRESS)   # linux_update.take_back
-    ap.add_argument("--handed-over", action="store_true", help=argparse.SUPPRESS)                   # the launcher
-    ap.add_argument("--preload-path", action="store_true", help=argparse.SUPPRESS)                  # the launcher
-    ap.add_argument("--relink", action="store_true", help=argparse.SUPPRESS)                        # the launcher
-    ap.add_argument("--update-now", action="store_true", help="a release install: check for a new Cinder now and "
-                    "download it; it goes in at the next start of Discord")
-    ap.add_argument("--updates", choices=("auto", "notify", "off"), help="a release install: install new releases by "
-                    "themselves (auto), say them and install when asked (notify, the default) or neither (off); the same "
-                    "for a new Discord in place of one that the one-line installer downloaded")
-    ap.add_argument("--update-check", action="store_true", help=argparse.SUPPRESS)   # the launcher, in the background
-    ap.add_argument("--discord-start", action="store_true", help=argparse.SUPPRESS)   # the launcher, before Discord
-    ap.add_argument("--apply-staged", action="store_true", help=argparse.SUPPRESS)   # the launcher, before Discord
-    ap.add_argument("--after-pid", type=int, help=argparse.SUPPRESS)                 # with --apply-staged: wait for it
-    ap.add_argument("--restart-for", nargs=2, metavar=("VERSION", "BUILD"), help=argparse.SUPPRESS)   # and: Restart was for this
-    ap.add_argument("args", nargs="*", help="passed to Phoenix (after --)")
+    hidden = argparse.SUPPRESS
+    ap = argparse.ArgumentParser(prog="cinder", usage="cinder [COMMAND]", description=HELP, add_help=False,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-h", "--help", action="help", help=hidden)
+    for option in ("--status", "--doctor", "--update", "--update-now", "--uninstall", "--purge"):   # (in HELP)
+        ap.add_argument(option, action="store_true", help=hidden)
+    ap.add_argument("--phoenix", help=hidden)
+    ap.add_argument("--links", choices=("on", "off"), help=hidden)
+    ap.add_argument("--updates", choices=("auto", "notify", "off"), help=hidden)
+    ap.add_argument("args", nargs="*", help=hidden)   # passed to Phoenix (after --)
+
+    dev = ap.add_argument_group("For developers")
+    dev.add_argument("--install", action="store_true", help="install Cinder for this user, from a checkout or a release's files "
+                     "(--phoenix: with this Discord)")
+    dev.add_argument("--dev", action="store_true", help="with --install: load the checkout's build directly")
+    dev.add_argument("--runtime", metavar="FILE", help="libcinder.so to install or load (default: the installed one, else "
+                     "runtime/out/libcinder.so of this checkout)")
+    dev.add_argument("--desktop-id", metavar="ID", help="with --install: the desktop id whose menu entry and discord:// handler "
+                     f"Cinder takes over (default {DEFAULT_DESKTOP_ID}; 'none': leave them alone, and the links too unless "
+                     "--links on is given)")
+    dev.add_argument("--bindir", metavar="FOLDER", help="with --install: where the `cinder` launcher goes (default ~/.local/bin)")
+    dev.add_argument("--force", action="store_true", help="with --uninstall: even while Discord runs")
+    dev.add_argument("--scan-only", action="store_true", help="write the symbol map, don't start Discord")
+    dev.add_argument("--rescan", action="store_true", help="scan Discord again and ignore the symbol cache")
+
+    # Only the launcher script and Cinder's other programs use these.
+    ap.add_argument("--check-phoenix", action="store_true", help=hidden)   # install-linux.sh, before the build
+    ap.add_argument("--refresh-map", action="store_true", help=hidden)     # the launcher's background look
+    ap.add_argument("--exited", nargs="+", metavar="STAMP RC SECS [SAFE]", help=hidden)
+    ap.add_argument("--running", action="store_true", help=hidden)         # 0 while Discord runs
+    ap.add_argument("--write-launcher", action="store_true", help=hidden)  # linux_update.take_back
+    ap.add_argument("--handed-over", action="store_true", help=hidden)
+    ap.add_argument("--preload-path", action="store_true", help=hidden)
+    ap.add_argument("--relink", action="store_true", help=hidden)
+    ap.add_argument("--update-check", action="store_true", help=hidden)    # in the background
+    ap.add_argument("--discord-start", action="store_true", help=hidden)   # before Discord
+    ap.add_argument("--apply-staged", action="store_true", help=hidden)    # before Discord
+    ap.add_argument("--after-pid", type=int, help=hidden)                  # with --apply-staged: wait for it
+    ap.add_argument("--restart-for", nargs=2, metavar=("VERSION", "BUILD"), help=hidden)   # and: Restart was for this
     a = ap.parse_args()
     if a.purge:
         a.uninstall = True
