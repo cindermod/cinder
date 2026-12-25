@@ -11,5 +11,10 @@ link=$(sed 's# -shared -o out/libcinder\.so # #' out/obj/link)
 inc="-I. -Iplatform/linux/include -Ithird_party/minhook/include -Ithird_party/json"
 ${CXX:-g++} -std=c++20 -O1 -g -Wall -pthread $inc -c test/js_lacks_test.cpp -o "$dir/test.o"
 sh -c "$link \"\$1\" -o \"\$2\"" link "$dir/test.o" "$dir/js_lacks_test"
-mkdir "$dir/data"
-env -u CINDER_TARGET -u CINDER_JS_DIR CINDER_DATA_DIR="$dir/data" ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}" "$dir/js_lacks_test" "$dir/data"
+export ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
+unset CINDER_TARGET CINDER_JS_DIR
+mkdir "$dir/data" "$dir/odd" "$dir/none" "$dir/dev"
+CINDER_DATA_DIR="$dir/data" "$dir/js_lacks_test" "$dir/data"
+# (CINDER_JS_DIR: the user's files run without being asked about)
+CINDER_JS_DIR="$dir/dev" CINDER_DATA_DIR="$dir/odd" "$dir/js_lacks_test" "$dir/odd" 'JSON.stringify([1, null, {}, { name: 5 }, { name: "Translate", user: "x", on: "yes", off: "x" }, { name: "Mine", user: false, off: "x" }])'
+CINDER_JS_DIR="$dir/dev" CINDER_DATA_DIR="$dir/none" "$dir/js_lacks_test" "$dir/none" '"x"'

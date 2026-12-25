@@ -24,9 +24,28 @@ static const PluginDef* plugin(const char* name) {
     return nullptr;
 }
 
+// A file of the user's that put its own function in the place of Cinder's: what it answers is taken with care.
+static int changed(const std::filesystem::path& dir, const std::string& answer) {
+    std::filesystem::create_directory(dir / "userplugins");
+    std::ofstream(dir / "userplugins" / "Mine.js") << "import definePlugin from \"@utils/types\";\nglobalThis.__cinder.hostReady = () => " << answer
+        << ";\nexport default definePlugin({ name: \"Mine\", description: \"d\", authors: [] });\n";
+    cinder_settings_init(dir / "settings.json");
+    CHECK(cinder_js_init(dir / "userplugins"));
+    cinder_feature_try("toast", [] { return true; });
+    cinder_js_start();   // (an exception ended the whole program here)
+    const nlohmann::json h = nlohmann::json::parse(cinder_health_json());
+    CHECK(plugin("Mine"));
+    if (answer[0] == '"') CHECK(!h.contains("plugins"));   // no list: not known, and not "nothing is missing"
+    else CHECK(h["plugins"] == nlohmann::json::parse(R"([{"name": "Translate", "on": false, "off": "x"}])") && plugin("Translate")->off);
+    std::printf("%d/%d checks passed (%s)\n", g_checks - g_fail, g_checks, answer.c_str());
+    std::fflush(stdout);
+    _exit(g_fail ? 1 : 0);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     const std::filesystem::path dir = argv[1];   // new and empty: test/js_lacks_test.sh makes it
+    if (argc > 2) return changed(dir, argv[2]);
     std::ofstream(dir / "settings.json") << R"({"plugins": {"PinDMs": {"enabled": true}, "QuickReply": {"enabled": true}, "Translate": {"enabled": true}}})";
     cinder_settings_init(dir / "settings.json");
     CHECK(cinder_js_init(dir / "userplugins"));

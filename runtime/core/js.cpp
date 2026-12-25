@@ -1913,17 +1913,21 @@ static void plugins_lack() {
     json report = json::array();
     int off = 0, part = 0;
     auto text = [](const std::string& t) { return t.empty() ? nullptr : keep(t); };
+    // A file of the user's ran by now and can have changed the function: an entry that isn't what is expected is left out
+    // (an exception that nobody catches here ends Discord), and whose plugin it is comes from the core's own list.
     if (lacks.is_array()) for (const json& p : lacks) {
         const std::string name = json_str(p, "name", ""), why = json_str(p, "off", ""), note = json_str(p, "note", "");
+        if (name.empty() || (why.empty() && note.empty())) continue;
         cinder_plugin_lacks(name, text(why), text(json_str(p, "part", "")), text(note));
         if (!why.empty()) cinder_plugin_block(name), off++;
         else part++;
-        if (p.value("user", false)) continue;
-        json one = {{"name", name}, {"on", p.value("on", false)}};
+        if (!g_user_plugins.own.count(name)) continue;
+        json one = {{"name", name}, {"on", json_bool(p, "on", false)}};
         one[why.empty() ? "lacks" : "off"] = why.empty() ? note : why;
         report.push_back(std::move(one));
     }
-    cinder_health_plugins(report.dump(-1, ' ', false, json::error_handler_t::replace));
+    if (lacks.is_array()) cinder_health_plugins(report.dump(-1, ' ', false, json::error_handler_t::replace));
+    else vp_log("features: what the plugins lack here is not known, the list failed");   // (never "nothing": cinder --status says it)
     std::string no, missing;
     for (const auto& [id, f] : features)
         if (f.state != "yes") {
