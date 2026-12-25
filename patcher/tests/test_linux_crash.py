@@ -382,7 +382,7 @@ def test_launcher_text():
     assert exited[3].strip().startswith(f'[ $told = {linux.EXIT_STOCK} ] && stock "$@"')
     assert exited[4].strip().startswith(f'[ $told = {linux.EXIT_SAFE} ] && [ -f "$0" ] && CINDERLAUNCH_SAFE=crashed exec "$0" "$@"')
     assert exited[5].strip().startswith(f'[ $told = {linux.EXIT_RELAUNCH} ] && [ -f "$0" ] && exec "$0" "$@"')
-    assert "--relink" in text and "[ -n com.discord.libdiscord ]" in text
+    assert "--relink" in text and "[ on = on ] && ( { said=" in text
     assert text.count('exec "$bin" "$@"') == 4   # stock(), Cinder uninstalled from the question or while waiting, a folder others can open
 
 
@@ -393,7 +393,7 @@ def test_the_menu_entries_have_a_way_out_without_a_terminal():
         beside = f.read()
     beside = beside[beside.index("[Desktop Entry]\nType=Application\nName=Cinder\n"):]
     beside = beside[:beside.index("--retry\"") + len("--retry")].replace('\\"$launcher\\"', '"/bin/cinder"').replace("$launcher", "/bin/cinder")
-    for text in (linux.DESKTOP.format(launcher="/bin/cinder", id="com.discord.libdiscord"), beside):
+    for text in (linux.entry_text("com.discord.libdiscord.desktop", "/bin/cinder", {}), beside):
         entry = configparser.ConfigParser(interpolation=None, strict=True)
         entry.read_string(text)
         assert entry["Desktop Entry"]["Actions"] == "cinder-safe;cinder-retry;" and entry["Desktop Entry"]["X-Cinder"] == "true"

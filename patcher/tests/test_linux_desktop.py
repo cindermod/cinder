@@ -16,6 +16,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_linux_install as t  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(t.PATCHER), "install", "tests"))
+from make_fixtures import official_discord  # noqa: E402
 
 linux, ld = t.linux, t.linux.linux_desktop
 REPO = os.path.dirname(t.PATCHER)
@@ -58,14 +60,23 @@ def h(monkeypatch):
         yield home
 
 
-def install(h, desktop_id, links=None, version="0.9.0+test"):
+def discords_package(h, monkeypatch):
+    """Discord's own package with its menu entry, which opens the links until now. Its Phoenix."""
+    monkeypatch.setattr(linux.linux_official, "PROGRAMS", os.path.join(h.home, "usr", "bin"))
+    t.write(os.path.join(h.home, "usr", "share", "applications", OTHER),
+            "[Desktop Entry]\nName=Discord\nStartupWMClass=discord\nExec=/usr/bin/discord\nIcon=discord\nMimeType=x-scheme-handler/discord;\n")
+    t.write(os.path.join(h.home, "system-default"), OTHER)
+    return max(official_discord(h.home).values())
+
+
+def install(h, desktop_id, links=None, version="0.9.0+test", phoenix=None):
     bundle = os.path.join(h.home, "bundle")
     setattr(linux, "REPO", bundle)   # (temp_home puts it back)
     t.write(os.path.join(bundle, "VERSION"), version + "\n")
     t.write(os.path.join(bundle, linux.SCANNER), t.ELF, 0o755)
     t.write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
     a = types.SimpleNamespace(runtime=t.write(os.path.join(h.home, "libcinder.so"), t.ELF), dev=False, bindir=None,
-                              phoenix=t.write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), t.ELF, 0o755),
+                              phoenix=phoenix or t.write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), t.ELF, 0o755),
                               desktop_id=desktop_id, links=links)
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
@@ -163,6 +174,7 @@ def test_an_entry_in_discords_place_has_discords_icon_where_there_is_one(h, wher
 OLD_ENTRY = """[Desktop Entry]
 Type=Application
 Name=Cinder
+Exec="/home/you/.local/bin/cinder" %U
 Icon=com.discord.libdiscord
 Categories=Network;InstantMessaging;
 Terminal=false
@@ -173,9 +185,11 @@ X-Cinder=true
 def test_an_update_puts_the_first_releases_entry_right(h):
     path = t.write(os.path.join(linux.apps_dir(), ld.NAME + ".desktop"), OLD_ENTRY)
     install(h, "none")
-    assert open(path).read() == OLD_ENTRY.replace("Icon=com.discord.libdiscord\n", "Icon=dev.inimi.Cinder\nStartupWMClass=com.discord.libdiscord\n")
+    new = OLD_ENTRY.replace("Icon=com.discord.libdiscord\n", "Icon=dev.inimi.Cinder\nStartupWMClass=com.discord.libdiscord\n") + \
+        ld.ACTIONS + ld.ACTION_GROUPS.format(launcher="/home/you/.local/bin/cinder")
+    assert open(path).read() == new
     install(h, "none")
-    assert open(path).read().count("StartupWMClass=") == 1
+    assert open(path).read() == new
     mine = OLD_ENTRY.replace("X-Cinder=true\n", "")
     t.write(path, mine)
     install(h, "none")
@@ -321,10 +335,97 @@ def test_links_off_in_discords_place(h, capsys):
     rc, said = links(h, False, capsys)
     assert rc == 0 and "nothing (no other app is set up for them)" in said
     assert apps(h) == [f"{DISCORD}.desktop"] and "MimeType=" not in entry(f"{DISCORD}.desktop")
-    assert "CINDER_DESKTOP_ID='' " in launcher(h)   # (the runtime then leaves Discord's own handler alone)
+    # the runtime then leaves Discord's own handler alone. The rest of the menu entry's work goes on (Discord's start at login).
+    assert f"CINDER_DESKTOP_ID={DISCORD} " in launcher(h) and " CINDER_LINKS=off " in launcher(h)
+    assert "[ off = on ] && ( { said=$(note); " in launcher(h) and linux.relink(h.root, secs=0) == 0
     install(h, DISCORD)
     assert apps(h) == [f"{DISCORD}.desktop"]
-    assert links(h, True, capsys)[0] == 0 and len(apps(h)) == 2
+    assert links(h, True, capsys)[0] == 0 and len(apps(h)) == 2 and " CINDER_LINKS=on " in launcher(h)
+
+
+@pytest.mark.parametrize("chosen", [False, True])   # is it the default because it is the only one, or by the user's choice?
+@pytest.mark.parametrize("given", [None, "on", "off"])
+@pytest.mark.parametrize("desktop_id", ["none", DISCORD])
+@pytest.mark.parametrize("package", [False, True])
+def test_every_way_to_install(h, monkeypatch, package, desktop_id, given, chosen):
+    """Discord's own package or a copy of its own, in Discord's place or next to it, and every answer about the links."""
+    phoenix = discords_package(h, monkeypatch)
+    phoenix = phoenix if package else None
+    was = mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n") if chosen else ""
+    replace = desktop_id == DISCORD
+    on = replace if given is None else given == "on"
+    menu = OTHER if package else f"{DISCORD}.desktop"
+    handler = f"{DISCORD}.url-handler.desktop" if replace else ld.HANDLER
+    # (the package's entry is covered by Cinder's: its links have one of their own)
+    stays = "discord.url-handler.desktop" if package and replace else OTHER
+    want = sorted([menu] * replace + ([handler] if on else [stays] if stays != OTHER else []))
+    for links_now in (given, None):   # (the second: an update, which doesn't give the answer again)
+        install(h, desktop_id, links=links_now, phoenix=phoenix)
+        assert apps(h) == want
+        assert ld.default_handler() == (handler if on else stays)
+        if not on and not (package and replace):
+            assert mimeapps(h) == was
+        for name in want:
+            text = entry(name)
+            assert (f"\nMimeType={ld.SCHEME};\n" in text) == (on or name == stays), name
+            assert (f'Exec="{h.home}/.local/bin/cinder" ' in text) == (name != stays), name
+            assert f"\nIcon={'discord' if package and replace else ld.NAME}\n" in text, name
+        if replace:
+            text = entry(menu)
+            assert f"\nStartupWMClass={'discord' if package else DISCORD}\n" in text
+            assert "\nActions=cinder-safe;cinder-retry;\n" in text and 'cinder" --safe\n' in text and 'cinder" --retry\n' in text
+            assert text.index("Actions=") < text.index(linux.MARK) < text.index("[Desktop Action")
+        if stays in want:
+            assert f'Exec="{h.home}/usr/bin/discord" %u' in entry(stays)
+        icon = "discord" if package and replace else ld.NAME
+        assert f"CINDER_DESKTOP_ID={DISCORD if replace else chr(39) * 2} CINDER_DESKTOP_ICON={icon} " \
+               f"CINDER_LINKS={'on' if on and replace else 'off'} " in launcher(h)
+    uninstall(h)
+    assert apps(h) == [] and ld.default_handler() == OTHER and "Cinder" not in mimeapps(h) and "url-handler" not in mimeapps(h)
+    assert not os.path.exists(ld.icon_path())
+
+
+def test_the_packages_links_come_and_go(h, monkeypatch, capsys):
+    phoenix = discords_package(h, monkeypatch)
+    install(h, DISCORD, phoenix=phoenix)
+    for _ in range(2):
+        rc, said = links(h, False, capsys)
+        assert rc == 0 and "They open with discord.url-handler.desktop." in said, said
+        assert apps(h) == [OTHER, "discord.url-handler.desktop"]
+    for _ in range(2):
+        assert links(h, True, capsys)[0] == 0
+        assert apps(h) == [f"{DISCORD}.url-handler.desktop", OTHER] and "=discord.url-handler" not in mimeapps(h)
+    assert linux.load_conf(h.root)["links_before"] == OTHER
+    # to a place next to it: everything is the package's again
+    install(h, "none", phoenix=phoenix)
+    assert apps(h) == [] and ld.default_handler() == OTHER
+
+
+def test_links_turned_off_while_discord_runs(h, monkeypatch, capsys):
+    """The Discord that runs still has the old answer, so it puts Cinder's handler back once more."""
+    install(h, DISCORD)
+    name = f"{DISCORD}.url-handler.desktop"
+    ours = entry(name)
+    monkeypatch.setattr(linux, "proc_exes", lambda: {os.path.realpath(linux.load_conf(h.root)["phoenix"])})
+    assert "quit it and start it again" in links(h, False, capsys)[1]
+    t.write(os.path.join(linux.apps_dir(), name), ours)
+    uninstall(h)
+    assert apps(h) == []
+
+
+def test_an_update_from_before_these_records(h, monkeypatch):
+    """linux.json and the entries of a Cinder that knew neither the package's entry nor who has the links."""
+    phoenix = discords_package(h, monkeypatch)
+    old = {"desktop_id": DISCORD, "phoenix": phoenix, "python": "p", "cli": os.path.join(h.root, "app", "patcher", "linux.py"),
+           "runtime": os.path.join(h.root, "app", "libcinder.so"), "version": "0.8.0", "launcher": os.path.join(h.home, ".local", "bin", "cinder")}
+    linux.save_conf(h.root, old)
+    for name, of in ((f"{DISCORD}.desktop", linux.DESKTOP), (f"{DISCORD}.url-handler.desktop", linux.URL_HANDLER)):
+        t.write(os.path.join(linux.apps_dir(), name), of.format(launcher=old["launcher"], icon=DISCORD, window=DISCORD, mime=""))
+    ld.set_default(f"{DISCORD}.url-handler.desktop")
+    install(h, None, phoenix=phoenix)
+    assert apps(h) == [f"{DISCORD}.url-handler.desktop", OTHER] and "links_before" not in linux.load_conf(h.root)
+    uninstall(h)
+    assert apps(h) == [] and ld.default_handler() == OTHER and "Cinder" not in mimeapps(h) and "url-handler" not in mimeapps(h)
 
 
 def test_links_without_xdg_mime_or_an_install(h, capsys):
@@ -367,6 +468,14 @@ def test_the_doctor_says_how_to_change_it(h, capsys):
     links(h, True, capsys)
     linux.doctor(h.root)
     assert f"  ok    discord:// links: {ld.HANDLER}\n" in capsys.readouterr().out
+
+
+def test_a_command_never_starts_discord(h):
+    """Both lists of the launcher have every command that --help names (--safe and --retry do start it)."""
+    install(h, "none")
+    commands = set(re.findall(r"^  cinder (--[a-z-]+)", linux.__doc__ or "", re.M)) - {"--safe", "--retry"}
+    lists = [set(m.split("|")) for m in re.findall(r"^ +(--status\|\S+)\)", launcher(h), re.M)]
+    assert "--links" in commands and len(lists) == 2 and all(commands <= had and "--safe" not in had for had in lists), (commands, lists)
 
 
 def test_the_launcher_passes_it_on(h):
@@ -428,9 +537,9 @@ def test_the_questions_come_in_the_same_order_everywhere():
     """In the terminal and in windows: about privacy notes, then about the links, before anything is downloaded."""
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
         body = f.read().split("\ndo_install() {", 1)[1].split("\n}\n", 1)[0]
-    at = [body.index(x) for x in ("\n   ask_notes\n", 'confirm_no "$LINKS_ASK"', "\n   plain_plan", '"Install Cinder?"', "\n      ask_notes_window\n",
-                                  '--question "$LINKS_ASK', "\n      get_phoenix ") if x in body]
-    assert len(at) >= 6 and at == sorted(at), at
+    at = [body.index(x) for x in ("\n   ask_notes\n", 'confirm_no "$LINKS_ASK"', "] && plain_plan\n", '"Install Cinder?"', "\n      ask_notes_window\n",
+                                  '--question "$LINKS_ASK', "\n      get_phoenix ")]
+    assert at == sorted(at), at
 
 
 @pytest.mark.parametrize("links", ["", "on", "off"])
@@ -442,7 +551,9 @@ def test_the_answer_goes_to_linux_py(tmp_path, links):
 def test_the_menu_entry_next_to_another_discord():
     """Its icon is the one linux.py puts there, and the id of Discord's window is in it."""
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
-        found = re.search(r"Name=Cinder\nComment=.*?X-Cinder=true", f.read(), re.S)
+        script = f.read()
+    found = re.search(r"Name=Cinder\nComment=.*?X-Cinder=true", script, re.S)
+    assert ld.ACTIONS + ld.ACTION_GROUPS.format(launcher="$launcher").replace('"', '\\"').rstrip("\n") + '" || ' in script   # (the same as in Discord's place)
     text = found.group(0) if found else ""
     assert f"\nIcon={ld.NAME}\n" in text and f"\nStartupWMClass={ld.WINDOW}\n" in text
     assert "x-scheme-handler" not in text   # (that is the handler's, and only after a yes)

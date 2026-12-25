@@ -1059,8 +1059,14 @@ other_install() {
       on_id=${on_id:-com.discord.libdiscord}
       # (menu_entry: the name of Discord's own entry, such as discord.desktop, when Cinder's has that one)
       case $on_menu in '' | *[!A-Za-z0-9_.-]* | .desktop) on_menu=$on_id.desktop ;; *.desktop) ;; *) on_menu=$on_id.desktop ;; esac
+      # (links: cinder --links; without that, as with the menu entry)
+      on_links=
+      for on_e in true false; do if grep -q "\"links\": *$on_e" "$1/linux.json" 2>/dev/null; then on_links=$on_e; fi; done
       set --
-      case $on_id in none | */*) ;; *) set -- "$on_apps/$on_menu" "$on_apps/$on_id.url-handler.desktop" ;; esac
+      case $on_id in
+         none | */*) [ "$on_links" != true ] || set -- "$on_apps/dev.inimi.Cinder.url-handler.desktop" ;;
+         *) set -- "$on_apps/$on_menu"; [ "$on_links" = false ] || set -- "$@" "$on_apps/$on_id.url-handler.desktop" ;;
+      esac
    else set -- "$on_apps/"*.desktop; fi
    # (where one of the user's own was saved, that one comes back in its place)
    if [ ! -L "$on_dir/backup" ] && [ ! -L "$on_dir/backup/applications" ]; then

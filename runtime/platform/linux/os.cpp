@@ -412,9 +412,10 @@ void links_install() {
     const char* l = getenv("CINDER_LAUNCHER");
     if (!l || !*l || access(l, X_OK) != 0) return;
     if (const char* id = getenv("CINDER_DESKTOP_ID")) {
-        if (!*id) return;   // --desktop-id none or --links off: Cinder leaves discord:// links alone
+        if (!*id) return;   // --desktop-id none: Cinder has no entry that Discord writes over
         g_desktop_id = id;
     }
+    if (const char* links = getenv("CINDER_LINKS"); links && !strcmp(links, "off")) return;   // --links off: they are Discord's
     if (const char* icon = getenv("CINDER_DESKTOP_ICON")) g_desktop_icon = icon;
     std::string launcher = l, dir = apps_dir();
     if (dir.empty()) return;

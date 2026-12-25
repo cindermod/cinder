@@ -9,7 +9,7 @@ The links: before Cinder's handler becomes the default, the one that was is note
 ("links_before"). When Cinder gives the links up, that one is the default again, and nothing of Cinder is left
 in mimeapps.list.
 """
-import glob, os, shutil, subprocess
+import glob, os, re, shutil, subprocess
 
 NAME = "dev.inimi.Cinder"
 HANDLER = NAME + ".url-handler.desktop"   # alongside mode; linux.py's own is <desktop id>.url-handler.desktop
@@ -37,6 +37,19 @@ MimeType=x-scheme-handler/discord;
 Terminal=false
 X-Cinder=true
 """
+# In Cinder's menu entries, for a desktop's right-click menu (install.sh has the same): a line and the groups at the end
+ACTIONS = "Actions=cinder-safe;cinder-retry;\n"
+ACTION_GROUPS = """
+[Desktop Action cinder-safe]
+Name=Start with Cinder's plugins off
+Exec="{launcher}" --safe
+
+[Desktop Action cinder-retry]
+Name=Try again with Cinder
+Exec="{launcher}" --retry
+"""
+# The links of Discord's own package, whose menu entry Cinder's covers (linux.py package_handler)
+PACKAGE_LINKS = LINKS_ENTRY.replace("Name=Cinder", "Name=Discord").replace("{launcher}", "{program}")
 
 
 def data_home():
@@ -105,17 +118,21 @@ def put_icon(put_file):
 
 def renew_entry(put_file):
     """The menu entry that install.sh wrote for alongside mode before Cinder had an icon named one that isn't
-    there, and not the window it belongs to. An update (which doesn't run install.sh) puts that right."""
+    there, and not the window it belongs to, and had no actions. An update (which doesn't run install.sh) puts that right."""
     path = os.path.join(data_home(), "applications", NAME + ".desktop")
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except (OSError, UnicodeError):
         return
-    old = f"Icon={WINDOW}\n"
-    if os.path.islink(path) or "X-Cinder=true" not in text or old not in text:
+    if os.path.islink(path) or "X-Cinder=true" not in text:
         return
-    put_file(path, text.replace(old, f"Icon={NAME}\n" + ("" if "StartupWMClass=" in text else f"StartupWMClass={WINDOW}\n")))
+    new = text.replace(f"Icon={WINDOW}\n", f"Icon={NAME}\n" + ("" if "StartupWMClass=" in text else f"StartupWMClass={WINDOW}\n"))
+    launcher = re.search(r'^Exec="([^"\n]+)" ', new, re.M)
+    if launcher and "\nActions=" not in new and "\n[" not in new and new.endswith("\n"):
+        new += ACTIONS + ACTION_GROUPS.format(launcher=launcher[1])
+    if new != text:
+        put_file(path, new)
 
 
 def remove_icon(conf):

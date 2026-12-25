@@ -447,6 +447,10 @@ Discord's window (`StartupWMClass=com.discord.libdiscord`), so that a dock shows
 `discord://` links before Cinder (`links_before`). They get them back when Cinder gives the links up or is uninstalled, unless another app was
 chosen since, and Cinder's lines in `mimeapps.list` are taken out.
 
+With Discord's own package, Cinder's entry in Replace mode has the name, the icon and the window class of the package's entry. That one
+opened `discord://` links too, and Cinder's covers it. So with `--links off` the hidden entry `discord.url-handler.desktop` opens them
+with the package's own command, without Cinder.
+
 Stock Discord files are never modified in either mode. Everything a mode changes is recorded
 (Windows `install.json` `takeover`, Linux `installer-undo`) and undone on `--uninstall` and before a
 mode switch, each item only while it still points at Cinder (if Discord rewrote it, Discord's version
