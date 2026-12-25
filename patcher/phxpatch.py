@@ -2719,24 +2719,17 @@ def sym_ui_spacing(img):
     return c[3]
 
 
-def sym_ui_child_text_input(img):
-    """fn(out: *mut Div, parent: *mut Div, input: *mut TextInput) -> out: `call into_any::<
-    TextInput>` (_win_text_input's; it moves the TextInput), push, move the 0x88-byte Div. Div::
-    child has a copy per codegen unit, with the push of that unit's Div copy; the Div the runtime
-    builds is the one the Switch row's last call (its Div::child) pushes onto. So: the small
-    callers of into_any::<TextInput> that move the Div and call that push second. They are the
-    same code, and the most called is taken (82 callers on 2.0.102154, 69 on canary 2.0.102155).
-    Up to 2.0.102154 it also sat within 0x1000 bytes of the row's child; on canary 2.0.102155 it
-    no longer does, so nearness is not asked for."""
-    ti = _win_text_input(img)
-    row = sym_ui_switch_row(img)
-    anchor = _calls_in(img, row, img.func_of(row)[1])[-1]
-    ac = _calls_in(img, anchor, img.func_of(anchor)[1])
-    if len(ac) < 2:
-        raise PatchError(f"ui_child_text_input: the Switch row's Div::child {anchor:#x} makes {len(ac)} calls")
-    push = ac[1]
+def _win_div_child(img, into_any, name):
+    """Div::child::<T>(out: *mut Div, parent: *mut Div, child: *mut T) -> out: `call into_any::<T>`
+    (it moves the T), push, move the 0x88-byte Div. Div::child has a copy per codegen unit, with the
+    push of that unit's Div copy; the Div the runtime builds is the one Div::child::<AnyElement>
+    pushes onto (its second call). So: the small callers of into_any::<T> that move the Div and call
+    that push second. They are the same code, and the most called is taken."""
+    push = _calls_in(img, *img.func_of(pattern_copies(img, "ui_child_any")[0]))
+    if len(push) < 2:
+        raise PatchError(f"{name}: Div::child::<AnyElement> has no push")
     found = set()
-    for site in _call_sites(img, ti["into_any"]):
+    for site in _call_sites(img, into_any):
         try:
             f, e = img.func_of(site)
         except PatchError:
@@ -2744,14 +2737,21 @@ def sym_ui_child_text_input(img):
         if e - f > 0x100 or not _moves_size(img, f, 0x88, e - f):
             continue
         c = _calls_in(img, f, e)
-        if len(c) >= 2 and c[0] == ti["into_any"] and c[1] == push:
+        if len(c) >= 2 and c[0] == into_any and c[1] == push[1]:
             found.add(f)
     if not found:
-        raise PatchError("ui_child_text_input: no Div::child::<TextInput> with the Switch row's push")
+        raise PatchError(f"{name}: no such Div::child with Div::child::<AnyElement>'s push")
     found = sorted(found)
     if len(found) > 1 and not same_code(img, found):
-        raise PatchError(f"ui_child_text_input: {len(found)} different Div::child::<TextInput>: {[hex(f) for f in found]}")
+        raise PatchError(f"{name}: {len(found)} different Div::child: {[hex(f) for f in found]}")
     return max(found, key=lambda f: (len(_call_sites(img, f)), f))
+
+
+def sym_ui_child_text_input(img):
+    """Div::child::<TextInput>, see _win_div_child (82 callers on 2.0.102154, 69 on canary 2.0.102155).
+    Up to 2.0.102154 it sat within 0x1000 bytes of the Switch row's child; on canary 2.0.102155 it no
+    longer does, so nearness is not asked for."""
+    return _win_div_child(img, _win_text_input(img)["into_any"], "ui_child_text_input")
 
 
 # Code scans for native symbols, used when the pattern (generated on the baseline build) no longer
