@@ -381,7 +381,8 @@ def sh(tmp_path, script, answer=None, **given):
     """install.sh's functions, then script; answer: typed at a terminal of its own."""
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
         lib = f.read().rstrip("\n").rsplit("\n", 1)[0]
-    values = {"os": "linux", "mode": "alongside", "action": "install", "links": "", "prev_mode": "", "home": tmp_path, "yes": "",
+    values = {"os": "linux", "mode": "alongside", "action": "install", "links": "", "installed_version": "", "from_checkout": "",
+              "home": tmp_path, "yes": "", "notes_off": "",
               "state_dir": tmp_path / "data", "verbose": "", "win": "", "dry_run": "1"} | given
     path = tmp_path / "run.sh"
     path.write_text(lib + "\n" + "\n".join(f"{k}='{v}'" for k, v in values.items()) + f"\nui_setup\n{script}\n")
@@ -418,13 +419,18 @@ def test_no_terminal_is_a_no(tmp_path):
 
 @pytest.mark.parametrize("given,asks", [({}, True), ({"mode": "replace"}, False), ({"links": "off"}, False), ({"links": "on"}, False),
                                         ({"action": "update"}, False), ({"os": "macos"}, False),
-                                        ({"prev_mode": "alongside"}, True), ({"prev_mode": "replace", "saved": "1"}, True),
-                                        ({"prev_mode": "alongside", "saved": "1"}, False)])
+                                        ({"installed_version": "0.9.0"}, False), ({"from_checkout": "1"}, False)])
 def test_when_it_is_asked(tmp_path, given, asks):
-    (tmp_path / "data").mkdir()
-    if given.pop("saved", ""):
-        (tmp_path / "data" / "linux.json").write_text('{\n "links": false\n}')
     assert ("[asks]" in sh(tmp_path, 'ask_links && echo "[asks]"', **given)) == asks
+
+
+def test_the_questions_come_in_the_same_order_everywhere():
+    """In the terminal and in windows: about privacy notes, then about the links, before anything is downloaded."""
+    with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
+        body = f.read().split("\ndo_install() {", 1)[1].split("\n}\n", 1)[0]
+    at = [body.index(x) for x in ("\n   ask_notes\n", 'confirm_no "$LINKS_ASK"', "\n   plain_plan", '"Install Cinder?"', "\n      ask_notes_window\n",
+                                  '--question "$LINKS_ASK', "\n      get_phoenix ") if x in body]
+    assert len(at) >= 6 and at == sorted(at), at
 
 
 @pytest.mark.parametrize("links", ["", "on", "off"])

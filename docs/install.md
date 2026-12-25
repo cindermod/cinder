@@ -93,7 +93,7 @@ Which one it is depends on the Discord you have:
 
 Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
 stay as they are, and `discord://` links (invites from your browser, for example) keep opening them. With Alongside the
-installer asks once whether Cinder should open these links instead. The answer is no unless you say yes. Change it at any
+installer asks once, at the first install, whether Cinder should open these links instead. The answer is no unless you say yes. Change it at any
 time with `cinder --links on` or `cinder --links off`, which gives them back to the app that had them.
 
 ### If the terminal can't find `cinder`
@@ -235,11 +235,11 @@ sudo, and apt itself says when a system is too old. The libraries of single feat
   as the one-line installer:
   - a small "Checking for the newest Cinder..." window while the release list is fetched;
   - one question window: "Install Cinder <release>?", what Cinder will do (with the Discord version
-     it downloads, if any), what Discord's app is missing on this system, the access-gate note, and which Cinder Setup
-     installs which release;
-   - on the first install, the question about [privacy notes](#the-question-about-privacy-notes);
-   - next to a regular Discord a last question, whether `discord://` links should open in Discord with Cinder (No is the
-     default);
+    it downloads, if any), what Discord's app is missing on this system, the access-gate note, and which Cinder Setup
+    installs which release;
+  - on the first install, the question about [privacy notes](#the-question-about-privacy-notes);
+  - on the first install next to a regular Discord, whether `discord://` links should open in Discord with Cinder (No is
+    the default);
   - a progress window with the whole step list (done ✓, current ▸, still to come ·). Under the current
     step it shows the download progress or the scan's live "Locating <function> (n of N)";
   - the result: the found count, how to open Discord, and an "Open Discord" (or "Open Cinder") button.

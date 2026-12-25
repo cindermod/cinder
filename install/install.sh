@@ -2463,6 +2463,9 @@ do_install() {
    fi
    gate_note
    ask_notes
+   if [ -z "$win" ] && [ -n "$tty_in" ] && ask_links; then
+      if confirm_no "$LINKS_ASK"; then links=on; else links=off; fi
+   fi
 
    need_note=
    if [ -n "$want_phoenix" ] && [ "$action" != install ]; then discord_can_run; fi
@@ -2483,10 +2486,6 @@ do_install() {
             "Remove it (your Discord login and data stay)" "Keep it"
          [ "$ro" = 1 ] && remove_owned=$prev_owned
       fi
-   fi
-
-   if [ -z "$win" ] && [ -n "$tty_in" ] && ask_links; then
-      if confirm_no "$LINKS_ASK"; then links=on; else links=off; fi
    fi
 
    # ---- the plan
@@ -2784,11 +2783,10 @@ stock_discord() {
 }
 
 # ask_links: with Cinder next to another Discord (alongside), who gets discord:// links? They stay where they are
-# unless the user says yes. Asked once, by a first install; linux.py keeps the answer (linux.json "links"), and
-# `cinder --links on|off` changes it.
+# unless the user says yes. Only a first install asks, after the question about privacy notes; linux.py keeps the
+# answer (linux.json "links"), and `cinder --links on|off` changes it.
 ask_links() {
-   [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$action" = install ] && [ -z "$links" ] || return 1
-   ! { [ "$prev_mode" = alongside ] && grep -q '"links":' "$state_dir/linux.json" 2>/dev/null; }
+   [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$action" = install ] && [ -z "$links$installed_version$from_checkout" ]
 }
 LINKS_ASK="Open discord:// links, such as invites from your browser, in Discord with Cinder?"
 
