@@ -14,7 +14,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <mutex>
 #include <new>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -118,6 +120,12 @@ struct Panic {
     void* const* vtable;
 };
 std::atomic<int> g_live_panics{0}, g_messages_dropped{0};
+std::mutex g_kept_mu;
+std::set<Panic*> g_kept;   // the live ones: LeakSanitizer finds them here, and free_kept() ends them
+void free_kept() {
+    for (Panic* p : g_kept) { free(p->data); ::operator delete(p, std::align_val_t(16)); }
+    g_kept.clear();
+}
 void end_the_process(_Unwind_Reason_Code, _Unwind_Exception*) {
     printf("FAIL Rust panics must be rethrown, aborting\n");
     fflush(stdout);
@@ -137,6 +145,7 @@ __attribute__((noinline)) int panics(int depth) {
     p->data = malloc(16);
     p->vtable = kMessageVtable;
     g_live_panics++;
+    { std::lock_guard<std::mutex> lk(g_kept_mu); g_kept.insert(p); }
     const int why = _Unwind_RaiseException(&p->header);   // comes back only when nobody stops it
     printf("FAIL nobody stops the panic: %d\n", why);
     g_failed++;
@@ -146,6 +155,7 @@ struct Box { void* data; void* const* vtable; };
 Box rust_cleanup(_Unwind_Exception* e) {   // std::panicking::catch_unwind::cleanup
     Panic* p = (Panic*)e;
     Box b{p->data, p->vtable};
+    { std::lock_guard<std::mutex> lk(g_kept_mu); g_kept.erase(p); }
     ::operator delete(p, std::align_val_t(16));
     g_live_panics--;
     return b;
@@ -164,7 +174,8 @@ int fault_in_fallback(const uint8_t* bad) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 2; }
 }
 
-void* leaves_the_thread(void* after) {
+// (no UBSan here: libstdc++ gives a catch of __forced_unwind& a null reference, which it reports)
+__attribute__((no_sanitize("undefined"))) void* leaves_the_thread(void* after) {
     Counted c;
     SEH_TRY { pthread_exit(nullptr); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { *(bool*)after = true; }
     *(bool*)after = true;
@@ -226,6 +237,7 @@ void exceptions() {
         });
     for (auto& th : threads) th.join();
     check(ok == 4000, "exceptions, panics and faults on eight threads at once each end in their own guard");
+    free_kept();
 }
 
 // ---- the JS lock (core/js_lock.h), as core/js.cpp sets it up
