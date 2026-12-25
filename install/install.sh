@@ -922,7 +922,7 @@ cinders_proof() {
       if [ -f "$1/$cf" ] && [ ! -L "$1/$cf" ]; then return 0; fi
    done
    for cf in app app.new app.old app.prev app.failed; do
-      for cf_n in patcher/linux.py patcher/keep.py patcher/buildinfo.py cinder-modules.txt; do [ ! -f "$1/$cf/$cf_n" ] || return 0; done
+      for cf_n in patcher/linux.py patcher/keep.py patcher/buildinfo.py patcher/linux_crash.py patcher/linux_desktop.py patcher/linux_official.py cinder-modules.txt; do [ ! -f "$1/$cf/$cf_n" ] || return 0; done
       # (libcinder.so is also the name of a C++ library)
       if [ -f "$1/$cf/libcinder.so" ] && { [ -f "$1/$cf/VERSION" ] || [ -d "$1/$cf/patcher" ]; }; then return 0; fi
    done
@@ -3733,7 +3733,7 @@ linux_uninstall() {
    # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
    # (linux.py APP_LAST), and a venv under a name only Cinder uses.
    if [ -z "$dry_run" ] && [ ! -L "$state_dir/app" ] && [ ! -L "$state_dir/app/patcher" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
-      for lu in patcher/keep.py patcher/buildinfo.py patcher/linux_desktop.py libcinder.so cinder-modules.txt; do
+      for lu in patcher/keep.py patcher/buildinfo.py patcher/linux_crash.py patcher/linux_desktop.py patcher/linux_official.py libcinder.so cinder-modules.txt; do
          if [ -f "$state_dir/app/$lu" ]; then act rm -f "$state_dir/app/$lu" || { fail_step; return 1; }; fi
       done
       rmdir "$state_dir/app/patcher/__pycache__" "$state_dir/app/patcher" "$state_dir/app" 2>/dev/null

@@ -2488,7 +2488,8 @@ def remove_ours(root, names, left, folders=False):
 # What Cinder itself makes in app (copy_app) and runtime (prepare, write_stock, the launcher). In the order an
 # uninstall deletes them: the ones a folder is known by last, so what is left after a failure is still known.
 MODULE_LIST = "cinder-modules.txt"   # <app>: the modules copy_app put into patcher/
-APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "patcher/linux_desktop.py", "libcinder.so", MODULE_LIST)   # (the list last: a second try needs it)
+APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "patcher/linux_crash.py", "patcher/linux_desktop.py",
+            "patcher/linux_official.py", "libcinder.so", MODULE_LIST)   # (what linux.py starts with; the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
     linux_crash linux_desktop linux_discord linux_maps linux_needs linux_official linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns

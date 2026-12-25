@@ -202,6 +202,14 @@ def test_what_is_deleted_last_starts_on_its_own():
         assert r.returncode == 0 and "--uninstall" in r.stdout, r.stderr
 
 
+def test_install_sh_knows_what_is_deleted_last():
+    """By these files it knows a folder of Cinder's, and it deletes them itself once linux.py is gone."""
+    with open(os.path.join(os.path.dirname(t.PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+        lists = [set(m.split()) for m in re.findall(r"for \w+ in (patcher/[^;]*); do", f.read())]
+    want = set(linux.APP_LAST) - {"patcher/linux.py", "libcinder.so"}
+    assert len(lists) == 2 and all(want <= names for names in lists), lists
+
+
 def test_the_app_lists_its_modules():
     with t.temp_home() as h:
         with contextlib.redirect_stderr(io.StringIO()):
