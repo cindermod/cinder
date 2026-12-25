@@ -523,6 +523,40 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
 OR OTHER DEALINGS IN THE SOFTWARE.
 
+## CodeMirror and Lezer (website, the editor of the course)
+
+[CodeMirror](https://codemirror.net/) 6, with [Lezer](https://lezer.codemirror.net/) and a few small helpers by the same author, all MIT.
+They are only on the website. `website/package-lock.json` has their hashes.
+
+- @codemirror/autocomplete 6.20.4, @codemirror/commands 6.11.2, @codemirror/lang-javascript 6.2.5, @codemirror/language 6.13.1,
+  @codemirror/lint 6.9.8, @codemirror/state 6.7.6, @codemirror/streamparser 6.0.0, @codemirror/view 6.44.3:
+  Copyright (C) 2018-2021 by Marijn Haverbeke and others
+- @lezer/common 1.5.7, @lezer/highlight 1.2.5, @lezer/javascript 1.5.8, @lezer/lr 1.4.13, style-mod 4.1.5:
+  Copyright (C) 2018 by Marijn Haverbeke and others
+- w3c-keyname 2.2.8: Copyright (C) 2016 by Marijn Haverbeke and others
+- crelt 1.0.7: Copyright (C) 2020 by Marijn Haverbeke
+- @marijn/find-cluster-break 1.0.4: Copyright (C) 2024 by Marijn Haverbeke
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
 ## stb_image (runtime/third_party/stb)
 
 https://github.com/nothings/stb (public domain or MIT, as you choose; see

@@ -8,55 +8,53 @@
  * Cinder port of Vencord's WhoReacted (Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige,
  * Devs.BioTomateDE).
  *
- * Phoenix has no slot next to a reaction for avatars, so a message's reactions are listed in its
- * menu instead, one line per reaction: "Who Reacted: 👍 3 · Alice, Bob, Carol" (at most 5 names,
- * then "+N", as Vencord shows at most 5 avatars). Super reactions get their own line, as they get
- * their own reaction button. Who reacted is loaded the way Vencord does it (GET
- * /channels/:id/messages/:id/reactions/:emoji, 100 users, one request at a time, newest first),
- * but only when the message's menu is opened instead of for every message on screen, so the names
- * show from the second time the menu is opened. Clicking a line (while "clickableAvatars" is on)
- * shows every loaded user in a notification; Vencord opens the clicked user's profile, which Cinder
- * cannot do. The lists are kept current from reaction events, as Discord's reaction store does.
- * The limits, read-only channel and NoBlockedMessages rules are Vencord's.
+ * Phoenix has no slot next to a reaction for avatars, so "Who Reacted" in a message's menu opens a window instead: a
+ * group per reaction (super reactions apart, as they have their own button), and in it the people with avatar and name,
+ * friends first, then those you have a DM with, then the rest in Discord's order. Who reacted is loaded the way Vencord
+ * does it (GET /channels/:id/messages/:id/reactions/:emoji, 100 users, one request at a time), but only when the window
+ * is opened instead of for every message on screen; what still waits when it is closed isn't asked for. Clicking a
+ * person (while "clickableAvatars" is on) opens their profile. The lists are kept current from reaction events, as
+ * Discord's reaction store does. The limits, read-only channel and NoBlockedMessages rules are Vencord's.
  */
 
-import { showNotification } from "@api/Notifications";
 import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
+import { Paragraph } from "@components/Paragraph";
+import { StyledName, UserAvatar } from "@components/UserLook";
 import { Devs } from "@utils/constants";
+import { openUserProfile } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
+import { useForceUpdater } from "@utils/react";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { ChannelStore, GuildMemberStore, Menu, MessageStore, PermissionsBits, PermissionStore, RestAPI, UserStore } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, Menu, MessageStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, useEffect, UserStore, useState } from "@webpack/common";
+import { asUser } from "cinder/stores";
 
 interface ReactionEmoji { id?: string | null; name?: string | null; animated?: boolean; }
 
 interface ReactionCacheEntry {
-    fetched: boolean;
-    loaded?: boolean;
-    done?: Promise<unknown>;
+    state: "loading" | "loaded" | "failed";
+    done: Promise<unknown>;
     users: Map<string, any>;
 }
 
 const logger = new Logger("WhoReacted");
 
-// Vencord's Queue: one task at a time, unshift() runs the newest first.
-const tasks: (() => Promise<unknown>)[] = [];
+// Discord gives this many people for a reaction.
+const LIMIT = 100;
+// People shown of a group at first, and more with each click: Cinder keeps 240 pictures at a time, for everything.
+const PAGE = 25;
+
+// One request at a time, as Vencord's Queue.
+const tasks: { key: string; run: () => Promise<unknown>; }[] = [];
 let running = false;
 async function runQueue() {
     if (running) return;
     running = true;
-    while (tasks.length) {
-        try { await tasks.shift()!(); } catch { }
-    }
+    while (tasks.length) await tasks.shift()!.run();
     running = false;
 }
-const queue = {
-    unshift(task: () => Promise<unknown>) {
-        tasks.unshift(task);
-        setTimeout(runQueue, 0);   // not inside the menu being built
-    },
-};
 
 let reactions: Record<string, ReactionCacheEntry> = {};
 
@@ -69,30 +67,32 @@ function fetchReactions(msg: any, emoji: ReactionEmoji, type: number, entry: Rea
     return RestAPI.get({
         url: `/channels/${msg.channel_id}/messages/${msg.id}/reactions/${key}`,
         query: {
-            limit: 100,
+            limit: LIMIT,
             type
         }
     })
         .then(res => {
             for (const user of Array.isArray(res.body) ? res.body : [])
-                if (user?.id) entry.users.set(user.id, user);
-            entry.loaded = true;
+                if (user?.id) entry.users.set(user.id, asUser(user));
+            entry.state = "loaded";
         })
         .catch(e => {
-            entry.fetched = false;   // try again the next time the menu is opened
+            entry.state = "failed";   // asked again the next time the window is opened
             logger.error("Failed to load reactions:", e);
-        })
-        .finally(() => sleep(250));
+        });
 }
 
 function getReactionsWithQueue(msg: any, e: ReactionEmoji, type: number) {
-    const cache: ReactionCacheEntry = reactions[reactionKey(msg.id, e, type)] ??= { fetched: false, users: new Map() };
-    if (!cache.fetched) {
-        cache.fetched = true;
-        cache.done = new Promise(resolve => queue.unshift(() => fetchReactions(msg, e, type, cache).then(resolve, resolve)));
-    }
+    const key = reactionKey(msg.id, e, type);
+    if (reactions[key]) return reactions[key];
 
-    return cache;
+    const entry: ReactionCacheEntry = reactions[key] = { state: "loading", done: Promise.resolve(), users: new Map() };
+    entry.done = new Promise<void>(resolve => tasks.push({
+        key,
+        run: () => fetchReactions(msg, e, type, entry).then(resolve).then(() => sleep(250))
+    }));
+    setTimeout(runQueue, 0);   // not inside a render
+    return entry;
 }
 
 function isChannelReadOnly(channelId: string): boolean {
@@ -103,6 +103,11 @@ function isChannelReadOnly(channelId: string): boolean {
 }
 
 const settings = definePluginSettings({
+    where: {
+        type: OptionType.COMPONENT,
+        description: "",
+        component: () => Paragraph({ children: "Discord's new app has no room for avatars next to a reaction yet. Open a message's menu and choose Who Reacted: a window shows them." })
+    },
     clickableAvatars: {
         description: "While this is enabled, clicking a reacting user's avatar will open their profile instead of adding the reaction",
         type: OptionType.BOOLEAN,
@@ -127,11 +132,8 @@ const settings = definePluginSettings({
     },
 });
 
-const emojiText = (e: ReactionEmoji) => e.id ? `:${e.name ?? "emoji"}:` : e.name ?? "?";
-
 function displayName(user: any, guildId?: string) {
-    const u = UserStore.getUser(user.id) ?? user;
-    return (guildId && GuildMemberStore.getNick(guildId, user.id)) || u.globalName || u.global_name || u.username || user.id;
+    return (guildId && GuildMemberStore.getNick(guildId, user.id)) || user.globalName || user.username;
 }
 
 function reactingUsers(entry: ReactionCacheEntry) {
@@ -150,13 +152,110 @@ function countOf(reaction: any, type: number) {
     return reaction.count_details?.normal ?? Math.max(0, (reaction.count ?? 0) - burst);
 }
 
-async function showReactors(msg: any, emoji: ReactionEmoji, type: number, guildId?: string) {
-    const entry = getReactionsWithQueue(msg, emoji, type);
-    await entry.done;
-    const users = reactingUsers(entry);
-    showNotification({
-        title: `${emojiText(emoji)}${type === 1 ? " (super)" : ""} · ${users.length} user${users.length === 1 ? "" : "s"}`,
-        body: users.length ? users.map(u => displayName(u, guildId)).join(", ") : "Could not load who reacted",
+interface Group { key: string; emoji: ReactionEmoji; type: number; count: number; entry?: ReactionCacheEntry; }
+
+// The message's reactions that are shown, as Vencord decides it. Asks for nothing.
+function groupsOf(message: any): Group[] {
+    const msg = MessageStore.getMessage(message.channel_id, message.id) ?? message;
+    const list: any[] = Array.isArray(msg.reactions) ? msg.reactions : [];
+    const { reactionLimit, reactorLimit, disableReadOnlyChannels } = settings.store;
+    if (!list.length || list.length > reactionLimit) return [];
+    if (disableReadOnlyChannels && isChannelReadOnly(msg.channel_id)) return [];
+
+    const groups: Group[] = [];
+    for (const reaction of list) {
+        for (const type of [0, 1]) {
+            const count = countOf(reaction, type);
+            if (count <= 0 || !reaction.emoji) continue;
+
+            const key = reactionKey(msg.id, reaction.emoji, type);
+            const entry = reactions[key];
+            const shown = entry?.state === "loaded" ? reactingUsers(entry).length : count;
+            if (shown === 0 || reactorLimit !== 0 && shown > reactorLimit) continue;
+            groups.push({ key, emoji: reaction.emoji, type, count, entry });
+        }
+    }
+    return groups;
+}
+
+// Friends, then people you have a DM with, then the rest; each in Discord's order. Without a friends list: Discord's order.
+function closestFirst(users: any[]) {
+    if (!Object.keys(RelationshipStore.getRelationships()).length) return users;
+    const dms = new Set(ChannelStore.getSortedPrivateChannels().filter((c: any) => c.type === 1).flatMap((c: any) => c.recipients ?? []));
+    const rank = (id: string) => RelationshipStore.isFriend(id) ? 0 : dms.has(id) ? 1 : 2;
+    return users.map(user => ({ user, rank: rank(user.id) })).sort((a, b) => a.rank - b.rank).map(u => u.user);
+}
+
+function Emoji({ emoji }: { emoji: ReactionEmoji; }) {
+    if (!emoji.id) return <div style={{ fontSize: 20 }}>{emoji.name ?? "?"}</div>;
+    return <img src={`https://cdn.discordapp.com/emojis/${emoji.id}.webp?size=48`} alt={`:${emoji.name ?? "emoji"}:`} width={24} height={24} />;
+}
+
+function Person({ user, guildId }: { user: any; guildId?: string; }) {
+    // Somebody who reacted just now can be known by id only.
+    const known = UserStore.getUser(user.id) ?? user;
+    const person = known.username ? known : { ...known, username: "Unknown user" };
+    const onClick = settings.store.clickableAvatars ? () => openUserProfile(user.id) : undefined;
+    return (
+        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "2px 0" }} onClick={onClick}>
+            <UserAvatar user={person} size={24} decoration={false} />
+            <StyledName user={person} name={displayName(person, guildId)} />
+        </div>
+    );
+}
+
+function WhoReactedModal({ message, modalProps }: { message: any; modalProps: any; }) {
+    const update = useForceUpdater();
+    const [pages, setPages] = useState({} as Record<string, number>);
+    const guildId = ChannelStore.getChannel(message.channel_id)?.guild_id;
+
+    const groups = groupsOf(message);
+    // Also a reaction that came while the window is open. One that failed isn't asked for again here.
+    for (const group of groups) group.entry ??= getReactionsWithQueue(message, group.emoji, group.type);
+    const waiting = groups.filter(g => g.entry!.state === "loading");
+    useEffect(() => {
+        for (const group of waiting) group.entry!.done.then(update);
+    }, [waiting.map(g => g.key).join()]);
+
+    return (
+        <Modal {...modalProps} title="Who Reacted">
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                {!groups.length && <Paragraph>There are no reactions to show.</Paragraph>}
+                {groups.map(({ key, emoji, type, count, entry }) => {
+                    const { state, users } = entry!;
+                    const people = closestFirst(reactingUsers(entry!));
+                    const shown = pages[key] ?? PAGE;
+                    return (
+                        <div key={key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
+                                <Emoji emoji={emoji} />
+                                <div style={{ fontWeight: 600 }}>{`${count}${type === 1 ? " · Super Reaction" : ""}`}</div>
+                            </div>
+                            {state === "loading" && <Paragraph>Loading...</Paragraph>}
+                            {state === "failed" && <Paragraph>Couldn't load who reacted. Open this window again to retry.</Paragraph>}
+                            {state === "loaded" && people.slice(0, shown).map(user => <Person key={user.id} user={user} guildId={guildId} />)}
+                            {state === "loaded" && people.length > shown && (
+                                <div style={{ display: "flex", flexDirection: "row" }}>
+                                    <Button size="small" variant="secondary" onClick={() => setPages({ ...pages, [key]: shown + PAGE })}>{`Show more (${people.length - shown})`}</Button>
+                                </div>
+                            )}
+                            {state === "loaded" && users.size >= LIMIT && count > users.size && (
+                                <Paragraph>{`Discord only gives ${LIMIT} of the ${count} people. Friends among the others aren't shown here.`}</Paragraph>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+        </Modal>
+    );
+}
+
+function openWhoReacted(message: any) {
+    for (const { key, entry } of groupsOf(message)) if (entry?.state === "failed") delete reactions[key];
+    openModal((modalProps: any) => <WhoReactedModal message={message} modalProps={modalProps} />, {
+        onCloseCallback() {
+            for (const { key } of tasks.splice(0)) delete reactions[key];
+        }
     });
 }
 
@@ -177,43 +276,9 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (!message?.id || !message.channel_id) return;
-            const msg = MessageStore.getMessage(message.channel_id, message.id) ?? message;
-            const list: any[] = Array.isArray(msg.reactions) ? msg.reactions : [];
-            if (!list.length) return;
+            if (!groupsOf(message).length) return;
 
-            const { reactionLimit, reactorLimit, disableReadOnlyChannels, clickableAvatars } = settings.store;
-            if (disableReadOnlyChannels && isChannelReadOnly(msg.channel_id)) return;
-            if (list.length > reactionLimit) return;
-
-            const guildId = ChannelStore.getChannel(msg.channel_id)?.guild_id;
-            const items: any[] = [];
-            list.forEach((reaction, i) => {
-                for (const type of [0, 1]) {
-                    const count = countOf(reaction, type);
-                    if (count <= 0 || !reaction.emoji) continue;
-
-                    const entry = getReactionsWithQueue(msg, reaction.emoji, type);
-                    const users = reactingUsers(entry);
-                    if (entry.loaded && users.length === 0) continue;
-                    if (reactorLimit !== 0 && (entry.loaded ? users.length : count) > reactorLimit) continue;
-
-                    const total = Math.max(count, users.length);
-                    const names = users.slice(0, 5).map(u => displayName(u, guildId));
-                    const more = total - names.length;
-                    const who = entry.loaded ? `${names.join(", ")}${more > 0 ? ` +${more}` : ""}` : "loading";
-                    items.push(
-                        <Menu.MenuItem
-                            id={`vc-wr-${i}-${type}`}
-                            label={`${emojiText(reaction.emoji)}${type === 1 ? " (super)" : ""} ${count} · ${who}`}
-                            icon={type === 1 ? "SuperReaction" : "Reaction"}
-                            action={clickableAvatars ? () => showReactors(msg, reaction.emoji, type, guildId) : undefined}
-                        />
-                    );
-                }
-            });
-            if (!items.length) return;
-
-            children.push(<Menu.MenuItem id="vc-wr" label="Who Reacted">{items}</Menu.MenuItem>);
+            children.push(<Menu.MenuItem id="vc-wr" label="Who Reacted" icon="Reaction" action={() => openWhoReacted(message)} />);
         },
     },
 
@@ -221,7 +286,7 @@ export default definePlugin({
         // Discord's reaction store keeps loaded lists current; so does this cache.
         MESSAGE_REACTION_ADD({ messageId, userId, emoji, burst }: any) {
             const entry = reactions[reactionKey(messageId, emoji ?? {}, burst ? 1 : 0)];
-            if (entry?.fetched && userId) entry.users.set(userId, UserStore.getUser(userId) ?? { id: userId });
+            if (entry && userId && !entry.users.has(userId)) entry.users.set(userId, UserStore.getUser(userId) ?? { id: userId });
         },
         MESSAGE_REACTION_REMOVE({ messageId, userId, emoji, burst }: any) {
             reactions[reactionKey(messageId, emoji ?? {}, burst ? 1 : 0)]?.users.delete(userId);
