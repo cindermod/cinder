@@ -424,7 +424,7 @@ Discord the user starts keeps the handler.
   The launcher and the runtime start it. In Replace mode it also looks at each `Discord.lnk` that Cinder took over
   (`install.json` `takeover`). When its file changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
   opens Cinder again and keeps its icon; Discord's file is saved beside the original in `takeover\`, and goes when the icon is given back.
-  The new icon is made there too and then put in place whole (not when it is on another drive than Cinder). One that points anywhere else
+  The new icon is made there too and then put in place whole (when the icon is on another drive than Cinder: from a copy beside it). One that points anywhere else
   stays; one the user pointed at Discord doesn't, as nothing tells it from Discord's (Alongside is for that). A click that finds the regular Discord open does the same, once Discord is in front.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
