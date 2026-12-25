@@ -465,6 +465,10 @@
       "rva": 342753840,
       "head": "534889f04889fb488b7f304883c71089"
     },
+    "app_update_end": {
+      "rva": 375991712,
+      "head": "534889fb488b87e80500004883f80175"
+    },
     "click_row_render": {
       "rva": 246868818,
       "head": "554157415641554154534881ec001000"
@@ -552,6 +556,7 @@
     "rest_opts_size": 696,
     "ui_task_run": 32,
     "ui_task_location": 40,
-    "ui_task_time": 48
+    "ui_task_time": 48,
+    "app_pending_updates": 1512
   }
 }

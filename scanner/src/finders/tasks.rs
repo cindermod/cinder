@@ -12,6 +12,11 @@
 //!     it was queued at, and the entry of the task's vtable that runs it. Two places run tasks (the
 //!     queue's and those of timers) and must agree.
 //!
+//!   - app_update_end, field app_pending_updates: `App::finish_update(&mut self)`, which ends every
+//!     App::update. It is only this: when the counter of updates under way is 1, apply their effects;
+//!     then take one off it. The function that updates an entity (modal_close updates the Workspace
+//!     with it) adds one to the same counter of its App first and calls it last.
+//!
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
@@ -29,6 +34,7 @@ struct Tasks { post: u64, run: i64, location: i64, time: i64 }
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     match name {
         "ui_task_post" => Ok(find(s)?.post),
+        "app_update_end" => Ok(find_update_end(s)?.0),
         _ => Err(Miss::Error(format!("tasks has no {name}"))),
     }
 }
@@ -36,6 +42,51 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
 pub fn fields(s: &Scan) -> R<Fields> {
     let t = find(s)?;
     Ok(vec![("ui_task_run".into(), t.run), ("ui_task_location".into(), t.location), ("ui_task_time".into(), t.time)])
+}
+
+pub fn update_fields(s: &Scan) -> R<Fields> {
+    Ok(vec![("app_pending_updates".into(), find_update_end(s)?.1)])
+}
+
+/// (App::finish_update, the offset of its counter).
+fn find_update_end(s: &Scan) -> R<Arc<(u64, i64)>> {
+    s.memo("_lx_update_end", || {
+        // push rbx; mov rbx, rdi; mov rax, [rdi + n]; cmp rax, 1; jne +15; mov rdi, rbx; call flush;
+        // mov rax, [rbx + n]; dec rax; mov [rbx + n], rax; pop rbx; ret
+        let shape = format!(r"\x53\x48\x89\xfb\x48\x8b\x87....\x48\x83\xf8\x01\x75.\x48\x89\xdf{CALL}\x48\x8b\x83....\x48\xff\xc8\x48\x89\x83....\x5b\xc3");
+        // what closing a modal updates the Workspace with
+        let mut close = s.lx_body(super::modal::symbol(s, "modal_close")?, None)?;
+        if let Some(to) = close.last().filter(|x| x.mnemonic == "jmp" && x.op_str.starts_with("0x")).and_then(|x| parse_int(&x.op_str)) {
+            close = s.lx_body(to as u64, None)?;
+        }
+        let mut updates = Vec::new();
+        for f in s.lx_direct(&close) {
+            if s.lx_fn(f).is_none() { continue; }   // an import (.plt)
+            let ins = s.lx_body(f, Some(0x400))?;
+            if let Some(n) = counted(&ins) { updates.push((n, s.lx_direct(&ins))); }
+        }
+        let mut ends = Vec::new();
+        for (b, at) in s.lx_scan(&shape, Some(0x40), None) {
+            if at != [b] { continue; }
+            let Some(n) = end_counter(&s.lx_body(b, None)?) else { continue };
+            if updates.iter().any(|(m, calls)| *m == n && calls.contains(&b)) { ends.push((b, n)); }
+        }
+        one(ends, "app_update_end")
+    })
+}
+
+/// The counter that finish_update reads, reads again and writes, when it is the same three times.
+fn end_counter(ins: &[Ins]) -> Option<i64> {
+    let at = |op: &str| ins.iter().filter_map(|x| rmatch(op, &x.op_str)).filter_map(|m| parse_int(&m[1])).collect::<Vec<_>>();
+    let (first, again, put) = (at(r"rax, qword ptr \[rdi \+ (0x[0-9a-f]+)\]$"), at(r"rax, qword ptr \[rbx \+ (0x[0-9a-f]+)\]$"), at(r"qword ptr \[rbx \+ (0x[0-9a-f]+)\], rax$"));
+    let n = *first.first()?;
+    (first.len() == 1 && again == [n] && put == [n]).then_some(n)
+}
+
+/// The counter of its first argument that a function adds one to, before it calls anything.
+fn counted(ins: &[Ins]) -> Option<i64> {
+    ins.iter().take_while(|x| x.mnemonic != "call").find(|x| x.mnemonic == "inc")
+        .and_then(|x| rmatch(r"qword ptr \[rdi \+ (0x[0-9a-f]+)\]$", &x.op_str)).and_then(|m| parse_int(&m[1]))
 }
 
 fn find(s: &Scan) -> R<Arc<Tasks>> {
@@ -141,6 +192,25 @@ mod tests {
         assert!(!is_ping(&with(&PING, 4, "mov qword ptr [rsi], 1")));   // calloop's "closed"
         assert!(!is_ping(&with(&PING, 5, "xor eax, eax")));             // a read
         assert!(!is_ping(&code(&PING[..7])));
+    }
+
+    const END: [&str; 12] = ["push rbx", "mov rbx, rdi", "mov rax, qword ptr [rdi + 0x5e8]", "cmp rax, 1", "jne 0x20", "mov rdi, rbx", "call 0x1000",
+                             "mov rax, qword ptr [rbx + 0x5e8]", "dec rax", "mov qword ptr [rbx + 0x5e8], rax", "pop rbx", "ret"];
+
+    #[test]
+    fn an_update_ends_with_one_counter() {
+        assert_eq!(end_counter(&code(&END)), Some(0x5e8));
+        assert_eq!(end_counter(&with(&END, 7, "mov rax, qword ptr [rbx + 0x5f0]")), None);
+        assert_eq!(end_counter(&with(&END, 9, "mov qword ptr [rbx + 0x5f0], rax")), None);
+        assert_eq!(end_counter(&code(&END[..9])), None);
+    }
+
+    #[test]
+    fn an_update_begins_with_the_same_counter() {
+        let begin = ["push rbx", "mov rbx, r8", "inc qword ptr [rdi + 0x5e8]", "mov eax, dword ptr [rsi]", "call 0x1000"];
+        assert_eq!(counted(&code(&begin)), Some(0x5e8));
+        assert_eq!(counted(&with(&begin, 2, "inc qword ptr [rsi + 0x5e8]")), None);                 // another object's
+        assert_eq!(counted(&code(&["call 0x1000", "inc qword ptr [rdi + 0x5e8]"])), None);          // rdi isn't the argument any more
     }
 
     const RUN: [&str; 7] = ["mov rdx, qword ptr [r14 + 0x28]", "mov rdi, qword ptr [r14 + 0x30]", "mov esi, dword ptr [r14 + 0x38]",

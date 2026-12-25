@@ -126,6 +126,7 @@ DESCRIPTIONS = {
     "smol_str_new": "the short-text helper",
     "window_request_frame": "the window redraw request",
     "ui_task_post": "the task queue of Discord's window",
+    "app_update_end": "the end of a change to the window",
     "app_refresh_windows": "the refresh of all windows",
     # Themes and toasts
     "theme_current": "the current theme",
@@ -372,7 +373,7 @@ GROUPS = [
     ("server requests", ("rest_", "tokio_")),
     ("navigation", ("deep_link_", "open_url")),
     ("clipboard", ("clipboard_",)),
-    ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows")),
+    ("pop-ups", ("modal_", "workspace_lookup", "window_request_frame", "app_refresh_windows", "app_update_end")),
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "global_banner_", "smolstr_")),
     ("taskbar", ("tray_",)),

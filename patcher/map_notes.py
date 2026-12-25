@@ -62,6 +62,7 @@ FIELDS = {
     "ui_task_run": "a task for the UI thread (async-task): offset of 'run' in its vtable",
     "ui_task_location": "a task for the UI thread: offset of its source Location",
     "ui_task_time": "a task for the UI thread: offset of the Instant it was queued at",
+    "app_pending_updates": "gpui App: offset of the count of updates under way (app_update_end takes one off it)",
     "tokio_context": "tokio's thread-local Context: its offset from the thread pointer (negative)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",
     "settings_prev_off": "settings HostState: offset of the previous page (on_page_changed compares against it)",

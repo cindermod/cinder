@@ -92,6 +92,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("smol_str_new", 7, false),
     ("window_request_frame", 7, false),
     ("ui_task_post", 7, false),
+    ("app_update_end", 7, false),
     ("app_refresh_windows", 7, false),
     ("theme_current", 8, false),
     ("theme_resolve", 8, false),
