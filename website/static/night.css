@@ -36,6 +36,14 @@ nav a, footer :is(li a, .brand), .textlink {
   min-height: 44px; font-size: .96rem; font-weight: 610; text-decoration: none; color: var(--sub);
 }
 nav a { min-width:44px }
+#site-menu { display:flex; align-items:center; gap:inherit; position:static; width:auto; height:auto; margin:0; padding:0; border:0; background:none; color:inherit; overflow:visible }
+.menu-button {
+  display:none; place-items:center; width:44px; height:44px; padding:0; color:var(--text); background:#161a36;
+  border:1px solid var(--line); border-radius:10px; cursor:pointer;
+}
+.menu-button:hover { background:#29274a }
+.menu-button path + path, #site-menu:popover-open ~ .menu-button path:first-child { display:none }
+#site-menu:popover-open ~ .menu-button path + path { display:inline }
 nav .discord-link { gap:7px }
 .discord-icon { flex-shrink:0 }
 nav a[aria-current], .textlink { color: var(--peach) }
@@ -441,17 +449,31 @@ nav .install-link:hover { background:#ffd094 }
   /* Only the icon fits here. The name stays for screen readers. */
   nav .discord-link span { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
 }
-@media(max-width:780px) {
-  nav { display:grid; grid-template-columns:repeat(6,auto); height:auto; gap:0 6px; padding-top:8px; justify-content:space-between }
-  nav .brand { grid-area:1 / 1 / 2 / 5; justify-self:start }
-  nav .discord-link { grid-area:1 / 5 / 2 / 6; justify-self:end }
-  nav .install-link { grid-area:1 / 6 / 2 / 7; justify-self:end }
+/* The links need 631 px next to the logo and Install. The rest up to 680 is for wider fonts on other systems.
+   Below that a button opens them. In em, so that large text counts as well. */
+@media(max-width:42.5em) {
+  @supports selector(:popover-open) {
+    #site-menu:not(:popover-open) { display:none }
+    #site-menu {
+      position:absolute; inset:var(--below,62px) 4.5% auto auto; width:min(91%,340px); max-height:calc(100dvh - 78px); overflow:auto;
+      padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:0 14px 34px #05071acc;
+    }
+    #site-menu:popover-open { display:block }
+    .menu-button { display:grid }
+  }
+  #site-menu a { justify-content:flex-start; width:100%; min-height:48px; padding:0 14px; border-radius:9px; font-size:1.02rem }
+  #site-menu a:hover { background:#222548 }
+  #site-menu a[aria-current] { background:#2a2742; box-shadow:inset 3px 0 var(--peach) }
+  #site-menu .discord-link span { position:static; width:auto; height:auto; clip-path:none }
+  #site-menu a:focus-visible { outline-offset:-3px }
 }
-@media(max-width:480px) {
-  nav { grid-template-columns:repeat(3,1fr) }
-  nav .brand { grid-column:1/3 }
-  nav .discord-link { grid-column:2/3 }
-  nav .install-link { grid-column:3/4 }
+/* A browser that doesn't know such menus shows the links below the logo. */
+@supports not selector(:popover-open) {
+  @media(max-width:42.5em) {
+    nav { flex-wrap:wrap; height:auto; padding-block:8px }
+    #site-menu { order:1; flex-basis:100%; flex-wrap:wrap }
+    #site-menu a { width:auto; padding:0 8px }
+  }
 }
 
 .story section { margin-top:60px }

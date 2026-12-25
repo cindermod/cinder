@@ -56,7 +56,7 @@ export default function DocsMenu({ pages, current, sections }: Props) {
           onKeyDown={(event) => event.key === 'Escape' && setWords('')}
         />
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Menu
+          Menu<span className="sr"> of the plugin reference</span>
         </button>
       </form>
       <p className="sr" role="status">
