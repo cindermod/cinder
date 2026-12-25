@@ -14,7 +14,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
-        'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
+        'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
         'App-Leftovers', 'Is-Unfinished', 'Restore-OldApp', 'Swap-OldApp', 'Join-Halves', 'Lock-Held', 'Do-Install', 'Older-Release', 'Version-Ge',
@@ -344,7 +344,7 @@ try {
 
     Test-EachStep 'a Cinder from before with icons of its own' { Start-Pc 'Replace'; Add-OwnIcons } { param($at) Install '2.0.0' 'works' $at }
     Check 'they are gone, Discord''s icons open Cinder' (Opens) 'desktop\Discord.lnk programs\Discord.lnk'
-    Start-Pc 'Replace'; New-Shortcut "$top\programs\Cinder.lnk" 'C:\Windows\notepad.exe' '' $top 'mine' $null; $null = Install '2.0.0' 'works' 0
+    Test-EachStep 'somebody else''s shortcuts called Cinder' { Start-Pc 'Replace'; foreach ($d in 'programs', 'desktop') { New-Shortcut "$top\$d\Cinder.lnk" 'C:\Windows\notepad.exe' '' $top 'mine' $null } } { param($at) Install '2.0.0' 'works' $at }
     Check 'somebody else''s shortcut called Cinder stays' (Read-Shortcut "$top\programs\Cinder.lnk").target 'C:\Windows\notepad.exe'
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($at) Install '2.0.0' 'works' $at }
@@ -372,6 +372,10 @@ try {
     Start-Pc 'fresh'; Remove-DiscordIcons; Put "$script:DiscordDir\app.ico" 'ico'; $null = Install '2.0.0' 'works' 0
     Check 'it has Discord''s icon, from a place that stays' "$((Read-Shortcut $menu).icon.Replace("$top\", '')) $([IO.File]::ReadAllText("$script:CinderHome\cinder.ico"))" 'Cinder\cinder.ico,0 ico'
 
+    $at = 1 + @($script:Names | ForEach-Object { $_ -like 'copy *app.ico to *' }).IndexOf($true)
+    Start-Pc 'fresh'; Remove-DiscordIcons; Put "$script:DiscordDir\app.ico" 'ico'
+    Check 'an icon that can''t be copied stops nothing: it has Cinder''s' "$($at -gt 0) $(Install '2.0.0' 'works' $at) $(Opens) $((Read-Shortcut $menu).icon -ieq "$exe,0")" 'True done programs\Discord.lnk True'
+
     Test-EachStep 'from Replace to Alongside' { Start-Pc 'Replace' } { param($at) Install '2.0.0' 'works' $at 'Alongside' } -StillOne
     Check 'only Cinder''s icon opens it' "$(Opens) $((Read-Shortcut "$top\desktop\Discord.lnk").args)" 'programs\Cinder.lnk mine'
     Test-EachStep 'from Alongside to Replace' { Start-Pc 'Alongside' } { param($at) Install '2.0.0' 'works' $at }
@@ -387,6 +391,13 @@ try {
     Test-EachStep 'after the window, Alongside' { Start-Window } { param($at) Shortcuts 'Alongside' $at $true }
     $r = To-Hash (Read-Json $script:RecordPath); $set = To-Hash (Read-Json $script:LauncherCfg)
     Check 'Cinder''s own icons only' "$(Opens) | $($r['mode']) $($r['desktop']) | $([bool]$set['url_handler'])" 'desktop\Cinder.lnk programs\Cinder.lnk | Alongside True | False'
+    Check 'the icon on the desktop stays' "$(Shortcuts 'Alongside' 0) $(Opens) $((To-Hash (Read-Json $script:RecordPath))['desktop'])" 'done desktop\Cinder.lnk programs\Cinder.lnk True'
+    Remove-Item -LiteralPath "$top\desktop\Cinder.lnk"
+    Check 'and one that is gone stays gone' "$(Shortcuts 'Alongside' 0) $(Opens) $((To-Hash (Read-Json $script:RecordPath))['desktop'])" 'done programs\Cinder.lnk False'
+    foreach ($Update in $true, $false) {
+        Start-Window; $null = Shortcuts 'Replace' 0; Remove-Item -LiteralPath "$top\desktop\Discord.lnk"
+        Check "somebody deleted a Discord icon, the window with -Update ${Update}" "$(Shortcuts 'Replace' 0) $(Opens)" "done $(if (-not $Update) { 'desktop\Discord.lnk ' })programs\Discord.lnk"
+    }
     Test-EachStep 'after the window, from Replace to Alongside' { Start-Window; $null = Shortcuts 'Replace' 0 } { param($at) Shortcuts 'Alongside' $at }
     Check 'and Discord''s icons are its own again' "$(Opens) $((Read-Shortcut "$top\desktop\Discord.lnk").args)" 'programs\Cinder.lnk mine'
     Start-Window; $null = Shortcuts 'Alongside' 0

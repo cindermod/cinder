@@ -2171,7 +2171,8 @@ function Do-Shortcuts {
     if (-not [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe')) -or (Is-Unfinished $script:AppDir)) { Fail 'Cinder is not installed yet. Nothing was changed' }
     $mode = $Mode
     if (-not $mode) { $mode = if ($script:Record['mode']) { [string]$script:Record['mode'] } else { 'Replace' } }
-    $desk = $mode -eq 'Alongside' -and [bool]$Desktop
+    # (the icon on the desktop stays when it was wanted and is still there: the window takes it away where it isn't)
+    $desk = $mode -eq 'Alongside' -and ([bool]$Desktop -or ([bool]$script:Record['desktop'] -and (Opens-Cinder (Join-Path $script:DesktopDir "$($script:LnkName).lnk"))))
     $script:ModeNow = $mode; $script:PhxOwned = $script:Record['phoenix_owned']
     $script:Phx = if ($script:LCfg['source']) { $script:LCfg['source'] } else { $script:DiscordDir }
     $was = Entries-Before
@@ -2230,12 +2231,12 @@ function Entries-Before {
     }
     $l = Join-Path $script:ProgramsDir $script:LnkName; $desk = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
     $n = Proto-Now
-    $links = Test-Path -LiteralPath "$l.lnk"; $taken = @(Taken-Shortcuts)
+    $links = Opens-Cinder "$l.lnk"; $taken = @(Taken-Shortcuts)
     return @{ there = [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe')); entry = $entry; run = (Get-SignInEntry); settings = $script:LCfg.Clone(); record = $script:Record.Clone()
         lnk = $l; links = $links; taken = $taken; opens = $links -or $taken.Count -gt 0 -or (Into-Cinder $n.command) -or (Into-Cinder $n.icon)
         mode = $(if ($script:Record['mode']) { [string]$script:Record['mode'] } else { 'Alongside' })
         gate = $(if ($script:Record['gate']) { [string]$script:Record['gate'] } else { 'Leave' })
-        desklnk = $desk; desk = Test-Path -LiteralPath $desk }
+        desklnk = $desk; desk = Opens-Cinder $desk }
 }
 
 # Puts back what Complete-Install changed, and returns what to say about it. Each part on its own: one that can't go back
@@ -2276,7 +2277,7 @@ function Undo-Install([hashtable]$Was) {
             try {
                 [void](Restore-EntryPoints)
                 $new = @($(if (-not $Was.links) { "$($Was.lnk).lnk" }), $(if (-not $Was.desk) { $Was.desklnk }) | Where-Object { $_ })
-                foreach ($l in $new) { if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } } }
+                foreach ($l in $new) { if (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } } }
                 $script:Takeover = @($script:Record['takeover'])
                 Save-Takeover
                 if ($Was.opens) { $stuck += "Discord's own shortcuts and links open Discord without Cinder now." }
@@ -2377,6 +2378,11 @@ function Read-Shortcut([string]$Lnk) {
     catch { return $null }
 }
 
+# Whether this shortcut is there and opens this Cinder: somebody else's can have the same name.
+function Opens-Cinder([string]$Lnk) {
+    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and $s.target -ieq (Join-Path $script:AppDir 'Cinder.exe')
+}
+
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
 # Discord (its Electron host or a Phoenix), and the discord:// handler.
 $DiscordLnks = { @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'), $script:DesktopDir, $script:TaskbarDir) | ForEach-Object { Join-Path $_ 'Discord.lnk' } }
@@ -2400,7 +2406,7 @@ function Set-OwnIcons([bool]$InMenu, [bool]$OnDesk) {
     foreach ($i in @($script:ProgramsDir, $InMenu), @($script:DesktopDir, $OnDesk)) {
         $l = Join-Path $i[0] "$($script:LnkName).lnk"
         if ($i[1]) { New-Shortcut $l $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null }
-        elseif ((Test-Path -LiteralPath $l) -and ($s = Read-Shortcut $l) -and $s.target -ieq $exe) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } $l }
+        elseif (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } $l }
     }
 }
 
@@ -2413,13 +2419,14 @@ function New-DiscordPlace {
     return $l
 }
 
-# Discord's icon for that shortcut. A copy, as the folders of Discord's builds come and go.
+# Discord's icon for that shortcut. A copy, as the folders of Discord's builds come and go. $null, which is Cinder's own, when
+# there is none or it can't be copied.
 function Discord-Icon {
     $keep = Join-Path $script:CinderHome 'cinder.ico'
     $at = @(Join-Path $script:DiscordDir 'app.ico') + @(foreach ($d in $script:Phx, $script:DiscordDir) { if ($d -and ($v = Current-Build $d)) { Join-Path $d "phoenix-$v\app.ico" } })
     foreach ($ico in $at) {
         if (-not (Test-Path -LiteralPath $ico -PathType Leaf)) { continue }
-        [void](Act "copy $ico to $keep" { Copy-Item -LiteralPath $ico $keep -Force })
+        try { [void](Act "copy $ico to $keep" { Copy-Item -LiteralPath $ico $keep -Force }) } catch { Log "$_"; return $null }
         return "$keep,0"
     }
     return $null
