@@ -71,7 +71,7 @@ control-secondary-text-default 28282dff ffffffff|control-critical-primary-backgr
 control-critical-secondary-background-default 97979f1f 97979f1f|control-critical-secondary-text-default b92733ff ffa09bff|control-connected-background-default 008545ff 008545ff
 control-connected-text-default ffffffff ffffffff|control-overlay-primary-background-default ffffffff ffffffff|control-overlay-primary-text-default 000000ff 000000ff
 card-secondary-bg 97979f1f 97979f1f|background-mod-normal 97979f29 97979f29|background-code 5865f20a 5865f214|interactive-background-selected 97979f3d 97979f33
-background-feedback-mod-critical d22d3914 d22d3914|text-feedback-critical b92733ff ffa09bff|modal-background ffffffff 393a41ff|modal-footer-background ffffffff 393a41ff`.split(/\||\n/).map(l => { const [n, ...v] = l.split(" "); return [n, v.map(x => parseInt(x, 16))]; }));
+background-feedback-mod-critical d22d3914 d22d3914|text-feedback-critical b92733ff ffa09bff|background-surface-high ffffffff 393a41ff`.split(/\||\n/).map(l => { const [n, ...v] = l.split(" "); return [n, v.map(x => parseInt(x, 16))]; }));
 const rgb = c => [c >>> 24, c >>> 16 & 255, c >>> 8 & 255], lum = c => { const [r, g, b] = c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const over = (c, under) => rgb(c).map((v, i) => v * (c & 255) / 255 + under[i] * (1 - (c & 255) / 255));
 // Every text in a tree with its contrast to what is behind it.
@@ -93,10 +93,10 @@ const tree = () => C.h("div", null,
 const { describe } = await bundle("cinder/ui", { imports: BOOT_IMPORTS });
 for (const [i, name] of ["light", "dark"].entries()) {
     await change(Object.fromEntries(Object.entries(T).map(([k, v]) => [k, v[i]])));
-    const bad = contrasts(describe(tree(), [], name + "@1:"), rgb(theme["modal-background"]), theme["text-default"]).filter(([, c]) => c < 3.5);
+    const bad = contrasts(describe(tree(), [], name + "@1:"), rgb(theme["background-surface-high"]), theme["text-default"]).filter(([, c]) => c < 3.5);
     check(`${name}: every text of Cinder's components can be read`, bad, []);
     const off = C.h("div", null, ["primary", "secondary", "dangerPrimary", "dangerSecondary", "overlayPrimary", "positive"].map(v => C.h(Button, { variant: v, disabled: true }, v)));
-    const faint = contrasts(describe(off, [], name + "@2:"), rgb(theme["modal-background"]), theme["text-default"]).filter(([, c]) => c < 2.4);
+    const faint = contrasts(describe(off, [], name + "@2:"), rgb(theme["background-surface-high"]), theme["text-default"]).filter(([, c]) => c < 2.4);
     check(`${name}: and those of disabled buttons`, faint, []);
 }
 theme = null; C.themeChanged();
@@ -104,6 +104,10 @@ const plain = nodes(describe(tree(), [], "none@1:"));
 const named = asked.filter(n => !/^(no|chat-)/.test(n));
 check("no theme: the components' colours as before", plain.filter(n => /^button/.test(n.c?.[0]?.s)).map(n => [hex(n.st.bg), hex(n.st.color)].join()),
     ["#5865f2ff,#ffffffff", "#4e5058ff,#ffffffff", "#da373cff,#ffffffff", "#4e5058ff,#f23f43ff", "#ffffffff,#000000ff", "#248046ff,#ffffffff", ",#00a8fcff", ",#dbdee1ff"]);
+
+await change(Object.fromEntries(Object.entries(T).map(([k, v]) => [k, v[0]])));
+const win = describe(C.h(common.Modal, { title: "title", actions: [{ text: "ok" }] }, "content"), [], "win@1:");
+check("a window and its footer have the background of Cinder's own windows, on a light theme too", [win, win.c.at(-1)].map(n => hex(n.st.bg)), ["#ffffffff", "#ffffffff"]);
 
 // ---- the names that Cinder's JS and plugins use
 // Of the names used, those that Phoenix's theme has itself (looked up in 2.0.101989 and 2.0.102204).

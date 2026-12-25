@@ -67,6 +67,7 @@ function styleOf(type, p) {
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);
     if (px(s.maxHeight) !== undefined) st.maxh = px(s.maxHeight);
+    else if (s.maxHeight === "100vh") st.fit = 1;   // a window: no higher than Discord's leaves room for
     // position: absolute|relative with top/right/bottom/left in px (others stay auto)
     if (s.position === "absolute" || s.position === "relative") {
         st.pos = s.position === "absolute" ? 1 : 0;
@@ -288,7 +289,9 @@ function iconNode(node) {
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
-// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32.
+// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32. The picture is always painted in its
+// full size, so its box keeps that size too ("fixed"): Phoenix would shrink a box that only holds tiny text when a list or a
+// window has too little room, and what comes after it would lie on the picture.
 function convertImg(p, out, clicks) {
     const s = p.style ?? {};
     const num = v => typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?(px)?$/.test(v.trim()) ? parseFloat(v) : undefined;
@@ -299,7 +302,7 @@ function convertImg(p, out, clicks) {
     const src = typeof p.src === "string" ? p.src : "";
     const draws = C.host?.full();   // then the host gets the address instead of a marker
     const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
-    const st = { ...styleOf("img", p), w, h };
+    const st = { ...styleOf("img", p), w, h, fixed: 1 };
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;

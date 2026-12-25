@@ -388,7 +388,7 @@ def test_launcher_text():
     assert exited[3].strip().startswith(f'[ $told = {linux.EXIT_STOCK} ] && stock "$@"')
     assert exited[4].strip().startswith(f'[ $told = {linux.EXIT_SAFE} ] && [ -f "$0" ] && CINDERLAUNCH_SAFE=crashed exec "$0" "$@"')
     assert exited[5].strip().startswith(f'[ $told = {linux.EXIT_RELAUNCH} ] && [ -f "$0" ] && exec "$0" "$@"')
-    assert "--relink" in text and "[ on = on ] && ( { said=" in text
+    assert "--relink" in text and "[ -n com.discord.libdiscord ] && ( { said=" in text
     assert text.count('exec "$bin" "$@"') == 4   # stock(), Cinder uninstalled from the question or while waiting, a folder others can open
 
 

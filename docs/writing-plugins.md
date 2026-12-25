@@ -483,7 +483,7 @@ so the element tree (JSX) is turned into GPUI boxes and text by Cinder (`js/cind
 row when their children flow inline and a column when they stack (`display: flex` with
 `flexDirection` picks it explicitly). Supported style: `justifyContent`, `alignItems`, `color`, `background(Color)`, `fontSize`,
 `fontWeight` (`<strong>`/`<b>` are bold), `padding*`, `margin*`, `width` (px or `"100%"`),
-`height`, `maxHeight`, `position` (`"absolute"`/`"relative"`) with `top`/`right`/`bottom`/`left`
+`height`, `maxHeight` (px, or `"100vh"`: as high as Discord's window leaves room for, for a modal's root), `position` (`"absolute"`/`"relative"`) with `top`/`right`/`bottom`/`left`
 in px, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
 offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
 (any positive value: the element is painted after the rest of the window, so it can overlap
@@ -491,7 +491,7 @@ Phoenix's own elements, e.g. with a negative margin; it keeps its place in the l
 be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables, see
 "Colours" below.
 `<img src width height>` draws a picture of that size (`width`/`height` as props or style, px; 32 x
-32 without them; `borderRadius` in px or `"50%"` rounds it). The URL is fetched over plain HTTPS
+32 without them; `borderRadius` in px or `"50%"` rounds it). It keeps that size in a list or modal with too little room; let the box around it scroll. The URL is fetched over plain HTTPS
 with no token, so only public images work (Discord's CDN, Spotify covers, ...); PNG, JPEG, GIF (first
 frame) and BMP decode, and Discord CDN `.webp` links are asked for as PNG. Until it loads the box is
 empty. `onClick` works on it. `openImageModal({ url, width, height })` from `@utils/discord` shows a picture in a

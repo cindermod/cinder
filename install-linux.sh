@@ -14,6 +14,7 @@ say() { printf 'cinder: %s\n' "$*" >&2; }
 # names of patcher/linux.py PKGS (patcher/tests/test_pkg_hints.py compares them; this script runs before
 # any Python). No cargo on apt: Debian and Ubuntu LTS ship a Rust older than the scanner needs (rustup).
 pkgs_for() {
+    case ",$(findmnt -no OPTIONS -T /usr 2>/dev/null)," in *,ro,*) return ;; esac   # (no package manager can add anything there)
     if command -v apt-get >/dev/null 2>&1; then echo "sudo apt install g++ nodejs npm python3 git"
     elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --needed gcc nodejs npm python rust git"
     elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install gcc-c++ nodejs npm python3 cargo git"
@@ -22,7 +23,7 @@ pkgs_for() {
 }
 
 # (linux.py refuses it too, but only after the build)
-if [ "$(id -u)" = 0 ] && { [ "${SUDO_USER:-${DOAS_USER:-root}}" != root ] || [ "$(stat -Lc %u -- "${HOME:-/}" 2>/dev/null || echo 0)" != 0 ]; }; then say "Run this as yourself, without sudo. Nothing was changed."; exit 1; fi
+if [ "$(id -u)" = 0 ] && { [ "${SUDO_USER:-${DOAS_USER:-${PKEXEC_UID:-root}}}" != root ] || [ "$(stat -Lc %u -- "${HOME:-/}" 2>/dev/null || echo 0)" != 0 ]; }; then say "Run this as yourself, without sudo. Nothing was changed."; exit 1; fi
 
 [ "$(uname -m)" = x86_64 ] || { say "Cinder needs Discord for Linux on x86-64. This computer uses $(uname -m)."; exit 1; }
 
@@ -67,6 +68,9 @@ if [ ! -f runtime/third_party/quickjs/quickjs.c ]; then
         exit 1
     fi
 fi
+
+# (a Discord that has to be named with --phoenix: linux.py says so, before the build and not after it)
+python3 patcher/linux.py --check-phoenix "$@"
 
 say "Building Cinder, which lets you use plugins in Discord"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)} sh runtime/build.sh

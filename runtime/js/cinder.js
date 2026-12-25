@@ -1700,7 +1700,7 @@
         "--text-danger": "#fa777c", "--status-danger": "#da373c", "--status-positive": "#23a55a", "--status-warning": "#f0b232",
         "--brand-500": "#5865f2", "--brand-experiment": "#5865f2", "--white-500": "#ffffff",
         "--background-primary": "#313338", "--background-secondary": "#2b2d31", "--background-secondary-alt": "#232428",
-        "--background-tertiary": "#1e1f22", "--background-modifier-accent": "#3f4147",
+        "--background-tertiary": "#1e1f22", "--modal-background": "#313338", "--background-modifier-accent": "#3f4147",
     };
     const themeColors = new Map();   // "--text-muted" -> its colour in the theme on screen, or null; until that changes
     function themeColor(name) {
