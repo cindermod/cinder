@@ -1624,7 +1624,7 @@ def open_discord(app_exe, start):
 def icons_back(paths):
     """A click while app\\ was missing (an update between its two renames) made Windows write app.prev into that shortcut. Now
     that app\\ is there it opens that again (shortcut.open_app_again). Returns [(path, why)] for those that may still open
-    app.prev. It never raises: nothing here may keep Discord closed."""
+    app.prev. It never raises. A desktop folder can be slow, so nobody may wait for this (cinder.after_install)."""
     if sys.platform != "win32":
         return []
     try:
@@ -1646,9 +1646,7 @@ def put_back(paths, version, *, start, wait=None, restart=False, clicks=lambda: 
         wait()
     if os.path.isdir(paths.app):
         _log("app is there: nothing to put back")
-        opened = not restart or open_discord(os.path.join(paths.app, "Cinder.exe"), start)
-        icons_back(paths)
-        if not opened:
+        if restart and not open_discord(os.path.join(paths.app, "Cinder.exe"), start):
             not_opened()
         return 0
     apply_update(paths, version, run=None, start=start, restart=restart, roll_back_only=True, clicks=clicks, not_opened=not_opened)
@@ -2062,9 +2060,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart: 
         except OSError as e:   # (Discord's own start starts one too)
             _warn("could not start %s to watch: %s", app_exe, e)
         wanted = (restart() if callable(restart) else restart) and not discord_open
-        opened = not wanted or open_discord(app_exe, start)
-        icons_back(paths)       # (after Discord's start: a slow desktop folder doesn't hold it up)
-        if not opened:
+        if wanted and not open_discord(app_exe, start):
             not_opened()
 
 

@@ -292,7 +292,7 @@ def _read_json(path, encoding="utf-8"):
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
     "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
-    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none" (update_opens), "applier_says": pid (say_not_opened)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
+    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none" (update_opens), "applier_says": pid (after_install)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
     return _whole_state(_read_json(path or STATE_PATH)[0])
 
 
@@ -2954,7 +2954,7 @@ def update_opens(a, paths):
         while (found := installers(paths)) and time.monotonic() < end:
             pids, exe = found
             st = load_state()
-            if pids == [st.get("applier_says")]:     # (it is done, and only its message is still open)
+            if pids == [st.get("applier_says")]:     # (it is done, and only its message is still open, or it looks at the icons)
                 return None
             if st.get("applier") in pids and not 0 <= time.time() - (st.get("applier_at") or 0) < HANG_SECS:
                 log.warning("the update has been going in for more than %d minutes: not waiting for it", HANG_SECS // 60)
@@ -3065,15 +3065,19 @@ def leave_prev(a, argv):
 
 
 NOT_OPENED = "Discord didn't open. Please click its icon again."
-SAYS_SECS = 600     # that message closes by itself after this long: its program is the copy that installs updates
+SAYS_SECS = 600     # that message closes by itself after this long, and the icons get no longer: this program is the copy that installs updates
 
 
-def say_not_opened(a):
-    """After an install or a way back that a click waited for: Discord didn't open. A new click doesn't wait for this program,
-    which is still there while its message is open (update_opens)."""
+def after_install(a, paths, refused):
+    """After an install or a way back, with its window gone and Discord started: the icons are put right (updater.icons_back), and
+    beside that a message says so when Windows refused Discord's start. A new click waits for neither (update_opens)."""
     update_state(lambda st: st.__setitem__("applier_says", os.getpid()))
     try:
-        message_box(NOT_OPENED + a.log_details, MB_OK | MB_ICONERROR, timeout=SAYS_SECS)
+        icons = threading.Thread(target=updater.icons_back, args=(paths,), daemon=True)
+        icons.start()
+        if refused:
+            message_box(NOT_OPENED + a.log_details, MB_OK | MB_ICONERROR, timeout=SAYS_SECS)
+        icons.join(SAYS_SECS)
     finally:
         update_state(lambda st: st.get("applier_says") == os.getpid() and st.pop("applier_says"))
 
@@ -3082,10 +3086,14 @@ def apply_update(a):
     """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher (with
     --if-missing: by the RunOnce entry of a swap that was cut short)."""
     paths = updater_paths(a, a.discord_build)
+    refused = []
     if a.if_missing:
-        return updater.put_back(paths, a.apply_update, start=start_detached, restart=a.restart,
-                                wait=lambda: updater.wait_pid(a.wait_pid), clicks=waiting_clicks,
-                                not_opened=lambda: say_not_opened(a))
+        try:
+            return updater.put_back(paths, a.apply_update, start=start_detached, restart=a.restart,
+                                    wait=lambda: updater.wait_pid(a.wait_pid), clicks=waiting_clicks,
+                                    not_opened=lambda: refused.append(True))
+        finally:
+            after_install(a, paths, refused)
     run = lambda cmd: subprocess.call(cmd, creationflags=0x00004000 | 0x08000000, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       timeout=updater.BUILD_TIMEOUT)   # killed and counted as a failure
@@ -3107,7 +3115,6 @@ def apply_update(a):
             st.pop(k, None)
         st.update(applier=os.getpid(), applier_at=time.time())
     update_state(starts)
-    refused = []
     try:
         return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
                                                         wait=lambda: updater.wait_pid(a.wait_pid), restart=opens,
@@ -3115,8 +3122,7 @@ def apply_update(a):
                                                         not_opened=lambda: refused.append(True)),
                            UPDATE_TITLE, UPDATE_TEXT, UPDATE_QUIET, wanted=lambda: a.restart or wished(load_state()))
     finally:
-        if refused:     # (once the window is gone, and also when the install itself failed with an error)
-            say_not_opened(a)
+        after_install(a, paths, refused)     # (once the window is gone, and also when the install itself failed with an error)
 
 
 def config_app_access(cfg):
