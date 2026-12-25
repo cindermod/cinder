@@ -97,6 +97,7 @@ static int g_pane_redraws = 0, g_window_redraws = 0;
 static bool g_pane_known = true;
 ULONGLONG WINAPI GetTickCount64() { return g_now; }
 bool modal_redraw_pane() { g_pane_redraws += g_pane_known; return g_pane_known; }
+bool modal_redraw_rail() { return false; }
 void native_page_request_redraw() { g_window_redraws++; }
 
 uint8_t* cinder_symbol_opt(const char* name) { auto it = g_symbols.find(name); return it == g_symbols.end() ? nullptr : (uint8_t*)it->second; }
