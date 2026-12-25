@@ -27,7 +27,7 @@ add() {
       apk) apk add "$@" ;;
    esac
 }
-add_twice() { add "$@" || { sleep 20; fresh; add "$@"; }; }
+add_again() { add "$@" || { sleep 20; fresh; add "$@"; } || { sleep 60; fresh; add "$@"; }; }      # (what a try has downloaded stays)
 # known PACKAGE: could the package manager install it, under this name?
 known() {
    case $pm in
@@ -50,11 +50,11 @@ case $what in
       mkdir -p $state && chmod 755 $state ;;
    sudo)      # sudo (which asks for no password here), curl and the packages after it
       quiet fresh
-      quiet add_twice sudo curl ca-certificates "$@"
+      quiet add_again sudo curl ca-certificates "$@"
       mkdir -p /etc/sudoers.d
       echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester ;;
    fresh) quiet fresh ;;
-   add) quiet add_twice "$@" ;;
+   add) quiet add_again "$@" ;;
    known)
       bad=
       for p in "$@"; do known "$p" || bad="$bad $p"; done
