@@ -204,6 +204,7 @@ def test_the_progress_window_opens_discord_without_cinder_once(w, ok):
     p = w.first("--", LINK, press="stock", ok=ok)
     w.until("discord")
     assert p.poll() is None and w.discord() == [("open", w.stock, LINK)]    # right away, while the patcher works on
+    assert w.running()      # (settled() counts on it, and would wait for nothing if it never found any)
     w.go()
     w.done(p)
     assert w.settled() == [("open", w.stock, LINK)] and not w.notes("boxes")       # no second Discord, no question
