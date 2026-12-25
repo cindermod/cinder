@@ -8,7 +8,9 @@ state=/srv/cinder
 pm=
 for p in apt-get dnf zypper pacman apk; do command -v $p >/dev/null 2>&1 && pm=$p && break; done
 export DEBIAN_FRONTEND=noninteractive
-fresh() { lists || { sleep 20; lists; } || { sleep 60; lists; }; }      # (a mirror that didn't answer, or is just being updated)
+# again COMMAND...: up to six times: a mirror doesn't answer, or is just being updated. What a try has downloaded stays
+again() { a_n=0; until "$@"; do a_n=$((a_n + 1)); [ $a_n -lt 6 ] || return 1; sleep $((a_n * 6)); done; }
+fresh() { again lists; }
 lists() {
    case $pm in
       apt-get) apt-get update -q ;;
@@ -27,9 +29,7 @@ add() {
       apk) apk add "$@" ;;
    esac
 }
-add_again() { add "$@" || { sleep 20; no_mirror; fresh; add "$@"; } || { sleep 60; fresh; add "$@"; }; }      # (what a try has downloaded stays)
-# openSUSE sends each file to a mirror near by, and one that stops in the middle again and again: then its own server
-no_mirror() { [ $pm != zypper ] || sed -i --follow-symlinks 's#//download\.opensuse\.org/#//downloadcontent.opensuse.org/#' /etc/zypp/repos.d/*.repo; }
+add_again() { again add "$@"; }
 # known PACKAGE: could the package manager install it, under this name?
 known() {
    case $pm in
@@ -53,6 +53,8 @@ case $what in
    sudo)      # sudo (which asks for no password here), curl and the packages after it
       quiet fresh
       quiet add_again sudo curl ca-certificates "$@"
+      # (the installer runs zypper once, and that one stops at the first file it can't get: then they are here already)
+      [ $pm != zypper ] || quiet again zypper --non-interactive install --download-only --no-recommends python3
       mkdir -p /etc/sudoers.d
       echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester
       # The installer goes on downloading as soon as sudo has installed Python. The server needs that Python too, so this
