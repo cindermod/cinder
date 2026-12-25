@@ -2,6 +2,7 @@
 //! this writes is byte for byte the one the Python scan writes.
 //!
 //! One module per group of finders; each ports the Python named in its header.
+pub mod access;
 pub mod clicks;
 pub mod clipboard;
 pub mod footer;
@@ -166,6 +167,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
+    ("a11y_node_set", "access", access::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
 ];
 
@@ -192,6 +194,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
 ];
@@ -540,11 +543,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_130() {
+    fn symbols_are_unique_and_131() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 130);
+        assert_eq!(n.len(), 131);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 130);
+        assert_eq!(n.len(), 131);
     }
 }

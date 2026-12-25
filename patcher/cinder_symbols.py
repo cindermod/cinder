@@ -165,6 +165,7 @@ GROUPS = [
         ("ui_site_chatbar_send", "wlm", ""),
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
+        ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -392,6 +393,7 @@ LINUX_RUST_ONLY = (
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
+    "a11y_node_set",
     "kv_store_set",
 )
 LINUX_RUST_ONLY_FIELDS = (
@@ -402,6 +404,9 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "a11y_label",
+    "a11y_role",
+    "a11y_node_role",
     "ui_task_run",
     "ui_task_location",
     "ui_task_time",
