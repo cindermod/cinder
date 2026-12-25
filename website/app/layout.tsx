@@ -44,8 +44,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 modifications. Using one can put your account at risk.
               </p>
               <p>
-                Cinder’s only official places are <a href="/">cinder.inimi.dev</a> and{' '}
-                <a href={links.github}>github.com/cindermod/cinder</a>. Don’t download it anywhere else.
+                The only official places for Cinder are <a href="/">cinder.inimi.dev</a> and{' '}
+                <a href={links.github}>github.com/cindermod/cinder</a>. Don’t download it from any other site.
               </p>
             </div>
           </footer>

@@ -59,7 +59,8 @@ class SeoTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 seo.check_page('builds.html', html('/builds', **changed), seo.HERE)
         good = html('/builds')
-        for old, new, message in [('<h1>x</h1>', '', '0 × h1'), ('<h1>x</h1>', '<h1>x</h1><h1>y</h1>', '2 × h1'),
+        for old, new, message in [('<h1>x</h1>', '', '0 × h1'),
+                                  ('<h1>x</h1>', '<h1><img src="a.svg" alt="Cinder"></h1>', '1 × h1'), ('<h1>x</h1>', '<h1>x</h1><h1>y</h1>', '2 × h1'),
                                   (' alt=""', '', 'without alt'), (' lang="en"', '', 'no language'),
                                   ('</head>', '<title>Again</title></head>', '2 × title')]:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
@@ -101,6 +102,7 @@ class SeoTests(unittest.TestCase):
         state = {'released': True, 'version': '1.0.0', 'systems': ['windows']}
         app = seo.facts(PAGES['/'], ['Windows (x64)', 'macOS (arm64)'], state)['@graph'][1]
         self.assertEqual((app['operatingSystem'], app['softwareVersion']), ('Windows (x64)', '1.0.0'))
+        self.assertEqual(seo.facts(PAGES['/'], [], state)['@graph'][0]['alternateName'], 'Cinder for Discord Phoenix')
         self.assertFalse({'offers', 'aggregateRating', 'review'} & app.keys())
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(seo, 'release', return_value=state):
             out = Path(folder)
