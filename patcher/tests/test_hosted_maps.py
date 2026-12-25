@@ -44,9 +44,10 @@ def tree(root, maps, index=None):
 
 
 @contextlib.contextmanager
-def serve(root, delay=0.0):
+def serve(root, delay=0.0, broken=()):
     """An HTTP server for root on 127.0.0.1; yields its base URL for /maps. delay: seconds every
-    answer waits first (a slow server). Counts the requests in .hits."""
+    answer waits first (a slow server). broken: parts of paths whose answer ends in the middle, as when the
+    connection drops. Counts the requests in .hits."""
     hits = []
 
     class H(http.server.SimpleHTTPRequestHandler):
@@ -57,6 +58,13 @@ def serve(root, delay=0.0):
             hits.append(self.path)
             if delay:
                 time.sleep(delay)
+            if any(part in self.path for part in broken):
+                self.send_response(200)
+                self.send_header("Content-Length", "1000")
+                self.end_headers()
+                self.wfile.write(b"{")
+                self.close_connection = True
+                return
             super().do_GET()
 
         def log_message(self, *a):

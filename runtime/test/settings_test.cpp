@@ -833,6 +833,18 @@ int main(int argc, char** argv) {
     CHECK(file_json(path)["plugins"]["Other"]["x"] == 1);
     CHECK(file_json(path)["plugins"]["Test"]["enabled"] == false);
 
+    // ... and with nothing left to save, a reader sees one by itself: the file is looked at once a second
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    {
+        nlohmann::json j = file_json(path);
+        j["plugins"]["Other"]["x"] = 3;
+        std::ofstream(path) << j.dump(2);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    // (that read only asks: the settings' own thread looks at the file)
+    for (int i = 0; i < 500 && cinder_setting("Other", "x") != 3; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(cinder_setting("Other", "x") == 3);
+
     // threads: setters and readers at once; the file ends with every setter's last value
     std::atomic<bool> stop{false};
     std::vector<std::thread> readers;

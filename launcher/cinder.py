@@ -58,7 +58,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
 import argparse, calendar, contextlib, gc, io, json, logging, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -90,6 +90,7 @@ LNK_NAME = "Cinder"                         # Start Menu name: "Cinder PTB", "Ci
 LINK_SECS = 15      # seconds that Discord may take to register discord:// after its start (after_stock)
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
 SETTLE_SECS = 1     # a Discord that ends sooner was not opened (open_discord)
+SLOW_CHECK = 2      # seconds that the look at the build may take before a window says that Discord is starting (usually 1 to 1.5, right after Windows started 4)
 SLOW_START = 3      # seconds that Windows may take to start Discord's process before a window says so (open_discord)
 HANG_SECS = 300     # after this long another click may open Discord although that start still hangs (starting_now)
 SHOW_SECS = 60      # and that window waits at most this long for Discord's own one after that
@@ -949,7 +950,7 @@ def wait_for_turn(a, take):
     if being_opened(a):     # its window says so already, and it passes the link on (open_discord)
         log.info("another start is opening Discord, and Windows takes its time: nothing to do here")
         leave_link(a)
-        show_window("Cinder", hidden=True)
+        show_window(OPENING_TITLE, hidden=True)
         return False
     name = pick_build(a.source, load_config())
     src = os.path.join(a.source, name) if name else None
@@ -1569,21 +1570,26 @@ def being_opened(a):
     return False
 
 
+OPENING_TITLE = "Cinder: opening Discord"     # (not "Cinder": wait_here takes a window with that title for a question)
+STAYED: Any = object()  # open_discord: first() said no
 SLOW_TEXT = ("Discord is starting. The first time, Windows may check it before it opens.\n"
              "This can take a few minutes. You don't have to do anything.")
 
 
-def open_discord(a, exe):
+def open_discord(a, exe, first=None):
     """_open_discord in a thread of its own: Windows can hold the start of a new Discord.exe for minutes (it checks the
     file), and nothing is visible meanwhile. After SLOW_START seconds in that call a window says so, until Discord shows
-    its own or ends. The window only watches: without it, or when it fails, the start is the same."""
+    its own or ends. The window only watches: without it, or when it fails, the start is the same.
+    first(): what comes before it in that thread, the look at the build. When it takes longer than SLOW_CHECK seconds the
+    window comes then, and it is the same one until the end. Unless it returns True, Discord isn't opened (STAYED). It must
+    not open a window or ask anything: that is for the main thread, after this."""
     if threading.current_thread() is not threading.main_thread():
-        return _open_discord(a, exe)
+        return STAYED if first and not first() else _open_discord(a, exe)
     result, called, made = {}, threading.Event(), threading.Event()
 
     def work():
         try:
-            result["p"] = _open_discord(a, exe, called, made)
+            result["p"] = STAYED if first and not first() else _open_discord(a, exe, called, made)
         except BaseException as e:
             result["error"] = e
         finally:
@@ -1593,17 +1599,22 @@ def open_discord(a, exe):
     def shown():
         t.join()
         p, end = result.get("p"), time.monotonic() + SHOW_SECS
-        while p and p.poll() is None and time.monotonic() < end and not has_window({p.pid, *discord_procs(a)}):
+        while p and p is not STAYED and p.poll() is None and time.monotonic() < end and not has_window({p.pid, *discord_procs(a)}):
             time.sleep(0.2)
     gc.collect()   # (an earlier window's remains, as in wait_here: not on that thread)
     t = threading.Thread(target=work, daemon=True)
     t.start()
-    called.wait()
-    slow = not made.wait(SLOW_START)
+    slow = first is not None and not called.wait(SLOW_CHECK)
     if slow:
-        log.info("Windows takes its time to start Discord: a window says so")
+        log.info("the look at the build takes its time: a window says that Discord is starting")
+    else:
+        called.wait()
+        slow = not made.wait(SLOW_START)
+        if slow:
+            log.info("Windows takes its time to start Discord: a window says so")
+    if slow:
         try:
-            with_progress("Cinder", SLOW_TEXT, shown, quiet=0, calm=True)
+            with_progress(OPENING_TITLE, SLOW_TEXT, shown, quiet=0, calm=True)
         except Exception as e:
             log.warning("no window for the slow start: %s: %s", type(e).__name__, e)
     t.join()
@@ -1611,7 +1622,7 @@ def open_discord(a, exe):
         gc.collect()
     if "error" in result:
         raise result["error"]
-    if slow:
+    if slow and result["p"] is not STAYED:
         log.info("Discord's process is there")
         with contextlib.suppress(OSError):
             pass_on_links(a)    # of the clicks meanwhile (being_opened)
@@ -1879,10 +1890,26 @@ def launch(a):
     check = lambda: check_build(dst, src, runtime=a.runtime, app_access=a.app_access, patcher_hash=phash,
                                 with_runtime=with_runtime)
     reported = lambda: reported_failure(dst, src, a.runtime, phash, a.app_access, with_runtime)
-    reason = "--force" if a.force else check()
-    log.info("current Phoenix: %s; build %s: %s", name, dst, reason or "up to date")
-    if a.app_access:
-        log.warning("app-access patch requested")
+    exe, reason = os.path.join(dst, buildinfo.app_exe(src)), None
+
+    def crashed():
+        """What is known about this build when it closed CRASH_LIMIT times right after its start, else None."""
+        crash = load_state()["crashes"].get(run_key(dst))
+        return crash if crash and crash["count"] >= CRASH_LIMIT and not a.force else None
+
+    def looked():
+        """Whether the build is as it should be, and Discord can be opened with nothing to do or ask before."""
+        nonlocal reason
+        reason = "--force" if a.force else check()
+        log.info("current Phoenix: %s; build %s: %s", name, dst, reason or "up to date")
+        if a.app_access:
+            log.warning("app-access patch requested")
+        return not reason and who_opens(a) == "cinder" and not crashed()
+    if not gui:
+        looked()
+    elif (p := open_discord(a, exe, looked)) is not STAYED:
+        a.started = None if p is False else (p, run_key(dst), src, exe)
+        return 0
 
     if reason and with_runtime and unread and not (a.force or a.allow_build):
         if not a.build_only:
@@ -1981,9 +2008,7 @@ def launch(a):
     if a.build_only or opened_without_cinder(a, src):
         return 0
     key = run_key(dst)
-    exe = app_exe_path(dst)
-    crash = load_state()["crashes"].get(key)
-    if crash and crash["count"] >= CRASH_LIMIT and not a.force:
+    if crash := crashed():
         why = f"Discord {ver} closed {crash['count']} times right after starting with Cinder"
         if crash.get("stock"):
             start_stock(src, a, why, tell=True, retry=True)
@@ -2836,7 +2861,8 @@ def update_opens(a, paths):
     """The program that installs an update now, asked to open Discord after it (with this start's link), or None. It says in
     launcher-state.json that it can be asked ("applier"), from its beginning until it looks for that wish at its end
     (apply_update). When it runs and doesn't say so, it is just starting or ending: then it is looked at for a moment. One that
-    runs for HANG_SECS already may hang, and nobody waits for that."""
+    runs for HANG_SECS already may hang, and nobody waits for that. When that look takes longer, a window says why. A start
+    that has waited for it in vain only looks once after that."""
     pids = []
 
     def wish(st):
@@ -2846,9 +2872,11 @@ def update_opens(a, paths):
         if a.discord_args:
             st["links"] = [*left_links(st), [now, list(a.discord_args)]][-10:]
         return True
-    end = time.monotonic() + updater.LAUNCHER_ENDS
-    try:
-        while (found := installers(paths)) and time.monotonic() < end:
+
+    def look():
+        nonlocal pids
+        end = time.monotonic() + (0 if getattr(a, "update_silent", False) else updater.LAUNCHER_ENDS)
+        while found := installers(paths):
             pids, exe = found
             st = load_state()
             if pids == [st.get("applier_says")]:     # (it is done, and only its message is still open)
@@ -2859,7 +2887,14 @@ def update_opens(a, paths):
             if st.get("applier") in pids and update_state(wish):
                 st = load_state()   # (it may not have been saved; without an applier in it, the wish was taken already)
                 return exe if "applier" not in st or st.get("update_wish", "none") != "none" else None
+            if time.monotonic() >= end:
+                a.update_silent = True      # (main() asks again after the check for a new Discord)
+                break
             time.sleep(0.1)
+        return None
+    try:
+        if installers(paths):
+            return with_window(look, UPDATE_TITLE, UPDATE_TEXT, 1)
     except (OSError, ValueError, AttributeError) as e:   # (AttributeError: not on Windows)
         log.info("could not look for a running update: %s", e)
     return None

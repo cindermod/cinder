@@ -343,6 +343,23 @@ def test_a_failure_is_said_when_it_happens(monkeypatch, capsys, tmp_path):
     assert "No module named 'a_module_that_is_not_there'" in capsys.readouterr().out
 
 
+def test_the_slowest_tests_of_a_green_file_are_named(monkeypatch, capsys, tmp_path):
+    """Real pytest: its lines are what slowest() looks for."""
+    test = tmp_path / "test_slow.py"
+    test.write_text("import time\ndef test_quick():\n    print('1.00s call said by a test')\n"
+                    + "".join(f"def test_a{n}():\n    time.sleep(0.05)\n" for n in range(7)))
+    [(_, command, folder)] = checks.commands("py", [str(test)])
+    command = ["--durations-min=0.04" if x.startswith("--durations-min") else x for x in command] + ["-p", "conftest"]   # (as above)
+    code, said = checks.start(command, folder, 60)
+    lines = checks.slowest(said)
+    assert code == 0 and len(lines) == 5 and all("::test_a" in x for x in lines), said
+
+    monkeypatch.setattr(checks, "start", lambda *a: (0, said))
+    assert checks.run(["tools/test_checks.py"], 1) == ([], [])
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("ok ") and [x.strip() for x in out[1:]] == lines
+
+
 def test_a_long_output_keeps_the_first_failure():
     said = "first" + "x" * 100000 + "last"
     assert checks.shortened(said).startswith("first") and checks.shortened(said).endswith("last") and len(checks.shortened(said)) < 41000
