@@ -45,7 +45,8 @@ public static class Hello {
     static TcpListener l; static Task<string> t;
     public static int Start() {
         l = new TcpListener(IPAddress.Loopback, 0); l.Start();
-        t = Task.Run(() => { using (var c = l.AcceptTcpClient()) { c.ReceiveTimeout = 10000; return Versions(c.GetStream()); } });
+        // Only one: Windows PowerShell tries again after the first is closed, and would wait 100 s for an answer to that.
+        t = Task.Run(() => { using (var c = l.AcceptTcpClient()) { l.Stop(); c.ReceiveTimeout = 10000; return Versions(c.GetStream()); } });
         return ((IPEndPoint)l.LocalEndpoint).Port;
     }
     public static string Result() { try { return t.Wait(15000) ? t.Result : "nothing came"; } catch (Exception e) { return e.GetBaseException().Message; } finally { l.Stop(); } }
