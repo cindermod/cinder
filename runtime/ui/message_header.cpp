@@ -200,7 +200,7 @@ u64 __fastcall time_hook(ARGS20) {
         vp_log("header: unexpected time text layout, message decorations off");
         return g_orig(PASS20);
     }
-    std::string full = std::string(time, old.len) + "  \xc2\xb7  " + extra;   // U+00B7 middle dot
+    std::string full = std::string(time, old.len) + "  \xc2\xb7  " + utf8_cut(extra, 1000);   // U+00B7 middle dot
     char* buf = (char*)native_alloc(1, full.size());
     if (!buf) return g_orig(PASS20);
     memcpy(buf, full.data(), full.size());
