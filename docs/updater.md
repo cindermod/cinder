@@ -13,7 +13,7 @@ never a dead shortcut.
 See [Startup recovery on Windows and Linux](startup-recovery.md) for what happens when the log,
 network or settings file is unavailable, including what the user sees and how to recover.
 
-## Where things stand (22 December 2026)
+## Where things stand (25 December 2026)
 
 What works on main:
 
@@ -44,18 +44,16 @@ What works on main:
   now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
   it leaves a newer release to the updater, with a request when the new Discord build needs it.
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
-  Windows only.
+  on Windows and Linux.
+- Linux: Cinder's own updates with the way back, and a new Discord in place of the downloaded one: see [Linux](#linux).
 - Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
   built by `tools/release.py`.
 - The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
   `notes_url` in the manifest, and `install.ps1` putting back an app swap cut short between its
   two renames.
 
-What is still missing (see "Work plan"):
-
-1. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows).
-   Branch `feat/linux-updater-page` (#207). The self-update itself is in: see [Linux](#linux).
-2. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
+What is still missing (see "Work plan"): on **macOS** there is no crash-loop fallback, self-update or Updater page yet
+(paused; `updater_native.cpp` says `supported: false` there).
 
 ## The release manifest and channels
 
@@ -288,8 +286,9 @@ The order is fixed, and each step can fail without leaving the user without Disc
    applier keeps a `RunOnce` entry of the current user (`CinderUpdate`, `CinderUpdate-ptb`,
    `CinderUpdate-canary`; no admin rights) that starts the downloaded copy with `--if-missing`. See
    "Cut short between the renames" below.
-   Right before the renames, here and when a release goes back, the applier waits up to 10 seconds for a
-   `Cinder.exe` that is still starting from the folder, as it reads its code from there while it starts.
+   Right before the renames, here and when a release goes back, the applier waits up to 30 seconds for a
+   `Cinder.exe` that is still starting from the folder, as it reads its code from there while it starts (right after
+   Windows started that can take 10 seconds). With `app` missing it is 10, as a click then waits for `app`.
 4. **Patch**: the new launcher builds the current Discord (`launcher.json` `paused` is lifted
    first when the release lists that build, and put back on a rollback). The patcher (#94, not the
    updater) builds into `phoenix-<ver>.partial` and swaps it in only when it is complete, so a
@@ -370,7 +369,8 @@ or the patcher):
 lock, so another start is not held up). Exiting in that time with a crash status (Windows: an
 NTSTATUS such as `0xC0000005`, `0xC0000409`, or Rust's panic exit 101; Linux/macOS: killed by a
 signal) counts one crash for the key (build, Discord binary SHA-256, runtime SHA-256). Exit 0 is
-not a crash: a second Discord hands its link to the first one and exits. A kill from outside
+not a crash: a second start of the same Discord hands its link to the first one and exits. (On Windows the regular
+Discord doesn't take over a start of the one with Cinder: with Replace, Cinder asks first, else both are open.) A kill from outside
 (Windows: Task Manager / Stop-Process `0xFFFFFFFF`, Ctrl+C `0xC000013A`) is neither a crash nor a
 good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
 crashes in a row the user is asked: Yes starts stock Discord now and on later starts until
@@ -416,7 +416,8 @@ Discord the user starts keeps the handler.
   end. Every start of Discord goes through `open_discord`: one at a time (`open.lock`), and none when
   Discord already runs because another start opened it. A start that fails counts for nothing, so the
   next one opens Discord. Windows can hold the first start of a new `Discord.exe` for minutes while it checks the file.
-  After 3 seconds a window says so, until Discord shows its own window or ends. A click meanwhile brings that window to
+  After 3 seconds a window says so, until Discord shows its own window or ends. When the look at the build before it takes
+  longer than 2 seconds, as right after Windows started, the same window comes then and stays. A click meanwhile brings that window to
   the front, leaves its link and ends. Closing the window only hides it, and a click brings it back. A start that hangs longer than 5 minutes
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
 - **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord
@@ -486,6 +487,10 @@ before any scan, and the launcher runs again, so that a pause for the new build 
 runs isn't touched. A restart from inside Discord, also one that goes to the new build or through the package's
 launcher, is meant to come back through Cinder's launcher (`runtime/platform/linux/relaunch.cpp`; tested with
 stand-ins, not seen with a real update yet).
+
+When Discord is gone and only the search finds another one, `linux.py --scan-only` writes nothing and exits with 8: a
+notification names the folder and `cinder --phoenix <folder>`, and nothing of it is started
+([which Phoenix](install.md#what-each-system-gets-today)).
 
 Crash detection and the failed-scan memo (work plan 2) are in the launcher script
 (`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
@@ -662,9 +667,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 7. Runtime: `updateInfo` / `updateRequest` and the Updater plugin (page where settings pages
    work, notice and toast elsewhere).
 
-Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). Linux and macOS
-follow 2, 6 and 7 with the same files and states: on Linux 2 is done (#205), 6 is #206 and 7 is
-#207 (on top of the self-update); macOS paused.
+Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). On Linux 2, 6 and 7 are done too, with the
+same files and states. macOS is paused.
 
 ## Testing
 

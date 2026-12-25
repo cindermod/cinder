@@ -107,13 +107,19 @@ def world(wait=10):
                 p.communicate()
 
 
+def waits(w, p):
+    """Until start p has the lock's file open: on a busy computer that can take a while."""
+    lock = w.path("data", "runtime", "start.lock")
+    w.until(lambda: os.path.exists(f"/proc/{p.pid}/fd/9") and os.path.samefile(f"/proc/{p.pid}/fd/9", lock))
+
+
 def two(w, *second):
     """A start in the middle of its scan, and one that waits for it."""
     w.write("slow")
     a = w.start(LINKS[0])
     w.until(lambda: w.log("scan"))
     b = w.start(*second)
-    time.sleep(0.5)
+    waits(w, b)
     assert w.log() == ["scan"]
     return a, b
 
@@ -132,7 +138,7 @@ def test_a_failure_is_not_repeated_by_the_starts_that_waited():
         w.write("result", "no")
         a, b = two(w, LINKS[1])
         c = w.start()
-        time.sleep(0.5)
+        waits(w, c)
         w.write("go")
         w.done(a, b, c)
         log = w.log()
@@ -148,7 +154,7 @@ def test_a_failure_is_not_repeated_by_the_starts_that_waited():
         a = w.start()
         w.until(lambda: w.log("scan"))
         b = w.start(LINKS[1])
-        time.sleep(0.5)
+        waits(w, b)
         w.write("go")
         w.done(a, b)
         assert f"discord cinder {LINKS[1]}" in w.log("discord")
@@ -159,7 +165,7 @@ def test_a_scan_that_is_tried_again_is_not_tried_again_by_those_that_waited():
         w.write("result", "retry")
         a, b = two(w, LINKS[1])
         c = w.start()
-        time.sleep(0.5)
+        waits(w, c)
         w.write("go")
         w.done(a, b, c)
         assert w.log("scan") == ["scan"]

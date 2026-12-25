@@ -34,7 +34,8 @@ python tools/allmaps.py --channels canary --platforms win --arches x64
 ```
 
 - `doctor` says what your computer lacks and installs nothing. `doctor --install` offers to get it, one question each. An AI
-  tells its person what is missing first, and runs `doctor --install --yes` only after a yes.
+  tells its person what is missing first, and runs `doctor --install --yes` only after a yes. Linux maps need `cinder-scan`, which
+  it builds here when [Rust](https://rustup.rs) and a C compiler are there. For the other maps you can say no to it.
 - `check` says which builds have no map yet. It downloads no build and writes nothing.
 - The last one downloads one build (up to 360 MB), scans it and checks the map. A Windows scan takes minutes and about 2.5 GB of
   memory. Everything goes into the folder `cinder-maps` in your home folder, or `--root DIR`. [all-maps.md](all-maps.md) has
@@ -220,7 +221,13 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 To make the maps of every build at once, with one table at the end, use [`tools/allmaps.py`](all-maps.md). It is built on this script.
 
-Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli` 1.2 or newer.
+Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. What the host needs depends on the maps:
+
+| Maps for | The host needs |
+| --- | --- |
+| Windows, macOS, iOS, Android | the packages in `patcher/requirements-scan.txt` |
+| Linux | `cinder-scan`, built from the same checkout ([below](#the-linux-adapter)). No Python packages |
+| any of them, with `fetch` | `brotli` 1.2 or newer, too |
 
 ```
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.96.0 --out maps/
@@ -258,7 +265,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 - **When `patcher/phxpatch.py` changes what it edits**, `tools/mapshape.py` has to change with it: it knows exactly which bytes a map for Windows x64 may change.
 - **Platforms** are adapters in `tools/mapplatforms.py`, one per OS. Each adapter has:
   - `arches` and `check(arch)`, which raises `NotScannable` with the reason for an arch it can't scan;
-  - `available()`, which says whether this host has what its scan needs (Python packages, a native helper such as `cinder-scan`) and why not;
+  - `available()`, which says whether this host has what its scan needs (Python packages, or `cinder-scan`), and what to do when it doesn't;
   - `unpack(distro, dest)` with `wants(rel)`. Only the files it needs are written: regular files only, so links are skipped, and nothing outside the folder;
   - `exe(stock)`, the main executable, relative to the stock folder;
   - `read_sections(path)`, which defaults to PE or ELF;
@@ -334,15 +341,15 @@ Android's Phoenix is the same Rust core, built as an arm64 ELF: `lib/arm64-v8a/l
 Linux never patches the Phoenix binary (the runtime is preloaded), so a linux map is symbols and fields only: `edits` is empty, and `files` has one entry, `bin/discord-phoenix`, whose `patched_sha256` is its `stock_sha256`. `patcher/linux.py` takes such a map for a binary with that sha256 (it matches the entry by the file's name, `discord-phoenix`).
 
 - **Unpack:** the linux-x64 `.distro` is a brotli tar like Windows'. Only `files/bin/discord-phoenix` is written, matched exactly (so a case variant never lands on it on a case-insensitive host). Links are skipped and never followed: a binary that is a symlink or hardlink in the tar leaves no binary, and the scan says so. Absolute paths, `..`, empty parts and drive letters are never written.
-- **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress` when the host has it, else `patcher/phxpatch.py`'s Linux finders in this Python, as `linux.py` runs them (they need numpy, capstone and pefile: `patcher/requirements-scan.txt`). The two write the same map for a build (`scanner/tests/golden.sh`).
+- **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress`. Nothing else can make a Linux map. The older Linux finders in `patcher/phxpatch.py` don't look for all symbols (`cinder_symbols.LINUX_RUST_ONLY` lists the ones they don't know), and Cinder passes over a map from finders that didn't look for some ([stale maps](#stale-maps-on-linux)).
+  - Without a `cinder-scan` that fits, no Linux map is made. `fetch` and `allmaps.py` go on with the other targets, and say what to do.
   - `cinder-scan` is looked for in `$CINDER_SCAN`, then on `PATH` (`cinder-scan`, or `cinder-scan.exe` on Windows), then in `scanner/target/release`. As in `linux.py`, a `$CINDER_SCAN` that isn't a file is passed over; `checks.scanner` shows what ran.
   - A `cinder-scan` that was built from other source than this checkout's is passed over too, because it has other finders. The program carries a checksum of its source (`cinder-scan --version`; `scanner/build.rs`), and one from before it did counts as other source. `allmaps.py doctor` says so, and `doctor --install` builds it again.
-  - `checks.scanner` says which one ran: `cinder-scan sha256:<the helper's sha256>`, or `python phxpatch patcher:<hash of patcher/*.py>`. That hash covers every patcher module, because the Python finders made the map. The one `linux.py` keys its scan cache by covers only the modules of the Linux app (`linux.app_modules`) and `cinder-scan`.
+  - `checks.scanner` says which one ran: `cinder-scan sha256:<its sha256>`. A map from before says `python phxpatch patcher:<hash>` when the old finders made it. Make such a map again.
   - A required symbol (`cinder_symbols.required("l")`) that isn't found, or a field finder that fails, fails the scan and makes no map, as a required symbol does on Windows. An optional symbol that isn't found goes into `missing`.
-- **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as the scanners read it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
+- **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as `cinder-scan` reads it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
 - The stock folder is named `phoenix-<build>` as on Windows: the binary doesn't name its build.
-- **Building `cinder-scan`** on any host: `cargo build --release` in `scanner/`, which writes `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs Rust and a C compiler (the capstone crate builds capstone's C sources). `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
-- **The Python fallback goes away** once `cinder-scan` is confirmed on Windows. Until then a Windows map machine without a Rust build can still make linux maps.
+- **Building `cinder-scan`** on any host: `python tools/allmaps.py doctor --install`, or `cargo build --release --locked` in `scanner/`. Both write `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs [Rust](https://rustup.rs) and a C compiler (the capstone crate builds capstone's C sources). Build it again when `scanner/` changed. `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
 
 ## Installing from a map
 
@@ -397,7 +404,7 @@ A map is a snapshot of what the finders knew when it was made. When a later Cind
 A map can be wrong although its finders looked for everything. So `patcher/linux_maps.py` compares the checksum of the map in use with the one `index.json` lists for the same Discord binary:
 
 - **The same:** nothing more is asked for.
-- **Another one:** that map is downloaded and checked as at a start, and is there for Discord's next start if it supersedes the one in use. A new `made` time or more symbols looked for is what counts, so a corrected map has to be made again, not only signed again.
+- **Another one:** that map is downloaded and checked as at a start, and is there for Discord's next start if it supersedes the one in use. A new `made` time or more symbols looked for is what counts, so a corrected map has to be made again, not only signed again. A map that isn't taken is not downloaded again. If the download fails, the next look tries again.
 - **None any more,** while the index still lists other Linux maps: the map was withdrawn. Cinder scans Discord itself and deletes the map. If that scan fails, the map stays in use: a map with a mistake is better than no Cinder. An empty or broken index changes nothing.
 - **Discord crashes twice in a row at its first starts with the new map:** Cinder scans Discord itself, and doesn't take that map again (`runtime/map-refused`).
 

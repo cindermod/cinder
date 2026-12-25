@@ -59,8 +59,8 @@ export default function About() {
         <section id="authors">
           <h2>Plugin authors</h2>
           <p>
-            Thank you to the Vencord community and everyone whose work made the {content.count} bundled
-            plugins possible.
+            Thank you to the Vencord community and everyone whose work made the bundled plugins
+            possible.
           </p>
           <AuthorList plugins={plugins.map(([name, , , authors]) => [name, authors])} />
         </section>

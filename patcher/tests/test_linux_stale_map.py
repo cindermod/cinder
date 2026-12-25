@@ -248,6 +248,11 @@ def test_a_newer_map_takes_what_it_calls_wrong_out_of_a_saved_scan(folder):
             assert d.refresh() == "none newer" and d.symbols() == SCAN                       # one that says nothing about scans
             del hits[:]
             assert d.refresh() == "none newer" and hits == ["/maps/index.json"]              # read once
+            with serve(srv, broken=["stable-linux"]) as (dropped, _):                         # the connection drops: asked again
+                os.environ["CINDER_MAP_URL"] = dropped
+                tree(srv, [stale_map(d.phoenix, made=3000, removed=["b"])])
+                assert d.refresh() == "" and d.symbols() == SCAN
+            os.environ["CINDER_MAP_URL"] = base
             for make, made, removed, left in ((stale_map, 3000, ["b"], {"a"}), (linux_map, 4000, ["b", "f"], {"a"})):
                 tree(srv, [make(d.phoenix, made=made, removed=removed)])
                 assert d.refresh() == "removed" and d.symbols() == left and runs(folder) == 1

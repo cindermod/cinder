@@ -115,8 +115,8 @@ The script prints package suggestions for apt, pacman, dnf and zypper.
 
 From [your checkout](#get-the-source), run the installer. The example keeps existing
 menu entries and links. Omit `--desktop-id none` to let Cinder manage them instead.
-To select a specific Phoenix installation, add `--phoenix ~/Applications/discord-phoenix`
-with the path to your copy.
+Unless Phoenix comes from Discord's own package, add `--phoenix ~/Applications/discord-phoenix`
+with the path to your copy. Cinder remembers it.
 
 ```sh
 ./install-linux.sh --desktop-id none
@@ -137,11 +137,14 @@ The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then
 [Discord's own package](install.md#discords-own-linux-package), then common
 locations under your home folder and `/opt`. These include `~/Applications`,
 `~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
-containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
+containing `discord-packaging.json` or an executable there. A copy that it only found in those
+locations is named, not used: add `--phoenix` with its path. The script checks that before it builds.
+If your copy moves later, run `cinder --phoenix PATH` once.
 
 The default desktop ID is `com.discord.libdiscord`. The installer saves replaced menu
 entries and sets the `discord://` handler. Pass `--desktop-id ID` to use another ID or
-`--desktop-id none` to leave the menu alone. Cinder restores its handler while running
+`--desktop-id none` to leave the menu alone. `--links on` or `--links off` chooses whether
+`discord://` links open in Discord with Cinder; without it they do unless the ID is `none`. Cinder restores its handler while running
 if Phoenix changes it.
 
 ### Launcher commands
@@ -150,8 +153,10 @@ if Phoenix changes it.
 | --- | --- |
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
-| `cinder --doctor` | Check desktop helpers and get package suggestions. |
+| `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
+| `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
+| `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |

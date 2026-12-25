@@ -10,7 +10,8 @@ seen installed).
 
 An update puts phoenix-<new> next to the running build, writes its number into phoenix.toml, and deletes older builds at
 some point. So Cinder never holds on to one of these folders: it asks here again whenever phoenix.toml names another
-build (stamp). Discord's files are only read. install.sh's linux_official picks the same build.
+build (stamp). Only Discord's own folder (roots) is followed to a newer build: a folder with this layout anywhere else is
+a Discord like any other. Discord's files are only read. install.sh's linux_official picks the same build.
 """
 import os, re, struct
 
@@ -24,7 +25,8 @@ MAX_TOML = 64 * 1024
 # The launcher's sed (linux.py) and install.sh's read the same: the first line that names a build.
 NEXT = re.compile(rb'^[ \t]*next[ \t]*=[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"', re.M)
 NEXT_SED = r'^[[:blank:]]*next[[:blank:]]*=[[:blank:]]*"\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*'
-SELECTED = re.compile(rb'^[ \t]*distribution[ \t]*=[ \t]*["\']phoenix["\'][ \t]*(?:#.*)?\r?$', re.M)
+# As Discord's launcher reads it (1.0.177): only in double quotes, and not in a [table].
+SELECTED = re.compile(rb'\A(?:(?![ \t]*\[).*\n)*?[ \t]*distribution[ \t]*=[ \t]*"phoenix"[ \t]*(?:#.*)?\r?(?:\n|\Z)')
 
 
 def config_dir():
@@ -80,10 +82,12 @@ def whole(path):
 
 
 def binary(root, version):
-    """The Phoenix of that build, or None while its folder is not complete."""
-    folder = os.path.join(root, "phoenix-" + version)
-    exe = os.path.join(folder, BINARY)
-    return os.path.realpath(exe) if os.path.isfile(os.path.join(folder, "discord-packaging.json")) and whole(exe) else None
+    """The Phoenix of that build, or None while its folder is not complete. (A program that is somewhere else, through a
+    link, is not that build's: linux.phoenix_binary.)"""
+    folder = os.path.realpath(os.path.join(root, "phoenix-" + version))
+    exe = os.path.realpath(os.path.join(folder, BINARY))
+    ours = exe.startswith(os.path.join(folder, "")) and os.path.isfile(os.path.join(folder, "discord-packaging.json"))
+    return exe if ours and whole(exe) else None
 
 
 def current(root):
@@ -105,16 +109,15 @@ def current(root):
 
 
 def where(path):
-    """(Discord's folder, the build) for a path in one of its phoenix-<version> folders, else None. The folder may be gone
-    already: Discord deletes old builds."""
+    """(Discord's folder, the build) for a path in one of the phoenix-<version> folders of roots(), else None. That folder
+    may be gone already: Discord deletes old builds."""
     if not path:
         return None
     p = os.path.realpath(os.path.expanduser(path))
     while os.path.dirname(p) != p:
         up, name = os.path.split(p)
         if buildinfo.parse_version(name):
-            ours = os.path.isdir(os.path.join(up, "install-state")) or up in map(os.path.realpath, roots())
-            return (up, name[len("phoenix-"):]) if ours else None
+            return (up, name[len("phoenix-"):]) if up in map(os.path.realpath, roots()) else None
         p = up
     return None
 
@@ -169,26 +172,30 @@ def stamp(phoenix):
 def package(phoenix):
     """The package's name (discord, discord-ptb, discord-canary), or ""."""
     at = where(phoenix)
-    names = {os.path.realpath(r): p for r, (_, p) in zip(roots(), CHANNELS)}
-    return (names.get(at[0]) or dict(CHANNELS).get(os.path.basename(at[0]), "")) if at else ""
+    return {os.path.realpath(r): p for r, (_, p) in zip(roots(), CHANNELS)}[at[0]] if at else ""
 
 
 def program(phoenix):
     """The package's own command, which downloads Phoenix again when no build is left, or ""."""
     p = package(phoenix)
-    exe = os.path.join(PROGRAMS, p) if p else ""
-    return exe if exe and os.access(exe, os.X_OK) else ""
+    return command(p) if p and os.access(command(p), os.X_OK) else ""
+
+
+def command(name):
+    return os.path.join(PROGRAMS, name)
 
 
 def menu_entry(phoenix):
-    """(file name, icon) of the package's menu entry, or None. An entry of the same name in the user's folder takes its
-    place, and it is back when that one goes."""
+    """(file name, icon, window class) of the package's menu entry, or None. An entry of the same name in the user's
+    folder takes its place, and it is back when that one goes. The window class is another one than that of a Phoenix
+    installed by itself: a desktop finds the window's entry by it."""
     p = package(phoenix)
     for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if p else ():
         text = read(os.path.join(d, "applications", p + ".desktop"))
         if text:
-            icon = re.search(rb"^Icon=([^\r\n]+)", text, re.M)
-            return p + ".desktop", icon[1].decode(errors="replace").strip() if icon else p
+            found = [re.search(rb"^%s=([^\r\n]+)" % key, text, re.M) for key in (b"Icon", b"StartupWMClass")]
+            icon, window = (m[1].decode(errors="replace").strip() if m else p for m in found)
+            return p + ".desktop", icon, window
     return None
 
 
@@ -202,12 +209,34 @@ def running(phoenix, exes):
     return next((e for e in sorted(exes) if e.endswith(os.sep + BINARY) and root and root_of(e) == root), None)
 
 
+def starts(program, phoenix):
+    """Whether this program opens the Discord `phoenix`: that file, or for the one of Discord's own package another build in
+    its folder, or the package's launcher when that runs Phoenix (relaunch.cpp's starts_this_discord says the same)."""
+    if program == os.path.realpath(phoenix):
+        return True
+    root = root_of(phoenix)
+    if not root or not program:
+        return False
+    at = where(program)
+    return bool(at) and at[0] == root or \
+        selected(root) and os.path.isfile(os.path.join(os.path.dirname(os.path.realpath(program)), "launcher.conf"))
+
+
+def updates_itself(root):
+    """Whether Discord can update what is in this folder: without its installer.db (an SQLite file) it turns that off."""
+    return read(os.path.join(root, "installer.db")).startswith(b"SQLite format 3\0")
+
+
 def notes(phoenix):
     """Lines for --status and --doctor."""
     at = where(phoenix)
     if not at:
         return []
-    out = [f"from Discord's own package, which keeps it up to date ({at[0]})"]
+    if updates_itself(at[0]):
+        out = [f"from Discord's own package, which keeps it up to date ({at[0]})"]
+    else:
+        out = [f"from Discord's own package ({at[0]})",
+               "Discord doesn't update this copy at the moment: its record installer.db is missing or damaged"]
     if not selected(at[0]):   # (a choice in Discord's settings; Cinder goes on with this copy)
         out.append("Discord's own launcher is set to the regular app now: this copy may no longer be updated "
                    f"({settings_file(at[0])})")

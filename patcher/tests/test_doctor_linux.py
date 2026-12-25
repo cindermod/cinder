@@ -24,7 +24,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "private-share"))
     monkeypatch.setattr(linux, "scanner_runnable", lambda: False)
     monkeypatch.setattr(linux.shutil, "which",
-                        lambda p: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
+                        lambda p, path=None: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
     return root
 
 
@@ -109,6 +109,7 @@ def test_only_regular_bounded_installer_records(home, monkeypatch, capsys):
     assert "Discord: unknown" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="XDG_DATA_DIRS is split at every colon, and a path on Windows has one")
 def test_dialogs_of_the_desktop_portal(home, tmp_path, monkeypatch, capsys):
     """With a portal that has file dialogs no program is missing; one without them doesn't count."""
     no_actions(monkeypatch)
@@ -168,8 +169,9 @@ def test_after_separator_args_belong_to_discord(home, monkeypatch):
     runtime = home / "runtime"
     runtime.touch()
     monkeypatch.setattr(sys, "argv", ["linux.py", "--runtime", str(runtime), "--", "--share", "--update"])
-    monkeypatch.setattr(linux, "choose_phoenix", lambda *args: ("fake-app", "search"))
+    monkeypatch.setattr(linux, "choose_phoenix", lambda *args: ("fake-app", "last install"))
     monkeypatch.setattr(linux, "prepare", lambda *args: str(runtime))
+    monkeypatch.setattr(linux.linux_start, "preload_path", lambda so: so)   # (this test runs on Windows too, where every path has a colon)
     monkeypatch.setattr(linux, "update", forbid)
     monkeypatch.setattr(linux, "share_report", forbid)
     calls = []

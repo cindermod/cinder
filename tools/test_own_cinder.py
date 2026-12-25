@@ -64,6 +64,7 @@ def guarded(person, code):
     return run(person, sys.executable, "-c", "import os, shutil, subprocess, testguard\ntestguard.start_alone()\n" + code)
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="those tests are for Linux")
 def test_the_uninstall_tests_run_beside_an_installed_cinder(person):
     """The case that started this. These tests delete a `cinder` when they find one."""
     rc, said = run_tests(person, os.path.join(REPO, "patcher", "tests", "test_linux_install.py"), "-k", "uninstall or purge or cinder")

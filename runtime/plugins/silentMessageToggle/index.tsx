@@ -20,7 +20,6 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { IconComponent, OptionType } from "@utils/types";
-import { SelectedChannelStore } from "@webpack/common";
 
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
 
@@ -81,8 +80,8 @@ const SilentMessageIcon: IconComponent = ({ height = 20, width = 20, className, 
 };
 
 // Vencord's button keeps its state in the component; Cinder keeps it per channel (enabledIn).
-const SilentMessageToggle: ChatBarButtonFactory = ({ isMainChat }) => {
-    const channelId = SelectedChannelStore.getChannelId();
+const SilentMessageToggle: ChatBarButtonFactory = ({ isMainChat, channel }) => {
+    const channelId = channel?.id;
     if (!isMainChat || !channelId) return null;
     const enabled = isEnabled(channelId);
 

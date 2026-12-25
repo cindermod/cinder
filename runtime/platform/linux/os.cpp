@@ -379,12 +379,20 @@ std::string apps_dir() {
 
 // The desktop id the installer took over (CINDER_DESKTOP_ID from the launcher; Phoenix's own by default).
 std::string g_desktop_id = "com.discord.libdiscord";
+// The icon of Cinder's entries (CINDER_DESKTOP_ICON: Cinder's own where the system has none of Discord's).
+std::string g_desktop_icon;
+
+// Quoted only where it has to be: xdg-open 1.2.1 finds no program with quotes (linux_desktop.py exec_path).
+std::string exec_path(const std::string& path) {
+    const bool plain = path.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+:@-") == std::string::npos;
+    return plain ? path : "\"" + path + "\"";
+}
 
 void restore_url_handler(const std::string& dir, const std::string& launcher) {
     std::string path = dir + "/" + g_desktop_id + ".url-handler.desktop";
     std::string want =
         "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nNoDisplay=true\n"
-        "Exec=\"" + launcher + "\" %u\nTryExec=" + launcher + "\nIcon=" + g_desktop_id + "\n"
+        "Exec=" + exec_path(launcher) + " %u\nTryExec=" + launcher + "\nIcon=" + (g_desktop_icon.empty() ? g_desktop_id : g_desktop_icon) + "\n"
         "MimeType=x-scheme-handler/discord;\nTerminal=false\nX-Discord-Phoenix-Url-Handler=true\n"
         "X-Cinder=true\n";   // same bytes as patcher/linux.py URL_HANDLER
     std::string have;
@@ -410,9 +418,11 @@ void links_install() {
     const char* l = getenv("CINDER_LAUNCHER");
     if (!l || !*l || access(l, X_OK) != 0) return;
     if (const char* id = getenv("CINDER_DESKTOP_ID")) {
-        if (!*id) return;   // --desktop-id none: Cinder leaves the menu entries alone
+        if (!*id) return;   // --desktop-id none: Cinder has no entry that Discord writes over
         g_desktop_id = id;
     }
+    if (const char* links = getenv("CINDER_LINKS"); links && !strcmp(links, "off")) return;   // --links off: they are Discord's
+    if (const char* icon = getenv("CINDER_DESKTOP_ICON")) g_desktop_icon = icon;
     std::string launcher = l, dir = apps_dir();
     if (dir.empty()) return;
     std::thread([launcher, dir] {

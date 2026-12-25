@@ -196,9 +196,19 @@ line then says not to share it.
 | Native tests on Windows (after `runtime\build.cmd`) | `python runtime\test\run_all.py` |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_own_cinder.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
+| The Linux bundle on real distributions (docker or podman) | `sh install/tests/distros/run.sh --bundle dist/cinder-linux-x86_64.tar.gz all` |
 
 The Windows run without `--vm` works on any PC. It leaves out the seven tests that delete or strain something, and only builds
 two others. Those run with `--vm`, in a virtual machine for tests only (`installer\tests\only_vm.cmd` says which one counts).
+
+`install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
+in containers of Ubuntu, Debian, Fedora, Arch and openSUSE, as a normal user, and removes it again: missing packages, status and
+doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, Python's `brotli` from PyPI, a
+data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
+it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
+a made-up key. Real are the distribution's packages, its shell, `curl`, `ssh-keygen` and Python, and Cinder's own files. So it doesn't
+show that Discord's window opens. Give one or more names instead of `all` for some of them, `DOCKER=podman` for podman, and
+`--discord FILE` to also scan a real Discord (its `bin/discord-phoenix`). It removes its containers and the images it had to download.
 
 `linux_start_test.sh [LIBRARY]` starts the finished `libcinder.so` as the launcher does, in a small program in Phoenix's
 place: once without a symbol map, once with every plugin on and one of the user's own, once with broken settings, and it looks
