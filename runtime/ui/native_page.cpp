@@ -72,6 +72,7 @@ extern char** environ;
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "ui/text_pool.h"
+#include "ui/tree_window.h"
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
@@ -178,7 +179,9 @@ size_t kStyleBox = 0x410;   // Div: StyleRefinement* at *(interactivity + kStyle
 struct alignas(16) DivBuf { uint8_t b[0x100]; };
 struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
-struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
+// Room for a Button larger than any so far (0x378 on canary 2.0.102218 and 2.0.102219). How much of it is used is the
+// map's ui_button_size; a map with a larger one than fits turns the widgets off.
+struct alignas(16) ButtonBuf { uint8_t b[0x400]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 // Phoenix writes a whole TextInput into this buffer (0x310 bytes on every build compared so far). Only
 // Phoenix's own functions touch what is in it, so a larger one is fine as long as it fits: the room is
@@ -3820,7 +3823,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "h", v)) put_len(S + kHeight, 0, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
-        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
+        uint32_t bg = st["bg"].get<uint32_t>();
+        if (st.value("themeBg", 0)) bg = window_background(themes_token(g_tree_app, "background-surface-high", bg), bg);
+        put_hsla(S + kBackground + 8, bg);
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
     if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }
@@ -3831,6 +3836,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
     if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (st.value("fit", 0))
+        if (const float most = window_max_height(viewport_height(g_tree_window)); most > 0) put_len(S + kMaxHeight, 0, most);
+    if (st.value("fixed", 0)) put_len(S + kFlexShrink, 1, 0.0f);   // keeps its size where there is too little room
     if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
         for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());

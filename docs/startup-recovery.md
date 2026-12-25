@@ -21,7 +21,8 @@ that you are typing, are off too: a notice in Discord names the ones you had tur
 
 ## The way out: Discord without Cinder, this once
 
-Quit Discord completely first, also in the tray. Else the command only brings the open one to the front.
+Quit Discord completely first, also in the tray. Otherwise you can end up with two Discords open on Windows, one with Cinder and one
+without. On Linux, the one that is open only comes to the front.
 
 - **Windows:** press Windows+R and enter this. For PTB and Canary the folder is `Cinder\ptb\app` or `Cinder\canary\app`:
 
@@ -36,7 +37,8 @@ Quit Discord completely first, also in the tray. Else the command only brings th
   the data folder chosen when you installed Cinder (normally `~/.local/share/cinder`), name it too, if you used the one-line installer. **If it tells you about a private data folder instead,** do what it says, then it shows the path again. To repair Cinder: the row **`linux.json` is damaged** [below](#linux).
 
 **Discord's usual shortcut is only a way out if Cinder is installed alongside it.** In Replace mode it starts Cinder, and so do
-`discord://` links and, on Linux, the command `discord`. Which one you have depends on how you installed it:
+`discord://` links and, on Linux, the command `discord`. On Windows, your regular Discord may take the links back, for
+example after its own update. Opening Discord with Cinder once puts that right. Which mode you have depends on how you installed it:
 
 | Installed with | Discord's usual shortcut |
 |---|---|
@@ -58,11 +60,15 @@ Your settings stay ([install.md](install.md#modes)).
 | **Cinder can't get ready for this Discord,** for example after a Discord update | Yes, if you say so | "Cinder could not prepare Discord ... to run with plugins", the reason, and whether to start without Cinder. After a Yes to a reason that would be the same again, it opens without Cinder until Discord or Cinder updates. To try sooner: Start menu, **Cinder (try again)** |
 | **Getting ready takes long or hangs** | Yes, if you click | The progress window has **Open Discord without Cinder now**. Cinder goes on getting ready for the next start |
 | **Discord is new and Cinder has to check it first,** and its background part isn't running | Yes, if you click | After a moment "Cinder is checking whether it works with this version of Discord", with the same button. The check goes on, and counts from the next start |
+| **The Discord that Cinder downloaded is too old to work,** because you haven't opened it for a few weeks | Yes, with the new Discord | "This version of Discord is too old, so Cinder is getting the new one." This can take a few minutes, and Discord opens when it is done. The window has no button for Discord without Cinder, as that would open the old one |
+| **The PC went off while a Cinder update went in** | Yes | Nothing to do: open Discord as usual. The new Cinder opens it, and the update is done. If the new one can't get Discord ready, the Cinder from before comes back and opens it. If the power went in the moment when Cinder's files were being swapped, Windows starts a repair once at the next sign-in, which puts the Cinder from before back |
+| **A Cinder update is still waiting,** because Windows was shut down while Discord was open, or you open Discord again right after closing it | Yes, after the update | "Cinder is putting in its update. Discord opens when it is done." If the update fails, Discord opens too |
 | **Nothing seems to happen at the very first start,** because Windows checks the new Discord file | Yes | After a moment "Discord is starting", until Discord's own window is there. This can take a few minutes once. Another click only brings that window to the front. After 5 minutes, another click offers Discord without Cinder |
 | **You start Cinder twice** | Yes | The second start says "Cinder is already getting Discord ready" and has the same button. It ends by itself when Discord opens. The link you clicked isn't lost, unless you close that window |
-| **Your regular Discord is open already,** maybe only in the tray, and its icon opens Cinder (Replace) | Yes | "Discord is open without Cinder. Close it and open it with Cinder?" **Keep it open** brings it to the front. **Open with Cinder** closes it, and a call in it ends. If that doesn't work, or its updater is running, Cinder says so and opens nothing: quit it with its icon next to the clock, then try again |
+| **Your regular Discord is open already,** maybe only in the tray, and its icon opens Cinder (Replace) | Yes | "Discord is open without Cinder. Close it and open it with Cinder?" **Keep it open** brings it to the front. **Open with Cinder** closes it, by force if it doesn't close by itself, and a call in it ends. If that doesn't work, or its updater is running, Cinder says "Discord is still open, so Cinder didn't open a second one." Quit Discord with its icon next to the clock, then open it again. If Discord opens by itself with Windows, that is your regular Discord, without Cinder |
 | **Discord closes twice in a row** within 90 seconds after a start with Cinder | Yes, if you say so | "Start Discord without Cinder?" Yes: until either one updates, or **Cinder (try again)**. No: another try now. Ending Discord yourself doesn't count |
 | **Your usual Discord shortcut opens Discord without Cinder again** (Replace) | Yes, without Cinder | The regular Discord can write its shortcuts anew. Its icon in the Start menu is read-only with Replace, so that this one stays Cinder's. For the others, or when it still happens: run the installer again, or `install.ps1` with `-Repair` |
+| **Cinder has its own icon although you chose Replace,** because the shortcuts could not be set up, or the installer window was closed before it was done | Yes, with Cinder from that icon | The window says that the shortcuts could not be set up the way you chose, if it is still open. Meanwhile, open **Cinder** in the Start menu. To retry, select **Repair / Update** in the installer |
 | **Discord no longer opens by itself when you sign in to Windows,** after an update of Cinder or after you uninstalled it | Not by itself | Open Discord once by hand |
 | **The log can't be written** | Yes, with Cinder | Nothing. It goes on without a log, and an error message then doesn't name one |
 | **The disk is full** | Yes, or if you say so | If Cinder was ready for this Discord, nothing. Else the first row, with the reason. Free some space |
