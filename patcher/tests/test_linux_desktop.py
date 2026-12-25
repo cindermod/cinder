@@ -480,8 +480,9 @@ def test_a_command_never_starts_discord(h):
 
 def test_the_launcher_passes_it_on(h):
     install(h, "none")
-    r = subprocess.run([os.path.join(h.home, ".local/bin/cinder"), "--links", "maybe"], capture_output=True, text=True, timeout=60)
-    assert "invalid choice" in r.stderr and "on" in r.stderr, r.stderr
+    for given in (["--links", "maybe"], ["--links=maybe"]):   # (install.sh takes both ways to write it too)
+        r = subprocess.run([os.path.join(h.home, ".local/bin/cinder"), *given], capture_output=True, text=True, timeout=60)
+        assert "invalid choice" in r.stderr and "on" in r.stderr, r.stderr
 
 
 # ------------------------------------------------------------------ install.sh's question and menu entry

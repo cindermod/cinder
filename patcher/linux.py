@@ -1432,7 +1432,7 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--doctor|--rescan|--update|--update-now|--updates|--links|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--doctor|--rescan|--update|--update-now|--updates|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
       --safe) shift ;;
    esac
    notify-send -a Cinder "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder." 2>/dev/null
@@ -1441,7 +1441,7 @@ if [ -n "$advice" ]; then
 fi
 [ -d "$rt" ] || (umask 077 && mkdir -p "$rt") 2>/dev/null
 case "${{1:-}}" in
-   --status|--doctor|--rescan|--update|--update-now|--updates|--links|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   --status|--doctor|--rescan|--update|--update-now|--updates|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # (Not while a release is on trial: a crash more still has to bring the one before it back, linux_crash.py.)
    --retry)
