@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -118,6 +118,35 @@ try {
     Taken @('Discord.exe') $false; Remove-Item -LiteralPath $lnk
     $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\Cinder\takeover\..\mine.lnk" }) }; New-Shortcut "$top\Cinder\mine.lnk" 'C:\Windows\notepad.exe' 'mine' $top 'x' $null; $null = Restore-EntryPoints
     Check 'gone, and its backup is somewhere else' "$(Test-Path -LiteralPath $lnk) | kept $(@($script:Record['takeover']).Count) | $(@(Gone-Lines).Count) said" 'False | kept 1 | 1 said'
+    # what the original opened went away with an update of Discord: Discord's own exe. Something of the user's comes back as it was
+    foreach ($to in 'app-1.0.9\Discord.exe', 'Update.exe') {
+        Taken @('Discord.exe') $true; New-Shortcut $backup "$script:DiscordDir\$to" 'before' $top 'x' $null; $null = Restore-EntryPoints
+        Check "the original opened $to, which is gone" "$(State) | $(Test-Path -LiteralPath $backup)" 'Discord\Discord.exe | kept 0 | 0 not back | False'
+    }
+    Taken @('Discord.exe', 'Update.exe') $true; New-Shortcut $backup "$script:DiscordDir\Update.exe" '--processStart Discord.exe' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'what the original opened is there: the original' (State) 'Discord\Update.exe --processStart Discord.exe | kept 0 | 0 not back'
+    Taken @() $true; New-Shortcut $backup "$script:DiscordDir\Update.exe" 'before' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'no Discord at all: the original' (State) 'Discord\Update.exe before | kept 0 | 0 not back'
+    Taken @('Discord.exe') $true; New-Shortcut $backup "$top\Discord tools\mine.exe" 'before' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'something of the user''s that is gone: the original' (State) 'Discord tools\mine.exe before | kept 0 | 0 not back'
+
+    # what Cinder.exe saved beside the original goes with it, and nothing else does
+    $later = 'shortcut-1.lnk.kept-1', 'shortcut-1.lnk.kept-12', 'shortcut-1.lnk.new-4711', 'shortcut-1.lnk.part'
+    $others = 'shortcut-1.lnk.kept-1.txt', 'shortcut-1.lnk.kept-x', 'shortcut-11.lnk.kept-1', 'shortcut-2.lnk.kept-1', 'xshortcut-1.lnk.kept-1', 'shortcut-1xlnk.kept-1'
+    function Saved { return @(Get-ChildItem -LiteralPath "$script:CinderHome\takeover" -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' ' }
+    foreach ($how in 'restored', 'its own now', 'not possible') {
+        Taken @('Discord.exe') $true; foreach ($n in $later + $others) { Put "$script:CinderHome\takeover\$n" }
+        New-Item -ItemType Directory -Path "$script:CinderHome\takeover\shortcut-1.lnk.kept-3" | Out-Null
+        if ($how -eq 'its own now') { New-Shortcut $lnk "$script:DiscordDir\Discord.exe" '' $top 'x' $null }
+        if ($how -eq 'not possible') { [IO.File]::WriteAllText($backup, 'hi') }
+        $null = Restore-EntryPoints
+        $want = $others + 'shortcut-1.lnk.kept-3' + $(if ($how -ne 'restored') { 'shortcut-1.lnk' }) + $(if ($how -eq 'not possible') { $later })
+        Check "Discord's later versions, $how" (Saved) (@($want | Where-Object { $_ } | Sort-Object) -join ' ')
+    }
+    Taken @('Discord.exe') $true; Put "$top\mine.lnk"; Put "$top\mine.lnk.kept-1"
+    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\mine.lnk" }) }; $null = Restore-EntryPoints
+    Check 'and only in Cinder''s own folder' "$(Test-Path -LiteralPath "$top\mine.lnk.kept-1")" 'True'
+
     # somebody changed the shortcut since: that stays, and the original too
     Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
     Check 'changed since: both stay' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | True'

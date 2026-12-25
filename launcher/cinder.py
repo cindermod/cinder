@@ -66,6 +66,7 @@ if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
 import keep  # noqa: E402  (backups: written once, never over another)
+import shortcut  # noqa: E402  (Windows' .lnk files)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
@@ -2793,33 +2794,13 @@ def _file_sha(path):
         return None
 
 
-_PS = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]
-
-
 def _read_lnk(path):
-    """{"target", "args", "icon"} of a .lnk, or None (PowerShell failed, or no target: a missing,
-    broken or half-written file). PowerShell writes UTF-8 here, so a target with letters like ö
-    comes back as it is (its default is the OEM code page)."""
-    ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
-          "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
-          "@{target = $s.TargetPath; args = $s.Arguments; icon = $s.IconLocation} | ConvertTo-Json -Compress")
+    """{"target", "args", "icon"} of a .lnk, or None: it can't be read, or it names no file."""
     try:
-        r = subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, encoding="utf-8", errors="strict", timeout=60, creationflags=0x08000000)
-        info = json.loads(r.stdout or "null") if r.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+        info = shortcut.read(path)
+    except OSError:
         return None
-    return info if isinstance(info, dict) and isinstance(info.get("target"), str) and info["target"] else None
-
-
-def _write_lnk(path, target, workdir, icon):
-    ps = ("$ErrorActionPreference = 'Stop';"
-          "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
-          "$s.TargetPath = $env:CINDER_TARGET; $s.Arguments = ''; $s.WorkingDirectory = $env:CINDER_WORKDIR;"
-          "$s.Description = 'Discord with Cinder'; $s.IconLocation = $env:CINDER_ICON; $s.Save()")
-    subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path, CINDER_TARGET=target, CINDER_WORKDIR=workdir,
-                                        CINDER_ICON=icon), check=True, timeout=60, creationflags=0x08000000,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return info if info["target"] else None
 
 
 _LNK_RETRY = {}   # path -> (file SHA-256, failed tries, next try): a shortcut that cannot be read or written
@@ -2832,11 +2813,12 @@ def _lnk_failed(path, digest, now):
     _LNK_RETRY[path] = (digest, n, now + min(120 * 2 ** (n - 1), 6 * 3600))
 
 
-def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, sha=_file_sha, state_path=None, now=None):
+def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.change, sha=_file_sha, state_path=None, now=None):
     """Replace: the regular Discord writes its Discord.lnk again when it starts, and the user's usual icon then opens Discord
     without Cinder. Each one the install took over (record(): install.json now) is looked at when its file changed since
     Cinder last saw it. One that starts Discord itself (a target in stock_dirs) opens Cinder again and keeps its icon. Discord's
-    file is saved first, beside the original that the uninstall puts back; without that nothing is changed. One that points
+    file is saved first, beside the original that the uninstall puts back; without that nothing is changed. The new icon is made
+    in that folder too and then put in place as a whole, so a Cinder that is ended halfway leaves Discord's. One that points
     anywhere else is the user's and stays. Returns the paths taken back. The paths are Windows' (ntpath) whatever runs this."""
     entries = taken_shortcuts(record())
     if not entries:
@@ -2862,18 +2844,26 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
 
         def ours():
             """Reading took a while: an installer or uninstaller, another Cinder or the user can have been there since."""
-            return sha(path) == digest and not os.path.exists(os.path.join(os.path.dirname(exe), "install-unfinished")) and \
+            return sha(path) == digest and os.path.isfile(exe) and \
+                not os.path.exists(os.path.join(os.path.dirname(exe), "install-unfinished")) and \
                 (path, backup) in taken_shortcuts(record())
         seen.pop(path, None)    # (the next look reads the file that is there then, and notes that)
+        folder, name = os.path.split(backup)
+        new = os.path.join(folder, f"{name}.new-{os.getpid()}")     # (install.ps1 Remove-Later knows these names and keep's)
+        icon = info.get("icon") or ""
         try:
             if not ours():
                 continue
-            keep.keep(path, os.path.dirname(backup), os.path.basename(backup))
-            icon = info.get("icon") or ""
-            if not ours():
-                continue
-            write(path, exe, os.path.dirname(exe), f"{info['target']},0" if not icon or icon.startswith(",") else icon)
-        except (OSError, subprocess.SubprocessError) as e:      # (read-only, say: not every round, with a PowerShell each time)
+            try:
+                shutil.copyfile(keep.keep(path, folder, name), new)
+                write(new, exe, os.path.dirname(exe), "Discord with Cinder", f"{info['target']},0" if not icon or icon.startswith(",") else icon)
+                if not ours():
+                    continue
+                os.replace(new, path)
+            finally:
+                if os.path.lexists(new):
+                    os.remove(new)
+        except OSError as e:      # (read-only, say, or on another drive than Cinder: not every round)
             _lnk_failed(path, digest, now)
             log.warning("could not take %s back: %s", path, e)
             continue
@@ -2889,7 +2879,9 @@ def icons_again(a):
     if not buildinfo.FROZEN:
         return
     try:
-        retake_shortcuts(lambda: load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
+        exe = os.path.join(CINDER_HOME, "app", "Cinder.exe")     # (this one can run from app.prev, which an update deletes)
+        if os.path.isfile(exe):
+            retake_shortcuts(lambda: load_config(RECORD_PATH), exe, [a.source, DISCORD_SOURCE])
     except Exception:
         log.warning("Discord's shortcuts: %s", traceback.format_exc())
 
