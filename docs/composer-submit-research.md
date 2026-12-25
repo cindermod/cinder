@@ -341,6 +341,13 @@ pane is the same pointer `pane_send` gets as `self` (checked live), and `*(App**
   compares it with the RichTextState TypeId that `Entity::read` itself checks (the `pcmpeqb` operand at
   `+0x39` of `0x6d5b72a`, RVA `0x11688040` here, taken from the matched function so it follows updates).
   A mismatch turns DraftStore off instead of reaching `Entity::read`'s panic path.
+- **Linux** (2.0.101686 and 2.0.101989; `runtime/test/messagebox_native_test.cpp`, and 2.0.101989 itself run
+  against a pretend Discord): the write is the same, with the same argument order. There is no `Entity::read` to call, it
+  is inlined, so `entity_read` does what `pane_send` does: the entity from the map at `App+0x28`
+  (`ui_entity_map_get`, nothing for one that is gone), its TypeId asked through the vtable (+0x18), and only then
+  the text at `+0x30`. `rich_text_type_id` is that TypeId in Phoenix, the handle's is compared with it first.
+  The finder takes the functions from `reset_composer`'s own closure and checks each of them.
+- When a read fails, the text kept from before is dropped too: Enter must not take it for what is in the box now.
 - Not checked: whether Phoenix ever shows two ChatPaneViews at once (a thread beside its channel); Cinder
   keeps one draft.
 

@@ -372,6 +372,17 @@ embed links.
 5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
 6. A channel where links are shown, a direct message and an emoji of the same server: no question.
 
+## Plugins and the message box's text (Linux)
+
+Linux, 2.0.101989. `python3 tools/startcheck.py ~/.local/share/cinder/cindercore.log` says "ready" for "Plugins
+and the message box's text" first; if not, stop here.
+1. PreviewMessage on: its button shows as soon as the box has text, and shows that text. It goes when
+   the box is empty.
+2. QuickMention on: write "hi", then a message's menu, "Quick Mention". The mention stands behind "hi",
+   the cursor at the end. Nothing is sent. Ctrl+Z takes it out again.
+3. Twice in a row: both stand there. Then change the channel and back: the text is still there.
+4. In a thread that is open beside its channel, if Discord shows both: which box gets the mention? Note it.
+
 ## Redraws in Cinder's own windows (Linux)
 
 Linux, 2.0.101989. Don't switch windows during the steps: focusing Discord redraws everything, which
