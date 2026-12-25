@@ -87,26 +87,39 @@ export function planImport(text) {
     return plan;
 }
 
+// Cinder's own part works on the disk on a thread of its own and answers here ("": it failed).
+let asked = 0;
+const waiting = new Map();
+const ask = what => new Promise(done => {
+    const id = String(++asked);
+    waiting.set(id, done);
+    if (!N[what]?.(id)) { waiting.delete(id); done(""); }
+});
+C.settingsDone = (id, answer) => { waiting.get(id)?.(answer); waiting.delete(id); };
+
 /**
- * Applies a plan. Returns { ok, backup }. ok false without a backup: nothing was changed. With one: the
- * settings were changed, but they are not (all) in the file.
+ * Applies a plan. Resolves to { ok, backup }. ok false without a backup: nothing was changed. With one: the
+ * settings were changed, but they are not (all) in the file. still: asked once the backup is there, before
+ * anything is changed; false: { ok: false, stale: true }, and nothing was changed.
  */
-export function applyImport(plan, withOff) {
-    const backup = N.settingsBackup();
-    if (typeof backup !== "string" || !backup) return { ok: false };
+export async function applyImport(plan, withOff, still = () => true) {
+    const backup = await ask("settingsBackup");
+    if (!backup) return { ok: false };
+    if (!still()) return { ok: false, stale: true };
     // Options before switches, so a plugin that starts now starts with them.
     let ok = true;
     const set = (...change) => { if (!N.settingSet(...change)) ok = false; };
     for (const { plugin, key, to } of plan.options) set(plugin, key, JSON.stringify(to));
     for (const name of plan.on) set(name, "enabled", "true");
     if (withOff) for (const name of plan.off) set(name, "enabled", "false");
-    if (!N.settingsFlush()) ok = false;   // (settingSet only takes the change; this writes the file)
+    const written = ask("settingsFlush");   // (settingSet only takes the change; this writes the file)
     for (const name of new Set(plan.options.map(o => o.plugin))) C.refreshHidden(C.plugins.find(p => p.name === name)?.settings);
+    if (!await written) ok = false;
     return { ok, backup };
 }
 
 // ---- the page ------------------------------------------------------------------------------------
-let shown = null;   // { text, plan, withOff, result, stale, problem }
+let shown = null;   // { text, plan, withOff, result, stale, problem, busy }
 
 const SECRET = /key|token|bearer|secret|pass|pwd|auth|session|cookie|webhook|cred|login|private/i;
 const ADDRESS = /^\s*([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/is;
@@ -153,7 +166,7 @@ function LeftOut({ plan }) {
 }
 
 function ImportPage() {
-    const { plan, withOff, result, stale, problem } = shown;
+    const { plan, withOff, result, stale, problem, busy } = shown;
     const close = h(Button, { size: "small", variant: "secondary", onClick: hide }, result?.backup ? "Close" : "Cancel");
     const box = (...children) => h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } }, ...children);
     if (problem) return box(line(problem), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
@@ -184,16 +197,26 @@ function ImportPage() {
         h(LeftOut, { plan }),
         result ? line("Your settings of now could not be saved to a file, so nothing was imported. Check Cinder's folder.", { color: "var(--status-danger)" }) : null,
         h("div", { style: { display: "flex", flexDirection: "row", gap: 8 } },
-            changes ? h(Button, { size: "small", onClick: confirm }, "Import these settings") : null, close));
+            busy ? line("Importing...") : changes ? h(Button, { size: "small", onClick: confirm }, "Import these settings") : null, busy ? null : close));
 }
 
-function confirm() {
-    if (!shown?.plan || shown.result?.backup) return;
+async function confirm() {
+    const at = shown;
+    if (!at?.plan || at.result?.backup || at.busy) return;
     // The page can stay open while settings change elsewhere: only what was shown is imported.
-    const now = planImport(shown.text);
-    shown.stale = !same(now, shown.plan);
-    if (shown.stale) Object.assign(shown, { plan: now, result: null });
-    else shown.result = applyImport(shown.plan, shown.withOff);
+    const still = () => {
+        const now = planImport(at.text);
+        at.stale = !same(now, at.plan);
+        if (at.stale) Object.assign(at, { plan: now, result: null });
+        return !at.stale && at === shown;   // (another file may have been picked meanwhile)
+    };
+    if (still()) {
+        at.busy = true;
+        renderAll();
+        const result = await applyImport(at.plan, at.withOff, still);
+        at.busy = false;
+        if (!result.stale) at.result = result;
+    }
     renderAll();
 }
 const page = C.unowned(() => h(ImportPage));
