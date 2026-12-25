@@ -1928,7 +1928,7 @@ def test_set_app_access_and_files_it_cannot_read(tmp_path):
     with mock.patch.object(cinder, "CONFIG_PATH", e.config), \
          mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")):
         cinder.save_app_access(False)
-        assert json.load(open(e.config)) == {"app_access": False}
+        assert json.load(open(e.config)) == {"updates": "notify", "app_access": False}   # (it may have said that, or "off")
         assert open(e.config + ".broken").read() == '{"source": "X:'
         assert open(tmp_path / "install.json").read() == "{broken"
         # there, but it can't be opened: never written over
@@ -1939,7 +1939,7 @@ def test_set_app_access_and_files_it_cannot_read(tmp_path):
             pass
         else:
             raise AssertionError("no error for a file it could not open")
-        assert json.load(open(e.config)) == {"app_access": False}
+        assert json.load(open(e.config)) == {"updates": "notify", "app_access": False}
 
 
 def test_set_app_access_counts_for_the_same_run(tmp_path):
@@ -2636,6 +2636,30 @@ def test_url_handler_leaves_discords_own_install_and_alongside_alone():
     reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"'}
     assert _url({}, reg) == ([], [])                       # Alongside: no url_handler in launcher.json
     assert _url({"url_handler": CMD}, {"shell\\open\\command": CMD}) == ([], [])
+
+
+def test_url_handler_of_another_channels_cinder_stays():
+    """Cinder for PTB and for Canary live in folders inside stable's. Each takes the links back only from its own build."""
+    windows_only("the registry's C:\\ paths are matched with Windows' os.path")
+    home = r"C:\Users\u\AppData\Local\Cinder"
+    channels = {"stable": (home, "Discord.exe"), "ptb": (home + r"\ptb", "DiscordPTB.exe"), "canary": (home + r"\canary", "DiscordCanary.exe")}
+    for mine, (own, _) in channels.items():
+        want = {"url_handler": f'"{own}\\app\\Cinder.exe" -- --url -- "%1"', "url_icon": f'"{own}\\app\\Cinder.exe",0'}
+        for theirs, (folder, name) in channels.items():
+            for exe in (f"{folder}\\builds\\phoenix-2.0.7\\{name}", f"{folder}\\app\\Cinder.exe"):
+                for path in (exe, exe.upper()):
+                    before = {"shell\\open\\command": f'"{path}" --url -- "%1"', "DefaultIcon": f'"{path}",-1'}
+                    reg = dict(before)
+                    done, _ = _url(want, reg, home=own)
+                    assert done == (list(before) if mine == theirs else []), (mine, path)
+                    assert reg == (dict(zip(before, want.values())) if mine == theirs else before), (mine, path)
+
+
+def test_url_handler_that_is_not_text_stays():
+    """The registry can hold a number, bytes or a list there. The watcher's round goes on."""
+    for value in (5, 0, BUILD.encode(), [BUILD], "", None):
+        reg = {"shell\\open\\command": value, "DefaultIcon": value}
+        assert _url({"url_handler": CMD, "url_icon": ICON}, reg) == ([], []), value
 
 
 def test_url_handler_taken_back_from_stock_discord_cinder_started():

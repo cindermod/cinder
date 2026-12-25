@@ -66,10 +66,6 @@ bool path_exists(const fs::path& p) {
     std::error_code ec;
     return !p.empty() && fs::exists(p, ec);
 }
-std::string mode_of(const json& cfg) {
-    std::string m = str_of(cfg, "updates", "notify");
-    return m == "auto" || m == "off" ? m : "notify";   // as launcher/updater.py's mode_of (asking first is the default on purpose, also with signed releases)
-}
 bool g_watcher_in_our_job = false;   // the watcher we started could not leave Discord's job object
 
 json read_json(const fs::path& p) {
@@ -86,6 +82,33 @@ constexpr bool kSupported = false;
 #endif
 
 fs::path home() { return plat::data_dir(); }
+
+// launcher.json's "updates", as launcher/updater.py takes it (mode_now, on Linux mode_of). chosen: whether there is one. A value
+// nobody knows, or a file that is there but can't be read, is never more automatic than "notify".
+std::string update_mode(bool* chosen = nullptr) {
+    if (chosen) *chosen = true;
+    fs::path h = home();
+    std::string text;
+    json cfg = json::object();
+    if (!h.empty() && path_exists(h / "launcher.json")) {
+        if (!plat::read_file(h / "launcher.json", text)) return "notify";
+        cfg = json::parse(text, nullptr, false, true);
+        if (!cfg.is_object()) return "notify";
+    }
+    if (cfg.contains("updates")) {
+        std::string m = str_of(cfg, "updates");
+        return m == "auto" || m == "off" ? m : "notify";
+    }
+    if (chosen) *chosen = false;
+#ifdef _WIN32
+    // Automatic, but no yes for the Discord build that Cinder is paused for: there the launcher asks first.
+    auto number = [](const std::string& b) { return b.rfind("phoenix-", 0) == 0 ? b.substr(8) : b; };
+    std::string paused = number(str_of(cfg, "paused"));
+    return !paused.empty() && paused == number(cinder_build()) ? "notify" : "auto";
+#else
+    return "notify";
+#endif
+}
 #ifdef _WIN32
 fs::path launcher_exe() { fs::path h = home(); return h.empty() ? h : h / "app" / "Cinder.exe"; }
 bool installed() {
@@ -214,7 +237,8 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         }
 #endif
         fs::path h = home();
-        json cfg = read_json(h.empty() ? h : h / "launcher.json");
+        bool chosen = false;
+        std::string mode = update_mode(&chosen);
         bool requested = path_exists(h.empty() ? h : h / "update-request.json");
         json j = {
             {"supported", kSupported},
@@ -228,7 +252,8 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
             {"installed", installed()},
             {"build", cinder_build()},
             {"pagesReady", native_page_widgets()},   // the pages need the widgets too
-            {"mode", mode_of(cfg)},
+            {"mode", mode},
+            {"chosen", chosen},   // (false: the default)
             {"state", read_json(h.empty() ? h : h / "update.json")},
             {"requested", requested},
         };
@@ -255,8 +280,7 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
         return JS_FALSE;
     }
     // "off": the watcher drops install and restart requests (as updateQuit refuses to close Discord).
-    fs::path h = home();
-    if (action != "check" && mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off") {
+    if (action != "check" && update_mode() == "off") {
         vp_log("updater ui: %s refused, updates are off", action.c_str());
         return JS_FALSE;
     }
@@ -319,7 +343,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
     bool watcher = watcher_running();
     bool doomed = watcher && g_watcher_in_our_job && job_kills_on_close();
     // "off": the watcher drops a restart, so Discord would close and not come back.
-    bool off = mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off";
+    bool off = update_mode() == "off";
     if (!installed() || state != "staged" || !asked || !watcher || doomed || off) {
         vp_log("updater ui: restart refused (state %s, request %s, watcher %s%s)", state.c_str(),
                asked ? "in" : "missing", !watcher ? "not running" : doomed ? "in Discord's kill-on-close job" : "running",
@@ -336,7 +360,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
     fs::path h = home();
     json st = read_json(h.empty() ? h : h / "update.json");
     std::string state = str_of(st, "state", "?");
-    bool off = mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off";
+    bool off = update_mode() == "off";
     // The launcher that started this Discord (patcher/linux.py sets it): started again once the
     // release is in, so Discord comes back with Cinder.
     const char* launcher = getenv("CINDER_LAUNCHER");

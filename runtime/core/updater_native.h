@@ -4,7 +4,8 @@
 // runtime reads the launcher's state and hands it requests, the launcher does the work.
 #include "quickjs.h"
 
-// updateInfo(): JSON {supported, installed, build, pagesReady, mode, state: <update.json>, discord: <discord-end.json, Windows>}.
+// updateInfo(): JSON {supported, installed, build, pagesReady, mode, chosen, state: <update.json>, discord: <discord-end.json,
+// Windows>}. chosen: whether mode is the user's choice, and not the default.
 // On Windows the first call also starts the launcher's watcher when none runs.
 JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 // updateRequest(action, version?, build?): "check" | "install" | "restart" into update-request.json

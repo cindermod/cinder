@@ -921,7 +921,8 @@ std::string settings_of(int ch, const Launcher& now, bool* known = nullptr) {
     if (now.whole) return now.text;
     std::wstring record = cinder_home(ch) + L"\\install.json";
     bool ok, all;
-    std::string rec = read_text(record, &ok, &all), s = "{}";
+    // (what a broken one said about updates is lost: Cinder then asks first, launcher/updater.py mode_of)
+    std::string rec = read_text(record, &ok, &all), s = now.there ? "{\"updates\": \"notify\"}" : "{}";
     if (known) *known = ok || !exists(record);
     if (rec.compare(0, 3, "\xEF\xBB\xBF") == 0) rec.erase(0, 3);
     if (!all || !json_whole(rec)) return s;
