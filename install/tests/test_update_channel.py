@@ -6,12 +6,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import typing
 
 import pytest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install.sh")
 pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="needs a Unix sh")
+# Only on Linux does the script look when a Discord ends, with GNU's date. A Mac has another one.
+gnu_date = pytest.mark.skipif(sys.platform == "darwin", reason="the script does this on Linux, with GNU's date")
 
 STUBS = r"""
 work=$(pwd) log=$(pwd)/log man=$(pwd)/man conf=$(pwd)/none state_dir=$(pwd)/none home=$(pwd)/none data_home=$(pwd)/none
@@ -90,13 +93,17 @@ def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
     assert dated(tmp_path, 10, **new) == ("Up to date", [])
     for days in (11.5, 14.5):
         assert dated(tmp_path, days, **new)[0] == "2.0.250 stable", days
-    late = " -dev.20270115080000.gc0d8104"                       # (the date only as text)
-    assert dated(tmp_path, 11.5, late=late, **new)[0] == "2.0.250 stable" and dated(tmp_path, 10, late=late, **new)[0] == "Up to date"
     assert dated(tmp_path, 11.5, latest={"stable": "2.0.200"})[0] == "Up to date"
     # on a Mac Discord isn't asked, and an app of the user's own is left alone
     (tmp_path / "asked").unlink()
     assert dated(tmp_path, 14.5, os_="macos", **new) == ("Up to date", [])
     assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("Up to date", [])
+
+
+@gnu_date
+def test_the_date_can_also_be_there_only_as_text(tmp_path):
+    new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}, "late": " -dev.20270115080000.gc0d8104"}
+    assert dated(tmp_path, 11.5, **new)[0] == "2.0.250 stable" and dated(tmp_path, 10, **new)[0] == "Up to date"
 
 
 def test_an_install_over_an_app_that_is_about_to_end_gets_a_new_one(tmp_path):
@@ -109,6 +116,7 @@ def test_an_install_over_an_app_that_is_about_to_end_gets_a_new_one(tmp_path):
         assert "2.0." not in kept, kept
 
 
+@gnu_date
 def test_it_says_until_when_the_app_works(tmp_path):
     out = dated(tmp_path, 1, tail='say() { echo "$1"; }\ndo_install')[0]
     assert "is a tested build. This Discord works until 29 January 2027." in out or "until 28 January 2027." in out, out
@@ -116,6 +124,7 @@ def test_it_says_until_when_the_app_works(tmp_path):
     assert "no longer connects" in out and "where you got this one" in out
 
 
+@gnu_date
 @pytest.mark.parametrize("folder,ends", [("discord/phoenix-2.0.200", False), ("DiscordCanary/phoenix-2.0.200", False), ("discordptb/app-2.0.200", False),
                                          ("opt/cinder-phoenix", True), ("discord/phoenix", True), ("mydiscord/phoenix-2.0.200", True)])
 def test_a_discord_in_discords_own_install_never_ends(tmp_path, folder, ends):
@@ -126,6 +135,7 @@ def test_a_discord_in_discords_own_install_never_ends(tmp_path, folder, ends):
     assert "is installed" in out and ("no longer connects" in out) == ends, out
 
 
+@gnu_date      # (and dated(built=...) needs GNU's sed)
 def test_a_new_install_never_gets_a_build_that_is_about_to_end(tmp_path):
     first: typing.Dict[str, typing.Any] = {"action": "install", "phx_owned": "", "phx_version": "", "phx_channel": "",
                                            "latest": {"stable": "2.0.250", "ptb": "2.0.300"}, "tail": "phx=; do_install"}

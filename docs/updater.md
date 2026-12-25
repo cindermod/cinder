@@ -288,8 +288,9 @@ The order is fixed, and each step can fail without leaving the user without Disc
    applier keeps a `RunOnce` entry of the current user (`CinderUpdate`, `CinderUpdate-ptb`,
    `CinderUpdate-canary`; no admin rights) that starts the downloaded copy with `--if-missing`. See
    "Cut short between the renames" below.
-   Right before the renames, here and when a release goes back, the applier waits up to 10 seconds for a
-   `Cinder.exe` that is still starting from the folder, as it reads its code from there while it starts.
+   Right before the renames, here and when a release goes back, the applier waits up to 30 seconds for a
+   `Cinder.exe` that is still starting from the folder, as it reads its code from there while it starts (right after
+   Windows started that can take 10 seconds). With `app` missing it is 10, as a click then waits for `app`.
 4. **Patch**: the new launcher builds the current Discord (`launcher.json` `paused` is lifted
    first when the release lists that build, and put back on a rollback). The patcher (#94, not the
    updater) builds into `phoenix-<ver>.partial` and swaps it in only when it is complete, so a
@@ -413,7 +414,8 @@ Discord the user starts keeps the handler.
   end. Every start of Discord goes through `open_discord`: one at a time (`open.lock`), and none when
   Discord already runs because another start opened it. A start that fails counts for nothing, so the
   next one opens Discord. Windows can hold the first start of a new `Discord.exe` for minutes while it checks the file.
-  After 3 seconds a window says so, until Discord shows its own window or ends. A click meanwhile brings that window to
+  After 3 seconds a window says so, until Discord shows its own window or ends. When the look at the build before it takes
+  longer than 2 seconds, as right after Windows started, the same window comes then and stays. A click meanwhile brings that window to
   the front, leaves its link and ends. Closing the window only hides it, and a click brings it back. A start that hangs longer than 5 minutes
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
 - **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord

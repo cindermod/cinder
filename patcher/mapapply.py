@@ -703,7 +703,7 @@ def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None, have=
 
 
 def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, cache_dir=None,
-             files_hint=None, deadline=None, opener=None, have=None):
+             files_hint=None, deadline=None, opener=None, have=None, unread=None):
     """(map, where, why) for a map that loads and passes check_map (and `accept(map)`, if given, which
     raises MapError to refuse it), else (None, None, why); why lists each map refused on the way.
     That is the first one when $CINDER_MAP_URL names a map or a folder, else the best local one
@@ -713,7 +713,8 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     names) within `deadline` seconds. A hosted map that passes, and supersedes the local one if there
     is one, is written to cache_dir as map_name (so the next lookup finds it locally). A server that
     is down, slow or has no map leaves the local map in use, or without one only adds a line to why. files_hint: {file name: sha256} picks the map when the build
-    isn't known (Linux). have: the SHA-256 of a map file that isn't worth downloading again."""
+    isn't known (Linux). have: the SHA-256 of a map file that isn't worth downloading again.
+    unread: a list that gets the URL of each index or map that could not be downloaded whole."""
     why, best = [], None
     kind, base = map_source(env)
     for where in candidates(expect, dirs, env):
@@ -736,6 +737,8 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     try:
         offered = hosted_maps(base, expect, files_hint, deadline, opener, _sha256(best[1]) if best else have)
     except OSError as e:
+        if unread is not None:
+            unread.append(f"{base}/index.json")
         if not best:
             why.append(f"hosted maps: {e}")
         return local
@@ -744,6 +747,8 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     for url, raw, problem in offered:
         if raw is None:
             why.append(f"{url}: {problem}")
+            if unread is not None:
+                unread.append(url)
             continue
         try:
             m = json.loads(raw.decode("utf-8"))
