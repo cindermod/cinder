@@ -577,7 +577,7 @@ static void session_hooks(const std::filesystem::path& dir) {
     // do them again, and hooks mustn't go in without the list of those that are off.
     auto step = [](const char* what, auto&& run) {
         try { run(); }
-        catch (const std::exception& e) { vp_log("start: %s: %s", what, e.what()); }
+        catch (const std::exception& e) { vp_log("start: %s: %s", what, cinder_error_kind(e).c_str()); }   // (never what(): it can have a path)
         catch (...) { vp_log("start: %s: failed", what); }
     };
     cinder_js_expect();
