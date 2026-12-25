@@ -37,6 +37,9 @@ function box(v) {
     return [t, r, b, l];
 }
 
+// The background of a plugin's window (@utils/modal).
+const MODAL_BG = "var(--modal-background)";
+
 function styleOf(type, p) {
     const s = p.style ?? {};
     const st = {};
@@ -44,6 +47,7 @@ function styleOf(type, p) {
     if (color) st.color = color;
     const bg = C.parseColor?.(s.background ?? s.backgroundColor);
     if (bg) st.bg = bg;
+    if (s.background === MODAL_BG) st.themeBg = 1;   // the current theme's instead, where the native side knows it
     const size = px(s.fontSize);
     if (size) st.size = size;
     const weight = BOLD.has(type) ? 700 : parseInt(s.fontWeight);
@@ -67,6 +71,7 @@ function styleOf(type, p) {
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);
     if (px(s.maxHeight) !== undefined) st.maxh = px(s.maxHeight);
+    else if (s.maxHeight === "100vh") st.fit = 1;   // a window: no higher than Discord's leaves room for
     // position: absolute|relative with top/right/bottom/left in px (others stay auto)
     if (s.position === "absolute" || s.position === "relative") {
         st.pos = s.position === "absolute" ? 1 : 0;
@@ -244,6 +249,7 @@ function convert(node, out, clicks) {
     let kids = [];
     convert(p.children, kids, clicks);
     if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
+    if (st.fit) giveWay(kids);
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
     if (hd?.bg) st.bg = hd.bg;
@@ -274,6 +280,28 @@ function convert(node, out, clicks) {
     out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, ...spoken(type, p, hd?.ptr), c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
+// What gives way in a plugin's window that Discord's window is too low for (ModalRoot): its scrolling boxes (ModalContent),
+// and each column around one (a <form> with ModalContent and ModalFooter). Phoenix lets a scrolling box shrink down to
+// nothing and others only to what is in them, so such a column scrolls too: it shrinks, the box in it gets less room, and
+// what still doesn't fit can be scrolled to. Rows stay as they are (they centre what is in them, so its top could not be
+// reached): then the window itself scrolls. Returns whether there is a scrolling box in kids.
+const LEAST = 36;   // px such a box keeps: a line of text in ModalContent
+function giveWay(kids) {
+    let found = false;
+    for (const k of kids) {
+        if (k.t !== "div" || k.st.pos === 1) continue;
+        if (!k.st.scroll) {
+            if (k.dir !== "col" || !giveWay(k.c)) continue;
+            k.st.scroll = 1;
+            k.st.sid = scrollId();
+            delete k.st.clip;
+        }
+        if (k.c.length) k.st.minh = Math.min(LEAST, k.st.h ?? LEAST, k.st.maxh ?? LEAST);
+        found = true;
+    }
+    return found;
+}
+
 // An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
 // with { name } of Discord's icon, or { svg }, its source. color 0xRRGGBBAA, none: that of the text around
 // it. Phoenix gets a marker inside a text instead (C.iconOf).
@@ -290,7 +318,9 @@ function iconNode(node) {
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
-// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32.
+// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32. The picture is always painted in its
+// full size, so its box keeps that size too ("fixed"): Phoenix would shrink a box that only holds tiny text when a list or a
+// window has too little room, and what comes after it would lie on the picture.
 function convertImg(p, out, clicks) {
     const s = p.style ?? {};
     const num = v => typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?(px)?$/.test(v.trim()) ? parseFloat(v) : undefined;
@@ -301,7 +331,7 @@ function convertImg(p, out, clicks) {
     const src = typeof p.src === "string" ? p.src : "";
     const draws = C.host?.full();   // then the host gets the address instead of a marker
     const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
-    const st = { ...styleOf("img", p), w, h };
+    const st = { ...styleOf("img", p), w, h, fixed: 1 };
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;

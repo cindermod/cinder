@@ -29,6 +29,7 @@ The `cinder` launcher:
   cinder --status      what is installed, for which Discord build, what was found
   cinder --doctor      check what Discord and Cinder use on this system and say how to install what is missing
   cinder --doctor --share (or --status --share)  print a support summary without paths or raw logs
+  cinder --phoenix P   use the Discord in the folder P from now on, and start it
   cinder --links M     on or off: do discord:// links open in Discord with Cinder?
   cinder --rescan      scan Discord again (normally automatic after a Discord update)
   cinder --update      rebuild and reinstall from the checkout it was installed from
@@ -59,11 +60,14 @@ PATH (--phoenix) is the Phoenix folder (the one with discord-packaging.json) or 
 it. Without it: $CINDER_PHOENIX, then the install chosen last time, then the one that Discord's own
 package keeps up to date (linux_official.py), then the folder install.sh downloads Phoenix to, then a
 search of the usual places (~/Applications, ~/.local/share, ~/.local/opt, ~/opt, /opt, ~/Downloads, ~),
-the newest binary first. install.sh picks by the same rules. When the
-chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself. It does
-the same when Discord has updated its own package's Phoenix, which is a new folder each time.
+the newest binary first. install.sh picks by the same rules. What only the search found is not used
+before somebody says so: it is named, with the command that takes it (--phoenix; install.sh asks).
+The copy install.sh downloaded is the one that its record names (install.conf phoenix_owned).
+When the chosen install is gone, the launcher goes by itself only to the copy install.sh downloaded
+or to Discord's own package, and rewrites itself. It does the same when Discord has updated that
+package's Phoenix, which is a new folder each time.
 """
-import argparse, contextlib, errno, filecmp, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+import argparse, contextlib, errno, filecmp, fnmatch, glob, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -98,6 +102,7 @@ EXIT_RELOCATED = 3   # --scan-only: the launcher was rewritten for a moved Phoen
 EXIT_SCAN_FAILED = 4   # --scan-only: cinder-scan ran and failed on this Discord build (ScanFailed)
 EXIT_STOCK = 5         # --exited: Discord crashed at start once too often; start it without Cinder now
 EXIT_SAFE = 7          # --exited: start it again now with plugins and themes off
+EXIT_FOUND = 8         # --scan-only: Discord is gone, and the search found one that nobody has chosen
 # Crash at start (docs/updater.md "Crash loop"): the launcher runs Discord as its child and reports
 # how it ended (--exited). Gone within CRASH_SECS by a crash counts one crash for the stamp (this
 # Phoenix and this runtime); linux_crash.py says what CRASH_LIMIT in a row lead to. In the end Discord
@@ -177,7 +182,8 @@ def log(msg):
 
 def notify(title, body):
     if shutil.which("notify-send"):
-        subprocess.call(["notify-send", "-a", "Cinder", title, body], stderr=subprocess.DEVNULL)
+        # (many desktops read the text as markup)
+        subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL)
 
 
 def load_conf(root):
@@ -463,6 +469,14 @@ def is_elf(path):
         return False
 
 
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def shown(path):
+    """A path for the screen and the log: control characters as \\x1b (install.sh visible)."""
+    return CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", path)
+
+
 def phoenix_root(path):
     """The install folder holding discord-packaging.json, from the folder or a file inside it."""
     p = os.path.realpath(os.path.expanduser(path))
@@ -476,7 +490,8 @@ def phoenix_root(path):
 def phoenix_binary(path):
     """The Phoenix ELF for a folder or file. Layouts seen: bin/DiscordDevelopment (packaging
     version 1, Dec 2026) and bin/discord-phoenix behind a DiscordDevelopment shell wrapper
-    (version 2); an AppImage-extracted tree has usr/bin/discord-phoenix."""
+    (version 2); an AppImage-extracted tree has usr/bin/discord-phoenix. A program that is somewhere
+    else, also through a link, is not this folder's."""
     path = os.path.realpath(os.path.expanduser(path))
     if os.path.isfile(path) and is_elf(path):
         return path
@@ -490,15 +505,15 @@ def phoenix_binary(path):
     names += ["bin/discord-phoenix", "bin/DiscordDevelopment", "usr/bin/discord-phoenix", "DiscordDevelopment"]
     for n in names:
         c = os.path.join(root, n) if n else ""
-        if c and os.path.isfile(c) and is_elf(c):
+        if c and os.path.isfile(c) and is_elf(c) and os.path.realpath(c).startswith(os.path.join(root, "")):
             return os.path.realpath(c)
     return None
 
 
 def find_phoenix():
     """Phoenix installs in the usual places (two levels deep), newest first: by the binary's mtime
-    in whole seconds, ties by path (bytewise), each once (by its real path). install.sh
-    linux_phoenix_search orders them the same way."""
+    in whole seconds, ties by path (bytewise), each once (by its real path). Not one with a control
+    character in that path. install.sh linux_phoenix_search orders them the same way."""
     home = os.path.expanduser("~")
     bases = [os.path.join(home, d) for d in ("Applications", ".local/share", ".local/opt", "opt", "Downloads")]
     bases += ["/opt", home]
@@ -506,8 +521,9 @@ def find_phoenix():
     for b in bases:
         for pkg in glob.glob(os.path.join(glob.escape(b), "*", "discord-packaging.json")) + \
                    glob.glob(os.path.join(glob.escape(b), "*", "*", "discord-packaging.json")):
-            exe = phoenix_binary(os.path.dirname(pkg))
-            if exe and exe not in found:
+            folder = os.path.dirname(pkg)
+            exe = linux_official.follow(folder) or phoenix_binary(folder)   # (the build that --phoenix takes there)
+            if exe and exe not in found and not CONTROL.search(exe):
                 try:
                     found[exe] = int(os.stat(exe).st_mtime)
                 except OSError:
@@ -520,29 +536,44 @@ def existing_phoenix(path):
     return phoenix_binary(path) if path and os.path.exists(os.path.expanduser(path)) else None
 
 
+def last_phoenix(path):
+    """existing_phoenix of the program recorded at the last install, or the program of its folder when Discord calls it
+    something else there by now (install.sh renamed_program too)."""
+    if path and not os.path.exists(path):
+        folder = re.sub(r"((/usr)?/bin)?/[^/]*$", "", path)
+        path = folder if os.path.isfile(os.path.join(folder, "discord-packaging.json")) else path
+    return existing_phoenix(path)
+
+
 def choose_phoenix(arg, root):
     """(binary, how), in the order install.sh find_phoenix takes too: --phoenix, $CINDER_PHOENIX, the
     last install (linux.json, then the one-line installer's install.conf), the Phoenix of Discord's own
     package, the folder the one-line installer downloads Phoenix to (install.conf phoenix_owned, else
     ~/.local/opt/cinder-phoenix), then a search (find_phoenix: the newest). Any path in the package's
-    folder stands for the build that its next start runs (linux_official.follow)."""
+    folder stands for the build that its next start runs (linux_official.follow). A Discord that is "search" is
+    not used before somebody chooses it (found_text): also the one in ~/.local/opt/cinder-phoenix when
+    install.conf doesn't name it."""
     for cand, how in ((arg, "--phoenix"), (os.environ.get("CINDER_PHOENIX"), "$CINDER_PHOENIX")):
         if cand:
             exe = linux_official.follow(cand) or existing_phoenix(cand)
             if not exe:
-                sys.exit(f"cinder: no Phoenix executable in {cand} ({how})")
+                sys.exit(f"cinder: no Phoenix executable in {shown(cand)} ({how})")
             return exe, how
     installer = install_conf(root)
     for last in (load_conf(root).get("phoenix"), installer.get("phoenix")):
-        exe = linux_official.follow(last) or existing_phoenix(last)
+        exe = linux_official.follow(last) or last_phoenix(last)
         if exe:
             return exe, "last install"
     exe = linux_official.find()
     if exe:
         return exe, "Discord's own package"
-    exe = existing_phoenix(installer.get("phoenix_owned") or os.path.expanduser("~/.local/opt/cinder-phoenix"))
-    if exe:
-        return exe, "the installer's download"
+    recorded = owned_phoenix(root)
+    for owned in filter(None, (installer.get("phoenix_owned"), default_phoenix())):
+        exe = existing_phoenix(owned)   # (in a folder without an app in it, this looks further up)
+        if exe and owned == recorded and exe.startswith(os.path.join(os.path.realpath(owned), "")):
+            return exe, "the installer's download"
+        if exe and not CONTROL.search(exe):
+            return exe, "search"
     found = find_phoenix()
     if not found:
         waits = linux_official.unfinished()
@@ -552,10 +583,29 @@ def choose_phoenix(arg, root):
         sys.exit("cinder: Could not find Discord's new desktop app (Phoenix). Checked ~/Applications, ~/.local/share, ~/.local/opt, ~/opt, "
                  "/opt, ~/Downloads and ~. Use --phoenix PATH to select your Phoenix folder.")
     if len(found) > 1:
-        log("several Phoenix installs found, using the newest (pass --phoenix to choose):")
+        log("several Phoenix installs found, the newest first (--phoenix chooses one):")
         for f in found:
             log(f"  {f}")
     return found[0], "search"
+
+
+def default_phoenix():
+    """Where install.sh downloads Phoenix to, unless --dir says something else."""
+    return os.path.expanduser("~/.local/opt/cinder-phoenix")
+
+
+def found_text(phoenix, conf, command=None):
+    """What is said about a Discord that only the search found, instead of using it. With ~ for the home folder:
+    launcher.log leaves the user's name out of a path, and the command has to work from there too."""
+    homes = [h.rstrip("/") + "/" for h in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~")))]
+
+    def short(path, quote=lambda p: p):
+        home = next((h for h in homes if path.startswith(h)), None)
+        return "~/" + quote(path[len(home):]) if home else quote(path)
+    folder = phoenix_root(phoenix) or phoenix
+    was = conf.get("phoenix")
+    return (f"Discord is not where it was ({shown(short(was))}). " if was else "") + \
+        f"Found one in {short(folder)}. To use it: {command or cinder_command(conf)} --phoenix {short(folder, shlex.quote)}"
 
 
 def phoenix_expired(phoenix):
@@ -1031,7 +1081,7 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
 
     scanner = require_scanner(load_conf(os.path.dirname(os.path.abspath(cache_path))))
     import cinder_symbols   # plain data: which symbols the runtime can do without
-    log(f"scanning {phoenix} (once per Discord update)...")
+    log(f"scanning {shown(phoenix)} (once per Discord update)...")
     if maps and not quiet:
         notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
                "This usually takes a few seconds and runs once per update.")
@@ -1427,6 +1477,8 @@ rt="$data/runtime"
 # As root this would start Discord as root, and leave files here that the user cannot change.
 [ ! -e "$data" ] || [ -O "$data" ] || [ "$(id -u)" != 0 ] || {{ echo "cinder: run this as yourself, without sudo. Nothing was changed." >&2; exit 1; }}
 export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
+# tell TITLE TEXT: a notification (many desktops read its text as markup).
+tell() {{ notify-send -a Cinder "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g')" 2>/dev/null; }}
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
 note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
@@ -1454,17 +1506,17 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--doctor|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
       --safe) shift ;;
    esac
-   notify-send -a Cinder "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder." 2>/dev/null
+   tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
    [ -x "$bin" ] || [ -z "$package" ] || bin=$package   # Discord has deleted that build, and this script stays as it is
    unset CINDERLAUNCH_CHECKED
    exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
 fi
 [ -d "$rt" ] || (umask 077 && mkdir -p "$rt") 2>/dev/null
 case "${{1:-}}" in
-   --status|--doctor|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # (Not while a release is on trial: a crash more still has to bring the one before it back, linux_crash.py.)
    --retry)
@@ -1477,7 +1529,7 @@ case "${{1:-}}" in
       shift
       if CINDER_DATA_DIR="$data" "$py" "$cli" --running </dev/null 2>/dev/null; then
          echo "cinder: Discord is still running. Quit it completely, then try again." >&2
-         notify-send -a Cinder "Discord is still running" "Quit it completely, then start it with plugins off again." 2>/dev/null
+         tell "Discord is still running" "Quit it completely, then start it with plugins off again."
          exit 1
       fi
       rm -f "$rt/stock" "$rt/told"
@@ -1563,7 +1615,7 @@ if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.s
       said=$(note)
       echo "cinder: another start is still getting Cinder ready after {start_wait} s: Discord starts without it" >"$said"
       say "$said"
-      notify-send -a Cinder "Cinder is still getting ready" "Discord opens without it this time." 2>/dev/null
+      tell "Cinder is still getting ready" "Discord opens without it this time."
       stock "$@"
    fi
    export CINDERLAUNCH_LOCK=$$
@@ -1603,7 +1655,7 @@ fi
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
-      notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: right-click its icon in the app menu, or run $cinder --retry" 2>/dev/null
+      tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: right-click its icon in the app menu, or run $cinder --retry"
       : >"$rt/told"
    fi
    stock "$@"
@@ -1612,12 +1664,14 @@ if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! 
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
    rc=$?
+   [ $rc != {found} ] || cat "$said" >&2
    say "$said"
    case $rc in
       0) [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] || [ "$want" = "$(cat "$rt/stamp" 2>/dev/null)" ] ||
             {{ printf '%s' "$want" >"$rt/start.ready"; }} 2>/dev/null ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
-      *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: $cinder --status" 2>/dev/null
+      {found}) stock "$@" ;;   # another one was found, and linux.py has said how to use it
+      *) tell "Cinder could not start" "Starting Discord without it. Details: $cinder --status"
          stock "$@" ;;
    esac
 fi
@@ -1920,7 +1974,7 @@ def write_launcher(conf, root):
                            linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),
                            data=q(root), python=q(conf["python"]), system_python=linux_start.SYSTEM_PYTHON, cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
                            official=q(linux_official.root_of(conf["phoenix"])), package=q(linux_official.program(conf["phoenix"])),
-                           next=linux_official.NEXT_SED, runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
+                           next=linux_official.NEXT_SED, runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, found=EXIT_FOUND, desktop_id=q(desktop_id(conf)),
                            desktop_icon=q(entry_icon(conf)), links=links_kept(conf),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK, exit_safe=EXIT_SAFE,
                            relaunch=EXIT_RELAUNCH, check_every=CHECK_EVERY, look_every=LOOK_EVERY)
@@ -1928,6 +1982,17 @@ def write_launcher(conf, root):
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
     put_file(launcher, body, 0o755)
     return launcher
+
+
+def watches_another(conf):
+    """Whether the launcher looks into another folder of Discord's than linux_official.stamp for the next build. It was
+    written with another XDG_CONFIG_HOME than now then, and would never find its stamp."""
+    try:
+        with open(launcher_path(conf)) as f:
+            text = f.read()
+    except (OSError, ValueError):
+        return False
+    return "\nofficial=" in text and f"\nofficial={shlex.quote(linux_official.root_of(conf.get('phoenix')))} " not in text
 
 
 def put_file(path, text, mode=0o644):
@@ -2297,11 +2362,20 @@ def is_old_scanner_venv(venv):
                for site in glob.glob(os.path.join(venv, "lib*", "python3*", "site-packages")))
 
 
+def choose_for_install(arg, root):
+    phoenix, how = choose_phoenix(arg, root)
+    if how == "search":
+        script = os.path.join(REPO, "install-linux.sh")
+        command = shlex.quote(script) if os.path.isfile(script) else f"python3 {shlex.quote(os.path.abspath(__file__))} --install"
+        sys.exit("cinder: " + found_text(phoenix, load_conf(root), command))
+    return phoenix, how
+
+
 def install(a, root):
     runtime = os.path.abspath(a.runtime or default_runtime())
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}: build it first (runtime/build.sh, or ./install-linux.sh)")
-    phoenix, how = choose_phoenix(a.phoenix, root)
+    phoenix, how = choose_for_install(a.phoenix, root)
     # The bundle's or the checkout's scanner, checked by its ELF header: copy_app makes the copy in
     # <data>/app executable and checks it runs. With --dev the checkout's build (or $CINDER_SCAN)
     # runs where it is; a release install never copies whatever $CINDER_SCAN names.
@@ -2407,7 +2481,7 @@ def install(a, root):
         save_conf(root, conf)
     if linux_desktop.unusable_data_home() and not root.startswith(linux_desktop.unusable_data_home() + "/"):   # (one from before this rule stays there)
         log(f"XDG_DATA_HOME is {linux_desktop.unusable_data_home()} here. {NOT_USED}")
-    log(f"Phoenix: {phoenix} ({how})")
+    log(f"Phoenix: {shown(phoenix)} ({how})")
     for line in linux_official.notes(phoenix):
         log(line)
     log(f"installed Cinder {conf['version']}: {launcher}"
@@ -3109,7 +3183,7 @@ def status(root):
     print(f"  data       {root}")
     ph = conf.get("phoenix", "")
     ok = os.path.isfile(ph)
-    print(f"  Discord    {ph}{'' if ok else '  (missing: the next start searches for it)'}")
+    print(f"  Discord    {shown(ph)}{'' if ok else '  (missing: the next start searches for it)'}")
     for line in linux_official.notes(ph):
         print(f"             {line}")
     runs = discord_running(ph) if ph else None
@@ -3306,7 +3380,7 @@ def doctor(root):
     where = [("Cinder's folder", root)] + ([("Discord's folder", os.path.dirname(ph))] if here else [])
     print(" Discord's app needs:")
     for state, text in [*linux_needs.system(), *linux_needs.folders(where), *rows]:
-        print(f"  {state:<4}  {text}")
+        print(f"  {state:<4}  {shown(text)}")
     print(" Cinder uses:")
     for _, feature, what, progs in doctor_helpers():
         have = next((p for p in progs if shutil.which(p)), None) if progs else "the desktop's own"
@@ -3325,13 +3399,13 @@ def doctor(root):
     if source:
         print(f"  {'warn' if STALE_USED in source else 'ok  '}  Discord's functions: {source}")
     if not here:
-        print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found. {how_to_install()}")
+        print(f"  MISS  Discord (Phoenix): {shown(ph) or 'none'} not found. {how_to_install()}")
     elif phoenix_expired(ph):
         print(f"  MISS  Discord (Phoenix): Discord says this build has expired; {new_discord(root)}")
     else:
         import linux_discord
         soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
-        print(f"  {'warn' if soon else 'ok  '}  Discord (Phoenix): {ph}{''.join('; ' + line for line in lines)}")
+        print(f"  {'warn' if soon else 'ok  '}  Discord (Phoenix): {shown(ph)}{''.join('; ' + line for line in lines)}")
     for line in linux_official.notes(ph):
         print(f"  --    {line}")
     launcher = launcher_path(conf)
@@ -3375,7 +3449,9 @@ def main():
         return 0
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--phoenix", help="the Phoenix folder or an executable in it (default: see above)")
+    ap.add_argument("--phoenix", help="the Phoenix folder or an executable in it (default: see above); an installed "
+                    "Cinder uses it from then on")
+    ap.add_argument("--check-phoenix", action="store_true", help=argparse.SUPPRESS)   # install-linux.sh, before the build
     ap.add_argument("--runtime", help="libcinder.so to install or load (default: the installed one, else "
                     "runtime/out/libcinder.so of this checkout)")
     ap.add_argument("--install", action="store_true", help="install Cinder for this user")
@@ -3419,6 +3495,9 @@ def main():
     problem = unsafe_base(root)   # before anything is written or deleted
     if problem:
         sys.exit(f"cinder: {problem}")
+    if a.check_phoenix:
+        choose_for_install(a.phoenix, root)
+        return 0
     if a.install or a.uninstall:
         refuse_sudo(a.install)
     if a.install:
@@ -3474,6 +3553,24 @@ def main():
 
     conf = load_conf(root)
     phoenix, how = choose_phoenix(a.phoenix, root)
+    if how == "search":
+        text = found_text(phoenix, conf, None if conf else f"python3 {shlex.quote(os.path.abspath(__file__))}")
+        log(text)
+        if a.scan_only:
+            notify("Which Discord should Cinder use?", text)   # (when it was Discord's own package, its launcher opens now)
+        return EXIT_FOUND
+    if how == "--phoenix" and is_record(conf) and not (a.runtime or a.scan_only or a.rescan or a.refresh_map):
+        # `cinder --phoenix`: remembered, then started as always.
+        conf["phoenix"] = phoenix
+        save_conf(root, conf)
+        launcher = write_launcher(conf, root)
+        folder = phoenix_root(phoenix) or phoenix
+        if folder == os.path.realpath(default_phoenix()) and os.path.isfile(os.path.join(folder, ".cinder-phoenix")) and \
+                os.path.isfile(os.path.join(root, "install.conf")) and not owned_phoenix(root):
+            import linux_update   # the copy install.sh downloaded before it kept a record of that: it looks after it again
+            linux_update.set_install_conf(root, phoenix_owned=folder)
+        log(f"Cinder uses the Discord in {shown(folder)} from now on")
+        os.execv(launcher, [launcher] + a.args)
     runtime = a.runtime or conf.get("runtime") or default_runtime()
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}. {how_to_install()}")
@@ -3484,10 +3581,12 @@ def main():
     relocated = False
     # Another build in the same folder of Discord's is an update, also when $CINDER_PHOENIX names that folder.
     updated = linux_official.root_of(phoenix) and linux_official.root_of(phoenix) == linux_official.root_of(conf.get("phoenix"))
-    if conf and conf.get("phoenix") != phoenix and (updated or how not in ("--phoenix", "$CINDER_PHOENIX")) and conf.get("python"):
-        log(f"Discord updated itself: now {linux_official.version(phoenix)} ({phoenix})" if updated else f"Phoenix moved: now {phoenix}")
-        conf["phoenix"] = phoenix
-        save_conf(root, conf)
+    moved = conf.get("phoenix") != phoenix and (updated or how not in ("--phoenix", "$CINDER_PHOENIX"))
+    if conf.get("python") and (moved or watches_another(conf)):
+        if moved:
+            log(f"Discord updated itself: now {linux_official.version(phoenix)} ({phoenix})" if updated else f"Phoenix moved: now {shown(phoenix)}")
+            conf["phoenix"] = phoenix
+            save_conf(root, conf)
         write_launcher(conf, root)
         relocated = True
         if a.scan_only and not a.rescan:

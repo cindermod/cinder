@@ -88,9 +88,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025-vs2026, windows-11-vs2026-arm]
+        include:
+          - { os: windows-2025-vs2026, within: 60, limit: 90 }
+          - { os: windows-11-vs2026-arm, within: 110, limit: 150 }   # the same tests take twice as long there
+    name: windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.limit }}
     defaults:
       run:
         shell: pwsh
@@ -106,6 +109,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: capstone for Windows on ARM, built with Visual Studio's ARM64 tools
+        if: runner.arch == 'ARM64'
+        shell: cmd
+        run: tools\capstone_arm64.cmd
       - name: Install packages
         run: |
           npm ci --no-audit --no-fund --prefix runtime/tools
@@ -127,7 +134,7 @@ jobs:
           }
           exit $bad
       - name: The tests of the installer, the updater and the uninstaller
-        run: python tools/checks.py run --all --only native,ps1,py --windows-py all --within 60
+        run: python tools/checks.py run --all --only native,ps1,py --windows-py all --within ${{ matrix.within }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-windows

@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { useShown } from './Hidden';
 
 export function Scene({ children }: { children: React.ReactNode }) {
   const [paused, setPaused] = useState(false);
@@ -22,23 +23,26 @@ export function Scene({ children }: { children: React.ReactNode }) {
 }
 
 export function Playground() {
+  const shown = useShown();
+  const tools = [
+    ['replace', 'Aa', 'TextReplace'],
+    ['clear', '↗', 'ClearURLs'],
+    ['count', '#', 'CharacterCounter'],
+  ].filter(([, , name]) => shown(name));
   const [short, setShort] = useState('Getting snacks, /brb');
   const [draft, setDraft] = useState('Meet me at the lookout.');
   return (
-    <fieldset className="play">
+    <fieldset className="play" key={tools.map(([id]) => id).join()}>
       <legend className="sr">Choose a plugin example</legend>
-      <input className="sr" type="radio" name="tool" id="replace" checked />
-      <label htmlFor="replace">
-        <span aria-hidden="true">Aa</span>TextReplace
-      </label>
-      <input className="sr" type="radio" name="tool" id="clear" />
-      <label htmlFor="clear">
-        <span aria-hidden="true">↗</span>ClearURLs
-      </label>
-      <input className="sr" type="radio" name="tool" id="count" />
-      <label htmlFor="count">
-        <span aria-hidden="true">#</span>CharacterCounter
-      </label>
+      {tools.map(([id, icon, name], i) => (
+        <Fragment key={id}>
+          <input className="sr" type="radio" name="tool" id={id} defaultChecked={i === 0} />
+          <label htmlFor={id}>
+            <span aria-hidden="true">{icon}</span>
+            {name}
+          </label>
+        </Fragment>
+      ))}
       <div className="bench">
         <section data-demo="replace">
           <h3>Give a phrase a shortcut.</h3>

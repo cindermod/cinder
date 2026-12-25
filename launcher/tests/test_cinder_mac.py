@@ -12,7 +12,7 @@ PHASH = "p" * 64
 BIN = os.path.join("Discord.app", "Contents", "MacOS", "Discord")
 
 
-def write(path, data=b""):
+def write(path, data: "str | bytes" = b""):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data if isinstance(data, bytes) else data.encode())
@@ -399,6 +399,77 @@ def test_symbol_map_reports_each_function_found_and_missing(monkeypatch, tmp_pat
     assert "crash_reports_gate_branch_2" not in missing   # only some builds have it
     assert recs[-1] == ["done", "2", "4", "rest_request", "settings_sidebar"]
     assert scan["found"] == 2 and scan["at"] == {"gateway_peek": "0x10", "ui_div": "0x20"}
+
+
+# ---------------------------------------------------------------- the same Discord gives the same copy
+
+SIGN = ["/usr/bin/codesign", "--force", "--deep", "--sign", "-"]
+AGAIN = ("macOS knows the copy by its hash: after this change everybody is asked again whether Discord may use its saved "
+         "sign-in, for a Discord they allowed already. Change this only when it has to be.")
+
+
+def tree(root):
+    """{path: SHA-256 of the file} of everything in a folder."""
+    return {os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/"): sha(open(os.path.join(d, f), "rb").read())
+            for d, _, files in os.walk(root) for f in files}
+
+
+def signed_copy(monkeypatch, home, *, fmt=plistlib.FMT_XML, runtime="runtime v1", finders=PHASH, scan=None, program="bin 2.0.7"):
+    """Builds Cinder's copy with made-up commands. ({file: SHA-256} of the app as codesign got it, the codesign commands)."""
+    _redirect(monkeypatch, home)
+    src = str(home / "discord" / "phoenix-2.0.7" / "Discord.app")
+    write(os.path.join(src, "Contents", "MacOS", "Discord"), program)
+    write(os.path.join(src, "Contents", "Resources", "x.txt"), "x")
+    write(os.path.join(src, "Contents", "Info.plist"), plistlib.dumps(
+        {"CFBundleShortVersionString": "2.0.7", "CFBundleIdentifier": "com.hnc.Discord", "Z": 1, "A": [2]}, fmt=fmt, sort_keys=False))
+    out, signed = str(home / "builds"), []
+
+    def run(cmd, **kw):
+        if cmd[0] == "/usr/bin/codesign":
+            signed.append((tree(cmd[-1]), cmd[:-1]))
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    monkeypatch.setattr(cm, "run", run)
+    monkeypatch.setattr(cm, "clone_tree", lambda a, b: cm.shutil.copytree(a, b) and "copy")
+    monkeypatch.setattr(cm, "signed_map", lambda name, exe: (None, None, None))
+    symbols = {n: {"rva": 1, "head": "00"} for n in cm.REQUIRED}
+    monkeypatch.setattr(cm, "scan_symbols", lambda app: ({"symbols": symbols, "fields": {}, **(scan or {})}, [], None))
+    lib = write(str(home / "new" / "libcinder.dylib"), runtime)
+    assert cm.build("phoenix-2.0.7", src, out, lib, finders) == (True, "")
+    assert len(signed) == 1
+    build = os.path.join(out, "phoenix-2.0.7")
+    assert tree(os.path.join(build, "Discord.app")) == signed[0][0], "changed after it was signed"
+    assert open(os.path.join(build, "libcinder.dylib"), encoding="utf-8").read() == runtime
+    return signed[0]
+
+
+def test_the_same_discord_gives_the_same_copy(monkeypatch, tmp_path):
+    """A repair, a new Cinder, other finders and another symbol map: codesign gets the same files and the same command."""
+    monkeypatch.setattr(cm.time, "time", lambda: 1900000000)
+    before = {fmt: signed_copy(monkeypatch, tmp_path / fmt.name, fmt=fmt) for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY)}
+    monkeypatch.setattr(cm.time, "time", lambda: 2000000000)
+    monkeypatch.setattr(cm, "BUILD_RECIPE", 99)
+    changes: "list[dict]" = [{}, {"runtime": "runtime v2"}, {"finders": "q" * 64}, {"scan": {"fields": {"row_message_id": 1}}}]
+    for fmt, first in before.items():
+        assert first[1] == SIGN, AGAIN
+        assert set(first[0]) == {"Contents/MacOS/Discord", "Contents/Resources/x.txt", "Contents/Info.plist"}, AGAIN
+        for change in changes:
+            assert signed_copy(monkeypatch, tmp_path / fmt.name, fmt=fmt, **change) == first, AGAIN
+        # another Discord is another copy (so the comparison sees something)
+        assert signed_copy(monkeypatch, tmp_path / fmt.name, fmt=fmt, program="bin 2.0.7 hotfix") != first
+
+
+def test_only_the_path_in_info_plist_depends_on_the_home_folder(monkeypatch, tmp_path):
+    a, b = (signed_copy(monkeypatch, tmp_path / name)[0] for name in ("alice", "bob"))
+    assert [f for f in a if a[f] != b[f]] == ["Contents/Info.plist"]
+
+
+def test_info_plist_is_written_as_it_always_was():
+    """Byte for byte, also with the next Python."""
+    info = {"CFBundleIdentifier": "com.hnc.Discord", "LSEnvironment": {"B": "1"}, "Z": [1, True, "\u00e9"], "A": {"y": 2.5, "x": b"12"}}
+    for fmt, digest in ((plistlib.FMT_XML, "448b9f5ecf0af27c74da396c8de11f2cfb4c092c7825187726a2bac60a56679b"),
+                        (plistlib.FMT_BINARY, "8cc62f1ba60ecd905102ea0756258deb0a26ceaee2d95e7e45b8ab19a9f863bb")):
+        assert sha(plistlib.dumps(cm.copy_environment(info, "/Users/you/builds/libcinder.dylib"), fmt=fmt)) == digest, AGAIN
+
 
 def test_install_sh_knows_the_permission_wait():
     """install.sh shows the wait for macOS's OK from progress.txt: same text, same time limit."""

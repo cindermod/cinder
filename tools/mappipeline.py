@@ -37,8 +37,8 @@ sign: done by hand. Asks for the key (32 bytes in base64) without echo; it stays
 written unless it is the one in patcher/map_pubkey.py. key-check asks the same way and only says whether
 it is that one.
 
-Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
-or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the
+Pure Python on any OS, but for the linux scan: that is cinder-scan, built from this checkout's scanner/.
+The win scan needs patcher/requirements-scan.txt, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the
 arm64 builds of osx, ios, android and win (symbols only): tools/mapplatforms.py has an adapter per
 platform (and per arch where they differ), and the others say why they can't be scanned yet.
 """
@@ -320,13 +320,13 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
     for b in builds:
         expect = {k: b[k] for k in ("channel", "platform", "arch", "build")}
         name = map_name(expect)
+        if os.path.isfile(os.path.join(out, name)):
+            done.append((name, "has a map already"))
+            continue
         try:
             plat = mapplatforms.adapter(b["platform"], b["arch"], need_scan=scan is None)
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
-            continue
-        if os.path.isfile(os.path.join(out, name)):
-            done.append((name, "has a map already"))
             continue
         target, t0, unpacked = name[:-len(".json")], time.monotonic(), ownfolder.Unpacked()
         try:
@@ -630,7 +630,11 @@ def main(argv=None):
         print(f"{path}: verified (unsigned: sign it next)")
         return 0
     if a.cmd == "build":
-        path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work, before=a.before, restore=a.restore)
+        try:
+            path, m = make_map(a.stock, a.channel, a.cinder_min, a.out, a.platform, a.arch, a.work, before=a.before, restore=a.restore)
+        except NotScannable as e:
+            print(f"no map: {e}", file=sys.stderr)
+            return 1
         print(f"{path}: {m['status']} ({m['checks']['static']})")
         ram = peak_ram_mb()
         if ram:
