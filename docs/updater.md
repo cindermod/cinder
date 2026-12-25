@@ -368,7 +368,8 @@ or the patcher):
 lock, so another start is not held up). Exiting in that time with a crash status (Windows: an
 NTSTATUS such as `0xC0000005`, `0xC0000409`, or Rust's panic exit 101; Linux/macOS: killed by a
 signal) counts one crash for the key (build, Discord binary SHA-256, runtime SHA-256). Exit 0 is
-not a crash: a second Discord hands its link to the first one and exits. A kill from outside
+not a crash: a second start of the same Discord hands its link to the first one and exits. (On Windows the regular
+Discord doesn't take over a start of the one with Cinder: with Replace, Cinder asks first, else both are open.) A kill from outside
 (Windows: Task Manager / Stop-Process `0xFFFFFFFF`, Ctrl+C `0xC000013A`) is neither a crash nor a
 good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
 crashes in a row the user is asked: Yes starts stock Discord now and on later starts until
