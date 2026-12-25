@@ -54,13 +54,17 @@ export type PluginTag = "Accessibility" | "Activity" | "Appearance" | "Chat" | "
     | "Fun" | "Media" | "Notifications" | "Organisation" | "Privacy" | "Reactions" | "Roles" | "Servers" | "Shortcuts" | "Utility" | "Voice";
 
 /** Parts of Cinder that a system or a version of Discord can lack. A plugin that names one in `requires` can't be switched on without it. */
-export type HostFeature = "settings.component" | "fetch" | "gateway.events" | "gateway.rewrite" | "gateway.send" | "gateway.inject" | "rest"
-    | "http.request" | "http.response" | "http.block" | "http.url" | "message.send" | "message.cancel" | "clipboard" | "links" | "navigate" | "links.hook"
-    | "toast" | "notice" | "notify" | "menu.message" | "menu.user" | "menu.channel" | "menu.guild" | "menu.role" | "menu.expression" | "menu.element"
-    | "modal" | "commands" | "composer.text" | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.message" | "slot.serverList"
-    | "slot.account" | "slot.settingsFooter" | "message.click" | "channel.click" | "text.messageHeader" | "text.authorName" | "text.replyName"
-    | "text.memberRow" | "text.dmRow" | "text.channelRow" | "text.typing" | "color.user" | "message.authorColor" | "redraw" | "spoilers.reveal"
-    | "image.inline" | "image.decode" | "files.pick" | "speech" | "theme" | "assets" | "loading.quotes" | "keys" | "voice.elapsed" | "choices";
+export type HostFeature = "core" | "settings.backup" | "wait" | "settings.open" | "settings.pages" | "settings.component" | "fetch" | "gateway.events"
+    | "gateway.rewrite" | "gateway.send" | "gateway.inject" | "rest" | "http.request" | "http.response" | "http.block" | "http.url"
+    | "message.send" | "message.cancel" | "clipboard" | "links" | "navigate" | "links.hook" | "toast" | "notice" | "notify" | "menu.message"
+    | "menu.user" | "menu.channel" | "menu.guild" | "menu.role" | "menu.expression" | "menu.element" | "modal" | "commands" | "composer.text"
+    | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.message" | "slot.serverList" | "slot.account" | "slot.settingsFooter"
+    | "message.click" | "channel.click" | "text.messageHeader" | "text.authorName" | "text.replyName" | "text.memberRow" | "text.dmRow"
+    | "text.channelRow" | "text.typing" | "color.user" | "color.voice" | "message.authorColor" | "redraw" | "spoilers.reveal" | "image.inline"
+    | "image.paint" | "image.decode" | "files.pick" | "speech" | "theme" | "assets" | "loading.quotes" | "keys" | "voice.elapsed" | "choices"
+    | "native.lists" | "updater";
+
+type NeededFeature = HostFeature | `hook.${string}` | (string & {});
 
 /** A key that `onKeyDown` of a plugin wants. */
 export interface Keybind {
@@ -141,9 +145,10 @@ export interface PluginDef {
     dependencies?: readonly string[];
     /**
      * Parts of Cinder without which your plugin makes no sense. Where one is missing, the plugin can't be switched on and says why.
-     * @example requires: ["menu.message"]
+     * Of a list inside the list, one is enough. "hook.MyPlugin" is your plugin's own native.cpp.
+     * @example requires: ["menu.message", ["text.memberRow", "text.dmRow"]]
      */
-    requires?: readonly (HostFeature | `hook.${string}` | (string & {}))[];
+    requires?: readonly (NeededFeature | readonly NeededFeature[])[];
     /** The settings of your plugin, made with `definePluginSettings`. */
     settings?: DefinedSettings<any>;
 

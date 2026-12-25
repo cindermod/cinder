@@ -14,7 +14,7 @@ const plugin = definePlugin({
     authors: [{ name: "Alice", id: 100000000000000001n }, { name: "Bob" }],
     privacy: [{ text: "Asks example.com for a picture.", contacts: ["example.com"] }],
     tags: ["Fun", "My own"],
-    requires: ["menu.message", "hook.something"],
+    requires: ["menu.message", "hook.something", ["text.memberRow", "text.dmRow"]],
     count: 0,
     add(by: number) { this.count += by; },
     start() { this.add(1); },

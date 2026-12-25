@@ -64,7 +64,7 @@ export function addGlobalContextMenuPatch(patch: GlobalContextMenuPatchCallback)
 /** @deprecated Does nothing in Cinder. */
 export function removeGlobalContextMenuPatch(patch: GlobalContextMenuPatchCallback): boolean;
 
-/** Only in Cinder. Whether the menus of servers can be changed here. Not on macOS and Linux yet. */
+/** Only in Cinder. Whether the menus of servers can be changed here. Not on macOS yet. */
 export function hasServerMenus(): boolean;
 
 /**

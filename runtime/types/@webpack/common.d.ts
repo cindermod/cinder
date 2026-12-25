@@ -144,7 +144,10 @@ export { RestAPI } from "cinder/rest";
 export { openModal, openModalLazy, closeModal, closeAllModals, openMediaModal } from "@utils/modal";
 /** People that Cinder may not have seen yet. */
 export const UserUtils: {
-    /** From what Cinder knows, else from Discord. Fails if there is no such person. */
+    /**
+     * From what Cinder knows, else from Discord. Fails if there is no such person, and for a while (`paused: true` in the
+     * error) after Discord refused to answer. Then show what you have, and don't try again by yourself.
+     */
     getUser(id: string): Promise<User>;
 };
 

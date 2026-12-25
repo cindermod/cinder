@@ -7,7 +7,7 @@ import { BOOT_IMPORTS, R, bootCinder, bundle, check, done, ok } from "./harness.
 
 // Cinder's own inner parts, which are nothing for a plugin: they have no types on purpose.
 const WITHOUT = new Set(`
-cinder/collate cinder/fallbackNames cinder/offNotice cinder/safeMode cinder/url cinder/userplugins cinder/vencordImport cinder/welcome
+cinder/collate cinder/fallbackNames cinder/lookups cinder/offNotice cinder/safeMode cinder/url cinder/userplugins cinder/vencordImport cinder/welcome
 `.trim().split(/\s+/));
 // Types without a module in js/: the build makes cinder/version, and @vencord/discord-types is the enums and the shapes of
 // Discord's objects, which are no code.
@@ -46,6 +46,8 @@ check("the list of modules without types is up to date (it only gets shorter)", 
 check("types of modules that are not there", typed.filter(t => !modules.includes(t) && !ONLY_TYPES.has(t)), []);
 
 bootCinder();
+const features = /export type HostFeature = ([^;]*);/.exec(fs.readFileSync(path.join(R, "types/@utils/types.d.ts"), "utf8"))[1];
+check("HostFeature names what js/cinder.js has", [...features.matchAll(/"([^"]+)"/g)].map(m => m[1]).sort(), globalThis.__cinder.host.features().sort());
 const both = modules.filter(m => typed.includes(m));
 const real = await bundle(both.map(m => `js/${m}.js`), { imports: BOOT_IMPORTS });
 ok("there is something to compare", both.length > 20);
