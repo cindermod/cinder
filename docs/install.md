@@ -578,8 +578,9 @@ When a Discord shortcut that Cinder took over is gone from its place (another pr
 from its copy in `takeover`, if what it opened is still there. Nothing that is in that place by then is replaced. What can't come back
 is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
 When the shortcut is there, but its copy opened a Discord that Discord's own update has removed since, the shortcut starts Discord's
-exe of today. The same goes for the one in the Start menu that Discord made itself after the install (`takeover\start-menu.lnk`);
-when Discord is not installed any more, that one is removed.
+exe of today. The one in the Start menu that Discord made itself after the install (`takeover\start-menu.lnk`) goes back the same way.
+Without Discord on the computer it is removed, unless a Repair or Update came in between: from then on it is one that Cinder took over,
+like the others.
 
 Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of

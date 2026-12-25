@@ -23,10 +23,15 @@ ICON = DISCORD + r"\app.ico,0"
 LATER = re.compile(r"shortcut-1\.lnk" + re.findall(r"Split-Path -Leaf \$Backup\)\) \+ '(.+)\$'", (ROOT / "install/install.ps1").read_text(encoding="utf-8-sig"))[0])
 
 
+PROGRAMS = "Roaming/Microsoft/Windows/Start Menu/Programs"
+
+
 @pytest.fixture(autouse=True)
 def no_real_start_menu(tmp_path, monkeypatch):
     """The Start menu and Cinder's folder are the test's own."""
-    monkeypatch.setattr(cinder, "programs_dir", lambda: str(tmp_path / "Programs"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setattr(cinder, "programs_dir", lambda: str(tmp_path / PROGRAMS))
+    monkeypatch.setattr(cinder, "DISCORD_SOURCE", DISCORD)
     monkeypatch.setattr(cinder, "CINDER_HOME", str(tmp_path / "Cinder"))
     monkeypatch.setattr(cinder, "CHANNEL", "stable")
 
@@ -118,8 +123,8 @@ def test_an_icon_that_points_somewhere_else_stays(pc, target):
 
 
 def in_the_start_menu(pc, target):
-    menu = pc.home / "Programs/Discord.lnk"
-    menu.parent.mkdir(exist_ok=True)
+    menu = pc.home / PROGRAMS / "Discord.lnk"
+    menu.parent.mkdir(parents=True, exist_ok=True)
     menu.write_text(target)
     return menu
 
@@ -146,7 +151,28 @@ def test_the_one_in_the_start_menu_stays(pc, monkeypatch, why):
 
 
 def test_the_one_in_the_start_menu_is_never_made(pc):
-    assert pc.look() == [] and not (pc.home / "Programs").exists()
+    assert pc.look() == [] and not (pc.home / "Roaming").exists()
+
+
+def test_the_one_in_the_start_menu_that_opens_a_discord_elsewhere_stays(pc):
+    """The uninstall only knows Discord's usual folder. One that was taken over has a backup, so there the other folder counts too."""
+    elsewhere = r"D:\Discord"
+    menu = in_the_start_menu(pc, elsewhere + r"\Discord.exe")
+    pc.icons[0].write_text(elsewhere + r"\Discord.exe")
+    dirs = [elsewhere, DISCORD]
+    assert cinder.retake_shortcuts(lambda: pc.record, pc.exe, dirs, read=pc.read, write=lambda new, target, *a: Path(new).write_text(target),
+                                   state_path=str(pc.home / "launcher-state.json")) == [str(pc.icons[0])]
+    assert menu.read_text() == elsewhere + r"\Discord.exe" and list(pc.saved()) == ["shortcut-1.lnk"]
+
+
+def test_a_start_menu_in_another_folder_is_left_alone(pc, monkeypatch):
+    """The uninstall wouldn't look there."""
+    monkeypatch.setattr(cinder, "programs_dir", lambda: str(pc.home / "Redirected"))
+    here, there = in_the_start_menu(pc, DISCORD + r"\Discord.exe"), pc.home / "Redirected/Discord.lnk"
+    there.parent.mkdir()
+    there.write_text(DISCORD + r"\Discord.exe")
+    assert pc.look() == [] and not pc.saved() and str(there) not in pc.reads and str(here) not in pc.reads
+    assert here.read_text() == there.read_text() == DISCORD + r"\Discord.exe"
 
 
 def test_one_in_the_start_menu_that_was_taken_over_keeps_its_backup(pc):

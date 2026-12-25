@@ -2614,7 +2614,7 @@ function Discord-Own {
 # $script:Gone, for Gone-Lines. Gone and without a backup: the user deleted it, as the message above says.
 # One that Cinder made (created) is deleted instead: there was none before it. But Discord makes the one in the Start menu too, when
 # it starts and there is none, or writes over Cinder's. Cinder.exe then saved Discord's as takeover\start-menu.lnk before it pointed
-# that one at Cinder (launcher/cinder.py, taken_shortcuts): it starts Discord itself again, and without Discord it goes.
+# that one at Cinder (launcher/cinder.py, taken_shortcuts): that comes back, or it starts Discord itself, and without Discord it goes.
 $script:NotBack = @()
 $script:Gone = @()        # @{ path; backup; why; left }; left: it is in a place Cinder doesn't know
 $script:LeaveGone = @()   # paths that stay gone in this run (Entries-Before)
@@ -2730,6 +2730,11 @@ function Restore-EntryPoints {
                     } else { Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path } }
                     try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
+                }
+                if ($discords) {
+                    $to = $null
+                    try { Check-ShortcutBackup $menuSaved; $to = [string](Read-Shortcut $menuSaved).target } catch { "$($_.Exception.Message)" }
+                    if ($to -and [IO.File]::Exists($to)) { Act "restore $($t.path) from $menuSaved" { Copy-Whole $menuSaved $t.path }; continue }
                 }
                 $own = Discord-Own
                 if (-not $own -and $discords) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path; continue }

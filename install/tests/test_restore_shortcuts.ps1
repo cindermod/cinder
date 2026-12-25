@@ -169,6 +169,15 @@ try {
         Menu @('Discord.exe') $created $true; Remove-Item -LiteralPath $menu; $null = Restore-EntryPoints
         Check "and it was deleted: $created" (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
     }
+    foreach ($created in $true, $false) {
+        Menu @('Discord.exe', 'Update.exe') $created $true; New-Shortcut $menuSaved "$script:DiscordDir\Update.exe" '--theirs' $top 'x' $null
+        $was = [Convert]::ToBase64String([IO.File]::ReadAllBytes($menuSaved)); $null = Restore-EntryPoints
+        Check "Discord's own comes back as it was: $created" "$([Convert]::ToBase64String([IO.File]::ReadAllBytes($menu)) -ceq $was) | $(MenuNow)" 'True | Discord\Update.exe | kept 0 | 0 not back | 0 saved'
+        Menu @('Discord.exe') $created $true; New-Shortcut $menuSaved "$script:DiscordDir\app-1.0.9\Discord.exe" '' $top 'x' $null; $null = Restore-EntryPoints
+        Check "what it opened is gone: $created" (MenuNow) 'Discord\Discord.exe | kept 0 | 0 not back | 0 saved'
+        Menu @('Discord.exe') $created $true; [IO.File]::WriteAllText($menuSaved, 'hi'); $null = Restore-EntryPoints
+        Check "it is no shortcut: $created" (MenuNow) 'Discord\Discord.exe | kept 0 | 0 not back | 0 saved'
+    }
     Menu @('Discord.exe') $true $false; $null = Restore-EntryPoints
     Check 'only Cinder made it: it goes' (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
     Menu @('Discord.exe') $true $true; $held = [IO.File]::Open($menu, 'Open', 'ReadWrite', 'None')

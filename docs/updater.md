@@ -418,7 +418,9 @@ Discord the user starts keeps the handler.
   builds), plus updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs (a few seconds after it closed).
   The launcher and the runtime start it. In Replace mode it also looks at each `Discord.lnk` that Cinder took over
   (`install.json` `takeover`), and at the one in the Start menu's Programs folder: Discord makes that one when it starts and there is none,
-  also after the install, or writes over the one that Cinder made (`takeover\start-menu.lnk` is Discord's then). When its file changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
+  also after the install, or writes over the one that Cinder made (`takeover\start-menu.lnk` is Discord's then).
+  That one only when it starts the Discord in `%LOCALAPPDATA%\Discord` and the Start menu is in `%APPDATA%`: the uninstall looks nowhere else.
+  When the file of one changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
   opens Cinder again and keeps its icon; Discord's file is saved beside the original in `takeover\`, and goes when the icon is given back.
   The new icon is made there too and then put in place whole (not when it is on another drive than Cinder). One that points anywhere else
   stays; one the user pointed at Discord doesn't, as nothing tells it from Discord's (Alongside is for that). A click that finds the regular Discord open does the same, once Discord is in front.
