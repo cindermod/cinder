@@ -1,7 +1,9 @@
 //! Ports `sym_gateway_peek` and `_linux_gateway` (phxpatch.py): the gateway hooks on Linux.
 //! See the Python docstrings for how peek, its two callers, the from_utf8 GOT slot and decode's
-//! callers are told apart.
-use super::util::{hex, rmatch, Miss, Scan, R};
+//! callers are told apart. `ws_next` ports `_gateway_ws` (the Windows finder); the Python Linux scan
+//! has no finder for it (patcher/cinder_symbols.py LINUX_RUST_ONLY).
+use super::util::{hex, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -20,6 +22,9 @@ pub struct Gateway {
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     if name == "gateway_peek" {
         return gateway_peek(s);
+    }
+    if name == "gateway_ws_next" {
+        return Ok(ws_next(s)?.next);
     }
     let g = find(s)?;
     Ok(match name {
@@ -178,4 +183,311 @@ fn search(s: &Scan) -> R<Gateway> {
         on_message: om[0],
         poll: polls.into_iter().next().unwrap(),
     })
+}
+
+/// gateway_ws_next(out, stream, cx) and the tag of its Ready(Message) result (field ws_message_tag).
+pub struct WsNext {
+    pub next: u64,
+    pub message_tag: i64,
+}
+
+/// `{"ws_message_tag": _gateway_ws(img)["message_tag"]}`.
+pub fn fields(s: &Scan) -> R<Fields> {
+    Ok(vec![("ws_message_tag".into(), ws_next(s)?.message_tag)])
+}
+
+/// The gateway task's select over its inputs (websocket messages, timers, commands): the one call in
+/// gateway_poll whose result tag is compared with -2 (Pending) and then switched on, tag - N, with a
+/// case per input. The Message case is the one that switches again, on the message's own tag - 2: entry 0
+/// (Text) calls gateway_decode_text, entry 1 (Binary, tag 3) gateway_on_message with ptr and len from
+/// the result. So all the runtime writes into an injected result (core/vpcore.cpp ws_next_hook) is read here.
+fn ws_next(s: &Scan) -> R<std::sync::Arc<WsNext>> {
+    s.memo("_lx_ws_next", || {
+        let g = find(s)?;
+        let (b, e) = s.func_of(g.poll)?;
+        let ins = s.disasm(b, e)?;
+        let code = Code {
+            from: &|at| if (b..e).contains(&at) { s.disasm(at, e.min(at + 0x400)).unwrap_or_default() } else { vec![] },
+            entry: &|table, k| Some((table as i64 + i32::from_le_bytes(s.img.bytes(table + 4 * k, 4)?.try_into().ok()?) as i64) as u64),
+        };
+        let (mut hits, mut why) = (Vec::new(), Vec::new());
+        for (k, x) in ins.iter().enumerate() {
+            let Some(next) = call_target(x) else { continue };
+            match select_at(&ins, k, &code, g.decode_text, g.on_message) {
+                Some(Ok(tag)) => hits.push((next, tag)),
+                Some(Err(m)) => why.push(m.msg().to_string()),
+                None => {}
+            }
+        }
+        if hits.is_empty() && !why.is_empty() { miss!("gateway_ws_next: {}", why.join("; ")); }
+        let (next, message_tag) = one(hits, "gateway_ws_next: selects in gateway_poll with a Message case")?;
+        if s.lx_callers(next).len() != 1 { miss!("gateway_ws_next: {next:#x} has callers besides gateway_poll's select"); }
+        Ok(WsNext { next, message_tag })
+    })
+}
+
+/// gateway_poll's code from an address on, and entry k of a jump table.
+struct Code<'a> {
+    from: &'a dyn Fn(u64) -> Vec<Ins>,
+    entry: &'a dyn Fn(u64, u64) -> Option<u64>,
+}
+
+fn call_target(x: &Ins) -> Option<u64> {
+    if x.mnemonic != "call" || !x.op_str.starts_with("0x") { return None; }
+    parse_int(&x.op_str).map(|v| v as u64)
+}
+
+/// What a register or stack slot holds: the qword at this offset of the select's result, or the
+/// address base + offset.
+#[derive(Clone, Debug, PartialEq)]
+enum Val { Out(i64), Addr(String, i64) }
+
+/// The values followed along one straight path (branches not taken).
+#[derive(Clone, Default)]
+struct Track(BTreeMap<String, Val>);
+
+/// The 64-bit register an operand names ("eax" -> "rax"), "" for memory and numbers.
+fn full(op: &str) -> String {
+    if let Some(m) = rmatch(r"(r\d+)[dwb]?$", op) { return m[1].into(); }
+    if let Some(m) = rmatch(r"[re]?([abcd]x|[sd]i|[sb]p)$", op) { return format!("r{}", &m[1]); }
+    if let Some(m) = rmatch(r"([abcd])[lh]$", op) { return format!("r{}x", &m[1]); }
+    if let Some(m) = rmatch(r"([sd]i|[sb]p)l$", op) { return format!("r{}", &m[1]); }
+    if op.starts_with("xmm") && !op.contains(' ') { return op.into(); }   // (not "xmmword ptr [..]")
+    String::new()
+}
+
+impl Track {
+    /// `[reg]`, `[reg + off]` as (base, offset), through a register that holds an address.
+    fn place(&self, op: &str) -> Option<(String, i64)> {
+        let m = rmatch(r"(?:\w+ ptr )?\[(r\w+)(?: ([+-]) (0x[0-9a-f]+|\d+))?\]$", op)?;
+        if &m[1] == "rip" { return None; }
+        let off = m.get(3).map_or(Some(0), |v| parse_int(v.as_str()))? * if m.get(2).is_some_and(|s| s.as_str() == "-") { -1 } else { 1 };
+        Some(match self.0.get(&m[1]) {
+            Some(Val::Addr(base, o)) => (base.clone(), o + off),
+            _ => (m[1].into(), off),
+        })
+    }
+
+    fn get(&self, key: &str) -> Option<Val> { self.0.get(key).cloned() }
+    fn mem(&self, at: &(String, i64), more: i64) -> Option<Val> { self.get(&format!("[{}+{:#x}]", at.0, at.1 + more)) }
+
+    fn set(&mut self, key: String, v: Option<Val>) {
+        match v { Some(v) => self.0.insert(key, v), None => self.0.remove(&key) };
+    }
+
+    /// A register changes: what was known through it as a base is gone too.
+    fn set_reg(&mut self, reg: &str, v: Option<Val>) {
+        let (old, half) = (format!("[{reg}+"), format!("{reg}+"));   // xmm registers: two halves
+        self.0.retain(|k, x| !k.starts_with(&old) && !k.starts_with(&half) && !matches!(x, Val::Addr(b, _) if b == reg));
+        self.set(reg.into(), v);
+    }
+
+    fn step(&mut self, x: &Ins) {
+        if x.mnemonic == "call" {
+            for r in ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"] { self.set_reg(r, None); }
+            self.0.retain(|k, _| !k.starts_with("xmm"));
+            return;
+        }
+        if matches!(x.mnemonic.as_str(), "cmp" | "test" | "push" | "nop") || x.mnemonic.starts_with('j') { return; }
+        let (dst, src) = x.op_str.split_once(", ").unwrap_or((&x.op_str, ""));
+        let (to, from) = (full(dst), full(src));
+        let wide = matches!(x.mnemonic.as_str(), "movups" | "movaps" | "movupd" | "movapd" | "movdqu" | "movdqa");
+        if wide && !to.is_empty() {
+            let at = self.place(src);
+            for i in [0, 8] { let v = at.as_ref().and_then(|a| self.mem(a, i)); self.set(format!("{to}+{i}"), v); }
+        } else if !to.is_empty() {
+            // a 32-bit move drops the upper half: only whole registers are followed
+            let v = if to != dst { None } else {
+                match x.mnemonic.as_str() {
+                    "mov" if !from.is_empty() => (from == src).then(|| self.get(&from)).flatten(),
+                    "mov" => self.place(src).and_then(|a| self.mem(&a, 0)),
+                    "lea" => self.place(src).map(|(b, o)| Val::Addr(b, o)),
+                    _ => None,
+                }
+            };
+            self.set_reg(&to, v);
+        } else if let Some(at) = self.place(dst) {
+            let size = if dst.starts_with("xmmword") { 16 } else { 8 };   // a smaller store counts as 8: it only forgets more
+            let had = |k: &str| k.strip_prefix(&format!("[{}+", at.0)).and_then(|r| parse_int(r.trim_end_matches(']')));
+            self.0.retain(|k, _| had(k).is_none_or(|o| o + 8 <= at.1 || o >= at.1 + size));
+            for i in (0..size).step_by(8) {
+                let v = if wide { self.get(&format!("{from}+{i}")) } else if x.mnemonic == "mov" && from == src { self.get(&from) } else { None };
+                self.set(format!("[{}+{:#x}]", at.0, at.1 + i), v);
+            }
+        }
+    }
+}
+
+/// `sub R, N; mov ecx, K; cmovge/cmovae rcx, R; lea T; movsxd; add; jmp` at `i`, R holding the
+/// result's qword `off`: (N, K, the jump table).
+fn switch(ins: &[Ins], i: usize, t: &Track, off: i64) -> Option<(i64, i64, u64)> {
+    let w = ins.get(i..i + 7)?;
+    if w.iter().map(|x| x.mnemonic.as_str()).zip(["sub", "mov", "cmov", "lea", "movsxd", "add", "jmp"]).any(|(m, p)| !m.starts_with(p)) { return None; }
+    let (reg, n) = w[0].op_str.split_once(", ")?;
+    let (cnt, k) = w[1].op_str.split_once(", ")?;
+    if t.get(reg) != Some(Val::Out(off)) || !matches!(w[2].mnemonic.as_str(), "cmovge" | "cmovae") || w[2].op_str != format!("{}, {reg}", full(cnt)) { return None; }
+    if Some(w[6].op_str.as_str()) != w[4].op_str.split(',').next() { return None; }
+    Some((parse_int(n)?, parse_int(k)?, rip_target(&w[3])?))
+}
+
+/// Whether the call at ins[k] is the select, and the tag of its Message result: None when it is
+/// another call, Err when it is a select that does not hold what the runtime needs.
+fn select_at(ins: &[Ins], k: usize, code: &Code, decode_text: u64, on_message: u64) -> Option<R<i64>> {
+    let near = &ins[k + 1..ins.len().min(k + 6)];
+    if !near.iter().any(|x| x.mnemonic == "cmp" && x.op_str.ends_with(", -2")) { return None; }
+    let mut t = Track::default();
+    for x in &ins[k.saturating_sub(12)..k] { t.step(x); }
+    let Some(Val::Addr(base, at)) = t.get("rdi") else { return None };   // out
+    if !matches!(t.get("rsi"), Some(Val::Addr(..))) { return None; }      // &mut the select's futures
+    t.step(&ins[k]);
+    for i in (0..0xa8).step_by(8) { t.set(format!("[{base}+{:#x}]", at + i), Some(Val::Out(i))); }
+    // Pending is told apart first, then the tag is switched on
+    let (mut pending, mut found) = (false, None);
+    for i in k + 1..ins.len().min(k + 60) {
+        if let Some(sw) = switch(ins, i, &t, 0) { found = Some(sw); break; }
+        if ins[i].mnemonic == "call" && !pending { return None; }
+        let tag = ins[i].op_str.strip_suffix(", -2").filter(|_| ins[i].mnemonic == "cmp").and_then(|r| t.get(r));
+        pending |= tag == Some(Val::Out(0)) && ins.get(i + 1).is_some_and(|x| x.mnemonic == "je");
+        t.step(&ins[i]);
+    }
+    let (n, kinds, table) = found.filter(|_| pending)?;
+    // the shorter selects in the same function (HELLO, reconnecting) have 1 and 3 kinds
+    if !(0x10..=0x40).contains(&n) || !(5..=12).contains(&kinds) { return None; }
+    let mut tags = Vec::new();
+    for case in 0..kinds {
+        let Some(to) = (code.entry)(table, case as u64) else { return Some(Err(Miss::Error(format!("no jump table entry {case}")))) };
+        if message_case(to, &t, code, decode_text, on_message) { tags.push(n + case); }
+    }
+    if tags.len() != 1 {
+        return Some(Err(Miss::Error(format!("expected 1 Message case of the {kinds} at tag - {n:#x}, found {tags:?}"))));
+    }
+    Some(Ok(tags[0]))
+}
+
+/// Whether the case at `to` handles a websocket message { tag, cap, ptr, len } at the result's +8:
+/// Text (2) goes to gateway_decode_text and Binary (3) to gateway_on_message, with ptr and len. Before
+/// that the tags -1 (the socket's error) and -2 (its end) are told apart.
+fn message_case(to: u64, t: &Track, code: &Code, decode_text: u64, on_message: u64) -> bool {
+    let (mut t, ins) = (t.clone(), (code.from)(to));
+    let mut ends = [false; 2];
+    for (i, x) in ins.iter().enumerate() {
+        for (k, end) in [", -1", ", -2"].iter().enumerate() {
+            let tag = x.op_str.strip_suffix(end).filter(|_| x.mnemonic == "cmp").and_then(|r| t.get(&full(r)));
+            ends[k] |= tag == Some(Val::Out(8)) && ins.get(i + 1).is_some_and(|x| x.mnemonic == "je");
+        }
+        if let Some((2, _, table)) = switch(&ins, i, &t, 8).filter(|_| ends == [true; 2]) {
+            return [(0, decode_text), (1, on_message)].iter()
+                .all(|&(k, f)| (code.entry)(table, k).is_some_and(|at| hands_over(&(code.from)(at), t.clone(), f)));
+        }
+        if x.mnemonic == "ret" || x.mnemonic == "jmp" { return false; }
+        t.step(x);
+    }
+    false
+}
+
+/// Whether `ins` calls `f(out, transport, ptr, len, ..)` with the message's ptr and len, before it
+/// goes anywhere else.
+fn hands_over(ins: &[Ins], mut t: Track, f: u64) -> bool {
+    for x in ins {
+        if call_target(x) == Some(f) { return t.get("rdx") == Some(Val::Out(0x18)) && t.get("rcx") == Some(Val::Out(0x20)); }
+        if x.mnemonic == "ret" || x.mnemonic == "jmp" { return false; }
+        t.step(x);
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: u64 = 0x5000;
+    const BINARY: u64 = 0x6000;
+
+    /// gateway_poll's select in the shape of 2.0.101989: `kinds` cases from tag 0x18, table 0x900, and the
+    /// Message case (0x200) with the message's own switch, table 0xa00. Instructions are one byte long.
+    fn poll(kinds: i64) -> BTreeMap<u64, Vec<String>> {
+        let l = |s: &str| s.split("; ").map(String::from).collect::<Vec<_>>();
+        BTreeMap::from([
+            (0x100, l(&format!("lea rsi, [rbx + 0xa58]; lea r13, [rsp + 0xd0]; mov rdi, r13; mov rdx, qword ptr [rsp + 8]; call 0x4000; \
+                mov r14, qword ptr [rsp + 0xd0]; cmp r14, -2; je 0x7000; mov rax, qword ptr [rsp + 0x108]; mov qword ptr [rsp + 0x470], rax; \
+                movups xmm0, xmmword ptr [rsp + 0xd8]; movups xmm1, xmmword ptr [rsp + 0xe8]; movaps xmmword ptr [rsp + 0x450], xmm1; \
+                movaps xmmword ptr [rsp + 0x440], xmm0; lea r12, [rbx + 0x8a8]; mov rdi, r12; call 0x4100; mov rax, r14; sub rax, 0x18; \
+                mov ecx, {}; cmovge rcx, rax; lea rax, [rip + {:#x}]; movsxd rcx, dword ptr [rax + rcx*4]; add rcx, rax; jmp rcx",
+                if kinds < 10 { kinds.to_string() } else { format!("{kinds:#x}") }, 0x900 - 0x116))),
+            (0x200, l(&format!("lea r15, [rbx + 0x620]; movaps xmm0, xmmword ptr [rsp + 0x440]; movaps xmm1, xmmword ptr [rsp + 0x450]; \
+                movups xmmword ptr [rbx + 0x620], xmm0; movups xmmword ptr [rbx + 0x630], xmm1; mov r14, qword ptr [rbx + 0x610]; \
+                call 0x4200; jne 0x206; mov rax, qword ptr [r15]; cmp rax, -1; je 0x7000; cmp eax, -2; je 0x7000; sub rax, 2; mov ecx, 2; \
+                cmovae rcx, rax; lea rax, [rip + {:#x}]; movsxd rcx, dword ptr [rax + rcx*4]; add rcx, rax; jmp rcx", 0xa00 - 0x211))),
+            (0x300, l("jmp 0x7000")),
+            (0x400, l("mov rax, qword ptr [rbx + 0x638]; mov qword ptr [rsp + 0xe0], rax; movups xmm0, xmmword ptr [rbx + 0x628]; \
+                movaps xmmword ptr [rsp + 0xd0], xmm0; call 0x4300; mov r15, qword ptr [rsp + 0xd8]; mov rbp, qword ptr [rsp + 0xe0]; \
+                call qword ptr [rax + 0x18]; lea rdi, [rsp + 0x3e0]; mov rsi, r14; mov rdx, r15; mov rcx, rbp; mov r8, rax; call 0x5000; jmp 0x7000")),
+            (0x500, l("mov rax, qword ptr [rbx + 0x638]; mov qword ptr [rsp + 0x220], rax; movups xmm0, xmmword ptr [rbx + 0x628]; \
+                movaps xmmword ptr [rsp + 0x210], xmm0; mov r15, qword ptr [rsp + 0x218]; mov rbp, qword ptr [rsp + 0x220]; \
+                mov rdx, r15; mov rcx, rbp; call 0x6000; ret")),
+        ])
+    }
+
+    fn ins(at: u64, lines: &[String]) -> Vec<Ins> {
+        lines.iter().enumerate().map(|(i, l)| {
+            let (m, o) = l.trim().split_once(' ').unwrap_or((l, ""));
+            Ins { address: at + i as u64, size: 1, mnemonic: m.into(), op_str: o.into() }
+        }).collect()
+    }
+
+    /// The answer for the first call in `p`, the Message case at `case`.
+    fn select(p: &BTreeMap<u64, Vec<String>>, case: &[u64]) -> Option<R<i64>> {
+        let main = ins(0x100, &p[&0x100]);
+        let k = main.iter().position(|x| x.mnemonic == "call").unwrap();
+        let code = Code {
+            from: &|at| p.get(&at).map_or(vec![], |l| ins(at, l)),
+            entry: &|table, k| match table {
+                0x900 => Some(if case.contains(&k) { 0x200 } else { 0x300 }),
+                0xa00 => Some([0x400, 0x500, 0x300][k as usize]),
+                t => panic!("table {t:#x}"),
+            },
+        };
+        select_at(&main, k, &code, TEXT, BINARY)
+    }
+
+    /// `poll(8)` with one line's text changed.
+    fn with(from: &str, to: &str) -> Option<R<i64>> {
+        let mut p = poll(8);
+        let mut n = 0;
+        for l in p.values_mut().flatten() { if l == from { *l = to.into(); n += 1; } }
+        assert!(n > 0, "{from}");
+        select(&p, &[3])
+    }
+
+    #[test]
+    fn the_message_tag_of_the_gateways_select() {
+        for kinds in 5..=12 {
+            assert_eq!(select(&poll(kinds), &[3]), Some(Ok(0x18 + 3)), "{kinds}");
+            assert_eq!(select(&poll(kinds), &[kinds as u64 - 1]), Some(Ok(0x18 + kinds - 1)), "{kinds}");
+        }
+        assert_eq!(with("sub rax, 0x18", "sub rax, 0x17"), Some(Ok(26)));   // 2.0.101686
+    }
+
+    #[test]
+    fn other_selects_are_passed_over() {
+        for kinds in [1, 3, 4, 13] { assert_eq!(select(&poll(kinds), &[3]), None, "{kinds}"); }
+        for (from, to) in [("sub rax, 0x18", "sub rax, 2"), ("cmp r14, -2", "cmp r14, -3"), ("mov rdi, r13", "mov rdi, r12"),
+                           ("mov rax, r14", "mov rax, r15"), ("mov r14, qword ptr [rsp + 0xd0]", "mov r14, qword ptr [rsp + 0xd8]")] {
+            assert_eq!(with(from, to), None, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_message_laid_out_differently_is_refused() {
+        assert!(matches!(select(&poll(8), &[]), Some(Err(_))));
+        assert!(matches!(select(&poll(8), &[3, 5]), Some(Err(_))));
+        for (from, to) in [("sub rax, 2", "sub rax, 1"),                                 // Binary is not 3
+                           ("mov rax, qword ptr [r15]", "mov rax, qword ptr [r15 + 8]"),   // the tag elsewhere
+                           ("mov r15, qword ptr [rsp + 0x218]", "mov r15, qword ptr [rsp + 0x210]"),   // ptr first
+                           ("mov rcx, rbp", "mov ecx, ebp"),
+                           ("cmp rax, -1", "cmp rax, -3"), ("cmp eax, -2", "cmp ecx, -2"),   // the socket's end told in another way
+                           ("call 0x6000", "call 0x6001"), ("call 0x5000", "call 0x5001")] {
+            assert!(matches!(with(from, to), Some(Err(_))), "{to}");
+        }
+    }
 }

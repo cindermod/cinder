@@ -103,12 +103,11 @@ def runtime_asks(platform):
         with open(os.path.join(RUNTIME, f), encoding="utf-8") as src:
             out |= asked(src.read(), platform, f)
     # The files with the gateway have much more: only what puts events into it, and vpcore.cpp's table of paint hooks.
-    if platform != "linux":
-        with open(os.path.join(RUNTIME, "core/vpcore.cpp" if platform == "win" else MAC + "gateway_mac.cpp"), encoding="utf-8") as src:
-            text = src.read()
-        out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
-        if platform == "win":
-            out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
+    with open(os.path.join(RUNTIME, MAC + "gateway_mac.cpp" if platform == "osx" else "core/vpcore.cpp"), encoding="utf-8") as src:
+        text = src.read()
+    out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
+    if platform == "win":
+        out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
     return out
 
 
@@ -639,7 +638,8 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        extra = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows"}, "linux": {"gateway", "wake"}}.get(platform, set())
+        assert set(features) == listed | extra and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

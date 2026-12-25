@@ -372,6 +372,16 @@ embed links.
 5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
 6. A channel where links are shown, a direct message and an emoji of the same server: no question.
 
+## Events that plugins make up (Linux)
+
+Linux, 2.0.102204. In `cindercore.log`: `hook gateway_ws_next: MH_OK`, and no "no instant delivery".
+1. Stay in a quiet channel for a few minutes, so that Discord sends little. Send a command whose answer only you see
+   (FriendInvites' `/view friend invites`): it shows at once, not with the next event. The log has an `inject:` line for it,
+   and no "gateway waker not recognised".
+2. Do that ten times quickly: all of them come, in their order.
+3. Switch the network off and on, wait until Discord is connected again, and do step 1 again.
+4. Leave Discord running for an hour. It stays connected: no "Connecting" screen that wasn't there without Cinder.
+
 ## Redraws in Cinder's own windows (Linux)
 
 Linux, 2.0.101989. Don't switch windows during the steps: focusing Discord redraws everything, which

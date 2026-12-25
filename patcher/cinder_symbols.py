@@ -36,7 +36,7 @@ GROUPS = [
         ("gateway_on_message", "wlm", "wl"),
         ("gateway_decode_text", "wlm", "wl"),
         ("gateway_poll", "wlm", "wl"),
-        ("gateway_ws_next", "wm", "w"),
+        ("gateway_ws_next", "wlm", "w"),
         ("gateway_utf8_got", "l", "l"),
         ("gateway_utf8_ret_a", "l", "l"),
         ("gateway_utf8_ret_b", "l", "l"),
@@ -395,6 +395,7 @@ LINUX_RUST_ONLY = (
     "open_url",
     "a11y_node_set",
     "kv_store_set",
+    "gateway_ws_next",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -411,6 +412,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "ws_message_tag",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

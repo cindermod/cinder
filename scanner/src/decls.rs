@@ -33,6 +33,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("gateway_on_message", 1, true),
     ("gateway_decode_text", 1, true),
     ("gateway_poll", 1, true),
+    ("gateway_ws_next", 1, false),
     ("gateway_utf8_got", 1, true),
     ("gateway_utf8_ret_a", 1, true),
     ("gateway_utf8_ret_b", 1, true),

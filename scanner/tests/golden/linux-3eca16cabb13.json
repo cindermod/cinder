@@ -512,6 +512,10 @@
     "kv_store_set": {
       "rva": 423009004,
       "head": "554157415641554154534881eca80000"
+    },
+    "gateway_ws_next": {
+      "rva": 394526128,
+      "head": "554157415641554154534881eca80000"
     }
   },
   "fields": {
@@ -564,6 +568,7 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "ws_message_tag": 26
   }
 }

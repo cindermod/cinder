@@ -170,6 +170,7 @@ own check before they ship.
   gateway_decode_text (field `ws_message_tag`) and the runtime writes that tag when it injects.
   The Message case itself is the same code: Pending -2, then a 3-entry `tag - 2` jump table whose
   cases are in the same order with the same String/Vec reads (Binary 3 is its second case).
+  Linux has both the same way (26 on 2.0.101686, 27 from 2.0.101989 to 2.0.102204), read by scanner/src/finders/gateway.rs.
 - RequestOpts grew from 0x2a0 to 0x2b8 bytes: one more None at +0x210 and every field from the
   old +0x210 on 0x18 bytes later. Field `rest_opts_size` (from the routes' copies before
   rest_request); RestAPI is off for a size that core/request_opts.h doesn't know.

@@ -35,7 +35,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
-# "emojimenu", "voicerows" and "wake" are only here: a map without them can still be signed, but a test should see that they're off.
+# "gateway", "emojimenu", "voicerows" and "wake" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -57,6 +57,9 @@ LINES = {
         "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
     },
     "linux": {
+        "gateway": (hooks("gateway_on_message", "gateway_ws_next", "ws_buffer_frame_a", "ws_buffer_frame_b"),
+                    ("hook gateway_utf8: not in symbol map", "GOT slot does not hold from_utf8", "injection off", "outgoing rewrites off",
+                     "no instant delivery", "instant delivery off")),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
         "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF),
         "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),
