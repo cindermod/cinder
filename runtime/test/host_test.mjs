@@ -54,14 +54,25 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
 
 // ---- the desktop core with hostInfo (core/js.cpp n_host_info: no "features") --------------------
 for (const [platform, want] of [["linux", [false, false, true]], ["macos", [false, true, false]], ["windows", [true, false, false]]]) {
-    // the Windows core with its Enter hook in; the others without one (ui/composer.cpp is Windows only)
+    // the Windows and Linux cores with their Enter hook in; the Mac one has none (ui/composer.cpp)
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform, client: "phoenix", arch: "x64" }),
-        composerAtEnter: () => platform === "windows" });
+        composerAtEnter: () => platform !== "macos" });
     const c = await bundle("@utils/constants");
     check(`desktop ${platform}: IS_WINDOWS, IS_MAC, IS_LINUX`, [c.IS_WINDOWS, c.IS_MAC, c.IS_LINUX], want);
-    check(`desktop ${platform}: features by their functions`, C.host.features().filter(f => !C.host.has(f)), platform === "windows" ? [] : ["message.cancel"]);
+    check(`desktop ${platform}: features by their functions`, C.host.features().filter(f => !C.host.has(f)), platform === "macos" ? ["message.cancel"] : []);
     const h = await bundle("cinder/host");
     check(`desktop ${platform}: cinder/host`, [h.hostPlatform(), h.hostHas("toast"), h.hostState("keys"), h.hostInfo().client], [platform, true, "yes", "phoenix"]);
+}
+{
+    // The core loads the plugins before its hooks go in: the state is the one now, not the one at start.
+    let on = false;
+    const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64" }), composerAtEnter: () => on });
+    const h = await bundle("cinder/host");
+    check("before the Enter hook: no message.cancel", [C.host.state("message.cancel"), h.hostHas("message.cancel")], ["no", false]);
+    on = true;
+    check("the Enter hook went in after that: message.cancel", [C.host.state("message.cancel"), h.hostHas("message.cancel")], ["yes", true]);
+    on = false;
+    check("it came out again: no message.cancel", h.hostHas("message.cancel"), false);
 }
 {
     const C = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, client: "phoenix" }) }, { without: ["toast", "keyWant"] });

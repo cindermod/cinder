@@ -229,18 +229,18 @@
         offFeatures = whyMap(info?.off?.features);
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
-        // The desktop core stops a message at Enter (ui/composer.cpp) only where its hook is in.
-        if (featureState["message.cancel"] === "yes") {
-            let on = false;
-            try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
-            featureState["message.cancel"] = on ? "yes" : "no";
-        }
         const hooks = !listedStates && info?.hookFeatures;
         hookStates = !!hooks && typeof hooks === "object" && !Array.isArray(hooks);
         if (hookStates) for (const [f, on] of Object.entries(hooks)) if (f in featureState && on !== true) featureState[f] = "no";
     }
     readHost();
-    const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
+    // The desktop core stops a message at Enter (ui/composer.cpp) only where its hook is in. That goes in
+    // after this file has run, and can come out again, so it is asked each time.
+    function stopsAtEnter() {
+        try { return N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); return false; }
+    }
+    const desktopState = f => f === "message.cancel" && featureState[f] === "yes" && !stopsAtEnter() ? "no" : featureState[f] ?? "yes";
+    const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : desktopState(f);
     // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
     const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
     // A host that lists its features has the whole contract, the answers to __cinder.http
