@@ -44,7 +44,7 @@ LOSES = {
 # One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a.
 # Elements: ui/native_page.cpp native_page_init, what turns "native pages off" everywhere
 ELEMENTS = "ui_div ui_gap ui_items_center ui_child_div ui_child_str ui_child_any ui_div_into_any"
-WIDGETS = "ui_switch_new ui_switch_row ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
+WIDGETS = "ui_switch_new ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
 SWITCH_TEXTS = "ui_switch_label|ui_switch_inner_label ui_switch_description|ui_switch_inner_description"
 SIZES = "#ui_switch_size #ui_switch_inner #ui_switch_slot #ui_button_size #ui_button_slot #ui_select_size #ui_select_slot #ui_select_option_size"
 TEXT_FIELDS = ("ui_field_state_new ui_field_state_text ui_text_input_new ui_text_input_placeholder ui_child_text_input ui_entity_map_get "
@@ -60,9 +60,9 @@ NOTICES = "shown_notice_get shown_notice_set shown_notice_clear shown_notice_ren
 WIN = f"{ELEMENTS} ui_alloc_or_oom|rust_alloc #ui_style_box"           # flex and flex_col have stand-ins there
 LINUX = f"{ELEMENTS} ui_flex ui_flex_col #ui_style_box {SIZES}"        # a missing size turns every element off
 MAC = f"{ELEMENTS} ui_flex ui_flex_col rust_alloc #ui_style_box"
-WIN_WIDGETS = f"{WIDGETS} {SWITCH_TEXTS} ui_select_option_new {SIZES}"
-LINUX_WIDGETS = f"{WIDGETS} ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
-MAC_WIDGETS = f"{WIDGETS} ui_switch_inner_label ui_switch_inner_description ui_select_option_new {SIZES}"
+WIN_WIDGETS = f"{WIDGETS} ui_switch_row|ui_child_switch {SWITCH_TEXTS} ui_select_option_new {SIZES}"
+LINUX_WIDGETS = f"{WIDGETS} ui_switch_row ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
+MAC_WIDGETS = f"{WIDGETS} ui_switch_row ui_switch_inner_label ui_switch_inner_description ui_select_option_new {SIZES}"
 
 # {(platform, arch): {feature: needs}}: the systems that have a Cinder. No map of another one is looked at.
 NEEDS = {
@@ -135,7 +135,9 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": None,
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
-                                  "global_banner_new": None}}
+                                  "global_banner_new": None,
+                                  # without ui_switch_row, an older Cinder turns its settings pages off
+                                  "ui_child_switch": None}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
                          ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}

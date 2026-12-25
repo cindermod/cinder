@@ -169,3 +169,55 @@ def test_a_wrapper_that_does_more(monkeypatch, old, new):
 def test_a_wrapper_that_is_not_the_only_one(monkeypatch):
     assert wrapped(monkeypatch, more={0x4000: [("call", hex(INNER)), ("ret", "")]}) is None
     assert wrapped(monkeypatch, args=5) is None
+
+
+# ---- the switch without Discord's row around it
+
+def gone(img):
+    raise P.PatchError("ui_switch_row: expected 1 forms.rs row around a Switch, found 0")
+
+
+def test_a_switch_as_a_child_only_without_the_row(monkeypatch):
+    monkeypatch.setattr(P, "_win_type_into_any", lambda img, name, what: (0x7000, 0x260))
+    monkeypatch.setattr(P, "_win_switch", lambda img: {"size": 0x260})
+    monkeypatch.setattr(P, "_win_div_child", lambda img, into_any, name: into_any + 1)
+    monkeypatch.setattr(P, "sym_ui_switch_row", gone)
+    assert P.sym_ui_child_switch(None) == 0x7001
+    monkeypatch.setattr(P, "_win_switch", lambda img: {"size": 0x258})
+    with pytest.raises(P.PatchError, match="a Switch has 0x258"):
+        P.sym_ui_child_switch(None)
+    monkeypatch.setattr(P, "sym_ui_switch_row", lambda img: 0x100)
+    with pytest.raises(P.Absent):
+        P.sym_ui_child_switch(None)
+
+
+def test_a_name_another_one_stands_in_for_is_not_missing(monkeypatch):
+    def absent(img):
+        raise P.Absent("not needed")
+    monkeypatch.setattr(P, "file_key", lambda img: "discord.exe")
+    monkeypatch.setattr(P, "SYMBOLS", [("ui_child_switch", absent, "discord.exe"), ("ui_switch_row", gone, "discord.exe")])
+    monkeypatch.setattr(P, "_anchor", lambda img, name: (None, ""))
+    monkeypatch.setattr(P, "LAYOUT_CHECKS", {})
+    img = type("One", (), {"is_elf": False})()
+    found, errors = P.symbols(img)
+    assert found == {} and [n for n, _ in errors] == ["ui_switch_row"]
+
+
+SCALE = bytes.fromhex("0fb6c1f30f2ac0" "8b0500000000" "65488b0c2558000000" "488b04c1" "f30f598000300000" "c3")
+PLAIN = bytes.fromhex("0fb6c1f30f2ac0" "c3")
+
+
+@pytest.mark.parametrize("text, called, at", [
+    (b"\xcc" * 8 + SCALE + PLAIN, {8}, 8), (b"\xcc" * 8 + SCALE + SCALE, {8 + len(SCALE)}, 8 + len(SCALE)),
+    (PLAIN, {0}, None), (SCALE + SCALE, {0, len(SCALE)}, None), (SCALE, set(), None), (SCALE[:-1] + b"\x90", {0}, None),
+])
+def test_the_spacing_scale_without_the_row(monkeypatch, text, called, at):
+    monkeypatch.setattr(P, "sym_ui_switch_row", gone)
+    monkeypatch.setattr(P, "_text_bytes", lambda img: text)
+    monkeypatch.setattr(P, "_call_sites", lambda img, f: [1] if f - 0x1000 in called else [])
+    img = type("Text", (), {"text_rva": 0x1000})()
+    if at is None:
+        with pytest.raises(P.PatchError, match="functions scale a token"):
+            P.sym_ui_spacing(img)
+    else:
+        assert P.sym_ui_spacing(img) == 0x1000 + at

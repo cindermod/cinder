@@ -2676,6 +2676,12 @@ def sym_ui_select_new(img):
     return found[0]
 
 
+# movzx eax, cl; cvtsi2ss xmm0, eax; mov eax, [tls index]; mov rcx, gs:[0x58]; mov rax, [rcx + rax*8];
+# mulss xmm0, [rax + scale]; ret
+_SPACING = re.compile(rb"\x0f\xb6\xc1\xf3\x0f\x2a\xc0\x8b\x05....\x65\x48\x8b\x0c\x25\x58\x00\x00\x00"
+                      rb"\x48\x8b\x04\xc1\xf3\x0f\x59\x80....\xc3", re.S)
+
+
 def _is_spacing(img, f):
     off = img.rva_to_off(f)
     return bytes(img.data[off:off + 7]) == b"\x0f\xb6\xc1\xf3\x0f\x2a\xc0"   # movzx eax, cl; cvtsi2ss xmm0, eax
@@ -2709,8 +2715,16 @@ def sym_ui_switch_row(img):
 
 def sym_ui_spacing(img):
     """fn(token: u8) -> f32: the spacing scale. The fourth call of the Switch row (its gap), checked
-    by its start: `movzx eax, cl; cvtsi2ss xmm0, eax`."""
-    row = sym_ui_switch_row(img)
+    by its start: `movzx eax, cl; cvtsi2ss xmm0, eax`. Where that row is gone (canary 2.0.102219): the one
+    function that is exactly the token times the UI scale of this thread, up to its ret."""
+    try:
+        row = sym_ui_switch_row(img)
+    except PatchError as e:
+        found = [img.text_rva + m.start() for m in _SPACING.finditer(_text_bytes(img))]
+        called = [f for f in found if _call_sites(img, f)]
+        if len(called) != 1:
+            raise PatchError(f"{e}; ui_spacing: {len(called)} functions scale a token") from None
+        return called[0]
     c = _calls_in(img, row, img.func_of(row)[1])
     if len(c) < 4:
         raise PatchError("ui_spacing: the Switch row has fewer than 4 calls")
@@ -2752,6 +2766,22 @@ def sym_ui_child_text_input(img):
     Up to 2.0.102154 it sat within 0x1000 bytes of the Switch row's child; on canary 2.0.102155 it no
     longer does, so nearness is not asked for."""
     return _win_div_child(img, _win_text_input(img)["into_any"], "ui_child_text_input")
+
+
+def sym_ui_child_switch(img):
+    """Div::child::<Switch>, see _win_div_child: the runtime builds the row around a Switch with it
+    (native_page.cpp, sw_row_built) where a build has no ui_switch_row. On canary 2.0.102219 the row of
+    forms.rs takes a finished element. Only there: a build with that row keeps it."""
+    try:
+        sym_ui_switch_row(img)
+    except PatchError:
+        pass
+    else:
+        raise Absent("ui_child_switch: not needed, ui_switch_row is here")
+    into_any, size = _win_type_into_any(img, "leyline::hosted::Switch", "ui_child_switch")
+    if size != _win_switch(img)["size"]:
+        raise PatchError(f"ui_child_switch: into_any moves {size:#x} bytes, a Switch has {_win_switch(img)['size']:#x}")
+    return _win_div_child(img, into_any, "ui_child_switch")
 
 
 # Code scans for native symbols, used when the pattern (generated on the baseline build) no longer
@@ -9267,6 +9297,7 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
+SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
 # Phoenix's allocator, for alloc_or_oom where that wrapper is gone (2.0.101989).
@@ -11675,6 +11706,8 @@ def symbols(img, progress=None, found=None):
             progress(i, len(todo), name)
         try:
             rva = fn(img)
+        except Absent:       # another symbol does its work here: not missing
+            continue
         except Refused as err:
             errors.append((name, str(err)))
             refused.add(name)
