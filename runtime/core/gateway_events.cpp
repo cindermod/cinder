@@ -37,9 +37,10 @@ std::string event_name(const uint8_t* p, size_t len, bool* clear = nullptr) {
     return name;
 }
 
-bool is_hello(const uint8_t* p, size_t len) {
+// Discord's first message on a new connection (HELLO), or its answer that there is no session (any more): Phoenix signs in.
+bool signs_in_next(const uint8_t* p, size_t len) {
     token_guard::Frame f;
-    return token_guard::read_frame({(const char*)p, len}, &f) && f.op == "10";
+    return token_guard::read_frame({(const char*)p, len}, &f) && (f.op == "10" || f.op == "9");
 }
 
 thread_local bool g_injecting = false;   // our own injected frame: already final
@@ -162,7 +163,7 @@ bool frame_hash(const uint8_t* ptr, size_t len, uint64_t* hash) {
 const std::string* on_frame_once(const uint8_t* ptr, size_t len) {
     bool clear = false;
     std::string name = event_name(ptr, len, &clear);
-    if (name == "(no t)" && is_hello(ptr, len)) cinder_js_gateway_over();   // a new connection's first message
+    if (name == "(no t)" && signs_in_next(ptr, len)) cinder_js_gateway_over();
     watch_session(name, len);
     unsigned n;
     { std::lock_guard<std::mutex> lk(g_events_mu); n = ++g_event_counts[name]; }

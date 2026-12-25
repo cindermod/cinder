@@ -46,7 +46,7 @@ static bool g_may = true, g_on = false;
 static int g_lost = 0;
 static std::function<std::string(int, std::string)> g_plugins;   // what they make of a command, "": as it is
 void cinder_js_gateway_sent(const void*, int, const uint8_t*, size_t) {}
-void cinder_js_gateway_closed(const void* ws) { g_presence.closed(ws); }
+void cinder_js_gateway_closed(const void* ws) { g_presence.closed(ws, g_now); }
 std::string cinder_js_gateway_out(int op, const uint8_t* p, size_t n) { return g_plugins ? g_plugins(op, {(const char*)p, n}) : std::string(); }
 void cinder_js_presence_on(bool on) { g_on = on; }
 void cinder_js_presence_sent(const void* ws, int op, std::string_view made, std::string_view out) { g_presence.sent(ws, op, made, out, g_now); }
@@ -161,7 +161,7 @@ static void the_holder() {
     p.base(true, &t);
     now += 50'000;
     p.queue(t, update("C"), true, now, &wait);
-    p.over();
+    p.over(now);
     ok("the connection ends: nothing goes, also not over another one at the same address", !p.waits() && !p.take(&a, true, now, &got) && p.base(true, &t).empty()
        && p.queue(t, update("C"), true, now, &wait) == Answer::again);
     p.sent(&b, 3, update("Go", "idle"), update("Go", "idle"), now);
@@ -172,7 +172,7 @@ static void the_holder() {
     p.up();
     now += 50'000;
     ok("... until that one is resumed", p.base(true, &t) == update("Go", "idle") && p.queue(t, update("C"), true, now, &wait) == Answer::queued);
-    p.over();
+    p.over(now);
     p.sent(&a, 3, update("Go", "idle"), update("Go", "idle"), now);
     ok("another account's connection ended: Phoenix's next presence says that this one is up", p.base(true, &t) == update("Go", "idle"));
     ok("half an emoji becomes a sign of its own", p.queue(t, update("a\\ud83d"), true, now, &wait) == Answer::queued && p.take(&a, true, now, &got) && got == update("a\\ufffd"));
@@ -194,12 +194,58 @@ static void the_holder() {
         bad += p.queue(t, s, true, now, &wait) == Answer::bad && !p.waits();
     ok("anything but a presence update, or one too long, is refused", bad == 14);
     p.queue(t, update(""), true, now, &wait);
-    p.closed(&a);
+    p.closed(&a, now);
     ok("the one before closes: nothing changes", p.waits());
-    p.closed(&b);
+    p.closed(&b, now);
     ok("closed: nothing goes any more", !p.waits() && !p.take(&b, true, now, &got) && p.base(true, &t).empty());
     p.up();
     ok("a READY without a connection starts nothing", p.base(true, &t).empty());
+}
+
+// A plugin's answer that was already asked for goes out while a newer one waits: said, so that they are asked again.
+static void an_older_answer() {
+    int a = 0;
+    OwnPresence p;
+    uint64_t t = 0, wait = 0, now = 50'000;
+    p.sent(&a, 2, login("Chess"), login("Chess"), now);
+    p.up();
+    p.base(true, &t);
+    p.queue(t, update(""), true, now, &wait);
+    ok("an older answer takes the place of what waits: said", p.sent(&a, 3, update("Chess"), update("Chess"), now) && !p.waits());
+    ok("... nothing waited: not said", !p.sent(&a, 3, update("Go"), update("Go"), now));
+    p.base(true, &t);
+    p.queue(t, update(""), true, now + 30'000, &wait);
+    ok("... nor for a sign-in, as READY says it", !p.sent(&a, 2, login("Chess"), login("Chess"), now + 30'000));
+}
+
+// Discord closes the connection for a presence with something wrong in it, and would after each sign-in.
+static void one_that_discord_refuses() {
+    int a = 0;
+    OwnPresence p;
+    uint64_t t = 0, wait = 0, now = 50'000;
+    std::string got;
+    p.sent(&a, 2, login("Chess"), login("Chess"), now);
+    p.up();
+    auto goes = [&](const char* game) { p.base(true, &t); return p.queue(t, update(game), true, now, &wait) == Answer::queued && p.take(&a, true, now, &got); };
+    auto back = [&] { now += 30'000; p.sent(&a, 6, "{\"op\":6,\"d\":{\"token\":\"made-up_VALUE.123\"}}", "", now); p.up(); };
+    bool all = true;
+    for (int i = 0; i < 6; i++) { all = all && goes("Fine"); now += 5'000; p.over(now); back(); }
+    ok("connections that end later, however many: it goes on", all && !p.given_up());
+    for (int i = 0; i < 2; i++) { all = all && goes("Bad"); now += 200; p.over(now); p.closed(&a, now); back(); }
+    ok("two that end right after one: it goes on", all && !p.given_up());
+    all = goes("Fine");
+    now += 21'000;
+    all = all && goes("Fine too");
+    now += 200;
+    p.closed(&a, now);
+    back();
+    ok("... and one that stays starts the count again", all && !p.given_up() && goes("Bad"));
+    now += 200;
+    p.sent(&a, 6, "{\"op\":6,\"d\":{\"token\":\"made-up_VALUE.123\"}}", "", now);
+    p.up();
+    ok("three in a row: no more of them", p.given_up() == false && goes("Bad") && (p.over(now + 200), p.given_up()));
+    back();
+    ok("... not after a sign-in either", p.base(true, &t).empty() && p.queue(t, update("Fine"), true, now, &wait) == Answer::again && !p.waits());
 }
 
 static void the_hook() {
@@ -256,7 +302,7 @@ static void the_hook() {
     // for a heartbeat there before it signs in.
     g_now += 30'000;
     wants(update("Too early"));
-    g_presence.over();
+    g_presence.over(g_now);
     ok("a new connection at the same address: nothing before its sign-in", phoenix(ws, kBeat) == V{kBeat});
     phoenix(ws, "{\"op\":6,\"d\":{\"token\":\"made-up_VALUE.123\"}}");
     ok("... nor before RESUMED", phoenix(ws, kBeat) == V{kBeat});
@@ -283,6 +329,8 @@ int main(int argc, char** argv) {
         return !off;
     }
     the_holder();
+    an_older_answer();
+    one_that_discord_refuses();
     the_hook();
     printf("%d/%d passed\n", total - fails, total);
     return fails != 0;

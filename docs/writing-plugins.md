@@ -637,6 +637,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   plugin starts or stops, when one of its options changes, and after a sign-in. After Discord's start it waits for
   Phoenix's first presence (about a minute), as only that says whether you are invisible. Linux only so far: elsewhere
   `canRefreshPresence()` is false, and the change shows with the next presence Phoenix sends.
+  Discord can end the connection for an activity with something wrong in it (a word where a number belongs). When
+  that happens three times in a row right after such an update, Cinder sends none until Discord is started again, and the log says so.
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),

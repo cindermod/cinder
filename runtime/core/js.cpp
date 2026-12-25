@@ -2589,19 +2589,33 @@ void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t 
     accounts_changed();
     if (op == 1) name_connection();
 }
+// A connection ended: whether it was one too many that did right after a presence of Cinder's.
+static void presence_ended() {
+    if (!g_presence_on || !g_presence.given_up() || !g_presence_on.exchange(false)) return;
+    vp_log("gateway out: the connection ended three times right after a presence update of Cinder's own: no more of them until Discord "
+           "is started again. A plugin may have put something in there that Discord doesn't take");
+    cinder_health("gateway", "own presence", false, "Discord ended the connection after it, three times");
+}
 void cinder_js_gateway_closed(const void* ws) {
-    g_presence.closed(ws);
+    g_presence.closed(ws, plat::now_ms());
+    presence_ended();
     g_connections.closed(ws, plat::now_ms());
     accounts_changed();
 }
 void cinder_js_presence_on(bool on) { g_presence_on = on; }
 void cinder_js_presence_sent(const void* ws, int op, std::string_view made, std::string_view out) {
-    if (g_presence_on) g_presence.sent(ws, op, made, out, plat::now_ms());
+    if (!g_presence_on) return;
+    if (g_presence.sent(ws, op, made, out, plat::now_ms())) post([] { call_cinder("presenceUp", {}); });
+    if (op != 3) presence_ended();
 }
 bool cinder_js_presence_take(const void* ws, std::string* frame) {
     return g_presence_on && g_presence.waits() && g_presence.take(ws, g_connections.may_change(plat::now_ms()) != 0, plat::now_ms(), frame);
 }
-void cinder_js_gateway_over() { if (g_presence_on) g_presence.over(); }
+void cinder_js_gateway_over() {
+    if (!g_presence_on) return;
+    g_presence.over(plat::now_ms());
+    presence_ended();
+}
 bool cinder_js_presence_waits() { return g_presence_on && g_presence.waits(); }
 void cinder_js_presence_lost() {
     g_presence.lost();

@@ -93,6 +93,8 @@ int main() {
     ok("a heartbeat's answer begins no connection", g_over == 0);
     run(R"({"t":null,"s":null,"op":10,"d":{"heartbeat_interval":41250}})", false);
     ok("HELLO does", g_over == 1);
+    run(R"({"t":null,"s":null,"op":9,"d":false})", false);
+    ok("an invalid session too: the next command Discord takes is a sign-in", g_over == 2);
 
     // Phoenix can check a frame twice; two accounts' READYs can have the same number and size.
     auto ready = [](const char* id, const char* end) { return std::string(R"({"t":"READY","s":1,"op":0,"d":{"v":9,"user":{"id":")") + id + R"("},"session_id":"abc)" + end + "\"}}"; };

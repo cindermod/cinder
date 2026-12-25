@@ -64,7 +64,8 @@ void cinder_js_presence_on(bool on);
 void cinder_js_presence_sent(const void* ws, int op, std::string_view made, std::string_view out);
 bool cinder_js_presence_take(const void* ws, std::string* frame);
 void cinder_js_presence_lost();
-// The gateway connection ended, or a new one began (HELLO): no presence of Cinder's own until its READY or RESUMED.
+// The gateway connection ended, a new one began (HELLO), or its session is invalid: no presence of Cinder's own until the
+// next READY or RESUMED.
 void cinder_js_gateway_over();
 // Whether one waits for Phoenix's next command.
 bool cinder_js_presence_waits();
