@@ -881,6 +881,8 @@ export default function Install() {
               <p>It restores the launch entries it changed and removes Cinder and its copies of Discord.</p>
             </On>
             <On systems="linux">
+              <h3>Regular Discord on Linux</h3>
+              <Option text={cinder + ' --stock'}>Opens Discord once without Cinder. Quit Discord first.</Option>
               <h3>Uninstall on Linux</h3>
               <ol>
                 <li>Export a backup from Cinder settings.</li>
