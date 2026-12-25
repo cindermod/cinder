@@ -68,12 +68,13 @@ https://github.com/Vendicated/DiscordPhoenixPatcher
 The app-access patch follows this project's approach and its list of experiment names. The project's
 package.json names the ISC license.
 
-## @vencord/discord-types (runtime/js/@vencord/discord-types/enums.js)
+## @vencord/discord-types (runtime/js/@vencord/discord-types/enums.js, runtime/types/@vencord/discord-types)
 
 https://github.com/Vendicated/Vencord/tree/main/packages/discord-types
 
 `enums.js` is generated (esbuild) from the package's `enums/` folder: Discord's enums (ChannelType,
-MessageFlags, ...) as plain objects.
+MessageFlags, ...) as plain objects. `enums.d.ts` has the types of the same enums. The other
+types in `runtime/types/@vencord/discord-types` say what Cinder delivers, with the package's names.
 
 ```
 SPDX-License-Identifier: LGPL-3.0-or-later

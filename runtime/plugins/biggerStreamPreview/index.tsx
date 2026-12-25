@@ -29,7 +29,7 @@ export const handleViewPreview = async ({ guildId, channelId, ownerId }: any) =>
     });
 };
 
-export const addViewStreamContext: NavContextMenuPatchCallback = (children, { userId }: { userId: string | bigint; }) => {
+export const addViewStreamContext: NavContextMenuPatchCallback = (children, { userId }: { userId: string; }) => {
     const stream = ApplicationStreamingStore.getAnyStreamForUser(userId);
     if (!stream) return;
 

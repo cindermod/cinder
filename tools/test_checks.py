@@ -411,6 +411,28 @@ def test_the_slowest_tests_of_a_green_file_are_named(monkeypatch, capsys, tmp_pa
     assert out[0].startswith("ok ") and [x.strip() for x in out[1:]] == lines
 
 
+def test_the_log_says_how_many_of_the_scanner_s_tests_ran(monkeypatch, capsys):
+    one = "running 2 tests\ntest a ... ok\n\ntest result: {}. {} passed; {} failed; {} ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+    said = one.format("ok", 40, 0, 0) + one.format("ok", 1, 0, 2) + one.format("ok", 0, 0, 0)
+    for code, more, line in ((0, "", "41 passed, 0 failed, 2 ignored"), (101, one.format("FAILED", 3, 1, 0), "44 passed, 1 failed, 2 ignored")):
+        monkeypatch.setattr(checks, "start", lambda *a, r=(code, said + more): r)
+        bad, not_run = checks.run(["scanner/tests/query.rs"], 1)
+        assert not_run == [] and bad == (["scanner tests"] if code else [])
+        first = capsys.readouterr().out.splitlines()[0]
+        assert first.startswith("FAILED " if code else "ok ") and first.endswith("scanner tests  " + line)
+    monkeypatch.setattr(checks, "start", lambda *a: (101, "error: could not compile `cinder-scan`\n"))     # no test ran
+    assert checks.run(["scanner/tests/query.rs"], 1)[0] == ["scanner tests"]
+    assert "scanner tests  error: could not compile" in capsys.readouterr().out
+
+
+def test_the_nightly_run_tests_the_scanner_where_linux_maps_are_made():
+    kinds = {name: only.split(",") for name, only in re.findall(r"name: ([\w-]+), os: \S+, only: \"([\w,]+)\"", checks.text(".github/workflows/nightly.yml"))}
+    assert set(kinds) == {"linux-x64", "windows-x64", "windows-arm64", "mac-arm64"} and set().union(*kinds.values()) <= set(checks.KINDS)
+    assert [name for name in kinds if "cargo" in kinds[name]] == ["linux-x64", "windows-x64"]
+    for on in ("linux", "windows"):
+        assert [t for t, kind in checks.tests().items() if kind == "cargo" and checks.why_not(t, kind, on) and t not in checks.ELSEWHERE] == []
+
+
 def test_a_long_output_keeps_the_first_failure():
     said = "first" + "x" * 100000 + "last"
     assert checks.shortened(said).startswith("first") and checks.shortened(said).endswith("last") and len(checks.shortened(said)) < 41000
