@@ -468,11 +468,12 @@ int main() {
     event("READY", {{"user", {{"id", "1"}}}, {"guilds", {{{"id", "g1"}, {"channels", {{{"id", "910"}, {"parent_id", "777"}}, {{"id", "911"}, {"parent_id", "778"}}}}}}}});
     event("GUILD_CREATE", {{"id", "g2"}, {"channels", {{{"id", "912"}, {"parent_id", "777"}}}}, {"threads", json::array()}});
     event("THREAD_CREATE", {{"id", "913"}, {"parent_id", "777"}});
-    for (const char* ch : {"910", "911", "912", "913"}) {
+    for (const char* ch : {"777", "910", "911", "912", "913"}) {
         std::string id = std::string("15") + ch;
         msg_in("MESSAGE_CREATE", ch, id.c_str(), "a");
         msg_in("MESSAGE_UPDATE", ch, id.c_str(), "b");
     }
+    check(entry("777", "15777").is_null(), "ignoreChannels: the channel itself");
     check(entry("910", "15910").is_null(), "ignoreChannels: a channel in an ignored category (READY)");
     check(!entry("911", "15911").is_null(), "ignoreChannels: a channel in another category is logged");
     check(entry("912", "15912").is_null(), "ignoreChannels: a channel in an ignored category (GUILD_CREATE)");
