@@ -242,3 +242,15 @@ def test_the_server_lists_items(monkeypatch, found, pending, args, fine):
     else:
         with pytest.raises(P.PatchError, match="ui_site_rail_item"):
             P.sym_ui_site_rail_item(None)
+
+
+# ---- the message box by its own parts
+
+def test_the_message_box(monkeypatch):
+    ids = {"composer-shaker": {1, 2}, "composer-scroller": {1, 2}, "composer-field": {1, 2}, "ta-attach": {1, 2}}
+    monkeypatch.setattr(P, "_crate_location_funcs", lambda img, crate, path: {1, 3})
+    monkeypatch.setattr(P, "_string_funcs", lambda img, text: ids[text])
+    assert P.sym_composer_render(None) == 1
+    ids["ta-attach"] = {2}
+    with pytest.raises(P.PatchError, match="composer_render"):
+        P.sym_composer_render(None)

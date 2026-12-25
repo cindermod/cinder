@@ -3927,6 +3927,16 @@ def sym_ui_site_rail_item(img):
     return hits.pop()
 
 
+def sym_composer_render(img):
+    """The message box's render, by what only it has together: a Location in chat/composer.rs and the
+    ids of the box's own parts. For a build where the pattern and too many other strings changed
+    (canary 2.0.102219: 21 of the 22 that the anchor rule wants)."""
+    hits = _crate_location_funcs(img, "discord-desktop-chat", "chat/composer.rs")
+    for text in ("composer-shaker", "composer-scroller", "composer-field", "ta-attach"):
+        hits = hits & _string_funcs(img, text)
+    return _one(hits, "composer_render (composer.rs with the message box's parts)")
+
+
 def sym_ui_site_settings_footer(img):
     """The settings footer on Windows. Where the function with its id is no longer the footer itself
     (canary 2.0.102219: a builder with eight arguments, which hands back a node), the footer is the
@@ -9022,6 +9032,7 @@ NATIVE_FALLBACKS = {
     # the setters say which they are, whatever Discord changes inside them
     **{name: (lambda name: lambda img: _win_themes(img)[name])(name) for name in _THEME_NAMES},
     "shown_notice_clear": sym_shown_notice_clear,
+    "composer_render": sym_composer_render,
     "shown_notice_render_ret": sym_shown_notice_render_ret,
     "message_notice_new": sym_message_notice_new,
     "shown_notice_dismiss_click": sym_shown_notice_dismiss_click,
