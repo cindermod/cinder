@@ -3829,7 +3829,9 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
 
 // {"t":"look","id":..,"st":{..},"c":[..], what ui/user_look.cpp reads}: a person's avatar or name as Discord's own
 // element, in a box with the node's style. "c" is Cinder's own still look: drawn where there is no such element, and
-// under a new avatar while Discord loads its pictures, so that the place is never empty.
+// under a new avatar while Discord loads its pictures. Nothing says when it has them, or that it can't get them: a picture
+// that covers the whole avatar stays under it for good, so that the place is never empty. One that can be seen through, and
+// a decoration, would shine through the moving one, so they go after a moment.
 int g_tree_moving = 0;                 // in this tree
 constexpr int kTreeMovingMost = 24;    // more of them stand still
 void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
@@ -3848,11 +3850,15 @@ void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(ui
     }();
     if (!named || id.empty() || !user_look_element(n, moves, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
     g_tree_moving++;
+    const float size = n.value("size", 0.0f);
+    const bool face = !early && n.value("k", std::string()) == "avatar" && n.contains("c") && n["c"].is_array() && !n["c"].empty() &&
+                      inline_image_solid(n.value("face", std::string()), size, size, size / 2);
     if (early) build_tree(out, n, depth, click);
+    else if (face) build_tree(out, nlohmann::json{{"st", st}, {"c", nlohmann::json::array({n["c"][0]})}}, depth, click);
     else { column(out, 0); tree_style(out, st); }
     DivBuf own, t;
     column(own, 0);
-    if (early) tree_style(own, nlohmann::json{{"pos", 1}, {"inset", {0, nullptr, nullptr, 0}}});
+    if (early || face) tree_style(own, nlohmann::json{{"pos", 1}, {"inset", {0, nullptr, nullptr, 0}}});
     // Discord calls the parts of every avatar the same ("face", "decoration") and keeps under those names which frame each is
     // at: the box around it tells them apart, by what they show
     uint8_t* inter = *(uint8_t**)(own.b + 8);
