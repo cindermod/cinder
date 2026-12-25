@@ -1167,9 +1167,8 @@ def test_an_older_release_takes_its_own_entries():
             assert entries() == (both if rc else []), rc
 
 
-def test_status_names_a_release_that_was_taken_back():
-    h = updated_home()
-    take_back(h)
+def status_of(h):
+    """The lines of `cinder --status` about updates: the first, and the one under it."""
     saved = linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running, linux.runtime_load_problem, linux.folder_problem
     linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired = (lambda p, r: "0" * 64), (lambda p: DISCORD), (lambda p: False)
     linux.discord_running, linux.runtime_load_problem, linux.folder_problem = (lambda p: False), (lambda p: None), (lambda r: None)
@@ -1179,7 +1178,41 @@ def test_status_names_a_release_that_was_taken_back():
     finally:
         (linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running, linux.runtime_load_problem,
          linux.folder_problem) = saved
-    assert "Cinder 0.15.0 was taken back: " + WHY in out.getvalue(), out.getvalue()
+    lines = out.getvalue().splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith("  updates "))
+    return re.sub(r", checked [0-9TZ:-]+", "", lines[at]), "".join(line.strip() for line in lines[at + 1:at + 2] if line.startswith("       "))
+
+
+def test_status_names_a_release_that_was_taken_back_once():
+    h = updated_home()
+    take_back(h)
+    assert status_of(h) == (f"  updates    auto: Cinder 0.15.0 was taken back: {WHY}; waiting for a newer release or Discord build", "")
+
+
+def test_status_says_once_why_an_install_failed_and_when_the_next_try_is():
+    now = time.time()
+    h = staged_home()
+    h.install_rc = 4
+    h.apply(now=now)
+    clock = time.strftime("%H:%M", time.localtime(now + LU.RETRY_EVERY))
+    why = "the install of Cinder 0.15.0 was rolled back: its install exited with 4"
+    assert status_of(h) == (f"  updates    auto: Cinder 0.15.0 is tried again at the first start after {clock}", why)
+    U.update_state(h.paths, lambda st: st.update(error="could not read the release manifest: no network"))
+    assert status_of(h) == (f"  updates    auto: Cinder 0.15.0 is tried again at the first start after {clock}; could not read the release manifest: no network", why)
+    U.update_state(h.paths, lambda st: st.update(error=None, retry_after=now - 1))     # that time has come
+    assert status_of(h) == ("  updates    auto: Cinder 0.15.0 is downloaded: it goes in at the next start", why)
+    U.update_state(h.paths, lambda st: st.update(retry_after=now + 1000))
+    for mode in ("off", "notify"):                                         # (nobody has said yes to it)
+        U.write_json(h.paths.config, {"updates": mode})
+        assert mode in status_of(h)[0] and "tried again" not in status_of(h)[0]
+    U.write_json(h.paths.config, {"updates": "auto"})
+    for n in range(1, LU.APPLY_TRIES):
+        h.apply(now=now + n * 10000)
+    assert status_of(h) == ("  updates    auto: Cinder 0.15.0 could not be installed 3 times (its install exited with 4); "
+                            "waiting for a newer release or Discord build", "")
+    h.tick(Web(), now=now + 10 * LU.CHECK_EVERY)
+    line, more = status_of(h)
+    assert "up to date" not in line and line.count("exited with 4") == 1 and line.endswith("or Discord build") and not more, (line, more)
 
 
 def test_update_now_during_a_background_download_does_not_replace_the_active_stage():

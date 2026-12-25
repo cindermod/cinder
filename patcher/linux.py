@@ -3327,13 +3327,21 @@ def status(root):
                     "staged": f"Cinder {u.get('latest')} is downloaded: it goes in at the next start",
                     "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
-            print(f"  updates    {mode}: {line}{when}{'; ' + str(u.get('error'))[:140] if u.get('error') else ''}")
             last = u.get("last")
             last = last if isinstance(last, dict) else {}
-            if last.get("crashed"):
-                print(f"             Cinder {last.get('version')} was taken back: {last.get('why', '')}")
-            elif last.get("result") in ("retry", "rolled-back"):
-                print(f"             the install of Cinder {last.get('version')} was rolled back: {last.get('why', '')}")
+            error, undone = str(u.get("error") or ""), str(last.get("why") or "") if last.get("result") in ("retry", "rolled-back") else ""
+            import linux_update
+            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
+            if u.get("state") == "staged" and goes_in and linux_update.U.held_off(u, u.get("latest"), time.time()):
+                line = f"Cinder {u.get('latest')} is tried again at the first start after {time.strftime('%H:%M', time.localtime(float(u['retry_after'])))}"
+            if undone and undone in error and last.get("result") == "retry":
+                error = ""   # (the line below says it)
+            elif error and u.get("state") == "idle":   # (up to date it is not)
+                line, error = error[:200], ""
+            print(f"  updates    {mode}: {line}{when}{'; ' + error[:140] if error else ''}")
+            if undone and undone not in line:
+                print(f"             {'' if last.get('crashed') else 'the install of '}Cinder {last.get('version')} was "
+                      f"{'taken' if last.get('crashed') else 'rolled'} back: {undone}")
     if runs and ok and runs != os.path.realpath(ph):
         print(f"  running    yes, still Discord {linux_official.version(runs)}: close Discord to go to {linux_official.version(ph)}")
     else:
