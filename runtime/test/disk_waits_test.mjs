@@ -27,6 +27,6 @@ ok("Reload Themes reads it on a thread", /start_thread\([^]*load_all\(\)/.test(b
 ok("the log viewer reads the log on a thread", /start_thread\([^]*logv_load\(\)/.test(body(page, "void logv_load_soon()")) && [...page.matchAll(/\blogv_load\(\);/g)].length === 1);
 // Whoever ends Discord from here writes what still waits: the settings, the plugins' data and the log's last lines.
 const ends = files.flatMap(f => [...source(f).matchAll(/\n([^\n]*)\n([^\n]*)\n([^\n]*)\n *(?:_exit\(0\)|TerminateProcess\(GetCurrentProcess\(\), 0\));/g)].map(m => [f, m.slice(1).map(l => l.trim())]));
-ok("Discord is ended in five places", ends.length === 5, JSON.stringify(ends));
+ok("Discord is ended in six places", ends.length === 6, JSON.stringify(ends));
 check("each of them writes everything first", ends.filter(([, l]) => l.join(" ") !== "cinder_settings_flush(); cinder_files_flush(); cinder_log_flush();"), []);
 done();

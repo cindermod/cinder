@@ -7,7 +7,7 @@ import struct
 
 HERE = Path(__file__).resolve().parent
 SITE = 'https://cinder.inimi.dev'
-HIDDEN = {'admin.html', '404.html', '_not-found.html'}
+HIDDEN = {'admin.html', 'guide.html', '404.html', '_not-found.html'}
 ALT = 'The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. '
 PICTURES = {   # pictures.mjs draws them, with these words
     'og': 'Plugins for Discord Phoenix', 'og-plugins': 'All the plugins in one list',

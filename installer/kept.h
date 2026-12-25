@@ -138,4 +138,15 @@ bool goes(const Discord& d, const std::wstring& home) {
            found.size() == 1 && in(found[0], d.folder) == kYes && in(d.folder, found[0]) == kYes;
 }
 
+// Whether the one in `home`\phoenix only stands in for Discord's own app (launcher/cinder.py renewed_source). Nothing opens it
+// without Cinder, so it goes with every uninstall, also when the settings stay. cfg: launcher.json's text. own: Discord's own app is
+// here too.
+bool stands_in(const std::wstring& home, const std::string& cfg, bool own) {
+    if (!own || !json_string(cfg, "source").empty()) return false;
+    size_t from, to;
+    if (json_member(cfg, "own_app", &from, &to) && cfg.substr(from, to - from) == "true") return true;
+    DWORD mark = GetFileAttributesW((home + L"\\phoenix\\.cinder-renewed").c_str());
+    return mark != INVALID_FILE_ATTRIBUTES && !(mark & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 }  // namespace kept

@@ -117,8 +117,8 @@ export default function Home() {
               put your name.
             </p>
             <p>
-              The developer guide goes through it line by line, and you can test it without opening Discord. An
-              interactive course is on its way there.
+              The developer guide goes through it line by line, and you can test it without opening Discord. Or
+              learn it step by step in the <a href="/learn">interactive course</a>.
             </p>
             <a className="big-button" href="/developers">
               Start with the guide

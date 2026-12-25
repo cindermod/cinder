@@ -86,11 +86,28 @@ const rawRecipients = {
 };
 function giveMethods(to, methods) { for (const name in methods) to[name] ??= methods[name]; }
 
+// Fields of Discord's user objects made from the raw ones when they are read, as few people have them. The setters take
+// what a copy of a user brings along, which says nothing new.
+const withSku = o => o && o.skuId === undefined && o.sku_id !== undefined ? { ...o, skuId: o.sku_id } : o ?? null;
+const lookFields = {
+    displayNameStyles: { get() { return this.display_name_styles ?? null; } },
+    nameplate: { get() { return withSku(this.collectibles?.nameplate); } },
+    primaryGuild: {
+        get() {
+            const g = this.primary_guild ?? this.clan;
+            return g ? { tag: g.tag, badge: g.badge, identityEnabled: g.identity_enabled ?? g.identityEnabled, identityGuildId: g.identity_guild_id ?? g.identityGuildId } : null;
+        },
+    },
+};
+for (const field of Object.values(lookFields)) Object.assign(field, { set() { }, enumerable: true, configurable: true });
+
 // Gives a raw user what Discord's user objects have, without storing it.
 export function asUser(user) {
     if (!user?.id) return undefined;
     user.globalName = user.global_name ?? user.globalName ?? null;
-    user.avatarDecorationData = user.avatar_decoration_data ?? user.avatarDecorationData;
+    // (null: they took it off)
+    user.avatarDecorationData = withSku(user.avatar_decoration_data === undefined ? user.avatarDecorationData : user.avatar_decoration_data);
+    if (!Object.getOwnPropertyDescriptor(user, "displayNameStyles")?.get) Object.defineProperties(user, lookFields);
     user.tag = user.discriminator && user.discriminator !== "0" ? `${user.username}#${user.discriminator}` : user.username;
     giveMethods(user, userMethods);
     return user;

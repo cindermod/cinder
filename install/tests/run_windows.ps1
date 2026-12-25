@@ -352,8 +352,8 @@ Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, '
     '(Windows 10: Settings > Apps > Apps & features > Cinder)')
 Lacks 'win-replace' @('can get past', "can't change that")   # not known on this build: it tells you afterwards
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
-Has 'win-no-phoenix' @($noAccess, "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
-    "Download Discord's new app from Discord", "Set up Discord's new app", "Log in once in Discord's new app",
+Has 'win-no-phoenix' @($noAccess, "download Discord's new desktop app from Discord (", "Discord will ask you to sign in once.",
+    "Download Discord's new app from Discord", "Set up Discord's new app", "Sign in once in Discord to finish setup.",
     'be in your Start Menu as "Discord", and open Discord links', 'Add Discord with Cinder to the Start Menu', 'Open Discord from the Start Menu.')
 Lacks 'win-no-phoenix' @('regular Discord', 'open whenever you open Discord', 'as always', 'gives it', 'Make Discord open with Cinder')
 Has 'win-alongside' @('Your regular Discord keeps working either way.', 'be its own app in your Start Menu', 'Add Cinder to the Start Menu',

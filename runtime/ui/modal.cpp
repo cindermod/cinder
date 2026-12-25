@@ -309,7 +309,9 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     // A tree that faulted is not built again in the frames until its modal is closed.
     if (!key.empty() && !g_broken.count(key)) tree = ui_inject_slot("modal:" + key);
     native_tree_set_context(app, window);   // text inputs in the modal
+    native_tree_set_window(tree ? &key : nullptr);
     int built = tree ? build_tree_guarded(tree.get(), out) : 0;
+    native_tree_set_window(nullptr);
     native_tree_set_context(nullptr, nullptr);
     if (built == 1) { say_drawn(id); return out; }
     // An empty box over Discord helps nobody: this modal is closed, and the plugin hears of it as of
@@ -372,6 +374,18 @@ void close_now(const std::string& key) {
     // The poll reports it closed once Phoenix has released the modal.
 }
 
+// Tells the native pages and JS that the modal of key is closed, unless another one of that key is open
+// or about to be: a modal's close is noticed up to 250 ms late (poll), after the next one's open. UI
+// thread, g_mu not held.
+void report_closed(const std::string& key) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (modal_key_in_use(g_open_modals, g_requests, key)) return;
+    }
+    native_page_modal_closed(key);
+    if (g_closed_listener) g_closed_listener(key);
+}
+
 // Modals whose backing entity is gone were closed (by Cinder or by Phoenix): report them.
 void poll() {
     std::vector<std::string> closed;
@@ -385,18 +399,12 @@ void poll() {
         }
         if (g_open_modals.empty()) stop_poll();
     }
-    for (auto& k : closed) {
-        native_page_modal_closed(k);
-        if (g_closed_listener) g_closed_listener(k);
-    }
+    for (auto& k : closed) report_closed(k);
 }
 
 // An open request that could not be carried out: reported as a modal that closed, so the plugin
 // card that asked for it (native_page) and JS do not think it is open. UI thread, g_mu not held.
-void closed_unopened(const std::string& key) {
-    native_page_modal_closed(key);
-    if (g_closed_listener) g_closed_listener(key);
-}
+void closed_unopened(const std::string& key) { report_closed(key); }
 
 // Runs the queued requests (UI thread, between frames).
 void drain() {
@@ -456,8 +464,8 @@ void drain() {
 #ifdef _WIN32
 // A wheel over an open modal moves its body's scroll offset, but Phoenix's settings views are
 // cached and nothing repaints them, so the body looks stuck until something else redraws. (Linux
-// sees the offset change from its frame hook, native_page_modal_scroll_stale; Windows has no
-// scroll handle symbols.) Typing into a text field in a modal has the same problem: the field's
+// sees the offset change from its frame hook, native_page_modal_scroll_stale; on Windows the poll timer
+// asks that, for a scrollbar the last build couldn't place yet: the first layout's sizes.) Typing into a text field in a modal has the same problem: the field's
 // text changes, but the cached view isn't redrawn until the next mouse move. So while a modal is
 // open, each wheel or key message on Phoenix's UI thread asks for one redraw, coalesced: it is
 // posted after the message, so gpui has applied the scroll or the keystroke by then.
@@ -505,7 +513,11 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
         if (GetTickCount64() >= g_click_until || !g_modal_open.load(std::memory_order_relaxed)) KillTimer(hwnd, kClickTimer);
         return 0;
     }
-    if (m == WM_TIMER && wp == kPollTimer) { poll(); return 0; }
+    if (m == WM_TIMER && wp == kPollTimer) {
+        poll();
+        if (g_modal_open.load(std::memory_order_relaxed) && native_page_modal_scroll_stale()) refresh_open_modal(hwnd);
+        return 0;
+    }
     if (m == WM_TIMER && wp == kRetryTimer) { KillTimer(hwnd, kRetryTimer); PostMessageW(hwnd, kMsgWork, 0, 0); return 0; }
     return DefWindowProcW(hwnd, m, wp, lp);
 }

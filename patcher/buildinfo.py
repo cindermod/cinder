@@ -56,7 +56,7 @@ DEFAULT_RUNTIME = (runtime_in(os.path.dirname(sys.executable)) if FROZEN
 # Every patcher source a Windows build depends on: a change to any of them makes builds stale.
 # installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
 PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
-                 "anchor_rules.py", "native_anchors.py")
+                 "anchor_rules.py", "native_anchors.py", "look_elements.py")
 # What finds Discord's functions on the Mac. A signed Mac map is only taken when exactly these made it
 # (mac_finders_hash), so a change to one of them sends every Mac back to scanning until there are new maps.
 MAC_FINDERS = ("mac_symbols.py", "macho.py", "native_anchors.py", "mac_ui_symbols.py")
