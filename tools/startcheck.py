@@ -59,7 +59,7 @@ LINES = {
     "linux": {
         "gateway": (hooks("gateway_on_message", "gateway_ws_next", "ws_buffer_frame_a", "ws_buffer_frame_b"),
                     ("hook gateway_utf8: not in symbol map", "GOT slot does not hold from_utf8", "injection off", "outgoing rewrites off",
-                     "no instant delivery", "instant delivery off")),
+                     "no instant delivery", "instant delivery off", "no presence updates of Cinder's own")),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
         "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF),
         "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),

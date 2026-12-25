@@ -256,10 +256,21 @@ static bool decode_one(void* transport, const std::string* f, uint64_t a5, uint6
     return ok;
 }
 
+// Each heartbeat puts off Phoenix's next one, and with it the check that Discord still answers. So one is only asked for
+// (kAskHeartbeat) once something came since the last, else a dead connection could stay up as long as presences go out.
+static std::atomic<bool> g_heard{true}, g_beat_held{false};
+static bool beat_now() {
+    if (!cinder_js_presence_waits()) return false;   // its connection is over, or Phoenix sent something meanwhile
+    if (g_heard.exchange(false)) return true;
+    g_beat_held = true;   // with Discord's next message
+    return false;
+}
+
 static void drain_injected(void* transport, uint64_t a5, uint64_t a6) {
     std::deque<std::string> q;
     { std::lock_guard<std::mutex> lk(g_inject_mu); q.swap(g_inject_queue); }
     for (std::string& f : q) {
+        if (f == kAskHeartbeat && !beat_now()) continue;
         const std::string* kept;
         {   // the decoded event may borrow from the text, so it lives in the same ring as rewrites
             kept = cinder_gateway_keep(std::move(f));
@@ -352,6 +363,8 @@ static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
     if (!g_gw_poll || ret < g_gw_poll || ret > g_gw_poll + 0x20000) return r;   // another stream
     capture_waker(cx);
     int64_t* q = (int64_t*)out;
+    // A Message result without a message: -1 is the socket's error, -2 its end (a new connection may get its address).
+    if (q[0] == g_ws_message && ((int32_t)q[1] == -1 || (int32_t)q[1] == -2)) cinder_js_gateway_over();
     if (q[0] != kWsPending || !inject_pending()) return r;
     if (g_empty_sent && GetTickCount64() - g_empty_at < 5000) return r;          // one in flight
     q[0] = g_ws_message; q[1] = kMsgBinary;                     // Ready(message: Binary(Vec { cap, ptr, len }))
@@ -363,6 +376,13 @@ static void* __fastcall ws_next_hook(void* out, void* stream, void* cx) {
 
 static void* __fastcall on_message_hook(void* out, void* transport, void* r8, size_t nbytes, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8) {
     g_n_on_message.fetch_add(1, std::memory_order_relaxed);
+    if (r8 != (void*)kEmptyMessage) {
+        if (!g_heard.load(std::memory_order_relaxed)) g_heard = true;
+        if (g_beat_held.load(std::memory_order_relaxed) && g_beat_held.exchange(false)) {
+            std::lock_guard<std::mutex> lk(g_inject_mu);
+            g_inject_queue.push_back(kAskHeartbeat);
+        }
+    }
     if (inject_pending() && g_decode_text) drain_injected(transport, a5, a6);
     if (r8 == (void*)kEmptyMessage) {   // ours (see ws_next_hook): nothing of its own to decode
         g_empty_sent = false;

@@ -72,7 +72,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | CrashHandler | 🚫 | Utility plugin for handling and possibly recovering from crashes without a restart | React crash recovery |
 | CustomCommands | ✅ | Allows you to create custom slash commands / tags | Vencord's tags as slash commands, /tags create dialog; checked live |
 | CustomIdle | ⚠️ | Allows you to set the time before Discord goes idle (or disable auto-idle) | Windows: your minutes (0: never) go into Phoenix's idle timer; a short time also starts phone notifications earlier. Linux and macOS: only 0. No "remain in idle". The timer is not checked live yet |
-| CustomRPC | ⚠️ | Add a fully customisable Rich Presence (Game status) to your Discord profile | Activity added to your presence; shows at the next presence update |
+| CustomRPC | ⚠️ | Add a fully customisable Rich Presence (Game status) to your Discord profile | Activity added to your presence. A change shows at once on Linux (checked against a pretend Discord), elsewhere at the next presence update |
 | Dearrow | ✅ | Makes YouTube embed titles and thumbnails less sensationalist, powered by Dearrow | YouTube embeds get DeArrow's title and thumbnail; Vencord's button is a message menu item (Restore Original / Dearrow) |
 | Decor | ❌ | Create and use your own custom avatar decorations, or pick your favorite from the presets. | Triage: external decoration assets; Phoenix draws Discord CDN ones only |
 | DevCompanion | 🚫 | Dev Companion Plugin | Vencord dev tooling |
@@ -128,7 +128,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | MessagePopoverAPI | 🧩 | API to add buttons to message popovers. | Covered by the message context menu (no hover bar buttons) |
 | MessageUpdaterAPI | 🧩 | API for updating and re-rendering messages. | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
 | MoreQuickReactions | ❌ | Increases the number of reactions available in the Quick React hover menu | Triage 2026-12-19: on 2.0.101989 the hover bar draws whatever reactions its props hold; the list comes from a selector (hover_bar::quick::HoverQuickReactions) reached only through the selector machinery's vtables, and no count limit was found near it |
-| MusicRichPresence | ⚠️ | Rich Presence for Last.FM/Listenbrainz | Song added to your presence; a new one shows at the next presence update, as with CustomRPC. Last.fm only with your own API key. Not checked live yet |
+| MusicRichPresence | ⚠️ | Rich Presence for Last.FM/Listenbrainz | Song added to your presence; a new one shows as with CustomRPC. Last.fm only with your own API key. Not checked live yet |
 | MutedServersActivityBadge | ❌ | Keeps the servers activity badge visible even when server is muted. | Triage: server list render condition |
 | MutualGroupDMs | ✅ | Shows mutual group dms in profiles | Ported |
 | NewGuildSettings | ✅ | Automatically mute new servers and change various other settings upon joining | Ported |
@@ -241,7 +241,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 |---|:-:|---|
 | Windows (x64) | ✅ | Main platform: plugin statuses above are for Windows unless the note says otherwise |
 | macOS (arm64) | ⚠️ | Installer, gateway, REST, settings pages, chat bar buttons, decorations, message menu, toasts and notices work. Stubbed for now (`runtime/platform/mac/unported_mac.cpp`): themes, modals, reading or writing the message box draft, MessageClickActions' click position, menus opened by plugins, images inside text |
-| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events and rewrites, events a plugin makes up show at once (checked against a pretend Discord), REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405), copying and web links through Phoenix's own functions, notifications and file dialogs through the desktop's (not checked live yet). Not yet: plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
+| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events and rewrites, events a plugin makes up show at once and Cinder's own presence updates (both checked against a pretend Discord), REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405), copying and web links through Phoenix's own functions, notifications and file dialogs through the desktop's (not checked live yet). Not yet: plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
 | Windows (arm64) | 🚧 | In progress. Patch maps from the mac arm64 finders and win arm64 locators (63 symbols on stable 2.0.101989, every required one) with ARM64 entry-loader and crash-reports-off edits, and a runtime that builds for ARM64 ([docs/building.md](docs/building.md)). Not yet: its hooks into Discord, the installer, a run on a device |
 | macOS (Intel x64) | ➖ | Planned. Not started |
 | Linux (arm64) | ➖ | Planned. Not started |
@@ -342,7 +342,7 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Issue | Status | Notes |
 |---|:-:|---|
 | Toasts on Windows 2.0.101652 | 🚧 | `showToast` reaches Phoenix's toast function without an error, but nothing shows (Phoenix's own "Copy Message Link" shows none either); being looked into |
-| Sending our own presence | ⌛ | Cinder only changes the presence updates Discord sends, so CustomRPC's and MusicRichPresence's changes show with the next one |
+| Sending our own presence | ⌛ | Linux: Cinder sends one right after a plugin changed what it adds or hides (checked against a pretend Discord, not live yet). Windows and macOS: CustomRPC's and MusicRichPresence's changes show with the next one Discord sends |
 
 ## Keeping this up to date
 

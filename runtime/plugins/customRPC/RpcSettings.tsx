@@ -11,6 +11,7 @@
  * Vencord shows above the settings are at the top of the editor.
  */
 
+import { canRefreshPresence } from "@api/Gateway";
 import { isPluginEnabled } from "@api/PluginManager";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
@@ -63,8 +64,8 @@ function debounce(fn: () => void, ms = 300) {
     return () => { clearTimeout(timer); timer = setTimeout(fn, ms); };
 }
 
-// Vencord waits 300 ms. A change shows at the next presence update on Cinder anyway, so it waits
-// for typing to stop: an image link is sent to Discord once, not once per half-typed link.
+// Vencord waits 300 ms. Cinder waits for typing to stop: an image link is sent to Discord once, not once per
+// half-typed link, and so is the presence.
 const updateRPC = debounce(() => {
     if (isPluginEnabled(CustomRPCPlugin.name)) {
         setRpc();
@@ -277,7 +278,8 @@ export function RPCSettings() {
                 <Heading>Warning</Heading>
                 <Paragraph>You can't see your own buttons on your profile, but everyone else can see them fine.</Paragraph>
                 <Paragraph>Some weird unicode text ("fonts" 𝖑𝖎𝖐𝖊 𝖙𝖍𝖎𝖘) may cause the rich presence to not show up, try using normal letters instead.</Paragraph>
-                <Paragraph>On Cinder, changes show at your next presence update: when Discord connects, when you change your status, or when a game starts or stops.</Paragraph>
+                {!canRefreshPresence() && <Paragraph>On this system, changes show at your next presence update: when Discord connects, when you change your status, or when a game starts or stops.</Paragraph>}
+                {canRefreshPresence() && <Paragraph>After Discord starts, it can take a minute or so until your activity shows. Later changes show at once.</Paragraph>}
             </Card>
 
             <Heading>Profile</Heading>

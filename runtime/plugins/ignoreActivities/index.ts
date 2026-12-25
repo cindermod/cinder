@@ -122,7 +122,7 @@ export default definePlugin({
     authors: [Devs.Nuckyz, Devs.Kylie],
     privacy: [],
     security: [],
-    description: "Ignore activities from showing up on your status ONLY. Pick which ones by type, application id or name below. When Discord connects before this plugin is ready, others see no activity of yours until the next one starts or your status changes.",
+    description: "Ignore activities from showing up on your status ONLY. Pick which ones by type, application id or name below. When Discord connects before this plugin is ready, others see no activity of yours at first: on Windows and macOS until the next one starts or your status changes, on Linux until the plugin is ready and Discord has sent your status once.",
     tags: ["Activity", "Privacy", "Customisation"],
     settings,
     protects: ["activities"],   // a presence it couldn't check goes out without activities

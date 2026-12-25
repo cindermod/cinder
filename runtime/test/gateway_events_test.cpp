@@ -17,6 +17,9 @@ static const std::string V = "made-up_VALUE.123";
 static std::string g_asked, g_event, g_type, g_put;   // what JavaScript got, the event's name, what a plugin changes
 static bool g_rewrites = false;
 
+static int g_over = 0;   // how often a new connection was said to begin
+void cinder_js_gateway_over() { g_over++; }
+
 static std::string g_log;
 void vp_log(const char* format, ...) {
     char line[2000];
@@ -85,6 +88,11 @@ int main() {
     ok("no clear name: only Phoenix gets it", run(two, true) == two && g_asked.empty() && g_event.empty(), g_event);
     const std::string message = R"({"t":"MESSAGE_CREATE","op":0,"d":{"content":"\"t\":\"READY\""}})";
     ok("other events: one text for both", run(message, true) == g_event && g_type == "MESSAGE_CREATE" && g_event.find("\"x\":1") != std::string::npos, g_event);
+
+    run(R"({"t":null,"s":null,"op":11,"d":null})", false);
+    ok("a heartbeat's answer begins no connection", g_over == 0);
+    run(R"({"t":null,"s":null,"op":10,"d":{"heartbeat_interval":41250}})", false);
+    ok("HELLO does", g_over == 1);
 
     // Phoenix can check a frame twice; two accounts' READYs can have the same number and size.
     auto ready = [](const char* id, const char* end) { return std::string(R"({"t":"READY","s":1,"op":0,"d":{"v":9,"user":{"id":")") + id + R"("},"session_id":"abc)" + end + "\"}}"; };

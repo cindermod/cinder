@@ -382,6 +382,24 @@ Linux, 2.0.102204. In `cindercore.log`: `hook gateway_ws_next: MH_OK`, and no "n
 3. Switch the network off and on, wait until Discord is connected again, and do step 1 again.
 4. Leave Discord running for an hour. It stays connected: no "Connecting" screen that wasn't there without Cinder.
 
+## Cinder's own presence updates (Linux)
+
+Linux, 2.0.102204, with CustomRPC set up and Discord's "Share your detected activities" on. The other account has
+your profile open.
+1. Turn CustomRPC on: the activity shows for the other account within a few seconds. The log has
+   `gateway out: a presence update of Cinder's own (#1)`.
+2. Change its text: the new one shows. Turn it off: it goes.
+3. Change your status by hand (idle, then online): the activity stays, once, and the status is right.
+4. Restart Discord with CustomRPC on: the activity is there within about two minutes, without touching anything (Cinder waits
+   for the first presence Discord sends itself). Write down how long it took.
+5. With a game running, turn GameActivityToggle on and "Show the game" off: the game goes for the other account at
+   once; on again: it is back.
+6. Change the text eight times quickly: the last one shows within 20 seconds, and Discord doesn't reconnect (no new
+   `gateway: READY` or `RESUMED` in the log).
+7. Go invisible: the other account sees you offline, also after a change of the text.
+8. Pull the network for three minutes and change the text every few seconds meanwhile: Discord notices that it is offline as
+   it does without Cinder, and signs in again when the network is back. The last text shows then.
+
 ## Redraws in Cinder's own windows (Linux)
 
 Linux, 2.0.101989. Don't switch windows during the steps: focusing Discord redraws everything, which

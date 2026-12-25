@@ -21,8 +21,9 @@
  * Devs.blahajZip, Devs.archeruwu).
  *
  * Vencord hands the activity to Discord with LOCAL_ACTIVITY_UPDATE, and Discord sends it. Phoenix has
- * no such event, so, like CustomRPC, the activity is added to the presence Phoenix sends itself.
- * Cinder sends none of its own: a new song, or silence, shows at your next presence update.
+ * no such event, so, like CustomRPC, the activity is added to the presence Phoenix sends. For a new song,
+ * or silence, Cinder sends one itself (refreshPresence); where it can't, on Windows and macOS, it shows at
+ * your next presence update.
  *
  * As with Vencord, others see nothing of it while you are invisible, have "Share your detected
  * activities" off, or hide it with IgnoreActivities or GameActivityToggle.
@@ -30,6 +31,7 @@
  * Not ported: reading the Last.fm page without an API key (see lastfm.ts).
  */
 
+import { canRefreshPresence, refreshPresence } from "@api/Gateway";
 import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings, migratePluginSetting, migratePluginSettings } from "@api/Settings";
 import { LinkButton } from "@components/Button";
@@ -251,7 +253,7 @@ function About() {
     const { scrobblerBackend, apiKey, username } = settings.use(["scrobblerBackend", "apiKey", "username", "instanceBaseURL", "instanceAPIBaseUrl"]);
 
     return [
-        <Card>
+        !canRefreshPresence() && <Card>
             <Paragraph>Discord only sends your status when something about it changes, and Cinder adds the song then. So a new song can take a while to show, and the last one can stay after you stop, change something here or turn this off. Changing your status shows it at once.</Paragraph>
         </Card>,
         !username && (
@@ -373,6 +375,7 @@ let interval: ReturnType<typeof setInterval> | undefined;
 const settingsNow = () => JSON.stringify(settings.plain);
 
 function drop() {
+    if (current) refreshPresence();
     current = null;
     currentSettings = currentTrack = "";
 }
@@ -405,6 +408,7 @@ export async function updatePresence() {
             current = activity;
             currentTrack = JSON.stringify(track);
             currentSettings = made;
+            refreshPresence();
         }
         failing = false;
     } catch (e) {
@@ -443,7 +447,11 @@ function hiddenByPlugins(status: unknown) {
 
 function addTo(presence: any) {
     if (!current || !presence || presence.status === "invisible" || !sharing.allowed()) return;
-    if (currentSettings !== settingsNow()) return drop();   // made with settings that changed since
+    if (currentSettings !== settingsNow()) {   // made with settings that changed since
+        drop();
+        updatePresence();
+        return;
+    }
     const others: any[] = Array.isArray(presence.activities) ? presence.activities : [];
     if (settings.store.hideWithActivity && others.some(a => a?.type !== ActivityType.CUSTOM_STATUS)) return;
     if (settings.store.hideWithSpotify && others.some(a => a?.type === ActivityType.LISTENING)) return;
@@ -455,7 +463,7 @@ migratePluginSettings("MusicRichPresence", "LastFMRichPresence");
 migratePluginSetting("MusicRichPresence", "showLastFmLogo", "showLogo");
 export default definePlugin({
     name: "MusicRichPresence",
-    description: "Rich Presence for Last.FM/Listenbrainz. A new song shows when Discord next sends your status",
+    description: "Rich Presence for Last.FM/Listenbrainz. On Windows and macOS, a new song shows when Discord next sends your status",
     tags: ["Activity", "Media"],
     searchTerms: ["lastfm", "LastFMRichPresence"],
     authors: [Devs.Rini, Devs.Ven, Devs.angelcube, Devs.RuiNtD, Devs.blahajZip, Devs.archeruwu],

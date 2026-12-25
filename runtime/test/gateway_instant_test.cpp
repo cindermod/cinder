@@ -3,6 +3,7 @@
 // task only polls again when its waker was called. What Phoenix's functions take and give is as on Linux 2.0.101989.
 #include <windows.h>
 #include "core/seh.h"
+#include "core/gateway.h"
 #include "core/log.h"
 #include <atomic>
 #include <cstdarg>
@@ -39,6 +40,10 @@ const std::string* cinder_gateway_keep(std::string f) {
 }
 std::string cinder_gateway_event_name(const uint8_t*, size_t) { return "TEST"; }
 static std::atomic<unsigned> g_n_on_message{0};
+static bool g_waits = false;   // a presence of Cinder's own
+static int g_over = 0;
+bool cinder_js_presence_waits() { return g_waits; }
+void cinder_js_gateway_over() { g_over++; }
 
 #include "instant.inc"
 
@@ -56,12 +61,13 @@ void* const kWaker[4] = {(void*)clone_task, (void*)wake, (void*)wake_by_ref_task
 void* const kOther[4] = {(void*)clone_other, (void*)wake, (void*)wake_by_ref_task, (void*)drop_task};
 
 constexpr int64_t kText = 2, kTag = 27;
-struct Stream { std::deque<std::string> waiting; };   // what the pretend Discord has sent
+struct Stream { std::deque<std::string> waiting; int64_t ends = 0; };   // what the pretend Discord has sent
 static std::vector<std::string> g_decoded, g_real;
 
 static void* next_message(void* out, void* stream, void*) {
     int64_t* q = (int64_t*)out;
     auto& w = ((Stream*)stream)->waiting;
+    if (const int64_t end = ((Stream*)stream)->ends) { q[0] = kTag; q[1] = end; return out; }
     if (w.empty()) { q[0] = -2; return out; }
     static std::deque<std::string> kept;
     kept.push_back(std::move(w.front()));
@@ -89,6 +95,7 @@ extern "C" __attribute__((noinline, noclone)) int pretend_poll(Stream* s, void**
         memset(q, 0xcc, sizeof q);
         ws_next_hook(q, s, cx);
         if (q[0] == -2) return n;
+        if (q[0] == kTag && (q[1] == -1 || q[1] == -2)) return -1;
         if (q[0] != kTag || q[1] != 3) { check("Ready(Message(Binary))", false); return n; }
         if (q[4] == 0) check("the empty message is one that nobody frees", q[2] == 0 && q[3] != 0);
         int64_t out[4] = {};
@@ -144,6 +151,35 @@ int main() {
     int64_t out[4] = {};
     on_message_hook(out, nullptr, (void*)kEmptyMessage, 0, 0x55, 0x66, 0, 0);
     check("... and the next one after it", g_decoded.back() == "four" && !g_empty_sent);
+
+    // a heartbeat is only asked for while a presence waits for it
+    g_decoded.clear();
+    gateway_inject(kAskHeartbeat);
+    gateway_inject("five");
+    pretend_poll(&discord, a->cx);
+    check("no heartbeat for a presence that isn't there any more", g_decoded == std::vector<std::string>{"five"});
+    g_waits = true;
+    gateway_inject(kAskHeartbeat);
+    pretend_poll(&discord, a->cx);
+    check("... one while it waits", g_decoded.back() == kAskHeartbeat && g_over == 0);
+    g_decoded.clear();
+    gateway_inject(kAskHeartbeat);
+    gateway_inject(kAskHeartbeat);
+    pretend_poll(&discord, a->cx);
+    check("... not a second one while Discord says nothing: Phoenix has to notice a dead connection", g_decoded.empty());
+    discord.waiting = {"ack"};
+    pretend_poll(&discord, a->cx);
+    check("... but as soon as it does, one", g_decoded == std::vector<std::string>{kAskHeartbeat});
+    discord.waiting = {"ack"};
+    pretend_poll(&discord, a->cx);
+    check("... and no more", g_decoded.size() == 1);
+    g_waits = false;
+    for (int64_t end : {-1, -2}) {   // the socket's error, its end
+        discord.ends = end;
+        const int before = g_over;
+        check("the connection ends: said, and handed on", pretend_poll(&discord, a->cx) == -1 && g_over == before + 1);
+    }
+    discord.ends = 0;
 
     // many, from several threads, while the task runs
     g_decoded.clear();

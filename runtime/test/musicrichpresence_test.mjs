@@ -8,11 +8,13 @@ import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 const APP = "1108588077900898414"; // private-check: ok, Vencord's public application
 const stored = new Map(), on = new Set(["MusicRichPresence"]);
 const rest = [];
+let ownAsked = 0;
 let held = null;      // while a list, the settings answers wait in it
 let remote = null, linksFail = false;   // the settings GET answers with; whether Discord takes a link
 const C = bootCinder({
     now: () => Date.now(), pluginEnabled: name => on.has(name),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    canSendPresence: () => true, ownPresence: () => { ownAsked++; return null; },
     rest: (id, method, url, body) => {
         rest.push(`${method} ${url}`);
         let status = 200, out = {};
@@ -361,5 +363,20 @@ on.delete("MusicRichPresence"); C.sync();
 check("plugin off: nothing is added", send(), []);
 on.add("MusicRichPresence"); C.sync();
 check("on again: nothing before the song and the setting are known", send(), []);
+
+// ---- Cinder's own presence update (test/own_presence_test.mjs): asked for when what is added has changed ----
+const refreshes = async () => { ownAsked = 0; const end = Date.now() + 320; while (Date.now() < end) await flush(); C.tick(); return ownAsked; };
+ready(SHARING_ON);
+await flush(); await refreshes();
+answer = plays(track({ name: "Another" }));
+await updatePresence();
+check("a new song: one update", [await refreshes(), send().map(a => a.details)], [1, ["Another"]]);
+await updatePresence();
+check("the same song: none", await refreshes(), 0);
+answer = plays();
+await updatePresence();
+check("the music stops: one", [await refreshes(), send()], [1, []]);
+await updatePresence();
+check("still nothing: none", await refreshes(), 0);
 
 done();

@@ -916,6 +916,7 @@
                     cache.delete(key);
                     N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
                     try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
+                    if (changesPresence(byName.get(s.pluginName))) refreshPresence();
                     refreshHidden(s);
                     return true;
                 },
@@ -1236,6 +1237,7 @@
         for (const h of pluginHooks) try { if (h.start) runAs(p.name, h.start, h, p); } catch (e) { report(`${p.name} start hook`, e); }
         busy.delete(p.name);
         console.info(`plugin ${p.name} started`);
+        if (changesPresence(p)) refreshPresence();
         downCleared(p);
         noteGuarded();
     }
@@ -1247,6 +1249,7 @@
     function stopPlugin(p) {
         stopping.delete(p.name); unreadHeld.delete(p.name);
         if (!p.started) return;
+        const presence = changesPresence(p);
         p.started = false;
         const left = timersOf(p.name);
         busy.add(p.name);
@@ -1255,6 +1258,7 @@
         busy.delete(p.name);
         const n = clearLeft(left);
         console.info(`plugin ${p.name} stopped` + (n ? `; it left ${n} timer(s) running, cleared` : ""));
+        if (presence) refreshPresence();
         noteGuarded();
     }
     function clearLeft(ids) {
@@ -1437,6 +1441,42 @@
     const PRESENCE_SENDS = new Set(["send:2", "send:3"]);
     const guardsSend = (p, type) => !!protects(p.name) && isEnabled(p) && !!handlerOf(p, "gatewaySend", type);
     let heldTold = false;
+
+    // ---- a presence update of Cinder's own ---------------------------------------------------------
+    // What the gatewaySend handlers add or hide is asked for when Phoenix sends a presence. refreshPresence() has it asked
+    // for soon, as something they go by has changed: a song, an option, a plugin that started or stopped. The presence Phoenix
+    // sent last goes through all of them again, and the answer goes out if others don't see just that already
+    // (core/own_presence.h). Several calls make one update, and Discord's limit is kept: a later one waits for its turn.
+    // False on a host that can't (it shows with Phoenix's next one then).
+    const PRESENCE_SOON = 300;
+    let presenceTimer = 0, presenceWanted = false, presenceAsking = false;
+    const canRefreshPresence = () => realFn("canSendPresence") && N.canSendPresence() === true;
+    const changesPresence = p => !!p?.started && !!handlerOf(p, "gatewaySend", "send:3");
+    function refreshPresence() {
+        if (!canRefreshPresence()) return false;
+        if (presenceAsking) return true;   // from a handler that is asked just now
+        presenceWanted = true;
+        if (!timers.has(presenceTimer)) presenceTimer = addTimer(sendOwnPresence, PRESENCE_SOON, false, [], null);
+        return true;
+    }
+    function sendOwnPresence() {
+        if (!presenceWanted || !canRefreshPresence()) return;
+        const own = N.ownPresence();
+        if (!own) return;   // not signed in, or two accounts are connected: presenceUp() comes
+        presenceWanted = false;
+        let text;
+        presenceAsking = true;
+        try { text = globalThis.__cinder.intercept("send:3", own.frame); } finally { presenceAsking = false; }
+        if (text.startsWith("HOLD")) {   // as the core does with Phoenix's own (core/presence_guard.h)
+            const { op, d } = JSON.parse(text.slice(4) || own.frame);
+            text = JSON.stringify({ op, d: { ...d, activities: [] } });
+        }
+        const left = N.sendPresence(own.turn, text || own.frame);
+        if (left === -2) console.warn("presence: what the plugins made of it can't be sent");
+        if (left === 0 || left === -2) return;
+        presenceWanted = true;
+        presenceTimer = addTimer(sendOwnPresence, left > 0 ? left : PRESENCE_SOON, false, [], null);
+    }
     const BIG_FRAME = 1 << 19;   // characters
     // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
     function sendable(d) {
@@ -2660,7 +2700,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, refreshPresence, canRefreshPresence, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
@@ -2695,6 +2735,7 @@
             const d = s?.def?.[key];
             if (!d) return;
             try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
+            if (changesPresence(byName.get(name))) refreshPresence();
             refreshHidden(s);
         },
 
@@ -2929,21 +2970,27 @@
             try { out = whole(); } catch (e) { undo(...by, e); out = changed ? whole() : ""; }
             return held ? "HOLD" + out : out;
         },
+        // Discord takes a presence update from here on (READY, RESUMED), or the accounts changed. A sign-in goes without what a
+        // plugin only adds once it knows the account, so it is asked for now.
+        presenceUp() {
+            if (gatewayInterceptors.get("send:3")?.size || plugins.some(changesPresence)) refreshPresence();
+        },
         // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
         presenceUnchecked() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")), names = who.map(p => p.name).join(", ");
             if (!names) return;
             console.warn(`presence: sent before ${names} could check it`);
-            try { if (realFn("toast")) N.toast(`${shownNames(who)} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
+            const again = refreshPresence() ? "It is checked again now." : "It is checked again with your next change of status or activity.";
+            try { if (realFn("toast")) N.toast(`${shownNames(who)} couldn't check your activity this time, so others may see it. ${again}`, "failure"); } catch { }
         },
         // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
-        // checked; Cinder can't send one by itself yet.
+        // checked: where Cinder can send one that is when the plugin has started, so nothing is said about a late one there.
         presenceHeld() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
             const late = who.filter(p => !p.started);
             const said = late.length ? late : who, names = said.map(p => p.name).join(", ");
             console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
-            if (heldTold || !names) return;
+            if (heldTold || !names || late.length && canRefreshPresence()) return;
             heldTold = true;
             try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${shownNames(said)} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
         },
@@ -3322,6 +3369,7 @@
         afterInterrupt() {
             owner = null;
             waitDepth = 0;
+            presenceAsking = false;
             globalThis.__cinder.currentPlugin = undefined;
             // (a name leaves busy only once its restart is set: cut off in here, the next call finds it)
             for (const name of [...busy]) {

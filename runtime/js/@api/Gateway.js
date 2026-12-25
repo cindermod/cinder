@@ -46,3 +46,11 @@ export function addGatewaySendInterceptor(op, fn) {
     add(key, fn);
     return () => remove(key, fn);
 }
+
+// What your PRESENCE_UPDATE handler adds or hides has changed (a new song): others see it in a moment, without waiting for
+// Phoenix's next presence. The one it sent last goes through all handlers again. Call it as often as you like: several calls
+// make one update, one that says nothing new isn't sent, and Discord's limit is kept. Cinder calls it itself when the plugin
+// starts or stops, when one of its options changes, and after a sign-in. False where Cinder can't (canRefreshPresence):
+// there it shows with the next presence Phoenix sends.
+export const refreshPresence = () => C.refreshPresence();
+export const canRefreshPresence = () => C.canRefreshPresence();

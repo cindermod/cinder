@@ -15,11 +15,10 @@
  * keepSpotifyActivityOnIdle: Vencord removes web's `!isIdle()` from SpotifyStore.shouldShowActivity,
  * which drops your Spotify activity while you are AFK. Whether Phoenix drops it at all is not known
  * (its presence code has no anchors on 2.0.101989), and re-adding it from here would be wrong: while
- * idle Phoenix sends no next track, and Cinder can't send a presence, so a song that ended would
- * stay up. So for now the setting only logs (debug) what each presence Phoenix sends carries
- * (status, afk, activity type numbers, whether one is Spotify: no names, a game's can be anything),
- * and once per session whether Phoenix kept Spotify when it went idle. A live check with Spotify
- * connected reads that (docs/live-checks.md).
+ * idle Phoenix sends no next track, so a song that ended would stay up. So for now the setting only
+ * logs (debug) what each presence Phoenix sends carries (status, afk, activity type numbers, whether
+ * one is Spotify: no names, a game's can be anything), and once per session whether Phoenix kept
+ * Spotify when it went idle. A live check with Spotify connected reads that (docs/live-checks.md).
  */
 
 import { definePluginSettings } from "@api/Settings";

@@ -9,10 +9,11 @@
  *
  * Vencord builds the activity and dispatches LOCAL_ACTIVITY_UPDATE; Discord's client then sends it
  * in your presence. Phoenix has no such local event, so Cinder adds the same activity (built as
- * Vencord's createActivity builds it) to the presence updates Phoenix sends itself (op 3). Cinder never
- * sends one of its own, so a change (a profile edit, turning it on or off) shows at your next presence
- * update: changing your status, or a game starting or stopping. A login (IDENTIFY) goes without it:
- * which account it is, and what that one shares, is only known afterwards.
+ * Vencord's createActivity builds it) to the presence updates Phoenix sends (op 3). After a change (a
+ * profile edit, turning it on or off) Cinder sends one itself (refreshPresence); where it can't, on
+ * Windows and macOS, it shows at your next presence update: changing your status, or a game starting or
+ * stopping. A login (IDENTIFY) goes without it: which account it is, and what that one shares, is only
+ * known afterwards.
  *
  * Image links are turned into Discord assets as Discord's client does (fetchAssetIds): one
  * POST /applications/:id/external-assets for links it has not resolved yet, "mp:<path>" in the
@@ -31,6 +32,7 @@
  * Profiles are kept in Cinder's settings; a Vencord settings import does not carry them over.
  */
 
+import { refreshPresence } from "@api/Gateway";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -315,6 +317,7 @@ export async function setRpc(disable = !settings.store.enablePresence) {
     const currentRevision = ++revision;
     if (!sharing.allowed()) {
         current = null;
+        refreshPresence();
         return;
     }
     const profile = selectedProfile();
@@ -329,6 +332,7 @@ export async function setRpc(disable = !settings.store.enablePresence) {
 
     if (currentRevision === revision) {
         current = activity ?? null;
+        refreshPresence();
     }
 }
 

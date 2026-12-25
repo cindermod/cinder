@@ -19,6 +19,7 @@
 #include "core/js_bundle.h"
 #include "core/account_check.h"
 #include "core/connections.h"
+#include "core/own_presence.h"
 #include "core/context_menu.h"
 #include "core/js_message_menu.h"
 #include "core/gateway.h"
@@ -983,6 +984,11 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // threads still use it at exit.
 Connections& g_connections = *new Connections;
 
+// Cinder's own presence updates (core/own_presence.h): what Phoenix sent last, and the one that waits. On where the
+// outgoing hook can send it (cinder_js_presence_on), nowhere else.
+OwnPresence& g_presence = *new OwnPresence;
+std::atomic<bool> g_presence_on{false};
+
 // changesHeld(): whether rest() refuses changes, as two accounts are connected, one just left, or one may be
 // about to come (core/connections.h). Not while an account signs in: a change waits for that (core/rest.h).
 // __cinder.accountsChanged() when that or the accounts change.
@@ -991,6 +997,39 @@ JSValue n_changes_held(JSContext* ctx, JSValueConst, int, JSValueConst*) { retur
 // accountConnected(id): whether that account is; true as well when a connection's account isn't known.
 JSValue n_account_connected(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_NewBool(ctx, argc > 0 && g_connections.maybe(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10)));
+}
+
+// canSendPresence(): whether this build of Cinder can send a presence update of its own at all.
+JSValue n_can_send_presence(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, g_presence_on && gateway_can_inject()); }
+// ownPresence(): the presence Phoenix sent last, as an update: { frame, turn }, or null while there is none to change (not
+// signed in yet, two accounts are connected).
+JSValue n_own_presence(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    uint64_t turn = 0;
+    const std::string frame = g_presence_on ? g_presence.base(g_connections.may_change(plat::now_ms()) != 0, &turn) : std::string();
+    if (frame.empty()) return JS_NULL;
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, o, "frame", JS_NewStringLen(ctx, frame.data(), frame.size()));
+    JS_SetPropertyStr(ctx, o, "turn", JS_NewFloat64(ctx, (double)turn));
+    return o;
+}
+// sendPresence(turn, frame): what the plugins made of it, to go out now. 0: it does, or others see that already. A number
+// of ms: Discord takes no more so soon. -1: something changed since ownPresence(). -2: it is no presence.
+JSValue n_send_presence(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    double turn = 0;
+    if (argc < 2 || !g_presence_on || !gateway_can_inject()) return JS_NewInt32(ctx, -1);
+    if (JS_ToFloat64(ctx, &turn, argv[0])) return JS_EXCEPTION;
+    uint64_t wait_ms = 0;
+    const uint64_t now = plat::now_ms();
+    switch (g_presence.queue(turn > 0 ? (uint64_t)turn : 0, arg_str(ctx, argv[1]), g_connections.may_change(now) != 0, now, &wait_ms)) {
+    case OwnPresence::Answer::same: return JS_NewInt32(ctx, 0);
+    case OwnPresence::Answer::limit: return JS_NewInt64(ctx, (int64_t)wait_ms);
+    case OwnPresence::Answer::bad: return JS_NewInt32(ctx, -2);
+    case OwnPresence::Answer::again: return JS_NewInt32(ctx, -1);
+    case OwnPresence::Answer::queued: break;
+    }
+    // Discord may ask for a heartbeat at any time: Phoenix sends one at once then, and the presence goes behind it.
+    gateway_inject(kAskHeartbeat);
+    return JS_NewInt32(ctx, 0);
 }
 
 // rest(id, method, path, body[, contentType]): a Discord API request through Phoenix's own client
@@ -1247,7 +1286,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"canSendPresence", n_can_send_presence, 0}, {"ownPresence", n_own_presence, 0}, {"sendPresence", n_send_presence, 2}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -2363,6 +2402,10 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 bool cinder_js_after_fault() { return g_mu.abandon(); }
 
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
+    if (g_presence_on && (type == "READY" || type == "RESUMED")) {   // Discord takes a presence update from here on
+        g_presence.up();
+        post([] { call_cinder("presenceUp", {}); });
+    }
     if (!g_flux_any) return;
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -2510,7 +2553,10 @@ static void accounts_changed() {
                : "can read but not change anything for now: Discord's requests go out with another REST client than before");
     last_n = n;
     last = held;
-    post([] { call_cinder("accountsChanged", {}); });
+    post([] {
+        call_cinder("accountsChanged", {});
+        if (g_presence_on) call_cinder("presenceUp", {});
+    });
 }
 ChangeTurn cinder_js_change_turn(uint64_t number) {
     const Connections::Turn turn = g_connections.turn(number, plat::now_ms());
@@ -2544,8 +2590,22 @@ void cinder_js_gateway_sent(const void* ws, int op, const uint8_t* text, size_t 
     if (op == 1) name_connection();
 }
 void cinder_js_gateway_closed(const void* ws) {
+    g_presence.closed(ws);
     g_connections.closed(ws, plat::now_ms());
     accounts_changed();
+}
+void cinder_js_presence_on(bool on) { g_presence_on = on; }
+void cinder_js_presence_sent(const void* ws, int op, std::string_view made, std::string_view out) {
+    if (g_presence_on) g_presence.sent(ws, op, made, out, plat::now_ms());
+}
+bool cinder_js_presence_take(const void* ws, std::string* frame) {
+    return g_presence_on && g_presence.waits() && g_presence.take(ws, g_connections.may_change(plat::now_ms()) != 0, plat::now_ms(), frame);
+}
+void cinder_js_gateway_over() { if (g_presence_on) g_presence.over(); }
+bool cinder_js_presence_waits() { return g_presence_on && g_presence.waits(); }
+void cinder_js_presence_lost() {
+    g_presence.lost();
+    post([] { call_cinder("presenceUp", {}); });
 }
 AccountsUp cinder_js_accounts_up() {
     const Connections::Shown s = g_connections.shown(plat::now_ms());

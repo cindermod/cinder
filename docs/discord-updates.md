@@ -325,6 +325,9 @@ own check before they ship.
   bar's extra-kinds Vec (+0x18..+0x30), tungstenite's buffer_frame. Moved and read per build
   (fields.py): channel_item_name/id +0x78/+0xd8, row_message_id +0x7f8, rail_items +0x380,
   hover_bar_delete_only +0x6c, composer_plus_bounds +0x478.
+- A websocket frame on Linux (field `ws_frame_header`, scanner/src/finders/net.rs) is the payload's Bytes and, at 0x20,
+  its 0x10 bytes of header, the same from 2.0.101686 to 2.0.102204. Cinder makes one itself for its own presence update
+  (core/gateway_out.cpp). When that field is missing after an update, only that is off.
 - macOS and Linux were not ported: gateway_mac.cpp still writes Message 26 and rest_mac.cpp the
   0x2a0 RequestOpts layout.
 - The account panel moved from discord-desktop's ui/user_panel.rs to discord-desktop-workspace's

@@ -13,11 +13,13 @@ const stored = new Map();
 const gets = [], slots = new Map();
 let remote = null;      // the proto GET settings-proto/1 answers with (null: no settings in the answer)
 let enabled = true;
+let ownAsked = 0;
 const posts = [];     // what Discord was asked about pictures
 let held = null;        // when set, the GET's answer waits until release()
 const C = bootCinder({
     now: () => Date.now(), pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    canSendPresence: () => true, ownPresence: () => { ownAsked++; return null; },
     uiSet: (slot, tree) => slots.set(slot, tree),
     rest: (id, method, url, body) => {
         const answer = () => globalThis.__cinderRestDone(id, "200", JSON.stringify(remote === null ? {} : { settings: remote }), "");
@@ -173,6 +175,20 @@ await sharingTable({
     login: op => op === 2 ? login() : C.intercept("send:6", JSON.stringify({ op: 6, d: { token: "t", session_id: "s", seq: 1 } })) ? ["changed"] : [],
     tick: async () => { added(); },
 });
+
+// ---- Cinder's own presence update (test/own_presence_test.mjs): asked for when what is added has changed ----
+const refreshes = async () => { ownAsked = 0; const end = Date.now() + 320; while (Date.now() < end) await flush(); C.tick(); return ownAsked; };
+remote = SHARING_ON;
+ready(SHARING_ON);
+await flush(); await refreshes();
+await setRpc();
+check("the activity is built anew: one update", await refreshes(), 1);
+update(SHARING_OFF);
+check("Activity Sharing is turned off: at once", [await refreshes(), added()], [1, false]);
+update(SHARING_ON);
+await flush();
+check("... and on again", [await refreshes(), added()], [1, true]);
+check("nothing changes: none", await refreshes(), 0);
 
 // ---- the form: the preview stands below the fields, so typing never moves them
 Plugin.settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];

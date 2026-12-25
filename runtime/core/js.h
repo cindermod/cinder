@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 // JS plugin runtime (core/js.cpp). Plugins are Vencord-style ES modules; see js/cinder.js.
 
 // Creates the runtime, evaluates the embedded API and every plugin (built-in + user_dir), and adds
@@ -56,6 +57,17 @@ struct AccountsUp { uint64_t only; bool several, unsure, any; };   // Connection
 AccountsUp cinder_js_accounts_up();
 // A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
 void cinder_js_presence_unchecked(int op, const char* why);
+// Cinder's own presence updates (core/own_presence.h), for core/gateway_out.cpp. on: it can send one. sent: a presence or a
+// sign-in of Phoenix's leaves over ws, as Phoenix made it and as it goes. take: something else left over ws just now; what
+// is to go right behind it, if anything waits. lost: that one couldn't be sent.
+void cinder_js_presence_on(bool on);
+void cinder_js_presence_sent(const void* ws, int op, std::string_view made, std::string_view out);
+bool cinder_js_presence_take(const void* ws, std::string* frame);
+void cinder_js_presence_lost();
+// The gateway connection ended, or a new one began (HELLO): no presence of Cinder's own until its READY or RESUMED.
+void cinder_js_gateway_over();
+// Whether one waits for Phoenix's next command.
+bool cinder_js_presence_waits();
 std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
 // Returns the replacement frame, or "" to leave it unchanged. *shown: the replacement as plugins may
