@@ -119,7 +119,7 @@ void autostart_install() {
             if (look) {
                 usleep(200 * 1000);   // (what writes the entry may not have finished)
                 inotify_add_watch(fd, dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_ONLYDIR);
-                if (autostart_settle(dir, launcher)) vp_log("autostart: Discord's entry for the login changed (%s)", launcher.c_str());
+                if (autostart_settle(dir, launcher)) vp_log("autostart: Discord's entry for the login changed");
             }
             const ssize_t n = read(fd, buf, sizeof buf);
             if (n <= 0 && errno != EINTR) return;
