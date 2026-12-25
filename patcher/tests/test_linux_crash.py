@@ -676,11 +676,14 @@ def test_shell_forwards_sigterm_and_keeps_the_count():
         start(s, "segv")
         with open(os.path.join(s.t, "mode"), "w") as f:
             f.write("sleep")
+        runs = os.path.join(s.t, "runs")
+        os.remove(runs)   # (the start before this one wrote it)
         with running(s) as p:
             deadline = time.time() + 20
-            while not os.path.exists(os.path.join(s.t, "runs")) and time.time() < deadline:
+            while not os.path.exists(runs) and time.time() < deadline:
                 time.sleep(0.1)
-            time.sleep(0.5)
+            assert os.path.exists(runs), "Discord was not started within 20 s"
+            time.sleep(0.5)   # (the launcher sets its traps right after it has started Discord)
         assert p.returncode == 128 + signal.SIGTERM
         assert state(s.root)["crashes"][s.key]["count"] == 1   # neither a crash nor a good run
 
