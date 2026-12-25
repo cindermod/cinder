@@ -293,7 +293,7 @@ sudo, and apt itself says when a system is too old. The libraries of single feat
   - Any error shows a window with the message and the log's path.
   - One installer at a time: a second click while it runs only says "Cinder is already being
     installed" (a `flock` on `$XDG_RUNTIME_DIR/cinder-setup.lock`).
-- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder.
+- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder. After an install that stopped halfway a click runs the installer again.
 - In alongside mode the per-user `dev.inimi.Cinder.desktop` takes this entry's place.
 - Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
   the entry goes back to installing it.
@@ -340,8 +340,10 @@ is gone) look in this order. 1 to 5 are used as they are, 6 only after a yes:
    `--dir` before that;
 5. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, then
    `~/.local/opt/cinder-phoenix`). It is Cinder's own copy when `phoenix_owned` names it and the script's `.cinder-phoenix` file
-   is in it. The script writes that record as soon as the app is there, so a run that stops later doesn't lead to a question. Else it
-   counts as found by the search;
+   is in it. The script writes that record right after the app is in its folder. When a first install stops later (an error, Ctrl+C), its
+   message says how to finish it or remove what is there: the next run goes on with that copy without a question, and `--uninstall`
+   offers to remove it. Such an `install.conf` has no `version=` line, and nothing takes it for an installed Cinder. Without the record the
+   folder counts as found by the search;
 6. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
    and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
    on a tie the one whose real path sorts first bytewise. A folder whose real path has a control character (a line
@@ -663,7 +665,7 @@ unknown (no size in the manifest and no `curl` for the HEAD request) or `df` giv
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
-it cannot be undone. `--keep-phoenix` always keeps it.
+it cannot be undone. `--keep-phoenix` always keeps it. When it stays, the last line says where it is.
 
 On Linux only what is in that list, and still the same, is deleted. A file that you put there or changed stays in the
 folder after an uninstall. After an update it is in `<name>.kept` next to the app (`.kept-2` and so on when there is one

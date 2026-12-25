@@ -975,6 +975,7 @@ setup_case() {   # NAME WANT (INSTALLER or LAUNCHER) SETUP...: HOME with SETUP d
    else printf 'FAIL  %-26s %s (want %s)\n' "setup-$n" "$got" "$w"; fail=$((fail + 1)); fi
 }
 setup_case half-install INSTALLER                       # launcher written, scan failed: no install.conf
+setup_case half-discord INSTALLER "install.conf=phoenix_owned=/x"   # ... or it only names the Discord that was downloaded
 setup_case finished LAUNCHER "install.conf=version=0.9.0"
 setup_case checkout LAUNCHER 'linux.json={"source": "/src/cinder"}'
 setup_case script-linux-json INSTALLER 'linux.json={"phoenix": "/x"}'

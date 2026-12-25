@@ -450,21 +450,55 @@ def test_a_chosen_copy_is_recorded_when_cinder_is_up_to_date(tmp_path):
         assert code == 0 and "Up to date" in said and "uses=" not in said and "no record of downloading" not in said, said
 
 
-@pytest.mark.parametrize("named", [False, True])
-def test_a_run_that_stops_after_discords_download(tmp_path, named):
-    """Discord's app is in, and then a later step fails: the next run goes on with that copy, without a question."""
-    own = tmp_path / ("apps/discord" if named else ".local/opt/cinder-phoenix")
-    how = {"dir_arg": own} if named else {}
-    exe = own / "bin" / "discord-phoenix"
-    tail = f"""draw_plan() {{ dry_run=; }}
-get_phoenix() {{ mkdir -p '{own}/bin'; printf '\\177ELF' >'{exe}'; echo '{{}}' >'{own}/discord-packaging.json'; printf '2.0.200\\npinned\\n' >'{own}/.cinder-phoenix'; }}
-download() {{ echo "the download stopped"; exit 1; }}
-do_install"""
-    code, said = sh(tmp_path, tail, action="install", yes="1", **how)
-    assert code == 1 and "the download stopped" in said and exe.exists(), said
-    code, said = sh(tmp_path, RECORDS.replace("return 0", "return 1"), action="install", yes="1", **how)
+# Up to the download of Cinder, with the script's own swap. What the download brings is a stand-in.
+STOPS = r"""
+trap cleanup EXIT
+trap 'cleanup 130; exit 130' INT TERM
+draw_plan() { dry_run=; }
+unpack_phoenix() { mkdir -p "$2/bin"; printf '\177ELF' >"$2/bin/discord-phoenix"; echo '{}' >"$2/discord-packaging.json"; }
+download() { [ "$1" = 1 ] || die "the download stopped"; }
+"""
+REST = f"Run the installer again to finish, or remove what is there with: {AGAIN} --uninstall"
+
+
+@pytest.mark.parametrize("how", ["error", "named", "window", "ctrl+c", "ctrl+c in the swap"])
+def test_a_run_that_stops_after_discords_download(tmp_path, how):
+    """Discord's app is in, and then a later step fails. The message says what to do, and the next run goes on with that copy."""
+    own = tmp_path / ("apps/discord" if how == "named" else ".local/opt/cinder-phoenix")
+    exe, data = own / "bin" / "discord-phoenix", tmp_path / ".local" / "share" / "cinder"
+    given = {"action": "install", "yes": "1", **({"dir_arg": own} if how == "named" else {})}
+    more = {"window": 'win_dialog() { echo "window: $*"; }\ndraw_plan() { dry_run= win=1; }\n',
+            "ctrl+c": 'download() { [ "$1" = 1 ] || { kill -INT $$; sleep 5; }; }\n',
+            "ctrl+c in the swap": 'clear_old() { [ ! -e "$HOME/.local/opt/cinder-phoenix" ] || [ -e "$HOME/once" ] || { : >"$HOME/once"; kill -INT $$; sleep 5; }; }\n'}.get(how, "")
+    code, said = sh(tmp_path, STOPS + more + "do_install", **given)
+    assert code == (130 if "ctrl" in how else 1) and said.count(REST) == (2 if how == "window" else 1) and exe.exists(), said
+    assert how != "window" or f"\n\n{REST[:20]}" in said.replace("Discord's app is downloaded already. ", ""), said
+    assert (data / "install.conf").read_text() == f"phoenix_owned={own}\n" and (data / ".cinder-folder").exists()
+    code, said = sh(tmp_path, 'conf=$HOME/.local/share/cinder/install.conf\ndo_check_update')     # (nothing takes that for a Cinder)
+    assert code == 0 and "not installed by this script" in said, said
+    code, said = sh(tmp_path, RECORDS.replace("return 0", "return 1"), **given)
     assert code == 0 and f"uses=[{exe}]" in said and "Cinder found" not in said, said
-    assert f"phoenix_owned={own}\n" in (tmp_path / ".local" / "share" / "cinder" / "install.conf").read_text()
+    assert f"phoenix_owned={own}\n" in (data / "install.conf").read_text()
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_an_uninstall_after_such_a_run(tmp_path, keep):
+    """It offers to remove the download, and names it when nobody can answer. There is no Cinder yet."""
+    own, data = tmp_path / ".local" / "opt" / "cinder-phoenix", tmp_path / ".local" / "share" / "cinder"
+    assert sh(tmp_path, STOPS + "do_install", action="install", yes="1")[0] == 1 and own.exists()
+    how = {"yes": "1"} if keep else {"keys": [b"\r"]}
+    code, said = sh(tmp_path, "dry_run=\ndraw_plan() { :; }\ndo_uninstall", action="uninstall", **how)
+    assert code == 0 and "Nothing to do" not in said and own.exists() == keep and not data.exists(), said
+    assert ("The Discord that Cinder downloaded is still in ~/.local/opt/cinder-phoenix." in said) == keep, said
+
+
+def test_an_update_that_stops_says_nothing_of_that(tmp_path):
+    """Cinder is installed, and stays as it was."""
+    own, exe = own_copy(tmp_path)
+    record(tmp_path, exe)
+    (tmp_path / ".local" / "share" / "cinder" / "install.conf").write_text(f"version=0.8.0\nmode=replace\nphoenix_owned={own}\n")
+    code, said = sh(tmp_path, STOPS + "maybe_newer() { return 0; }\ndo_install", action="update", yes="1")
+    assert code == 1 and "the download stopped" in said and "Run the installer again" not in said, said
 
 
 def test_the_program_is_in_its_folder(tmp_path):
