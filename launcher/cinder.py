@@ -88,6 +88,7 @@ CHANNEL = "stable"
 DISCORD_SOURCE = buildinfo.DEFAULT_SOURCE   # Discord's own install of CHANNEL
 LNK_NAME = "Cinder"                         # Start Menu name: "Cinder PTB", "Cinder Canary"
 LINK_SECS = 15      # seconds that Discord may take to register discord:// after its start (after_stock)
+LINK_LOOKS = (5, 15, 30)   # seconds after a start with Cinder: Discord has discord:// soon, and a restart of Windows must not find it there
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
 SETTLE_SECS = 1     # a Discord that ends sooner was not opened (open_discord)
 SLOW_START = 3      # seconds that Windows may take to start Discord's process before a window says so (open_discord)
@@ -2047,6 +2048,17 @@ def ask_crash_fallback(a, ver, count):
         f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
+def wait_with_links(proc, secs):
+    """proc.wait(timeout=secs), with discord:// put back at LINK_LOOKS on the way (main() does it once more at the end)."""
+    waited = 0
+    for at in (t for t in LINK_LOOKS if t < secs):
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return proc.wait(timeout=at - waited)
+        waited = at
+        reassert_url_handler(load_config())     # (settings that can't be read name no handler: nothing is done)
+    return proc.wait(timeout=secs - waited)
+
+
 def confirm_start(started, a, secs=CONFIRM_SECS):
     """Watch the Discord launch() started, outside the launcher lock. Still running after `secs`:
     a good start. Gone without a crash code: an ordinary exit. Both clear the crash count (a kill,
@@ -2058,7 +2070,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
     rc = None
     while proc is not None:
         try:
-            rc = proc.wait(timeout=secs)
+            rc = wait_with_links(proc, secs)
         except subprocess.TimeoutExpired:
             if update_state(lambda st: st["crashes"].pop(key, None)):
                 log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
@@ -2619,6 +2631,7 @@ def watch_rounds(a):
                 elif not reason:
                     held = None
                     refresh_map(a, name)
+            reassert_url_handler(cfg)   # (a Discord that was started without the launcher took discord:// too)
             if buildinfo.FROZEN and not isinstance(cfg, Unread) and update_round(a, cfg, current) == "exit":
                 return "update"
         except Exception:

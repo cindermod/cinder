@@ -160,6 +160,86 @@ def test_windows_is_not_shutting_down_now():
     assert cinder.shutting_down() is False
 
 
+# ---- discord://, which each Discord takes when it starts
+
+LINK, ICON = '"C:\\Cinder\\app\\Cinder.exe" -- --url -- "%1"', '"C:\\Cinder\\app\\Cinder.exe",0'
+ALONGSIDE = {}
+REPLACE = {"url_handler": LINK, "url_icon": ICON}
+
+
+@pytest.fixture
+def links(pc, monkeypatch):
+    """A registry in a dict, and a clock that only a wait for Discord moves. writes: (second, key) of what Cinder wrote.
+    takes: {second: exe}, when a Discord writes discord:// to that exe. ends: (second, exit code) of Discord."""
+    r = SimpleNamespace(now=0, cfg=REPLACE, reg={"shell\\open\\command": LINK, "DefaultIcon": ICON}, writes=[], waits=[], takes={}, ends=None,
+                        build=str(pc.home / "builds" / "phoenix-2.0.7" / "Discord.exe"), stock=str(pc.home.parent / "Discord" / "Discord.exe"))
+
+    def takes(exe):
+        r.reg.update({"shell\\open\\command": f'"{exe}" --url -- "%1"', "DefaultIcon": f'"{exe}",-1'})
+
+    def wait(timeout):
+        r.waits.append(timeout)
+        end = min(r.now + timeout, r.ends[0] if r.ends else 1e9)
+        for at in sorted(t for t in r.takes if r.now < t <= end):
+            takes(r.takes[at])
+        r.now += timeout if not r.ends else end - r.now
+        if r.ends and r.now == r.ends[0]:
+            return r.ends[1]
+        raise cinder.subprocess.TimeoutExpired("Discord", timeout)
+
+    def write(sub, value):
+        r.writes.append((r.now, sub))
+        r.reg[sub] = value
+    real = cinder.reassert_url_handler
+    monkeypatch.setattr(cinder, "reassert_url_handler", lambda cfg, stock_dirs=(): real(cfg, r.reg.get, write, str(pc.home), stock_dirs))
+    monkeypatch.setattr(cinder, "load_config", lambda path=None: r.cfg)
+    r.take, r.proc = takes, SimpleNamespace(wait=wait)
+    return r
+
+
+def test_the_links_are_back_soon_after_discord_took_them(links):
+    """Not only after 90 seconds: Windows can be restarted before that."""
+    links.takes = {3: links.build, 12: links.build}
+    with pytest.raises(cinder.subprocess.TimeoutExpired):
+        cinder.wait_with_links(links.proc, 90)
+    assert links.writes == [(at, sub) for at in (5, 15) for sub in links.reg]
+    assert links.reg == {"shell\\open\\command": LINK, "DefaultIcon": ICON}
+    assert links.now == 90 and len(links.waits) == len(cinder.LINK_LOOKS) + 1
+
+
+@pytest.mark.parametrize("who, cfg", [("nobody", REPLACE), ("stock", REPLACE), ("build", ALONGSIDE), ("build", cinder.Unread())])
+def test_an_early_look_leaves_other_links_alone(links, who, cfg):
+    """The right one, that of the regular Discord, and any of them when Cinder has none of its own or can't read its settings."""
+    links.cfg, links.takes = cfg, {} if who == "nobody" else {3: getattr(links, who)}
+    with pytest.raises(cinder.subprocess.TimeoutExpired):
+        cinder.wait_with_links(links.proc, 90)
+    assert links.writes == [] and links.now == 90
+
+
+def test_a_discord_that_ends_early_is_seen_at_once(links):
+    links.takes, links.ends = {3: links.build, 6: links.build}, (7, 5)
+    assert cinder.wait_with_links(links.proc, 90) == 5
+    assert links.now == 7 and {at for at, _ in links.writes} == {5}     # (main() looks once more after it)
+
+
+def test_a_start_waits_for_discord_that_way(links, monkeypatch):
+    monkeypatch.setattr(cinder, "retry_shortcut", lambda on: None)
+    links.takes = {3: links.build}
+    assert cinder.confirm_start((links.proc, "key", "src", "exe"), SimpleNamespace(gate_only=False, previous=True)) is None
+    assert {at for at, _ in links.writes} == {5} and links.now == cinder.CONFIRM_SECS
+
+
+@pytest.mark.parametrize("who, cfg, back", [("build", REPLACE, True), ("stock", REPLACE, False), ("build", ALONGSIDE, False), ("build", cinder.Unread(), False)])
+def test_the_watcher_takes_the_links_back_too(pc, links, who, cfg, back):
+    """A Discord that was started without the launcher. Each whole round looks once and writes only what is wrong."""
+    links.cfg, pc.discord = cfg, [True, True, False]
+    links.take(getattr(links, who))
+    before = dict(links.reg)
+    assert cinder.watch(pc.a) == 0 and pc.waits == 2
+    assert links.writes == ([(0, sub) for sub in before] if back else [])
+    assert links.reg == ({"shell\\open\\command": LINK, "DefaultIcon": ICON} if back else before)
+
+
 # ---- what a start does
 
 @pytest.mark.parametrize("gate_only, previous", [(False, False), (True, False), (False, True)])
