@@ -300,7 +300,7 @@ def test_the_bigger_button_of_canary(allow, monkeypatch):
         assert mn.missing(m)["pages"].names == [f"ui_button_size (a field: no released Cinder takes {size:#x} yet)"]
     monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("ui_button_size", 0x378): "1.2.0"})
     m["fields"]["ui_button_size"], m["cinder_min"] = 0x378, "1.1.9"
-    assert set(mn.missing(m)) == {"pages", "plugins"} and "only Cinder 1.2.0 and later take 0x378" in mn.why_not(m)
+    assert set(mn.missing(m)) == {"pages", "plugins"} and "only Cinder 1.2.0 and later take 0x378" in (mn.why_not(m) or "")
     m["cinder_min"] = "1.2.0"
     assert mn.missing(m) == {} and mn.why_not(m) is None
 
