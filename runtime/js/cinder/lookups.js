@@ -1,0 +1,102 @@
+// The brake for looking somebody up by id: GET /users/:id and GET /users/:id/profile. Every such request that Cinder or a
+// plugin makes comes through here (cinder/rest), as Discord may take many of them for a scraper and the account pays for it.
+//   - one after the other, with a gap, and only while it is sure who is signed in
+//   - the same question isn't asked twice within 10 minutes, whether the answer was a person or a no
+//   - after a refusal nobody is asked about for a while, longer each time. That survives a restart
+//   - whoever asks meanwhile gets an error at once (paused: true), so nothing hangs and nothing is asked later by itself
+// Only these requests wait, no others. Answers are kept in memory only; the pause on disk names nobody.
+import * as DataStore from "@api/DataStore";
+import { setTimeout } from "cinder/timers";
+
+const C = globalThis.__cinder;
+const N = globalThis.__native;
+const KEPT = 600_000, MOST = 2000;
+const GAP = 500, MOST_WAITING = 100, SIGN_IN = 10_000, ANSWER = 45_000;
+const HOUR = 3_600_000;
+const REFUSED = [60_000, 300_000, 1_800_000, HOUR];   // 401, 403, 429
+const SILENT = [10_000, 30_000, 60_000];               // no answer: offline, and also how a rate limit arrives (core/rest.cpp), or a 5xx
+const KEY = "cinder-lookups-pause";
+
+const LOOKUP = /^\/users\/\d+(?:\/profile)?\/?(?:\?|$)/;
+export const isLookup = (method, url) => method === "GET" && LOOKUP.test(url);
+
+const answers = new Map();   // account and address -> { at, promise }
+let line = Promise.resolve(), waiting = 0, lastAt = -Infinity;
+let silent = 0, silentUntil = -Infinity;
+let pause = { until: -Infinity, step: 0 }, loaded;   // (N.now()'s clock. Only the file has the time of day)
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const no = (why, more) => Object.assign(new Error(`looking somebody up: ${why}`), { ok: false, status: 0, ...more });
+
+// From the last start. A clock that was set must not make it longer than the longest one.
+const load = () => loaded ??= DataStore.get(KEY).then(kept => {
+    if (!(kept?.until > 0)) return;
+    const step = Math.min(Math.max(Math.trunc(kept.step) || 0, 0), REFUSED.length);
+    pause = { until: N.now() + Math.min(kept.until - Date.now(), REFUSED[REFUSED.length - 1]), step };
+}).catch(() => { });
+
+function checkPause() {
+    const left = Math.max(pause.until, silentUntil) - N.now();
+    if (left > 0) throw no(`not now, Discord refused or didn't answer (${Math.ceil(left / 1000)} s left)`, { paused: true });
+}
+
+function learn(e) {
+    const status = e?.status, now = N.now();
+    if ([401, 403, 429].includes(status)) {
+        // An hour without one, and it starts with the shortest again.
+        const step = now - pause.until > HOUR ? 0 : Math.min(pause.step, REFUSED.length - 1);
+        const asked = Number(e.body?.retry_after) * 1000 || 0;
+        const ms = Math.max(REFUSED[step], Math.min(asked, HOUR));
+        pause = { until: now + ms, step: step + 1 };
+        void DataStore.set(KEY, { until: Date.now() + ms, step: pause.step }).catch(() => { });
+        const code = Number.isInteger(e.body?.code) ? `, code ${e.body.code}` : "";
+        console.warn(`Discord refused to look somebody up (HTTP ${status}${code}): nobody is looked up for ${ms / 1000} s`);
+    } else if (status === 0 || status === 408 || status >= 500) silentUntil = now + SILENT[Math.min(silent++, SILENT.length - 1)];
+    else silent = 0;
+}
+
+async function turn(gen, send) {
+    await load();
+    checkPause();
+    for (const end = N.now() + SIGN_IN; !C.accountCertain?.();) {
+        if (N.now() >= end) throw no("not sure who is signed in");
+        await sleep(250);
+    }
+    if (gen !== C.accountGeneration()) throw no("another account signed in");
+    const gap = lastAt + GAP - N.now();
+    if (gap > 0) await sleep(gap);
+    if (gen !== C.accountGeneration()) throw no("another account signed in");
+    try {
+        // (the core gives up after 30 s itself: this is for an answer that never comes, so that nobody behind it hangs)
+        const answer = await Promise.race([send(), sleep(ANSWER).then(() => { throw no("no answer"); })]);
+        silent = 0;
+        return answer;
+    } catch (e) {
+        learn(e);
+        throw e;
+    } finally { lastAt = N.now(); }
+}
+
+// A no about this person, which is as good as an answer. Not one: signed out, no answer, a pause.
+const isNo = e => e?.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
+
+// send() makes the request. The answer is the same object for everybody who asked for the same.
+export function lookup(url, send) {
+    const gen = C.accountGeneration(), key = `${gen} ${url}`;
+    const hit = answers.get(key);
+    if (hit && (hit.at === null || N.now() - hit.at < KEPT)) return hit.promise;
+    if (waiting >= MOST_WAITING) return Promise.reject(no("too many at once", { paused: true }));
+    waiting++;
+    const entry = { at: null };   // (null: still on its way)
+    const mine = line.then(() => turn(gen, send));
+    line = mine.catch(() => { });
+    entry.promise = mine.then(answer => { entry.at = N.now(); return answer; }, e => {
+        if (isNo(e)) entry.at = N.now();
+        else if (answers.get(key) === entry) answers.delete(key);
+        throw e;
+    }).finally(() => waiting--);
+    entry.promise.catch(() => { });
+    answers.delete(key);
+    answers.set(key, entry);
+    if (answers.size > MOST) for (const [k, old] of answers) if (old.at !== null) { answers.delete(k); break; }
+    return entry.promise;
+}

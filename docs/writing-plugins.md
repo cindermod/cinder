@@ -380,6 +380,10 @@ Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, fi
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
 
+Looking somebody up by id (`UserUtils.getUser`, `GET /users/:id`, `GET /users/:id/profile`) is slowed down for all plugins together:
+one request at a time, an answer is remembered for 10 minutes, and after a refusal nobody is looked up for a minute or longer. During
+that time it rejects at once with `paused: true`. Don't try again by yourself, show what you have.
+
 While Cinder isn't sure which account a change would be for, only `GET` is sent. That is so while two
 accounts are connected, after one of them left until Discord's next own request (which is very likely for the
 account that is left, not surely), after a sign-in that didn't get through, and for 30 seconds at most when

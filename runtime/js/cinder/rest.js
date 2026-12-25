@@ -9,7 +9,9 @@
 // limit rejects with status 0.
 // While Cinder isn't sure which account it would be for (two are connected, one signs in or just left), only GET is sent (cinder/accounts.js). Anything else rejects with twoAccounts: true, and
 // Cinder says so once per plugin; `refused` in the options: what it says instead.
+// Looking somebody up by id (GET /users/:id, /users/:id/profile) goes through a brake: cinder/lookups.js.
 import { tellRefused } from "cinder/accounts";
+import { isLookup, lookup } from "cinder/lookups";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
@@ -72,9 +74,14 @@ function send(method, opts) {
     const form = formOf(opts);
     if (form) ({ bytes: body, contentType } = globalThis.__cinderEncodeForm(form));
     else body ??= JSON.stringify(opts.body);
+    const owner = C.currentOwner(), go = () => request(method, url, body, contentType, owner, opts.refused);
+    return isLookup(method, url) ? lookup(url, go) : go();
+}
+
+function request(method, url, body, contentType, owner, refused) {
     return new Promise((resolve, reject) => {
         const id = String(++seq);
-        pending.set(id, { resolve, reject, method, url, owner: C.currentOwner(), refused: opts.refused });
+        pending.set(id, { resolve, reject, method, url, owner, refused });
         if (!N.rest(id, method, url, body, contentType)) {
             pending.delete(id);
             reject(new Error(`${method} ${routeOf(url)}: not supported`));
