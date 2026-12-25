@@ -285,6 +285,12 @@ the end of an `App::update`, so Cinder ends one with nothing in it (`ui_update_e
 1.6 to 2.3 seconds later, with Phoenix's next update. The frame hook does the rest as before. If the window
 that a request would use was closed, Cinder forgets its handles and waits for the next window that is drawn.
 
+A sign-out ends the Workspace, and Cinder looks for the next one among App's entities. Phoenix empties an entity's slot
+by a byte at its start only (`0x16638e10`: 1 for empty, the generation at `+4`), so the old data and vtable stay in it, and in the
+ref-count map the next empty slot's index stands where the count was. A handle made from those is for nothing, and Phoenix
+ends with a panic ("while it is already being updated") when a window is closed with it. So the slot's first byte and both
+generations are looked at too (`ui/entity_slot.h`).
+
 Measured against a pretend Discord (2.0.101989, X11, software rendering on a busy machine), each change made
 by a timer after 13 seconds of rest, until its first pixel changed ("before" from screenshots, which adds up to a
 second or two):

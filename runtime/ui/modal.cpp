@@ -115,7 +115,7 @@ std::atomic<bool> g_ws_ok{false};
 // Found by matching a captured handle against App; checked live (a menu on the Friends page right
 // after start, before any navigation). The same on Linux 2.0.101686 (the scan gave the handle
 // Phoenix's lookup later resolved); should a build differ, lookup_hook logs it and takes Phoenix's.
-// Liveness comes from the ref-count slot, not the entity slot. The handle made here is borrowed
+// Liveness comes from the ref-count slot, not the entity slot (on Linux from both, ui/entity_slot.h). The handle made here is borrowed
 // like a captured one: it is never dropped, so it takes no weak count.
 constexpr size_t kAppEntities = 0x30, kAppEntitiesLen = 0x38, kAppRefCounts = 0x68, kSlot = 24;
 uint8_t g_ws_type[16];
