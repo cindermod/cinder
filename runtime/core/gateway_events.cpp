@@ -3,6 +3,7 @@
 // parser hooks that call it are per system (core/vpcore.cpp, platform/mac/gateway_mac.cpp).
 #include "core/gateway_events.h"
 #include "core/js.h"
+#include "core/kept_frames.h"
 #include "core/gateway.h"
 #include "core/health.h"
 #include "core/platform.h"
@@ -16,7 +17,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include <deque>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -27,9 +27,7 @@
 namespace {
 std::unordered_map<std::string, unsigned> g_event_counts, g_rewrite_counts;
 std::mutex g_events_mu;
-std::deque<std::string> g_kept;   // replacement frames, newest at the back
-std::mutex g_kept_mu;
-constexpr size_t kKeptFrames = 4096;
+KeptFrames g_kept;   // the frames Phoenix got instead of the ones that came
 
 // The event's name; *clear (if given): whether the frame says it plainly (core/token_guard.h).
 std::string event_name(const uint8_t* p, size_t len, bool* clear = nullptr) {
@@ -209,8 +207,10 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
     if (seq > 0 && !frame_hash(ptr, len, &hash)) seq = -1;
     if (seq > 0) {
         std::lock_guard<std::mutex> lk(mu);
-        if (seq == last_seq && len == last_len && hash == last_hash) return last_repl;
+        if (seq == last_seq && len == last_len && hash == last_hash && (!last_repl || g_kept.again(last_repl, plat::now_ms())))
+            return last_repl;
     }
+    g_kept.forget(plat::now_ms());
     const std::string* r;
     if (g_diag) {
         auto t0 = std::chrono::steady_clock::now();
@@ -252,10 +252,7 @@ void cinder_gateway_identify_sent(const uint8_t* text, size_t len) {
            (unsigned long long)(in ? now - in : 0));
 }
 const std::string* cinder_gateway_keep(std::string frame) {
-    std::lock_guard<std::mutex> lk(g_kept_mu);
-    g_kept.push_back(std::move(frame));
-    if (g_kept.size() > kKeptFrames) g_kept.pop_front();   // deque keeps element addresses stable on push/pop at the ends
-    return &g_kept.back();
+    return g_kept.keep(std::move(frame), plat::now_ms());
 }
 
 void cinder_gateway_diag(bool on) { g_diag = on; }
@@ -267,6 +264,7 @@ void cinder_gateway_diag_report() {
     for (auto& [k, t] : v) { all += t.total_us; n += t.n; }
     vp_log("diag: time in Cinder on the gateway thread: %u frames, %.1f ms total (js rewrite %.1f, js hand-off %.1f, "
            "MessageLogger %.1f ms)", n, all / 1000, g_diag_step[0] / 1000, g_diag_step[1] / 1000, g_diag_step[2] / 1000);
+    vp_log("diag:   %zu rewritten frame(s) kept, %.1f MB", g_kept.count(), (double)g_kept.bytes() / 1e6);
     unsigned waits = 0, skipped = 0;
     double wait_max = 0, ready_max = 0;
     cinder_js_gateway_wait_stats(&waits, &wait_max, &ready_max, &skipped);

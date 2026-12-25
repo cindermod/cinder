@@ -27,22 +27,28 @@ std::wstring var(const wchar_t* name) { wchar_t v[1024]; DWORD n = GetEnvironmen
 const std::wstring top = var(L"T_TOP");
 void say(const std::wstring& what) { printf("%ls\n", what.c_str()); fflush(stdout); }
 struct { int channel = 0; bool access = true; } S;
-struct Setup { int id = 0; HANDLE process = nullptr; DWORD code = 1; int channel = 0; std::wstring exe, app, kept; bool awake = true, asks = true; } still_runs;
+struct Previous { bool there = true, watched = true; } previous;
+struct Choice { bool script = false; } wants;
+struct Setup { int id = 0; HANDLE process = nullptr; DWORD code = 1; int channel = 0; std::wstring exe, app, kept; bool awake = true, asks = true; Previous before; Choice wants; } still_runs;
+void install_done(const Previous&) { say(L"done"); }
+std::wstring way_back(const Previous&, const std::wstring& why) { say(L"way back"); return why; }
 bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 std::wstring cinder_home() { return top; }
 std::wstring app_dir() { return top + L"\\app"; }
 std::wstring lnk_name() { return L"Cinder"; }
 std::wstring still_paused() { return L"!paused"; }
-std::wstring setup_said(DWORD code, bool, bool, bool) { return code ? L"!failed" : L"+ready"; }
+int set_icons(const Choice&, bool) { say(L"icons"); return 0; }
+std::wstring setup_said(DWORD code, bool, bool, bool, int = 0) { return code ? L"!failed" : L"+ready"; }
 std::string setup_news() { return ""; }
 bool read_progress(int&, std::wstring&) { return false; }
 void post_percent(int) {}
 void post_status(const std::wstring&) {}
-void set_watcher_autostart(const std::wstring&) { say(L"sign-in entry"); }
+void add_entries(const std::wstring& exe, const std::wstring&, bool, const std::wstring& version) { say(L"entries: " + version + (exists(exe) ? L"" : L", but no Cinder")); }
 """
 RUN = r"""
 std::wstring finish() {
-    const std::wstring app = app_dir(), exe = app + L"\\Cinder.exe";
+    const std::wstring app = app_dir(), exe = app + L"\\Cinder.exe", version = L"2.0.0";
+    const bool desktop = false;
     bool awake = var(L"T_ASLEEP").empty(), asks = true;
     END
 }
@@ -74,6 +80,7 @@ def programs(tmp_path_factory):
     end = does[does.index("    STARTUPINFOW si{sizeof si};"):]
     assert end.count("CreateProcessW(") == 1 and not re.findall(r"\b(?:Delete|Remove|Move|Copy|Terminate)\w*\(", end)
     parts = [lists.body(cpp, f) + "\n}\n" for f in ("bool lock_held(const wchar_t* name) {", "bool start_watcher(", "std::wstring not_started(")]
+    parts.append(re.findall(r"(?m)^bool is_ready\(.*\n", cpp)[0])
     (at / "end.cpp").write_text(BEFORE + "".join(parts) + RUN.replace("END", end), encoding="utf-8")
     (at / "cinder.cpp").write_text(CINDER, encoding="utf-8")
     (at / "end.cmd").write_text(f'@echo off\ncall "{build.VCVARS}" >nul || exit /b 1\ncd /d "%~dp0"\n'
@@ -94,7 +101,8 @@ def pc(programs, tmp_path):
                                env={**os.environ, "T_TOP": str(tmp_path), "T_ASIDE": str(tmp_path / "taken.exe"), **env})
             assert r.returncode == 0, r.stdout + r.stderr
             *before, said = r.stdout.splitlines()
-            return "sign-in entry" in before, said
+            assert before in (["way back"], ["done", "entries: 2.0.0", "icons"])   # (the Cinder from before is kept until there are entries for this one)
+            return before[0] == "done", said
     PC.exe.parent.mkdir()
     PC.real = lambda self: shutil.copy(programs / "cinder.exe", self.exe)
     return PC()
@@ -104,18 +112,18 @@ def pc(programs, tmp_path):
 @pytest.mark.parametrize("env", [{}, {"T_ASLEEP": "1"}])
 def test_not_a_program(pc, env):
     pc.exe.write_text("not a program")
-    entry, said = pc.finish(**env)
+    entries, said = pc.finish(**env)
     number = re.search(r"\(Windows error (\d+)\)", said)[1]
     assert said.startswith("!Cinder's files are installed, but Windows doesn't start Cinder.exe") and "discord.gg/" in said
-    assert entry      # (the file is there: the watcher finishes at the next sign-in)
+    assert not entries
     first, line = pc.log.read_text(encoding="utf-8").splitlines()
     assert first == buildinfo.LOG_FIRST.strip() and buildinfo._LAUNCHER.match(line) and line.endswith(f"can't be started, Windows error {number}")
 
 
 @windows
 def test_missing(pc):
-    entry, said = pc.finish()
-    assert said.startswith("!Cinder isn't installed completely: Cinder.exe is gone from") and "(Windows error 2)" in said and not entry
+    entries, said = pc.finish()
+    assert said.startswith("!Cinder isn't installed completely: Cinder.exe is gone from") and "(Windows error 2)" in said and not entries
     assert pc.log.read_text(encoding="utf-8").splitlines()[1].endswith("Cinder.exe is not in app any more, Windows error 2")
 
 
@@ -124,15 +132,25 @@ def test_missing(pc):
 def test_gone_while_it_ran(pc, code):
     """Whatever its first run ended with: nothing says that Cinder is ready."""
     pc.real()
-    entry, said = pc.finish(T_DO=f"g{code}")
-    assert said.startswith("!Cinder isn't installed completely") and not entry and not pc.exe.exists()
+    entries, said = pc.finish(T_DO=f"g{code}")
+    assert said.startswith("!Cinder isn't installed completely") and not entries and not pc.exe.exists()
 
 
 @windows
-@pytest.mark.parametrize("code, says", [(0, "+ready"), (1, "!failed")])
-def test_one_that_starts_as_before(pc, code, says):
+@pytest.mark.parametrize("code, says", [(0, "+ready"), (3, "!failed"), (8, "!failed"), (1, "!failed"), (2, "!failed")])
+def test_only_one_that_is_ready_gets_shortcuts_and_entries(pc, code, says):
+    """Paused (3) and an open Discord (8) are no failure. (setup_said is made up here: it only knows 0.)"""
     pc.real()
-    assert pc.finish(T_DO=f"s{code}") == (True, says) and not pc.log.exists()
+    assert pc.finish(T_DO=f"s{code}") == (code in (0, 3, 8), says) and not pc.log.exists()
+
+
+def test_nothing_opens_cinder_before_its_first_run():
+    does = lists.body(lists.CPP, "std::wstring install_app(bool desktop) {")
+    first = does.index("--build-only --allow-build")
+    assert does.count("add_entries(") == 2 and does.index("add_entries(") > first
+    assert not re.search(r"make_shortcut\(|register_uninstall\(|set_watcher_autostart\(|_lnk\(\)|RegSet", does)
+    # the one for a setup that goes on by itself, and the one after it has ended
+    assert does.index("Now::kBackground) {") < does.index("add_entries(") < does.index("CloseHandle(pi.hProcess);") < does.rindex("add_entries(")
 
 
 def test_the_words_ask_nobody_to_turn_protection_off():

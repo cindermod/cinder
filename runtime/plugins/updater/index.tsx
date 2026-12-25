@@ -8,7 +8,7 @@
  * Cinder's Updater, after Vencord's Updater tab (src/components/settings/tabs/updater): the
  * version, "Check for Updates", the new release's changelog, "Update now" / "Restart" and the
  * automatic-update switch. Cinder updates itself from the launcher, not from inside Discord
- * (launcher/updater.py, docs/updater.md): the sign-in watcher checks, downloads (size and SHA-256
+ * (launcher/updater.py, docs/updater.md): its watcher, there while Discord is open, checks, downloads (size and SHA-256
  * against the release manifest), and installs once Discord is closed, rolling back a release that
  * cannot patch Discord. This plugin only shows that state and hands the launcher requests through
  * __native.update* (core/updater_native.cpp); it downloads nothing itself.
@@ -97,7 +97,7 @@ const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
 export function describe(info: UpdateInfo | null, now = Date.now()): View {
     if (!info) return { status: "The updater is not available in this Cinder build.", action: null, busy: false };
     if (!info.supported) return { status: "Cinder updates itself on Windows and Linux only for now.", detail: "Update by running the installer again.", action: null, busy: false };
-    // Linux: no sign-in watcher; each request starts one check, and a release goes in when Discord starts
+    // Linux: no watcher; each request starts one check, and a release goes in when Discord starts
     const linux = info.platform === "linux";
     if (!info.installed) return linux
         ? { status: "This Cinder updates with `cinder --update`.", detail: "It is installed from a checkout (or by hand), not by the one-line installer.", action: null, busy: false }
@@ -123,7 +123,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const notTaken = (action: Action) => ({ status: "The launcher did not take the request.",
         detail: `${action ? `Select ${LABELS[action]} to try again. ` : ""}If this stays, ${linux
             ? "launcher.log in Cinder's data folder (~/.local/share/cinder) says why."
-            : "sign out and in again or run the Cinder installer."}`, action, busy: false });
+            : "close Discord and open it again, or run the Cinder installer."}`, action, busy: false });
     const applyingAt = Date.parse(st.applying?.at ?? "");
     switch (st.state) {
         case "checking":
@@ -136,7 +136,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             if (applyingAt > 0 && now - applyingAt > APPLYING_STALE_MS)
                 return { ...base, status: `Installing ${name} did not finish.`, detail: linux
                     ? "The launcher puts the previous release back the next time Discord starts; if this stays, run the one-line installer again."
-                    : "The launcher puts the previous release back when it starts again (sign out and in, or restart the PC); if this stays, run the Cinder installer.", action: null, busy: false };
+                    : "Close Discord and open it again. If this stays, run the Cinder installer.", action: null, busy: false };
             return { ...base, status: `Installing ${name}...`, action: null, busy: true };
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher will try to restore your previous version of Cinder.", action: null, busy: false };
@@ -382,7 +382,12 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
     // yes for the old build does not install it)
     if (view.action === "restart" && view.latest) {
         const key = `staged|${view.build}`;
-        if (seen.notice !== key) {
+        // One that was agreed to comes again with each start of Discord, also when it was closed before: Windows can shut down with
+        // Discord open every time, and then it never goes in by itself. Not while it waits after a try that failed.
+        // (Linux installs it before Discord starts, so there the notice comes once.)
+        const agreed = info.platform !== "linux" && (info.mode === "auto" || !!st.wanted);
+        const heldOff = Number(st.retry_after) * 1000 > Date.now() && (!st.retry_for || st.retry_for === view.latest);
+        if (seen.notice !== key || agreed && !heldOff) {
             out.seen.notice = key;
             out.notice = { key, text: info.mode === "auto" || st.wanted
                 ? `Cinder ${view.latest} is ready. It installs ${installsWhen(info)}.`
@@ -415,6 +420,8 @@ export function notificationClick(action: Action, pagesReady: boolean, offer?: O
 let tellTimer: any = null;
 // The notices of this session: each comes once per start, until the user closed it or pressed its button.
 const toldNow = new Set<string>();
+// The ones that were closed or answered since the start: not again before the next one, whatever happens to the release.
+const answeredNow = new Set<string>();
 // Takes back the notices that offer something else than key; that one may be told again.
 const takeBack = (key?: string) => removeNotices((n: any) =>
     n.updateKey !== undefined && n.updateKey !== key && (toldNow.delete(n.updateKey), true));
@@ -432,10 +439,10 @@ export function tellNow(given?: UpdateInfo | null) {
     if (t.toast) showToast(t.toast.text, t.toast.ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
     // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
     // opens Plugins > Updater would otherwise never hear of an update.
-    if (t.notice && t.notice.key === offered && !toldNow.has(t.notice.key)) {
+    if (t.notice && t.notice.key === offered && !toldNow.has(t.notice.key) && !answeredNow.has(t.notice.key)) {
         const { action, offer, key } = t.notice;
         toldNow.add(key);
-        const answered = () => writeSeen({ ...readSeen(), notice: key });
+        const answered = () => { answeredNow.add(key); writeSeen({ ...readSeen(), notice: key }); };
         const notice = {
             message: t.notice.text,
             buttonText: t.notice.button,

@@ -999,8 +999,8 @@ def run(args, log=_say, poll=dm.poll, download=dm.download, run_worker=hostinfo.
         for k in ("feed", "waits"):
             t.pop(k, None)
     report |= {"headline": headline(targets), "targets": targets + on_request(poll), "unsigned": unsigned,
-               "sign": f"{unsigned} map(s) wait for the maintainer's signature: "
-                       f"python tools/mappipeline.py sign --all \"{root.maps}\"",
+               "sign": f"{unsigned} map(s) wait for a signature. Cinder's team does that (docs/maintaining.md): "
+                       "you don't have to do anything.",
                "work": _work(root), "exit": 5 if args.cmd != "check" and gone else 0 if all(RESULTS[t["result"]][1] for t in targets) else 1}
     log("\n" + report_text(report))
     if args.cmd != "check":
