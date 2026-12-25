@@ -808,7 +808,7 @@ def test_a_release_that_would_take_a_system_away(tmp_path):
     drop = "--drop", "windows-x86_64", "--drop", "macos-arm64"
     assert "nothing stops a draft" in dry("c", *this, "--older", online, *drop)
     # a number that nobody would get
-    for version, build, stops in (("0.7.9", BUILD, True), ("0.8.0", "0.8.0+other", True), ("0.8.0", "0.8.0+abc", False)):
+    for version, build, stops in (("0.7.9", BUILD, True), ("0.8.0", "0.8.0+other", True), ("0.8.0", "0.8.0+abc", False), ("0.8.0", "0.8.0+abcd", False)):
         said = dry(build + version, "--version", version, "--build", build, "--older", online, *drop)
         assert (f"STOPS A DRAFT  Cinder 0.8.0 is online: an installed Cinder never takes {version}." in said) == stops, said
 
