@@ -134,7 +134,7 @@ function Owner({ owner }: { owner: any; }) {
                 style={{ width: 20, height: 20, borderRadius: "50%" }}
                 onClick={() => openImageModal({ url: avatarUrl(owner, 512), height: 512, width: 512 })}
             />
-            <span style={{ background: "rgba(88, 101, 242, 0.3)", color: "#c9cdfb", borderRadius: 3, padding: "0 2px" }}>
+            <span style={{ background: "var(--mention-background, rgba(88, 101, 242, 0.3))", color: "var(--mention-foreground, #c9cdfb)", borderRadius: 3, padding: "0 2px" }}>
                 @{owner.globalName ?? owner.global_name ?? owner.username}
             </span>
         </div>

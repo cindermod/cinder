@@ -107,7 +107,8 @@ function parseInput(text: string) {
 function Button({ label, primary, onClick, width }: { label: string; primary?: boolean; onClick(): void; width?: number; }) {
     return (
         <div onClick={onClick} style={{
-            background: primary ? "#5865f2" : "#4e5058", color: "#ffffff", padding: "6px 12px", borderRadius: 4,
+            background: primary ? "var(--control-primary-background-default, #5865f2)" : "var(--control-secondary-background-default, #4e5058)",
+            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4,
             ...(width ? { width } : {}),
         }}>
             {label}
@@ -162,13 +163,13 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
                 <div style={{ display: "flex", flexDirection: "row" }}>
                     <Button label="Now" onClick={() => { setValue(""); setTime(Math.round(Date.now() / 1000)); }} />
                 </div>
-                <span style={{ color: "#b5bac1", fontSize: 12, fontWeight: 700, marginTop: 8 }}>FORMAT</span>
+                <span style={{ color: "var(--header-secondary, #b5bac1)", fontSize: 12, fontWeight: 700, marginTop: 8 }}>FORMAT</span>
                 {rows.map(([row, width]) => (
                     <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
                         {row.map(m => <Button label={preview(time, m)} primary={format === m} width={width} onClick={() => setFormat(m)} />)}
                     </div>
                 ))}
-                <span style={{ marginTop: 8 }}>Raw Markdown: <code style={{ background: "#1e1f22", padding: "2px 4px" }}>{formatted}</code></span>
+                <span style={{ marginTop: 8 }}>Raw Markdown: <code style={{ background: "var(--background-code, #1e1f22)", padding: "2px 4px" }}>{formatted}</code></span>
             </ModalContent>
             <ModalFooter>
                 <Button label="Copy" onClick={() => copyWithToast(formatted)} />
@@ -182,7 +183,7 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
 }
 
 const SendTimestampIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
-    <svg aria-hidden="true" role="img" width={width} height={height} viewBox="0 0 24 24" style={{ scale: "1.2" }} color="#b5bac1">
+    <svg aria-hidden="true" role="img" width={width} height={height} viewBox="0 0 24 24" style={{ scale: "1.2" }} color="var(--interactive-normal, #b5bac1)">
         <g fill="none" fillRule="evenodd">
             <path fill="currentColor" d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7v-5z" />
             <rect width="24" height="24" />
