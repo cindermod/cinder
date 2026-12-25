@@ -323,6 +323,7 @@ const inVoice = id => { U.SelectedChannelStore.getVoiceChannelId = () => id; };
 const seenNow = () => { C.sync?.(); return JSON.parse(JSON.parse(stored.get("Updater.seen") ?? '"{}"') || "{}"); };
 C.noticeEvent(noticeIds.at(-1), "close");
 shown.length = 0;
+U.Plugin.settings.store.seen = JSON.stringify({ notice: "staged|0.7.6" });   // (this test started the plugin as a new install, which knows it already)
 inVoice("42");
 info = mk({ state: "staged", latest: "0.7.7" }, { chosen: false });
 U.tellNow();
