@@ -190,6 +190,9 @@ int main() {
     CHECK(draw_time("2:41 PM", date) && g_seen.time.size() > 7 && g_js_calls == 2);   // JavaScript is busy: the last answer
     g_js_free = true;
     g_id++;
+    g_text.assign(5000000, 'x');   // a plugin's mistake: not all of it goes to Discord, which would lay it out in every frame
+    CHECK(draw_time("2:41 PM", date) && g_seen.time.size() == 7 + 6 + 1000);
+    g_id++;
     g_text.clear();
     CHECK(draw_time("2:41 PM", date) && g_seen.time == "2:41 PM" && g_seen.date == date);
     CHECK(g_live == 0);
