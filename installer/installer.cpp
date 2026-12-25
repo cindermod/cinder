@@ -6,8 +6,9 @@
 //   2. unpacks the payload (Cinder.exe launcher, cindercore.dll, ...) into Cinder\app
 //      (via app.setup, swapped in at the end so a failed install leaves the old one working),
 //   3. copies itself to Cinder\app\CinderInstaller.exe and registers that in Apps & Features,
-//   4. creates the Start Menu (and optionally desktop) shortcut "Cinder",
-//   5. runs "Cinder.exe --build-only" once, so the first start does not have to patch.
+//   4. runs "Cinder.exe --build-only" once, so the first start does not have to patch,
+//   5. creates the shortcuts, once that worked: "Cinder" in the Start Menu (and on the desktop when that is ticked), or, with
+//      Replace, Discord's own ones open Cinder and it has none. install.ps1 -OnlyShortcuts does that part, for stable only.
 // Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app, Cinder\builds and the files
 // the launcher and the installers keep (kOurDirs, kOurFiles). Settings, plugin data, themes and logs
 // stay unless "also delete all data" is ticked. An install made by install.ps1 is undone by that
@@ -33,6 +34,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
+#include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -95,16 +97,21 @@ constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.
 
 // Said before anything is installed: Discord opens its new desktop app to some accounts only, and
 // on most versions of Discord Cinder cannot change that (where it can, or might, there is a checkbox for it).
-// It leaves Discord's own shortcuts and links alone.
 constexpr wchar_t kGateNote[] =
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
     L"If you see \"No Access\" after signing in, Cinder may not be able to "
     L"change that. You can still use your regular Discord app if installed. "
     L"Client mods are against Discord's Terms of Service and can put your account at risk.";
 
+// What opens Cinder, as install.ps1 -Mode: only for stable, as PTB and Canary always have their own icon.
+constexpr int kChoiceId[2] = {201, 202};
+constexpr const wchar_t* kChoice[2] = {L"Replace (suggested): Your usual Discord icon opens Discord with Cinder.",
+                                       L"Alongside: Cinder gets its own icon, and Discord's shortcuts stay as they are."};
 
 struct State {
     HWND wnd = nullptr;
+    HWND choice[2]{}, focus = nullptr;   // the two radio buttons for kChoice, and which of them had the keyboard
+    bool replace = true, picked = false, picked_desktop = false;   // picked: by the user, else it is what is installed
     UINT dpi = 96;
     HFONT title = nullptr, body = nullptr, note = nullptr, button = nullptr;
     RECT btn[kBtnCount]{};
@@ -1275,6 +1282,18 @@ void old_copy_goes(const OpenFolder& home, const std::wstring& name);
 std::wstring kept_text();
 
 // The Cinder from before an install, kept in app.old until the new one has shown that it works (way_back, install_done).
+struct Choice {
+    bool script = false;      // install.ps1 makes the shortcuts, as chosen; else Cinder has its own icon
+    bool replace = false, desktop = false;
+    bool update = false;      // over another version: a Discord shortcut that somebody deleted stays deleted
+} wants;   // of this install
+
+// What became of it.
+struct Icons {
+    enum How { kOwn, kReplace, kAlongside, kFailed } how = kOwn;   // kFailed: its own icon, although something else was chosen
+    std::wstring gone;        // Discord's shortcuts that could not come back, one per line
+};
+
 struct Previous {
     std::wstring real;        // where Cinder's folder really is
     bool there = false;       // one to go back to
@@ -1292,6 +1311,7 @@ struct Setup {
     std::wstring exe, app, kept;   // kept: kept_text() of that install
     bool awake = true, asks = true;
     Previous before;
+    Choice wants;
 } still_runs;   // of the last do_install (worker then waits for it)
 
 std::wstring still_paused() {
@@ -1318,22 +1338,32 @@ std::wstring not_started(const std::wstring& exe, DWORD why) {
            L" Select Repair / Update to install it again, or ask us on our Discord server: discord.gg/qjFwxh7JRA";
 }
 
+// What to add when the shortcuts are not the ones that were chosen (install.ps1 -OnlyShortcuts left them as they were).
+std::wstring icons_said(const Icons& icons) {
+    return (icons.how == Icons::kFailed ? L"\nThe shortcuts could not be set up the way you chose, so Cinder has its own icon in the Start Menu. Select Repair / Update to retry. Details: " +
+                                              cinder_home(0) + L"\\install.log" : std::wstring()) +
+           (icons.gone.empty() ? L"" : L"\n" + icons.gone);
+}
+
 // What a setup that has ended means. Never for one that still runs: it has no exit code yet.
-std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks) {
-    if (!awake) return still_paused();
+std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks, const Icons& icons = {}) {
+    if (!awake) return still_paused() + icons_said(icons);
     if (code == 3)   // launcher/cinder.py EXIT_PAUSED
-        return L"!Cinder is installed, but paused for Discord " + S.phoenix_version + L": the patch map it needs doesn't fit this Discord now. Until one fits or a Cinder update supports it, Discord opens without Cinder.";
+        return L"!Cinder is installed, but paused for Discord " + S.phoenix_version + L": the patch map it needs doesn't fit this Discord now. Until one fits or a Cinder update supports it, Discord opens without Cinder." + icons_said(icons);
     if (code == 8)   // launcher/updater.py EXIT_IN_USE: Discord runs from the build before this one, nothing is wrong
         return std::wstring(L"Cinder is installed, but Discord was opened during setup. ") +
                (watcher ? std::wstring(L"Close Discord completely. Cinder then finishes by itself in a few minutes.")
-                        : L"Close Discord completely, then open \"" + lnk_name() + L"\" from the Start Menu.");
+                : icons.how == Icons::kReplace ? L"Close Discord completely, then open it again."
+                        : L"Close Discord completely, then open \"" + lnk_name() + L"\" from the Start Menu.") + icons_said(icons);
     if (code != 0)
         return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
     // The patcher's own word on this version of Discord (nothing is said where it left no record)
     if (S.access && says_false(builds_dir() + L"\\phoenix-" + S.phoenix_version + L"\\build.json", "gate_open"))
         scan += (scan.empty() ? L"" : L"\n") + std::wstring(L"If you see \"No Access\": Cinder can't change that on this version of Discord.");
-    return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan) +
+    return L"+Cinder is ready. " + (icons.how == Icons::kReplace ? L"Open Discord as usual." : icons.how == Icons::kAlongside ? L"Open it with its own icon."
+                                                                                            : L"Open \"" + lnk_name() + L"\" from the Start Menu.") +
+           icons_said(icons) + (scan.empty() ? L"" : L"\n" + scan) +
            (asks ? L"" : L"\nCinder can't ask you before it tries a new version of Discord: that setting could not be saved. Select Repair / Update to retry.");
 }
 
@@ -1459,6 +1489,19 @@ void add_entries(const std::wstring& exe, const std::wstring& app, bool desktop,
     if (has_sign_in_entry()) RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
     const std::wstring lnk = lnk_in(FOLDERID_Programs, lnk_name() + L" (access gate only)");
     if (!lnk.empty()) DeleteFileW(lnk.c_str());
+}
+
+DWORD run_script(const std::wstring& home, const std::wstring& args, std::wstring* gone);   // (below)
+
+// Makes the shortcuts that were chosen: install.ps1 does it, which records what it changes and can give it back. For a Cinder
+// that is installed and ready. When it fails all of them are as add_entries left them. saved: that script is in Cinder's folder.
+Icons set_icons(const Choice& c, bool saved) {
+    Icons icons;
+    if (!c.script) return icons;
+    icons.how = saved && !run_script(cinder_home(0), std::wstring(L"-OnlyShortcuts -Yes -Mode ") + (c.replace ? L"Replace" : L"Alongside") + (c.desktop ? L" -Desktop" : L"") +
+                                                         (c.update ? L" -Update" : L""), &icons.gone)
+                    ? (c.replace ? Icons::kReplace : Icons::kAlongside) : Icons::kFailed;
+    return icons;
 }
 
 std::wstring install_app(bool desktop) {
@@ -1652,8 +1695,9 @@ std::wstring install_app(bool desktop) {
         // No watcher yet: it would find no build and ask about this Discord (install.ps1 -CheckUpdate) in the middle of the
         // setup, then wait for launcher.lock to build it. It starts when the setup has ended (worker).
         static int installs = 0;
-        still_runs = {++installs, pi.hProcess, 1, S.channel, exe, app, L"", awake, asks, previous};
-        return !awake ? still_paused() : L"Cinder is installed. It is still setting itself up in the background, which takes a while on this PC. When that is done, open \"" +
+        still_runs = {++installs, pi.hProcess, 1, S.channel, exe, app, L"", awake, asks, previous, wants};
+        return !awake ? still_paused() : wants.script ? L"Cinder is installed. It is still setting itself up in the background, which takes a while on this PC. When that is done, this window sets up the shortcuts and says so. Leave it open until then."
+                                       : L"Cinder is installed. It is still setting itself up in the background, which takes a while on this PC. When that is done, open \"" +
                                              lnk_name() + L"\" from the Start Menu. Leave this window open until then.";
     }
     CloseHandle(pi.hProcess);
@@ -1664,7 +1708,8 @@ std::wstring install_app(bool desktop) {
     if (!is_ready(code)) return way_back(previous, setup_said(code, false, awake, asks));
     install_done(previous);
     add_entries(exe, app, desktop, version);
-    return setup_said(code, watcher, awake, asks);
+    if (wants.script) post_status(L"Setting up the shortcuts...");
+    return setup_said(code, watcher, awake, asks, set_icons(wants, asks));
 }
 
 std::wstring do_install(bool desktop) {
@@ -1925,15 +1970,11 @@ std::wstring kept_text() {
            (kept_still.empty() ? L"" : L"\nSome files of yours are still in:" + kept_still + L"\nThe next install tries to move them again.");
 }
 
-// install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
-// discord:// back from the record in install.json, which goes away below. Returns its exit code: 0 when it
-// finished; with anything else nothing more is deleted (3: something could not be put back). Deleting the local data is done here afterwards (the script
-// could not delete this running program), and so is the copy of Discord's app that it downloaded, if the question named it.
-// *gone: what the script says about Discord's shortcuts that were missing and could not come back (Gone-Lines), one line each.
-DWORD undo_script_install(std::wstring* gone) {
+// install.ps1 in that Cinder's folder, without a window. Returns its exit code. *gone: what it says about Discord's shortcuts
+// that were missing and could not come back (Gone-Lines), one line each.
+DWORD run_script(const std::wstring& home, const std::wstring& args, std::wstring* gone) {
     std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
-                       cinder_home() + L"\\install.ps1\" -Uninstall -Yes -KeepPhoenix" +
-                       (S.channel ? std::wstring(L" -Channel ") + kChannelId[S.channel] : L"");
+                       home + L"\\install.ps1\" " + args;
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     wchar_t tmp[MAX_PATH + 1], news[MAX_PATH] = L"";
@@ -1958,6 +1999,14 @@ DWORD undo_script_install(std::wstring* gone) {
         DeleteFileW(news);
     }
     return code;
+}
+
+// install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
+// discord:// back from the record in install.json, which goes away below. Returns its exit code: 0 when it
+// finished; with anything else nothing more is deleted (3: something could not be put back). Deleting the local data is done here afterwards (the script
+// could not delete this running program), and so is the copy of Discord's app that it downloaded, if the question named it.
+DWORD undo_script_install(std::wstring* gone) {
+    return run_script(cinder_home(), L"-Uninstall -Yes -KeepPhoenix" + (S.channel ? std::wstring(L" -Channel ") + kChannelId[S.channel] : L""), gone);
 }
 
 // Whether an install.ps1 knows .cinder-keep. An older one deletes builds, updates, app and takeover as a whole, with a copy
@@ -2458,12 +2507,13 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
            (in_app ? L" Close this window to delete the last files." : L"") + stayed;
 }
 
-struct Job { bool install; bool flag; bool discord_goes; };
+struct Job { bool install; bool flag; bool discord_goes; Choice wants; };
 
 DWORD WINAPI worker(LPVOID p) {
     Job j = *(Job*)p;
     delete (Job*)p;
     setup_stopped = false;
+    wants = j.wants;
     std::wstring r = !home_known() ? L"!Windows does not say where your app data is (LOCALAPPDATA). Nothing was changed."
                                    : j.install ? do_install(j.flag) : do_uninstall(j.flag, j.discord_goes);
     Setup left = j.install ? still_runs : Setup{};   // (a copy: the next install may start before this one's setup ends)
@@ -2474,6 +2524,17 @@ DWORD WINAPI worker(LPVOID p) {
     if (!GetExitCodeProcess(left.process, &left.code)) left.code = 1;
     CloseHandle(left.process);
     PostMessageW(S.wnd, kMsgSetup, 0, (LPARAM) new Setup(left));
+    return 0;
+}
+
+// The shortcuts of a setup that went on in the background, once it has ended well. Everything it says is known by then: the
+// window can show another channel.
+struct Finish { Choice wants; std::wstring good, failed; };
+DWORD WINAPI finisher(LPVOID p) {
+    Finish f = *(Finish*)p;
+    delete (Finish*)p;
+    const Icons icons = set_icons(f.wants, true);
+    PostMessageW(S.wnd, kMsgDone, 0, (LPARAM) new std::wstring(icons.how == Icons::kFailed ? f.failed : f.good + (icons.gone.empty() ? L"" : L"\n" + icons.gone)));
     return 0;
 }
 
@@ -2505,6 +2566,12 @@ void refresh() {
     S.registered = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
     S.leftover = has_leftover(S.channel);
     S.version = payload_version();
+    if (!S.picked) {   // what stable's install.ps1 or window made last (none: Replace)
+        std::string rec = read_text(cinder_home(0) + L"\\install.json");
+        if (rec.compare(0, 3, "\xEF\xBB\xBF") == 0) rec.erase(0, 3);
+        S.replace = !json_whole(rec) || json_string(rec, "mode") != L"Alongside";
+    }
+    if (!S.picked_desktop) S.desktop = exists(desktop_lnk());
 }
 
 #include "newest.h"
@@ -2569,7 +2636,9 @@ void start(bool install) {
     S.pct = -1;
     S.status_error = S.status_ok = false;
     SetTimer(S.wnd, kAnimTimer, kAnimEvery, nullptr);
-    HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? S.desktop : S.purge, discord_goes}, 0, nullptr);
+    const bool stable = S.channel == 0, desktop = S.desktop && !(stable && S.replace);
+    const Choice choice{install && stable, S.replace, desktop, !S.installed.empty() && S.installed != S.version};
+    HANDLE t = CreateThread(nullptr, 0, worker, new Job{install, install ? desktop : S.purge, discord_goes, choice}, 0, nullptr);
     if (t) CloseHandle(t);
     else S.busy = false;
     InvalidateRect(S.wnd, nullptr, FALSE);
@@ -2591,6 +2660,7 @@ void make_fonts() {
     S.body = font(14, FW_NORMAL);
     S.note = font(12, FW_NORMAL);
     S.button = font(14, FW_SEMIBOLD);
+    for (HWND h : S.choice) if (h) SendMessageW(h, WM_SETFONT, (WPARAM)S.body, TRUE);
 }
 
 void text(HDC dc, HFONT f, COLORREF c, const std::wstring& s, RECT r, UINT flags = DT_WORDBREAK) {
@@ -2658,6 +2728,92 @@ void draw_check(Gdiplus::Graphics& g, HDC dc, int b, bool on, const std::wstring
     text(dc, S.body, enabled(b) ? kText : kMuted, label, t, DT_SINGLELINE | DT_VCENTER);
 }
 
+// ---- the choice of what opens Cinder: real radio buttons, for the keyboard and for screen readers, drawn as the rest -----
+constexpr int kWidth = 600, kMargin = 32, kRing = 6, kLabel = 28;   // kRing: room for the outline of the one with the keyboard; kLabel: where its text begins
+
+// The height of one: its text goes on in a second line where it is too long.
+int choice_row(int i) {
+    HDC dc = GetDC(S.wnd);
+    HGDIOBJ old = SelectObject(dc, S.body);
+    RECT r{0, 0, px(kWidth - 2 * kMargin - kLabel), 0};
+    DrawTextW(dc, kChoice[i], -1, &r, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(S.wnd, dc);
+    return std::max(px(26), (int)r.bottom + px(6));
+}
+int choice_height() { return choice_row(0) + choice_row(1) + px(12); }
+int wanted_height() { return px(530) + (S.offered[0] ? choice_height() : 0); }
+
+// Puts them where they belong now, as they are chosen; hidden for PTB and Canary. Returns where the next thing goes.
+int place_choice(int y) {
+    for (int i = 0; i < 2; i++) {
+        HWND h = S.choice[i];
+        const bool shown = S.channel == 0, on = !S.busy, checked = S.replace == (i == 0);
+        if (GetFocus() == h && !(shown && on)) SetFocus(S.wnd);
+        if (((GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE) != 0) != shown) ShowWindow(h, shown ? SW_SHOWNA : SW_HIDE);
+        if (!shown) continue;
+        if ((IsWindowEnabled(h) != 0) != on) EnableWindow(h, on);
+        if ((SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED) != checked) SendMessageW(h, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
+        const RECT want{px(kMargin - kRing), y, px(kWidth - kMargin + kRing), y + choice_row(i)};
+        RECT is;
+        GetWindowRect(h, &is);
+        MapWindowPoints(nullptr, S.wnd, (POINT*)&is, 2);
+        if (!EqualRect(&is, &want)) SetWindowPos(h, nullptr, want.left, want.top, want.right - want.left, want.bottom - want.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        y = want.bottom;
+    }
+    return S.channel == 0 ? y + px(12) : y;
+}
+
+void draw_choice(HWND h, HDC wdc) {
+    RECT rc;
+    GetClientRect(h, &rc);
+    HDC dc = CreateCompatibleDC(wdc);
+    HBITMAP bmp = CreateCompatibleBitmap(wdc, rc.right, rc.bottom);
+    HGDIOBJ oldb = SelectObject(dc, bmp), oldf = SelectObject(dc, S.body);
+    HBRUSH bg = CreateSolidBrush(kBg);
+    FillRect(dc, &rc, bg);
+    DeleteObject(bg);
+    {
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        const bool on = IsWindowEnabled(h), checked = SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        const int s = px(18), x = px(kRing), y = (rc.bottom - s) / 2, dot = px(8);
+        const COLORREF c = !on ? kDisabled : checked ? kAccent : kBox;
+        Gdiplus::SolidBrush ring(Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c))), white(on ? Gdiplus::Color(255, 255, 255, 255) : Gdiplus::Color(255, 148, 155, 164));
+        g.FillEllipse(&ring, x, y, s, s);
+        if (checked) g.FillEllipse(&white, x + (s - dot) / 2, y + (s - dot) / 2, dot, dot);
+        wchar_t label[200];
+        GetWindowTextW(h, label, 200);
+        RECT t{x + px(kLabel), 0, rc.right - px(kRing), 0};
+        DrawTextW(dc, label, -1, &t, DT_WORDBREAK | DT_CALCRECT | DT_NOPREFIX);
+        const int tall = t.bottom;
+        t = {x + px(kLabel), (rc.bottom - tall) / 2, rc.right - px(kRing), (rc.bottom - tall) / 2 + tall};
+        text(dc, S.body, on ? kText : kMuted, label, t);
+        if (GetFocus() == h) {
+            Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(kHeader), GetGValue(kHeader), GetBValue(kHeader)), (float)px(1));
+            g.DrawRectangle(&pen, px(1), px(1), rc.right - 2 * px(1) - 1, rc.bottom - 2 * px(1) - 1);
+        }
+    }
+    BitBlt(wdc, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldf);
+    SelectObject(dc, oldb);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+}
+
+// The size of the window, not higher than the screen has room for (paint moves things closer together then), and all of it on there.
+RECT fitted(HMONITOR screen, bool centre, RECT at) {
+    RECT r{0, 0, px(kWidth), wanted_height()};
+    AdjustWindowRectExForDpi(&r, (DWORD)GetWindowLongW(S.wnd, GWL_STYLE), FALSE, 0, S.dpi);
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(screen, &mi);
+    const RECT& room = mi.rcWork;
+    const int ww = r.right - r.left, wh = std::min(r.bottom - r.top, room.bottom - room.top);
+    if (centre) at = {room.left + (room.right - room.left - ww) / 2, room.top + (room.bottom - room.top - wh) / 2, 0, 0};
+    else at.top = std::max(room.top, std::min(at.top, room.bottom - wh));
+    return {at.left, at.top, at.left + ww, at.top + wh};
+}
+
 void paint(HWND w) {
     PAINTSTRUCT ps;
     HDC wdc = BeginPaint(w, &ps);
@@ -2673,11 +2829,13 @@ void paint(HWND w) {
     {
         Gdiplus::Graphics g(dc);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        int m = px(32), y = px(28);
+        const bool tight = rc.bottom < wanted_height() - px(4);
+        auto gap = [&](int v, int less) { return px(tight ? v - less : v); };
+        int m = px(kMargin), y = gap(28, 12);
         draw_mark(g, m + px(20), y + px(26), px(24));
         text(dc, S.title, kHeader, L"Cinder", {m + px(56), y, rc.right - m, y + px(40)}, DT_SINGLELINE | DT_VCENTER);
         text(dc, S.note, kMuted, L"Plugins for Discord's new desktop app", {m + px(56), y + px(36), rc.right - m, y + px(56)}, DT_SINGLELINE);
-        y += px(80);
+        y += gap(80, 12);
 
         // Channel row: a pill per installed Discord (Stable, PTB, Canary), the chosen one in the accent.
         text(dc, S.body, kMuted, L"Discord", {m, y, m + px(100), y + px(30)}, DT_SINGLELINE | DT_VCENTER);
@@ -2693,7 +2851,7 @@ void paint(HWND w) {
                  DT_SINGLELINE | DT_CENTER | DT_VCENTER);
             cx += px(96) + px(8);
         }
-        y += px(44);
+        y += gap(44, 6);
 
         RECT card{m, y, rc.right - m, y + px(92)};
         round_rect(g, kCard, card, px(8));
@@ -2711,7 +2869,7 @@ void paint(HWND w) {
             S.btn[kThisOne] = {card.right - px(136), cy - px(25), card.right - px(12), cy + px(1)};
             draw_button(g, dc, kThisOne, L"Install this one", kButton, kButtonHot);
         }
-        y = card.bottom + px(20);
+        y = place_choice(card.bottom + gap(S.channel == 0 ? 14 : 20, 8));
 
         int bw = (rc.right - 2 * m - px(24)) / 3, bh = px(38);
         S.btn[kInstall] = {m, y, m + bw, y + bh};
@@ -2721,9 +2879,13 @@ void paint(HWND w) {
         draw_button(g, dc, kUninstall, L"Uninstall", kDanger, kDangerHot);
         draw_button(g, dc, kLaunch, L"Start Cinder", kButton, kButtonHot);
         y += bh + px(14);
-        S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
-        draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
-        S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
+        const bool own = S.channel != 0 || !S.replace;   // (with Replace, Cinder has no icon that could be on the desktop)
+        S.btn[kDesktop] = {};
+        if (own) {
+            S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
+            draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
+        }
+        S.btn[kPurge] = {own ? m + px(270) : m, y, rc.right - m, y + px(26)};
         draw_check(g, dc, kPurge, S.purge, S.channel == 0 ? L"Uninstall: also delete all data" : L"Uninstall: also delete its own files");
         S.btn[kAccess] = {};
         if (S.can_access != State::kNo) {
@@ -2733,7 +2895,7 @@ void paint(HWND w) {
                 ? L"Let me in where Discord shows \"No Access\""
                 : L"Let me in where Discord shows \"No Access\" (if this version allows it)");
         }
-        y += px(42);
+        y += gap(42, 8);
 
         COLORREF sc = S.status_error ? kDangerHot : S.status_ok ? kOk : kText;
         std::wstring st = S.busy ? S.status + L"" : S.status;
@@ -2780,7 +2942,7 @@ void click(int b) {
     case kThisOne: start(true); break;
     case kUninstall: start(false); break;
     case kLaunch: launch(); break;
-    case kDesktop: S.desktop = !S.desktop; break;
+    case kDesktop: S.desktop = !S.desktop; S.picked_desktop = true; break;
     case kPurge: S.purge = !S.purge; break;
     case kAccess: S.access = !S.access; break;
     case kChStable: case kChPtb: case kChCanary:
@@ -2808,6 +2970,34 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_ERASEBKGND: return 1;
+    case WM_NOTIFY: {
+        const NMCUSTOMDRAW* d = (NMCUSTOMDRAW*)lp;
+        if (d->hdr.code != (UINT)NM_CUSTOMDRAW || (d->hdr.hwndFrom != S.choice[0] && d->hdr.hwndFrom != S.choice[1])) break;
+        if (d->dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+        draw_choice(d->hdr.hwndFrom, d->hdc);
+        return CDRF_SKIPDEFAULT;
+    }
+    case WM_CTLCOLORSTATIC: case WM_CTLCOLORBTN: {   // (where Windows draws them itself: without its styles)
+        static const HBRUSH bg = CreateSolidBrush(kBg);
+        SetTextColor((HDC)wp, kText);
+        SetBkColor((HDC)wp, kBg);
+        return (LRESULT)bg;
+    }
+    case WM_COMMAND:
+        if (HIWORD(wp) != BN_CLICKED || !lp || S.busy || (LOWORD(wp) != kChoiceId[0] && LOWORD(wp) != kChoiceId[1])) break;
+        S.replace = LOWORD(wp) == kChoiceId[0];
+        S.picked = true;
+        InvalidateRect(w, nullptr, FALSE);
+        return 0;
+    case WM_ACTIVATE:   // (Windows gives the keyboard to the window itself when it comes back to the front)
+        if (LOWORD(wp) == WA_INACTIVE) {
+            HWND f = GetFocus();
+            S.focus = f && IsChild(w, f) ? f : nullptr;
+        } else if (S.focus && IsWindowVisible(S.focus) && IsWindowEnabled(S.focus)) {
+            SetFocus(S.focus);
+            return 0;
+        }
+        break;
     case WM_MOUSEMOVE: {
         int h = hit({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         if (h != S.hot) { S.hot = h; InvalidateRect(w, nullptr, FALSE); }
@@ -2818,7 +3008,7 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_MOUSELEAVE: S.hot = -1; InvalidateRect(w, nullptr, FALSE); return 0;
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
-            SetCursor(LoadCursorW(nullptr, S.hot >= 0 && enabled(S.hot) ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr, (HWND)wp != w || (S.hot >= 0 && enabled(S.hot)) ? IDC_HAND : IDC_ARROW));   // (not w: one of S.choice)
             return TRUE;
         }
         break;
@@ -2877,7 +3067,32 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         else if (!is_ready(e.code)) said = way_back(e.before, setup_said(e.code, false, e.awake, e.asks));
         else {
             install_done(e.before);
-            said = setup_said(e.code, true, e.awake, e.asks);
+            const bool now = e.wants.script && e.asks && !S.busy;   // (busy: a newer installer is on its way, which makes them)
+            Icons failed;
+            if (e.wants.script) failed.how = Icons::kFailed;
+            said = setup_said(e.code, true, e.awake, e.asks, failed);
+            if (now) {
+                Icons good;
+                good.how = e.wants.replace ? Icons::kReplace : Icons::kAlongside;
+                const std::wstring kept = e.kept + kept_text(), was = (S.status_error ? L"!" : S.status_ok ? L"+" : L"") + S.status;
+                Finish* f = wp || shown != e.channel ? new Finish{e.wants, was, was + icons_said(failed)}   // (something else is shown by now)
+                                                     : new Finish{e.wants, setup_said(e.code, true, e.awake, e.asks, good) + kept, said + kept};
+                S.channel = shown;
+                S.busy = true;
+                S.pct = -1;
+                S.status_error = S.status_ok = setup_stopped = false;
+                S.status = L"Setting up the shortcuts...";
+                SetTimer(w, kAnimTimer, kAnimEvery, nullptr);
+                const std::wstring instead = f->failed;
+                HANDLE t = CreateThread(nullptr, 0, finisher, f, 0, nullptr);
+                if (t) CloseHandle(t);
+                else {
+                    delete f;
+                    PostMessageW(w, kMsgDone, 0, (LPARAM) new std::wstring(instead));
+                }
+                InvalidateRect(w, nullptr, FALSE);
+                return 0;
+            }
         }
         said += e.kept + kept_text();
         S.channel = shown;
@@ -2892,8 +3107,8 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DPICHANGED: {
         S.dpi = HIWORD(wp);
         make_fonts();
-        RECT* r = (RECT*)lp;
-        SetWindowPos(w, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        const RECT r = fitted(MonitorFromRect((RECT*)lp, MONITOR_DEFAULTTONEAREST), false, *(RECT*)lp);
+        SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     }
@@ -2940,27 +3155,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     wc.lpszClassName = L"CinderInstaller";
     RegisterClassExW(&wc);
 
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     S.wnd = CreateWindowExW(0, wc.lpszClassName, L"Cinder Installer", style, CW_USEDEFAULT, CW_USEDEFAULT, 100, 100, nullptr, nullptr, inst, nullptr);
     if (!S.wnd) return 1;
     S.dpi = GetDpiForWindow(S.wnd);
+    for (int i = 0; i < 2; i++) {   // (the first begins the group: the arrow keys go from one to the other, and Tab to the chosen one)
+        S.choice[i] = CreateWindowExW(0, L"BUTTON", kChoice[i], WS_CHILD | BS_AUTORADIOBUTTON | BS_MULTILINE | (i ? 0 : WS_GROUP | WS_TABSTOP), 0, 0, 0, 0,
+                                      S.wnd, (HMENU)(INT_PTR)kChoiceId[i], inst, nullptr);
+        if (!S.choice[i]) return 1;
+    }
     make_fonts();
     BOOL dark = TRUE;
     DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = kTitlebar;
     DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-    RECT r{0, 0, px(600), px(530)};
-    AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
-    MONITORINFO mi{sizeof mi};
-    GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-    int ww = r.right - r.left, wh = r.bottom - r.top;
-    SetWindowPos(S.wnd, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - ww) / 2,
-                 mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - wh) / 2, ww, wh, SWP_NOZORDER);
+    const RECT r = fitted(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), true, {});
+    SetWindowPos(S.wnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER);
     ShowWindow(S.wnd, SW_SHOW);
     if (!S.uninstall_mode) newest::look();
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (IsDialogMessageW(S.wnd, &msg)) continue;   // (Tab, the arrow keys and Space for S.choice)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

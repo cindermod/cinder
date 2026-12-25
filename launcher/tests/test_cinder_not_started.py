@@ -28,7 +28,8 @@ const std::wstring top = var(L"T_TOP");
 void say(const std::wstring& what) { printf("%ls\n", what.c_str()); fflush(stdout); }
 struct { int channel = 0; bool access = true; } S;
 struct Previous { bool there = true, watched = true; } previous;
-struct Setup { int id = 0; HANDLE process = nullptr; DWORD code = 1; int channel = 0; std::wstring exe, app, kept; bool awake = true, asks = true; Previous before; } still_runs;
+struct Choice { bool script = false; } wants;
+struct Setup { int id = 0; HANDLE process = nullptr; DWORD code = 1; int channel = 0; std::wstring exe, app, kept; bool awake = true, asks = true; Previous before; Choice wants; } still_runs;
 void install_done(const Previous&) { say(L"done"); }
 std::wstring way_back(const Previous&, const std::wstring& why) { say(L"way back"); return why; }
 bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -36,7 +37,8 @@ std::wstring cinder_home() { return top; }
 std::wstring app_dir() { return top + L"\\app"; }
 std::wstring lnk_name() { return L"Cinder"; }
 std::wstring still_paused() { return L"!paused"; }
-std::wstring setup_said(DWORD code, bool, bool, bool) { return code ? L"!failed" : L"+ready"; }
+int set_icons(const Choice&, bool) { say(L"icons"); return 0; }
+std::wstring setup_said(DWORD code, bool, bool, bool, int = 0) { return code ? L"!failed" : L"+ready"; }
 std::string setup_news() { return ""; }
 bool read_progress(int&, std::wstring&) { return false; }
 void post_percent(int) {}
@@ -99,7 +101,7 @@ def pc(programs, tmp_path):
                                env={**os.environ, "T_TOP": str(tmp_path), "T_ASIDE": str(tmp_path / "taken.exe"), **env})
             assert r.returncode == 0, r.stdout + r.stderr
             *before, said = r.stdout.splitlines()
-            assert before in (["way back"], ["done", "entries: 2.0.0"])   # (the Cinder from before is kept until there are entries for this one)
+            assert before in (["way back"], ["done", "entries: 2.0.0", "icons"])   # (the Cinder from before is kept until there are entries for this one)
             return before[0] == "done", said
     PC.exe.parent.mkdir()
     PC.real = lambda self: shutil.copy(programs / "cinder.exe", self.exe)

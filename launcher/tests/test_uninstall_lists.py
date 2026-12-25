@@ -580,3 +580,30 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
         assert first == ["@echo off", "setlocal", 'call "%~dp0only_vm.cmd" || exit /b 2'], n
     rule = (ROOT / "installer/tests/only_vm.cmd").read_text(encoding="utf-8")
     assert 'if /i "%GITHUB_ACTIONS%"=="true" if /i "%RUNNER_ENVIRONMENT%"=="github-hosted" if /i "%USERNAME%"=="runneradmin" exit /b 0' in rule
+
+
+def test_the_window_asks_what_opens_cinder():
+    """Two real radio buttons, for stable only, and install.ps1 makes the shortcuts. Screen readers and tests find them by these."""
+    assert "constexpr int kChoiceId[2] = {201, 202};" in CPP and "AUTORADIOBUTTON" in CPP
+    assert 'L"Replace (suggested): Your usual Discord icon opens Discord with Cinder."' in CPP
+    assert 'L"Alongside: Cinder gets its own icon, and Discord\'s shortcuts stay as they are."' in CPP
+    script = body(CPP, "Icons set_icons(const Choice& c, bool saved) {")
+    for option in re.findall(r"-(\w+)", " ".join(re.findall(r'L"([^"]*)"', script))):
+        assert re.search(r"\[(?:switch|string)\]\$%s\b" % option, PS), option
+    starts = body(CPP, "void start(bool install) {")
+    # the box for the desktop counts only where Cinder has its own icon, and an update is one over another version
+    assert "desktop = S.desktop && !(stable && S.replace)" in starts and "!S.installed.empty() && S.installed != S.version" in starts
+    # only for a Cinder that is ready: install.ps1 refuses one whose install isn't finished
+    does = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert does.index("install_done(previous)") < does.rindex("add_entries(") < does.index("set_icons(wants, asks)")
+    ended = body(CPP, "LRESULT CALLBACK wnd_proc(")
+    ended = ended[ended.index("case kMsgSetup: {"):]
+    assert ended.index("install_done(e.before)") < ended.index("finisher, f")
+    assert "set_icons(f.wants, true)" in body(CPP, "DWORD WINAPI finisher(LPVOID p) {")
+
+
+def test_what_the_window_says_at_the_end():
+    says = body(CPP, "std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks, const Icons& icons = {}) {")
+    assert 'L"+Cinder is ready. "' in says
+    assert 'Icons::kReplace ? L"Open Discord as usual." : icons.how == Icons::kAlongside ? L"Open it with its own icon."' in says
+    assert says.count("icons_said(icons)") == 4   # (every way a setup can end well says when the shortcuts are not the chosen ones)
