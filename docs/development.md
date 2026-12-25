@@ -154,7 +154,7 @@ if Phoenix changes it.
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
 | `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
-| `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
+| `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. It says if Discord starts with Cinder, and if not, why. |
 | `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
 | `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
 | `cinder --rescan` | Repeat the automatic scan. |
@@ -164,6 +164,7 @@ if Phoenix changes it.
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 | `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
+| `cinder --stock` | Start Discord without Cinder, this once. Quit Discord first. |
 
 ### Startup and recovery
 
