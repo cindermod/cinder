@@ -228,10 +228,12 @@ def test_a_name_from_mktemp_is_known_too():
         assert re.findall(r'mktemp "\$rt/([^"]+)"', f.read()) == ["say.XXXXXX"]
     with open(os.path.join(os.path.dirname(t.PATCHER), "install", "install.sh"), encoding="utf-8") as f:
         sh = f.read()
-    assert re.findall(r'mktemp "\$\(dirname "\$1"\)/([^"]+)', sh) == [".log.XXXXXX", ".$(basename "]
+    assert re.findall(r'mktemp "\$\(dirname "\$1"\)/([^"]+)', sh) == [".log.XXXXXX", ".$(basename ", ".$(basename "]
     beside = re.findall(r'write_file "\$state_dir/([^"]+)"', sh)
     assert beside == ["update-request.json"]
-    ours = ["runtime/say.aB3xYz", ".log.aB3xYz", *(f".{n}.aB3xYz" for n in beside)]
+    whole = re.findall(r'put_whole "([^"]+)"', sh)
+    assert whole == ["$conf", "$state_dir/install.sh"]
+    ours = ["runtime/say.aB3xYz", ".log.aB3xYz", *(f".{n}.aB3xYz" for n in (*beside, "install.conf", "install.sh"))]
     theirs = [".log.my notes", ".log.aB3xYz.txt", "runtime/say.hello"]
     with t.temp_home() as h:
         users_files(h)
@@ -254,7 +256,7 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
             "phoenix-hash.json.new", "launcher-state.json.new", "install.conf.tmp", "install.sh.tmp", ".log.aB3xY9", ".update-request.json.aB3xY9",
             "linux.json.ab_d3fgh.tmp", "launcher.json.tmp.aB3xY9", "update-request.json.tmp.aB3xY9", ".symbols-cache.json.ab_d3fgh.cinder-new",
             ".phoenix-hash.json.ab_d3fgh.cinder-new", ".launcher-state.json.ab_d3fgh.cinder-new", ".install.conf.ab_d3fgh.cinder-new",
-            ".install.sh.ab_d3fgh.cinder-new", ".linux.json.prev.ab_d3fgh.cinder-new")
+            ".install.sh.ab_d3fgh.cinder-new", ".linux.json.prev.ab_d3fgh.cinder-new", ".install.conf.aB3xY9", ".install.sh.aB3xY9")
     data = ("settings.json", "settings.json.tmp", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-12",
             "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "notification-log.json.tmp",
             "health.json.tmp", "settings.json.tmp.aB3xY9", "datastore.json.tmp.aB3xY9", "notification-log.json.tmp.aB3xY9",

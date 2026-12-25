@@ -2398,7 +2398,8 @@ OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", 
               CUT_SHORT, f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
               f"update-request.json.{EIGHT}.tmp", f"update-request.json.{SECONDS}." + "[0-9a-f]" * 32 + ".taking",
               f".log.{SIX}", f".update-request.json.{SIX}",
-              *(f".{n}.{EIGHT}{keep.NEW}" for n in ("symbols-cache.json", HASH_CACHE, STATE, "install.conf", "install.sh", "linux.json.prev"))}   # (keep.whole)
+              *(f".{n}.{EIGHT}{keep.NEW}" for n in ("symbols-cache.json", HASH_CACHE, STATE, "install.conf", "install.sh", "linux.json.prev")),   # (keep.whole)
+              f".install.conf.{SIX}", f".install.sh.{SIX}"}   # (install.sh put_whole)
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
