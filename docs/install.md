@@ -33,8 +33,11 @@ On Windows, the PowerShell command and the installer window offer the same two m
 
 - **Replace** looks like the real Discord. Discord's own shortcuts and links open Discord with Cinder, with Discord's name
   and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, you get one named **Discord** in the
-  Start menu. If something else there has that name already, Cinder gets an icon of its own. Your regular Discord may take the
-  links back, for example after its own update. Opening Discord with Cinder once puts that right.
+  Start menu. If something else there has that name already, Cinder gets an icon of its own.
+  Cinder makes Discord's icon in the Start menu read-only, so that Discord doesn't change it back when it starts. Alongside and an uninstall undo that.
+  Your regular Discord may take the links back, for example after its own update. Opening Discord with Cinder once puts that right.
+  If you run Discord's own installer again, its desktop icon and the one under "Discord Inc" in the Start menu open the regular
+  Discord, too. `-Repair`, or **Repair / Update** in the window, brings them back. To remove both, uninstall Cinder before Discord.
 - **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
 
 The PowerShell command can also download Discord's new app. The window needs it on the PC already.
