@@ -1,5 +1,5 @@
-:HL["/_next/static/css/20839fb660c66e67.css","style"]
+:HL["/_next/static/css/f835dcfd39f87cb3.css","style"]
 :HL["/static/spark.svg","image"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"developers","h":96,"c":"$Q2"}]]
-0:{"b":"d67b76198162713a0ff0","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"e05164b57d84e4188ce0","t":{"t":{"s":"","h":80,"c":"$Q1"}}}

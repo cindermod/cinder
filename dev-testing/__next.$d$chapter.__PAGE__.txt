@@ -1,25 +1,26 @@
 1:"$Sreact.fragment"
-2:"static/chunks/app/page-de6075e7b9739042.js"
+2:"static/chunks/app/page-196cea6f14e80f7c.js"
 3:I[2486,["974","$2"],"Site"]
-4:"static/chunks/app/layout-1d14407c8b2a7b48.js"
+4:"static/chunks/app/layout-36bb69e53fe512f0.js"
 5:I[3786,["177","$4"],"default"]
 6:I[2486,["974","$2"],"PageContent"]
 7:I[7121,[],""]
 8:I[4581,[],""]
-f:"static/chunks/75-15b39ddb2bd05a04.js"
-10:"static/chunks/app/%5Bchapter%5D/page-a4f023b86fec290a.js"
-11:I[7310,["75","$f","96","$10"],"default"]
-16:"ViewportBoundary"
-17:I[484,[],"$16"]
-18:"MetadataBoundary"
-19:I[484,[],"$18"]
-1a:"$Sreact.suspense"
-:HL["/_next/static/css/20839fb660c66e67.css","style"]
+9:I[5953,["974","$2"],"ShownPage"]
+10:"static/chunks/75-07eb7ddc4ee27da8.js"
+11:"static/chunks/app/%5Bchapter%5D/page-a4f023b86fec290a.js"
+12:I[7310,["75","$10","96","$11"],"default"]
+17:"ViewportBoundary"
+18:I[484,[],"$17"]
+19:"MetadataBoundary"
+1a:I[484,[],"$19"]
+1b:"$Sreact.suspense"
+:HL["/_next/static/css/f835dcfd39f87cb3.css","style"]
 :HL["/static/spark.svg","image"]
-a:X
-d:X
-d:C
-12:T1881,<div class="rail inner course">
+b:X
+e:X
+e:C
+13:T1881,<div class="rail inner course">
   <aside aria-label="Chapters"><a href="/developers">Developer guide</a><a href="/dev-first-plugin"><span>01</span>Your first plugin</a><a href="/dev-events"><span>02</span>Events and commands</a><a href="/dev-menus"><span>03</span>Menus and Vencord ports</a><a href="/dev-native"><span>04</span>Native C++ helpers</a><a href="/dev-platforms"><span>05</span>Build for desktop</a><a aria-current="page" href="/dev-testing"><span>06</span>Test and contribute</a></aside>
   <article class="developers lesson">
     <a class="toc-link" href="/developers">← Developer guide</a>
@@ -71,28 +72,30 @@ Untested platforms and known limitations:</code></pre>
 
     <div class="chapter-links"><a href="/dev-platforms">← Build for desktop</a><a href="/developers">All chapters →</a></div>
   </article>
-</div>e:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[[["$","$L11",null,{}],["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$12"}}]],["$L13"],"$L14"]}],"p":"$@15","v":null,"s":"$a"}}]]
-b:[["children",{"s":{"n":"chapter","t":"d","k":"dev-testing","s":["_not-found","_global-error","admin","builds","developers","docs","guide","install","learn","library","privacy","project","security"]},"h":131168,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}]}]]}],"p":"$@c","v":"$d","s":"$a"},"c":"$Qe"}]]
-0:{"t":{"t":{"s":"","h":262224,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/20839fb660c66e67.css","precedence":"next"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":[["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}],"notFound":[["$","section",null,{"className":"rail inner","children":[["$","h1",null,{"children":"Page not found"}],["$","p",null,{"className":"lead","children":"There’s nothing at this address."}],["$","a",null,{"href":"/","children":"Go to the home page"}]]}],[]]}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/security","children":"Security"}],["$","a",null,{"href":"/privacy","children":"Privacy"}],["$","a",null,{"href":"https://discord.gg/qjFwxh7JRA","children":"Discord"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}]}]]}],["$","script",null,{"type":"application/ld+json","dangerouslySetInnerHTML":{"__html":"{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebSite\",\"@id\":\"https://cinder.inimi.dev/#site\",\"name\":\"Cinder\",\"url\":\"https://cinder.inimi.dev/\",\"inLanguage\":\"en\",\"about\":{\"@id\":\"https://cinder.inimi.dev/#app\"}},{\"@type\":\"SoftwareApplication\",\"@id\":\"https://cinder.inimi.dev/#app\",\"name\":\"Cinder\",\"description\":\"An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app.\",\"url\":\"https://cinder.inimi.dev/\",\"image\":\"https://cinder.inimi.dev/static/og.png\",\"applicationCategory\":\"CommunicationApplication\",\"operatingSystem\":\"Windows (x64)\",\"softwareRequirements\":\"Discord Phoenix\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"softwareVersion\":\"1.0.0\"},{\"@type\":\"SoftwareSourceCode\",\"name\":\"Cinder\",\"codeRepository\":\"https://github.com/cindermod/cinder\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"targetProduct\":{\"@id\":\"https://cinder.inimi.dev/#app\"}}]}"}}]]}]}]]}],"p":"$@9","v":null,"s":"$a"},"c":"$Qb"},"h":{"r":["$","$1","h",{"children":[null,["$","$L17",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#ffb078"}]]}],["$","$L19",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$1a",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Test and contribute plugins · Cinder"}],["$","meta","1",{"name":"description","content":"Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder."}],["$","link","2",{"rel":"canonical","href":"https://cinder.inimi.dev/dev-testing"}],["$","meta","3",{"property":"og:title","content":"Test and contribute plugins"}],["$","meta","4",{"property":"og:description","content":"Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder."}],["$","meta","5",{"property":"og:url","content":"https://cinder.inimi.dev/dev-testing"}],["$","meta","6",{"property":"og:site_name","content":"Cinder"}],["$","meta","7",{"property":"og:locale","content":"en_US"}],["$","meta","8",{"property":"og:image","content":"https://cinder.inimi.dev/static/og-developers.png"}],["$","meta","9",{"property":"og:image:type","content":"image/png"}],["$","meta","10",{"property":"og:image:width","content":"1200"}],["$","meta","11",{"property":"og:image:height","content":"630"}],["$","meta","12",{"property":"og:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}],["$","meta","13",{"property":"og:type","content":"website"}],["$","meta","14",{"name":"twitter:card","content":"summary_large_image"}],"$L1b","$L1c","$L1d","$L1e","$L1f","$L20","$L21","$L22","$L23"]}]}],null]}],null]}],"p":"$@24","v":null,"s":"$a"}},"u":"$@25","b":"d67b76198162713a0ff0"}
-26:I[484,[],"OutletBoundary"]
-28:I[6869,[],"IconMark"]
-:HL["/_next/static/css/0b05410044199b7a.css","style"]
-13:["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/0b05410044199b7a.css","precedence":"next"}]
-14:["$","$L26",null,{"children":["$","$1a",null,{"name":"Next.MetadataOutlet","children":"$@27"}]}]
-1b:["$","meta","15",{"name":"twitter:title","content":"Test and contribute plugins"}]
-1c:["$","meta","16",{"name":"twitter:description","content":"Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder."}]
-1d:["$","meta","17",{"name":"twitter:image","content":"https://cinder.inimi.dev/static/og-developers.png"}]
-1e:["$","meta","18",{"name":"twitter:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}]
-1f:["$","meta","19",{"name":"twitter:image:type","content":"image/png"}]
-20:["$","meta","20",{"name":"twitter:image:width","content":"1200"}]
-21:["$","meta","21",{"name":"twitter:image:height","content":"630"}]
-22:["$","link","22",{"rel":"icon","href":"/static/spark.svg"}]
-23:["$","$L28","23",{}]
-a:300
-27:null
-25:true
-a:C
-c:"$undefined"
-9:"$undefined"
-24:"$undefined"
-15:"$undefined"
+</div>f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[[["$","$L12",null,{}],["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$13"}}]],["$L14"],"$L15"]}],"p":"$@16","v":null,"s":"$b"}}]]
+c:[["children",{"s":{"n":"chapter","t":"d","k":"dev-testing","s":["_not-found","_global-error","admin","builds","contributing","developers","docs","guide","install","learn","library","privacy","project","security"]},"h":131168,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}]}]]}],"p":"$@d","v":"$e","s":"$b"},"c":"$Qf"}]]
+0:{"t":{"t":{"s":"","h":262224,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/f835dcfd39f87cb3.css","precedence":"next"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":[["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}],"notFound":[["$","section",null,{"className":"rail inner","children":[["$","h1",null,{"children":"Page not found"}],["$","p",null,{"className":"lead","children":"There’s nothing at this address."}],["$","a",null,{"href":"/","children":"Go to the home page"}]]}],[]]}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/contributing","children":"Contribute"}],["$","$L9",null,{"page":"docs","children":["$","a",null,{"href":"/docs","children":"Docs"}]}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/security","children":"Security"}],["$","a",null,{"href":"/privacy","children":"Privacy"}],["$","a",null,{"href":"https://discord.gg/qjFwxh7JRA","children":"Discord"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}]}]]}],["$","script",null,{"type":"application/ld+json","dangerouslySetInnerHTML":{"__html":"{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebSite\",\"@id\":\"https://cinder.inimi.dev/#site\",\"name\":\"Cinder\",\"url\":\"https://cinder.inimi.dev/\",\"inLanguage\":\"en\",\"about\":{\"@id\":\"https://cinder.inimi.dev/#app\"}},{\"@type\":\"SoftwareApplication\",\"@id\":\"https://cinder.inimi.dev/#app\",\"name\":\"Cinder\",\"description\":\"An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app.\",\"url\":\"https://cinder.inimi.dev/\",\"image\":\"https://cinder.inimi.dev/static/og.png\",\"applicationCategory\":\"CommunicationApplication\",\"operatingSystem\":\"Windows (x64)\",\"softwareRequirements\":\"Discord Phoenix\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"softwareVersion\":\"1.0.0\"},{\"@type\":\"SoftwareSourceCode\",\"name\":\"Cinder\",\"codeRepository\":\"https://github.com/cindermod/cinder\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"targetProduct\":{\"@id\":\"https://cinder.inimi.dev/#app\"}}]}"}}]]}]}]]}],"p":"$@a","v":null,"s":"$b"},"c":"$Qc"},"h":{"r":["$","$1","h",{"children":[null,["$","$L18",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#ffb078"}]]}],["$","$L1a",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$1b",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Test and contribute plugins · Cinder"}],["$","meta","1",{"name":"description","content":"Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder."}],["$","link","2",{"rel":"canonical","href":"https://cinder.inimi.dev/dev-testing"}],["$","meta","3",{"property":"og:title","content":"Test and contribute plugins"}],["$","meta","4",{"property":"og:description","content":"Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder."}],["$","meta","5",{"property":"og:url","content":"https://cinder.inimi.dev/dev-testing"}],["$","meta","6",{"property":"og:site_name","content":"Cinder"}],["$","meta","7",{"property":"og:locale","content":"en_US"}],["$","meta","8",{"property":"og:image","content":"https://cinder.inimi.dev/static/og-developers.png"}],["$","meta","9",{"property":"og:image:type","content":"image/png"}],["$","meta","10",{"property":"og:image:width","content":"1200"}],["$","meta","11",{"property":"og:image:height","content":"630"}],["$","meta","12",{"property":"og:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}],"$L1c","$L1d","$L1e","$L1f","$L20","$L21","$L22","$L23","$L24","$L25","$L26"]}]}],null]}],null]}],"p":"$@27","v":null,"s":"$b"}},"u":"$@28","b":"e05164b57d84e4188ce0"}
+29:I[484,[],"OutletBoundary"]
+2b:I[6869,[],"IconMark"]
+:HL["/_next/static/css/d25bc087180c5541.css","style"]
+14:["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/d25bc087180c5541.css","precedence":"next"}]
+15:["$","$L29",null,{"children":["$","$1b",null,{"name":"Next.MetadataOutlet","children":"$@2a"}]}]
+1c:["$","meta","13",{"property":"og:type","content":"website"}]
+1d:["$","meta","14",{"name":"twitter:card","content":"summary_large_image"}]
+1e:["$","meta","15",{"name":"twitter:title","content":"Test and contribute plugins"}]
+1f:["$","meta","16",{"name":"twitter:description","content":"Debug a Discord Phoenix plugin, write tests that catch mistakes and prepare a pull request for Cinder."}]
+20:["$","meta","17",{"name":"twitter:image","content":"https://cinder.inimi.dev/static/og-developers.png"}]
+21:["$","meta","18",{"name":"twitter:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}]
+22:["$","meta","19",{"name":"twitter:image:type","content":"image/png"}]
+23:["$","meta","20",{"name":"twitter:image:width","content":"1200"}]
+24:["$","meta","21",{"name":"twitter:image:height","content":"630"}]
+25:["$","link","22",{"rel":"icon","href":"/static/spark.svg"}]
+26:["$","$L2b","23",{}]
+b:300
+2a:null
+28:true
+b:C
+d:"$undefined"
+a:"$undefined"
+27:"$undefined"
+16:"$undefined"

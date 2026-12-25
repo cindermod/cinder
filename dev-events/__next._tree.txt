@@ -1,6 +1,6 @@
-:HL["/_next/static/css/20839fb660c66e67.css","style"]
-:HL["/_next/static/css/0b05410044199b7a.css","style"]
+:HL["/_next/static/css/f835dcfd39f87cb3.css","style"]
+:HL["/_next/static/css/d25bc087180c5541.css","style"]
 :HL["/static/spark.svg","image"]
 2:[["children",{"s":"__PAGE__","h":160}]]
-1:[["children",{"s":{"n":"chapter","t":"d","k":"dev-events","s":["_not-found","_global-error","admin","builds","developers","docs","guide","install","learn","library","privacy","project","security"]},"h":131168,"c":"$Q2"}]]
-0:{"b":"d67b76198162713a0ff0","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
+1:[["children",{"s":{"n":"chapter","t":"d","k":"dev-events","s":["_not-found","_global-error","admin","builds","contributing","developers","docs","guide","install","learn","library","privacy","project","security"]},"h":131168,"c":"$Q2"}]]
+0:{"b":"e05164b57d84e4188ce0","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
