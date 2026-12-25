@@ -80,6 +80,15 @@ step() {
    fi
    cat "$made/step" >>"$made/log"
 }
+# which IMAGE: its digest and when it was made. "latest" is another image after a while: with this in the log, a run that
+# is red because of a new image can be told from one that is red because of Cinder.
+which() {
+   w_name=$("$DOCKER" image inspect --format '{{range .RepoDigests}}{{.}} {{end}}' "$1" 2>/dev/null)
+   w_name=${w_name%% *}   # (an image that was made here has none: its id then)
+   [ -n "$w_name" ] || w_name=$1@$("$DOCKER" image inspect --format '{{.Id}}' "$1" 2>/dev/null)
+   w_made=$("$DOCKER" image inspect --format '{{.Created}}' "$1" 2>/dev/null)
+   printf '%s, made %.10s\n' "$w_name" "${w_made:-unknown}"
+}
 pull() { "$DOCKER" pull -q "$1"; }      # (a registry that answers with an error now and then)
 # ask COMMAND...: the words it prints, for the next step
 ask() { "$@" 2>&1 | tr -d '\r'; }
@@ -87,11 +96,13 @@ ask() { "$@" 2>&1 | tr -d '\r'; }
 one() {
    want=$(image_of "$1")
    echo; echo "== $1 ($want)"
-   : >"$made/log"
+   : >"$made/log"; used="no image"
    if ! "$DOCKER" image inspect "$want" >/dev/null 2>&1; then
       image=$want       # (first: a run that is stopped during the download removes it too)
       pull "$want" || { sleep 20; pull "$want"; } || { sleep 60; pull "$want"; } || { echo "FAIL  could not download $want" | tee -a "$made/log"; return; }
    fi
+   used=$(which "$want")
+   echo "image $used"
    box=cinder-distro-$1-$$
    # (label=disable: so that SELinux lets the container read the folders, without changing their labels)
    set -- --name "$box" --security-opt label=disable -v "$here:/distros:ro" -v "$prepared:/t:ro"
@@ -148,7 +159,7 @@ for d in $distros; do
    clean
    f=$(grep -c '^FAIL' "$made/log"); o=$(grep -c '^ok' "$made/log")
    echo "== $d: $o ok, $f failed"
-   echo "$d: $o ok, $f failed" >>"$made/sum"
+   echo "$d: $o ok, $f failed ($used)" >>"$made/sum"
    { [ "$f" = 0 ] && [ "$o" -gt 0 ]; } || bad=1
 done
 echo; cat "$made/sum"
