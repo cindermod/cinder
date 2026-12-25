@@ -113,7 +113,7 @@ function forgetClick(id) {
 // kept by id. The id is the element's id or name, else its position in the slot's tree; the slot's
 // epoch (new each time the slot is made) keeps a reopened modal from getting the old text back.
 const inputFns = new Map();   // id -> onChange
-let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
+let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0, lookSeq = 0;
 // Hover: the native side reports the state it sees for each click id, so
 // what is hovered is kept here under the element's place in its slot, and onMouseEnter/Leave only
 // run when that changes.
@@ -150,10 +150,11 @@ function watchLeave() {
 // A scrolling box keeps its offset under an element id, so it needs one that stays the same from
 // one render to the next: a short hash of the slot (prefix) and the box's place among the slot's
 // scrolling boxes. Phoenix keeps ids of up to 23 bytes inline.
-function scrollId() {
+const scrollId = () => shortId("cs", scrollSeq++);
+function shortId(kind, seq) {
     let h = 0x811c9dc5;
     for (let i = 0; i < inputPrefix.length; i++) h = Math.imul(h ^ inputPrefix.charCodeAt(i), 0x01000193);
-    return "cs" + (h >>> 0).toString(36) + "-" + scrollSeq++;
+    return kind + (h >>> 0).toString(36) + "-" + seq;
 }
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
 
@@ -228,6 +229,7 @@ function convert(node, out, clicks) {
     }
     const type = String(node.type ?? "");
     if (type === "img") { convertImg(p, out, clicks); return; }
+    if (type === "cinder-look") { convertLook(p, out, clicks); return; }
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
         const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
         const fn = p.onChange ?? p.onInput;
@@ -307,12 +309,25 @@ function convertImg(p, out, clicks) {
         img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
 }
 
+// <cinder-look look={..}>, of @components/UserLook: a person's avatar or name as Discord's own element, which moves
+// (ui/user_look.cpp). Its children are Cinder's own still look, for every build and host that has no such element.
+// The id keeps the element's place in its motion from one render to the next, as a scrolling box's keeps its offset.
+function convertLook(p, out, clicks) {
+    const st = styleOf("div", p), c = [];
+    convert(p.children, c, clicks);
+    const id = shortId("cl", lookSeq++);
+    if (C.host?.full()) { out.push({ t: "div", dir: "col", st, c }); return; }
+    const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: Math.round((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
+    out.push({ ...look, t: "look", id, dir: "col", st, c });
+}
+
 // Renders a tree into the native description: one root node (a column) or null when empty.
 export function describe(tree, clicks = [], prefix = "") {
     const out = [];
     inputPrefix = prefix;
     inputSeq = 0;
     scrollSeq = 0;
+    lookSeq = 0;
     hoverSeq = 0;
     clickSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }

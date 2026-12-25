@@ -544,10 +544,14 @@ if (look) console.log(look.displayName, look.avatarURL, look.displayNameStyles?.
 - **Requests:** one per person and 10 minutes, a refusal included, through Discord's own client. Nothing is stored on disk, and the
   person isn't told. No connection isn't remembered, so don't call it again and again by yourself: once when something opens is enough.
 - **`UserAvatar`** (`user`, `size`, `decoration`, `fallback`) draws the avatar with its decoration, and a letter until the picture is there.
-  **`StyledName`** (`user`, `name`, `style`) draws the name in its colours, several of them as a gradient.
-- **Not as in Discord:** pictures and gradients don't move, and Discord's name fonts and the effects around the letters (neon, toon,
-  pop, glow) aren't drawn. A name with emoji, with letters that belong together, or longer than 20 characters gets its first colour. A
-  colour that can't be read on the theme's background is made lighter or darker.
+  **`StyledName`** (`user`, `name`, `style`) draws the name in its colours, font and effect. Give it a `fontSize`: without one it is 16.
+- **What moves:** on Windows Discord draws both itself, as in its own profile popout: moving avatars and decorations, name fonts, moving
+  gradients and effects (neon, toon, pop, glow), as long as the window is in front and "reduced motion" is off. In one window or element
+  the first 24 of them move and the rest stand still. An avatar moves in the sizes 16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120 and 152.
+- **The still look:** on macOS and Linux, in other sizes, and where Cinder doesn't know Discord's elements in a new version yet, Cinder draws
+  them: pictures and gradients don't move, and there are no name fonts and no effects. A name with emoji, with letters that belong
+  together, or longer than 20 characters gets its first colour. A colour that can't be read on the theme's background is made lighter
+  or darker. Your plugin has nothing to do for that, and each part falls back alone.
 
 Users from the stores and from `UserUtils.getUser` have `displayNameStyles`, `nameplate`, `primaryGuild` and `avatarDecorationData` too, as far
 as Discord sent them.

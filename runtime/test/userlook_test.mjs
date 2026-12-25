@@ -114,6 +114,17 @@ check("without a style: plain text", (n => [texts(n), colors(n)])(name(await Use
 ok("black on a dark window can still be read", parseInt(colors(name(await UserUtils.getUser(BLACK)))[0].slice(0, 2), 16) > 100);
 check("colours that aren't any", [nameColors(null), nameColors({ colors: "red" }), nameColors({ colors: [1.5, -1, 0x1000000, "x", null, 7] }), nameColors({ colors: Array(500).fill(1) }).length], [[], [], [7], 16]);
 
+const look = n => { for (; n && n.t !== "look"; n = n.c?.[0]); return n; };   // what Discord's own element gets
+check("Discord's own name: the colours as they are, its font and effect, the size of the text", (({ k, name: text, colors: c, font, effect, size, line, weight, dir, c: under }) =>
+    [k, text, c, font, effect, size, line, weight, dir, under.length])(look(name(user, { style: { fontSize: 18, fontWeight: 700 } }))), ["name", "Carol", five, 16, 7, 18, 23, 700, "col", 1]);
+check("... under it Cinder's still one, for a build without that element", texts(look(name(user))).join(""), "Carol");
+check("... without a size: 16", (n => [n.size, n.line, n.weight])(look(name(user))), [16, 20, undefined]);
+check("... nobody's style, nothing of Discord's", look(name(await UserUtils.getUser(PLAIN))), undefined);
+const odd = style => look(name({ ...user, username: "carol", displayNameStyles: style }));
+check("odd styles: numbers only, and without colours or a font nothing", [odd({ colors: ["x", 5], font_id: "16", effect_id: 1e400 }), odd({ colors: "red" }), odd({})].map(n => n && [n.colors, n.font, n.effect]), [[[5], 0, 0], undefined, undefined]);
+const twice = describe([h(StyledName, { user }), h(StyledName, { user })], [], "a"), other = describe(h(StyledName, { user }), [], "b");
+check("an id for each, short, and the same in the next drawing", [new Set([...twice.c, look(other)].map(n => n.id)).size, twice.c.every(n => n.id.length < 24), describe([h(StyledName, { user }), h(StyledName, { user })], [], "a").c.map(n => n.id)], [3, true, twice.c.map(n => n.id)]);
+
 const avatar = props => describe(h(UserAvatar, { user, size: 40, ...props }));
 wanted.clear();
 check("no picture yet: the letter, and it is on its way", [texts(avatar()), [...wanted]], [["C"], [`https://cdn.discordapp.com/avatars/${STRANGER}/a_1111.webp?size=80 40x40 r20`]]);
@@ -123,8 +134,19 @@ const deco = "https://cdn.discordapp.com/avatar-decoration-presets/a_2222.png?si
 wanted.clear();
 check("the picture; the decoration is on its way", [texts(avatar()).length, wanted.has(deco)], [1, true]);
 loaded.add(deco);
-check("the decoration lies over it and takes no room", (n => [n.st.w, n.c.length, n.c[1].st.pos, n.c[1].st.inset.slice(0, 1), n.c[1].st.w])(avatar()), [40, 2, 1, [-4], 48]);
-check("... unless it isn't wanted", avatar({ decoration: false }).c.length, 1);
+check("the decoration lies over it and takes no room", (n => [n.st.w, n.c.length, n.c[1].st.pos, n.c[1].st.inset.slice(0, 1), n.c[1].st.w])(look(avatar())), [40, 2, 1, [-4], 48]);
+check("... unless it isn't wanted", look(avatar({ decoration: false })).c.length, 1);
+const cdn = "https://cdn.discordapp.com/";
+check("Discord's own avatar: the still and the moving pictures", (({ k, name: text, size, face, faceMoves, deco: still, decoMoves }) => [k, text, size, face, faceMoves, still, decoMoves])(look(avatar())), ["avatar", "Carol", 40,
+    `${cdn}avatars/${STRANGER}/a_1111.webp?size=80`, `${cdn}avatars/${STRANGER}/a_1111.webp?size=80&animated=true`,
+    `${cdn}avatar-decoration-presets/a_2222.png?size=80&passthrough=false`, `${cdn}avatar-decoration-presets/a_2222.png?size=80&passthrough=true`]);
+check("... without the decoration", (n => [n.faceMoves !== undefined, n.deco, n.decoMoves])(look(avatar({ decoration: false }))), [true, undefined, undefined]);
+loaded.add(`${cdn}avatars/${STRANGER}/a_1111.webp?size=128 50x50 r25`);
+check("a size that Discord doesn't have stands still", [texts(avatar({ size: 50 })).length, look(avatar({ size: 50 }))], [1, undefined]);
+const still = { ...user, avatar: "1111", avatarDecorationData: null };
+loaded.add(`${cdn}avatars/${STRANGER}/1111.webp?size=80 40x40 r20`);
+check("nothing moves about it: Cinder draws it", [texts(avatar({ user: still })).length, look(avatar({ user: still }))], [1, undefined]);
+check("a decoration that ran out isn't there", look(avatar({ user: { ...still, avatarDecorationData: { asset: "a_2222", expires_at: 5 } } })), undefined);
 ok("pictures only from Discord's CDN", [...wanted, ...loaded].every(w => w.startsWith("https://cdn.discordapp.com/")));
 
 // ---- the window of a credit ----

@@ -69,6 +69,7 @@ extern char** environ;
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
+#include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
 #include "core/context_menu.h"
@@ -3184,6 +3185,7 @@ bool native_page_init(uint8_t* exe) {
 #else
     vp_log("native page: ready");   // Linux redraws through modal_redraw_request
 #endif
+    user_look_init(fn<Alloc>(F_ALLOC));
     g_ready = true;
     return true;
 }
@@ -3733,7 +3735,41 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     add_div(out, box);
 }
 
+void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t));   // below
+
+// {"t":"look","id":..,"st":{..},"c":[..], what ui/user_look.cpp reads}: a person's avatar or name as Discord's own
+// element, in a box with the node's style. "c" is Cinder's own still look: drawn where there is no such element, and
+// under a new avatar while Discord loads its pictures, so that the place is never empty.
+int g_tree_moving = 0;                 // in this tree
+constexpr int kTreeMovingMost = 24;    // more of them stand still
+void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    static const nlohmann::json kEmpty = nlohmann::json::object();
+    const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
+    AnyBuf any;
+    bool early = false;
+    if (!user_look_element(n, g_tree_moving < kTreeMovingMost, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
+    g_tree_moving++;
+    if (early) build_tree(out, n, depth, click);
+    else { column(out, 0); tree_style(out, st); }
+    DivBuf own, t;
+    column(own, 0);
+    if (early) tree_style(own, nlohmann::json{{"pos", 1}, {"inset", {0, nullptr, nullptr, 0}}});
+    // Discord calls the parts of every avatar the same ("face", "decoration"): the box around it tells them apart
+    const std::string id = n.value("id", std::string());
+    uint8_t* inter = *(uint8_t**)(own.b + 8);
+    if (kElementId && inter && inter[kElementId] == 0xff && !id.empty() && id.size() < 0x18) {
+        memset(inter + kElementId, 0, 0x20);
+        inter[kElementId] = 2;
+        inter[kElementId + 8] = (uint8_t)id.size();
+        memcpy(inter + kElementId + 9, id.data(), id.size());
+    }
+    fn<DivChild>(F_CHILD_ANY)(t.b, own.b, any.b);
+    memcpy(own.b, t.b, kDiv);
+    add_div(out, own);
+}
+
 void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(uint8_t*, uint64_t)) {
+    if (!depth) g_tree_moving = 0;
     static const nlohmann::json kEmpty = nlohmann::json::object();
     const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
     if (n.value("dir", std::string("col")) == "row") bare_row(out); else column(out, 0);
@@ -3756,7 +3792,8 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
                 tree_input(out, c);
             } else {
                 DivBuf cd;
-                build_tree(cd, c, depth + 1, click);
+                if (c.value("t", std::string()) == "look") tree_look(cd, c, depth + 1, click);
+                else build_tree(cd, c, depth + 1, click);
                 add_layered(out, cd, c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty);
             }
         }

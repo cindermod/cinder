@@ -1,8 +1,10 @@
-// A person's avatar and name as Discord shows them, as far as Phoenix can draw it. Cinder's own components: Vencord uses Discord's.
+// A person's avatar and name as Discord shows them. Cinder's own components: Vencord uses Discord's.
 // Both take a User (UserUtils.getUser, UserStore, fetchUserLook(id).user) and ask for nothing but the pictures.
 //
-// Not as in Discord: avatars and decorations don't move, a gradient doesn't either, and there are none of its name
-// fonts and none of its effects around the letters (neon, toon, pop, glow). The colours are always there.
+// Discord draws them itself where Cinder found its elements (the map's look_* names, Windows): avatars and decorations
+// move, names have their font, their moving gradient and their effect, always as long as the window is in front and
+// "reduced motion" is off. Each part that is missing there falls back alone to Cinder's own still look: no movement,
+// a name in its colours without its font and effect. So does an avatar in a size that Discord doesn't have (MOVING_SIZES).
 import { IconUtils } from "cinder/iconUtils";
 import { displayNameOf } from "cinder/userLook";
 
@@ -18,16 +20,31 @@ function pictureReady(url, width, height, radius) {
     return false;
 }
 
-// The still picture of a decoration. By its asset where there is one: an address that says what kind of file it is.
-function decorationURL(user, size) {
+// The picture of a decoration. By its asset where there is one: an address that says what kind of file it is.
+const hasAsset = data => typeof data?.asset === "string" && /^\w+$/.test(data.asset);
+function decorationURL(user, size, canAnimate = false) {
     const data = user.avatarDecorationData;
     if (!data) return null;
     const { asset, expires_at } = data;
-    return IconUtils.getAvatarDecorationURL({ avatarDecoration: typeof asset === "string" && /^\w+$/.test(asset) ? { asset, expires_at } : data, size });
+    return IconUtils.getAvatarDecorationURL({ avatarDecoration: hasAsset(data) ? { asset, expires_at } : data, size, canAnimate });
+}
+// What moves about an avatar of this size, for Discord's own element; null: nothing does.
+const MOVING_SIZES = new Set([16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120, 152]);   // its AvatarSize (ui/user_look_layout.h)
+function movingAvatar(user, size, decoration) {
+    if (!MOVING_SIZES.has(size)) return null;
+    const deco = decoration ? decorationURL(user, size * 2) : null;
+    const moves = IconUtils.isAnimatedIconHash(user.avatar), decoMoves = deco && hasAsset(user.avatarDecorationData);
+    if (!moves && !decoMoves) return null;
+    return {
+        k: "avatar", name: displayNameOf(user), size, face: IconUtils.getUserAvatarURL(user, false, size * 2),
+        faceMoves: moves ? IconUtils.getUserAvatarURL(user, true, size * 2) : undefined,
+        deco: deco ?? undefined, decoMoves: decoMoves ? decorationURL(user, size * 2, true) : undefined,
+    };
 }
 
 /**
  * A round avatar with its decoration over it, which stands out by a tenth on every side as in Discord and takes no room.
+ * It moves in the sizes 16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120 and 152.
  * Until the picture is there, and without a connection: fallback (null: nothing), else the first letter of the name.
  * @param {{ user: any, size?: number, decoration?: boolean, fallback?: any }} props
  */
@@ -37,7 +54,8 @@ export function UserAvatar({ user, size = 40, decoration = true, fallback }) {
     if (!there && fallback !== undefined) return fallback;
     const out = Math.round(size / 10), full = size + 2 * out;
     const over = there && decoration ? decorationURL(user, full * 2) : null;
-    return h("div", { style: { position: "relative", width: size, height: size } },
+    const look = there ? movingAvatar(user, size, decoration) : null;
+    return h(look ? "cinder-look" : "div", { look, style: { position: "relative", width: size, height: size } },
         there
             ? h("img", { src: url, alt: "", style: { width: size, height: size, borderRadius: size / 2 } })
             : h("div", {
@@ -88,11 +106,20 @@ export function nameColors(styles) {
 const APART = /^[\u0020-\u007e\u00a1-\u024f\u0370-\u03ff\u0400-\u0482\u048a-\u052f\u3041-\u3096\u30a1-\u30fc\u4e00-\u9fff\uac00-\ud7a3]{2,20}$/;
 
 /**
- * A name in the colours its owner chose. Several are a gradient from letter to letter; where the name can't be
- * taken apart, its first colour. Without a style: plain text in the colour around it.
+ * A name in the colours, the font and the effect its owner chose. Without a style: plain text in the colour around it.
+ * Say its fontSize: Discord's element doesn't take over the size around it (16 without one).
+ * The still look: several colours are a gradient from letter to letter; where the name can't be taken apart, its first colour.
  * @param {{ user: any, name?: string, style?: Record<string, any> }} props  name: another text than the display name
  */
 export function StyledName({ user, name = displayNameOf(user), style }) {
+    const styles = user.displayNameStyles, still = stillName(user, name, style);
+    if (!styles || !name) return still;
+    const colors = nameColors(styles), { font_id: font, effect_id: effect } = styles;
+    if (!colors.length && !(font > 0)) return still;
+    return h("cinder-look", { style, look: { k: "name", name, colors, font: Number.isInteger(font) ? font : 0, effect: Number.isInteger(effect) ? effect : 0 } }, still);
+}
+
+function stillName(user, name, style) {
     const light = lightTheme(), colors = nameColors(user.displayNameStyles).map(c => readable(channels(c), light));
     if (!colors.length) return h("div", { style }, name);
     if (colors.length === 1 || !APART.test(name)) return h("div", { style: { ...style, color: hex(colors[0]) } }, name);
