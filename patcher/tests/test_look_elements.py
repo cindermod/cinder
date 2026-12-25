@@ -209,13 +209,18 @@ def test_an_image_without_any_of_it():
 def test_the_runtime_knows_the_same_layouts():
     header = open(os.path.join(os.path.dirname(L.__file__), "..", "runtime", "ui", "user_look_layout.h"), encoding="utf-8").read()
 
+    def inside(pattern):
+        m = re.search(pattern, header)
+        assert m, pattern
+        return m[1]
+
     def rows(name):
-        body = re.search(name + r"\[\] = \{(.*?)\};", header)[1]
+        body = inside(name + r"\[\] = \{(.*?)\};")
         return {r[0]: r[1:] for r in (tuple(int(n, 16) for n in re.findall(r"0x[0-9a-f]+", row)) for row in re.findall(r"\{(.*?)\}", body))}
     assert rows("kAvatars") == {size: (at, L.AVATAR_ID[size]) for size, at in L.AVATAR_SCALE.items()}
     # kNames: weight, loops, animate, effect, font; NAME_FIELDS: font, animate, effect, weight
     assert {s: (r[4], r[2], r[3], r[0]) for s, r in rows("kNames").items()} == L.NAME_FIELDS
     assert set(L.AVATAR_NEW) == set(L.AVATAR_SCALE) == set(L.AVATAR_ID) == set(L.AVATAR_ID_SETTER) == set(L.AVATAR_ID_READ) and set(L.NAME_NEW) == set(L.NAME_FIELDS)
-    sizes = [int(n) for n in re.search(r"kSizes\[\] = \{(.*?)\}", header)[1].split(",")]
+    sizes = [int(n) for n in inside(r"kSizes\[\] = \{(.*?)\}").split(",")]
     assert L.SIZES == L.struct.pack("<13f", *sizes)
-    assert L.FONTS == bytes(int(n) for n in re.search(r"kFonts\[\] = \{(.*?)\}", header)[1].split(","))
+    assert L.FONTS == bytes(int(n) for n in inside(r"kFonts\[\] = \{(.*?)\}").split(","))

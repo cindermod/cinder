@@ -142,7 +142,7 @@ check("... under it Cinder's still one, for a build without that element", texts
 check("... without a size: 16", (n => [n.size, n.line, n.weight])(look(name(user))), [16, 20, undefined]);
 check("... nobody's style, nothing of Discord's", look(name(await getUser(PLAIN))), undefined);
 const odd = style => look(name({ ...user, username: "carol", displayNameStyles: style }));
-check("odd styles: numbers only, and without colours or a font nothing", [odd({ colors: ["x", 5], font_id: "16", effect_id: 1e400 }), odd({ colors: "red" }), odd({})].map(n => n && [n.colors, n.font, n.effect]), [[[5], 0, 0], undefined, undefined]);
+check("odd styles: numbers only, and without colours or a font nothing", [odd({ colors: ["x", 5], font_id: "16", effect_id: Infinity }), odd({ colors: "red" }), odd({})].map(n => n && [n.colors, n.font, n.effect]), [[[5], 0, 0], undefined, undefined]);
 const twice = describe([h(StyledName, { user }), h(StyledName, { user })], [], "a"), other = describe(h(StyledName, { user }), [], "b");
 check("an id for each, short, and the same in the next drawing", [new Set([...twice.c, look(other)].map(n => n.id)).size, twice.c.every(n => n.id.length < 24), describe([h(StyledName, { user }), h(StyledName, { user })], [], "a").c.map(n => n.id)], [3, true, twice.c.map(n => n.id)]);
 
