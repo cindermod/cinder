@@ -88,8 +88,13 @@ For a source build, the Windows launcher gives you a separate way to open Cinder
 On Linux, use `./install-linux.sh --desktop-id none` to leave your current menu entry
 and links alone. On Mac, clear **Open Cinder when Discord opens** to keep both choices.
 
-The release scripts offer **Alongside** for separate shortcuts or **Replace** to
-start Cinder from Discord’s shortcut. [Compare startup options](docs/install.md#which-shortcut-should-i-use).
+There are two ways to open it. On Windows, Replace is the default. On Linux, `--mode` chooses:
+
+- **Replace:** your usual Discord icon opens Discord with Cinder.
+- **Alongside:** Cinder gets its own icon, and Discord’s shortcuts stay as they are. On
+  Windows, choose it in the installer window or add `-Mode Alongside` to the PowerShell command.
+
+[Compare startup options](docs/install.md#which-shortcut-should-i-use).
 
 To switch back, quit Cinder and use the uninstall option for your setup.
 
