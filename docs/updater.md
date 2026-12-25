@@ -468,6 +468,14 @@ build by its stamp, runs `install.sh --check-update --gui`, rescans, and starts 
 failed scan or an unloadable runtime (#86). The `.deb` "cinder-setup" (#89) runs
 `install.sh --window` from its menu entry on first use.
 
+[Discord's own package](install.md#discords-own-linux-package) updates Phoenix itself, into a new folder each time
+(`patcher/linux_official.py`). With it the stamp also has the build that `install-state/phoenix.toml` names, with that
+binary's `stat`. When they change, `linux.py --scan-only` writes the launcher for the new build and exits with 3
+before any scan, and the launcher runs again, so that a pause for the new build counts at once. The Discord that
+runs isn't touched. A restart from inside Discord, also one that goes to the new build or through the package's
+launcher, is meant to come back through Cinder's launcher (`runtime/platform/linux/relaunch.cpp`; tested with
+stand-ins, not seen with a real update yet).
+
 Crash detection and the failed-scan memo (work plan 2) are in the launcher script
 (`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
 (signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a
