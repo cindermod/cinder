@@ -143,7 +143,7 @@ JsLock& g_mu = *new JsLock;
 JsStartup& g_startup = *new JsStartup;
 uint64_t g_loaded_ms = 0;   // when the plugins were loaded (the startup's log line)
 std::filesystem::path g_user_dir;
-std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this time of js_clock_ms (0: no limit)
+JsDeadline g_deadline;   // when the running JS is cut off (core/js_budget.h), under g_mu
 
 // The JS thread's jobs (core/js_lock.h). Never freed: a detached thread still waits on the
 // condition variable when the process exits, and on Linux exit() runs static destructors; destroying
@@ -202,9 +202,9 @@ void log_exception(const char* where, bool loading = false) {
     JSValue e = JS_GetException(g_ctx);
     // Never what the error says: it can be a message or a name that a plugin put in it.
     // The call that failed may have used up its time, and reading an error can run a plugin's code.
-    const uint64_t deadline = g_deadline;
+    const JsDeadline deadline = g_deadline;
     const bool interrupted = g_interrupted;
-    g_deadline = js_clock_ms() + 50;
+    g_deadline = JsDeadline::in(50);
     const std::string line = g_error_log.line(g_ctx, e, loading);
     g_deadline = deadline;
     g_interrupted = interrupted;
@@ -278,23 +278,22 @@ enum class JsWork { all, paint };
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
     std::lock_guard<JsLock> lk{g_mu};
-    uint64_t saved;
+    JsDeadline saved;
     const bool paint;
     size_t gc_at = 0;
     explicit JsScope(uint32_t budget_ms, JsWork work = JsWork::all) : paint(work == JsWork::paint) {
-        saved = 0;
         if (g_mu.dead()) return;   // see cinder_js_after_fault: nothing of QuickJS is touched again
         JS_UpdateStackTop(g_rt);
         if (paint) { gc_at = JS_GetGCThreshold(g_rt); JS_SetGCThreshold(g_rt, SIZE_MAX); }
         saved = g_deadline;
-        g_deadline = js_clock_ms() + budget_ms;
+        g_deadline = JsDeadline::in(budget_ms);
         reset_if_interrupted();
     }
     ~JsScope() {
         if (g_mu.dead()) return;
         if (g_interrupted) {   // (with a budget of its own: this scope's has run out)
-            uint64_t d = g_deadline;
-            g_deadline = js_clock_ms() + 50;
+            const JsDeadline d = g_deadline;
+            g_deadline = JsDeadline::in(50);
             reset_if_interrupted();
             g_deadline = d;
         }
@@ -321,13 +320,12 @@ bool js_yield_between() {
     if (!g_mu.yield_held()) return false;
     if (g_mu.dead()) return true;
     JS_UpdateStackTop(g_rt);
-    if (g_deadline) g_deadline = g_deadline + (js_clock_ms() - t0);
+    g_deadline.later(js_clock_ms() - t0);
     return true;
 }
 
 int interrupt_handler(JSRuntime*, void*) {
-    uint64_t d = g_deadline;
-    if (!d || js_clock_ms() <= d) return 0;
+    if (!g_deadline.over()) return 0;
     g_interrupted = true;
     return 1;
 }
@@ -467,8 +465,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
     if (ms < 0) ms = 0;
     if (ms > 1000) ms = 1000;
-    uint64_t want = js_clock_ms() + ms + 100;
-    if (g_deadline < want) g_deadline = want;
+    g_deadline.at_least(ms + 100);
     std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
@@ -2437,7 +2434,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         return {};
     }
     // While JS starts, the JS lock can be held for seconds (cinder_js_init loads every plugin under
-    // it, a plugin's start may take its 3 s): a request waits at most kHttpStartupWaitMs on Phoenix's
+    // it, a plugin's start may take its 3 s or more): a request waits at most kHttpStartupWaitMs on Phoenix's
     // REST worker. Then it goes as for a fault: refused or changed where a protecting plugin that is on
     // covers its route (core/http_guard.h, from the list cinder.js gave last), else as it came.
     // Typing has its own hold (core/http.cpp).
