@@ -928,7 +928,7 @@ sed "s|exec sh /usr/share/cinder-setup/install.sh --window|echo INSTALLER; exit 
    "$here/../linux-pkg/cinder-setup" >"$sbin/cinder-setup"
 setup_case() {   # NAME WANT (INSTALLER or LAUNCHER) SETUP...: HOME with SETUP done, then cinder-setup
    sh_home="$out/setup-$1"; mkdir -p "$sh_home/.local/bin" "$sh_home/.local/share/cinder"
-   printf '#!/bin/sh\necho LAUNCHER\n' >"$sh_home/.local/bin/cinder"; chmod +x "$sh_home/.local/bin/cinder"
+   printf "#!/bin/sh\ndata='%s'\necho LAUNCHER\n" "$sh_home/.local/share/cinder" >"$sh_home/.local/bin/cinder"; chmod +x "$sh_home/.local/bin/cinder"
    n=$1 w=$2; shift 2
    for f in "$@"; do printf '%s\n' "${f#*=}" >"$sh_home/.local/share/cinder/${f%%=*}"; done
    got=$(env -u XDG_DATA_HOME HOME="$sh_home" XDG_RUNTIME_DIR="$sh_home" sh "$sbin/cinder-setup")
