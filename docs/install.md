@@ -136,20 +136,23 @@ The installer with `--yes` stops there and shows the command to run.
 ### Update and remove
 
 - **In Discord**, open **User Settings → Cinder Settings → Plugins → Updater**. **Check for Updates** looks for a new Cinder,
-  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again. With **Automatically update**
-  on, new versions go in by themselves when Discord starts.
-- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once.
-- In a terminal, `cinder --updates auto` is the same as **Automatically update**, and `cinder --updates notify` is the normal
-  setting: Cinder tells you and waits. `cinder --updates off` stops looking, and the Updater page then can't update either.
+  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again.
+- **Cinder updates itself.** It looks for a new release every 6 hours when you open or use Discord, downloads it in the background and
+  puts it in the next time Discord starts. That takes a few seconds, and a notification says so. Cinder never closes your
+  Discord for it. If a new release doesn't work, the one before comes back and Discord opens with that.
+- To be asked first, turn **Automatically update** off, or run `cinder --updates notify` in a terminal: Cinder then tells you about a new
+  release and waits. `cinder --updates auto` turns it on again. `cinder --updates off` stops looking, and the Updater page then
+  can't update either. What you chose stays, also after an update. If Cinder can't read its settings file, it asks.
 - `cinder --update` installs the newest Cinder now. Quit Discord first. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
   updates itself, and Cinder goes along.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
-  - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
-    on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
-    doesn't ask. With `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
+  - If Cinder's installer downloaded your Discord, Cinder also gets the new one by itself. It downloads it (about 340 MB) while you go
+    on using Discord, tells you, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates notify` it
+    asks before the download; Cinder can't tell whether your connection is metered, so choose that if yours is. With
+    `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
     again also gets a new one when yours is about to end.
   - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
@@ -253,7 +256,9 @@ When a compatible Cinder release becomes available, the question changes.
 
 - **Windows** asks **Install Cinder [version] now?** while paused, unless you turned on **Automatically update** yourself. **Yes** approves the release and build shown for that Discord build. **No** is the
   default and leaves Cinder paused. Run the installer to update later.
-- **Linux and macOS shell installs** may ask **Update Cinder to [release] for Discord [build]?**
+- **Linux** downloads that release by itself and puts it in the next time Discord starts. Until then Discord opens without
+  Cinder, and a notification says so. After `cinder --updates notify` it asks **Update Cinder to [release] for Discord [build]?** first.
+- **macOS shell installs**, and a check by hand in a terminal, may ask the same question.
   Choose **Update** to proceed or **Not now** to wait. In a terminal, press Enter to wait.
   If Discord needs the newer release, it opens without Cinder until you update.
 
@@ -810,6 +815,8 @@ launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new bui
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
+  When Cinder's launcher on Linux runs the check and updates are automatic, as they are by default, it doesn't ask: it leaves
+  the release to [Cinder's updater](updater.md#linux).
   Passing `--yes` without `--gui` confirms the update in advance.
   On Windows, `-Gui` asks the watcher to check. The watcher follows the
   [Windows update setting](updater.md#states). While Cinder is paused, it asks in a

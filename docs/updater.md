@@ -556,8 +556,14 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   `update.json` is older than 6 hours or a request is waiting. Mode "auto" (or an "install"
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
   `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
-  paths outside), `staged.json` last. Mode "notify" (the default) says a new release once with
+  paths outside), `staged.json` last. Mode "notify" says a new release once with
   notify-send (once per build). `cinder --updates auto|notify|off` sets the mode.
+- **which mode counts** (`mode_now` in `patcher/linux_update.py`, and the same in `updates_mode` of `install.sh` and `update_mode` of
+  `runtime/core/updater_native.cpp`): automatic when nobody chose anything, also while Cinder is paused for a Discord build. A
+  `notify` or `off` in `launcher.json` stays. A value nobody knows counts as `notify`, and so does a file that is damaged,
+  can't be read or is a link to nowhere: it may have said `notify` or `off`. Automatic only means that nobody is asked: the
+  signature, the hashes, the build IDs, the versions of Discord a release lists and the limit of 3 tries are the same in every
+  mode. Cinder never closes Discord or starts it again for an update nobody clicked on.
 - exactly the build: a stage counts only for the release and build `update.json` names
   (`latest`, `latest_build`; `staged.json` "build"), so a release published again under the same
   version with another build is downloaded again, and nothing else is installed. Also with a
@@ -576,9 +582,14 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   with it. On success install.conf `version` and the saved `install.sh` are the new release's (so
   `install.sh --check-update` does not install it again), a pause the new release lifts goes, and
   the launcher starts again from its new script (exit 6). `app.prev` stays until the next update.
-- roll back: an install that fails (its exit status, a scan that fails, the wrong app/VERSION)
+  A notification says that Cinder is updating before anything moves, and another one what came of it. The start waits for this, so
+  it has a limit: after 3 minutes the install is stopped with everything it started, and counts as failed. It needs no network.
+- a pause (`paused`, for a Discord build) doesn't keep a downloaded release out: a newer Cinder is what ends most pauses. The pause goes
+  only when the release that went in lists this Discord build as working, or lets builds run that it doesn't list. A build that the
+  release calls `bad` stays paused.
+- roll back: an install that fails (its exit status, a scan that fails, the wrong app/VERSION, 3 minutes without an end)
   puts `app.prev`, `linux.json` and the old launcher and menu entries back; the release is tried
-  again after 30 minutes, 3 times, then given up for this Discord build (`cinder --status` says
+  again after 30 minutes, 3 times, then given up for this Discord build (a notification and `cinder --status` say
   so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
   that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the
   next start the same way. The app that failed (`app.failed`) goes then too.
@@ -595,7 +606,8 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,
   the release left to the updater's mode; a build that needs the newer release pauses Cinder and
   writes an "install" request for that release and build (none with updates off), as
-  `install.ps1 -Gui` does. In mode "notify" it asks first: only a
+  `install.ps1 -Gui` does. When updates are automatic a notification says that the newer Cinder is downloaded now and goes in at
+  the next start. In mode "notify" it asks first: only a
   yes writes the request; no, or no window to ask with, leaves Cinder paused and says how to
   update (`cinder --update-now`). By hand
   (`install.sh --check-update`, `--update`) it installs as before.
@@ -634,13 +646,24 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   installed one, more than 3 days left) as soon as there is one. Else Discord's newest of the same channel, but only when
   the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused
   by this Cinder's scan.
-- **The mode** is `cinder --updates`: `notify` asks in a window (zenity, kdialog) before the download, once a day; `auto`
-  doesn't ask; `off` asks Discord nothing and only warns. Without a window to ask in, a notification names `cinder --update`.
+- **The mode** is the one of Cinder's own updates, `cinder --updates`: `auto`, the default, doesn't ask; `notify` asks in a window
+  (zenity, kdialog) before the download, once a day; `off` asks Discord nothing and only warns, and a Discord that was ready
+  doesn't go in any more. Without a window to ask in, a notification names `cinder --update`.
+- **What it says when nobody was asked**: that a new Discord is ready, why Cinder got it, when it goes in and how to be asked
+  instead; then, at the start that puts it in, which one took the place of which. When the installed one has ended already, it
+  also says before the download that a new one is on its way, since that Discord can't connect.
 - **Download**: `.<name>.cinder-next*` beside the app, on the same disk. A download that was cut short goes on where it stopped. The
   SHA-256 from Discord's answer has to fit. Then it is unpacked, scanned (everything Cinder requires has to be found) and marked
   ready. Until then the installed app isn't touched. After a failure the unpacked files go. The package stays for the next try, unless
   the disk is full or the package itself is at fault (wrong SHA-256, can't be read): then it goes, and that build isn't downloaded
   again for 6 hours, also not at a start. Discord's servers see the same `User-Agent` as from `install.sh`'s curl.
+- **How much, when and how often**: a package is about 340 MB, and a build lasts 14 days, so this is about 340 MB every 11 to 14
+  days. The download runs in the background and holds up no start. One that nobody asked for begins when Discord has run for a minute,
+  unless the installed one has ended. Four times the package's size has to be free on that disk. The same build is never downloaded whole again
+  and again: a second time at the next look, a third time after a day, and then every 3 days (`whole` in `discord.json`, written before a
+  download begins). The rest of a download that was cut short doesn't count.
+- **Metered connections**: Cinder can't tell whether a connection is metered, neither for its own releases nor for Discord. On one,
+  `cinder --updates notify` makes it ask before each download.
 - **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
   app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back.
 - **The old one goes** as the installer deletes one: only what the download put there (`.cinder-phoenix-files`, which a renewal writes
