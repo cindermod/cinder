@@ -281,6 +281,7 @@ DESCRIPTIONS = {
     "channel_list_item": "the channel list rows",
     "channel_list_click": "clicks on channels",
     "click_event_now": "the click being handled",
+    "channel_list_msg": "clicks on text channels",
     # Opened spoilers
     "spoiler_is_open": "opened spoilers",
     # Native plugins

@@ -915,8 +915,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
   click count, 0 for Enter, Space or a screen reader (let those through: they can't double-click).
   `event.preventDefault()` makes the click do nothing. The row's own buttons, links and
-  notifications don't come here. On Windows (2.0.101989) for every row; on Linux for voice and stage
-  rows only, as text rows open by another way there; not on macOS yet. JS has a 100 ms budget for the
+  notifications don't come here. On Windows (2.0.101989) and Linux for every row; not on macOS yet. JS has a 100 ms budget for the
   answer; without one the click goes ahead.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...` (on Linux Discord

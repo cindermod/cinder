@@ -11,8 +11,14 @@
 // no build has to be listed. What it gets as its fourth argument is not the event there (seen live): the
 // one being handled comes from Phoenix's own getter, click_event_now, as an Option (0xff at +0x2e: none).
 // +0x2e is 0 or 1 for the mouse's click, 2 for a key's, 3 for a screen reader's.
-// Only voice and stage channels' rows run this: a text channel's is opened by its list's own view.
-// It only borrows both, so when a plugin prevents the click it is simply not run: the channel is not
+// Only voice and stage channels' rows run this there. A text channel's, a thread's or a forum post's
+// sends its list a message, handled by channel_list_msg:
+//   void f(const void* captures, const AnyMsg* msg, Window*, App*)
+//   msg:   an Arc<dyn Any>, {ArcInner* , vtable}; the message is behind the two counts, at 0x10 rounded up
+//          to the alignment, which is at +0x10 of the vtable. Its first byte is the kind: 1 is "open this
+//          channel", u64 at +0x18 (seen live; 0 is sent when the pointer comes over a row, 2 folds a category).
+// The scan checks that layout in the code that copies the message.
+// Both only borrow what they get, so when a plugin prevents the click it is simply not run: the channel is not
 // opened or joined and nothing is left over. Buttons in the row (chat, invite, settings), links,
 // notifications and search do not come through here.
 #include <windows.h>
@@ -37,6 +43,10 @@ constexpr size_t kRowChannel = 0x20, kEventCount = 0x08, kEventKind = 0x2e;
 constexpr uint8_t kNotMouse = 2;
 #ifdef __linux__
 void (*g_event_now)(uint8_t* out) = nullptr;
+using ListMsg = void (*)(const void* captures, void* const* msg, void* window, void* app);
+ListMsg g_msg_orig = nullptr;
+constexpr uint8_t kOpenChannel = 1;
+constexpr size_t kOpenChannelId = 0x18;
 #endif
 
 // clicks: 0 when it was not the mouse, as a web click event's detail.
@@ -76,6 +86,48 @@ void __fastcall click_hook(void* window, void* app, const uint8_t* row, const ui
     g_orig(window, app, row, event);
 }
 
+#ifdef __linux__
+bool read_open(void* const* msg, uint64_t* channel) {
+    if (!msg[0] || !msg[1]) return false;
+    SEH_TRY {
+        size_t align = 0;
+        memcpy(&align, (const uint8_t*)msg[1] + 0x10, 8);
+        const uint8_t* m = (const uint8_t*)msg[0] + ((align - 1) & ~(size_t)15) + 0x10;
+        if (*m != kOpenChannel) return false;
+        memcpy(channel, m + kOpenChannelId, 8);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void list_msg_hook(const void* captures, void* const* msg, void* window, void* app) {
+    uint64_t channel = 0;
+    if (msg && read_open(msg, &channel)) {
+        alignas(16) uint8_t row[0x28] = {}, now[0x30];
+        memcpy(row + kRowChannel, &channel, 8);
+        now[kEventKind] = 0xff;
+        g_event_now(now);
+        int clicks = 0;
+        if (now[kEventKind] != 0xff && read_click(row, now, &channel, &clicks) && channel && cinder_js_channel_click(channel, clicks)) {
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 5) vp_log("channel click: prevented by a plugin (click %d, text channel)", clicks);
+            return;
+        }
+    }
+    g_msg_orig(captures, msg, window, app);
+}
+#endif
+
+bool hook(const char* what, uint8_t* fn, void* detour, void** orig) {
+    MH_STATUS st = MH_CreateHook(fn, detour, orig);
+    const bool made = st == MH_OK;
+    if (st == MH_OK) st = cinder_enable_hook(fn);
+    if (st != MH_OK && made) MH_RemoveHook(fn);
+    vp_log("channel click: hook %s%s", what, MH_StatusToString(st));
+    return st == MH_OK;
+}
+
 }  // namespace
 
 bool channel_click_install() {
@@ -89,10 +141,11 @@ bool channel_click_install() {
     g_event_now = (void (*)(uint8_t*))cinder_symbol_opt("click_event_now");
     if (!g_event_now) { vp_log("channel click: off, click_event_now not found on this build"); return false; }
 #endif
-    MH_STATUS st = MH_CreateHook(fn, (void*)&click_hook, (void**)&g_orig);
-    bool made = st == MH_OK;
-    if (st == MH_OK) st = cinder_enable_hook(fn);
-    if (st != MH_OK && made) MH_RemoveHook(fn);
-    vp_log("channel click: hook %s", MH_StatusToString(st));
-    return st == MH_OK;
+    if (!hook("", fn, (void*)&click_hook, (void**)&g_orig)) return false;
+#ifdef __linux__
+    // Without it the voice channels' clicks still work, which is all VoiceChatDoubleClick asks for.
+    if (uint8_t* msg = cinder_symbol_opt("channel_list_msg")) hook("(text channels) ", msg, (void*)&list_msg_hook, (void**)&g_msg_orig);
+    else vp_log("channel click: voice channels only, channel_list_msg not found on this build");
+#endif
+    return true;
 }

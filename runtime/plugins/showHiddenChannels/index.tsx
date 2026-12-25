@@ -19,7 +19,7 @@
  * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches. A batch holds
  * channel ids; each update is made when its batch goes, and a newer Discord event drops it.
  *
- * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
+ * Where Cinder can change the channel list's names (Windows and Linux), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
  * Vencord's lock screen is a modal here: it opens when you open a hidden channel, and from the
  * channel's context menu ("Hidden Channel Info", the only way for voice channels).

@@ -11,6 +11,8 @@
 //!   - channel_list_click: what a click on a voice or stage channel's row runs, `(&mut Window, &mut App,
 //!     &row, ..)`. Its fourth argument is not the event here; click_event_now, `(out Option<ClickEvent>)`,
 //!     gives the one being handled.
+//!   - channel_list_msg: what handles a message a row of the list sends, `(&captures, &AnyMsg, &mut Window,
+//!     &mut App)`: a text channel's click is the message "open", kind 1 with the channel's id at +0x18.
 //!   - member_row_a..d: the member rows' builders, `(out, &props, ...)`, in address order; fields
 //!     member_row_*_name, where each one's props hold the shown name.
 //!   - dm_row_render: `(out, &DmRowView, &row, &mut Window, &mut Context)`; fields dm_row_channel and
@@ -50,6 +52,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "channel_list_label" => label(s)?,
         "channel_list_click" => click(s)?.0,
         "click_event_now" => click(s)?.1,
+        "channel_list_msg" => list_msg(s)?,
         "member_row_a" | "member_row_b" | "member_row_c" | "member_row_d" => {
             let k = MEMBER_ROWS.iter().position(|n| *n == name).unwrap();
             let rows = member_rows(s)?;
@@ -286,6 +289,66 @@ fn event_getter(ins: &[Ins]) -> Option<Ins> {
         (is(&w[1], "mov", &format!("rdi, {}", &m[1])) && w[2].mnemonic == "call" && is(&w[3], "cmp", &format!("byte ptr [{} + 0x2e], 0xff", &m[1])))
             .then(|| w[2].clone())
     })
+}
+
+/// The handler of the list's messages. A row of a text channel, thread or category sends its list a
+/// message, an Arc<dyn Any> `(ptr, vtable)`; the handler gets the ChannelListMsg out of it (the only
+/// function naming the type, in the panic of a wrong one), copies it and hands the copy to the view.
+/// The same closure exists for another view, so its hand-over has to name ChannelListManaView.
+fn list_msg(s: &Scan) -> R<u64> {
+    const VIEW: &str = "discord_desktop_channel_list::mana_list::ChannelListManaView";
+    let get = one(s.string_funcs("discord_desktop_channel_list_view::msg::ChannelListMsg"), "the channel list's message")?;
+    if !msg_getter(&s.lx_body(get, None)?) { miss!("channel_list_msg: the message is not in its Arc as known"); }
+    let views = s.string_funcs(VIEW);
+    let mut hits = BTreeSet::new();
+    for site in s.lx_callers(get) {
+        let Some((f, e)) = s.lx_fn(site).filter(|(b, e)| e - b <= 0x100) else { continue };
+        // {drop, size, 8, call_once, call_mut, call}
+        if !s.qword_hits(f).iter().any(|&at| s.qword(at + 8) == f && s.qword(at.wrapping_sub(16)) == 8) { continue; }
+        let Some((copy, hand)) = msg_handler(&s.disasm(f, e)?, get, &|x| target(s, x)) else { continue };
+        let mut reached = BTreeSet::from([hand]);
+        for _ in 0..2 {
+            for g in reached.clone() { reached.extend(small_callees(s, &s.lx_body(g, None)?, 0x400)); }
+        }
+        if reached.intersection(&views).next().is_some() { hits.insert((f, copy)); }
+    }
+    let (f, copy) = one(hits, "channel_list_msg")?;
+    let whole = s.func_of(copy)?;
+    let open = super::menus::switch_table(&s.disasm(copy, copy + 0x40)?)
+        .and_then(|(table, _)| super::menus::case(s, table, 1, whole));
+    let Some(at) = open else { miss!("channel_list_msg: no copy of the message \"open\"") };
+    if !opens(&s.disasm(at, (at + 0x40).min(whole.1))?) { miss!("channel_list_msg: the message \"open\" is not laid out as known"); }
+    Ok(f)
+}
+
+/// Whether the function that gets a message out of its Arc finds it where the runtime does: behind
+/// the two counts, aligned as the vtable says.
+fn msg_getter(ins: &[Ins]) -> bool {
+    let run = ["rax, qword ptr [rdi]", "rcx, qword ptr [rdi + 8]", "rdx, qword ptr [rcx + 0x10]"];
+    let Some(i) = ins.windows(3).position(|w| (0..3).all(|k| is(&w[k], "mov", run[k]))) else { return false };
+    let rest = &ins[i + 3..ins.len().min(i + 8)];
+    rest.len() == 5 && is(&rest[0], "dec", "rdx") && is(&rest[1], "and", "rdx, 0xfffffffffffffff0")
+        && rest[2].mnemonic == "lea" && rmatch(r"r\w+, \[rax \+ rdx\]$", &rest[2].op_str).is_some()
+        && rest[3].mnemonic == "add" && rest[3].op_str.ends_with(", 0x10")
+}
+
+/// The handler's two calls after `get` gave it the message (its second argument): the copy's, and
+/// the hand-over's.
+fn msg_handler(ins: &[Ins], get: u64, target: &dyn Fn(&Ins) -> Option<u64>) -> Option<(u64, u64)> {
+    let calls: Vec<usize> = (0..ins.len()).filter(|&k| ins[k].mnemonic == "call").take(3).collect();
+    let [a, b, c] = calls[..] else { return None };
+    (target(&ins[a]) == Some(get) && ins[..a].iter().any(|x| is(x, "mov", "rdi, rsi")) && ins[a..b].iter().any(|x| is(x, "mov", "rsi, rax")))
+        .then_some(())?;
+    Some((target(&ins[b])?, target(&ins[c])?))
+}
+
+/// Whether this case of the message's copy is "open"'s: a flag at +1, an Option of two words at +4,
+/// the channel's id at +0x18, and the kind 1.
+fn opens(ins: &[Ins]) -> bool {
+    let Some(m) = ins.first().filter(|x| x.mnemonic == "mov").and_then(|x| rmatch(r"r\w+, qword ptr \[(r\w+) \+ 0x18\]$", &x.op_str)) else { return false };
+    let end = ins.iter().position(|x| x.mnemonic == "jmp").unwrap_or(ins.len());
+    ins[..end].iter().any(|x| is(x, "cmp", &format!("dword ptr [{} + 4], 1", &m[1])))
+        && ins[..end].iter().any(|x| x.mnemonic == "mov" && rmatch(r"byte ptr \[r\w+\], 1$", &x.op_str).is_some())
 }
 
 // ---- the member list
@@ -887,6 +950,32 @@ mod tests {
         assert!(label_call(&code(&run)));
         assert!(!label_call(&code(&swap(&run, "mov qword ptr [rbx + 0x20], 7", "mov qword ptr [rbx + 0x20], 8"))));
         assert!(!label_call(&code(&swap(&run, "mov qword ptr [rbx + 8], rax", "mov qword ptr [rbx + 0x28], rax"))));
+    }
+
+    #[test]
+    fn a_lists_message_is_read_as_the_runtime_does() {
+        let get = ["push rbx", "mov rbx, rdi", "mov rax, qword ptr [rdi]", "mov rcx, qword ptr [rdi + 8]", "mov rdx, qword ptr [rcx + 0x10]",
+                   "dec rdx", "and rdx, 0xfffffffffffffff0", "lea r14, [rax + rdx]", "add r14, 0x10", "mov r15, rsp"];
+        assert!(msg_getter(&code(&get)));
+        assert!(!msg_getter(&code(&swap(&get, "add r14, 0x10", "add r14, 0x20"))));
+        assert!(!msg_getter(&code(&get[..8])));
+
+        let to = |x: &Ins| parse_int(&x.op_str).map(|v| v as u64);
+        let run = ["mov r15, rdi", "mov rdi, rsi", "call 0x1000", "mov rdi, r12", "mov rsi, rax", "call 0x2000", "mov rdx, r12", "call 0x3000"];
+        assert_eq!(msg_handler(&code(&run), 0x1000, &to), Some((0x2000, 0x3000)));
+        assert_eq!(msg_handler(&code(&run), 0x1001, &to), None);
+        assert_eq!(msg_handler(&code(&swap(&run, "mov rdi, rsi", "mov rdi, rdx")), 0x1000, &to), None);
+        assert_eq!(msg_handler(&code(&run[..7]), 0x1000, &to), None);
+    }
+
+    #[test]
+    fn the_message_open_has_its_channel_after_an_option() {
+        let case = ["mov rax, qword ptr [r14 + 0x18]", "mov cl, byte ptr [r14 + 1]", "xor edx, edx", "cmp dword ptr [r14 + 4], 1", "jne 0x9",
+                    "mov qword ptr [rbx + 0x18], rax", "mov byte ptr [rbx], 1", "jmp 0x20"];
+        assert!(opens(&code(&case)));
+        assert!(!opens(&code(&swap(&case, "mov byte ptr [rbx], 1", "mov byte ptr [rbx], 2"))));
+        assert!(!opens(&code(&swap(&case, "mov rax, qword ptr [r14 + 0x18]", "mov rax, qword ptr [r14 + 8]"))));
+        assert!(!opens(&code(&swap(&case, "cmp dword ptr [r14 + 4], 1", "cmp dword ptr [r14 + 8], 1"))));
     }
 
     #[test]

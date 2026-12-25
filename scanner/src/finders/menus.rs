@@ -59,7 +59,7 @@ fn find(s: &Scan) -> R<Arc<MessageMenu>> { s.memo("_lx_message_menu", || search(
 /// The jump table a `movzx eax, byte ptr [<reg>]; lea rcx, [rip + T]; movsxd ...; add; jmp rax`
 /// head switches on, from the head's instructions up to its first `jmp`: (T, the register the
 /// kind byte is read through).
-fn switch_table(head: &[Ins]) -> Option<(u64, String)> {
+pub(super) fn switch_table(head: &[Ins]) -> Option<(u64, String)> {
     let mut kind_reg = None;
     for x in head {
         if x.mnemonic == "jmp" { break; }
@@ -74,7 +74,7 @@ fn switch_table(head: &[Ins]) -> Option<(u64, String)> {
 }
 
 /// Where kind `k` of the jump table at `table` goes: table + its i32 entry, if inside `func`.
-fn case(s: &Scan, table: u64, k: u64, func: (u64, u64)) -> Option<u64> {
+pub(super) fn case(s: &Scan, table: u64, k: u64, func: (u64, u64)) -> Option<u64> {
     let b = s.img.bytes(table + 4 * k, 4)?;
     let t = (table as i64 + i32::from_le_bytes(b.try_into().ok()?) as i64) as u64;
     (func.0 < t && t < func.1).then_some(t)

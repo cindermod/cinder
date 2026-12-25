@@ -285,6 +285,7 @@ GROUPS = [
         ("channel_list_item", "wlm", ""),
         ("channel_list_click", "wl", ""),               # ui/channel_click.cpp
         ("click_event_now", "l", ""),                 # Linux: the click being handled
+        ("channel_list_msg", "l", ""),                # Linux: a text channel's row says it was clicked
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "wl", ""),                       # volumeBooster
@@ -466,6 +467,7 @@ LINUX_RUST_ONLY = (
     "channel_list_label",
     "channel_list_click",
     "click_event_now",
+    "channel_list_msg",
     "member_row_a",
     "member_row_b",
     "member_row_c",

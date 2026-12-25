@@ -206,6 +206,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("channel_list_item", 21, false),
     ("channel_list_click", 21, false),
     ("click_event_now", 21, false),
+    ("channel_list_msg", 21, false),
     ("slider_new", 22, false),
     ("volume_to_slider_position", 22, false),
     ("volume_slider_call_ret", 22, false),

@@ -21,7 +21,7 @@ The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one 
 function main's corrected finder picks: the same code as on Linux. It has 22 of the Linux map's 87 symbols: the finders know
 the Linux build's code, and the Mac build is compiled differently.
 
-The maps of Discord's own Linux builds are `cinder-scan`'s, all 226 symbols and 75 fields. Every new
+The maps of Discord's own Linux builds are `cinder-scan`'s, all 227 symbols and 75 fields. Every new
 finder was read against the disassembly and its hook was tried in the running client
 (docs/live-checks.md). The two DiscordPhoenixPatcher maps have none of the symbols that came after
 their 122: those binaries were not at hand to scan again, so `golden.sh` and `rust_only` name them as

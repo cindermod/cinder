@@ -20,8 +20,7 @@ is what [PROGRESS.md](../PROGRESS.md) and [plugin-status.md](plugin-status.md) s
 Of 136 bundled plugins: 111 work, 16 work partly, 1 is off and says so, 8 can't be tested here. None is known to be
 broken.
 
-- **Less than Windows**: NoSystemBadge, oneko, ShowHiddenChannels, TypingTweaks; also text channel rows for plugins, and
-  Ctrl+Shift+F10.
+- **Less than Windows**: NoSystemBadge, oneko, TypingTweaks; also Ctrl+Shift+F10.
 - **More than Windows 2.0.101989**: plugin items in the emoji picker's menu
   (CopyEmojiMarkdown, ExpressionManager).
 - **Needs a program**: zenity or kdialog to pick files, xdg-open for links, notify-send for notifications, speech-dispatcher
@@ -44,7 +43,7 @@ broken.
 | Menus that plugins open | works | - | both | Same |
 | Buttons next to the message box, elements under and above messages | works | - | both | Same. Above messages was not checked on Windows |
 | Icons after names (messages, member list, DMs) | partly | several plugins' icons fit on one row. No text when the mouse rests on one in a list | both | The text on hover was written for Windows, and not checked there |
-| Text channel rows for plugins | partly | voice rows only: a plugin can't change or hear clicks on a text row | both | **Less**: Windows 2.0.101989 has every row |
+| Channel rows for plugins | works | names and icons on text, voice and forum channels, threads and posts; clicks on text and voice channels, also stopped by a plugin. Discord keeps a text row as it is until something of the channel changes | both | Same |
 | Slash commands | works | typed in full and sent; Discord's list doesn't show them | both | Same |
 | Plugin keys | works | on X11. Not tried on Wayland | both | Same. Ctrl+Shift+F10 only on Windows |
 | Files picked by a plugin | works | with zenity (kdialog not tried); without either the plugin says so | both | Windows has its own dialog |
@@ -161,7 +160,7 @@ broken.
 | ShikiCodeblocks | works | the chosen theme's colours in every Discord theme | 2.0.102170 | Same colours. No language icons on either |
 | ShowAllMessageButtons | works | all buttons | both | Same |
 | ShowConnections | works | the connections on a profile | 2.0.102170 | Same |
-| ShowHiddenChannels | works | hidden channels in the list and the lock window | 2.0.102170 | Less: a 🔒 before the name of a text channel or category, where Windows has Discord's lock icon on channels |
+| ShowHiddenChannels | works | hidden text, voice, forum and announcement channels in the list with a lock, and the lock window | 2.0.102170 | Same: Discord's lock icon on channels, a 🔒 on categories |
 | ShowHiddenThings | partly | the clock of somebody else's timeout, "Invites Paused" in the server's menu. No mod view | both | Same. The menu row was not checked on Windows |
 | ShowMeYourName | works | the names above messages | both | Same |
 | ShowTimeoutDuration | works | the time left in the message menu | 2.0.102170 | Same |

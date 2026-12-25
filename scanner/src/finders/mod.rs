@@ -240,6 +240,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("channel_list_label", "lists", lists::symbol),
     ("channel_list_click", "lists", lists::symbol),
     ("click_event_now", "lists", lists::symbol),
+    ("channel_list_msg", "lists", lists::symbol),
     ("member_row_a", "lists", lists::symbol),
     ("member_row_b", "lists", lists::symbol),
     ("member_row_c", "lists", lists::symbol),

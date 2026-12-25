@@ -194,8 +194,7 @@ The doctor checks notification, clipboard, dialog, URL and network support.
 Linux supports JavaScript plugins, settings, themes, dialogs, chat bar buttons, REST requests, toasts, hover tips,
 clicks on messages, plugin items in right-click menus, slash commands, plugin keybinds, and incoming and outgoing event
 rewrites, with instant delivery of Cinder's own events. Text takes plugin colours, and messages, names and the member,
-DM and voice lists take decorations. Loading screen quotes work, and so does replacing Discord's own icons. Clicks on
-text channel rows are still missing.
+DM and voice lists take decorations. Loading screen quotes work, and so does replacing Discord's own icons.
 A plugin that can do nothing without them has no switch, and its page says why. One that lost only a part says which.
 Check [what works on Linux](linux-status.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
