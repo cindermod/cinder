@@ -38,6 +38,7 @@
 #include <algorithm>
 #include "plugins/messageLogger/logger.h"
 #include "plugins/messageLogger/render.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/settings_ui.h"
 #ifdef CINDER_PROBES
@@ -699,6 +700,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
                 vp_log("diag: on_message=%u parse_a=%u utf8_gateway_sites=%u from_utf8_calls=%llu", g_n_on_message.load(),
                        g_n_parse_a.load(), g_n_utf8_ab.load(), g_n_utf8_all.load());
                 cinder_gateway_diag_report();
+#ifdef __linux__
+                { extern void cinder_http_diag_report(); cinder_http_diag_report(); }
+#endif
             }
         }).detach();
     }
@@ -889,6 +893,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
+    cinder_safe_mode_begin();
     bool second = false;
     if (const std::filesystem::path& dir = linux_data_dir(); !dir.empty()) {
         // Single instance, as on Windows. Without the lock nobody knows whether this one is alone: Cinder runs, but the log

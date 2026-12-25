@@ -815,7 +815,7 @@ def test_but_not_to_one_that_no_longer_connects():
     with home(mode="auto", left=-1) as h, mock.patch.object(LD.time, "time", lambda: NOW):
         swapped(h)
         assert linux.exited(h.root, "k", 139, 2) == 0
-        assert linux.exited(h.root, "k", 139, 2) == linux.EXIT_STOCK and h.here() == NEW
+        assert linux.exited(h.root, "k", 139, 2) == linux.EXIT_SAFE and h.here() == NEW      # (plugins off comes first)
 
 
 def test_an_exit_does_not_wait_for_a_download():
@@ -1073,7 +1073,7 @@ def test_the_launcher_looks_while_discord_runs():
     later = int(time.time()) + 9999
     with home() as h:                                # on trial: once it has run for a while
         calls, _, took = launch(h, LD.TRIAL, later, discord="sleep 7", CRASH_SECS=0)
-        assert [c[0] for c in calls] == ["discord", "--update-check"] and took < 12
+        assert [c[0] for c in calls][:2] == ["discord", "--exited"] and calls[1][-1] == "0" and took < 12
     with home() as h:                                # else only when a look is due, and it ends with Discord
         calls, _, _ = launch(h, "", later, discord="sleep 7", LOOK_EVERY=0)
         assert [c[0] for c in calls] == ["discord"]

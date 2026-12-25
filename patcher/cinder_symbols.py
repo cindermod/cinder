@@ -332,11 +332,18 @@ GROUPS = [
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
-    ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
-        ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
-    ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
+    ]),
+    ("Clipboard: copying text the way Phoenix's own Copy items do (platform/linux/clipboard.cpp)", [
+        ("clipboard_write", "l", ""),
+        ("clipboard_item_new", "l", ""),
+    ]),
+    ("Links: opening them the way Phoenix does (platform/linux/open.cpp)", [
+        ("open_url", "l", ""),
+    ]),
+    ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
+        ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
     ]),
 ]
 
@@ -380,6 +387,9 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "clipboard_write",
+    "clipboard_item_new",
+    "open_url",
     "rust_panic_cleanup",
 )
 LINUX_RUST_ONLY_FIELDS = (

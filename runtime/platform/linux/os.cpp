@@ -1,18 +1,19 @@
-// Linux counterparts of the Windows-only runtime files: core/fetch.cpp (WinHTTP), core/notify.cpp
-// (tray balloons), core/links.cpp (opening links) and ui/settings_ui.cpp (the Win32 Cinder
+// Linux counterparts of the Windows-only runtime files: core/fetch.cpp (WinHTTP) and ui/settings_ui.cpp (the Win32 Cinder
 // Settings window), plus the desktop helpers in os.h.
 #include <windows.h>
 #include "platform/linux/os.h"
 #include "core/fetch.h"
-#include "core/notify.h"
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <strings.h>
 #include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -86,25 +87,56 @@ static bool spawn(const char* const* argv, int in_fd, int out_fd, pid_t* pid) {
     return rc == 0;
 }
 
-bool os_spawn(const char* const* argv, const std::string* input) {
-    int p[2] = {-1, -1};
-    if (input && pipe2(p, O_CLOEXEC) != 0) return false;
+bool os_spawn(const char* const* argv) {
     pid_t pid;
-    bool ok = spawn(argv, input ? p[0] : -1, -1, &pid);
-    if (input) {
-        close(p[0]);
-        if (ok) {
-            size_t done = 0;
-            while (done < input->size()) {
-                ssize_t n = write(p[1], input->data() + done, input->size() - done);
-                if (n <= 0) break;
-                done += (size_t)n;
-            }
-        }
-        close(p[1]);
+    if (!spawn(argv, -1, -1, &pid)) return false;
+    std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
+    return true;
+}
+
+// The exit status of a child, waited for at most ms: -1 when a signal ended it, kStillRunning. The child
+// has to be ours alone.
+static int wait_exit(pid_t pid, int ms) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    for (;;) {
+        int st = 0;
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (r < 0 && errno != EINTR) return -1;
+        if (std::chrono::steady_clock::now() >= end) return kStillRunning;
+        usleep(10 * 1000);
     }
-    if (ok) std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
-    return ok;
+}
+
+int os_run_a_while(const char* const* argv, int ms) {
+    pid_t pid;
+    if (!spawn(argv, -1, -1, &pid)) return -1;
+    int status = wait_exit(pid, ms);
+    if (status == kStillRunning) std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();   // reap it
+    return status;
+}
+
+int os_feed(const char* const* argv, const std::string& input, int timeout_ms) {
+    // A file in memory, not a pipe: a program that doesn't read can't block the writer.
+    int in = memfd_create("cinder-input", MFD_CLOEXEC);
+    if (in < 0) return -1;
+    size_t done = 0;
+    while (done < input.size()) {
+        ssize_t n = write(in, input.data() + done, input.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(in); return -1; }
+        done += (size_t)n;
+    }
+    lseek(in, 0, SEEK_SET);
+    pid_t pid;
+    bool ok = spawn(argv, in, -1, &pid);
+    close(in);
+    int status = ok ? wait_exit(pid, timeout_ms) : -1;
+    if (status != kStillRunning) return status;
+    int st;
+    kill(pid, SIGKILL);
+    waitpid(pid, &st, 0);
+    return -1;
 }
 
 std::string os_run(const char* const* argv, int* status) {
@@ -124,7 +156,12 @@ std::string os_run(const char* const* argv, int* status) {
     return out;
 }
 
-static bool have(const char* prog) {
+bool os_wayland() {
+    const char* w = getenv("WAYLAND_DISPLAY");
+    return w && *w;
+}
+
+bool os_have(const char* prog) {
     const char* path = getenv("PATH");
     std::string p = path ? path : "/usr/bin:/bin";
     size_t a = 0;
@@ -139,104 +176,12 @@ static bool have(const char* prog) {
 }
 
 // ---------------------------------------------------------------- desktop helpers (os.h)
-bool os_clipboard_set(const std::string& text) {
-    bool wayland = getenv("WAYLAND_DISPLAY") != nullptr;
-    if (wayland && have("wl-copy")) { const char* a[] = {"wl-copy", nullptr}; return os_spawn(a, &text); }
-    if (have("xclip")) { const char* a[] = {"xclip", "-selection", "clipboard", nullptr}; return os_spawn(a, &text); }
-    if (have("xsel")) { const char* a[] = {"xsel", "--clipboard", "--input", nullptr}; return os_spawn(a, &text); }
-    vp_log("copy: no clipboard program (wl-copy, xclip or xsel)");
-    return false;
-}
-
-std::string os_pick_file_ex(bool save, const std::string& title, const std::string& name, const std::string& filter,
-                            std::string& error) {
-    int st = -1;
-    std::string out;
-    if (have("zenity")) {
-        std::vector<std::string> args = {"zenity", "--file-selection", "--title=" + title};
-        if (save) { args.push_back("--save"); args.push_back("--confirm-overwrite"); }
-        if (!name.empty()) args.push_back("--filename=" + name);
-        if (!filter.empty()) { args.push_back("--file-filter=" + filter); args.push_back("--file-filter=*"); }
-        std::vector<const char*> a;
-        for (auto& x : args) a.push_back(x.c_str());
-        a.push_back(nullptr);
-        out = os_run(a.data(), &st);
-    } else if (have("kdialog")) {
-        std::string start = name.empty() ? "." : name;
-        const char* a[] = {"kdialog", "--title", title.c_str(), save ? "--getsavefilename" : "--getopenfilename",
-                           start.c_str(), filter.empty() ? nullptr : filter.c_str(), nullptr};
-        out = os_run(a, &st);
-    } else {
-        error = "no file dialog program (zenity or kdialog)";
-        return "";
-    }
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-    if (st != 0) return "";   // cancelled
-    return out;
-}
-
-std::string os_pick_file(const std::string& title, std::string& error) {
-    return os_pick_file_ex(false, title, "", "", error);
-}
-
-bool os_app_focused() { return false; }
+// os_pick_file, os_pick_file_ex: platform/linux/filedialog.cpp.
+// os_app_focused, os_pointer_inside: platform/linux/keys.cpp.
 
 // os_decode_image: platform/linux/image.cpp.
 
-// ---------------------------------------------------------------- notify.h
-// notify-send (libnotify). A click on the notification runs on_click, as on Windows: with a
-// "default" action (what notification servers run for a click on the notification itself),
-// notify-send waits until the notification is closed and prints "default" if it was clicked. That
-// needs libnotify 0.7.10+ (--action) and keeps a thread and a notify-send process per waiting
-// notification, so at most kMaxWaiting wait at once; the rest are shown without a click. "--" keeps
-// a title or body that starts with "-" from being read as an option.
-namespace {
-constexpr int kMaxWaiting = 8;
-std::atomic<int> g_waiting{0};
-
-bool notify_send_has_actions() {
-    static bool yes = false;
-    static std::once_flag once;
-    std::call_once(once, [] {
-        const char* a[] = {"notify-send", "--help", nullptr};
-        int st = -1;
-        yes = os_run(a, &st).find("--action") != std::string::npos;
-    });
-    return yes;
-}
-}  // namespace
-
-void cinder_notify(const std::string& title, const std::string& body, std::function<void()> on_click) {
-    if (!have("notify-send")) {
-        static std::once_flag once;
-        std::call_once(once, [] { vp_log("notify: no notify-send (libnotify), notifications off"); });
-        return;
-    }
-    bool wait = on_click && notify_send_has_actions();
-    if (wait && g_waiting.fetch_add(1) >= kMaxWaiting) {
-        g_waiting--;
-        wait = false;
-    }
-    if (!wait) {
-        const char* a[] = {"notify-send", "--app-name=Cinder", "--", title.c_str(), body.c_str(), nullptr};
-        os_spawn(a);
-        return;
-    }
-    std::thread([title, body, on_click = std::move(on_click)] {
-        const char* a[] = {"notify-send", "--app-name=Cinder", "--action=default=Open", "--", title.c_str(), body.c_str(), nullptr};
-        int st = -1;
-        std::string out = os_run(a, &st);
-        g_waiting--;
-        while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-        if (st == 0 && out == "default") on_click();
-    }).detach();
-}
-
-// ---------------------------------------------------------------- links (core/links.cpp on Windows)
-void cinder_open_url_direct(const std::string& u) {
-    const char* a[] = {"xdg-open", u.c_str(), nullptr};
-    if (!os_spawn(a)) vp_log("links: xdg-open could not start");
-}
+// ---------------------------------------------------------------- links (core/links.cpp on Windows; opening them: open.cpp)
 // Key history comes from Phoenix's window messages on Windows; not tracked on Linux.
 bool cinder_key_pressed_within(int, unsigned) { return false; }
 // Plugin keybinds (core/links.cpp on Windows): not ported, so plugins get no onKeyDown here.
@@ -269,7 +214,7 @@ struct Curl {
 enum {
     CURLOPT_WRITEDATA = 10001, CURLOPT_URL = 10002, CURLOPT_POSTFIELDS = 10015, CURLOPT_USERAGENT = 10018,
     CURLOPT_HTTPHEADER = 10023, CURLOPT_HEADERDATA = 10029, CURLOPT_CUSTOMREQUEST = 10036,
-    CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_TIMEOUT = 13, CURLOPT_SSLVERSION = 32, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
+    CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_LOW_SPEED_LIMIT = 19, CURLOPT_LOW_SPEED_TIME = 20, CURLOPT_SSLVERSION = 32, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
     CURLOPT_MAXREDIRS = 68,
     CURLOPT_CONNECTTIMEOUT = 78, CURLOPT_NOSIGNAL = 99, CURLOPT_PROTOCOLS_STR = 10318, CURLOPT_REDIR_PROTOCOLS_STR = 10319,
     CURLOPT_PROTOCOLS = 181, CURLOPT_REDIR_PROTOCOLS = 182,
@@ -322,6 +267,12 @@ void log_refused(int option) {
     if (said.insert(option).second) vp_log("fetch: libcurl refused option %d, so requests that need it are not sent", option);
 }
 
+}  // namespace
+// A request has no limit in all (a large file on a slow line takes its time): it ends when nothing was sent
+// or received for this many seconds. (test/fetch_test.cpp sets it lower.)
+int cinder_fetch_stall_s = 60;
+namespace {
+
 FetchResult run(const std::string& method, const std::string& url,
                 const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
     FetchResult r;
@@ -345,7 +296,8 @@ FetchResult run(const std::string& method, const std::string& url,
     must(CURLOPT_URL, url.c_str());
     must(CURLOPT_NOSIGNAL, 1L);
     must(CURLOPT_CONNECTTIMEOUT, 10L);
-    must(CURLOPT_TIMEOUT, 60L);
+    must(CURLOPT_LOW_SPEED_LIMIT, 1L);   // less than a byte a second, for this long: nothing moves any more
+    must(CURLOPT_LOW_SPEED_TIME, (long)cinder_fetch_stall_s);
     must(CURLOPT_SSLVERSION, 6L);   // CURL_SSLVERSION_TLSv1_2: that or newer
     if (!limit_protocols(c, h, CURLOPT_PROTOCOLS_STR, "http,https", CURLOPT_PROTOCOLS, 1L | 2L)) refused = CURLOPT_PROTOCOLS;
     bool redirects = follow && fetch_can_follow(method, url, headers, body);
@@ -378,7 +330,8 @@ FetchResult run(const std::string& method, const std::string& url,
         c.easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
         r.status = (int)status;
     } else {
-        if (r.error.empty()) r.error = std::string("request failed (") + c.easy_strerror(rc) + ")";
+        if (r.error.empty()) r.error = rc == 28 ? "timed out"   // CURLE_OPERATION_TIMEDOUT (js/cinder.js says these words)
+                                                : std::string("request failed (") + c.easy_strerror(rc) + ")";
         r.status = 0;
     }
     if (hs) c.slist_free_all(hs);

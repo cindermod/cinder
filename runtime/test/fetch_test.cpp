@@ -1,14 +1,17 @@
 // The fetch worker (platform/linux/os.cpp's libcurl one) against a local server, without Phoenix:
-// redirects followed by default, returned as they are with cinder_fetch_no_redirect, and the
+// redirects followed by default, returned as they are with cinder_fetch_no_redirect, a request that
+// goes on as long as something moves, and the
 // link schemes __native.openUrl accepts (core/link_schemes.h). Then with test/fake_libcurl.cpp in
 // libcurl's place, which refuses options as other versions do. Built and run by test/fetch_test.sh
 // (Linux), which starts the server.
+#include <chrono>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 #include "core/fetch.h"
 #include "core/link_schemes.h"
@@ -26,16 +29,18 @@ void vp_log(const char* fmt, ...) {   // core/vpcore.cpp's log
     g_log.push_back(line);
 }
 
+extern int cinder_fetch_stall_s;   // platform/linux/os.cpp
+
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 static FetchResult wait(void (*fn)(std::string, std::string, std::vector<std::pair<std::string, std::string>>, std::string, std::function<void(FetchResult)>),
-                        const std::string& method, const std::string& url) {
+                        const std::string& method, const std::string& url, const std::string& body = "") {
     std::mutex m;
     std::condition_variable cv;
     bool done = false;
     FetchResult out;
-    fn(method, url, {}, "", [&](FetchResult r) {
+    fn(method, url, {}, body, [&](FetchResult r) {
         std::lock_guard<std::mutex> l(m);
         out = std::move(r);
         done = true;
@@ -123,6 +128,26 @@ int main(int argc, char** argv) {
     // no server: an error, not a hang
     FetchResult d = wait(cinder_fetch_no_redirect, "HEAD", "http://127.0.0.1:1/");
     CHECK(d.status == 0 && !d.error.empty());
+
+    // A request ends when nothing moves any more, not after a time in all (this limit: 2 s, /slow: 4 s).
+    CHECK(cinder_fetch_stall_s == 60);
+    cinder_fetch_stall_s = 2;
+    auto seconds = [t = std::chrono::steady_clock::now()]() mutable {
+        auto was = std::exchange(t, std::chrono::steady_clock::now());
+        return std::chrono::duration<double>(t - was).count();
+    };
+    const std::string file(16 << 20, 'f');
+    FetchResult down = wait(cinder_fetch, "GET", base + "/slow");
+    CHECK(down.status == 200 && down.body.size() == 40 && seconds() > 3);
+    FetchResult up = wait(cinder_fetch, "POST", base + "/slow", file);
+    CHECK(up.status == 200 && up.body == std::to_string(file.size()) && seconds() > 3);
+    for (auto* method : {"GET", "POST"}) {
+        FetchResult stuck = wait(cinder_fetch, method, base + "/stuck", *method == 'P' ? file : "");
+        CHECK(stuck.status == 0 && stuck.error == "timed out");
+        double took = seconds();
+        CHECK(took >= 2 && took < 40);   // (libcurl takes the average of the last seconds: 2 to 9 s, longer on a busy machine)
+        printf("%s /stuck ended after %.1f s\n", method, took);
+    }
 
     // __native.openUrl / plugin replacement links
     CHECK(cinder_allowed_link("https://example.com/"));

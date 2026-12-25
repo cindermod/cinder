@@ -2999,7 +2999,16 @@ TryExec=$launcher
 Icon=com.discord.libdiscord
 Categories=Network;InstantMessaging;
 Terminal=false
-X-Cinder=true" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
+X-Cinder=true
+Actions=cinder-safe;cinder-retry;
+
+[Desktop Action cinder-safe]
+Name=Start with Cinder's plugins off
+Exec=\"$launcher\" --safe
+
+[Desktop Action cinder-retry]
+Name=Try again with Cinder
+Exec=\"$launcher\" --retry" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
       need update-desktop-database && act update-desktop-database "$apps"
    fi
    return 0

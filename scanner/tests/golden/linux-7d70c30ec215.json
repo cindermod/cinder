@@ -488,6 +488,18 @@
     "div_element_paint": {
       "rva": 376815936,
       "head": "4883ec684889d14889f24889fe488d7c"
+    },
+    "clipboard_write": {
+      "rva": 376051360,
+      "head": "488b8600030000488b8e08030000488b"
+    },
+    "clipboard_item_new": {
+      "rva": 375870672,
+      "head": "415653504889f34989feff15f819ee04"
+    },
+    "open_url": {
+      "rva": 376096272,
+      "head": "488b8700030000488b8f08030000488b"
     }
   },
   "fields": {

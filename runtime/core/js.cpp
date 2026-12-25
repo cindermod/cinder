@@ -24,6 +24,7 @@
 #include "core/gateway.h"
 #include "core/plugin_authors.h"
 #include "core/plugins.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "plugins/messageLogger/logger.h"   // message cache (until core has a message store)
 #include "core/notify.h"
@@ -484,10 +485,11 @@ JSValue n_context_menu_open(JSContext* ctx, JSValueConst, int argc, JSValueConst
     if (argc < 1 || !click_actions_last_press(&x, &y)) return JS_FALSE;
     return JS_NewBool(ctx, nav_menu_open(arg_str(ctx, argv[0]), x, y));
 }
-// Whether the pointer is over a window of this process (hover: see js/cinder/ui.js watchLeave).
+// Whether the pointer is over a window of this process: true, false, undefined (not known this time) or null (it can
+// never be told here). For a hover: js/cinder/ui.js watchLeave.
 JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     int in = plat::pointer_inside();
-    return in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
+    return in == -2 ? JS_NULL : in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
 #ifndef __APPLE__
 // hoverEnd(): the pointer left the window with no move event: no plugin element is hovered.
@@ -827,10 +829,22 @@ JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     gateway_inject(std::move(frame));
     return JS_TRUE;
 }
+// copy(text, id): whether text is on the clipboard now, or null where that takes a moment (Linux):
+// then __cinder.copyDone(id, "1" or "", why) follows on the JS thread.
 JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
-    bool ok = plat::clipboard_set(arg_str(ctx, argv[0]));
-    return JS_NewBool(ctx, ok);
+    std::string id = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    struct Copy { std::mutex mu; bool returned = false, answered = false, ok = false; };
+    auto c = std::make_shared<Copy>();
+    plat::clipboard_copy(arg_str(ctx, argv[0]), [c, id](bool ok, std::string why) {
+        std::lock_guard<std::mutex> lk(c->mu);
+        c->ok = ok;
+        c->answered = true;
+        if (c->returned) post([id, ok, why = std::move(why)] { call_cinder("copyDone", {id, ok ? "1" : "", why}); });
+    });
+    std::lock_guard<std::mutex> lk(c->mu);
+    c->returned = true;
+    return c->answered ? JS_NewBool(ctx, c->ok) : JS_NULL;
 }
 // DataStore: one JSON file, read once at startup and rewritten (atomically) on change.
 JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
@@ -894,12 +908,15 @@ JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     bool ok = plat::write_file_atomic(g_user_dir.parent_path() / "datastore.json", s);
     return JS_NewBool(ctx, ok);
 }
-// notify(title, body, id): a Windows notification; clicking it calls __cinder.notificationClick(id).
+// notify(title, body, id): a system notification; clicking it calls __cinder.notificationClick(id). An
+// empty id: a click does nothing.
 JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
     std::string title = arg_str(ctx, argv[0]), body = arg_str(ctx, argv[1]);
     std::string id = arg_str(ctx, argv[2]);
-    cinder_notify(title, body, [id] { post([id] { call_cinder("notificationClick", {id}); }); });
+    std::function<void()> on_click;
+    if (!id.empty()) on_click = [id] { post([id] { call_cinder("notificationClick", {id}); }); };
+    cinder_notify(title, body, std::move(on_click));
     return JS_TRUE;
 }
 
@@ -1086,7 +1103,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
-// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. Nothing about the account or the user is in it.
+// before hostInfo. "off": what this version of Discord broke (core/broken.h), only when there is something. "safe": plugins and themes are off for this start (core/safe_mode.h), "asked" or "crashed". Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
 // in): js/cinder.js's feature "message.cancel".
 std::atomic<bool> g_composer_at_enter{false};
@@ -1114,6 +1131,7 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
+    if (cinder_safe_start()) s += cinder_safe_mode() == SafeMode::Crashed ? ", \"safe\": \"crashed\"" : ", \"safe\": \"asked\"";
 #if defined(_M_ARM64)
     // Windows ARM64: Phoenix's hooks come one part at a time (platform/win_arm64, CINDER_ARM64_HOOKS).
     // "hookFeatures" says which of the features that need a hook into Phoenix run here (js/cinder.js
@@ -1453,6 +1471,8 @@ userplugins::Host user_plugin_host() {
         return !g_dev_dir.empty() || plat::write_file_atomic(user_record_path(), s);   // (nothing is asked there, so nothing is remembered)
     };
     h.changed = [] { call_cinder("userPluginsChanged", {}); };
+    h.safe = cinder_safe_start();
+    h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
     return h;
 }
 userplugins::Loader g_user_plugins{user_plugin_host()};   // on the JS thread or, before it starts, at startup
@@ -1697,7 +1717,7 @@ void say_js_stopped() {
                                : " Until then Cinder's commands don't work.";
     if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
-    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, [] {});
+    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, nullptr);
 }
 
 void look_at_memory() {
@@ -1867,7 +1887,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/vencordImport\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;

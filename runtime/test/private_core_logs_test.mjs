@@ -53,7 +53,9 @@ const KNOWN = {
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
-    "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
+    "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
+        // why: os_open_path()'s, one of a few fixed texts and an exit status
+        "why.c_str()",
         "missing"],   // a part of a dropdown by its fixed name in the code (no_dropdowns)
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
         "c.id.c_str()", "c.plugin.c_str()", 'f == RC_ALLOC ? "menu_chain_alloc" : kDef[f]',
@@ -63,6 +65,12 @@ const KNOWN = {
     "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
     "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
+    // argv[0]: wl-copy, xclip or xsel. why: fixed texts
+    "platform/linux/clipboard.cpp": ["argv[0]", "why.c_str()"],
+    // the kind of an error: one of dbus.cpp's fixed texts or a D-Bus error's name, never what a service says
+    "platform/linux/filedialog.cpp": ["p.kind.c_str()"],
+    "platform/linux/notify.cpp": ["bus.error_kind().c_str()"],
+    "platform/linux/open.cpp": ["why.c_str()"],
     "platform/linux/os.cpp": ["strerror(rc)", "strerror(errno)", "n", "launcher.c_str()"],
     // a class's name in the code, and the file name of the program or library that a stopped exception came through
     "platform/linux/win32.cpp": ['type ? type->name() : ""', 'file ? file + 1 : "?"'],
