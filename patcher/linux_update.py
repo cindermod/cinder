@@ -45,7 +45,7 @@ BUNDLE = "cinder-linux-x86_64.tar.gz"
 CHECK_EVERY = U.CHECK_EVERY       # 6 hours; the launcher script gates on update.json's age the same
 RETRY_EVERY = U.RETRY_EVERY
 APPLY_TRIES = U.APPLY_TRIES
-INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (_installing_elsewhere)
+INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (installing_elsewhere)
 INSTALL_TIMEOUT = 600             # the new release's linux.py --install (copy and one scan: seconds)
 EXIT_RELAUNCH = 6                 # --apply-staged: a new Cinder is in, start the launcher again
 SELF_UPDATE_ENV = "CINDER_SELF_UPDATE"   # set for the new release's --install: keep app.prev and update.json
@@ -750,7 +750,7 @@ def _unpause(root, s):
         _log(f"Cinder {s.get('version')} supports Discord {build}: no longer paused")
 
 
-def _installing_elsewhere(paths):
+def installing_elsewhere(paths):
     """Another start has update.lock and installs a release, or is about to: wait until it is done. app/ is moved meanwhile,
     so going on would mean Discord without Cinder. Not for a check, which has the lock too and may download for minutes:
     update.json doesn't say "staged" then for long. True when this start waited."""
@@ -786,7 +786,7 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
         while phoenix and lx.discord_running(phoenix) and time.monotonic() < end:
             time.sleep(0.25)
     # (the other start may have written the launcher anew: this one goes on with that)
-    done = EXIT_RELAUNCH if not after_pid and _installing_elsewhere(paths) else 0
+    done = EXIT_RELAUNCH if not after_pid and installing_elsewhere(paths) else 0
     # (2: a check, or another start that only looks whether it is free, has it for a moment)
     with _update_lock(paths, timeout=10 if after_pid else 2) as acquired:
         if not acquired:

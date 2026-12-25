@@ -361,6 +361,27 @@ def test_cinder_links_on_and_off(h, capsys):
     assert "links_before" not in linux.load_conf(h.root)
 
 
+def test_an_answer_while_an_update_goes_in_is_kept(h, capsys):
+    """In another terminal, while a start of Discord installs a release: that one saves linux.json as it read it before."""
+    import threading
+    import linux_update
+    install(h, "none", links="on")
+    updating = linux.load_conf(h.root) | {"version": "0.9.1"}
+    paths = linux_update.U.Paths(h.root)
+    linux_update.U.write_json(paths.state, {"state": "applying"})
+    done = []
+    with linux_update.U.file_lock(paths.lock):
+        other = threading.Thread(target=lambda: done.append(linux.set_links(h.root, False)))
+        other.start()
+        other.join(1)
+        assert not done
+        linux.save_conf(h.root, updating)
+        linux_update.U.write_json(paths.state, {"state": "idle"})
+    other.join(60)
+    conf = linux.load_conf(h.root)
+    assert done == [0] and (conf["version"], conf["links"]) == ("0.9.1", False) and apps(h) == []
+
+
 def test_links_off_that_was_cut_off_is_finished_by_the_next(h, capsys, monkeypatch):
     mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n")
     install(h, "none", links="on")

@@ -2117,6 +2117,9 @@ def package_links(conf):
 
 def set_links(root, on) -> int:
     """cinder --links on|off"""
+    if os.path.isfile(os.path.join(root, "update.json")):   # (a release that goes in now would save the old answer over this one)
+        import linux_update
+        linux_update.installing_elsewhere(linux_update.U.Paths(root))
     conf = load_conf(root)
     if not conf.get("cli"):
         sys.exit("cinder: Cinder is not installed, so there is nothing to open links with.")

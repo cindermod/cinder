@@ -628,7 +628,7 @@ def test_a_short_look_at_the_lock_does_not_cost_the_install():
             held.set()
             time.sleep(0.5)
     t = threading.Thread(target=look)
-    with mock.patch.object(LU, "_installing_elsewhere", return_value=False):    # (it had looked before that)
+    with mock.patch.object(LU, "installing_elsewhere", return_value=False):    # (it had looked before that)
         t.start()
         assert held.wait(20)
         assert h.apply(now=2000) == LU.EXIT_RELAUNCH and len(h.runs) == 1
