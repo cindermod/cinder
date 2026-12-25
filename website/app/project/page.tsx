@@ -132,6 +132,10 @@ export default function About() {
               <dd>VoiceMessages ports the part of its decoder that reads how loud a recording is.</dd>
             </div>
             <div>
+              <dt>CodeMirror</dt>
+              <dd>The code editor on this website’s plugin course.</dd>
+            </div>
+            <div>
               <dt>Capstone</dt>
               <dd>Helps the Linux scanner interpret machine instructions in each Discord build.</dd>
             </div>
