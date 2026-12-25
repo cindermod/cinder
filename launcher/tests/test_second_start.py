@@ -529,13 +529,68 @@ def test_an_ordinary_start_has_no_window(w):
     assert w.settled() == [("open", w.cinder, "")] and not w.notes("windows")
 
 
+@pytest.mark.parametrize("window", [{}, {"no_windows": True}, {"broken_window": True}, {"press": "close"}])
+def test_one_window_from_a_slow_check_until_discord_is_there(w, window):
+    ready(w)
+    p = w.start("--", LINK, slow_check=0.5, slow_start=True, **window)
+    w.until("checking")
+    if window.get("no_windows"):
+        time.sleep(1)
+    else:
+        w.until("windows")          # (Windows was not asked to start Discord yet)
+    assert not w.notes("starting") and p.poll() is None
+    w.go("looked")
+    w.until("starting")
+    time.sleep(HELD + 0.5)
+    assert p.poll() is None and not w.notes("closed") and not w.discord()
+    w.go("checked by windows")
+    assert w.done(p) == 0
+    assert w.settled() == [("open", w.cinder, LINK)] and not w.notes("boxes")
+    assert w.notes("windows") == ([] if window.get("no_windows") else ["broken"] if window.get("broken_window") else ["progress"])
+    assert w.notes("titles") == ([] if window.get("no_windows") or window.get("broken_window") else [cinder.OPENING_TITLE])
+    assert w.notes("hidden") == ["progress"] * ("press" in window)
+
+
+def test_a_slow_check_that_wants_a_patch_makes_room_for_its_window(w):
+    p = w.start(slow_check=0.5)
+    w.until("windows")
+    w.go("looked")
+    w.until("busy")
+    w.until("windows", 2)
+    assert w.notes("titles") == [cinder.OPENING_TITLE, "Cinder"] and w.notes("closed") == ["progress"]
+    w.go()
+    w.done(p)
+    assert w.settled() == [("open", w.cinder, "")] and not w.notes("boxes")
+
+
+def test_an_error_in_a_slow_check_is_told_as_before(w):
+    ready(w)
+    p = w.start(slow_check=0.5, check_fails=True)
+    w.until("windows")
+    w.go("looked")
+    assert w.done(p) == 1
+    assert w.notes("closed") == ["progress"] and not w.discord()
+    assert len(w.notes("boxes")) == 1 and "OSError: made up" in w.notes("boxes")[0]
+
+
+def test_a_click_during_a_slow_check_opens_nothing_more(w):
+    ready(w)
+    p = w.start(slow_check=0.5)
+    w.until("windows")
+    second = w.waiting("--", LINK)
+    assert p.poll() is None and not w.discord() and w.notes("titles") == [cinder.OPENING_TITLE, cinder.WAIT_TITLE]
+    w.go("looked")
+    w.done(p, second)
+    assert w.settled(2) == [("open", w.cinder, ""), ("handed", w.cinder, LINK)] and not w.notes("boxes")
+
+
 def test_clicks_during_a_slow_start_open_nothing_more(w):
     ready(w)
     p = w.start(slow_start=True)
     w.until("windows")
     links = [f"discord://-/channels/1/{n}" for n in range(3)]
     w.done(w.start("--", links[0]), w.start("--", links[1]), w.start("--stock", "--", links[2]), w.start())
-    assert w.notes("windows") == ["progress"] and w.notes("front") == ["Cinder"] * 4 and not w.discord() and p.poll() is None
+    assert w.notes("windows") == ["progress"] and w.notes("front") == [cinder.OPENING_TITLE] * 4 and not w.discord() and p.poll() is None
     w.go("checked by windows")
     w.done(p)
     rows = w.settled(4)
