@@ -269,3 +269,12 @@ MOVED = [("mov", "r15, rdx"), ("mov", "rdx, rcx"), ("lea", "r14, [rbp + 0xb00]")
 def test_a_canvas_that_copies_its_state(old, new):
     img = Img({0x1000: [(m, new if o == old else o) for m, o in MOVED]})
     assert P._copies_canvas(img.disasm(*img.func_of(0x1000))) is (old in (None, "r15, rdx"))
+
+
+# ---- the message row's id, with the row in a register
+
+def test_the_rows_message_id():
+    import fields
+    alt, base = fields.ALT_WINDOWS["row_message_id"][0], __import__("native_fields").FIELDS["row_message_id"]
+    # the same reads, without the one that got the row from the stack
+    assert base["pattern"] == alt["pattern"][:2] + ["mov r, qword ptr m"] + alt["pattern"][2:] and base["at"] == alt["at"] + 1

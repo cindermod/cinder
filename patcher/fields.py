@@ -93,6 +93,9 @@ ALT_WINDOWS = {
     # 2.0.101652: the key is stored through the out register itself, then `mov rax, rsi`
     "dm_key_channel": [{"pattern": ["mov byte ptr m, r", "mov qword ptr m, r", "mov qword ptr m, r",
                                     "mov qword ptr m, r", "mov r, r"], "at": 3, "what": "disp"}],
+    # canary 2.0.102219 keeps the row in a register (no reload before the read)
+    "row_message_id": [{"pattern": ["xor r, r", "mov r, qword ptr m", "mov r, qword ptr m", "mov r, i",
+                                    "mov byte ptr m, r", "mov byte ptr m, r"], "at": 2, "what": "disp"}],
     # 2.0.101652 keeps the view in a register (no reload before the read): the window after it
     "composer_plus_bounds": [{"pattern": ["mov r, qword ptr m", "inc qword ptr m", "je i", "mov byte ptr m, i",
                                           "lea r, m", "lea r, m", "call i"], "at": 0, "what": "disp"}],
