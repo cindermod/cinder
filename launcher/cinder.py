@@ -65,6 +65,7 @@ REPO = os.path.dirname(HERE)
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
+import inherited  # noqa: E402  (settings of an open Discord)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
@@ -3383,6 +3384,7 @@ def main(argv=None):
     use_channel(ch if ch in buildinfo.CHANNEL_DIRS else "stable")   # a wrong --channel: argparse says so
     if diagnostic:
         return doctor_cli(options)
+    dropped = inherited.drop_settings(os.environ, LOCAL, os.environ.get("APPDATA") or "", buildinfo.CHANNEL_DIRS.values())
     a = parse_args(argv)
     try:
         if setup_logging() is False:
@@ -3394,6 +3396,8 @@ def main(argv=None):
         # Each still needs its usual lock.
         a.log_details = ""
     log.info("cinder launcher: %s", " ".join(argv))
+    if dropped:
+        log.info("Discord's data settings came from an open Discord: not passed on")
     try:
         if a.map_check:
             return map_check(a.source, a.out, a.map_check)
