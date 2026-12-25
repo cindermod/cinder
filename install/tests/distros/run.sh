@@ -147,6 +147,9 @@ one() {
    step "uninstall" user uninstall
    step "install again" user again
    step "uninstall with the settings" user purge
+   step "without brotli" user unpack
+   step "Python's venv" root venv
+   step "a folder with a space" user elsewhere
    root asked >"$made/asked"
    if grep -q '^200 cinder.inimi.dev/dl/manifest.txt.sig$' "$made/asked"; then echo "ok    the signature was asked for"; else echo "FAIL  nobody asked for the signature"; fi | tee -a "$made/log"
 }

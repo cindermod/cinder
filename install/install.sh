@@ -293,7 +293,7 @@ keep_run_log() {
 refuse_sudo() {
    [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] && [ -z "${CINDER_TEST_HOME:-}" ] || return 0
    rs_by=root
-   [ "$action" = uninstall ] || rs_by=${SUDO_USER:-${DOAS_USER:-root}}
+   [ "$action" = uninstall ] || rs_by=${SUDO_USER:-${DOAS_USER:-${PKEXEC_UID:-root}}}
    rs_owner=$(stat -Lc '%u' -- "${HOME:-/}" 2>/dev/null)
    [ "$rs_by" = root ] && [ "${rs_owner:-0}" = 0 ] || die "run this as yourself, without sudo. Nothing was changed."
 }
@@ -922,7 +922,7 @@ cinders_proof() {
       if [ -f "$1/$cf" ] && [ ! -L "$1/$cf" ]; then return 0; fi
    done
    for cf in app app.new app.old app.prev app.failed; do
-      for cf_n in patcher/linux.py patcher/keep.py patcher/buildinfo.py patcher/linux_crash.py patcher/linux_desktop.py patcher/linux_official.py cinder-modules.txt; do [ ! -f "$1/$cf/$cf_n" ] || return 0; done
+      for cf_n in patcher/linux.py patcher/keep.py patcher/buildinfo.py patcher/linux_crash.py patcher/linux_desktop.py patcher/linux_official.py patcher/linux_start.py cinder-modules.txt; do [ ! -f "$1/$cf/$cf_n" ] || return 0; done
       # (libcinder.so is also the name of a C++ library)
       if [ -f "$1/$cf/libcinder.so" ] && { [ -f "$1/$cf/VERSION" ] || [ -d "$1/$cf/patcher" ]; }; then return 0; fi
    done
@@ -1027,6 +1027,9 @@ disk_away() {
    [ -L "$1" ] || [ ! -d "$(dirname "$1")" ] || [ -z "$(ls -A "$(dirname "$1")/" 2>&1)" ]
 }
 
+# entries_left: is one of Cinder's menu entries there?
+entries_left() { grep -qsF 'X-Cinder=true' "$entries/"*.desktop "$data_home/applications/"*.desktop; }
+
 # launcher_of FILE DIR [RECORDED]: is it the `cinder` of the Cinder in DIR? The same as linux.py's is_launcher_of.
 launcher_of() {
    cinders_launcher "$1" || return 1
@@ -1053,7 +1056,13 @@ own_command() {
 # other_install DIR: prints why an uninstall of the Cinder in DIR must not start: a menu entry it would remove belongs to a
 # Cinder in another folder (as linux.py's other_install, which comes after this script's own changes).
 other_install() {
-   on_dir=$1 on_apps=$data_home/applications
+   on_dir=$1
+   for on_apps in "$entries" "$data_home/applications"; do
+      on_why=$(other_entry "$on_dir")
+      [ -z "$on_why" ] || { printf '%s\n' "$on_why"; return; }
+   done
+}
+other_entry() {
    if [ -n "$(record_field "$1" cli)" ]; then
       on_id=$(record_field "$1" desktop_id) on_menu=$(record_field "$1" menu_entry)
       on_id=${on_id:-com.discord.libdiscord}
@@ -1269,17 +1278,28 @@ detect_system() {
    [ -n "${CINDER_TEST_OS:-}" ] && [ -z "$dry_run" ] && die "CINDER_TEST_OS is for --dry-run only"
    home=${CINDER_TEST_HOME:-$HOME}
    if [ "$os" = linux ]; then
-      data_home=${XDG_DATA_HOME:-$home/.local/share}
-      [ -n "${CINDER_TEST_HOME:-}" ] && data_home=$home/.local/share
+      data_home=${XDG_DATA_HOME:-$home/.local/share} not_used=
+      # (not a full path, or the own folder of a Snap or Flatpak app whose terminal this is: linux.py's unusable_data_home)
+      case $data_home in "$home"/snap/* | "$home"/.var/app/*) not_used=$data_home ;; /*) ;; *) not_used=$data_home ;; esac
+      [ -z "${CINDER_TEST_HOME:-}$not_used" ] || data_home=$home/.local/share
+      bindir=$home/.local/bin
       state_dir=${CINDER_DATA_DIR:-$data_home/cinder}
       [ -n "${CINDER_TEST_HOME:-}" ] && state_dir=$data_home/cinder
+      # An install that was started with CINDER_DATA_DIR, or in a terminal with another XDG_DATA_HOME: its `cinder` command
+      # says where it is (linux.py's data_dir looks there too).
+      if [ -z "${CINDER_DATA_DIR:-}${CINDER_TEST_HOME:-}" ] && [ ! -f "$state_dir/linux.json" ]; then
+         ds_dir=$(launcher_value "$bindir/cinder" data)
+         case $ds_dir in /*) [ ! -f "$ds_dir/linux.json" ] || state_dir=$ds_dir ;; esac
+      fi
       [ -n "${CINDER_TEST_HOME:-}" ] || check_state_dir
+      # Where the menu entries of the installed Cinder are: linux.json says it, else perhaps beside the data folder.
+      entries=$(record_field "$state_dir" applications)
+      case $entries in /*) ;; *) entries=$(dirname "$state_dir")/applications ;; esac
       owned_default=$home/.local/opt/cinder-phoenix
-      bindir=$home/.local/bin
    else
       state_dir="$home/Library/Application Support/Cinder"
       owned_default=$home/Applications
-      data_home=$home/.local/share
+      data_home=$home/.local/share entries=$home/.local/share/applications
       bindir=$home/.local/bin
       discord_root="$home/Library/Application Support/discord"
    fi
@@ -2219,7 +2239,7 @@ py_has_brotli() {
 }
 
 # needs_brotli_venv: this run downloads Discord and nothing but a venv can decode it (no brotli
-# command, no node, no brotli module in python3): then, and only then, python3-venv is needed.
+# command, no node, no brotli module in python3).
 needs_brotli_venv() {
    [ -n "$want_phoenix" ] && ! has_decoder brotli && ! has_decoder node && ! py_has_brotli
 }
@@ -2250,6 +2270,17 @@ remove_brotli_venv() {
    rm -f "$work/brotli-venv.made"
 }
 
+# The one version it takes from PyPI, as pip's requirements file: brotli's own wheels for x86-64 and Python 3.9 to 3.15, in
+# this order. linux_discord.py has the same.
+BROTLI='brotli==1.2.1 \
+    --hash=sha256:ddc832886517c5009863209a4a292c4353967cd304ba55822d533e0d59eb6a60 \
+    --hash=sha256:f760d9a9c441bfc87eee720ddb0946d3e19995b20983ae14038e033f1664efcb \
+    --hash=sha256:6b3c3d5794212a54434b4856f808f7bdf7ad48eacadaadb5b2346fc9a639365a \
+    --hash=sha256:4b9dd0173ca5e01d1eb307d3c184fe8c09bdc168ede560889b1018d216d38c61 \
+    --hash=sha256:264fd5b200f6f6170cb551a4b9fcaabf8aa846ddaefe72db4d5f49f9d3743df9 \
+    --hash=sha256:a998857af4fcd19920bdf5f30f0f1a23f38472a703d33e49168cd4fd32438377 \
+    --hash=sha256:f00ff4b56caf151365c77988eb85a4a71eb26fe63047d4084d5614e06d65e3cf'
+
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
 brotli_python() {
@@ -2260,8 +2291,9 @@ brotli_python() {
    bp_py=$bp_venv/bin/python
    echo "setting up a Python venv in $bp_venv for brotli" >&2
    python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
-   "$bp_py" -m pip install --quiet --disable-pip-version-check brotli >&2 ||
-      { echo "pip install brotli into $bp_venv failed (needs internet once)" >&2; return 1; }
+   printf '%s\n' "$BROTLI" >"$bp_venv/brotli.txt" &&
+      "$bp_py" -m pip install --quiet --disable-pip-version-check --only-binary :all: --require-hashes --no-deps -r "$bp_venv/brotli.txt" >&2 ||
+      { echo "could not get Python's brotli module from PyPI" >&2; return 1; }
    printf '%s' "$bp_py"
 }
 
@@ -2288,7 +2320,7 @@ unpack_phoenix() {
       { node -e "process.stdin.pipe(require('zlib').createBrotliDecompress()).pipe(process.stdout)" <"$1" && : >"$ok"; } |
          untar_files "$2"
    elif [ "$os" = linux ]; then
-      up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
+      up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module. $(pkg_hint brotli)"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
       { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | untar_files "$2"
       [ "$up_py" = python3 ] || remove_brotli_venv
@@ -2418,6 +2450,9 @@ show_facts() {
       fi
    fi
    fact "Cinder data" "$(tilde "$state_dir")"
+   [ "$os" != linux ] || [ "$action" = uninstall ] || [ "$(id -u)" != 0 ] || say "  You are root here: only root will have this Cinder. For another user, run this as that user."
+   # (nothing to say about a Cinder that is there since before this rule: it stays there)
+   case $state_dir in "${not_used:-}"/*) ;; *) say "  XDG_DATA_HOME is $(tilde "$not_used") here. Cinder doesn't use that: it is the folder of one app, or not a full path. It uses ~/.local/share." ;; esac
    [ -n "$dry_run" ] && fact "Dry run" "${c_warn}nothing on this system changes${c_reset}"
    return 0
 }
@@ -2871,8 +2906,7 @@ pkg_mgr() {
    elif need zypper; then echo zypper; fi
 }
 
-# pkg_names PM FEATURE...: the packages for these features (none where the base system has it:
-# python's venv module comes with python3 except on Debian/Ubuntu).
+# pkg_names PM FEATURE...: the packages for these features.
 pkg_names() {
    pn_pm=$1 pn_out=
    shift
@@ -2880,7 +2914,6 @@ pkg_names() {
       case $pn_pm:$pn_f in
          apt:python | dnf:python | zypper:python) pn_p=python3 ;;
          pacman:python) pn_p=python ;;
-         apt:venv) pn_p=python3-venv ;;
          *:tar) pn_p=tar ;;
          *:dialog) pn_p=zenity ;;
          *:brotli) pn_p=brotli ;;
@@ -2954,10 +2987,11 @@ pkg_hint() {
 can_sudo() { [ -z "$(fixed_system)" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; }
 run_sudo() { sudo sh -c "export DEBIAN_FRONTEND=noninteractive; $1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1; }
 
-# Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a
-# Discord download has no other brotli decoder (needs_brotli_venv). With a terminal the installer
-# offers to install what is missing through the distribution's package manager (sudo asks for the
-# password); without one, or when declined, it stops and prints the command.
+# Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and brotli when a
+# Discord download has no other decoder (needs_brotli_venv) and python3 can't make a venv for one, as on
+# Debian and Ubuntu. With a terminal the installer offers to install what is missing through the
+# distribution's package manager (sudo asks for the password); without one, or when declined, it stops
+# and prints the command.
 linux_preflight() {
    if [ -n "$dry_run" ] && needs_brotli_venv; then
       say "  would fetch the brotli module from PyPI into a temporary folder, to unpack Discord's package"
@@ -2965,7 +2999,11 @@ linux_preflight() {
    pf_missing
    [ -z "$miss" ] && return 0
    preflight_cmds
-   [ -n "$dry_run" ] && { warn "missing:$miss (install with: $h); a real run would offer to install it"; return 0; }
+   if [ -n "$dry_run" ]; then
+      [ -z "$(fixed_system)" ] || pf_cmd=
+      warn "missing:$miss (install with: $h)${pf_cmd:+; a real run would offer to install it}"
+      return 0
+   fi
    # With a terminal: show the command and ask (--yes accepts); sudo asks for the password there.
    # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
    # where nobody sees it.
@@ -2989,7 +3027,7 @@ linux_preflight() {
 # manager) for what pf_missing found missing.
 preflight_cmds() {
    pf_f=python
-   case $miss in *venv*) pf_f="$pf_f venv" ;; esac
+   case $miss in *brotli*) pf_f="$pf_f brotli" ;; esac
    case $miss in *tar*) pf_f="$pf_f tar" ;; esac
    pf_pm=$(pkg_mgr)
    if [ -n "$pf_pm" ]; then
@@ -3007,12 +3045,8 @@ pf_missing() {
    if need python3; then
       python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
    fi
-   if needs_brotli_venv; then
-      if need python3; then python3 -c 'import venv, ensurepip' 2>/dev/null || miss="$miss python3-venv"
-      else
-         pf_pm=$(pkg_mgr)
-         if [ -z "$pf_pm" ] || [ -n "$(pkg_names "$pf_pm" venv)" ]; then miss="$miss python3-venv"; fi   # (else it comes with Python)
-      fi
+   if needs_brotli_venv && ! { need python3 && python3 -c 'import venv, ensurepip' 2>/dev/null; }; then
+      miss="$miss brotli"
    fi
    need tar || miss="$miss tar"
 }
@@ -3550,6 +3584,7 @@ undo_lines() {
    [ -n "${undo_all:-}" ] || return 0
    undo_line_for "$ul_cmd" cinder-install
    undo_line_for "$ul_entry" X-Cinder=true
+   [ "$entries" = "$data_home/applications" ] || undo_line_for "$entries/dev.inimi.Cinder.desktop" X-Cinder=true
    return 0
 }
 undo_line_for() {
@@ -3729,9 +3764,19 @@ do_uninstall() {
       return 1
    fi
    section "Done"
-   box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
+   du_what=Cinder du_rest=
+   if [ "$os" = linux ] && [ -z "$dry_run" ] && cinders_launcher "$bindir/cinder"; then du_rest=$(launcher_value "$bindir/cinder" data); fi
+   [ -z "$du_rest" ] || du_what="The Cinder in $(tilde "$state_dir")"
+   box "$du_what is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
       "$(data_note)"
+   if [ -n "$du_rest" ]; then   # (the command of another one stays: linux.py's is_launcher_of)
+      if [ -f "$(launcher_value "$bindir/cinder" cli)" ]; then
+         say "  There is another Cinder in $(tilde "$du_rest"). To uninstall that one too: $(tilde_cmd "$bindir/cinder") --uninstall"
+      else
+         say "  The command $(tilde "$bindir/cinder") is still there. It is for the Cinder in $(tilde "$du_rest"), and that folder isn't there now. If it is on a disk that isn't connected, that Cinder works again with the disk. Otherwise delete the command yourself."
+      fi
+   fi
    # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
    if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
       du_own=$(cd "$state_dir" 2>/dev/null && find app app.new app.old app.prev app.failed app.kept app.kept-* updates runtime ! -type d 2>/dev/null | head -n 10)
@@ -3765,7 +3810,7 @@ linux_uninstall() {
       grep -qxF "cli=$(sh_quote "$state_dir/app/patcher/linux.py")" "$own_cinder"; }; then
       # It starts the linux.py that is gone. An uninstall that was stopped just before its end leaves that, and
       # this is the end. With a menu entry of Cinder's still there it is something else: only linux.py puts those back.
-      if grep -qsF 'X-Cinder=true' "$data_home/applications/"*.desktop; then
+      if entries_left; then
          echo "Cinder's program is gone, and its menu entries are still there. Install Cinder again (sh $(tilde_cmd "$state_dir/install.sh") --repair), then uninstall it. Nothing was deleted."
          fail_step; return 1
       fi
@@ -3780,7 +3825,7 @@ linux_uninstall() {
    # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
    # (linux.py APP_LAST), and a venv under a name only Cinder uses.
    if [ -z "$dry_run" ] && [ ! -L "$state_dir/app" ] && [ ! -L "$state_dir/app/patcher" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
-      for lu in patcher/keep.py patcher/buildinfo.py patcher/linux_crash.py patcher/linux_desktop.py patcher/linux_official.py libcinder.so cinder-modules.txt; do
+      for lu in patcher/keep.py patcher/buildinfo.py patcher/linux_crash.py patcher/linux_desktop.py patcher/linux_official.py patcher/linux_start.py libcinder.so cinder-modules.txt; do
          if [ -f "$state_dir/app/$lu" ]; then act rm -f "$state_dir/app/$lu" || { fail_step; return 1; }; fi
       done
       rmdir "$state_dir/app/patcher/__pycache__" "$state_dir/app/patcher" "$state_dir/app" 2>/dev/null
@@ -3791,7 +3836,7 @@ linux_uninstall() {
          { mkdir -p "$(dirname "$own_cinder")" && act mv "$state_dir/backup/bin/cinder" "$own_cinder"; } || { fail_step; return 1; }
       fi
       # ... and the record, which that uninstall would have deleted next. (With a command or an entry of Cinder's it is needed.)
-      if [ -f "$state_dir/linux.json" ] && ! launcher_of "$own_cinder" "$state_dir" 1 && ! grep -qsF 'X-Cinder=true' "$data_home/applications/"*.desktop; then
+      if [ -f "$state_dir/linux.json" ] && ! launcher_of "$own_cinder" "$state_dir" 1 && ! entries_left; then
          there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"
          act rm -f "$state_dir/linux.json" || { fail_step; return 1; }
       fi
@@ -4073,7 +4118,7 @@ install_offered() {
    steps=0
    step "Download Phoenix $pick_version from Discord"
    step "Unpack and install Phoenix"
-   # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
+   # A Discord download, as do_install's: the same preflight first (brotli when nothing here
    # can decode the package), so it stops before downloading, not while unpacking.
    want_phoenix=1
    if [ "$os" = linux ]; then linux_preflight; fi

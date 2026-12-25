@@ -1012,6 +1012,7 @@ def test_what_to_do_without_an_install():
 
 SPY = """#!/bin/sh
 case "$1" in *buildinfo.py) cat >/dev/null; exit 0 ;; esac
+[ "$2" = --handed-over ] && exit 0   # (after each Discord that ended at once)
 echo "$2 $3 $4" >>"$T/calls"
 [ "$2" = --discord-start ] && { echo '{"state": "trial"}' >"$T/data/discord.json"; exit 6; }
 [ "$2" = --exited ] && [ -f "$T/back" ] && { rm "$T/back"; exit 6; }
