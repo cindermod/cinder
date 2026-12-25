@@ -18,6 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "install"), str(ROOT / "launcher"), str(ROOT / "patcher")]
+import dl_page  # noqa: E402
 import ed25519  # noqa: E402
 import make_manifest  # noqa: E402
 import sign_release as S  # noqa: E402
@@ -278,6 +279,8 @@ def test_a_system_that_would_be_left_out():
     assert len(S.left_out(release_of("1.1.0", LINUX), online, ["macos-arm64"])) == 1    # another one was meant
     assert S.left_out(release_of("1.1.0", LINUX, *WINDOWS), online) == []               # one more, and no window for it
     assert S.left_out(release_of("1.1.0", LINUX), release_of("1.0.0", WINDOWS[0])) == []    # nobody could install that one
+    assert dl_page.address(release_of("1.1.0", LINUX)) == "https://cinder.inimi.dev/dl/linux"
+    assert {dl_page.address(release_of("1.1.0", *names)) for names in (WINDOWS, (MAC,), (*WINDOWS, LINUX))} == {"https://cinder.inimi.dev/dl"}
     assert [x.split(":")[0] for x in S.left_out(release_of("1.2.0", *WINDOWS), release_of("1.1.0", *WINDOWS, LINUX, MAC))] == ["linux-x86_64", "macos-arm64"]
 
 
@@ -333,12 +336,15 @@ def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, 
     monkeypatch.setattr(S.sign, "__defaults__", (lambda: key_text(r.seed),))
     assert S.main(["look", str(r.folder)]) == 0
     code = capsys.readouterr().out.split()[-1]
-    monkeypatch.setattr(S, "online_manifest", lambda where: None if where == "https://cinder.inimi.dev/dl" else pytest.fail(where))
+    asked = []
+    monkeypatch.setattr(S, "online_manifest", lambda where: asked.append(where))
     assert S.main(["sign", str(r.folder), "--tested", "0" * 64]) == 1
     assert capsys.readouterr().out.startswith("STOP: ") and unsigned(r.folder)
     assert S.main(["sign", str(r.folder), "--tested", code]) == 0
     out = capsys.readouterr()
     assert out.out.splitlines()[-1].startswith("ALL GOOD: signed") and not out.err
+    # what stands in for a release there has files for two systems, so it is no Linux release
+    assert asked == ["https://cinder.inimi.dev/dl"] and out.out.endswith(" It belongs at https://cinder.inimi.dev/dl.\n")
     assert not any(line in out.out for line in key_text(r.seed).splitlines())
     assert S.main(["check", str(r.folder), "--tested", code]) == 0
     assert capsys.readouterr().out.startswith("ALL GOOD: ")

@@ -16,6 +16,7 @@ A "Release-As: X.Y.Z" footer sets the version outright (e.g. for 1.0.0).
     python tools/version.py --full     0.3.1+1a2b3c4 (with -dirty for uncommitted changes)
     python tools/version.py --explain  each step and what it bumped
     python tools/version.py --release  the number too, but exit code 1 when a release can't have it (after git fetch --tags)
+                                       --release --linux: when a release for Linux can't
 
 A tree without git history (a `git archive` copy) can't work it out: set CINDER_VERSION to the
 version (and CINDER_BUILD_HASH to the commit) before building there.
@@ -102,18 +103,20 @@ def compute(head="HEAD"):
     return "%d.%d.%d" % version
 
 
-def released():
-    """The numbers that are out: the v* tags this checkout knows, the highest last."""
-    tags = [re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", t) for t in _git("tag", "--list", "v*").split()]
+def released(linux=False):
+    """The numbers that are out: the v* tags this checkout knows (for Linux v*-linux), the highest last."""
+    tags = [re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)" + ("-linux" if linux else ""), t) for t in _git("tag", "--list", "v*").split()]
     return sorted(tuple(int(x) for x in t.groups()) for t in tags if t)
 
 
-def release_problem():
+def release_problem(linux=False):
     """Why the number of this commit can't go out, "" when it can. An installed Cinder takes only a higher one."""
     try:
-        out, now = released(), tuple(int(x) for x in version().split("."))
+        out, now = released(linux), tuple(int(x) for x in version().split("."))
     except (OSError, subprocess.CalledProcessError) as e:
         return f"could not ask git which numbers are out ({e})"
+    if not out and linux and released():        # the first one for Linux
+        return ""
     if not out:
         return "no v* tag is here, so nobody can tell which numbers are out: run git fetch --tags first"
     if now > out[-1]:
@@ -163,7 +166,7 @@ def main(argv):
         return 0
     print(full() if "--full" in argv else version())
     if "--release" in argv:
-        why = release_problem()
+        why = release_problem("--linux" in argv)
         if why:
             print(why, file=sys.stderr)
             return 1

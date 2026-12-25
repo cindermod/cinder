@@ -11,9 +11,9 @@ pasted, shows nothing of it and writes it nowhere. It has to be the other half o
 launcher and both installers know. What it signs are manifest.json and manifest.txt: they hold the size and
 SHA-256 of every file. docs/maintaining.md, "Signing a release", has the order of the steps.
 
-Before it asks for the key it looks at the release that is online (--online: at a copy of it) and stops when a system
-that can be installed from there is missing in FOLDER, because FOLDER would take its place. --drop SYSTEM is for when
-that is meant.
+Before it asks for the key it looks at the release that FOLDER takes the place of: the one that is online at /dl, or at
+/dl/linux for a Linux release (--online: at a copy of it). It stops when a system that can be installed from there is
+missing in FOLDER. --drop SYSTEM is for when that is meant.
 """
 import argparse
 import base64
@@ -44,7 +44,6 @@ SIGNED = {"manifest.json": b"cinder-release-json", "manifest.txt": b"cinder-rele
 SUMS = "SHA256SUMS"
 BEGIN, END = "-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"   # private-check: ok, only the first line of such a file, no key
 MAX_KEY = 4096   # characters; an Ed25519 key has about 400
-ONLINE = updater.DEFAULT_BASE   # the release that everybody gets
 
 
 # ---- the public key in the three programs that check
@@ -146,7 +145,7 @@ def same(root, folder, tested):
 
 # ---- the release that is online
 
-def online_manifest(where=ONLINE, opener=updater.open_url):
+def online_manifest(where, opener=updater.open_url):
     """The manifest at this address, or in this folder with a copy of what is there. None when the address has no
     release yet. ValueError when nobody can tell."""
     try:
@@ -173,13 +172,14 @@ def left_out(new, online, drop=()):
             for s in sorted(whole(online) - whole(new) - set(drop))]
 
 
-def keeps_every_system(folder, where=ONLINE, drop=()):
-    """ValueError when the folder would take a system away that is online."""
+def keeps_every_system(folder, where=None, drop=()):
+    """ValueError when the folder would take a system away that is online. where: not at the address the folder is for."""
+    new = json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8"))
     try:
-        online = online_manifest(where)
+        online = online_manifest(where or dl_page.address(new))
     except ValueError as e:
         raise ValueError(f"{e}. Without a connection, say --online FOLDER with a copy of what is online") from e
-    lost = online and left_out(json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8")), online, drop)
+    lost = online and left_out(new, online, drop)
     if lost:
         raise ValueError(". ".join(lost))
 
@@ -394,8 +394,8 @@ def main(argv=None):
         if action != "look":
             p.add_argument("--tested", required=True, metavar="CODE", help="what `look` printed for the tested folder")
         if action == "sign":
-            p.add_argument("--online", metavar="WHERE", default=ONLINE,
-                           help=f"the release that this one replaces: an address, or a folder with a copy of it (default: {ONLINE})")
+            p.add_argument("--online", metavar="WHERE", help="the release that this one replaces: an address, or "
+                           f"a folder with a copy of it (default: {dl_page.BASE}, or {dl_page.LINUX_BASE} for a Linux release)")
             p.add_argument("--drop", metavar="SYSTEM", action="append", default=[], choices=make_manifest.OS_ARCHES,
                            help="sign although this system can be installed now and not from this release (such as windows-x86_64)")
     a = parser.parse_args(argv)
@@ -411,7 +411,8 @@ def main(argv=None):
             same(ROOT, a.folder, a.tested)
             keeps_every_system(a.folder, a.online, a.drop)
             sign(ROOT, a.folder, a.tested)
-            print("ALL GOOD: signed with Cinder's release key, and checked.")
+            where = dl_page.address(json.loads((a.folder / "manifest.json").read_bytes().decode("utf-8")))
+            print(f"ALL GOOD: signed with Cinder's release key, and checked. It belongs at {where}.")
         else:
             check(ROOT, a.folder, a.tested)
             print("ALL GOOD: the tested release, signed with Cinder's release key.")

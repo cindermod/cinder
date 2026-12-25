@@ -1,4 +1,4 @@
-"""install/dl_page.py: the page at /dl/ says what the manifest says, and nothing else."""
+"""install/dl_page.py: the pages at /dl/ and /dl/linux/ say what the manifest says, and nothing else."""
 import json, os, re, subprocess, sys
 
 import pytest
@@ -58,8 +58,9 @@ def test_page_shows_the_release(tmp_path):
     assert "irm https://cinder.inimi.dev/dl/install.ps1 | iex" in win
     pin = m["discord"]["windows-x86_64"]["pin"]
     assert pin in win and "needs a patch map for it" in win
-    for title in ("Linux", "macOS"):
-        assert "Not available yet." in section(text, title) and "<code>" not in section(text, title)
+    assert "Not available yet." in section(text, "macOS") and "<code>" not in section(text, "macOS")
+    linux = section(text, "Linux")
+    assert 'href="/dl/linux/"' in linux and "<code>" not in linux and "Not available" not in linux
     assert "Older versions" not in text and "<script" not in text
     for link in re.findall(r'href="([^"/][^":]*)"', text):              # every file it links is there
         assert link in dl_page.SIGNATURES or os.path.isfile(os.path.join(out, link)), link
@@ -79,11 +80,34 @@ def test_no_command_without_its_files(tmp_path, names):
     assert ("Not available yet." in part) == (GUI not in names)
 
 
-def test_linux_has_its_deb(tmp_path):
-    out = release(str(tmp_path), names=WINDOWS + (LINUX,))
-    linux = section(read(out), "Linux")
-    assert "install.sh | sh" in linux and LINUX in linux
+def test_linux_has_a_page_of_its_own(tmp_path):
+    text = read(release(str(tmp_path), names=(LINUX,)))
+    linux = section(text, "Linux")
+    assert "curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh" in linux and LINUX in linux
     assert 'href="cinder-setup_1.2.10_all.deb"' in linux
+    assert "Download Cinder for Linux</h1>" in text and "Windows" not in text and "macOS" not in text and "Get-FileHash" not in text
+
+
+def test_every_part_knows_the_same_two_addresses():
+    """install.sh, the Linux launcher and its updater each have the address: they can't read it from here."""
+    def of(*path):
+        with open(os.path.join(REPO, *path), encoding="utf-8") as f:
+            return f.read()
+    assert (dl_page.BASE, dl_page.LINUX_BASE) == ("https://cinder.inimi.dev/dl", "https://cinder.inimi.dev/dl/linux")
+    assert re.findall(r'^DEFAULT_BASE = "(.*?)"', of("launcher", "updater.py"), re.M) == [dl_page.BASE]
+    assert re.findall(r"^\$CinderDefaultBase = '(.*?)'", of("install", "install.ps1"), re.M) == [dl_page.BASE]
+    assert re.findall(r'^RELEASES = "(.*?)"', of("patcher", "linux.py"), re.M) == [dl_page.LINUX_BASE]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="install.sh is for Linux and macOS")
+def test_the_installer_takes_its_systems_address():
+    with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
+        top = f.read().partition("\nmain() {")[0]
+    for system, base in (("Linux", dl_page.LINUX_BASE), ("Darwin", dl_page.BASE)):
+        for given, want in (("", base), ("https://example.test/x", "https://example.test/x")):
+            script = f"uname() {{ echo {system}; }}\n{top}\necho $CINDER_BASE_URL"
+            r = subprocess.run(["sh", "-c", script], env={**os.environ, "CINDER_BASE_URL": given}, capture_output=True, text=True)
+            assert r.stdout == want + "\n", r
 
 
 def test_signed_release(tmp_path):
@@ -167,10 +191,10 @@ def test_flat_release_has_no_page(tmp_path):
     assert not os.path.exists(os.path.join(out, "index.html")) and os.path.isfile(os.path.join(out, "SHA256SUMS"))
 
 
-def test_before_the_first_release(tmp_path):
+def test_before_the_first_linux_release(tmp_path):
     out = str(tmp_path / "none")
     assert dl_page.main(["--none", out]) == 0
-    assert "No public download yet" in read(out) and sorted(os.listdir(out)) == ["SHA256SUMS", "index.html"]
+    assert "No download for Linux yet" in read(out) and 'href="/dl/"' in read(out) and sorted(os.listdir(out)) == ["SHA256SUMS", "index.html"]
     with pytest.raises(SystemExit, match="is not empty"):                # never over a real tree
         dl_page.main(["--none", out])
 
