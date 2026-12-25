@@ -12,7 +12,7 @@ PHASH = "p" * 64
 BIN = os.path.join("Discord.app", "Contents", "MacOS", "Discord")
 
 
-def write(path, data=b""):
+def write(path, data: "str | bytes" = b""):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
         f.write(data if isinstance(data, bytes) else data.encode())
@@ -448,10 +448,11 @@ def test_the_same_discord_gives_the_same_copy(monkeypatch, tmp_path):
     before = {fmt: signed_copy(monkeypatch, tmp_path / fmt.name, fmt=fmt) for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY)}
     monkeypatch.setattr(cm.time, "time", lambda: 2000000000)
     monkeypatch.setattr(cm, "BUILD_RECIPE", 99)
+    changes: "list[dict]" = [{}, {"runtime": "runtime v2"}, {"finders": "q" * 64}, {"scan": {"fields": {"row_message_id": 1}}}]
     for fmt, first in before.items():
         assert first[1] == SIGN, AGAIN
         assert set(first[0]) == {"Contents/MacOS/Discord", "Contents/Resources/x.txt", "Contents/Info.plist"}, AGAIN
-        for change in ({}, {"runtime": "runtime v2"}, {"finders": "q" * 64}, {"scan": {"fields": {"row_message_id": 1}}}):
+        for change in changes:
             assert signed_copy(monkeypatch, tmp_path / fmt.name, fmt=fmt, **change) == first, AGAIN
         # another Discord is another copy (so the comparison sees something)
         assert signed_copy(monkeypatch, tmp_path / fmt.name, fmt=fmt, program="bin 2.0.7 hotfix") != first
