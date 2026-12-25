@@ -29,6 +29,7 @@ On Windows, the PowerShell command and the installer window offer the same two m
 
 - **Replace** looks like the real Discord. Discord's own shortcuts and links open Discord with Cinder, with Discord's name
   and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, you get one named Discord in the Start menu.
+  Cinder makes Discord's icon in the Start menu read-only, so that Discord doesn't change it back when it starts. Alongside and an uninstall undo that.
 - **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
 
 The PowerShell command can also download Discord's new app. The window needs it on the PC already.
@@ -120,6 +121,10 @@ Discord's new app (Phoenix), that app is already there, and Cinder uses it inste
 - **Updates**: Discord downloads each new build into a folder of its own, `~/.config/discord/phoenix-<version>`. Close
   Discord and open it again: Cinder sees the new build, checks it and starts it. `cinder --status` shows when an update waits
   or the old build is still open. A build that is not completely there yet is left alone.
+- **Restart**: Ctrl+R, a restart after an update and "Open Discord" at login start Cinder too (at login until
+  `cinder --uninstall`). Discord's **Switch Back** opens the regular app, without Cinder. For the login Cinder only changes
+  the entry Discord wrote itself, `~/.config/autostart/discord.desktop`. If that file is a link, Cinder leaves it alone, and a
+  login opens Discord without Cinder. If you delete Cinder's folders by hand, the entry opens Discord.
 - **App menu**: Cinder's **Discord** takes the place of the package's while Cinder is installed, and
   `cinder --uninstall` gives you the package's back. With `--mode alongside` both stay.
 - **Discord hasn't finished downloading**: the installer says so. Start Discord once, wait until it opens, then run the

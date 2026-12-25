@@ -1944,7 +1944,9 @@ find_phoenix() {
       if [ -n "$phx" ]; then
          root=$(linux_phoenix_root "$phx")
          if linux_official "$phx" >/dev/null; then
-            phx_version=${root##*/phoenix-} phx_how="from Discord's own package, which keeps it up to date"
+            phx_version=${root##*/phoenix-} phx_how="from Discord's own package"
+            # (without that record, an SQLite file, Discord doesn't update it)
+            [ "$(head -c 15 "${root%/phoenix-*}/installer.db" 2>/dev/null)" != "SQLite format 3" ] || phx_how="$phx_how, which keeps it up to date"
          # (a copy the user made of the app has the marker too: only the places this script knows are its own)
          elif [ -f "$root/.cinder-phoenix" ] && { same_folder "$root" "$(phoenix_home)" || same_folder "$root" "$prev_owned" || same_folder "$root" "$owned_default"; }; then
             phx_owned=$root
@@ -2035,8 +2037,8 @@ linux_official() (
       dir=$(cd "$cfg/$dir" 2>/dev/null && pwd -P) || continue
       if [ -n "$want" ]; then
          [ "$up" != "$dir" ] || { current "$dir"; return; }
-      elif [ -f "$dir/launcher_settings.toml" ] && tr -d '\r' <"$dir/launcher_settings.toml" |
-         grep -Eq "^[[:blank:]]*distribution[[:blank:]]*=[[:blank:]]*[\"']phoenix[\"'][[:blank:]]*(#.*)?\$"; then
+      elif [ -f "$dir/launcher_settings.toml" ] && tr -d '\r' <"$dir/launcher_settings.toml" | sed '/^[[:blank:]]*\[/,$d' |
+         grep -Eq '^[[:blank:]]*distribution[[:blank:]]*=[[:blank:]]*"phoenix"[[:blank:]]*(#.*)?$'; then
          current "$dir" && return 0
          none=2
       fi

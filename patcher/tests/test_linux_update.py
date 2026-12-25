@@ -344,6 +344,31 @@ def test_a_rollback_makes_the_next_start_scan_again():
     assert not os.path.exists(os.path.join(h.root, "runtime", "stamp"))
 
 
+def test_a_rollback_takes_the_failed_installs_menu_entry_along():
+    """The new release named its menu entry differently (that of Discord's own package) and then failed. The old one's
+    record doesn't know that name, so nothing would remove the entry later."""
+    h = staged_home(desktop_id=None)
+    with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(h.t, "share"), "XDG_CONFIG_HOME": os.path.join(h.t, "config")}):
+        lx, install, launcher = h.lx(), h.install, h.conf["launcher"]
+        apps = lx.apps_dir()
+        lx.write_desktop(h.root, launcher, h.conf)
+        before = sorted(os.listdir(apps))
+        mine = write(os.path.join(apps, "discord.desktop"), "[Desktop Entry]\nName=Mine\n")
+
+        def fails(cmd, env):
+            install(cmd, env)
+            conf = dict(lx.load_conf(h.root), menu_entry="discord.desktop", menu_icon="discord")
+            lx.save_conf(h.root, conf)
+            lx.remove_desktop(h.root, [n for n in before if n not in lx.desktop_files(conf)])
+            lx.write_desktop(h.root, launcher, conf)
+            assert linux.MARK in open(mine).read()
+            return 1
+        h.install = fails
+        h.apply(now=2000)
+        assert "Name=Mine" in open(mine).read()
+        assert sorted(os.listdir(apps)) == sorted([*before, "discord.desktop"])
+
+
 def test_apply_lifts_a_pause_the_new_release_supports():
     h = staged_home()
     write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
