@@ -845,6 +845,7 @@ export default definePlugin({
         { text: "Keeps your ReviewDB login on this computer." },
     ],
     requires: ["signin"],
+    uses: ["image.paint", "notice"],
     settings,
 
     // Vencord waits 4 s after start; here the account is checked once the login is known: at start

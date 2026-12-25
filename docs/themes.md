@@ -7,6 +7,9 @@ Cinder themes recolour Phoenix. To add one, open **Cinder Settings → Themes**:
 3. Switch the theme on. The list is saved as `Cinder.enabledThemes` in settings.json; later themes win where two
    set the same colour.
 
+A file with a mistake in it never holds up the others: it stays in the list with a note that says what is wrong ("not valid
+JSON", "2 colours that could not be read"). Files of more than 4 MB aren't read, and neither is anything that isn't a plain file.
+
 Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.0.101321, e.g.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
 works inside: [themes-research.md](themes-research.md).

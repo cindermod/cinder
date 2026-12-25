@@ -135,9 +135,13 @@ The installer with `--yes` stops there and shows the command to run.
 
 ### Update and remove
 
-- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once. `cinder --updates auto` installs
-  new ones at the next start without asking, `cinder --updates off` stops looking.
-- `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
+- **In Discord**, open **User Settings → Cinder Settings → Plugins → Updater**. **Check for Updates** looks for a new Cinder,
+  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again. With **Automatically update**
+  on, new versions go in by themselves when Discord starts.
+- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once.
+- In a terminal, `cinder --updates auto` is the same as **Automatically update**, and `cinder --updates notify` is the normal
+  setting: Cinder tells you and waits. `cinder --updates off` stops looking, and the Updater page then can't update either.
+- `cinder --update` installs the newest Cinder now. Quit Discord first. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
   updates itself, and Cinder goes along.
@@ -145,19 +149,25 @@ The installer with `--yes` stops there and shows the command to run.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
     on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
-    doesn't ask. With `cinder --updates off` it only warns, and you run `cinder --update` yourself. Running the installer
+    doesn't ask. With `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
     again also gets a new one when yours is about to end.
   - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
     work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
     as long as that one still connects.
-- `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
+- Quit Discord, then run `cinder --uninstall`. It removes Cinder and puts your menu entries back. It asks whether the
   downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
 `~/.local/share/cinder/install.log`.
+
+### Plugins that don't work yet
+
+Some plugins need a way into Discord that Cinder doesn't have on Linux yet. Such a plugin has no switch, and its card says
+what is missing. One that lost only a part keeps its switch and says on its page which part. `cinder --status` names both,
+those that you switched on first, and [Plugins on Linux](linux-plugins.md) lists them all.
 
 ### Discord's own Linux package
 
@@ -241,8 +251,7 @@ downloaded changes when Cinder [renews it](#update-and-remove), with `cinder --u
 
 When a compatible Cinder release becomes available, the question changes.
 
-- **Windows** in the default notification mode asks **Install Cinder [version] now?** while
-  paused. **Yes** approves the release and build shown for that Discord build. **No** is the
+- **Windows** asks **Install Cinder [version] now?** while paused, unless you turned on **Automatically update** yourself. **Yes** approves the release and build shown for that Discord build. **No** is the
   default and leaves Cinder paused. Run the installer to update later.
 - **Linux and macOS shell installs** may ask **Update Cinder to [release] for Discord [build]?**
   Choose **Update** to proceed or **Not now** to wait. In a terminal, press Enter to wait.
@@ -500,8 +509,9 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     becomes `"Cinder.exe" -- --url -- "%1"` and its `DefaultIcon` `"Cinder.exe",0`.
     Discord's new app registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
     Cinder's build is a `Discord.exe` under `Cinder\builds`, so the handler drifts to that copy. The
-    launcher puts Cinder's back once Discord has run for 90 seconds (`launcher.json`
-    `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
+    launcher puts Cinder's back 5, 15, 30 and 90 seconds after it started Discord, and the watcher every
+    2 minutes while Discord is open (`launcher.json` `url_handler`/`url_icon`). Both write only over a value
+    that points into `%LOCALAPPDATA%\Cinder`, and stable's leaves `Cinder\ptb` and `Cinder\canary` alone.
   - Windows, when the regular Discord is open already: Cinder asks whether to close it and open it with Cinder.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
     entries backed up and restored by linux.py; with Discord's own package the menu entry has the package's
@@ -796,8 +806,8 @@ launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new bui
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
   Passing `--yes` without `--gui` confirms the update in advance.
   On Windows, `-Gui` asks the watcher to check. The watcher follows the
-  [Windows update setting](updater.md). In the default notification mode, it asks in a
-  window while Cinder is paused. Automatic mode installs when Discord with Cinder closes.
+  [Windows update setting](updater.md#states). While Cinder is paused, it asks in a
+  window, unless the user chose automatic updates. Otherwise updates are automatic by default: they go in when Discord with Cinder closes.
   With updates off, use the installer to update manually.
 - Known not to work on Linux (`"status": "bad"`): not supported, also with `unlisted: try`. The background check pauses Cinder for
   a build in use that has become bad, and lifts that pause when the list takes it back. The list names a build by its version. A Discord that Cinder

@@ -8,6 +8,7 @@
 //   {"format": 1, "entries": [{"platform": "windows", "build": "2.0.101321", "plugins": ["PinDMs"],
 //    "features": ["text.typing"], "symbols": ["dm_sort_key"], "why": "Discord changed its list of chats"}]}
 //
+// build      Discord's version. On Linux its release number, "2.0.20261217224052.105", as cinder --status shows it
 // plugins    off; what the user chose stays saved. The hooks in the plugin's own native.cpp stay out, but
 //            not those that Cinder puts in for several plugins (the voice rows for RoleColorEverywhere,
 //            the text painting for MessageLogger): for these name the symbols too

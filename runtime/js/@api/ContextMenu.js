@@ -14,8 +14,8 @@ export function removeContextMenuPatch(navId, patch) { C.removeContextMenuPatch(
 export function addGlobalContextMenuPatch() { /* Phoenix only exposes the message menu so far */ }
 export function removeGlobalContextMenuPatch() { }
 
-// Cinder: whether plugins can add to the menu of a server ("guild-context"). False on macOS and Linux for
-// now, where what belongs there goes to the message menu instead.
+// Cinder: whether plugins can add to the menu of a server ("guild-context"). False on macOS for now,
+// where what belongs there goes to the message menu instead.
 export const hasServerMenus = () => globalThis.__native.serverMenus?.() !== false;
 
 export function findGroupChildrenByChildId(id, children, matchSubstring = false) {
