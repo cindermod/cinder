@@ -53,7 +53,9 @@ inline uint8_t name_effect(int64_t id, size_t colors) {
     if (id >= 2 && id <= 8) return (uint8_t)(id - 1);
     return id != 1 && colors > 1 ? 1 : 0;
 }
-// display_name_styles.font_id -> Discord's font, 0 (its usual one) for one that it doesn't know.
+// display_name_styles.font_id -> Discord's font. All twelve that it has: 3 Cherry Bomb, 4 Chicle, 6 MuseoModerno,
+// 7 Neo Castel, 8 Pixelify, 10 Sinistre, 12 Zilla Slab, 13 Playpen Sans, 14 Orbitron, 15 New Rocker, 16 Kalam,
+// 17 Hexagon. 0, its usual one, for any other number, as in its own table.
 inline uint8_t name_font(int64_t id) {
     static constexpr uint8_t kFonts[] = {1, 2, 0, 3, 4, 5, 0, 6, 0, 7, 8, 9, 10, 11, 12};
     return id >= 3 && id < 3 + (int64_t)sizeof kFonts ? kFonts[id - 3] : 0;

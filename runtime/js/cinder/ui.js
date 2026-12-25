@@ -312,12 +312,13 @@ function convertImg(p, out, clicks) {
 // <cinder-look look={..}>, of @components/UserLook: a person's avatar or name as Discord's own element, which moves
 // (ui/user_look.cpp). Its children are Cinder's own still look, for every build and host that has no such element.
 // The id keeps the element's place in its motion from one render to the next, as a scrolling box's keeps its offset.
+const NAME_LINES = { 14: 18, 16: 20, 18: 22, 20: 24, 24: 32 };   // Discord's own line heights for names
 function convertLook(p, out, clicks) {
     const st = styleOf("div", p), c = [];
     convert(p.children, c, clicks);
     const id = shortId("cl", lookSeq++);
     if (C.host?.full()) { out.push({ t: "div", dir: "col", st, c }); return; }
-    const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: Math.round((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
+    const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: NAME_LINES[st.size ?? 16] ?? Math.ceil((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
     out.push({ ...look, t: "look", id, dir: "col", st, c });
 }
 

@@ -38,6 +38,9 @@ int main() {
     CHECK(name_effect(0, 1) == 0 && name_effect(1, 5) == 0 && name_effect(2, 2) == 1 && name_effect(8, 1) == 7);
     CHECK(name_effect(9, 1) == 0 && name_effect(9, 2) == 1 && name_effect(-1, 2) == 1 && name_effect(INT64_MAX, 0) == 0);
     CHECK(name_font(3) == 1 && name_font(4) == 2 && name_font(5) == 0 && name_font(17) == 12);
+    unsigned fonts = 0;   // every font that Discord has can be reached
+    for (int id = -5; id < 60; id++) fonts |= 1u << name_font(id);
+    CHECK(fonts == 0x1fff);
     CHECK(name_font(18) == 0 && name_font(2) == 0 && name_font(-1) == 0 && name_font(INT64_MAX) == 0 && name_font(INT64_MIN) == 0);
 
     int64_t arc[3] = {1, 1, 1};

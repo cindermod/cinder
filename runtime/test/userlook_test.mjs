@@ -116,7 +116,8 @@ check("colours that aren't any", [nameColors(null), nameColors({ colors: "red" }
 
 const look = n => { for (; n && n.t !== "look"; n = n.c?.[0]); return n; };   // what Discord's own element gets
 check("Discord's own name: the colours as they are, its font and effect, the size of the text", (({ k, name: text, colors: c, font, effect, size, line, weight, dir, c: under }) =>
-    [k, text, c, font, effect, size, line, weight, dir, under.length])(look(name(user, { style: { fontSize: 18, fontWeight: 700 } }))), ["name", "Carol", five, 16, 7, 18, 23, 700, "col", 1]);
+    [k, text, c, font, effect, size, line, weight, dir, under.length])(look(name(user, { style: { fontSize: 18, fontWeight: 700 } }))), ["name", "Carol", five, 16, 7, 18, 22, 700, "col", 1]);
+check("... every font number goes through as it is", [3, 4, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17].filter(font_id => look(name({ ...user, displayNameStyles: { font_id, colors: [1, 2], effect_id: 2 } })).font !== font_id), []);
 check("... under it Cinder's still one, for a build without that element", texts(look(name(user))).join(""), "Carol");
 check("... without a size: 16", (n => [n.size, n.line, n.weight])(look(name(user))), [16, 20, undefined]);
 check("... nobody's style, nothing of Discord's", look(name(await UserUtils.getUser(PLAIN))), undefined);
@@ -162,6 +163,7 @@ check("then the name", [credit(), texts(slots.get("credit:0:name")).join(""), qu
 loaded.add(`https://cdn.discordapp.com/avatars/${STRANGER}/a_1111.webp?size=128 56x56 r28`);
 renderAll();
 check("... and the avatar when it is there", credit(), ["credit:0:avatar", "credit:0:name"]);
+check("in both Discord's own element, inside a box: the native side looks for it among the children only", credit().map(k => slots.get(k)).map(n => [n.t, n.c.map(c => c.t + " " + c.k)]), [["div", ["look avatar"]], ["div", ["look name"]]]);
 for (let i = 0; i < 50; i++) renderAll();
 check("drawing asks for nothing more", questions(), []);
 C.creditShown("0", STRANGER, "");
