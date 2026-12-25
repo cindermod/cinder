@@ -2,6 +2,9 @@ import { SiteText } from '../../components/Site';
 import StatsSwitch from '../../components/StatsSwitch';
 import Enhancements from '../../components/Enhancements';
 import { pageMetadata } from '../../components/metadata';
+import Copy from '../../components/Copy';
+import release from '../../components/release.json';
+import { out } from '../../components/systems';
 export const metadata = pageMetadata('/privacy');
 
 export default function Privacy() {
@@ -85,10 +88,24 @@ export default function Privacy() {
                 <li>
                   If your browser sends “Do Not Track” or “Global Privacy Control”, you are never counted.
                 </li>
-                <li>
-                  In a terminal, add <code>?stats=off</code> to the address of the script, for example{' '}
-                  <code>https://cinder.inimi.dev/dl/install.sh?stats=off</code>.
-                </li>
+                {out('windows') && (
+                  <li>
+                    In PowerShell, add <code>?stats=off</code> to the address of the script:
+                    <Copy
+                      text={release.powershell.replace(/https:\S+/, "'$&?stats=off'")}
+                      label="Copy the command without statistics"
+                    />
+                  </li>
+                )}
+                {(out('mac') || out('linux')) && (
+                  <li>
+                    In a terminal, do the same with this one:
+                    <Copy
+                      text={release.shell.replace(/https:\S+/, "'$&?stats=off'")}
+                      label="Copy the terminal command without statistics"
+                    />
+                  </li>
+                )}
               </ul>
             </section>
             <section id="website">

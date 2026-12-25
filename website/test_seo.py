@@ -57,13 +57,13 @@ class SeoTests(unittest.TestCase):
             ({'robots': 'noindex'}, 'may not list'), ({'twitter:card': 'summary'}, 'twitter:card'),
         ]:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
-                seo.check_page('guide.html', html('/guide', **changed), seo.HERE)
-        good = html('/guide')
+                seo.check_page('builds.html', html('/builds', **changed), seo.HERE)
+        good = html('/builds')
         for old, new, message in [('<h1>x</h1>', '', '0 × h1'), ('<h1>x</h1>', '<h1>x</h1><h1>y</h1>', '2 × h1'),
                                   (' alt=""', '', 'without alt'), (' lang="en"', '', 'no language'),
                                   ('</head>', '<title>Again</title></head>', '2 × title')]:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
-                seo.check_page('guide.html', good.replace(old, new), seo.HERE)
+                seo.check_page('builds.html', good.replace(old, new), seo.HERE)
 
     def test_hidden_pages(self):
         text = '<html lang="en"><title>Page not found</title><meta name="robots" content="noindex">'
@@ -88,12 +88,12 @@ class SeoTests(unittest.TestCase):
             for address in listed:
                 (out / ('index.html' if address == '/' else address[1:] + '.html')).write_text(html(address, listed), encoding='utf-8')
             seo.check(out)
-            (out / 'guide.html').rename(out / 'later.txt')
-            with self.assertRaisesRegex(ValueError, r"differ: \['https://cinder.inimi.dev/guide'\]"):
+            (out / 'builds.html').rename(out / 'later.txt')
+            with self.assertRaisesRegex(ValueError, r"differ: \['https://cinder.inimi.dev/builds'\]"):
                 seo.check(out)
-            (out / 'later.txt').rename(out / 'guide.html')
-            copy = html('/guide', listed).replace(listed['/guide']['title'], listed['/project']['title'])
-            (out / 'guide.html').write_text(copy, encoding='utf-8')
+            (out / 'later.txt').rename(out / 'builds.html')
+            copy = html('/privacy', listed).replace(listed['/privacy']['title'], listed['/project']['title'])
+            (out / 'privacy.html').write_text(copy, encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'the same title'):
                 seo.check(out)
 

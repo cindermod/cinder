@@ -12,6 +12,7 @@ export default function Navigation() {
     .replace(/^\/index$/, '/');
   function current(route: string) {
     if (path === route) return 'page';
+    if (route === '/docs' && path.startsWith('/docs-')) return 'true';
     if (route === '/developers' && (path === '/learn' || path.startsWith('/dev-'))) return 'true';
   }
   return (
@@ -31,14 +32,14 @@ export default function Navigation() {
             Builds
           </a>
         )}
-        {!hidden.has('guide') && (
-          <a href="/guide" aria-current={current('/guide')}>
-            Guide
-          </a>
-        )}
         {!hidden.has('developers') && (
           <a href="/developers" aria-current={current('/developers')}>
             Developers
+          </a>
+        )}
+        {!hidden.has('docs') && (
+          <a href="/docs" aria-current={current('/docs')}>
+            Docs
           </a>
         )}
         {!hidden.has('security') && (

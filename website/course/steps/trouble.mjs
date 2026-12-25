@@ -48,7 +48,7 @@ export default {
         text: 'A comma was missing after the name, and message had only one s. Both are among the most common mistakes there are.',
       },
       more: [
-        ['When something breaks in the real Discord', 'Cinder writes errors into a file, its log. The website’s guide says where it is. The error names your plugin and the line.'],
+        ['When something breaks in the real Discord', 'Cinder writes errors into a file, its log. The reference says [where it is](/docs-files#the-log). The error names your plugin and the line.'],
         ['When you can’t find the mistake', 'Take away what you added last and see if it works again. Then you know where to look. And you can always ask on our Discord server.'],
       ],
       async check({ send }) {

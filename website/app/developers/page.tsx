@@ -48,10 +48,13 @@ export default function Developers() {
       </section>
       <section id="reference">
         <h2>Source and reference</h2>
-        <p>These guides are in the Cinder repository.</p>
+        <p>
+          The <a href="/docs">plugin reference</a> has every field, hook and import, with a search. The rest is in the
+          Cinder repository.
+        </p>
         <div className="dev-links">
           <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">
-            Plugin API and tests
+            The plugin guide in one file
           </a>
           <a href="https://github.com/cindermod/cinder/blob/main/docs/building.md">Build guide</a>
           <a href="https://github.com/cindermod/cinder/blob/main/docs/themes.md">Themes</a>
