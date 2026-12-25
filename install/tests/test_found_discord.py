@@ -18,6 +18,11 @@ from make_fixtures import elf  # noqa: E402
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install.sh")
 pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="needs a Unix sh")
 ELF = b"\x7fELF" + b"\0" * 60
+AGAIN = f"{'curl -fsSL' if shutil.which('curl') else 'wget -qO-'} https://cinder.inimi.dev/dl/install.sh | sh -s --"
+THERE = f"""a Discord is there already, perhaps from an earlier Cinder. Nothing was changed.
+  To use it and have Cinder keep it up to date again: {AGAIN} --phoenix ~/'.local/opt/cinder-phoenix'
+  To download one to another folder: {AGAIN} --dir ~/'.local/opt/cinder-phoenix-2'
+"""
 LATE = 4_000_000_000    # newer than any Discord in this computer's own /opt, which is searched too
 
 # Everything is decided at draw_plan; a real run would go on.
@@ -171,7 +176,7 @@ def test_a_link_is_named_by_the_folder_it_leads_to(tmp_path):
         code, said = sh(tmp_path, "do_install", **how)
         assert "app in ~/disk/apps/phx and " in said and "--phoenix ~/'disk/apps/phx'" in said and "Downloads" not in said, said
     code, said = sh(tmp_path, "do_check_update", action="check", gui="1")
-    assert "Found one in ~/disk/apps/phx. To use it, run this installer again with --phoenix ~/'disk/apps/phx'" in said, said
+    assert f"Found one in ~/disk/apps/phx. To use it, run {AGAIN} --phoenix ~/'disk/apps/phx'" in said, said
 
 
 def test_control_characters_in_a_folders_name(tmp_path):
@@ -289,7 +294,7 @@ def test_the_recorded_one_is_gone(tmp_path):
     record(tmp_path, "/gone/bin/discord-phoenix")
     for action in ("update", "repair"):
         code, said = sh(tmp_path, "do_install", action=action)
-        assert code == 1 and "Nothing was changed. To use it, run this installer again with --phoenix ~/'Applications/phx'" in said, said
+        assert code == 1 and f"Nothing was changed. To use it, run {AGAIN} --{action} --phoenix ~/'Applications/phx'" in said, said
         assert "uses=" not in said, said
     # a `cinder` that can do it is the shorter way
     cinder = tmp_path / ".local" / "bin" / "cinder"
@@ -342,11 +347,11 @@ def test_cinders_own_folder_without_a_record(tmp_path, before):
     start_over()
     for action in ("repair", "update"):
         code, said = sh(tmp_path, RECORDS, action=action)
-        assert code == 1 and "Nothing was changed. To use it, run this installer again with --phoenix ~/'.local/opt/cinder-phoenix'" in said, said
+        assert code == 1 and f"Nothing was changed. To use it, run {AGAIN} --{action} --phoenix ~/'.local/opt/cinder-phoenix'" in said, said
     code, said = sh(tmp_path, RECORDS, action="install", yes="1")
-    assert code == 1 and "another one is there. Nothing was changed" in said and "--phoenix ~/'.local/opt/cinder-phoenix'" in said, said
+    assert code == 1 and THERE in said, said
     code, said = sh(tmp_path, RECORDS, action="install", keys=[b"2\n", b"y\r"])
-    assert code == 1 and "another one is there. Nothing was changed" in said, said
+    assert code == 1 and THERE in said.replace("\r\n", "\n"), said
     assert "No, change nothing" in said and "download a copy" not in said, said
     assert conf.read_text() == before
     for how in ({"keys": [b"\r", b"y\r"]}, {"phoenix_arg": own, "yes": "1"}, {"CINDER_PHOENIX": own, "yes": "1"}, {"dir_arg": own, "keys": [b"y\r"]}):
@@ -370,7 +375,30 @@ def test_one_that_is_about_to_end_is_renewed_after_the_answer(tmp_path):
     code, said = sh(tmp_path, renews, **how)
     assert code == 0 and "uses=[a download" in said, said
     code, said = sh(tmp_path, renews, action="install", yes="1")
-    assert code == 1 and "another one is there. Nothing was changed" in said, said
+    assert code == 1 and THERE in said, said
+
+
+def test_the_commands_to_copy(tmp_path):
+    """They run the script from where it came, with the answers it was given, and name a folder that is free."""
+    own, _ = own_copy(tmp_path)
+    (own.parent / "cinder-phoenix-2").mkdir()
+    (own.parent / "cinder-phoenix-3").symlink_to("/gone")
+    for base, start in (("https://example.org/a b", "'https://example.org/a b/install.sh' | CINDER_BASE_URL='https://example.org/a b' sh -s --"),
+                        ("/some/folder", "CINDER_BASE_URL='/some/folder' sh install.sh")):
+        code, said = sh(tmp_path, "do_install", action="install", yes="1", given=" --mode alongside --yes", CINDER_BASE_URL=base)
+        assert code == 1 and f"{start} --mode alongside --yes --dir ~/'.local/opt/cinder-phoenix-4'\n" in said, said
+    (own / ".cinder-phoenix").unlink()      # one that Cinder didn't download
+    code, said = sh(tmp_path, "do_install", action="install", yes="1")
+    assert code == 1 and "a Discord is there already. Nothing was changed.\n  To use it: " in said, said
+
+
+def test_an_option_without_its_value(tmp_path):
+    for option, needs in (("--dir", "a folder"), ("--phoenix", "a folder"), ("--mode", "replace or alongside"), ("--links", "on or off"),
+                          ("--channel", "stable, ptb or canary")):
+        for args in ((option,), (option, ""), (option, "--yes"), (option + "=", "--yes")):
+            r = subprocess.run(["sh", SCRIPT, "--dry-run", *args], env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, cwd=tmp_path,
+                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            assert (r.returncode, r.stdout, r.stderr) == (2, "", f"{option} needs {needs} (see --help)\n"), args
 
 
 @pytest.mark.parametrize("starts", [True, False])
@@ -381,8 +409,10 @@ def test_no_download_over_a_copy_without_a_record(tmp_path, starts):
         os.remove(exe)
     record(tmp_path, discord(tmp_path / "Downloads" / "phx"))
     code, said = sh(tmp_path, "do_install", action="update", channel="ptb")
-    assert code == 1 and "uses=" not in said and "Nothing was changed. To let Cinder replace a Discord that it downloaded there, " \
-        "run this again with --dir ~/'.local/opt/cinder-phoenix'" in said, said
+    assert code == 1 and "uses=" not in said and f"""Nothing was changed.
+  To let Cinder replace a Discord that it downloaded there: {AGAIN} --update --channel ptb --dir ~/'.local/opt/cinder-phoenix'
+  To download it to another folder: {AGAIN} --update --channel ptb --dir ~/'.local/opt/cinder-phoenix-2'
+""" in said, said
     for folder in (own, tmp_path / "opt" / "ptb"):
         code, said = sh(tmp_path, "do_install", action="update", channel="ptb", dir_arg=folder)
         assert code == 0 and "uses=[a download" in said, said
@@ -399,7 +429,7 @@ def test_the_recorded_one_in_cinders_own_folder_without_a_record(tmp_path):
     code, said = sh(tmp_path, RECORDS, action="repair")
     assert code == 0 and f"uses=[{exe}]" in said and "Cinder found" not in said, said
     assert f"Cinder uses Discord's app in ~/.local/opt/cinder-phoenix, but has no record of downloading it, so it doesn't update or remove it. " \
-           f"To let Cinder do that: --dir '{own}'" in said, said
+           f"To let Cinder do that: {AGAIN} --repair --dir ~/'.local/opt/cinder-phoenix'" in said, said
     code, said = sh(tmp_path, RECORDS, action="repair", dir_arg=own)
     assert code == 0 and f"phoenix_owned={own}\n" in (tmp_path / ".local" / "share" / "cinder" / "install.conf").read_text(), said
     code, said = sh(tmp_path, RECORDS, action="update")

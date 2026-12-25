@@ -59,19 +59,24 @@ main() {
    action=install mode='' phoenix_arg='' channel='' dir_arg='' yes='' verbose='' dry_run='' purge='' keep_phoenix='' gui='' win='' links=''
    while [ $# -gt 0 ]; do
       case $1 in
+         --mode | --links | --phoenix | --channel | --dir)
+            case ${2:-} in '' | -*) option_needs "$1"; return 2 ;; esac ;;
+         --mode= | --links= | --phoenix= | --channel= | --dir=) option_needs "${1%=}"; return 2 ;;
+      esac
+      case $1 in
          --update) action=update ;;
          --repair) action=repair ;;
          --uninstall) action=uninstall ;;
          --check-update) action=check ;;
-         --mode) mode=${2:-}; shift ;;
+         --mode) mode=$2; shift ;;
          --mode=*) mode=${1#--mode=} ;;
-         --links) links=${2:-none}; shift ;;
+         --links) links=$2; shift ;;
          --links=*) links=${1#--links=} ;;
-         --phoenix) phoenix_arg=${2:-}; shift ;;
+         --phoenix) phoenix_arg=$2; shift ;;
          --phoenix=*) phoenix_arg=${1#--phoenix=} ;;
-         --channel) channel=${2:-}; shift ;;
+         --channel) channel=$2; shift ;;
          --channel=*) channel=${1#--channel=} ;;
-         --dir) dir_arg=${2:-}; shift ;;
+         --dir) dir_arg=$2; shift ;;
          --dir=*) dir_arg=${1#--dir=} ;;
          --yes | -y) yes=1 ;;
          --verbose | -v) verbose=1 ;;
@@ -90,6 +95,10 @@ main() {
    case $links in '' | on | off) ;; *) die "--links is on or off, not '$links'" ;; esac
    case $channel in '' | stable | ptb | canary) ;; *) die "--channel is stable, ptb or canary, not '$channel'" ;; esac
 
+   # (what this_installer says again: the answers that were given on the command line)
+   given="${mode:+ --mode $mode}${links:+ --links $links}"
+   [ -z "$yes" ] || [ -n "$gui" ] || given="$given --yes"
+
    refuse_sudo
    ui_setup
    work=$(mktemp -d "${TMPDIR:-/tmp}/cinder-install.XXXXXX") || die "could not make a temp folder"
@@ -105,6 +114,16 @@ main() {
       uninstall) do_uninstall || exit 1 ;;
       check) do_check_update ;;
    esac
+}
+
+option_needs() {
+   case $1 in
+      --mode) on_what="replace or alongside" ;;
+      --links) on_what="on or off" ;;
+      --channel) on_what="stable, ptb or canary" ;;
+      *) on_what="a folder" ;;
+   esac
+   printf '%s needs %s (see --help)\n' "$1" "$on_what" >&2
 }
 
 usage() {
@@ -2032,7 +2051,9 @@ find_phoenix() {
 # Cinder uses another Discord now (--channel) or nothing in there can be started.
 download_place() {
    [ "$os" = linux ] && [ -z "$dir_arg$phx_owned$prev_owned" ] && [ -n "$(ls -A "$owned_default" 2>/dev/null)" ] || return 0
-   die "Cinder downloads its copy of Discord's app to $(tilde "$owned_default"), and has no record of what is in there now. Nothing was changed. To let Cinder replace a Discord that it downloaded there, run this again with --dir $(tilde_cmd "$owned_default"). Else name another folder with --dir"
+   die "Cinder downloads its copy of Discord's app to $(tilde "$owned_default"), and has no record of what is in there now. Nothing was changed.
+  To let Cinder replace a Discord that it downloaded there: $(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$owned_default")
+  To download it to another folder: $(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$(free_folder "$owned_default")")"
 }
 
 # own_phoenix: the app in $phx_copy is the one this script downloaded.
@@ -2090,8 +2111,12 @@ $af_note" --ok-label="Use it" --cancel-label="$af_other" && af_use=1
    else say "  $af_text and doesn't use it without asking. To use it, run $(use_found "$af_dir")"
    fi
    [ "$af_use" != 1 ] || { adopt_phoenix; return 0; }
-   ! same_folder "$af_dir" "$(phoenix_home)" ||
-      die "Cinder downloads its copy of Discord's app to $(tilde "$af_dir"), and another one is there. Nothing was changed. To use that one, run this again with --phoenix $(tilde_cmd "$af_dir"). To download one to another folder: --dir"
+   if same_folder "$af_dir" "$(phoenix_home)"; then
+      # (phx_copy: it has the mark of one that Cinder downloaded, and --phoenix makes it Cinder's own again)
+      die "Cinder downloads its copy of Discord's app to $(tilde "$af_dir"), and a Discord is there already${phx_copy:+, perhaps from an earlier Cinder}. Nothing was changed.
+  To use it${phx_copy:+ and have Cinder keep it up to date again}: $(this_installer) --phoenix $(tilde_cmd "$af_dir")
+  To download one to another folder: $(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$(free_folder "$af_dir")")"
+   fi
    phx='' phx_version='' phx_how='' phx_foreign='' phx_copy=''
    package_waits
 }
@@ -2099,7 +2124,29 @@ $af_note" --ok-label="Use it" --cancel-label="$af_other" && af_use=1
 # use_found DIR: what takes the Discord in DIR and remembers it (a `cinder` of an older release can't).
 use_found() {
    if grep -qsF -e '--phoenix|' "$bindir/cinder"; then printf '%s --phoenix %s' "$(cinder_cmd)" "$(tilde_cmd "$1")"
-   else printf 'this installer again with --phoenix %s' "$(tilde_cmd "$1")"; fi
+   else printf '%s --phoenix %s' "$(this_installer)" "$(tilde_cmd "$1")"; fi
+}
+
+# this_installer: the command that runs this script again as it was run, for the options that follow.
+this_installer() {
+   ti_base=''
+   [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] || ti_base="CINDER_BASE_URL=$(sh_quote "$CINDER_BASE_URL") "
+   case $CINDER_BASE_URL in
+      https://*)
+         if need curl; then printf 'curl -fsSL '; else printf 'wget -qO- '; fi
+         case $CINDER_BASE_URL in *[!a-zA-Z0-9:/._-]*) sh_quote "$CINDER_BASE_URL/install.sh" ;; *) printf '%s/install.sh' "$CINDER_BASE_URL" ;; esac
+         printf ' | %ssh -s --' "$ti_base" ;;
+      *) printf '%ssh install.sh' "$ti_base" ;;
+   esac
+   case $action in update | repair) printf ' --%s' "$action" ;; esac
+   printf '%s' "${given:-}"
+}
+
+# free_folder DIR: a name beside DIR that nothing has yet.
+free_folder() {
+   ff=2
+   while [ -e "$1-$ff" ] || [ -L "$1-$ff" ]; do ff=$((ff + 1)); done
+   printf '%s-%s' "$1" "$ff"
 }
 
 plist_version() {
@@ -2491,7 +2538,7 @@ show_facts() {
       [ "$ba" = unknown ] && ba=''
       fact "Discord Phoenix" "${phx_version:-?}${phx_foreign:+ (build id; not installed by this script)}${phx_channel:+ ($phx_channel)}${ba:+, $ba}"
       fact "  where" "$(tilde "$phx") ($phx_how${phx_owned:+, installed by Cinder})"
-      [ -z "$phx_copy" ] || say "  Cinder uses Discord's app in $(tilde "$phx_copy"), but has no record of downloading it, so it doesn't update or remove it. To let Cinder do that: --dir $(visible "$(sh_quote "$phx_copy")")"
+      [ -z "$phx_copy" ] || say "  Cinder uses Discord's app in $(tilde "$phx_copy"), but has no record of downloading it, so it doesn't update or remove it. To let Cinder do that: $(this_installer) --dir $(visible "$(tilde_cmd "$phx_copy")")"
    else
       fact "Discord Phoenix" "${c_warn}not found${c_reset}"
    fi

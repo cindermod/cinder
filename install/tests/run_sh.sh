@@ -130,7 +130,7 @@ has linux-has-phoenix "open whenever you open Discord"
 # repair changes nothing then. $CINDER_PHOENIX names it like --phoenix. (install/tests/test_found_discord.py: in a terminal)
 run linux-found-yes       linux x86_64  home-linux-phoenix    0 --yes
 has linux-found-yes "found Discord's new app in ~/Applications/discord-phoenix and doesn't use it without asking"
-has linux-found-yes "--phoenix ~/'Applications/discord-phoenix'"
+has linux-found-yes " sh install.sh --yes --phoenix ~/'Applications/discord-phoenix'"
 has linux-found-yes "download Discord's new desktop app"
 for fu in update repair; do
    run "linux-found-$fu"  linux x86_64  home-linux-phoenix    1 --$fu --yes
