@@ -17,6 +17,7 @@ class World:
     def __init__(self, tmp_path):
         self.paths = updater.Paths(str(tmp_path / "Cinder"))
         self.now, self.procs, self.renames, self.asked = 1000.0, {OTHER: (r"C:\Windows\explorer.exe", None)}, [], 0
+        self.armed = []     # (when the way back was written down)
         for d in (self.paths.app, self.paths.prev, os.path.join(self.paths.stage("0.15.0"), "app")):
             os.makedirs(d)
             self.write(d, os.path.basename(d) if d != self.paths.app else "old")
@@ -48,11 +49,10 @@ class World:
 @pytest.fixture
 def w(tmp_path, monkeypatch):
     w = World(tmp_path)
-    armed = []
 
     @contextlib.contextmanager
     def way_back(paths):
-        armed.append(w.now)
+        w.armed.append(w.now)
         yield
 
     def copy(src, dst):
@@ -63,7 +63,6 @@ def w(tmp_path, monkeypatch):
     def aside(paths, folder):
         if os.path.isdir(folder):
             os.replace(folder, folder + ".gone")
-    w.armed = armed
     for name, value in {"process_paths": w.running, "_rename": w.rename, "way_back": way_back, "_copy_tree": copy, "set_aside": aside,
                         "_set_aside_later": aside, "_discord_in": lambda d: None, "_log": lambda *a: None, "_warn": lambda *a: None,
                         "shutil": SimpleNamespace(rmtree=lambda *a, **k: None),
