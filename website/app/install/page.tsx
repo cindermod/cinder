@@ -127,7 +127,7 @@ export default function Install() {
                   <li>
                     <h3>Open Discord</h3>
                     <p>
-                      Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Cinder</strong> in the
+                      Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Discord</strong> in the
                       Start menu. If Discord’s new app is new to you, log in there once.
                     </p>
                     <p className="note">
@@ -206,7 +206,11 @@ export default function Install() {
                     <h3>Install and open Discord</h3>
                     <p>
                       Select <strong>Install</strong> and wait for Cinder to prepare its own copy of Discord. Then open
-                      Discord as usual. If you chose Alongside or have no Discord icon, open <strong>Cinder</strong> in the Start menu instead.
+                      Discord as usual.
+                    </p>
+                    <p className="note">
+                      <strong>No icon there?</strong> Open <strong>Discord</strong> in the Start menu. If you chose
+                      Alongside, open <strong>Cinder</strong> there instead.
                     </p>
                     <p className="note">
                       <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
