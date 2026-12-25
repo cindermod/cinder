@@ -3733,7 +3733,16 @@ void native_page_request_page_redraw() {
 // built from the same Div functions as the pages.
 namespace {
 
-TextPool g_tree_texts{16 << 20};   // long texts, on a build where SmolStr::new wasn't found
+// Texts that are never freed: what Discord's own avatars and styled names in an element tree show (ui/user_look.h), and long
+// texts on a build where SmolStr::new wasn't found. "" for a new one that there is no room for.
+TextPool g_tree_texts{16 << 20};
+const char* tree_kept(const std::string& s) {
+    if (const char* p = g_tree_texts.get(s)) return p;
+    static bool said = false;
+    if (!said) vp_log("native page: plugins have shown so many different texts that new ones stay empty until Discord is restarted");
+    said = true;
+    return "";
+}
 
 // A plugin's text, for one element: made by Phoenix's own SmolStr::new and Phoenix's from then on. Up to 23
 // bytes are inside it, a longer one is counted memory that goes with the last element or line layout that shows
@@ -3749,11 +3758,7 @@ SStr tree_text(const std::string& s) {
         memcpy((char*)&t + 1, p, n);
         return t;
     }
-    if (const char* kept = g_tree_texts.get(s)) return sstr(kept);
-    static bool said = false;
-    if (!said) vp_log("native page: plugins have shown so many different texts that new ones stay empty until Discord is restarted");
-    said = true;
-    return t;   // an empty one
+    return sstr(tree_kept(s));
 }
 
 // What a screen reader is told about an element that is clicked: its role (above) and its name; without a name the text in
@@ -3876,7 +3881,7 @@ void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(ui
         const uint8_t* inter = *(uint8_t**)(d.b + 8);
         return kElementId && inter && inter[kElementId] == 0xff;
     }();
-    if (!named || id.empty() || !user_look_element(n, moves, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
+    if (!named || id.empty() || !user_look_element(n, moves, tree_kept, any.b, &early)) { build_tree(out, n, depth, click); return; }
     g_tree_moving++;
     const float size = n.value("size", 0.0f);
     const bool face = !early && n.value("k", std::string()) == "avatar" && n.contains("c") && n["c"].is_array() && !n["c"].empty() &&
