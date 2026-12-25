@@ -839,9 +839,10 @@ nav .install-link:hover { background:#ffd094 }
 }
 .big-button:hover { background:#ffca86; color:#301522 }
 .or { margin:26px 0 8px }
-.command { display:flex; align-items:stretch; border:1px solid #494d70; border-radius:11px; background:#090b1e; overflow:hidden }
-.command code { flex:1; min-width:0; padding:13px 16px; word-break:break-all; font-size:.84rem }
-.command button { min-width:88px; border:0; border-left:1px solid #494d70; background:#24294b; color:var(--text); font:inherit; font-weight:650; cursor:pointer }
+/* The button moves below a command that has no room beside it. The gap is the line between the two. */
+.command { display:flex; flex-wrap:wrap; gap:1px; border:1px solid #494d70; border-radius:11px; background:#494d70; overflow:hidden }
+.command code { flex:999 1 auto; min-width:0; max-width:100%; padding:13px 16px; background:#090b1e; font-size:.84rem }
+.command button { flex:1 0 88px; min-height:46px; border:0; background:#24294b; color:var(--text); font:inherit; font-weight:650; cursor:pointer }
 .command button:hover { background:#343a63 }
 .command button:focus-visible { outline-offset:-4px }
 .needs { margin:-6px 0 20px; font-size:1.07rem }
@@ -1073,8 +1074,6 @@ nav .install-link:hover { background:#ffd094 }
 }
 @media(max-width:550px) {
   .big-button { display:flex; width:100% }
-  .command { flex-direction:column }
-  .command button { min-height:46px; border:0; border-top:1px solid #494d70 }
   .chat { padding:16px }
   .theme-demo { padding:0 }
   .swatches { display:grid; grid-template-columns:repeat(2,1fr) }
