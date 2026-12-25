@@ -102,6 +102,28 @@ def check_release(page, text, release):
         raise ValueError(f'{page}: offers {offered}, not {names}')
 
 
+# Steps and commands that only people with that system need. The pages for developers have the ones to build it from source.
+STEPS = {
+    'mac': re.compile(r'id="mac-(?:primary|other)"|CinderInstaller\.dmg|About This Mac|Open Cinder when Discord opens'
+                      r'|on macOS</h|>macOS</h3>'),
+    'linux': re.compile(r'id="linux-(?:primary|other)"|cinder-setup_|uname -m|\bcinder --\w|on Linux</h|>Linux</h3>'),
+}
+SHELL = re.compile(r'install\.sh</code>|install\.sh \||(?<![\w-])--(?:mode|update|check-update|repair|uninstall|purge|keep-phoenix)\b')
+
+
+def check_systems(page, text, release):
+    # A system that isn't out has the same words on every page, and nothing that looks like people could install it.
+    if page.startswith('dev-'):
+        return
+    text = unescape(text).replace('<!-- -->', '')   # React's mark between two parts of a text
+    later = [system for system in STEPS if not (release['released'] and system in release['systems'])]
+    found = [(system, hit) for system in later if (hit := STEPS[system].search(text))]
+    if len(later) == len(STEPS) and (hit := SHELL.search(text)):
+        found.append(('mac and linux', hit))
+    if found:
+        raise ValueError(f'{page}: has steps for {found[0][0]}, which is not out: {found[0][1][0]}')
+
+
 def check_preview(preview=False):
     if f"/{RELEASE['version']}/" not in RELEASE['installer']:
         raise ValueError('release.json: the installer has another version')
@@ -116,6 +138,7 @@ def check_preview(preview=False):
             raise ValueError(f'{page.name}: {exc}') from exc
         pages[page.name] = parser
         check_release(page.name, page.read_text(encoding='utf-8'), RELEASE)
+        check_systems(page.name, page.read_text(encoding='utf-8'), RELEASE)
         if parser.placeholders and not preview:
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
@@ -125,7 +148,9 @@ def check_preview(preview=False):
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
         raise ValueError('Incomplete build table')
     for system in ('windows', 'mac', 'linux'):
-        if not {system, system + '-primary', system + '-other'} <= pages['install.html'].ids:
+        # The others only have their place in the picker. check_systems() looks for steps.
+        steps = {system + '-primary', system + '-other'} if system in RELEASE['systems'] else set()
+        if not {system} | steps <= pages['install.html'].ids:
             raise ValueError(f'Missing installer options for {system}')
     seo.check(OUTPUT)
     for name, page in pages.items():

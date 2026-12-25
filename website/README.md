@@ -142,7 +142,9 @@ page, install guide, styles, script and map index before accepting a release.
 version in `installer` together with every release: the file is at
 `/dl/<version>/CinderInstaller-windows-x86_64.exe`. `released` switches every
 sentence about Cinder not being out yet, on all pages. `systems` lists the
-systems people can install it on; `windows` and `linux` have a download part.
+systems people can install it on; the steps for a system show up on /install by
+themselves then. For the others, `components/NotOut.tsx` has the words for both
+the home page and /install, and `check_export.py` refuses steps or commands.
 Upload the `/dl` tree first, then merge the change and publish the site.
 `check_export.py` refuses a version that doesn't match, a download before the
 release and an old "in testing" sentence after it.
