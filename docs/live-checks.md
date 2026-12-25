@@ -401,8 +401,9 @@ export default definePlugin({
 5. Switch the plugin off and on: "First notice" is there again.
 6. Start a game that can't start, for Discord's own "Failed to launch game": red as always, and its Dismiss
    closes it. With one of Cinder's notices up, that one is back afterwards.
-7. The new design only: join a voice channel, or do whatever shows another of Discord's own bars. It has
-   its own colour, text and buttons, also while one of Cinder's notices waits.
+7. Do whatever shows another notice of Discord's own. It has its own colour, text and buttons. While one of
+   Cinder's is up it isn't there, because the bar has one notice at a time and Cinder's place comes first; it
+   is back when Cinder's is closed.
 8. The log never says `notice: off`.
 
 ## Redraws in Cinder's own windows (Linux)

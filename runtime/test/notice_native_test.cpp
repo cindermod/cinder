@@ -111,6 +111,7 @@ bool cinder_smolstr_make(void* out, const char* p, size_t n) {
     g_arcs++;
     return true;
 }
+bool cinder_smolstr_can_make() { return cinder_symbol_opt("smol_str_new") != nullptr; }
 void cinder_smolstr_drop(void* s) {
     if (*(uint8_t*)s != 25) return;
     void* arc;
@@ -180,6 +181,7 @@ uint8_t* cinder_symbol_opt(const char* name) {
     if (n == g_missing) return nullptr;
 #ifdef __linux__
     if (n == "rust_alloc") return (uint8_t*)&phoenix_alloc;
+    if (n == "smol_str_new") return (uint8_t*)&cinder_smolstr_make;
     if (n == "shown_notice_dismiss") return f_dismiss;
 #else
     if (n == "string_clone") return (uint8_t*)&phoenix_clone;
@@ -587,7 +589,7 @@ static int missing_parts() {
     CHECK(!notice_install(f_get) && !notice_available() && g_hooks.empty() && logged("notice: off, message_notice_new and global_banner_new are missing") == 1);
     g_has_old = g_has_new = true;
 #ifdef __linux__
-    const std::vector<std::string> needed = {"shown_notice_get", "shown_notice_set", "shown_notice_clear", "shown_notice_dismiss", "shown_notice_render_ret", "rust_alloc"};
+    const std::vector<std::string> needed = {"shown_notice_get", "shown_notice_set", "shown_notice_clear", "shown_notice_dismiss", "shown_notice_render_ret", "rust_alloc", "smol_str_new"};
 #else
     const std::vector<std::string> needed = {"shown_notice_get", "shown_notice_set", "shown_notice_clear", "shown_notice_dismiss_click", "string_clone"};
 #endif
@@ -670,6 +672,14 @@ int main(int argc, char** argv) {
         reset();
     }
 #endif
+
+    // A NUL in a plugin's text doesn't get to Phoenix (it would end Discord's connection to screen readers)
+    notice_show(1, std::string("a\0b\0", 4), std::string("\0c\0d", 4), 5);
+    {
+        const Bar b = look(A);
+        CHECK(b.text == "ab" && b.button == "cd");
+    }
+    reset();
 
     // One account, as before: text, colour, button, close
     notice_show(1, "one", "Open", 5);

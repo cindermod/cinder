@@ -29,6 +29,9 @@
 //   Cinder's that is never freed.
 // Which design is drawn shows at the first notice. Where a build has both, only the old one is Cinder's on Windows: in the
 // new one Cinder's notices become notifications (give_up). A design is used as a whole or not at all, never without its button.
+// The window shows one notice at a time, the first in Discord's own order that has something to say, and the shown notice is
+// the first of them all (0x11a99b8b on 2.0.101989 for Linux). So Discord's other notices wait behind one of Cinder's until
+// it is closed, as in Vencord; only the shown notices of Discord's own go before Cinder's.
 // Linux (2.0.101686 to 2.0.102204): the same functions with the same arguments, but no String::clone to borrow: the strings
 // come from malloc (rust_alloc), which Phoenix frees them with. Dismiss is shown_notice_dismiss (a, b, App*), which the
 // closures of both designs jump to, and both designs are Cinder's: the finder checks the GlobalBanner's layout on each build.
@@ -639,7 +642,7 @@ bool notice_install(uint8_t* exe) {
     const char* dismiss_name = "shown_notice_dismiss";
     uint8_t* dismiss = cinder_symbol_opt("shown_notice_dismiss");
     g_alloc = (Alloc)cinder_symbol_opt("rust_alloc");
-    const bool rest = g_alloc && g_render_ret;
+    const bool rest = g_alloc && g_render_ret && cinder_smolstr_can_make();   // (the last: a button's text)
 #else
     const char* dismiss_name = "shown_notice_dismiss_click";
     uint8_t* dismiss = cinder_symbol_opt("shown_notice_dismiss_click");
@@ -675,6 +678,13 @@ bool notice_install(uint8_t* exe) {
     return true;
 }
 
+// A plugin's text as the bar takes it: at most that long, and without NUL. Phoenix hands its texts to screen readers over
+// D-Bus, which has no NUL and closes the connection: from then on they are told nothing until Discord is started again.
+static std::string bar_text(std::string s, size_t max) {
+    s.erase(std::remove(s.begin(), s.end(), '\0'), s.end());
+    return utf8_cut(s, max);
+}
+
 bool notice_available() { return g_ok; }
 bool notice_was_notified() { return g_said_instead; }
 
@@ -698,7 +708,7 @@ void notice_show(uint64_t id, const std::string& text, const std::string& button
         const bool again = old != nullptr;
         if (old) g_notes.erase(g_notes.begin() + (old - g_notes.data()));
         g_ended.erase(std::remove(g_ended.begin(), g_ended.end(), id), g_ended.end());
-        g_notes.push_back({id, utf8_cut(text, 2000), utf8_cut(button, 100), colour < 0 || colour > 12 ? 0 : colour, stay, account, true, again});
+        g_notes.push_back({id, bar_text(text, 2000), bar_text(button, 100), colour < 0 || colour > 12 ? 0 : colour, stay, account, true, again});
     }
     vp_log("notice: #%llu waits for the bar", (unsigned long long)id);
     native_page_request_redraw();   // it goes in when Discord looks the slot up
