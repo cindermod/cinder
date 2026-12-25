@@ -11,6 +11,7 @@
 #include <cstdio>
 
 #include "core/log.h"
+#include "core/no_throw.h"
 
 namespace plat {
 namespace {
@@ -41,8 +42,9 @@ bool read_file(const fs::path& path, std::string& out) {
     char buf[8192];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    const bool ok = !ferror(f);   // else out is only the first part
     fclose(f);
-    return true;
+    return ok;
 }
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
@@ -197,7 +199,7 @@ void start_thread(size_t stack, std::function<void()> fn) {
     pthread_t t;
     if (pthread_create(&t, &attr, [](void* p) -> void* {
             auto* f = (std::function<void()>*)p;
-            (*f)();
+            cinder_no_throw("thread", *f);
             delete f;
             return nullptr;
         }, f) != 0)

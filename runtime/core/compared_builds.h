@@ -6,6 +6,7 @@
 // A build comes in here only when all of them are the same on it: each function whole, what it calls and reads (by
 // content), every caller, and what gives its answer the meaning. If only some are the same, those need a list of their own.
 #include <cstring>
+#include "core/features.h"
 #include "core/symbols.h"
 
 inline constexpr const char* kComparedBuilds[] = {
@@ -16,5 +17,8 @@ inline constexpr const char* kComparedBuilds[] = {
 inline bool cinder_build_compared() {
     for (const char* b : kComparedBuilds)
         if (strcmp(cinder_build(), b) == 0) return true;
+#ifdef __linux__
+    cinder_feature_none();   // none of its builds was compared yet
+#endif
     return false;
 }

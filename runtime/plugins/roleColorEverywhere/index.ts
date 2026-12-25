@@ -154,6 +154,7 @@ const settings = definePluginSettings({
 export default definePlugin({
     name: "RoleColorEverywhere",
     authors: [Devs.KingFish, Devs.lewisakura, Devs.AutumnVN, Devs.Kyuuhachi, Devs.jamesbt365],
+    uses: ["color.voice"],
     privacy: [],
     security: [],
     description: "Adds the top role color anywhere possible",

@@ -942,6 +942,8 @@ function Detect-System {
         if ($script:Away -or $f[1].Count -or -not (Test-Path -LiteralPath $f[0]) -or (Read-Json $f[0])) { continue }
         $leaf = Split-Path -Leaf $f[0]
         Act "keep the unreadable $($f[0]) as $leaf.broken" { [void](Keep-Once $f[0] $script:CinderHome { param($n) "$leaf.broken" + $(if ($n) { "-$n" }) }) }
+        # (what it said about updates is lost: Cinder then asks first, launcher/updater.py mode_of)
+        if ($f[0] -eq $script:LauncherCfg) { $script:LCfg['updates'] = 'notify' }
     }
     if ($script:Away) { $script:Record = @{}; $script:LCfg = @{}; $script:InstalledVersion = $null; return }   # (Main: somebody else's folder)
     # (written by an install.ps1 that took a -Dir as it was typed)
@@ -3941,7 +3943,7 @@ function Do-CheckUpdate {
                         if (Needs-NewCinder $script:InstalledVersion $c.cinder) { Say $t; Gui-Note $t }
                         else { Say "Cinder $($script:Release) is out; updates are off (launcher.json `"updates`"), so it is not installed." }
                     }
-                    else { Say "Cinder $($script:Release) is out; the launcher's updater offers it (it installs by itself only with `"updates`": `"auto`" in launcher.json)." }
+                    else { Say "Cinder $($script:Release) is out; the launcher's updater sees to it (it asks first with `"updates`": `"notify`" in launcher.json)." }
                 }
                 return
             }

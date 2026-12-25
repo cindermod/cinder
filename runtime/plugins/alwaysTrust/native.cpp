@@ -39,6 +39,7 @@
 #include <atomic>
 #include <cstdint>
 #include "MinHook.h"
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -140,7 +141,7 @@ void start() {
         cinder_hook("masked_link_download_warning", (void*)&download_hook, (void**)&g_orig_download);
 }
 #else
-void start() { vp_log("AlwaysTrust: Windows only for now, off on this platform"); }
+void start() { cinder_feature_none(); vp_log("AlwaysTrust: Windows only for now, off on this platform"); }
 #endif
 
 }  // namespace

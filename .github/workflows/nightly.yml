@@ -44,19 +44,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: capstone for Windows on ARM, built with Visual Studio's ARM64 tools
-        # capstone has no ready wheel for Windows ARM64, so pip builds it from its source with CMake and NMake, and they
-        # need the compiler's environment, which only vcvarsarm64.bat sets up. Python, capstone and every test stay
-        # ARM64; the next step finds them installed.
         if: matrix.name == 'windows-arm64'
         shell: cmd
-        run: |
-          set "VS="
-          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath`) do set "VS=%%i"
-          if not defined VS (echo no Visual Studio with the ARM64 C++ tools& exit /b 1)
-          call "%VS%\VC\Auxiliary\Build\vcvarsarm64.bat" >nul || exit /b 1
-          where cl nmake || exit /b 1
-          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt || exit /b 1
-          python -c "import capstone, platform; print('capstone', capstone.__version__, 'on', platform.machine())"
+        run: tools\capstone_arm64.cmd
       - name: Install packages
         shell: bash          # it stops at the first command that fails, on Windows too
         run: |

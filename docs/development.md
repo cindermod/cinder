@@ -115,8 +115,8 @@ The script prints package suggestions for apt, pacman, dnf and zypper.
 
 From [your checkout](#get-the-source), run the installer. The example keeps existing
 menu entries and links. Omit `--desktop-id none` to let Cinder manage them instead.
-To select a specific Phoenix installation, add `--phoenix ~/Applications/discord-phoenix`
-with the path to your copy.
+Unless Phoenix comes from Discord's own package, add `--phoenix ~/Applications/discord-phoenix`
+with the path to your copy. Cinder remembers it.
 
 ```sh
 ./install-linux.sh --desktop-id none
@@ -137,7 +137,9 @@ The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then
 [Discord's own package](install.md#discords-own-linux-package), then common
 locations under your home folder and `/opt`. These include `~/Applications`,
 `~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
-containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
+containing `discord-packaging.json` or an executable there. A copy that it only found in those
+locations is named, not used: add `--phoenix` with its path. The script checks that before it builds.
+If your copy moves later, run `cinder --phoenix PATH` once.
 
 The default desktop ID is `com.discord.libdiscord`. The installer saves replaced menu
 entries and sets the `discord://` handler. Pass `--desktop-id ID` to use another ID or
@@ -153,6 +155,7 @@ if Phoenix changes it.
 | `cinder --status` | Show paths, versions and the last scan result. |
 | `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
+| `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
 | `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
@@ -188,8 +191,18 @@ Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requ
 clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
 takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
 code themes. Plugins add text and icons after message times and after names in the member and DM lists,
-and change the names above messages. Instant delivery and slash commands are still missing.
-Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+and change the names above messages. Instant delivery, slash commands, keyboard shortcuts for plugins and most
+plugins' own native changes are still missing. A plugin that can do nothing without them has no switch, and its
+card says why; one that lost only a part says which on its page. `cinder --status` lists both, and
+[Plugins on Linux](linux-plugins.md) has them all.
+
+Nobody keeps that list by hand. `core/features.h` notes for each part which functions its installer asked for and
+which hooks went in, so a plugin works by itself once its hook does: wrap a new installer in
+`cinder_feature_try("<feature>", install)`. A `native.cpp` needs nothing: its hooks say it, or `cinder_feature_says`
+where it makes none at start. On Windows the same record only makes words, on the card, on the page and in
+`health.json`: there every plugin keeps its switch and starts. After porting, write the doc again:
+`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md`.
+
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
 ## macOS

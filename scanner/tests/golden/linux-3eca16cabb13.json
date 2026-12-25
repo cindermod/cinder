@@ -509,6 +509,14 @@
       "rva": 371382117,
       "head": "415741564154534883ec284889d34080"
     },
+    "rail_render": {
+      "rva": 210212165,
+      "head": "554157415641554154534881ec001000"
+    },
+    "rail_remeasure": {
+      "rva": 350064688,
+      "head": "41574156534c8b3749837e1000757a49"
+    },
     "kv_store_set": {
       "rva": 423009004,
       "head": "554157415641554154534881eca80000"
@@ -589,6 +597,7 @@
     "a11y_label": 232,
     "a11y_role": 1265,
     "a11y_node_role": 124,
+    "rail_list": 880,
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,

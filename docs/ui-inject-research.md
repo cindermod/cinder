@@ -361,7 +361,29 @@ longer with the page's name, and nothing (None) when no channel is open. `kv_sto
 there, so the open channel stays the one they belong to. Both chat panes report their channel then, in turns, each time
 they are drawn; without the record the selection would go back and forth with them.
 
-## 13. Names and times on Linux (scanner/src/finders/names.rs)
+## 13. The server list's heights (runtime/platform/linux/rail_heights.cpp)
+
+The server list is a gpui list in RailView, and its items keep the height they were first measured with. Phoenix has the
+list measure again only when it changes something itself: servers come and go, or the density setting changes (the
+function that names "rail-measured-density" calls `ListState::remeasure`). The slot below the Home button is Cinder's:
+when it was set after the first drawing, the Home item kept its height without it, and the text lay over the first
+server's icon. That needs a start where the list is drawn from Discord's cache before the plugins run, and where the
+login then changes nothing in it, so it did not show at every start.
+
+`rail_render` (RailView's render, before the list measures) compares the slot with the one the heights are from, and
+calls `rail_remeasure` on the list at `rail_list` when it is another. Nothing is measured again otherwise.
+
+A change of the slot has to notify the RailView: gpui draws the view again as it was when only a whole frame is forced, so
+a new text showed up with the next hover over the list or the next thing that Discord changed there. Its id is in the
+`Context` that `rail_render` gets, after the App pointer.
+
+| | 2.0.101686 | 2.0.101989 |
+|---|---|---|
+| rail_render | 0xc879545 | 0xca82a37 |
+| rail_remeasure | 0x14dd9030 | 0x15535d10 |
+| rail_list | 0x370 | 0x370 |
+
+## 14. Names and times on Linux (scanner/src/finders/names.rs)
 
 The functions of `ui/message_header.cpp`, `ui/member_row.cpp` and `ui/dm_row.cpp` are in Linux Phoenix as well, in the
 System V calling convention, with the same structs. Read on 2.0.101686 and 2.0.101989; 2.0.102170 and
