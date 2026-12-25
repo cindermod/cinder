@@ -1647,7 +1647,7 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         env = dict(os.environ, PATH=h.home + os.pathsep + os.environ["PATH"])
         out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
         assert out.returncode == 0 and "Discord link" in out.stdout
-        assert "private" in out.stdout and "/&lt;b&gt; &amp; c/cinder" in out.stdout and "chmod 700 -- " in out.stderr
+        assert "private" in out.stdout and "&lt;b&gt; &amp; c/cinder' --status" in out.stdout and "chmod 700 -- " in out.stderr
         status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
         assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]
