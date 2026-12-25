@@ -180,8 +180,26 @@ bool find_workspace(uint8_t (&out)[0x20]) {
     return false;
 }
 
-// Makes sure g_ws is set (UI thread only).
+bool entity_alive(const uint8_t* h);   // below
+
+// Makes sure g_ws is set (UI thread only). On Linux also that its window is still there: requests run
+// between frames too, so with no window at all, when Discord lives on in the tray. The Window seen last
+// is gone with that window, and what needs one waits for the next that is drawn.
 bool ensure_ws() {
+#ifndef _WIN32
+    if (g_ws_ok) {
+        uint8_t ws[0x20];
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            memcpy(ws, g_ws, sizeof ws);
+        }
+        if (entity_alive(ws)) return true;
+        g_window = nullptr;
+        g_ws_id.store(0, std::memory_order_relaxed);
+        g_ws_ok = false;
+        vp_log("modal: the workspace's window was closed");
+    }
+#endif
     if (g_ws_ok) return true;
     uint8_t h[0x20];
     if (!find_workspace(h)) return false;
