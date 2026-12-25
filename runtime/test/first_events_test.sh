@@ -140,9 +140,9 @@ int main(int argc, char** argv) {
     parse_a(r, (const uint8_t*)hello.data(), hello.size());
     if (!strcmp(argv[1], "ready")) {
         event("INITIAL_GUILD", R"({"id":"100000000000000009","channels":[]})");
-        const bool started = logged(log, "js: plugins started in ");
+        const bool waited = logged(log, "js: INITIAL_GUILD waited ") && !logged(log, " and went on without: ");
         const std::string ready = event("READY", R"({"v":9,"user":{"id":"100000000000000001","username":"alice"},"guilds":[],"session_id":"abc"})");
-        printf("the plugins had started when INITIAL_GUILD went on: %d\nREADY as a plugin changed it: %d\n", started, ready.find("\"changed\":true") != std::string::npos);
+        printf("INITIAL_GUILD waited for the plugins to start: %d\nREADY as a plugin changed it: %d\n", waited, ready.find("\"changed\":true") != std::string::npos);
         counted(1, 40);
     } else if (!strcmp(argv[1], "flood")) {   // more than Cinder keeps
         const std::string pad = ",\"pad\":\"" + std::string(1 << 20, 'x') + "\"}";
@@ -210,7 +210,7 @@ before() { a=$(line "$1"); b=$(line "$2"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" 
 check_ready() {
 says "hooked in: 1 1 1" "what Discord sends and gets is hooked before main()"
 says "asked for everything: 1" "the first sign-in asks for everything"
-says "INITIAL_GUILD went on: 1" "the first event waits for the plugins"
+says "INITIAL_GUILD waited for the plugins to start: 1" "the first event waits for the plugins"
 says "READY as a plugin changed it: 1" "a plugin can change READY"
 [ "$got" = "INITIAL_GUILD READY $(seq -s ' ' 40) asked-for-at-start" ] && r=0 || r=1
 ok $r "each event once, in order ($got)"
