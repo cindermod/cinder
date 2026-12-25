@@ -1184,6 +1184,16 @@ def write_preload(rt, so):
         os.remove(path)
 
 
+def for_runtime(m, phoenix):
+    """vp-symbols.json: the map, and "not_found", what this Cinder looks for on Linux and the map doesn't have. A function
+    in neither is one that Cinder has nothing for on Linux yet (runtime/core/symbols.cpp, core/features.h). "release" is
+    Discord's version number, left out when it can't be read; "version" stays the hash's, which names the map."""
+    import cinder_symbols   # plain data
+    release = phoenix_release(phoenix)
+    return {**m, "not_found": sorted(set(cinder_symbols.declared("l")) - set(m["symbols"])),
+            **({"release": release} if release else {})}
+
+
 def prepare(phoenix, runtime, root, rescan=False, quiet=False):
     """Symbol map, loaded copy of the runtime and the stamp in <root>/runtime. Returns the copy.
     quiet: no notification that Cinder is getting ready."""
@@ -1209,7 +1219,7 @@ def prepare(phoenix, runtime, root, rescan=False, quiet=False):
     os.replace(so + ".new", so)
     write_preload(rt, so)
     with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
-        json.dump(m, f, indent=2)
+        json.dump(for_runtime(m, phoenix), f, indent=2)
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     import linux_maps   # (symbol_map put this folder on sys.path)
     import mapapply
@@ -2757,7 +2767,7 @@ APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "patc
             "patcher/linux_official.py", "patcher/linux_start.py", "libcinder.so", MODULE_LIST)   # (what linux.py starts with; the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_crash linux_desktop linux_discord linux_maps linux_needs linux_official linux_start linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_crash linux_desktop linux_discord linux_features linux_maps linux_needs linux_official linux_start linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "map-refused", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "open-without", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
@@ -3274,8 +3284,9 @@ _OFF_LINE = re.compile(r"\boff\b|not found on this build|not in the symbol map|d
 
 
 def print_health(root):
-    """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp)
-    for hooks and failed lookups, and the lines of the last start's log that turn a part off."""
+    """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp) for hooks, failed
+    lookups and the plugins that can't do all of their work. From a runtime that doesn't say that, or when its hooks
+    stayed out: the lines of the last start's log that turn a part off."""
     when = ""
     try:
         h = json.load(open(os.path.join(root, "health.json")))
@@ -3285,7 +3296,7 @@ def print_health(root):
     if h:
         hooks = [e for e in h.get("entries", []) if e.get("kind") == "hook"]
         bad = [e for e in h.get("entries", []) if not e.get("ok")]
-        print(f"  health     last start {when} on {h.get('build') or '?'}: "
+        print(f"  health     last start {when} on {h.get('release') or h.get('build') or '?'}: "
               f"{sum(1 for e in hooks if e.get('ok'))} of {len(hooks)} hooks on, {len(bad)} lookups or hooks failed")
         for e in bad[:30]:
             print(f"             off: {e.get('kind')} {e.get('name')}: {e.get('why', '')}")
@@ -3293,6 +3304,12 @@ def print_health(root):
             print(f"             ... {len(bad) - 30} more in {os.path.join(root, 'health.json')}")
     else:
         print("  health     no report yet (written when Discord starts with Cinder)")
+    import linux_features
+    said = linux_features.status_lines(h)
+    if said is not None:   # in place of the log's lines, which name no plugin
+        for i, line in enumerate(said):
+            print(f"  {'' if i else 'plugins':<10} {line}")
+        return
     lines = []
     # vpcore.log: what Cinder called it before 1.0.0. An update leaves it there; it is read while there is no new one.
     core_log = "vpcore.log" if not os.path.lexists(os.path.join(root, "cindercore.log")) and os.path.lexists(os.path.join(root, "vpcore.log")) else "cindercore.log"

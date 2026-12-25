@@ -30,6 +30,9 @@ bool cinder_hook(const char* name, void* detour, void** orig);
 constexpr const char* kCinderBaseline = "phoenix-2.0.101321";
 // The Phoenix version of the symbol map ("phoenix-2.0.101321"), "" if unknown.
 const char* cinder_build();
+// Discord's own release number where cinder_build() isn't one ("2.0.20261217224052.105" on Linux, whose map is named after
+// the program's hash). "" when the map doesn't have it: always on Windows and macOS.
+const char* cinder_release();
 bool cinder_is_baseline();
 // True on the baseline build. Elsewhere logs "<what> off: ..." once and returns false.
 bool cinder_offsets_checked(const char* what);

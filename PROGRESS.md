@@ -26,7 +26,7 @@ Last updated: 2026-12-23
 
 ## Plugins
 
-One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
+One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise; [docs/linux-plugins.md](docs/linux-plugins.md) has what each can do on Linux. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
 
 A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only plugins impossible. Cinder has drawn into Phoenix's UI for many such plugins since (CallTimer, ReplyTimestamp, SpotifyControls), so some of these may be worth a second look.
 

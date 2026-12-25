@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/compared_builds.h"
@@ -146,6 +147,7 @@ void start() {
         std::lock_guard<std::mutex> lock(g_mu);
         g_check = check;
     }
+    cinder_feature_says(true);   // no hook: a byte is changed while the plugin is on
     if (cinder_plugin_enabled(kPlugin, false)) set_camp(true);
 }
 

@@ -165,6 +165,7 @@ export default definePlugin({
     name: "GifProviderSwitcher",
     description: "Allows you to use Tenor or Giphy GIF search instead of Klipy",
     authors: [Devs.Lunascape, Devs.Ven],
+    uses: ["image.paint"],
     privacy: [
         { text: "Loads the GIF picker from Tenor or Giphy, and sends them your searches and which GIF you pick.",
           contacts: ["api.tenor.com", "api.giphy.com"] },

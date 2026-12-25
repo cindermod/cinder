@@ -40,7 +40,7 @@ What works on main:
 - Windows, Cinder's own updates (#108, #149, `launcher/updater.py`): the watcher checks every
   6 hours, stages the release in `updates/<version>/`, installs it once no Cinder Discord runs,
   keeps `app.prev` until the new release has started once and rolls back to it when the release
-  cannot patch Discord. Modes auto, notify (default) and off; `update-request.json` for "check
+  cannot patch Discord. Modes auto (the default), notify and off; `update-request.json` for "check
   now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
   it leaves a newer release to the updater, with a request when the new Discord build needs it.
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
@@ -202,9 +202,9 @@ notice and the Updater page, and by `cinder --status` on Linux:
 |---|---|---|
 | `idle` | up to date (or never checked) | Updater page: "Cinder 0.14.0 is up to date (checked 10:00)" |
 | `checking` | reading the manifest | spinner on the page |
-| `available` | a newer release exists; mode `notify`, or not downloaded yet | notice: "Cinder 0.15.0 is available" with Update / Changelog |
+| `available` | a newer release exists; mode `notify`, or not downloaded yet | in `notify` a notice: "Cinder 0.15.0 is available" with Update now |
 | `downloading` | files are being fetched and checked | page shows progress |
-| `staged` | downloaded and verified into `updates/<version>/`; waits until Discord with Cinder is closed, or for Restart | notice: "Cinder 0.15.0 is ready: it installs when you close Discord" with Restart now |
+| `staged` | downloaded and verified into `updates/<version>/`; waits until Discord with Cinder is closed, or for Restart | notice, once for each release: "Cinder 0.15.0 is ready. You don't need to do anything: it installs when you close Discord." with Restart now |
 | `applying` | the applier holds `update.lock` and swaps and patches | nothing (Discord is closed). When Discord opens after it, or somebody opens Discord meanwhile, a small window says "Cinder is putting in its update", and Discord opens with Cinder when it is done. While an installer is at work instead, Discord starts without Cinder this once, with a note saying why |
 | `rollback-pending` | a failed install could not put the previous release back yet (a file in use) | a watcher round starts the staged copy to finish it (after 1 minute, again after 1 minute, then every 30 minutes); checks and installs wait meanwhile; `app` is never missing |
 | `failed` | a check or download failed; `error` says why; retried at the next interval | page shows the error |
@@ -232,17 +232,33 @@ happens next depends on why it failed:
 
 **Windows update settings** (`updates` in `launcher.json`)
 
-- **Notify** (`notify`, default) checks about every six hours. In **Plugins → Updater**,
+- **Automatically update** (`auto`) is the default. It looks for a release about every six hours, downloads it in the
+  background and installs it when Discord with Cinder is closed. A notice says once that it is ready. **Restart now** in it
+  installs at once; nothing needs to be done otherwise.
+- **Notify** (`notify`) looks as often, but downloads nothing by itself. In **Plugins → Updater**,
   **Check for Updates** looks for a release. **Update now** approves the displayed version
   and build for download. Once ready, close Discord with Cinder or choose **Restart** to install.
   A valid signature doesn't change that. While Cinder is paused, regular Discord has no Updater page. A separate window asks
   **Install Cinder [version] now?** A **Yes** applies only to the displayed release, its build
   and the Discord build shown. **No** leaves Cinder paused. Run the installer to update later.
-- **Automatically update** (`auto`) downloads releases in the background and installs them
-  when Discord with Cinder is closed.
 - **Off** (`off`) stops automatic checks for new versions and blocks installation through the Updater page. The watcher
   still reads the release's list every 6 hours, to see whether this Discord build is known not to work (`stop_when_bad`).
   Manual checks and PowerShell’s `-Update` still work.
+
+What counts when nobody chose:
+
+- Without `updates` in the file it is automatic (`mode_now` in `launcher/updater.py`). Nothing but the switch on the Updater page
+  and an editor writes it there, so a `notify` or `off` is somebody's choice and stays.
+- While Cinder is paused for the installed Discord build, the default asks in the separate window, as Notify does. Only an `auto` that
+  is in the file installs then without a question.
+- A value nobody knows counts as `notify`, and so does a `launcher.json` that is damaged: it may have said that, or `off`. The
+  installers write `notify` into the new file when they replace a damaged one. Settings that can't be read right now mean that
+  nothing is installed.
+- Whoever had Cinder before this was the default is told once: "Cinder now updates by itself. You can change that in Plugins → Updater."
+
+Automatic only means that nobody is asked. The signature, the hashes, the versions of Discord a release lists, the wait after a try that
+failed and the limit of 3 tries are the same in every mode. Cinder doesn't look at whether the connection is metered or the PC runs
+on battery.
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
 page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`,
@@ -335,6 +351,9 @@ later or more, without another question. Discord is not opened, and the watcher 
   the downloaded copy, which puts `app` back and starts Discord. Where Windows does not find it
   (another file system, a `discord://` link), the shortcut or link does nothing useful until the next
   sign-in; stock Discord's own `Discord.exe` works, and so does running the installer again.
+  Windows can also write `app.prev` into the shortcut that was clicked. `shortcut.open_app_again`
+  makes such a shortcut open `app\Cinder.exe` again, and names those it can't read or change; Repair and an
+  uninstall know them as Cinder's too.
 - Why not a small starter outside `app` that everything points at: it would move every registered
   path of every install, be one more unsigned program, and need an update of its own. The entry
   exists for a moment during an update and changes nothing else.
@@ -419,8 +438,14 @@ Discord the user starts keeps the handler.
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
 - **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord
   builds), plus updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs (a few seconds after it closed).
-  The launcher and the runtime start it. When Discord's updater has rewritten a `Discord.lnk` that Cinder took over, the
-  installer's Repair takes it over again.
+  The launcher and the runtime start it. In Replace mode it also looks at each `Discord.lnk` that Cinder took over
+  (`install.json` `takeover`), and at the one in the Start menu's Programs folder: Discord makes that one when it starts and there is none,
+  also after the install, or writes over the one that Cinder made (`takeover\start-menu.lnk` is Discord's then).
+  That one only when it starts the Discord in `%LOCALAPPDATA%\Discord` and the Start menu is in `%APPDATA%`: the uninstall looks nowhere else.
+  When the file of one changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
+  opens Cinder again and keeps its icon; Discord's file is saved beside the original in `takeover\`, and goes when the icon is given back.
+  The new icon is made there too and then put in place whole (when the icon is on another drive than Cinder: from a copy beside it). One that points anywhere else
+  stays; one the user pointed at Discord doesn't, as nothing tells it from Discord's (Alongside is for that). A click that finds the regular Discord open does the same, once Discord is in front.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
   `updates\<version>\app\`, starts that copy as `Cinder.exe --apply-update <version>`, and exits
@@ -638,8 +663,9 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   rollback.
 - **On builds where native settings pages are off**: the same information comes as
   a notice (`@api/Notices`, the bar at the top of the window) when a release is available or
-  staged, with "Restart now" and "Changelog" buttons, and a toast after an update went in or was
-  rolled back. `launcher.log` and `update.json` hold the details for bug reports.
+  staged, with "Update now" or "Restart now", and a toast after an update went in or was
+  rolled back. The bar has room for one button, so the changelog is on the page, and the notice says so. The notices come where there is
+  a page, too, but never during a voice call in this Discord: then one comes at the next look after it, every 10 minutes. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,
   `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit(version?, build?)`), the
@@ -651,7 +677,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 2. Launcher: crash-loop fallback, failed-build memo, `discord://` taken back from stock Cinder
    started (Windows).
 3. Patcher: a failed rebuild keeps the last good build.
-4. (Replaced: the installer's Repair takes back `Discord.lnk` files that Discord's updater rewrote.)
+4. Watcher: take back `Discord.lnk` files that the regular Discord rewrote (Replace mode).
 5. Release layout for GitHub (`make_manifest.py --flat`, `notes`, `notes_url`) and the
    interrupted-swap recovery in `install.ps1`.
 6. Self-update: check, stage, applier with rollback, modes, requests (Windows launcher).

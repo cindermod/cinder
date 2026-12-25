@@ -3,7 +3,9 @@
 // Each map given (e.g. an installed vp-symbols.json) is also read with the parser symbols.cpp used
 // before (substring search, kept below as old_*), and every symbol and field must read the same.
 #include "core/symbols.h"
+#include "core/features.h"
 #include "core/health.h"
+#include "core/hook_batch.h"
 #include "core/platform.h"
 #include <MinHook.h>
 #include <cstdarg>
@@ -31,9 +33,10 @@ bool cinder_exe_readable(const void* p, size_t n) {
 // health.cpp's writer: no data folder, so nothing is written.
 plat::fs::path plat::data_dir() { return {}; }
 bool plat::write_file_atomic(const plat::fs::path&, const std::string&, int64_t*) { return false; }
+static void* g_no_hook = nullptr;   // a function whose hook can't be written
 #ifdef __APPLE__   // platform/mac/include/MinHook.h: plain void*, no calling convention
 MH_STATUS MH_CreateHook(void*, void*, void**) { return MH_OK; }
-MH_STATUS MH_EnableHook(void*) { return MH_OK; }
+MH_STATUS MH_EnableHook(void* t) { return t == g_no_hook ? MH_ERROR_MEMORY_PROTECT : MH_OK; }
 MH_STATUS MH_DisableHook(void*) { return MH_OK; }
 MH_STATUS MH_QueueEnableHook(void*) { return MH_OK; }
 MH_STATUS MH_QueueDisableHook(void*) { return MH_OK; }
@@ -41,7 +44,7 @@ MH_STATUS MH_ApplyQueued(void) { return MH_OK; }
 const char* MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 #else
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
-MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_EnableHook(LPVOID t) { return t == g_no_hook ? MH_ERROR_MEMORY_PROTECT : MH_OK; }
 MH_STATUS WINAPI MH_DisableHook(LPVOID) { return MH_OK; }
 MH_STATUS WINAPI MH_QueueEnableHook(LPVOID) { return MH_OK; }
 MH_STATUS WINAPI MH_QueueDisableHook(LPVOID) { return MH_OK; }
@@ -134,7 +137,7 @@ int main(int argc, char** argv) {
                     "no_head": {"rva": 32},
                     "zero": {"rva": 0, "head": "55"},
                     "odd": {"rva": 16, "head": "554"}}})", g_image);
-    CHECK(std::string(cinder_build()) == "phoenix-2.0.999");
+    CHECK(std::string(cinder_build()) == "phoenix-2.0.999" && !*cinder_release());
     CHECK(cinder_symbol("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol_opt("ui_div") == g_image + 0x10);
     CHECK(cinder_symbol("moved") == nullptr);               // bytes differ on this build
@@ -166,6 +169,41 @@ int main(int argc, char** argv) {
         CHECK(h["off"].get<int>() >= 4);
     }
     CHECK(!cinder_is_baseline());
+    // Which part lost what (core/features.h). A map without "not_found" (Windows, macOS): everything counts as looked for.
+    {
+        auto want = [](const char* id) {
+            const auto s = cinder_features::states()[id];
+            return s.state + ": " + s.why;
+        };
+        CHECK(cinder_feature_try("text.dmRow", [] { return cinder_hook("ui_div", nullptr, nullptr); }) && want("text.dmRow") == "yes: ");
+        CHECK(cinder_feature_try("hook.PinDMs", [] { cinder_enable_hook(cinder_symbol_opt("ui_div")); }) && want("hook.PinDMs") == "yes: ");
+        // a hook that is only queued counts until the batch couldn't write it
+        cinder_hooks_begin("test");
+        cinder_feature_try("text.memberRow", [] { return cinder_enable_hook(g_image + 0x20, "row") == MH_OK; });
+        g_no_hook = g_image + 0x20;
+        CHECK(want("text.memberRow") == "yes: " && cinder_hooks_apply() == 0);
+        CHECK(want("text.memberRow") == "missing: its hook could not be put in" && cinder_hook_not_in(g_no_hook));
+        g_no_hook = nullptr;
+        cinder_feature_try("toast", [] { return cinder_symbol_opt("absent") && cinder_symbol("moved"); });
+        CHECK(want("toast") == "missing: not found: absent");
+        cinder_feature_try("toast", [] { return cinder_symbol_opt("moved") != nullptr; });   // there, but another function
+        CHECK(want("toast") == "missing: not found: moved");
+        CHECK(!nlohmann::json::parse(cinder_health_json()).contains("release"));
+        const std::string text = R"({"release": "2.0.20261217224052.105", "symbols": {"moved": {"rva": 16, "head": "90909090"}}, "not_found": ["sought", 5]})";
+        cinder_symbols_load(text, g_image);
+        cinder_feature_try("a", [] { return cinder_symbol_opt("sought") && cinder_symbol_opt("x"); });
+        cinder_feature_try("b", [] { return cinder_symbol_opt("unsought") != nullptr; });
+        cinder_feature_try("c", [] { return cinder_symbol_opt("moved") != nullptr; });
+        CHECK(want("a") == "missing: not found: sought" && want("b") == "no: not looked for on this platform: unsought" && want("c") == "missing: not found: moved");
+        nlohmann::json h = nlohmann::json::parse(cinder_health_json());
+        CHECK(std::string(cinder_release()) == "2.0.20261217224052.105" && h["release"] == cinder_release());
+        CHECK(h["features"]["b"] == (nlohmann::json{{"state", "no"}, {"why", "not looked for on this platform: unsought"}}));
+        CHECK(h["features"]["text.dmRow"] == (nlohmann::json{{"state", "yes"}}) && !h.contains("plugins"));
+        cinder_health_plugins("{");   // not a list: nothing
+        CHECK(!nlohmann::json::parse(cinder_health_json()).contains("plugins"));
+        cinder_health_plugins(R"([{"name": "PinDMs", "on": true, "off": "x"}])");
+        CHECK(nlohmann::json::parse(cinder_health_json())["plugins"][0]["name"] == "PinDMs");
+    }
     // A name that is only a field, written before the symbols: the old parser found the field's
     // name, then took the next symbol's "rva" and "head" as its own.
     const char* clash = R"({"fields": {"only_field": 5}, "symbols": {"y": {"rva": 16, "head": "55"}}})";
@@ -185,7 +223,7 @@ int main(int argc, char** argv) {
     // Not JSON: no symbols, no crash.
     cinder_symbols_load("{\"symbols\": {\"a\": ", g_image);
     CHECK(cinder_symbol_opt("a") == nullptr);
-    CHECK(*cinder_build() == 0);
+    CHECK(*cinder_build() == 0 && !*cinder_release());
 #ifdef __linux__
     CHECK(cinder_symbol_opt("rust_dealloc") != nullptr);    // built in on Linux, never in the map
     // A map from another build: an rva past the image's end is refused before its head is read.

@@ -103,7 +103,7 @@ GROUPS = [
         ("ui_child_any", "wlm", ""),
         ("ui_child_button", "wlm", ""),
         ("ui_child_text_input", "wlm", ""),
-        ("ui_child_switch", "m", ""),                  # no runtime lookup
+        ("ui_child_switch", "wm", ""),                 # Windows: only where a build has no ui_switch_row
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
         ("ui_deferred_into_any", "wm", ""),
