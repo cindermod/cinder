@@ -3911,6 +3911,22 @@ def _ui_site(name):
     return find
 
 
+def sym_ui_site_rail_item(img):
+    """The server list's item builder on Windows. On canary 2.0.102219 it no longer has a Location in
+    rail/pending.rs (that part is in functions of its own); its other two and its id still name one
+    function, which takes the same eight arguments."""
+    try:
+        return _ui_site("ui_site_rail_item")(img)
+    except PatchError as e:
+        first = e
+    locs, text = _UI_SITES["ui_site_rail_item"]
+    parts = [_crate_location_funcs(img, crate, path) for crate, path in locs]
+    hits = _string_funcs(img, text) & parts[0] & parts[1]
+    if len(hits) != 1 or not parts[2] or _stack_args(img, min(hits)) != 8:
+        raise PatchError(f"{first}; without rail/pending.rs: {[hex(f) for f in sorted(hits)]}")
+    return hits.pop()
+
+
 def sym_ui_site_settings_footer(img):
     """The settings footer on Windows. Where the function with its id is no longer the footer itself
     (canary 2.0.102219: a builder with eight arguments, which hands back a node), the footer is the
@@ -9296,6 +9312,7 @@ for _name in ("new_node", "add_cached", "keyed_element"):
     SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
+SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item

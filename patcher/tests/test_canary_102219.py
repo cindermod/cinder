@@ -221,3 +221,24 @@ def test_the_spacing_scale_without_the_row(monkeypatch, text, called, at):
             P.sym_ui_spacing(img)
     else:
         assert P.sym_ui_spacing(img) == 0x1000 + at
+
+
+# ---- the server list's item builder without rail/pending.rs
+
+@pytest.mark.parametrize("found, pending, args, fine", [
+    ({"rail-home": {1, 2}, "rail.rs": {1, 3}, "rail/items.rs": {1, 2}}, {9}, 8, True),
+    ({"rail-home": {1, 2}, "rail.rs": {1, 2}, "rail/items.rs": {1, 2}}, {9}, 8, False),   # two of them
+    ({"rail-home": {1}, "rail.rs": {3}, "rail/items.rs": {1}}, {9}, 8, False),            # none
+    ({"rail-home": {1}, "rail.rs": {1}, "rail/items.rs": {1}}, set(), 8, False),          # that file is gone from the build
+    ({"rail-home": {1}, "rail.rs": {1}, "rail/items.rs": {1}}, {9}, 7, False),
+    ({"rail-home": {1, 2}, "rail.rs": {1, 2}, "rail/items.rs": {1, 2}}, {1}, 7, True),    # as before: all three
+])
+def test_the_server_lists_items(monkeypatch, found, pending, args, fine):
+    monkeypatch.setattr(P, "_string_funcs", lambda img, text: set(found[text]))
+    monkeypatch.setattr(P, "_crate_location_funcs", lambda img, crate, path: set(found.get(path, pending)))
+    monkeypatch.setattr(P, "_stack_args", lambda img, f: args)
+    if fine:
+        assert P.sym_ui_site_rail_item(None) == 1
+    else:
+        with pytest.raises(P.PatchError, match="ui_site_rail_item"):
+            P.sym_ui_site_rail_item(None)
