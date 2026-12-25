@@ -17,6 +17,7 @@ SLOW = 180      # seconds: a busy computer can take a minute to start one proces
 def add_line(path, line):
     """Adds it at the end of a file that other starts add to at the same moment. Windows looks for the end and writes there in two
     steps, so without the lock one of them writes over the other's line. (The byte that is locked is far behind what anybody reads.)"""
+    assert sys.platform == "win32"      # (for the type check, which reads this as on Linux)
     import msvcrt
     end = time.monotonic() + SLOW
     with open(path, "a", encoding="utf-8") as f:
