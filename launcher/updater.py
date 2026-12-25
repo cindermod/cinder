@@ -1622,6 +1622,22 @@ def open_discord(app_exe, start):
     return False
 
 
+def icons_back(paths):
+    """A click while app\\ was missing (an update between its two renames) made Windows write app.prev into that shortcut. Now
+    that app\\ is there it opens that again (shortcut.open_app_again). Returns [(path, why)] for those that may still open
+    app.prev. It never raises. A desktop folder can be slow, so nobody may wait for this (cinder.after_install)."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import shortcut     # (here: Linux has this file without that one)
+        left = shortcut.open_app_again(paths.home)
+    except Exception as e:
+        left = [("Cinder's icons", f"{type(e).__name__}: {e}")]
+    for path, why in left:
+        _warn("%s may still open the Cinder from before the update: %s", path, why)
+    return left
+
+
 def put_back(paths, version, *, start, wait=None, restart=False, clicks=lambda: (), not_opened=lambda: None):
     """The downloaded copy, started by the RunOnce entry (way_back) or by a Cinder.exe that was
     started from app.prev (leave_prev). app\\ there: whatever happened since (the swap finished, an
@@ -2044,7 +2060,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart: 
             start(app_exe, ["--watch"])
         except OSError as e:   # (Discord's own start starts one too)
             _warn("could not start %s to watch: %s", app_exe, e)
-        if (restart() if callable(restart) else restart) and not discord_open and not open_discord(app_exe, start):
+        wanted = (restart() if callable(restart) else restart) and not discord_open
+        if wanted and not open_discord(app_exe, start):
             not_opened()
 
 
@@ -2318,7 +2335,8 @@ def clean_stages(paths, *, validate=staged_latest, intact=_intact):
 
 def confirmed(paths):
     """The new release started Discord and it lasted: app.prev is no longer needed. Only for the
-    install that asked (last ok, that release in app\\, no install under way)."""
+    install that asked (last ok, that release in app\\, no install under way). While an icon may still open app.prev, that
+    stays until the next update: its Cinder.exe starts the one in app\\ (leave_prev)."""
     have = parse_version(installed_build(paths))
 
     def take(st):
@@ -2330,8 +2348,9 @@ def confirmed(paths):
         build = installed_build(paths)
         if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
             set_installed(paths, build)
-        for folder in (paths.prev, paths.app + ".failed"):
-            _set_aside_later(paths, folder)
+        if not icons_back(paths):
+            _set_aside_later(paths, paths.prev)
+        _set_aside_later(paths, paths.app + ".failed")
 
         def tell(st):   # (the Updater page says so with the result of this update, and no longer after the next one)
             _remember(st)

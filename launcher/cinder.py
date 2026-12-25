@@ -57,7 +57,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
-import argparse, calendar, contextlib, gc, io, json, logging, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
+import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
 from typing import Any, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,6 +65,8 @@ REPO = os.path.dirname(HERE)
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
+import keep  # noqa: E402  (backups: written once, never over another)
+import shortcut  # noqa: E402  (Windows' .lnk files)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
@@ -88,6 +90,7 @@ CHANNEL = "stable"
 DISCORD_SOURCE = buildinfo.DEFAULT_SOURCE   # Discord's own install of CHANNEL
 LNK_NAME = "Cinder"                         # Start Menu name: "Cinder PTB", "Cinder Canary"
 LINK_SECS = 15      # seconds that Discord may take to register discord:// after its start (after_stock)
+LINK_LOOKS = (5, 15, 30)   # seconds after a start with Cinder: Discord has discord:// soon, and a restart of Windows must not find it there
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
 SETTLE_SECS = 1     # a Discord that ends sooner was not opened (open_discord)
 SLOW_CHECK = 2      # seconds that the look at the build may take before a window says that Discord is starting (usually 1 to 1.5, right after Windows started 4)
@@ -291,7 +294,7 @@ def _read_json(path, encoding="utf-8"):
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
     "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
-    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none" (update_opens), "applier_says": pid (say_not_opened)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
+    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none" (update_opens), "applier_says": pid (after_install)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
     return _whole_state(_read_json(path or STATE_PATH)[0])
 
 
@@ -1073,22 +1076,8 @@ def install_shortcut(source, out):
 
 def programs_dir():
     """The user's Start Menu Programs folder (FOLDERID_Programs; it can be redirected)."""
-    try:
-        import ctypes, uuid
-        from ctypes import wintypes
-        fid = uuid.UUID("{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}")   # FOLDERID_Programs
-        guid = (ctypes.c_byte * 16).from_buffer_copy(fid.bytes_le)
-        out = ctypes.c_wchar_p()
-        get = ctypes.windll.shell32.SHGetKnownFolderPath
-        get.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
-        if get(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0 and out.value:
-            path = out.value
-            ctypes.windll.ole32.CoTaskMemFree(out)
-            return path
-    except (OSError, AttributeError, ValueError):
-        pass
-    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
-                        "Microsoft", "Windows", "Start Menu", "Programs")
+    return shortcut.known_folder(shortcut.PROGRAMS) or os.path.join(
+        os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"), "Microsoft", "Windows", "Start Menu", "Programs")
 
 
 RETRY_NAME = "Cinder (try again).lnk"
@@ -1598,8 +1587,15 @@ def open_discord(a, exe, first=None):
 
     def shown():
         t.join()
-        p, end = result.get("p"), time.monotonic() + SHOW_SECS
-        while p and p is not STAYED and p.poll() is None and time.monotonic() < end and not has_window({p.pid, *discord_procs(a)}):
+        p, begun, looks = result.get("p"), time.monotonic(), [*LINK_LOOKS]
+        while p and p is not STAYED and p.poll() is None and time.monotonic() - begun < SHOW_SECS and not has_window({p.pid, *discord_procs(a)}):
+            if looks and time.monotonic() - begun >= looks[0]:      # as in wait_with_links, which only begins after this
+                looks.pop(0)
+                try:
+                    if not is_stock(a, exe):    # (that one's link: take_links_back)
+                        reassert_url_handler(load_config())
+                except Exception as e:      # (the window stays until Discord's is there)
+                    log.warning("discord:// was not looked at: %s: %s", type(e).__name__, e)
             time.sleep(0.2)
     gc.collect()   # (an earlier window's remains, as in wait_here: not on that thread)
     t = threading.Thread(target=work, daemon=True)
@@ -2072,6 +2068,17 @@ def ask_crash_fallback(a, ver, count):
         f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
+def wait_with_links(proc, secs):
+    """proc.wait(timeout=secs), with discord:// put back at LINK_LOOKS on the way (main() does it once more at the end)."""
+    waited = 0
+    for at in (t for t in LINK_LOOKS if t < secs):
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return proc.wait(timeout=at - waited)
+        waited = at
+        reassert_url_handler(load_config())     # (settings that can't be read name no handler: nothing is done)
+    return proc.wait(timeout=secs - waited)
+
+
 def confirm_start(started, a, secs=CONFIRM_SECS):
     """Watch the Discord launch() started, outside the launcher lock. Still running after `secs`:
     a good start. Gone without a crash code: an ordinary exit. Both clear the crash count (a kill,
@@ -2083,7 +2090,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
     rc = None
     while proc is not None:
         try:
-            rc = proc.wait(timeout=secs)
+            rc = wait_with_links(proc, secs)
         except subprocess.TimeoutExpired:
             if update_state(lambda st: st["crashes"].pop(key, None)):
                 log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
@@ -2093,7 +2100,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             if buildinfo.FROZEN and not a.gate_only:   # (that Discord runs without Cinder's runtime)
                 install_works()
             if buildinfo.FROZEN and updater.confirmed(updater.Paths(CINDER_HOME)):
-                log.info("the new Cinder release started Discord: the previous one (app.prev) is removed")
+                stays = os.path.isdir(updater.Paths(CINDER_HOME).prev)
+                log.info("the new Cinder release started Discord: the previous one (app.prev) %s", "stays for now" if stays else "is removed")
             return None
         if (rc & 0xFFFFFFFF) in KILLED_EXITS:
             log.info("Discord was ended (exit 0x%08x) within %d s; crash count unchanged", rc & 0xFFFFFFFF, secs)
@@ -2567,12 +2575,14 @@ def watch_rounds(a):
                 woke = idle(a.interval, closes=closes)
                 continue
             settings_read(a, cfg)
+            reassert_url_handler(cfg)   # (a Discord that was started without the launcher took discord:// too)
             if woke in ("restart", "closed"):   # only the update: Discord is about to close or has closed, nothing else changed
                 again, woke = woke == "restart", None
                 if buildinfo.FROZEN and update_round(a, cfg, pick_build(a.source, cfg)) == "exit":
                     return "update"
                 woke = idle(a.interval, closes=closes if again else None)   # (once: the next one is a whole round)
                 continue
+            icons_again(a)
             name = pick_build(a.source, cfg)
             waits = time.monotonic() < next_at.get(name, 0)
             if name and name not in asked and not waits and cfg.get("check_update") and \
@@ -2791,19 +2801,20 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     """Replace mode (launcher.json url_handler): Discord registers discord:// (command and icon) to
     its own exe whenever it starts, and Cinder's build is a Discord.exe under Cinder\\builds, so the
     handler drifts to that copy (which goes away with the next Discord update or an uninstall). Put
-    Cinder's back, but only over a value that points into Cinder's folder: one written by Discord's
-    own install stays, unless stock_dirs names it (stock Discord that Cinder itself started, while
-    a build is paused or falls back: Cinder.exe starts stock for links then too). Returns the
-    subkeys it rewrote."""
+    Cinder's back, but only over a value that points into this Cinder's folder: that of the Cinder for PTB
+    or Canary (Cinder\\ptb, Cinder\\canary) stays, and so does one written by Discord's own install,
+    unless stock_dirs names it (stock Discord that Cinder itself started, while a build is paused or
+    falls back: Cinder.exe starts stock for links then too). Returns the subkeys it rewrote."""
     # folder paths ending in a separator: "...\\Discord\\" must not match "...\\DiscordPTB\\"
     ours = [os.path.normcase(os.path.abspath(d)).lower().rstrip("\\/") + "\\" for d in [home or CINDER_HOME, *stock_dirs] if d]
+    others = [ours[0] + ch + "\\" for ch in ("ptb", "canary")]
     done = []
     for sub, want in (("shell\\open\\command", cfg.get("url_handler")), ("DefaultIcon", cfg.get("url_icon"))):
         if not isinstance(want, str) or not want:
             continue
         try:
             now = read(sub)
-            if now and now != want and any(d in now.lower() for d in ours):
+            if isinstance(now, str) and now != want and any(d in now.lower() for d in ours) and not any(d in now.lower() for d in others):
                 write(sub, want)
                 done.append(sub)
         except OSError as e:
@@ -2811,6 +2822,140 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     if done:
         log.info("discord:// pointed at a Cinder build again: set back to %s", cfg.get("url_handler"))
     return done
+
+
+MENU_SAVED = "start-menu.lnk"
+
+
+def menu_icon():
+    """Discord's icon in the Start menu, where install.ps1 looks for it (Menu-Icon)."""
+    return os.path.join(os.environ.get("APPDATA") or "", "Microsoft", "Windows", "Start Menu", "Programs", "Discord.lnk")
+
+
+def taken_shortcuts(record):
+    """[(Discord.lnk path, where Discord's is saved)] for a Replace install: what it took over (install.json "takeover"), and the one
+    in the Start menu, which Discord makes when it starts and there is none. Discord can do that after the install, or write over the one
+    that Cinder made; then the record has no backup of it. install.ps1 (Restore-EntryPoints) gives it back by the name MENU_SAVED, but only
+    looks in %APPDATA%'s Start menu: a redirected one is left alone."""
+    if record.get("mode") != "Replace" or not isinstance(record.get("takeover"), list) or not record["takeover"]:
+        return []
+    out = [(t["path"], t["backup"]) for t in record["takeover"] if isinstance(t, dict) and t.get("kind") == "shortcut"
+           and isinstance(t.get("path"), str) and isinstance(t.get("backup"), str) and t["backup"]]
+    menu = os.path.join(programs_dir(), "Discord.lnk")
+    if CHANNEL == "stable" and ntpath.normcase(menu) == ntpath.normcase(menu_icon()) and ntpath.normcase(menu) not in [ntpath.normcase(path) for path, _ in out]:
+        out.append((menu, os.path.join(CINDER_HOME, "takeover", MENU_SAVED)))
+    return out
+
+
+def _file_sha(path):
+    try:
+        return buildinfo.sha256_file(path)
+    except OSError:
+        return None
+
+
+def _read_lnk(path):
+    """{"target", "args", "icon"} of a .lnk, or None: it can't be read, or it names no file."""
+    try:
+        info = shortcut.read(path)
+    except OSError:
+        return None
+    return info if info["target"] else None
+
+
+_LNK_RETRY = {}   # path -> (file SHA-256, failed tries, next try): a shortcut that cannot be read or written
+
+
+def _lnk_failed(path, digest, now):
+    """Back off: 2 minutes, doubling up to 6 hours, for this file (a changed file is tried at once)."""
+    r = _LNK_RETRY.get(path)
+    n = r[1] + 1 if r and r[0] == digest else 1
+    _LNK_RETRY[path] = (digest, n, now + min(120 * 2 ** (n - 1), 6 * 3600))
+
+
+def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.change, sha=_file_sha, state_path=None, now=None):
+    """Replace: the regular Discord writes its Discord.lnk again when it starts, and the user's usual icon then opens Discord
+    without Cinder. Each one of taken_shortcuts (record(): install.json now) is looked at when its file changed since
+    Cinder last saw it. One that starts Discord itself (a target in stock_dirs) opens Cinder again and keeps its icon. Discord's
+    file is saved first, beside the original that the uninstall puts back; without that nothing is changed. The new icon is made
+    in that folder too and then put in place as a whole, so a Cinder that is ended halfway leaves Discord's. One that points
+    anywhere else is the user's and stays. Returns the paths taken back. The paths are Windows' (ntpath) whatever runs this."""
+    entries = taken_shortcuts(record())
+    if not entries:
+        return []
+
+    def inside(folders):
+        return tuple(ntpath.normcase(ntpath.abspath(d)).rstrip("\\/") + "\\" for d in folders if d)
+
+    dirs, own = inside(stock_dirs), inside([DISCORD_SOURCE])
+    # (the installer makes Discord's icon in the Start menu read-only, so that Discord doesn't change it, and notes that)
+    locked = {ntpath.normcase(t["path"]) for t in record().get("takeover") or [] if isinstance(t, dict) and t.get("locked") is True and isinstance(t.get("path"), str)}
+    locked.add(ntpath.normcase(menu_icon()))
+    seen = load_state(state_path).get("shortcuts")
+    seen = dict(seen) if isinstance(seen, dict) else {}
+    done, before = [], dict(seen)
+    now = time.time() if now is None else now
+    for path, backup in entries:
+        digest = sha(path)
+        failed = _LNK_RETRY.get(path)
+        if digest is None or seen.get(path) == digest or failed and failed[0] == digest and now < failed[2]:
+            continue
+        log.info("%s is new or changed: looking at what it opens", path)     # (first: if Windows' own code ends Cinder here, this is the last line)
+        info = read(path)
+        if not info or not info.get("target"):      # (locked or half-written: not seen, so it is looked at again)
+            _lnk_failed(path, digest, now)
+            continue
+        _LNK_RETRY.pop(path, None)
+        # (the uninstall gives the one that no backup is recorded for to the Discord in its usual folder: only that one's is taken)
+        if not ntpath.normcase(ntpath.abspath(info["target"])).startswith(own if os.path.basename(backup) == MENU_SAVED else dirs):
+            seen[path] = digest
+            continue
+
+        def ours():
+            """Reading took a while: an installer or uninstaller, another Cinder or the user can have been there since."""
+            return sha(path) == digest and os.path.isfile(exe) and \
+                not os.path.exists(os.path.join(os.path.dirname(exe), "install-unfinished")) and \
+                (path, backup) in taken_shortcuts(record())
+        seen.pop(path, None)    # (the next look reads the file that is there then, and notes that)
+        folder, name = os.path.split(backup)
+        new = os.path.join(folder, f"{name}.new-{os.getpid()}")     # (install.ps1 Remove-Later knows these names and keep's)
+        icon = info.get("icon") or ""
+        try:
+            if not ours():
+                continue
+            try:
+                shutil.copyfile(keep.keep(path, folder, name), new)
+                write(new, exe, os.path.dirname(exe), "Discord with Cinder", f"{info['target']},0" if not icon or icon.startswith(",") else icon)
+                if not ours():
+                    continue
+                shortcut.put(new, path, ours)
+                if ntpath.normcase(path) in locked:
+                    with contextlib.suppress(OSError):
+                        os.chmod(path, stat.S_IREAD)
+            finally:
+                if os.path.lexists(new):
+                    os.remove(new)
+        except OSError as e:      # (no right to write there, say: not every round)
+            _lnk_failed(path, digest, now)
+            log.warning("could not take %s back: %s", path, e)
+            continue
+        log.info("%s opened Discord without Cinder: it opens Cinder again", path)
+        done.append(path)
+    if seen != before:
+        update_state(lambda st: st.__setitem__("shortcuts", seen), state_path)
+    return done
+
+
+def icons_again(a):
+    """retake_shortcuts for the installed Cinder. Whatever goes wrong with an icon stops nothing else."""
+    if not buildinfo.FROZEN:
+        return
+    try:
+        exe = os.path.join(CINDER_HOME, "app", "Cinder.exe")     # (this one can run from app.prev, which an update deletes)
+        if os.path.isfile(exe):
+            retake_shortcuts(lambda: load_config(RECORD_PATH), exe, [a.source, DISCORD_SOURCE])
+    except Exception:
+        log.warning("Discord's shortcuts: %s", traceback.format_exc())
 
 
 def installing_now(a):
@@ -2879,7 +3024,7 @@ def update_opens(a, paths):
         while found := installers(paths):
             pids, exe = found
             st = load_state()
-            if pids == [st.get("applier_says")]:     # (it is done, and only its message is still open)
+            if pids == [st.get("applier_says")]:     # (it is done, and only its message is still open, or it looks at the icons)
                 return None
             if st.get("applier") in pids and not 0 <= time.time() - (st.get("applier_at") or 0) < HANG_SECS:
                 log.warning("the update has been going in for more than %d minutes: not waiting for it", HANG_SECS // 60)
@@ -2997,15 +3142,19 @@ def leave_prev(a, argv):
 
 
 NOT_OPENED = "Discord didn't open. Please click its icon again."
-SAYS_SECS = 600     # that message closes by itself after this long: its program is the copy that installs updates
+SAYS_SECS = 600     # that message closes by itself after this long, and the icons get no longer: this program is the copy that installs updates
 
 
-def say_not_opened(a):
-    """After an install or a way back that a click waited for: Discord didn't open. A new click doesn't wait for this program,
-    which is still there while its message is open (update_opens)."""
+def after_install(a, paths, refused):
+    """After an install or a way back, with its window gone and Discord started: the icons are put right (updater.icons_back), and
+    beside that a message says so when Windows refused Discord's start. A new click waits for neither (update_opens)."""
     update_state(lambda st: st.__setitem__("applier_says", os.getpid()))
     try:
-        message_box(NOT_OPENED + a.log_details, MB_OK | MB_ICONERROR, timeout=SAYS_SECS)
+        icons = threading.Thread(target=updater.icons_back, args=(paths,), daemon=True)
+        icons.start()
+        if refused:
+            message_box(NOT_OPENED + a.log_details, MB_OK | MB_ICONERROR, timeout=SAYS_SECS)
+        icons.join(SAYS_SECS)
     finally:
         update_state(lambda st: st.get("applier_says") == os.getpid() and st.pop("applier_says"))
 
@@ -3014,10 +3163,14 @@ def apply_update(a):
     """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher (with
     --if-missing: by the RunOnce entry of a swap that was cut short)."""
     paths = updater_paths(a, a.discord_build)
+    refused = []
     if a.if_missing:
-        return updater.put_back(paths, a.apply_update, start=start_detached, restart=a.restart,
-                                wait=lambda: updater.wait_pid(a.wait_pid), clicks=waiting_clicks,
-                                not_opened=lambda: say_not_opened(a))
+        try:
+            return updater.put_back(paths, a.apply_update, start=start_detached, restart=a.restart,
+                                    wait=lambda: updater.wait_pid(a.wait_pid), clicks=waiting_clicks,
+                                    not_opened=lambda: refused.append(True))
+        finally:
+            after_install(a, paths, refused)
     run = lambda cmd: subprocess.call(cmd, creationflags=0x00004000 | 0x08000000, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       timeout=updater.BUILD_TIMEOUT)   # killed and counted as a failure
@@ -3039,7 +3192,6 @@ def apply_update(a):
             st.pop(k, None)
         st.update(applier=os.getpid(), applier_at=time.time())
     update_state(starts)
-    refused = []
     try:
         return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
                                                         wait=lambda: updater.wait_pid(a.wait_pid), restart=opens,
@@ -3047,8 +3199,7 @@ def apply_update(a):
                                                         not_opened=lambda: refused.append(True)),
                            UPDATE_TITLE, UPDATE_TEXT, UPDATE_QUIET, wanted=lambda: a.restart or wished(load_state()))
     finally:
-        if refused:     # (once the window is gone, and also when the install itself failed with an error)
-            say_not_opened(a)
+        after_install(a, paths, refused)     # (once the window is gone, and also when the install itself failed with an error)
 
 
 def config_app_access(cfg):
@@ -3409,6 +3560,7 @@ def main(argv=None):
         if a.watch:
             return watch(a)
         if regular_open(a):
+            icons_again(a)      # (Discord is there: this click has had its answer)
             return 0
         a.was_open, a.began = discord_exe(a) is not None, time.time()
         if not a.build_only and installing_now(a):
