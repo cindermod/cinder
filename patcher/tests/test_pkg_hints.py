@@ -4,7 +4,7 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import hashlib, os, re, subprocess, sys, tempfile, unittest
+import hashlib, os, re, shutil, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -146,6 +146,19 @@ def test_brotli_only_when_a_download_has_no_other_decoder():
     for want, tools, miss in cases:
         with tempfile.TemporaryDirectory() as t:
             assert preflight_miss(t, want, **tools) == miss, (want, tools)
+
+
+def test_the_same_file_is_known_without_cmp():
+    """Fedora's and Arch's small systems have no cmp: the user's own `discord` was then never saved and the install failed."""
+    with tempfile.TemporaryDirectory() as t:
+        path = fake_tools(t)
+        os.symlink(shutil.which("sha256sum") or shutil.which("shasum") or "none", os.path.join(path, "sha256sum"))
+        for name, text in (("a", "one"), ("b", "one"), ("c", "two")):
+            with open(os.path.join(t, name), "w") as f:
+                f.write(text)
+        out = install_sh(path, f"sha_cmd=sha256sum; cd '{t}'; for f in a b c none; do keep_same a $f && echo $f; keep_same none $f && echo no; done; "
+                               "sha_cmd=; keep_same a b && echo b; keep_same a c && echo no; sha_cmd=true; keep_same a b && echo no; :")
+        assert out == "a\nb\nb\n", out
 
 
 def test_a_late_discord_download_checks_for_brotli_first():

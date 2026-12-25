@@ -58,7 +58,7 @@ def unusable_data_home():
     install.sh's detect_system agrees."""
     xdg = os.environ.get("XDG_DATA_HOME") or ""
     own = tuple(os.path.expanduser(p) for p in ("~/snap/", "~/.var/app/"))
-    return xdg if xdg and (not xdg.startswith("/") or xdg.startswith(own)) else ""
+    return xdg if xdg and (not os.path.isabs(xdg) or xdg.startswith(own)) else ""
 
 
 def data_home():
@@ -202,6 +202,8 @@ def default_handler():
 def note_default(conf, is_cinders):
     """Keeps who opened discord:// links before Cinder in conf. is_cinders(name): is that entry Cinder's?"""
     now = default_handler()
+    if conf.get("links_before") and re.fullmatch(r"com\.discord\..*url-handler\.desktop", now):
+        return   # (Discord writes its own handler at every start, also over Cinder's: nobody chose that one)
     if now and not is_cinders(now):
         conf["links_before"] = now
 
