@@ -145,13 +145,14 @@ export function deleteGuild(id: string) {
     syncGuilds();
 }
 
-// Cinder: the open server comes before Discord has said who you are: there is no list to write yet (in all three).
-// And a server in an outage keeps the entry it had, if need be the saved one: at the sign-in Discord sends only its id.
-// Else it would be missing in the list, and a removal later on not told.
+// Cinder: the open server comes before Discord has said who you are, and until then there is no list to write (in all three).
+// A server in an outage keeps the entry it had, after a start the saved one: at the sign-in Discord sends only its id. Without
+// the entry a removal later on would not be told.
 export async function syncGuilds() {
     const me = UserStore.getCurrentUser()?.id;
     if (!me) return;
-    const saved = GuildAvailabilityStore.totalUnavailableGuilds ? await DataStore.get<typeof guilds>(guildsKey()) : undefined;
+    const notKnown = GuildAvailabilityStore.unavailableGuilds.some(id => !guilds.has(id));
+    const saved = notKnown ? await DataStore.get<typeof guilds>(guildsKey()) : undefined;
     if (UserStore.getCurrentUser()?.id !== me) return;
     const unavailable = GuildAvailabilityStore.unavailableGuilds.map(id => guilds.get(id) ?? saved?.get(id));
     guilds.clear();
