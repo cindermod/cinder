@@ -28,6 +28,12 @@ The addresses come from `patcher/phxpatch.py`:
   `modal_close`, `context_menu_open` through Phoenix's workspace hook table;
   `modal_opts_vtable_lea`; `chat_pane_type_id`; `theme_tokens_json`).
 - **A check only** `client_mods_false`: not used by the runtime. update.py prints a WARNING if it isn't found.
+- **Discord's own elements for people** (`patcher/look_elements.py`: `look_*`, Windows): the avatar and the display name that
+  `runtime/ui/user_look.cpp` puts into Cinder's trees. The runtime writes fields into them, so an address alone isn't enough: the
+  whole constructor, the setters and what the render reads have to be those of one known layout. The map gets the size of the struct
+  (`look_avatar_size`, `look_name_size`), and `runtime/ui/user_look_layout.h` has the offsets for each size. After an update that changed
+  one of them the finder refuses it, people stand still in Cinder's windows, and nothing else is lost. For a new layout, add its
+  constructor and offsets to both files (`patcher/tests/test_look_elements.py` compares them).
 
 ## Adding a symbol
 
