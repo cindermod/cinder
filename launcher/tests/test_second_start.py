@@ -522,6 +522,58 @@ def test_a_slow_start_of_discord_has_a_window_that_only_watches(w, window):
     assert len(w.notes("windows")) == (0 if window.get("no_windows") else 1)
 
 
+def link_taken(w):
+    """Discord took discord:// for the copy in Cinder's folder. Returns the value that belongs there."""
+    want = f'"{os.path.join(w.dir, "Cinder", "app", "Cinder.exe")}" -- "%1"'
+    T.write(os.path.join(w.dir, "Cinder", "launcher.json"), json.dumps({"url_handler": want}))
+    T.write(os.path.join(w.dir, "link"), f'"{os.path.join(w.dir, "Cinder", "builds", "x", "Discord.exe")}" --url -- "%1"')
+    return want
+
+
+def test_the_link_comes_back_while_the_slow_starts_window_is_still_open(w):
+    ready(w)
+    want = link_taken(w)
+    p = w.start(slow_start=True, show=SLOW, looks=[0.3, 0.6])
+    w.until("windows")
+    time.sleep(1)
+    assert not w.notes("looked")        # Discord isn't there yet
+    w.go("checked by windows")
+    w.until("links")
+    assert read_text(os.path.join(w.dir, "link")) == want and p.poll() is None and not w.notes("closed")
+    w.until("looked", 2)
+    time.sleep(1)
+    assert len(w.notes("looked")) == 2 and w.notes("links") == [want] and p.poll() is None and not w.notes("closed")
+    w.settled()
+    w.quit()        # that Discord ends without a window, and Cinder's goes too
+    assert w.done(p) == 0 and w.notes("windows") == w.notes("closed") == ["progress"] and not w.notes("boxes")
+
+
+@pytest.mark.parametrize("why", ["refused", "other"])
+def test_a_look_at_the_link_that_fails_changes_nothing_about_the_window(w, why):
+    ready(w)
+    link_taken(w)
+    w.go("checked by windows")
+    p = w.start("--", LINK, slow_start=True, slow=0, show=SLOW, looks=[0.2, 0.4, 0.6], look_fails=why)
+    w.until("looked", 3)
+    time.sleep(1)
+    assert p.poll() is None and not w.notes("closed") and not w.notes("links")
+    assert w.settled() == [("open", w.cinder, LINK)]
+    w.quit()
+    assert w.done(p) == 0 and w.notes("windows") == w.notes("closed") == ["progress"] and not w.notes("boxes")
+
+
+@pytest.mark.parametrize("how", ["stock", "denied"])
+def test_no_look_at_the_link_without_a_discord_with_cinder(w, how):
+    ready(w)
+    link_taken(w)
+    p = w.start(*["--stock"] * (how == "stock"), slow_start="denied" if how == "denied" else True, show=2, looks=[0.2])
+    w.until("windows")
+    w.go("checked by windows")
+    assert w.done(p) == (1 if how == "denied" else 0)
+    assert w.notes("windows") == w.notes("closed") == ["progress"] and not w.notes("looked")
+    assert w.settled(0) == ([("open", w.stock, "")] if how == "stock" else [])
+
+
 def test_an_ordinary_start_has_no_window(w):
     ready(w)
     w.go("checked by windows")
