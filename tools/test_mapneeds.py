@@ -152,7 +152,7 @@ def test_linux_has_room_for_the_buttons_it_takes():
     with open(os.path.join(RUNTIME, "ui", "native_page.cpp"), encoding="utf-8") as src:
         text = src.read()
     room = re.search(r"#ifdef __linux__\nstruct alignas\(16\) ButtonBuf \{ uint8_t b\[(0x\w+)\]", text)
-    assert '{"ui_button_size", &kButton, sizeof(ButtonBuf)}' in text.split("bool lx_dims()")[1].split("for (const Dim& d : dims)")[0]
+    assert room and '{"ui_button_size", &kButton, sizeof(ButtonBuf)}' in text.split("bool lx_dims()")[1].split("for (const Dim& d : dims)")[0]
     takes = mn.TAKES["linux", "x64"]
     assert takes["ui_button_size"] == range(1, int(room[1], 16) + 1) and 0x378 in takes["ui_button_size"]      # 2.0.102218's
     assert takes["ui_text_input_size"] == mn.TAKES["win", "x64"]["ui_text_input_size"]
@@ -255,7 +255,7 @@ def test_a_linux_build_without_the_switchs_row(allow, monkeypatch):
     m["symbols"][new] = m["symbols"].pop("ui_switch_row")
     m["cinder_min"] = "0.98.0"
     monkeypatch.setitem(mn.SINCE_SYMBOL, system, {new: None})
-    assert set(mn.missing(m)) == {"pages", "plugins"} and "no released Cinder takes it yet" in mn.why_not(m)
+    assert set(mn.missing(m)) == {"pages", "plugins"} and "no released Cinder takes it yet" in (mn.why_not(m) or "")
     monkeypatch.setitem(mn.SINCE_SYMBOL, system, {new: "0.98.0"})
     assert mn.missing(m) == {}
     del m["symbols"][new]
