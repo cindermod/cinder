@@ -7,6 +7,7 @@
 #include <pthread.h>
 
 void vp_log(const char*, ...) {}
+void cinder_exception_stopped(const void*) noexcept {}   // platform/linux/win32.cpp, which this test does without
 // No dialog in a test: what the functions of os.cpp would do isn't reached.
 std::string os_pick_file(const std::string&, std::string&) { return ""; }
 extern "C" int pthread_create(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) noexcept { return EAGAIN; }
