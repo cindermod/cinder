@@ -2129,14 +2129,25 @@ def our_entries(apps):
     return [os.path.basename(p) for p in sorted(glob.glob(os.path.join(glob.escape(apps), "*.desktop"))) if is_ours(p, by_name=False)]
 
 
-def remove_desktop(root, names, conf_lost=False, folders=None):
+def entries_of_another(root, apps):
+    """The names in this folder that the Cinder beside it uses, when that is another one than root's and still there: two
+    installs with their own XDG_DATA_HOME. The `cinder` command that its entries start can be root's by now."""
+    beside = os.path.join(os.path.dirname(apps), "cinder")
+    conf = {} if same_folder(beside, root) else load_conf(beside)
+    if not is_record(conf) or not os.path.isfile(str(conf.get("cli") or "")):
+        return ()
+    return desktop_files(conf) if same_folder(str(conf.get("applications") or apps), apps) else ()
+
+
+def remove_desktop(root, names, conf_lost=False, folders=None, uninstalling=False):
     """Cinder's entries with these names go; the ones they replaced come back. conf_lost: linux.json,
-    which knows the names, is gone or broken; then every one of Cinder's entries counts.
+    which knows the names, is gone or broken; then every one of Cinder's entries counts. uninstalling: the `cinder`
+    command goes too, and with it what another Cinder's entries start (other_install stopped when it is that one's).
     Returns the entries that could not be put back (their backup stays)."""
     apps, *others = folders or apps_dirs(root, load_conf(root))
     names, left = list(names), []
     for folder in others:
-        for name in {*names, *(our_entries(folder) if conf_lost else [])}:
+        for name in {*names, *(our_entries(folder) if conf_lost else [])}.difference(() if uninstalling else entries_of_another(root, folder)):
             path = os.path.join(folder, name)
             with contextlib.suppress(OSError):
                 if is_ours(path):
@@ -3000,7 +3011,7 @@ def uninstall(root, purge, force):
         log(f"could not put back everything the installer changed: see {os.path.join(root, 'installer-undo')} "
             f"(the originals are in {os.path.join(root, 'backup')})")
     names = list(dict.fromkeys([*desktop_files(conf), *late_handler(root, conf), *saved_entries(root)]))
-    if remove_desktop(root, names, conf_lost=not conf):   # only this program can: it stays
+    if remove_desktop(root, names, conf_lost=not conf, uninstalling=True):   # only this program can: it stays
         sys.exit("cinder: not uninstalled yet: a menu entry of Discord's could not be put back (above). "
                  "Then uninstall again. Settings, backups and Cinder itself were not deleted.")
     others = (DEFAULT_DESKTOP_ID, *(p for _, p in linux_official.CHANNELS))
