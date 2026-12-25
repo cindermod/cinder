@@ -606,7 +606,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 - `flux: { EVENT_TYPE(action) {...} }`: gateway dispatches, shaped like Discord's Flux actions
   (`MESSAGE_CREATE` gets `{ channelId, guildId, message, optimistic }`, `MESSAGE_DELETE` gets
   `{ id, channelId, guildId }`, others get the payload with camelCase keys). Handlers observe;
-  they cannot change what Phoenix sees. Voice changes also come as Discord's
+  they cannot change what Phoenix sees. Events that Discord sends before the plugins have
+  started are kept (up to 64 MB) and handed on in their order. Voice changes also come as Discord's
   `VOICE_STATE_UPDATES` (`{ voiceStates: [{ userId, channelId, oldChannelId, sessionId, selfMute, ... }] }`),
   with the channel the user was in before. Since 2.0.101989 the guild being viewed comes as
   `INITIAL_GUILD` (before READY, which then leaves its channels out) where it was a
