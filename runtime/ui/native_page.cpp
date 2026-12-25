@@ -2885,14 +2885,13 @@ void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner
 // Discord's row around a Switch (ui_switch_row) where a build no longer has it (canary 2.0.102219: its
 // row takes a finished element): a relative Div as wide as its parent, with the Switch as its only child.
 // Discord's row also sets a gap, which does nothing with one child. On Linux each page has the row built in
-// since 2.0.102218: a box as wide as its parent, with spacing(12) above and below.
+// since 2.0.102218. Up to 2.0.102204 the row has spacing(12) above and below, too.
 DivChild g_child_switch = nullptr;
 void* sw_row_built(void* out, void* sw) {
     DivBuf row;
     fn<DivNew>(F_DIV)(row.b, &kLoc);
-#ifdef _WIN32
     if (uint8_t* S = style_of(row)) S[kPosition] = 0;
-#else
+#ifdef __linux__
     st_box(row, 0, 0, spacing(12), -1);
 #endif
     st_width(row, 1.0f, true);
