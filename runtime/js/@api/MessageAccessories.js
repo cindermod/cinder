@@ -14,7 +14,7 @@
 // "message-top:<id>" (ui/message_top.cpp, platform/mac/message_top_mac.cpp). Until that slot has
 // drawn on this build it is drawn under the message like the others.
 import { addSlotProvider, removeSlotProvider, owned } from "cinder/ui";
-import { ChannelStore, MessageStore, SelectedChannelStore } from "cinder/stores";
+import { ChannelStore, MessageStore, channelsOnScreen } from "cinder/stores";
 
 export const accessories = new Map();   // identifier -> { render, position, top }
 const N = globalThis.__native;
@@ -49,13 +49,12 @@ function sorted() {
 // The provider is the API's own, no plugin's (even when added from one's start()).
 const provide = C.unowned(function provide() {
     const out = new Map();
-    const channelId = SelectedChannelStore.getChannelId();
-    if (!channelId || !accessories.size) return out;
-    const channel = ChannelStore.getChannel(channelId);
-    const list = MessageStore.getMessages(channelId).toArray().slice(-MESSAGES);
+    if (!accessories.size) return out;
+    // (a thread beside the open channel has messages of its own)
+    const list = channelsOnScreen().flatMap(id => MessageStore.getMessages(id).toArray().slice(-MESSAGES));
     const topSlot = !!N?.messageTopSlot?.(), all = sorted();
     for (const message of list) {
-        const props = { message, channel, compact: false };
+        const props = { message, channel: ChannelStore.getChannel(message.channel_id), compact: false };
         const items = [], top = [];
         for (const [key, accessory] of all) {
             try {
@@ -82,7 +81,7 @@ const provide = C.unowned(function provide() {
 // that has something new to show by itself asks for it, and once a second they are looked at anyway.
 let handled = new Set();
 const changes = (type, d) => handled.has(type) || type.startsWith("MESSAGE_") &&
-    (type === "MESSAGE_UPDATE" || type.startsWith("MESSAGE_DELETE") || !d?.channel_id || d.channel_id === SelectedChannelStore.getChannelId());
+    (type === "MESSAGE_UPDATE" || type.startsWith("MESSAGE_DELETE") || !d?.channel_id || channelsOnScreen().includes(d.channel_id));
 
 let on = false, topWanted = false;
 function sync() {
