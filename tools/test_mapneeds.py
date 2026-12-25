@@ -21,9 +21,9 @@ SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
-                     "core/smolstr.cpp", "ui/modal.cpp"),
+                     "core/smolstr.cpp", "ui/modal.cpp", "ui/composer.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
-                       "platform/linux/ui_task.cpp"),
+                       "ui/composer.cpp", "platform/linux/ui_task.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -567,6 +567,15 @@ def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
     assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
 
 
+@pytest.mark.parametrize("said, state", [
+    ("composer: submit_classify not found on this build, slash commands off", "off"), ("composer: text change hook: not found on this build", "off"),
+    ("composer: the command picker's Enter not found on this build, a highlighted bot command goes first", "off"),
+    ("composer: submit hook @ +0x10: MH_ERROR_NOT_EXECUTABLE", "off"), ("composer: submit hook @ +0x10: MH_OK", "no word")])
+def test_startcheck_the_slash_commands_on_linux(said, state):
+    found = startcheck.check(a_log("linux", {"composer: submit hook ", "composer: text change hook: ", "composer: Enter in the command picker "}, (said,)), "linux") or {}
+    assert found.pop("commands")[0] == state and {s for s, _ in found.values()} == {"ready"}
+
+
 @pytest.mark.parametrize("said", [
     "ui: the message box's text not found on this build, DraftStore off",
     "ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off",
@@ -648,7 +657,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        only = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows"}, "linux": {"draft", "wake"}}
+        only = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows"}, "linux": {"commands", "draft", "wake"}}
         assert set(features) == listed | only.get(platform, set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():

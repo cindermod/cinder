@@ -497,6 +497,30 @@
       "rva": 376776640,
       "head": "4883ec684889d14889f24889fe488d7c"
     },
+    "submit_classify": {
+      "rva": 389612520,
+      "head": "554157415641554154534883ec284c89"
+    },
+    "submit_classify_ret": {
+      "rva": 245527128,
+      "head": "488b8424a80000004084ed0f84da0100"
+    },
+    "autocomplete_enter": {
+      "rva": 336259312,
+      "head": "554157415641554154534883ec584889"
+    },
+    "autocomplete_enter_ret": {
+      "rva": 245526492,
+      "head": "84c00f8492000000498b36488d9c2460"
+    },
+    "picker_enter": {
+      "rva": 245549756,
+      "head": "415741564154534881ec780300004889"
+    },
+    "picker_move": {
+      "rva": 245547946,
+      "head": "554157415641554154534883ec2883bf"
+    },
     "rich_text_type_id": {
       "rva": 24505216,
       "head": "9682c0413e6e0cb91043a4a00ae5efe7"
@@ -579,6 +603,9 @@
     "tokio_context": -5200,
     "rest_opts_size": 696,
     "pane_composer": 6800,
+    "picker_state": 2432,
+    "picker_index": 2600,
+    "picker_kind": 2608,
     "a11y_label": 232,
     "a11y_role": 1265,
     "a11y_node_role": 124,

@@ -179,6 +179,8 @@ NICE = {
     "ui_site_account_panel": "the place above the account panel on older versions",
     "user_panels_child_call": "the place above the account panel",
     "entity_read_rich_text rich_text_type_id rich_text_set_text entity_handle_clone entity_weak_drop #pane_composer": "plugins that read or write the message box",
+    "submit_classify submit_classify_ret autocomplete_enter autocomplete_enter_ret": "Cinder's slash commands, and plugins' checks at Enter",
+    "picker_enter picker_move #picker_state #picker_index #picker_kind": "a Cinder command typed in full goes before the bot command Discord marks",
     "click_hitbox_is_hovered click_row_render #app_propagate #listeners_mouse_down #listeners_mouse_move #row_message_id":
         "clicks on plugins' parts and on messages",
     "dm_row_render header_author_name header_time_build member_row_a member_row_b member_row_c": "plugins' parts next to names",

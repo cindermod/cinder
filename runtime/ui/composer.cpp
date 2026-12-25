@@ -9,6 +9,12 @@
 // that a pre-send listener cancels at Enter (@api/MessageEvents preSend) gets tag 3, "nothing"
 // without clearing: the text, the attachments and the reply bar stay as they were, and nothing is
 // sent or shown as pending (docs/composer-submit-research.md section 3).
+//
+// Phoenix asks submit_classify in one more place, for a GIF picked in the picker, and there
+// it sends the message whatever the outcome says (all but a rate limit). autocomplete_enter is also asked
+// by other text boxes (a message being edited), where "false" goes on to save. On Linux the symbol map has
+// where the message box's own two calls return to, and only those are answered here; the others get
+// Phoenix's answer. The checks on the message's request hold for a picked GIF, as ever.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -27,8 +33,7 @@ bool cinder_js_too_long_command(const std::string& text);                  // co
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
 int cinder_js_pre_send(const std::string& text, uint64_t channel_id);      // core/js.cpp: 0 send, 1 cancelled, 2 held
 void cinder_set_composer_at_enter(bool on);                                // core/js.cpp
-std::string ui_inject_draft();                                             // ui/ui_inject.cpp
-bool ui_inject_box_text(const void* handle, void* app, std::string* out);
+bool ui_inject_box_text(const void* handle, void* app, std::string* out);  // ui/ui_inject.cpp
 bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out);
 
 namespace {
@@ -40,6 +45,12 @@ constexpr size_t kOutcomeSize = 0x48;
 // It takes 5 arguments; a6 and a7 are passed on in case a new Discord adds some.
 using Classify = void* (__fastcall*)(void* out, void* client, uint64_t channel, const char* text, size_t len, uint64_t a6, uint64_t a7);
 Classify g_orig = nullptr;
+// Where the message box's Enter goes on after its call of each (null: not told apart, on Windows).
+const void* g_submit_ret = nullptr;
+const void* g_change_ret = nullptr;
+// The submit hook is in. Without it a command that goes past Phoenix's pickers would be posted, so then
+// the hooks below change nothing.
+std::atomic<bool> g_submit_in{false};
 
 bool read_text(const char* t, size_t n, std::string* out) {
     SEH_TRY {
@@ -57,6 +68,11 @@ void* keep(void* out) {
 }
 
 void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len, uint64_t a6, uint64_t a7) {
+    if (g_submit_ret && _ReturnAddress() != g_submit_ret) {
+        static std::atomic<int> other{0};
+        if (other.fetch_add(1) < 5) vp_log("composer: not Enter in the message box (a picked GIF), left to Phoenix");
+        return g_orig(out, client, channel, text, len, a6, a7);
+    }
     std::string all;
     // All of it, whatever its length: the plugins' checks below hold for a long message too.
     bool have = out && text && channel && len > 0 && read_text(text, len, &all);
@@ -95,18 +111,18 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
 // &Window, &App)) whether the message box still has a change of its own to make, and returns without
 // sending when that is true. Not for a Cinder command: pane_send goes on to submit, where
 // classify_hook runs the command and Phoenix clears the box. The text comes from the box itself
-// (handle): the draft can be older than what was just typed.
+// (handle); when it can't be read, the Enter is Phoenix's.
 using AutocompleteEnter = bool (__fastcall*)(void* handle, void* window, void* app);
 AutocompleteEnter g_orig_ac = nullptr;
 
 bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
+    if (!g_submit_in || (g_change_ret && _ReturnAddress() != g_change_ret)) return g_orig_ac(handle, window, app);
     std::string d;
-    bool live = ui_inject_box_text(handle, app, &d);
-    if (!live) d = ui_inject_draft();
+    if (!ui_inject_box_text(handle, app, &d)) return g_orig_ac(handle, window, app);
     size_t i = enter_start(d);
     static std::atomic<int> seen{0};
     if (i < d.size() && d[i] == '/' && seen.fetch_add(1) < 5)
-        vp_log("composer: Enter on \"/...\", %zu bytes from the %s", d.size(), live ? "box" : "last chat bar");
+        vp_log("composer: Enter on \"/...\", %zu bytes", d.size());
     if (i < d.size() && d[i] == '/' && cinder_js_has_command(d)) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, sent as typed");
@@ -165,7 +181,7 @@ uint64_t __fastcall picker_move_hook(uint8_t* pane, int64_t delta, uint64_t cx) 
 uint64_t __fastcall picker_enter_hook(uint8_t* pane, void* window, uint64_t cx) {
     std::string text;
     uint64_t row = 0;
-    if (pane && lists_commands(pane, &row) && ui_inject_pane_text(pane, cx, &text)) {
+    if (g_submit_in && pane && lists_commands(pane, &row) && ui_inject_pane_text(pane, cx, &text)) {
         const bool chosen = !text.empty() && text == g_moved_text && row == g_moved_row;
         g_moved_text.clear();
         const size_t i = enter_start(text);
@@ -207,13 +223,22 @@ bool composer_install() {
     if (!exe) return false;
     uint8_t* target = cinder_symbol_opt("submit_classify");
     if (!target) { vp_log("composer: submit_classify not found on this build, slash commands off"); return false; }
+    g_submit_ret = cinder_symbol_opt("submit_classify_ret");
+    g_change_ret = cinder_symbol_opt("autocomplete_enter_ret");
+#ifdef __linux__
+    if (!g_submit_ret) { vp_log("composer: the message box's own Enter not found on this build, slash commands off"); return false; }
+#endif
     MH_STATUS st = MH_CreateHook(target, (void*)&classify_hook, (void**)&g_orig);
     if (st == MH_OK) st = cinder_enable_hook(target);
     vp_log("composer: submit hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     cinder_set_composer_at_enter(st == MH_OK);
-    if (st == MH_OK) cinder_hooks_when_out(target, [] { cinder_set_composer_at_enter(false); });   // (queued, then not written)
+    g_submit_in = st == MH_OK;
+    if (st == MH_OK) cinder_hooks_when_out(target, [] { g_submit_in = false; cinder_set_composer_at_enter(false); });   // (queued, then not written)
     if (st == MH_OK) {
         uint8_t* ac = cinder_symbol_opt("autocomplete_enter");
+#ifdef __linux__
+        if (!g_change_ret) ac = nullptr;
+#endif
         MH_STATUS sa = ac ? MH_CreateHook(ac, (void*)&autocomplete_hook, (void**)&g_orig_ac) : MH_ERROR_NOT_EXECUTABLE;
         if (sa == MH_OK) sa = cinder_enable_hook(ac);
         vp_log("composer: text change hook: %s", ac ? MH_StatusToString(sa) : "not found on this build");

@@ -212,7 +212,9 @@ DESCRIPTIONS = {
     "string_clone": "a text copying helper",
     # Composer
     "submit_classify": "the code that sends your message",
+    "submit_classify_ret": "the message sender, part 2",
     "autocomplete_enter": "Enter in the autocomplete list",
+    "autocomplete_enter_ret": "Enter in the lists, part 2",
     "picker_enter": "Enter in the command picker",
     "picker_move": "arrow keys in the command picker",
     "composer_sticker_draft": "the picked sticker's check",

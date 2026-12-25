@@ -235,10 +235,12 @@ GROUPS = [
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [
-        ("submit_classify", "w", ""),
-        ("autocomplete_enter", "w", ""),
-        ("picker_enter", "w", ""),                     # Enter with a row of the "/" picker highlighted
-        ("picker_move", "w", ""),
+        ("submit_classify", "wl", ""),
+        ("submit_classify_ret", "l", ""),              # return addresses, not functions: which call is the
+        ("autocomplete_enter", "wl", ""),              # message box's own Enter
+        ("autocomplete_enter_ret", "l", ""),
+        ("picker_enter", "wl", ""),                    # Enter with a row of the "/" picker highlighted
+        ("picker_move", "wl", ""),
         ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
@@ -391,6 +393,12 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "submit_classify",
+    "submit_classify_ret",
+    "autocomplete_enter",
+    "autocomplete_enter_ret",
+    "picker_enter",
+    "picker_move",
     "rich_text_type_id",
     "rich_text_set_text",
     "entity_handle_clone",
@@ -410,6 +418,9 @@ LINUX_RUST_ONLY_FIELDS = (
     "tokio_context",
     "rest_opts_size",
     "pane_composer",
+    "picker_state",
+    "picker_index",
+    "picker_kind",
     "a11y_label",
     "a11y_role",
     "a11y_node_role",

@@ -39,7 +39,6 @@ int cinder_js_pre_send(const std::string&, uint64_t) { return 0; }
 void cinder_set_composer_at_enter(bool) {}
 bool cinder_js_refuse_send(const std::string&, uint64_t) { return false; }
 bool cinder_js_has_command(const std::string& t) { return t == "/preview" || t.rfind("/preview ", 0) == 0; }
-std::string ui_inject_draft() { return "/preview stale"; }   // must not be what decides
 bool ui_inject_box_text(const void*, void*, std::string*) { return false; }
 bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
     g_reads++;
@@ -81,7 +80,8 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
 MH_STATUS WINAPI MH_EnableHook(LPVOID target) { g_hooks.at(target).second = true; return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return "status"; }
 MH_STATUS cinder_enable_hook(void* target, const char*) { return MH_EnableHook(target); }
-void cinder_hooks_when_out(void*, void (*)()) {}
+static void (*g_when_out)() = nullptr;
+void cinder_hooks_when_out(void*, void (*fn)()) { g_when_out = fn; }
 // The two hooks of the picker are one unit, broken when one of them couldn't be made.
 static int g_unit = 0, g_units = 0, g_broken = 0;
 void cinder_hooks_unit_begin() { g_unit++; g_units++; }
@@ -107,7 +107,8 @@ static std::string press_enter() {
 }
 
 int main() {
-    const std::map<std::string, int> symbols = {{"submit_classify", 0x10}, {"autocomplete_enter", 0x20}, {"picker_enter", 0x30}, {"picker_move", 0x40}};
+    const std::map<std::string, int> symbols = {{"submit_classify", 0x10}, {"autocomplete_enter", 0x20}, {"picker_enter", 0x30}, {"picker_move", 0x40},
+        {"submit_classify_ret", 0x50}, {"autocomplete_enter_ret", 0x60}};   // (Linux)
     const std::map<std::string, int64_t> fields = {{"picker_state", kState}, {"picker_index", kIndex}, {"picker_kind", kKind}};
     // One of them missing: neither hook, the rest of the message box works.
     for (const char* missing : {"picker_enter", "picker_move", "picker_state", "picker_index", "picker_kind"}) {
@@ -186,6 +187,12 @@ int main() {
     // A view Cinder does not know: nothing is read or written.
     type("/preview a");
     g_readable = false;
+    CHECK(press_enter() == "c0");
+    g_readable = true;
+    CHECK(press_enter() == "s");
+    // The submit hook didn't go in after all: the command would be posted, so the row is Phoenix's as before.
+    g_when_out();
+    type("/preview a");
     CHECK(press_enter() == "c0");
 
     printf("composer_picker_test: %d checks, %d failed\n", g_checks, g_fail);

@@ -1,6 +1,31 @@
 //! The message box on Linux: no Python finder, cinder-scan only (patcher/cinder_symbols.py
 //! LINUX_RUST_ONLY).
 //!
+//! Enter (runtime/ui/composer.cpp):
+//!
+//!   - submit_classify: `Outcome* f(Outcome* out, &Client, channel id, text ptr, text len)`, the small
+//!     wrapper around the one function with a panic Location in crates/client/src/ops/submit.rs that has
+//!     a single caller. Both its callers are looked at; one must be the chat pane's send (below).
+//!   - submit_classify_ret: where the pane's send goes on after that call. The other caller (a GIF
+//!     picked in the picker) sends whatever the outcome says, except tag 6, so the runtime must tell
+//!     the two apart: a message can't be stopped there.
+//!   - autocomplete_enter: `bool f(&Entity<RichTextState>, &mut Window, &mut App)`, which the pane's send
+//!     asks first and then returns when it is true (a typed "@time:" became its pill).
+//!   - autocomplete_enter_ret: where the pane's send goes on after it. The other callers are other text
+//!     boxes (a message being edited, a new post), which have no Cinder commands.
+//!
+//! The pane's send, `f(&mut ChatPaneView, bool, &mut Window, &mut Context)`, is proven by what it does
+//! with the outcome, as the runtime writes two of its tags itself: 3 must only drop its own things and
+//! return (the box stays as it is), 4 must call the pane's reset, nothing else, and then do the same.
+//! The outcome must be 0x48 bytes, and dropping one with either tag must do nothing.
+//!
+//!   - picker_enter, picker_move: `f(&mut ChatPaneView, &mut Window, &mut Context)`, Enter while a row of
+//!     the command picker is marked, and `f(&mut ChatPaneView, i64, &mut Context)`, its arrow keys: entries
+//!     6 and 5 of the static table of chat/autocomplete.rs. With the fields picker_state (the picker, u32 2:
+//!     closed), picker_index (the marked row) and picker_kind (the character that opened it), which must be
+//!     the same in both and in the pane's send. The runtime writes a row past the last one, and picker_enter
+//!     must then take its own "no row" way: close the picker and call the pane's send (`picker_ends`).
+//!
 //! The text in the box (runtime/ui/ui_inject.cpp):
 //!
 //!   - pane_composer (a field): where ChatPaneView has the box's Entity<RichTextState>. The pane's send
@@ -11,19 +36,12 @@
 //!     arguments the runtime's own closure uses: `f(&mut RichTextState, text, len, &Context)`,
 //!     `f(out, &handle)`, `f(&handle's weak pointer)`.
 //!
-//! The pane's send, `f(&mut ChatPaneView, bool, &mut Window, &mut Context)`, is found from submit_classify,
-//! `Outcome* f(Outcome* out, &Client, channel id, text ptr, text len)`: the small wrapper around the one
-//! function with a panic Location in crates/client/src/ops/submit.rs that has a single caller. The send is
-//! the caller that asks the box first whether it has a change of its own to make, and then does with the
-//! outcome what the pane does: tag 3 only drops its own things and returns, tag 4 calls the pane's reset,
-//! nothing else, and then does the same.
-//!
 //! The reset is reached through the pane's function table, whose first entry is the send and whose
 //! RESET_SLOT is what tag 4 calls.
 //!
 //! Every step must give exactly one answer, or the finder misses.
 use super::{native, Fields};
-use super::util::{one, parse_int, rip_target, rmatch, Miss, Scan, R};
+use super::util::{esc, one, parse_int, rip_target, rmatch, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,17 +49,25 @@ use std::sync::Arc;
 
 const SUBMIT: &str = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/client/src/ops/submit.rs";
 const RICH: &str = "mana_gpui::components::rich_text::state::RichTextState";
-/// The outcome's size, in words.
+/// kOutcomeSize of runtime/ui/composer.cpp, in words.
 const OUTCOME_WORDS: i64 = 0x48 / 8;
 /// The slot of the pane's function table that clears the message box.
 const RESET_SLOT: i64 = 0x18;
 
-/// pane: the chat pane's send; composer: the box's handle in the pane, as the send asks it first.
-struct Enter { pane: u64, composer: i64 }
+/// pane: the chat pane's send; composer: the box's handle in the pane, as autocomplete_enter gets it.
+struct Enter { classify: u64, classify_ret: u64, picker: u64, picker_ret: u64, pane: u64, composer: i64 }
+/// The command picker; its offsets in the pane.
+struct Pick { enter: u64, step: u64, state: i64 }
 struct Text { type_id: u64, set_text: u64, clone: u64, drop: u64, composer: i64 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     Ok(match name {
+        "submit_classify" => enter(s)?.classify,
+        "submit_classify_ret" => enter(s)?.classify_ret,
+        "autocomplete_enter" => enter(s)?.picker,
+        "autocomplete_enter_ret" => enter(s)?.picker_ret,
+        "picker_enter" => pick(s)?.enter,
+        "picker_move" => pick(s)?.step,
         "rich_text_type_id" => text(s)?.type_id,
         "rich_text_set_text" => text(s)?.set_text,
         "entity_handle_clone" => text(s)?.clone,
@@ -50,7 +76,24 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     })
 }
 
-pub fn fields(s: &Scan) -> R<Fields> { Ok(vec![("pane_composer".into(), text(s)?.composer)]) }
+/// In the picker's state: its rows and their count, the marked row, what opened it, whether a row is marked.
+const ROWS: i64 = 0x40;
+const COUNT: i64 = 0x48;
+const INDEX: i64 = 0xa8;
+const KIND: i64 = 0xb0;
+const MARKED: i64 = 0xb4;
+
+/// The message box's field and the picker's are looked for apart: one without the other is of use.
+pub fn fields(s: &Scan) -> R<Fields> {
+    let mut out: Fields = Vec::new();
+    let mut why = Vec::new();
+    match text(s) { Ok(t) => out.push(("pane_composer".into(), t.composer)), Err(m) => why.push(m) }
+    match pick(s) {
+        Ok(p) => out.extend([("picker_state", p.state), ("picker_index", p.state + INDEX), ("picker_kind", p.state + KIND)].map(|(n, v)| (n.into(), v))),
+        Err(m) => why.push(m),
+    }
+    match why.pop() { Some(m) if out.is_empty() => Err(m), _ => Ok(out) }
+}
 
 fn enter(s: &Scan) -> R<Arc<Enter>> {
     s.memo("_lx_composer_enter", || {
@@ -62,7 +105,7 @@ fn enter(s: &Scan) -> R<Arc<Enter>> {
             for at in s.lx_callers(b) {
                 let Some((pane, end)) = s.lx_fn(at) else { continue };
                 match send(s, &s.disasm(pane, end)?, at) {
-                    Ok(composer) => hits.push(Enter { pane, composer }),
+                    Ok((picker, picker_ret, ret, composer)) => hits.push(Enter { classify: b, classify_ret: ret, picker, picker_ret, pane, composer }),
                     Err(m) => why.push(format!("{pane:#x}: {}", m.msg())),
                 }
             }
@@ -228,10 +271,12 @@ fn case(s: &Scan, table: u64, k: u64) -> R<u64> {
     Ok((table as i64 + i32::from_le_bytes(b.try_into().unwrap()) as i64) as u64)
 }
 
-/// The chat pane's send around its submit_classify call at `site`: the message box's place in the pane, or
-/// why it isn't the pane's send.
-fn send(s: &Scan, ins: &[Ins], site: u64) -> R<i64> {
+/// The chat pane's send around its submit_classify call at `site`: (autocomplete_enter, where the send
+/// goes on after it, where it goes on after submit_classify, the message box's place in the pane), or why
+/// it isn't the pane's send.
+fn send(s: &Scan, ins: &[Ins], site: u64) -> R<(u64, u64, u64, i64)> {
     let Some(k) = ins.iter().position(|x| x.address == site) else { miss!("no instruction at {site:#x}") };
+    let ret = site + ins[k].size as u64;
     let head = &ins[..first_call(ins)];
     let Some(pane) = kept(head, "rdi") else { miss!("doesn't keep its first argument") };
     let Some(window) = head.iter().find_map(|x| rmatch(r"(qword ptr \[rsp \+ (?:0x[0-9a-f]+|\d)\]), rdx$", &x.op_str).map(|m| m[1].to_string()))
@@ -266,8 +311,9 @@ fn send(s: &Scan, ins: &[Ins], site: u64) -> R<i64> {
     }
     if table_slot(&s.lx_body(reset, None)?) != Some(RESET_SLOT) { miss!("tag 4 calls {reset:#x}, not the pane's reset"); }
 
-    // Before that: the box's own turn at Enter.
-    asks_box(s, &ins[..k], site, &pane, &window, &cx)
+    // Before that: the picker's turn at Enter.
+    let (picker, picker_ret, composer) = picker(s, &ins[..k], site, &pane, &window, &cx)?;
+    Ok((picker, picker_ret, ret, composer))
 }
 
 /// Tag 3's case: past the test for tag 9 it calls the outcome's drop, then only drops of what is on the
@@ -334,18 +380,18 @@ fn table_slot(ins: &[Ins]) -> Option<i64> {
     Some(frame - up - base)
 }
 
-/// `composer` of the one call `f(pane + composer, window, app)` in the pane's send whose true makes the send
-/// return, and which names RichTextState.
-fn asks_box(s: &Scan, ins: &[Ins], site: u64, pane: &str, window: &str, cx: &str) -> R<i64> {
+/// autocomplete_enter in the pane's send: the call `f(pane + composer, window, app)` whose true makes the
+/// send return, and which names RichTextState. With where the send goes on after it, and `composer`.
+fn picker(s: &Scan, ins: &[Ins], site: u64, pane: &str, window: &str, cx: &str) -> R<(u64, u64, i64)> {
     let mut hits = BTreeSet::new();
     for (i, t) in returns_on_true(ins, site) {
         let Some(composer) = arg(ins, i, "rdi").and_then(|a| rmatch(&format!(r"\[{pane} \+ (0x[0-9a-f]+)\]$"), a)).and_then(|m| parse_int(&m[1])) else { continue };
         if arg(ins, i, "rsi") != Some(window) || arg(ins, i, "rdx") != Some(&format!("qword ptr [{cx}]")) { continue; }
         let Some((b, e)) = s.lx_fn(t).filter(|&(b, e)| b == t && e - b <= 0x200) else { continue };
         let body = s.disasm(b, e)?;
-        if body.iter().any(|x| names_rich_text(s, x)) && arguments(&body) == 3 { hits.insert(composer); }
+        if body.iter().any(|x| names_rich_text(s, x)) && arguments(&body) == 3 { hits.insert((t, ins[i].address + ins[i].size as u64, composer)); }
     }
-    one(hits, "the question the pane's send asks the message box first")
+    one(hits, "autocomplete_enter (the question the pane's send asks first)")
 }
 
 /// The calls `call f; test al, al; je <on>` after whose true the function leaves past `site`: up to the
@@ -365,6 +411,114 @@ fn returns_on_true(ins: &[Ins], site: u64) -> Vec<(usize, u64)> {
     }
     out
 }
+
+/// The command picker of the pane's send. `state` is what the send looks at first: open, with rows, one of
+/// them marked, and it calls entry 6 of the picker's table instead of sending.
+fn pick(s: &Scan) -> R<Arc<Pick>> {
+    s.memo("_lx_composer_pick", || {
+        let e = enter(s)?;
+        let Some(state) = asks_picker(&s.lx_body(e.pane, None)?) else { miss!("the pane's send doesn't ask for an open picker first") };
+        // `mov qword ptr [pane + state], 2` closes the picker
+        let sites = s.lx_scan(&esc_after(r"\x48\xc7[\x80-\x83\x86\x87]", state, 2), Some(0x400), None).into_iter()
+            .chain(s.lx_scan(&esc_after(r"\x49\xc7[\x80-\x83\x85-\x87]", state, 2), Some(0x400), None));
+        let (mut hits, mut why) = (BTreeSet::new(), Vec::new());
+        for (f, _) in sites {
+            let Some(usable) = picker_ends(&s.lx_body(f, None)?, state) else { continue };
+            if !none_past_the_last(&s.lx_body(usable, None)?) { why.push(format!("{usable:#x} doesn't compare the row with the count")); continue; }
+            hits.insert(f);
+        }
+        let enter = one(hits, &format!("picker_enter ({})", why.join("; ")))?;
+        let (mut hits, mut why) = (BTreeSet::new(), Vec::new());
+        for thunk in entries(s, enter)? {
+            for at in s.qword_hits(thunk) {
+                let entry = |i: u64| -> R<Option<u64>> { leads_to(s, s.qword(at - 8 * 6 + 8 * i)) };
+                let (Some(step), Some(mention)) = (entry(5)?, entry(8)?) else { why.push(format!("{at:#x}: not the picker's table")); continue };
+                if !s.lx_body(mention, None)?.iter().take(40).any(|x| is(x, "cmp", &format!("dword ptr [rdi + {:#x}], 0x40", state + KIND))) {
+                    why.push(format!("{mention:#x} doesn't look for '@'"));
+                    continue;
+                }
+                if !moves_row(&s.lx_body(step, None)?, state) { why.push(format!("{step:#x} doesn't move the marked row")); continue; }
+                hits.insert(step);
+            }
+        }
+        Ok(Pick { enter, step: one(hits, &format!("picker_move ({})", why.join("; ")))?, state })
+    })
+}
+
+/// A byte pattern: `head`, then two little-endian u32.
+fn esc_after(head: &str, a: i64, b: u32) -> String { format!("{head}{}{}", esc(&(a as u32).to_le_bytes()), esc(&b.to_le_bytes())) }
+
+/// Where the send looks for the picker: `cmp dword ptr [pane + state], 2` first of all, then whether a row
+/// is marked, and entry 6 of the table the picker's functions are in, called with (pane, window, context).
+fn asks_picker(ins: &[Ins]) -> Option<i64> {
+    let head = &ins[..first_call(ins)];
+    let pane = kept(head, "rdi")?;
+    let state = parse_int(&rmatch(r"dword ptr \[rdi \+ (0x[0-9a-f]+)\], 2$", &head.iter().find(|x| x.mnemonic == "cmp")?.op_str)?[1])?;
+    let m = ins.iter().position(|x| is(x, "cmp", &format!("byte ptr [{pane} + {:#x}], 0", state + MARKED)))?;
+    let rest = &ins[m..];
+    let get = first_call(rest);
+    let at = stack(arg(rest, get, "rdi").and_then(|to| if to.starts_with('r') { arg(rest, get, to) } else { Some(to) })?)?;
+    let call = get + 1 + first_call(&rest[get + 1..]);
+    (rest.get(call)?.op_str == format!("qword ptr [rsp + {:#x}]", at + 8 * 6) && arg(rest, call, "rdi") == Some(pane.as_str())).then_some(state)
+}
+
+/// `f(pane, window, context)` of an open picker: the marked row is copied only when its number is below the
+/// count, and when no row is marked or `usable(&state)` says no, the picker is closed and what the last call
+/// goes to (an entry of the pane's table: its send) gets the same three arguments. That `usable`.
+fn picker_ends(ins: &[Ins], state: i64) -> Option<u64> {
+    let head = &ins[..first_call(ins)];
+    let (pane, window, cx) = (kept(head, "rdi")?, kept(head, "rsi")?, kept(head, "rdx")?);
+    let first = head.iter().find(|x| x.mnemonic == "cmp")?;
+    if !is(first, "cmp", &format!("dword ptr [rdi + {state:#x}], 2")) || stack_arguments(ins) || arguments(head) != 3 { return None; }
+    let at = |f: &dyn Fn(&Ins) -> bool| ins.iter().position(f);
+    let to = |x: &Ins| parse_int(&x.op_str).and_then(|t| ins.iter().position(|y| y.address == t as u64));
+    // the row: past the count, on to `open`
+    let k = at(&|x| is(x, "mov", &format!("rax, qword ptr [{pane} + {:#x}]", state + INDEX)))?;
+    if !is(ins.get(k + 1)?, "cmp", &format!("rax, qword ptr [{pane} + {:#x}]", state + COUNT)) || ins.get(k + 2)?.mnemonic != "jae"
+        || !head.iter().any(|x| x.mnemonic == "add" && x.op_str.ends_with(&format!(", qword ptr [{pane} + {:#x}]", state + ROWS))) { return None; }
+    let open = to(&ins[k + 2])?;
+    // still open: is a row marked, and is it one
+    let [place, closed, on, ..] = &ins[open..] else { return None };
+    let p = rmatch(&format!(r"(r\w+), \[{pane} \+ {state:#x}\]$"), &place.op_str)?[1].to_string();
+    if place.mnemonic != "lea" || !is(closed, "cmp", &format!("dword ptr [{p}], 2")) || on.mnemonic != "jne" { return None; }
+    let [marked, none, a, ask, test, choose, ..] = &ins[to(on)?..] else { return None };
+    if !is(marked, "cmp", &format!("byte ptr [{pane} + {:#x}], 1", state + MARKED)) || none.mnemonic != "jne" || !is(a, "mov", &format!("rdi, {p}"))
+        || ask.mnemonic != "call" || !is(test, "test", "al, al") || choose.mnemonic != "jne" { return None; }
+    // neither: closed, then the send
+    let end = &ins[to(none)?..];
+    let end = &end[..end.iter().position(|x| x.mnemonic == "ret")?];
+    let close = end.iter().position(|x| is(x, "mov", &format!("qword ptr [{pane} + {state:#x}], 2")))?;
+    let last = end.iter().rposition(|x| x.mnemonic == "call").filter(|&l| l > close)?;
+    let sends = rmatch(r"r\w+$", &end[last].op_str).is_some()
+        && arg(end, last, "rdi") == Some(pane.as_str()) && arg(end, last, "rsi") == Some(window.as_str()) && arg(end, last, "rdx") == Some(cx.as_str());
+    sends.then(|| parse_int(&ask.op_str).map(|v| v as u64)).flatten()
+}
+
+/// `bool f(&state)`, a leaf: false for a row that is not below the count.
+fn none_past_the_last(ins: &[Ins]) -> bool {
+    let [index, count, past, ..] = ins else { return false };
+    let Some(i) = parse_int(&past.op_str).and_then(|t| ins.iter().position(|x| x.address == t as u64)) else { return false };
+    is(index, "mov", &format!("rax, qword ptr [rdi + {INDEX:#x}]")) && is(count, "cmp", &format!("rax, qword ptr [rdi + {COUNT:#x}]")) && past.mnemonic == "jae"
+        && matches!(&ins[i..], [zero, ret, ..] if is(zero, "xor", "eax, eax") && ret.mnemonic == "ret")
+}
+
+/// `f(pane, delta, context)`: nothing for a closed picker, else the first call gets (&state, delta); it reads
+/// the marked row and what opened the picker.
+fn moves_row(ins: &[Ins], state: i64) -> bool {
+    let k = first_call(ins);
+    let head = &ins[..k];
+    let Some(pane) = kept(head, "rdi") else { return false };
+    let state_at = arg(ins, k, "rdi").and_then(|r| if r.starts_with('[') { Some(r) } else { arg(ins, k, r) });
+    head.iter().find(|x| x.mnemonic == "cmp").is_some_and(|x| is(x, "cmp", &format!("dword ptr [rdi + {state:#x}], 2")))
+        && state_at == Some(&format!("[rdi + {state:#x}]")) && kept(head, "rdx").is_some() && !stack_arguments(ins)
+        // delta goes on as it came, and there are no more arguments than these
+        && !head.iter().any(|x| ARGS[1].iter().any(|r| x.op_str.starts_with(&format!("{r}, ")))) && arguments(&no_jumps(head)) == 3
+        && ins.iter().any(|x| x.mnemonic == "cmp" && x.op_str.starts_with(&format!("dword ptr [{pane} + {:#x}], ", state + KIND)))
+        && ins.iter().any(|x| x.mnemonic == "mov" && x.op_str.ends_with(&format!(", qword ptr [{pane} + {:#x}]", state + INDEX)))
+}
+
+/// `ins` without its jumps, for `arguments`, which stops at one.
+fn no_jumps(ins: &[Ins]) -> Vec<Ins> { ins.iter().filter(|x| !x.mnemonic.starts_with('j')).cloned().collect() }
 
 fn names_rich_text(s: &Scan, x: &Ins) -> bool {
     x.mnemonic == "lea" && rip_target(x).is_some_and(|v| *s.img.read(v, RICH.len() as u64) == *RICH.as_bytes())
@@ -627,7 +781,7 @@ mod tests {
     }
 
     #[test]
-    fn the_box_is_asked_before_the_send() {
+    fn the_picker_is_asked_before_the_send() {
         // true: the pane's own part (a jump inside it), then past the send
         const ASK: &str = "lea rdi, [r15 + 0x1a90]; call 0x140ae8f0; test al, al; je @send; test rax, rax; je @note; call rax; \
             note: call 0x166a2580; jmp @end; send: mov rax, rbx; call 0x173903e8; end: ret";
@@ -728,6 +882,60 @@ mod tests {
                            ("at: lea rcx, [rax - 3]", "at: mov byte ptr [r15 + 8], 1")] {   // a change of the pane
             assert!(ON.contains(from));
             assert!(!goes_to_switch(&code(&ON.replacen(from, to, 1)), 4), "{from} -> {to}");
+        }
+    }
+
+    /// 2.0.101989's pane_send up to its question to the picker.
+    const ASK_PICKER: &str = "mov r14, rcx; mov qword ptr [rsp + 0x20], rdx; mov r15, rdi; cmp dword ptr [rdi + 0x980], 2; jne @open; ret; \
+        open: lea rdi, [r15 + 0x980]; call 0x14019993; test al, al; jne 0x2000; cmp byte ptr [r15 + 0xa34], 0; je 0x2000; mov rsi, qword ptr [r14]; \
+        lea rbx, [rsp + 0x160]; mov rdi, rbx; call 0xe6f9bd0; cmp qword ptr [rbx], 0; je 0x2000; mov rdi, r15; mov rsi, qword ptr [rsp + 0x20]; \
+        mov rdx, r14; call qword ptr [rsp + 0x190]; ret";
+
+    #[test]
+    fn the_send_asks_the_picker_first() {
+        assert_eq!(asks_picker(&code(ASK_PICKER)), Some(0x980));
+        for (from, to) in [("[r15 + 0xa34], 0", "[r15 + 0xa35], 0"), ("[rsp + 0x190]", "[rsp + 0x188]"), ("[rdi + 0x980], 2", "[rdi + 0x980], 1"),
+                           ("mov rdi, r15", "mov rdi, r14")] {
+            assert!(ASK_PICKER.contains(from));
+            assert_eq!(asks_picker(&code(&ASK_PICKER.replacen(from, to, 1))), None, "{from} -> {to}");
+        }
+    }
+
+    /// 2.0.101989's picker_enter, without what it does with a /gif or /sticker row.
+    const ENTER: &str = "push r15; push r14; push rbx; sub rsp, 0x378; mov rbx, rdx; mov r14, rsi; mov r15, rdi; cmp dword ptr [rdi + 0x980], 2; je @on; \
+        mov rax, qword ptr [r15 + 0xa28]; cmp rax, qword ptr [r15 + 0x9c8]; jae @on; imul rsi, rax, 0x130; add rsi, qword ptr [r15 + 0x9c0]; \
+        lea rdi, [rsp + 8]; call 0xeaa0ce3; on: lea r12, [r15 + 0x980]; cmp dword ptr [r12], 2; jne @still; choose: mov rdi, r15; mov rsi, r14; mov rdx, rbx; \
+        call 0xea2cf42; jmp @end; still: cmp byte ptr [r15 + 0xa34], 1; jne @none; mov rdi, r12; call 0x140190c8; test al, al; jne @choose; \
+        none: mov rdi, r12; call 0xe6ae805; mov qword ptr [r15 + 0x980], 2; mov rsi, qword ptr [rbx]; lea rdi, [rsp + 0x1c0]; call 0xe6f9991; \
+        mov rax, qword ptr [r12]; test rax, rax; je @end; mov rdi, r15; mov rsi, r14; mov rdx, rbx; call rax; end: add rsp, 0x378; ret";
+
+    #[test]
+    fn enter_past_the_last_row_closes_the_picker_and_sends() {
+        assert_eq!(picker_ends(&code(ENTER), 0x980), Some(0x140190c8));
+        assert_eq!(picker_ends(&code(ENTER), 0x910), None);
+        for (from, to) in [("jae @on", "ja @on"), ("jae @on", "jae @choose"), ("[r15 + 0x9c8]", "[r15 + 0x9d0]"), ("[r15 + 0xa34], 1", "[r15 + 0xa34], 0"),
+                           ("jne @still", "je @still"), ("jne @choose", "je @choose"), ("mov qword ptr [r15 + 0x980], 2", "nop"),
+                           ("mov rsi, r14; mov rdx, rbx; call rax", "mov rsi, rbx; mov rdx, r14; call rax"), ("call rax", "call 0x5000"),
+                           ("lea rdi, [rsp + 8]", "lea rdi, [rsp + 0x390]")] {
+            assert!(ENTER.contains(from));
+            assert_eq!(picker_ends(&code(&ENTER.replacen(from, to, 1)), 0x980), None, "{from} -> {to}");
+        }
+        const USABLE: &str = "mov rax, qword ptr [rdi + 0xa8]; cmp rax, qword ptr [rdi + 0x48]; jae @no; mov rcx, qword ptr [rdi + 0x40]; setne al; ret; no: xor eax, eax; ret";
+        assert!(none_past_the_last(&code(USABLE)));
+        for (from, to) in [("jae", "ja"), ("[rdi + 0x48]", "[rdi + 0x40]"), ("xor eax, eax", "mov al, 1")] {
+            assert!(!none_past_the_last(&code(&USABLE.replacen(from, to, 1))), "{from} -> {to}");
+        }
+    }
+
+    #[test]
+    fn the_arrow_keys_move_the_marked_row() {
+        const MOVE: &str = "push r15; push r14; push rbx; sub rsp, 0x28; cmp dword ptr [rdi + 0x980], 2; jne @on; ret; on: mov r14, rdx; mov rbx, rdi; \
+            lea r15, [rdi + 0x980]; mov rdi, r15; call 0x14019831; test al, al; mov rdi, qword ptr [rbx + 0xa28]; cmp dword ptr [rbx + 0xa30], 2; ret";
+        assert!(moves_row(&code(MOVE), 0x980));
+        for (from, to) in [("[rdi + 0x980], 2", "[rdi + 0x910], 2"), ("mov r14, rdx", "mov r14, rcx"), ("mov r14, rdx", "mov r14, rdx; mov esi, 1"),
+                           ("[rbx + 0xa28]", "[rbx + 0xa20]"), ("[rbx + 0xa30]", "[rbx + 0xa34]"), ("lea r15, [rdi + 0x980]", "lea r15, [rdi + 0x988]")] {
+            assert!(MOVE.contains(from));
+            assert!(!moves_row(&code(&MOVE.replacen(from, to, 1)), 0x980), "{from} -> {to}");
         }
     }
 }
