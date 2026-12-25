@@ -11,6 +11,11 @@
 // destructors on its way, Phoenix's and Cinder's, so locks are let go and Phoenix's counters are
 // right again; it costs nothing until it happens. On Linux the panic is ended with Phoenix's own
 // function for that (cinder_panic_cleanup), and pthread_exit passes through (abi::__forced_unwind).
+// But a panic on Phoenix's main thread never gets here: its panic hook runs before the unwinding,
+// opens Discord's crash window and ends the program (exit code 101), as without Cinder. The guard
+// stops panics on other threads, and a block's preconditions still have to rule panics out.
+// No guarded call from inside a catch block: there libstdc++ ends the program (std::terminate) when
+// a second exception that isn't a C++ one arrives. Leave the catch first, as SEH_EXCEPT does.
 //
 // Locals across the guard: on Linux the fault jumps back with siglongjmp, after which a local of
 // the guarding function that was changed inside the block holds an indeterminate value (C11

@@ -184,7 +184,9 @@ through Phoenix's own clipboard. Notifications and file dialogs are the desktop'
 
 A call into Discord belongs in `SEH_TRY { ... } SEH_EXCEPT(...) { ... }` ([seh.h](../runtime/core/seh.h)). A bad
 memory access, a C++ exception or a panic of Discord's Rust code in it ends that block, not Discord, and
-`cindercore.log` has a line that starts with `guard:` for the last two. After a bad access nothing in the block is
+`cindercore.log` has a line that starts with `guard:` for the last two. A panic on Discord's main thread is
+different: Discord's own panic hook runs first, opens its crash window and ends Discord (exit code 101). No guard can
+stop that, so check what a call needs before you make it. Make no guarded call from inside a `catch` block. After a bad access nothing in the block is
 cleaned up: a lock it took stays taken, except the JavaScript one, which is given back and JavaScript stays off
 until the next start. So keep the block small and take no lock in it.
 
