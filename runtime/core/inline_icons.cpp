@@ -406,7 +406,7 @@ bool g_line_colours = false;   // every painted line, rich text spans too, passe
 bool inline_line_colours() { return g_line_colours; }
 bool inline_pictures_on() { cinder_feature_none(); return g_paint_image != nullptr; }   // (no decoder yet: inline_icons_init)
 #else
-bool inline_pictures_on() { return g_paint_image || (cinder_symbol_unchecked("paint_image"), false); }   // (names it for core/features.h)
+bool inline_pictures_on() { return g_paint_image || (cinder_symbol_opt("paint_image"), false); }   // (names it for core/features.h)
 #endif
 
 bool inline_icons_init(uint8_t* exe) {
