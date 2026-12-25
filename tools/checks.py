@@ -59,11 +59,11 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
-SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
+SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
-          **{"patcher/tests/test_" + n + ".py": "unix" for n in "linux_install linux_replace linux_steps url_handler".split()},
-          **{"patcher/tests/test_linux_" + n + ".py": "unix" for n in ("launcher_recovery", "official")}, "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in "linux_start_lock sanitize_preload".split()},
+          "tools/test_own_cinder.py": "unix",
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_install linux_launcher_recovery linux_official linux_replace linux_start_lock linux_steps "
+                                                                  "sanitize_preload url_handler").split()},
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
 RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
@@ -427,7 +427,9 @@ def main(argv=None):
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
     a = ap.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(line_buffering=True)     # a log that is watched shows each line at once
+        # A log that is watched shows each line at once. A sign that Windows' code page lacks is a "?" there: what a test
+        # said must not stop the others, nor the list of what failed.
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:

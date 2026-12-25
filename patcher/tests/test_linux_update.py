@@ -1179,7 +1179,7 @@ def test_the_bundle_carries_the_shared_updater():
 
 def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
+    import linux_home as T
     # (older: a Cinder from before the self-update, installed over a newer one and uninstalled, knew app and not these. No app.prev
     # either, once an update's old app was gone)
     for keep, older in ((False, False), (False, True), (True, False)):
@@ -1205,7 +1205,7 @@ def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
 
 def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
+    import linux_home as T
     with T.temp_home() as th:
         theirs = [write(os.path.join(th.root, d, "x", "notes.txt"), "mine") for d in ("app.prev", "updates")]
         linux.mark(th.root)   # (Cinder's folder, with files of the user's in it; without a proof nothing is installed there)
@@ -1218,7 +1218,7 @@ def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
 
 def test_uninstall_removes_the_self_update_files():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
+    import linux_home as T
     with T.temp_home() as th:
         with contextlib.redirect_stderr(io.StringIO()):
             T.fake_install(th, checkout=True)

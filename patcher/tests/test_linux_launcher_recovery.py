@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import linux  # noqa: E402
 
-pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="POSIX shell launcher")
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("sh"), reason="Linux' launcher")
 
 CLI = """
 import os, sys
