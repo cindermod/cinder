@@ -292,7 +292,7 @@ function presencesChanged() {
         presenceTimer = 0;
         PresenceStore.emitChange();
         SessionsStore.emitChange();
-        if (C.decorates()) N.decorationsChanged?.();
+        if (C.decorates()) N.decorationsChanged?.(true);   // true: it can wait for a frame of Phoenix's
     }, 300);
 }
 

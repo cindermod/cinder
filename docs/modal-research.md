@@ -256,3 +256,71 @@ date before it handles the next key, so a notify per key made one whole draw per
 typing in a modal's field cost 18 draws while 2 frames reached the screen. The frame lines now also show
 the UI thread's CPU time (`cpu`): when a frame took much longer than that, the machine was busy or the
 frame waited, and no change in Cinder would make it faster.
+
+## 11. An idle Phoenix draws no frames (Linux)
+
+A redraw, a toast and an opening modal wait for Phoenix's next frame. While something moves there is
+one every few milliseconds. When nothing changes any more, Phoenix's window stops its refresh, on X11
+(`discord_refresh_park.rs`, `discord_idle_frames.rs`) and on Wayland: the per-frame closure Cinder
+hooks isn't called again until something marks the window as changed. In a quiet chat that was the
+answer to the gateway's heartbeat, up to 41 seconds later. With the caret in the message box its
+blinking hid it.
+
+So a request also wakes Phoenix's UI thread, with a task of Cinder's own in the queue its main loop
+works off, the one Phoenix's background work comes back through (`platform/linux/ui_task.cpp`). It
+works from any thread, and both window systems use that queue. On 2.0.101989:
+
+| What | Where |
+|---|---|
+| Put a task into the queue and write to the eventfd the loop sleeps on (`ui_task_post`) | `0x146e0230` (`LinuxDispatcher::dispatch_on_main_thread(self, Runnable, Priority)`; queue `+0x30`, ping `+0x38`) |
+| Where the main loop runs tasks | `0x146e3d5c`, and `0x145ab15e` for those of timers |
+| What it reads of a task | vtable `+0`, source location `+0x28`, time it was queued `+0x30`; run is entry `+0x20` of the vtable |
+| The end of an `App::update` (`app_update_end`, `App::finish_update`) | `0x16692da0`; the count of updates under way is App `+0x5e8` (`app_pending_updates`) |
+| Where it has each changed window ask for a frame | `0x16695b4e` (`PlatformWindow`'s entry `+0x210`; on Wayland `0x146e9940`) |
+
+The task runs between frames, outside any update of the app. Requests to open and close modals run
+right there, also while Discord is hidden in the tray. For a redraw it notifies the Workspace, which marks
+the window as changed. On X11 that also starts Phoenix's refresh. On Wayland the window asks for its frame only at
+the end of an `App::update`, so Cinder ends one with nothing in it (`ui_update_end`); without that the frame came
+1.6 to 2.3 seconds later, with Phoenix's next update. The frame hook does the rest as before. If the window
+that a request would use was closed, Cinder forgets its handles and waits for the next window that is drawn.
+
+A sign-out ends the Workspace, and Cinder looks for the next one among App's entities. Phoenix empties an entity's slot
+by a byte at its start only (`0x16638e10`: 1 for empty, the generation at `+4`), so the old data and vtable stay in it, and in the
+ref-count map the next empty slot's index stands where the count was. A handle made from those is for nothing, and Phoenix
+ends with a panic ("while it is already being updated") when a window is closed with it. So the slot's first byte and both
+generations are looked at too (`ui/entity_slot.h`).
+
+Measured against a pretend Discord (2.0.101989, X11, software rendering on a busy machine), each change made
+by a timer after 13 seconds of rest, until its first pixel changed ("before" from screenshots, which adds up to a
+second or two):
+
+| Change | Before | With the wake |
+|---|---|---|
+| A toast is handed to Phoenix | 10 to 47 s | under 10 ms |
+| A plugin's button in the message box | not measured | 0.14 to 0.17 s |
+| A plugin's window opens | 4 to 48 s | 0.4 to 0.6 s |
+| Something changes in it | 43 to 47 s | 0.1 to 0.15 s |
+| It closes | 48 s to over a minute | 0.3 to 0.4 s |
+
+On Wayland (a headless Mutter, no pictures, so by Cinder's log): a toast was handed over after 39 seconds and a
+window didn't open within 70 before; now a toast takes 0 to 3 ms and a window, a change in it and its closing are
+drawn within 0.1 s.
+
+The client's CPU time over 45 seconds of rest didn't grow (0.36 s before, 0.21 s after).
+
+`ui/frame_wake.h` decides when: at once if Phoenix drew nothing in the last 25 ms, else only if the
+request still waits 25 ms after that frame, so quick typing causes no draw of its own. At most one task
+is queued, for everything that waits. No timer runs while nothing waits. With `CINDER_DIAG=1` the
+frame lines count the wakes (`woken`). On a build where the queue isn't found, or whose tasks look
+different, Cinder queues nothing, says so in its log (`ui task: ...`) and in `cinder --status`, and waits for
+the next frame.
+
+Presences, which change all the time in big servers, are the exception: rows with a plugin's text are
+drawn again with Phoenix's next frame, and an idle Phoenix is woken for that every 3 seconds at most.
+
+Code that asks for a redraw each time it is drawn now keeps Phoenix drawing. Ask when something
+changed.
+
+Windows and macOS have no such wait: on Windows a request posts the window's own redraw message, on
+macOS Cinder marks the window's layer as changed when no frame comes.

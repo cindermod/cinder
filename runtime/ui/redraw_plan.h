@@ -7,6 +7,7 @@
 // shows asks for that view alone, and a whole-window redraw is for what may show anywhere.
 #include <atomic>
 #include <cstdint>
+#include <initializer_list>
 #include <vector>
 
 struct RedrawFrame {
@@ -28,6 +29,12 @@ public:
     void want_front() { front_ = 1; }
     void want_pane() { pane_ = 1; }
     void want_workspace() { workspace_ = kWorkspaceFrames; }
+    // Any thread: whether a request still waits for a frame.
+    bool waiting() const {
+        for (const auto* n : {&window_, &page_, &front_, &pane_, &workspace_})
+            if (n->load(std::memory_order_relaxed) > 0) return true;
+        return false;
+    }
 
     // UI thread, once a frame. The narrow redraws go first: after a click that needs both, the
     // switch moves in this frame and the rest of the window follows in the next ones. Only one frame
