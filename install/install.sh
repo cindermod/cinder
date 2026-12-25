@@ -111,7 +111,7 @@ main() {
    [ -z "$links" ] || [ "$os" = linux ] || die "--links is for Linux"
    case $action in
       install | repair | update) do_install ;;
-      uninstall) do_uninstall || exit 1 ;;
+      uninstall) do_uninstall || exit 1; package_note ;;
       check) do_check_update ;;
    esac
 }
@@ -3935,6 +3935,14 @@ do_uninstall() {
       if there "$state_dir/backup/bin/cinder"; then
          say "  Your own cinder command is still in $(tilde "$state_dir/backup/bin/cinder"): something else is at $(tilde "$own_cinder") now. Move that away, then put yours back."
       fi
+   fi
+}
+
+# package_note: the menu entry that an uninstall can't remove (linux-pkg/make_deb.py).
+package_note() {
+   is_linux_here   # ($dsys: where a dry run looks for the system's files)
+   if [ "$os" = linux ] && [ -e "$dsys/usr/bin/cinder-setup" ]; then
+      say "  \"Cinder\" in your app menu belongs to the package cinder-setup. To remove that too: sudo apt remove cinder-setup"
    fi
 }
 
