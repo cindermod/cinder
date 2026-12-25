@@ -116,7 +116,7 @@ int main() {
         ss << in.rdbuf();
         return tsx_default(ss.str(), "logDeletedAttachments") == "true";
     }(), "index.tsx: Vencord's logDeletedAttachments, on by default");
-    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete"}) {
+    for (const char* h : {"entries", "clearHistory", "toggleHighlight", "historyIds", "guardOutgoing", "remember", "ownDelete", "entriesVersion"}) {
         const NativeHelper* n = cinder_native_helper("MessageLogger", h);
         if (!n || !n->portable) { check(false, h); }
     }
@@ -670,6 +670,61 @@ int main() {
             wrong += quick != slow;
         }
         check(!wrong, "20,000 random changes: the same histories as from asking about every message");
+    }
+
+    // They are read again only when their version changed (index.tsx). One change at a time: whenever they are others, so is
+    // the version.
+    {
+        settings("");
+        static bool can = false;
+        msglog_set_can_overlay([] { return can; });
+        msglog_set_can_grey([] { return can; });
+        msglog_set_can_red_row([] { return can; });
+        unsigned seed = 7, wrong = 0, changed = 0;
+        auto rnd = [&](unsigned n) { seed = seed * 1103515245 + 12345; return (seed >> 16) % n; };
+        std::string version = msglog_entries_version(), was = msglog_entries_json("900");
+        for (int i = 0; i < 6000 && wrong < 3; i++) {
+            const std::string id = std::to_string(700000 + rnd(12));
+            auto files = [&](const char* t, const char* author) {
+                json at = json::array();
+                for (int k = 0; k < 2; k++) if (rnd(2)) at.push_back({{"id", std::to_string(k)}, {"filename", "a.txt"}, {"url", "https://cdn/a.txt"}, {"size", 1}});
+                feed(t, json({{"t", t}, {"op", 0}, {"d", {{"id", id}, {"channel_id", "900"}, {"content", "x"}, {"attachments", at}, {"author", {{"id", author}, {"username", "u"}}}}}}).dump());
+            };
+            switch (rnd(12)) {
+                case 0: create(id.c_str(), "45", "a"); break;
+                case 1: case 2: edit(id.c_str(), "45", rnd(2) ? "b" : "c"); break;
+                case 3: del(id.c_str()); break;
+                case 4: msglog_clear_history(id, rnd(2)); break;
+                case 5: msglog_toggle_highlight(id); break;
+                case 6: files("MESSAGE_CREATE", "45"); break;
+                case 7: files("MESSAGE_UPDATE", "45"); break;
+                case 8: feed("MESSAGE_UPDATE", json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", {{"id", id}, {"channel_id", "900"}, {"timestamp", "2026-12-14T0" + std::to_string(rnd(9)) + ":00:00Z"}}}}).dump()); break;
+                case 9: feed("MESSAGE_DELETE_BULK", json({{"t", "MESSAGE_DELETE_BULK"}, {"op", 0}, {"d", {{"ids", {id, std::to_string(700000 + rnd(12))}}, {"channel_id", "900"}}}}).dump()); break;
+                case 10: can = !can; break;
+                case 11: msglog_set_styled(rnd(2)); break;
+            }
+            cinder_defer_drain();
+            const std::string v = msglog_entries_version(), now = msglog_entries_json("900");
+            if (now != was) changed++;
+            if (now != was && v == version) { wrong++; printf("     change %d: the same version for\n     %s\n     %s\n", i, was.c_str(), now.c_str()); }
+            version = v, was = now;
+        }
+        check(!wrong && changed > 1000, "6,000 random changes: the version of the histories changes with them");
+        msglog_set_styled(true);
+        msglog_set_can_overlay(nullptr);
+        msglog_set_can_grey(nullptr);
+        msglog_set_can_red_row(nullptr);
+        create("710000", "45", "old");
+        edit("710000", "45", "new");
+        cinder_defer_drain();
+        version = msglog_entries_version();
+        for (int i = 1; i <= 200; i++) create(std::to_string(710000 + i).c_str(), "45", "nothing special");
+        edit("999999", "45", "a message Cinder never saw");
+        cinder_defer_drain();
+        check(msglog_entries_version() == version, "messages without a history don't change it");
+        edit("710000", "45", "newer");
+        cinder_defer_drain();
+        check(msglog_entries_version() != version, "an edit does");
     }
 
     // ---- A saved ignore setting of the wrong type: nobody knows who should be ignored, so everyone is

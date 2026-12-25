@@ -42,6 +42,7 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     clearHistory(messageId: string): boolean;
     historyIds(channelId: string): string[];
     entries(channelId: string): Record<string, Entry> | undefined;
+    entriesVersion?(): string;   // another one when entries() may give something else, for any channel
     ownDelete(messageId: string): void;
     remember(messages: any[]): void;
     guardOutgoing(method: string, path: string, body: string): any;
@@ -131,16 +132,19 @@ const EDITED_MUTED = "var(--icon-muted, #767c83)";   // the "(edited)" label; as
 const CODE_BG = "var(--background-code, #232428)";
 const DANGER = "var(--red-400, #da3e44)";   // --status-danger, render.cpp's red; by its web name, which has no colour of its own without a theme
 
-// The channel's entries, read once per drawing pass (MessageAccessories asks for every message).
-let cache = { channel: "", at: 0, data: {} as Record<string, Entry> };
+// The channel's entries, looked at once per drawing pass (MessageAccessories asks for every message, once a second
+// too) and read only when there is something new: in a channel where much is deleted they are long.
+let cache = { channel: "", at: 0, version: "", data: {} as Record<string, Entry> };
 function entries(channelId: string) {
-    const now = Date.now();
-    if (cache.channel !== channelId || now - cache.at > 100) {
-        let data: Record<string, Entry> = {};
-        try { data = Native.entries(channelId) ?? {}; } catch { }
-        cache = { channel: channelId, at: now, data };
-    }
-    return cache.data;
+    const now = Date.now(), same = cache.channel === channelId;
+    if (same && now - cache.at <= 100) return cache.data;
+    let version: string, data: Record<string, Entry> = {};
+    try {
+        version = Native.entriesVersion?.() ?? "";   // (before the entries: what changes in between is read the next time)
+        data = same && version && version === cache.version ? cache.data : Native.entries(channelId) ?? {};
+    } catch { version = ""; }
+    cache = { channel: channelId, at: now, version, data };
+    return data;
 }
 function redraw() {
     cache.at = 0;

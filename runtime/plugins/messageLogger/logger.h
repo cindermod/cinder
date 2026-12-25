@@ -75,6 +75,9 @@ void msglog_remember(const nlohmann::json& messages);
 // editsInContent fallback already wrote them into the content; label: draw "deleted" (the paint
 // hook's red is not in the content and the highlight is on).
 std::string msglog_entries_json(const std::string& channel_id);
+// Changes whenever msglog_entries_json may give something else than before, for any channel. A message being logged
+// without a history doesn't change it.
+std::string msglog_entries_version();
 // Outgoing message bodies (PATCH /channels/:id/messages/:id, POST /channels/:id/messages): if the
 // content holds text Cinder wrote into a message (the fallback's history prefix, or a whole
 // rewritten content), exactly that is taken out. Returns the new JSON body, "" to leave it alone.
