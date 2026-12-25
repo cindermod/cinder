@@ -247,11 +247,19 @@ def test_one_of_two_ways_is_enough(allow):
     assert mn.missing(m) == {}
 
 
-def test_a_linux_build_without_the_switchs_row(allow):
+def test_a_linux_build_without_the_switchs_row(allow, monkeypatch):
     # 2.0.102218: the runtime makes the row itself, with ui_child_switch
-    linux = "linux", "x64"
-    assert mn.missing(a_map(linux, without={"ui_switch_row"})) == {} == mn.missing(a_map(linux, without={"ui_child_switch"}))
-    assert set(mn.missing(a_map(linux, without={"ui_switch_row", "ui_child_switch"}))) == {"pages", "plugins"}
+    system, new = ("linux", "x64"), "ui_child_switch"
+    m = a_map(system)
+    assert "ui_switch_row" in m["symbols"] and new not in m["symbols"] and mn.missing(m) == {}
+    m["symbols"][new] = m["symbols"].pop("ui_switch_row")
+    m["cinder_min"] = "0.98.0"
+    monkeypatch.setitem(mn.SINCE_SYMBOL, system, {new: None})
+    assert set(mn.missing(m)) == {"pages", "plugins"} and "no released Cinder takes it yet" in mn.why_not(m)
+    monkeypatch.setitem(mn.SINCE_SYMBOL, system, {new: "0.98.0"})
+    assert mn.missing(m) == {}
+    del m["symbols"][new]
+    assert set(mn.missing(m)) == {"pages", "plugins"}
 
 
 def test_the_values_of_a_request(allow):

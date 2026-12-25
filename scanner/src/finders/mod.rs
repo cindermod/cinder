@@ -46,7 +46,6 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("settings_category_header", "settings", settings::symbol),
     ("settings_page_icons", "settings", settings::symbol),
     ("settings_page_dispatch", "settings", settings::symbol),
-    ("settings_page_has_view", "settings", settings::symbol),
     ("settings_page_changed", "settings", settings::symbol),
     // LINUX_NATIVE_NAMES
     ("ui_div", "native", native::symbol),
@@ -63,7 +62,6 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_switch_inner_label", "native", native::symbol),
     ("ui_switch_inner_description", "native", native::symbol),
     ("ui_switch_row", "native", native::symbol),
-    ("ui_child_switch", "native", native::symbol),
     ("ui_button_new", "native", native::symbol),
     ("ui_child_button", "native", native::symbol),
     ("ui_select_new", "native", native::symbol),
@@ -129,6 +127,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rest_future_drop", "net", net::symbol),
     // cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY): no Python finder, so they come
     // after the symbols the Python scan also looks for.
+    ("settings_page_has_view", "settings", settings::symbol),
+    ("ui_child_switch", "native", native::symbol),
     ("message_menu_entry_item", "menus", menus::symbol),
     ("message_menu_collect", "menus", menus::symbol),
     ("menu_user_build", "navmenus", navmenus::symbol),

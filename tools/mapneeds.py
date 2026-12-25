@@ -135,7 +135,9 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": None,
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
-                                  "global_banner_new": None}}
+                                  "global_banner_new": None},
+                # older Cinders don't make the row of a switch themselves, and would open Discord's own pages in place of theirs
+                ("linux", "x64"): {"ui_child_switch": None}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
                          ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}
@@ -155,6 +157,7 @@ NICE = {
     "#style_overflow #style_position #style_inset #style_cursor_pointing_hand #style_flex_grow #style_flex_shrink #style_flex_basis "
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
+    "settings_page_has_view": "Cinder's settings on Linux, but only where the staff pages are views of their own: other builds don't have it",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":
