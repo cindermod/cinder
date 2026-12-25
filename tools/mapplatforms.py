@@ -404,14 +404,14 @@ class Linux(Platform):
 
     def native(self):
         """(path or None, why not): the cinder-scan helper, from $CINDER_SCAN, else PATH, else
-        scanner/target/release in this checkout. As patcher/linux.py's scanner_binary does, a
-        $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran). So is a cinder-scan
-        that was built from other source than this checkout's: it has other finders than the ones that the
+        scanner/target/release or scanner/out (scanner/build_release.sh) in this checkout. As patcher/linux.py's
+        scanner_binary does, a $CINDER_SCAN that isn't a file is passed over (checks.scanner says what ran). So is
+        a cinder-scan that was built from other source than this checkout's: it has other finders than the ones that the
         map would be noted for (mapbehind.finders)."""
         exe = "cinder-scan.exe" if os.name == "nt" else "cinder-scan"
         env = os.environ.get("CINDER_SCAN", "").strip()
         places = [os.path.abspath(env) if env and os.path.isfile(env) else None, shutil.which(exe),
-                  os.path.join(REPO, "scanner", "target", "release", exe)]
+                  os.path.join(REPO, "scanner", "target", "release", exe), os.path.join(REPO, "scanner", "out", exe)]
         source, other = scanner_source(REPO), []
         for path in places:
             if path and os.path.isfile(path):
@@ -419,7 +419,7 @@ class Linux(Platform):
                     return path, ""
                 other.append(f"{path} {OTHER_SOURCE}")
         named = f"CINDER_SCAN={env} is not a file, " if env and not places[0] else ""
-        return None, named + (", ".join(dict.fromkeys(other)) or f"no {exe} on PATH or in scanner/target/release")
+        return None, named + (", ".join(dict.fromkeys(other)) or f"no {exe} on PATH, in scanner/target/release or in scanner/out")
 
     def scanner(self):
         """The path of cinder-scan, or raise NotScannable with why it isn't here and what to do."""
