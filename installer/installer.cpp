@@ -2085,7 +2085,7 @@ Own discord_own() {
 std::vector<std::wstring> taken_shortcuts() {
     std::vector<std::wstring> out;
     if (S.channel != 0) return out;   // a PTB/canary Cinder takes over nothing
-    std::wstring programs = known_folder(FOLDERID_Programs), exe = app_dir() + L"\\Cinder.exe";
+    std::wstring programs = known_folder(FOLDERID_Programs), exe = app_dir() + L"\\Cinder.exe", prev = app_dir() + L".prev\\Cinder.exe";   // (prev: install.ps1 Is-OurExe)
     for (const std::wstring& dir : {programs, programs + L"\\Discord Inc", known_folder(FOLDERID_Desktop),
                                     known_folder(FOLDERID_RoamingAppData) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"}) {
         if (!absolute(dir)) continue;   // (Windows didn't say where that is)
@@ -2095,7 +2095,7 @@ std::vector<std::wstring> taken_shortcuts() {
         wchar_t to[MAX_PATH * 2] = L"";
         if (exists(lnk) && SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl))) &&
             SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Load(lnk.c_str(), STGM_READ)) &&
-            sl->GetPath(to, MAX_PATH * 2, nullptr, SLGP_RAWPATH) == S_OK && _wcsicmp(to, exe.c_str()) == 0)
+            sl->GetPath(to, MAX_PATH * 2, nullptr, SLGP_RAWPATH) == S_OK && (_wcsicmp(to, exe.c_str()) == 0 || _wcsicmp(to, prev.c_str()) == 0))
             out.push_back(lnk);
         if (pf) pf->Release();
         if (sl) sl->Release();
