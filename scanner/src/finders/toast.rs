@@ -25,7 +25,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
 }
 
 /// The low byte of a 32-bit register's name ("ebx" -> "bl", "ebp" -> "bpl", "r12d" -> "r12b").
-fn low_byte(r32: &str) -> Option<String> {
+pub(super) fn low_byte(r32: &str) -> Option<String> {
     Some(match r32 {
         "eax" | "ebx" | "ecx" | "edx" => format!("{}l", &r32[1..2]),
         "ebp" | "esi" | "edi" => format!("{}l", &r32[1..3]),

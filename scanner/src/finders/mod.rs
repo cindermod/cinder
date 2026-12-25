@@ -15,6 +15,7 @@ pub mod native;
 pub mod navigation;
 pub mod navmenus;
 pub mod net;
+pub mod notice;
 pub mod pictures;
 pub mod rest;
 pub mod settings;
@@ -164,6 +165,13 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("tokio_enter", "net", rest::symbol),
     ("paint_image", "native", pictures::symbol),
     ("div_element_paint", "native", pictures::symbol),
+    ("shown_notice_get", "notice", notice::symbol),
+    ("shown_notice_render_ret", "notice", notice::symbol),
+    ("shown_notice_set", "notice", notice::symbol),
+    ("shown_notice_clear", "notice", notice::symbol),
+    ("shown_notice_dismiss", "notice", notice::symbol),
+    ("message_notice_new", "notice", notice::symbol),
+    ("global_banner_new", "notice", notice::symbol),
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
@@ -543,11 +551,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_131() {
+    fn symbols_are_unique_and_138() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 138);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 138);
     }
 }

@@ -493,6 +493,34 @@
       "rva": 368159136,
       "head": "554157415641554154534881ec680300"
     },
+    "shown_notice_get": {
+      "rva": 294547771,
+      "head": "534889fb488d3dc2f76c09ff15fc7754"
+    },
+    "shown_notice_render_ret": {
+      "rva": 294547113,
+      "head": "498b45004883f8ff0f8435010000488b"
+    },
+    "shown_notice_set": {
+      "rva": 294546944,
+      "head": "41574156415453504889cb4989d64989"
+    },
+    "shown_notice_clear": {
+      "rva": 294548059,
+      "head": "554157415641554154534883ec384889"
+    },
+    "shown_notice_dismiss": {
+      "rva": 294547826,
+      "head": "415741564154534883ec684889d34989"
+    },
+    "message_notice_new": {
+      "rva": 290901531,
+      "head": "554156534883ec704c89cb89cd4989fe"
+    },
+    "global_banner_new": {
+      "rva": 291466270,
+      "head": "554156534883ec7089cd4189d64889fb"
+    },
     "clipboard_write": {
       "rva": 367917760,
       "head": "488b8600030000488b8e08030000488b"

@@ -223,14 +223,14 @@ GROUPS = [
         ("role_text_color", "wm", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
-        ("shown_notice_get", "wm", ""),
-        ("shown_notice_set", "wm", ""),
-        ("shown_notice_clear", "wm", ""),
-        ("shown_notice_dismiss", "m", ""),
+        ("shown_notice_get", "wlm", ""),
+        ("shown_notice_set", "wlm", ""),
+        ("shown_notice_clear", "wlm", ""),
+        ("shown_notice_dismiss", "lm", ""),
         ("shown_notice_dismiss_click", "w", ""),
-        ("shown_notice_render_ret", "wm", ""),         # a return address, not a function
-        ("message_notice_new", "wm", ""),
-        ("global_banner_new", "w", ""),                # Discord's new notice bar, on 2.0.102180 the only one
+        ("shown_notice_render_ret", "wlm", ""),         # a return address, not a function
+        ("message_notice_new", "wlm", ""),
+        ("global_banner_new", "wl", ""),                # Discord's new notice bar, on 2.0.102180 the only one
         ("string_clone", "w", ""),
     ]),
     ("Composer: Enter in the message box (ui/composer.cpp)", [
@@ -390,6 +390,13 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "shown_notice_get",
+    "shown_notice_render_ret",
+    "shown_notice_set",
+    "shown_notice_clear",
+    "shown_notice_dismiss",
+    "message_notice_new",
+    "global_banner_new",
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
