@@ -153,6 +153,8 @@ def test_the_version_is_of_the_discord_that_cinder_starts(home, monkeypatch, cap
     assert version(own) == version(own, before) == version(own, source="/private/src") == "2.0.102204"
     assert version(discords, before) == "2.0.102204"
     assert version(other, f"phoenix={other}\n") == "2.0.101989"   # (the installer looked at that one)
+    (home / "link").symlink_to(home / "other")
+    assert version(other, f"phoenix={home}/link/bin/discord-phoenix\n") == "2.0.101989"   # (the same one)
     assert version(other, before) == "unknown"
     marker.write_text("private 2.0.102204\n")
     assert version(own, before) == "unknown"

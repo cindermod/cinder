@@ -3369,8 +3369,10 @@ def share_report(root):
     record = {} if conf.get("source") else install_conf(root, bounded=True)
     # The record is from the last install or renewal: Discord's own package has moved on since, or `cinder --phoenix` chose
     # another Discord, which the record says nothing about.
-    number = discord_version(conf.get("phoenix"))
-    if number or record.get("phoenix", conf.get("phoenix")) != conf.get("phoenix"):
+    ph = conf.get("phoenix")
+    number = discord_version(ph)
+    # (install.sh writes the path down as it was given, so also one through a link)
+    if number or (record.get("phoenix") and isinstance(ph, str) and os.path.realpath(record["phoenix"]) != os.path.realpath(ph)):
         record["discord_build"] = number
     version = conf.get("version") or record.get("version")
     if isinstance(version, str) and version.endswith(" (dev)"):
