@@ -57,7 +57,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
-import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
+import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
 from typing import NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1074,22 +1074,8 @@ def install_shortcut(source, out):
 
 def programs_dir():
     """The user's Start Menu Programs folder (FOLDERID_Programs; it can be redirected)."""
-    try:
-        import ctypes, uuid
-        from ctypes import wintypes
-        fid = uuid.UUID("{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}")   # FOLDERID_Programs
-        guid = (ctypes.c_byte * 16).from_buffer_copy(fid.bytes_le)
-        out = ctypes.c_wchar_p()
-        get = ctypes.windll.shell32.SHGetKnownFolderPath
-        get.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
-        if get(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0 and out.value:
-            path = out.value
-            ctypes.windll.ole32.CoTaskMemFree(out)
-            return path
-    except (OSError, AttributeError, ValueError):
-        pass
-    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"),
-                        "Microsoft", "Windows", "Start Menu", "Programs")
+    return shortcut.known_folder(shortcut.PROGRAMS) or os.path.join(
+        os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"), "Microsoft", "Windows", "Start Menu", "Programs")
 
 
 RETRY_NAME = "Cinder (try again).lnk"
@@ -2836,6 +2822,8 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
     if not entries:
         return []
     dirs = tuple(ntpath.normcase(ntpath.abspath(d)).rstrip("\\/") + "\\" for d in stock_dirs if d)
+    # (the installer makes Discord's icon in the Start menu read-only, and notes that)
+    locked = {t["path"] for t in record().get("takeover") or [] if isinstance(t, dict) and t.get("locked") is True and isinstance(t.get("path"), str)}
     seen = load_state(state_path).get("shortcuts")
     seen = dict(seen) if isinstance(seen, dict) else {}
     done, before = [], dict(seen)
@@ -2872,7 +2860,11 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
                 write(new, exe, os.path.dirname(exe), "Discord with Cinder", f"{info['target']},0" if not icon or icon.startswith(",") else icon)
                 if not ours():
                     continue
-                os.replace(new, path)
+                with shortcut.writable(path):
+                    os.replace(new, path)
+                if path in locked:
+                    with contextlib.suppress(OSError):
+                        os.chmod(path, stat.S_IREAD)
             finally:
                 if os.path.lexists(new):
                     os.remove(new)

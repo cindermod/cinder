@@ -14,7 +14,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
         'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
@@ -72,6 +72,12 @@ try {
     Check 'and it says what to do' ($script:NotBack[0]) "${lnk}: its backup is gone and Discord is not installed: install Discord, or delete this shortcut"
     Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
     Check 'the second try, the shortcut deleted' (State) ' | kept 0 | 0 not back'
+
+    # an update that was cut short: Windows wrote the program from before it into the icon
+    foreach ($with in $true, $false) {
+        Taken @('Discord.exe') $with; New-Shortcut $lnk "$script:AppDir.prev\Cinder.exe" '' "$script:AppDir.prev" 'x' $null; $null = Restore-EntryPoints
+        Check "it opens the Cinder from before an update, with its backup: $with" (State) "$(if ($with) { 'C:\Windows\notepad.exe before' } else { 'Discord\Discord.exe' }) | kept 0 | 0 not back"
+    }
 
     Taken @('Discord.exe') $true
     $held = [IO.File]::Open($lnk, 'Open', 'ReadWrite', 'None')

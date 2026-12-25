@@ -5,6 +5,7 @@ import contextlib
 import ctypes
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -98,6 +99,30 @@ def test_the_log_names_the_icon_before_windows_code_gets_it(pc, caplog):
     pc.look()
     caplog.clear()
     assert pc.look() == [] and not caplog.text      # (not in every round)
+
+
+def locked(path):
+    return not os.stat(path).st_mode & stat.S_IWRITE
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("noted", [True, False])
+def test_a_read_only_icon(pc, monkeypatch, before, noted):
+    """The one the installer made read-only is that again, also when Discord's new one wasn't."""
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + r"\Discord.exe")
+    if before:
+        os.chmod(icon, stat.S_IREAD)
+    pc.record["takeover"][1]["locked"] = noted
+    replace = os.replace
+
+    def windows(src, dst):
+        if str(dst) == str(icon) and locked(dst):
+            raise PermissionError(13, "Access is denied")
+        replace(src, dst)
+    monkeypatch.setattr(cinder.os, "replace", windows)
+    assert pc.look() == [str(icon)] and icon.read_text() == pc.exe and locked(icon) == (before or noted)
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_the_users_original_is_never_replaced(pc):
@@ -330,6 +355,72 @@ def test_whatever_step_fails_once(tmp_path):
         assert 5 < n < 199, n
 
 
+# ---- an update that was cut short: Windows wrote app.prev into the shortcut somebody clicked
+
+@pytest.fixture
+def prev(tmp_path):
+    p = SimpleNamespace(home=tmp_path / "Cinder", folders={}, wrote=[])
+    p.exe, p.old = (str(p.home / f / "Cinder.exe") for f in ("app", "app.prev"))
+    for exe in p.exe, p.old:
+        os.makedirs(os.path.dirname(exe))
+        Path(exe).write_text("")
+
+    def write(path, target, workdir):
+        if locked(path):
+            raise PermissionError(13, "Access is denied")
+        p.wrote.append((path, target, workdir))
+        Path(path).write_text(target)
+    p.icon = lambda name, target: (tmp_path / name).write_text(target) and str(tmp_path / name)
+    p.go = lambda *where, **how: cinder.shortcut.open_app_again(str(p.home), where, **{"read": lambda path: {"target": Path(path).read_text()}, "write": write, **how})
+    return p
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_one_that_opens_the_cinder_from_before_an_update(prev, read_only):
+    icon = prev.icon("Discord.lnk", prev.old.upper() if os.name == "nt" else prev.old)
+    if read_only:
+        os.chmod(icon, stat.S_IREAD)
+    assert prev.go(icon) == [] and prev.wrote == [(icon, prev.exe, os.path.dirname(prev.exe))] and locked(icon) == read_only
+    assert prev.go(icon) == [] and len(prev.wrote) == 1
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_every_other_one_stays(prev, tmp_path):
+    others = [prev.icon(f"{n}.lnk", target) for n, target in enumerate((prev.exe, prev.old + "x", str(prev.home / "ptb/app.prev/Cinder.exe"), str(prev.home / "app.prev/other.exe"),
+                                                                       str(tmp_path / "Other/app.prev/Cinder.exe"), DISCORD + r"\Discord.exe", ""), 1) if target]
+    (tmp_path / "folder.lnk").mkdir()
+    assert prev.go(*others, str(tmp_path / "folder.lnk"), str(tmp_path / "gone.lnk")) == [] and not prev.wrote
+
+
+def test_one_that_cannot_be_put_right_is_named(prev):
+    """app.prev isn't deleted before these are right."""
+    bad, good, none = (prev.icon(f"{n}.lnk", prev.old) for n in ("bad", "good", "none"))
+    write = lambda path, *a: Path(path).write_text(a[0]) if path != bad else (_ for _ in ()).throw(OSError("made up"))  # noqa: E731
+
+    def read(path):
+        if path == none:
+            raise OSError("no shortcut")
+        return {"target": Path(path).read_text()}
+    assert prev.go(bad, none, good, read=read, write=write) == [(bad, "made up")] and Path(good).read_text() == prev.exe
+    os.remove(prev.exe)
+    assert prev.go(bad) == [(bad, f"{prev.exe} is not there")] and Path(bad).read_text() == prev.old
+
+
+def test_where_it_looks(monkeypatch):
+    """The places install.ps1 knows for Discord's icons, and Cinder's own names."""
+    monkeypatch.setattr(cinder.shortcut, "known_folder", {cinder.shortcut.PROGRAMS: "programs", cinder.shortcut.DESKTOP: "desktop"}.get)
+    monkeypatch.setenv("APPDATA", "roaming")
+    where = cinder.shortcut.places()
+    taskbar = os.path.join("roaming", "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar")
+    for folder in "programs", os.path.join("programs", "Discord Inc"), "desktop", taskbar:
+        assert os.path.join(folder, "Discord.lnk") in where
+    for name in "Cinder", "Cinder PTB", "Cinder Canary", cinder.RETRY_NAME[:-4]:
+        assert os.path.join("programs", name + ".lnk") in where and os.path.join("desktop", name + ".lnk") in where
+    monkeypatch.setattr(cinder.shortcut, "known_folder", lambda which: "")
+    monkeypatch.delenv("APPDATA")
+    assert cinder.shortcut.places() == []
+
+
 # ---- when it looks
 
 @pytest.fixture
@@ -440,6 +531,19 @@ def test_a_real_icon(tmp_path):
             call("GetHotkey", ctypes.byref(key))
     assert key.value == 0x064B                      # (what else the shortcut has stays: Ctrl+Alt+K)
     assert list(pc.backups[0].parent.iterdir()) == [pc.backups[0]]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real shortcuts are Windows'")
+def test_a_real_icon_that_opens_the_cinder_from_before_an_update(tmp_path):
+    exe, old, icon = str(tmp_path / "app/Cinder.exe"), str(tmp_path / "app.prev/Cinder.exe"), str(tmp_path / "Cinder (try again).lnk")
+    for f in exe, old:
+        os.makedirs(os.path.dirname(f))
+        Path(f).write_text("")
+    make(icon, old, f"{exe},0", "--retry")
+    os.chmod(icon, stat.S_IREAD)
+    assert cinder.shortcut.open_app_again(str(tmp_path), [icon]) == [] and locked(icon)
+    assert cinder.shortcut.read(icon) == {"target": exe, "args": "--retry", "icon": f"{exe},0"}
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="real shortcuts are Windows'")

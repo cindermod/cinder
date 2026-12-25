@@ -2459,9 +2459,13 @@ function Read-Shortcut([string]$Lnk) {
     catch { return $null }
 }
 
+# Whether that is this Cinder's own program. app.prev has the one from before an update: Windows writes that into a shortcut
+# somebody clicks while the update renames the folders.
+function Is-OurExe([string]$Target) { return @('', '.prev' | ForEach-Object { "$($script:AppDir)$_\Cinder.exe" }) -contains $Target }
+
 # Whether this shortcut is there and opens this Cinder: somebody else's can have the same name.
 function Opens-Cinder([string]$Lnk) {
-    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and $s.target -ieq (Join-Path $script:AppDir 'Cinder.exe')
+    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
 }
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
@@ -2621,7 +2625,7 @@ function Check-ShortcutBackup([string]$Path) {
     $f = Get-Item -LiteralPath $Path -Force
     if (-not $f.PSIsContainer -and $f.Length -gt 0 -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         $s = Read-Shortcut $Path
-        if ($s -and $s.target -and ($DryRun -or $s.target -ine (Join-Path $script:AppDir 'Cinder.exe'))) { return }
+        if ($s -and $s.target -and ($DryRun -or -not (Is-OurExe $s.target))) { return }
     }
     throw "its backup $Path cannot be read: put a working copy there, or move it away"
 }
@@ -2642,8 +2646,7 @@ function Remove-Later([string]$Backup) {
 }
 function Taken-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
-    return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
+    return @(& $DiscordLnks | Where-Object { Opens-Cinder $_ })
 }
 # Src over To, whole or not at all: written beside it first, under a name nobody has yet. When that fails, only
 # the file this call made is removed. IfFree: only where nothing is.
@@ -2672,7 +2675,6 @@ function Restore-EntryPoints {
     $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
         ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created') } })
     foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false } } }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
     $kept = @()
     foreach ($t in $list) {
         if ($t.kind -eq 'shortcut') {
@@ -2693,7 +2695,7 @@ function Restore-EntryPoints {
                 }
                 if ($t.created) {
                     if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
-                    elseif ($now -and $now.target -ieq $exe) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
+                    elseif ($now -and (Is-OurExe $now.target)) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
                     else { "left $($t.path): it no longer points at Cinder" }
                     continue
                 }
@@ -2711,7 +2713,7 @@ function Restore-EntryPoints {
                     try { Remove-Backup $t.backup } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
-                if ($now -and $now.target -ine $exe -and -not $DryRun) {
+                if ($now -and -not (Is-OurExe $now.target) -and -not $DryRun) {
                     "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
                     continue
                 }

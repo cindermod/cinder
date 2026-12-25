@@ -1,9 +1,13 @@
 """Windows shortcuts (.lnk), read and changed with Windows' own IShellLink, in this process. Both raise OSError."""
 import contextlib
 import ctypes
+import os
 import re
+import stat
 import uuid
 from ctypes import byref, c_int, c_long, c_uint32, c_void_p, c_wchar_p
+
+PROGRAMS, DESKTOP = "A77F5D77-2E2B-44C3-A6A2-ABA601054A51", "B4BFCC3A-DB2C-424C-B029-7FE99A87C641"     # FOLDERID_Programs, FOLDERID_Desktop
 
 CHANGED_MODE = -2147417850      # RPC_E_CHANGED_MODE: this thread has COM already, in its other way. That does too
 SIZE = 32768                    # characters: the longest path Windows has
@@ -60,12 +64,85 @@ def read(path):
     return {"target": target.value, "args": args.value, "icon": f"{icon.value},{number.value}"}
 
 
+def _write(path, *calls):
+    with _opened(path, 2) as call:          # STGM_READWRITE
+        for name, *what in (*calls, ("Save", path, 1)):
+            call(name, *what)
+
+
 def change(path, target, workdir, description, icon):
     """The shortcut at path opens target, without arguments. What else it has stays (a key, Discord's id for the taskbar)."""
     file, comma, number = icon.rpartition(",")
     if not comma or not re.fullmatch(r"\s*-?\d+\s*", number):     # (no number, and a comma can be in the file's name)
         file, number = icon, "0"
-    with _opened(path, 2) as call:          # STGM_READWRITE
-        for name, *what in (("SetPath", target), ("SetArguments", ""), ("SetWorkingDirectory", workdir), ("SetDescription", description),
-                            ("SetIconLocation", file, int(number)), ("Save", path, 1)):
-            call(name, *what)
+    _write(path, ("SetPath", target), ("SetArguments", ""), ("SetWorkingDirectory", workdir), ("SetDescription", description),
+           ("SetIconLocation", file, int(number)))
+
+
+def move(path, target, workdir):
+    """The shortcut at path opens target, and everything else in it stays."""
+    _write(path, ("SetPath", target), ("SetWorkingDirectory", workdir))
+
+
+@contextlib.contextmanager
+def writable(path):
+    """A read-only file (the installer makes Discord's icon in the Start menu that) can be written in here, and is read-only again after it."""
+    locked = not os.stat(path).st_mode & stat.S_IWRITE
+    if locked:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+    try:
+        yield
+    finally:
+        if locked:
+            with contextlib.suppress(OSError):
+                os.chmod(path, stat.S_IREAD)
+
+
+def known_folder(which):
+    """One of the user's own folders (it can be redirected), or "" when Windows doesn't say."""
+    try:
+        out = c_wchar_p()
+        get = ctypes.windll.shell32.SHGetKnownFolderPath  # pyright: ignore[reportAttributeAccessIssue]
+        get.argtypes = [c_void_p, c_uint32, c_void_p, c_void_p]
+        if get(byref(_id(which)), 0, None, byref(out)) == 0 and out.value:
+            path = out.value
+            ctypes.windll.ole32.CoTaskMemFree(out)  # pyright: ignore[reportAttributeAccessIssue]
+            return path
+    except (OSError, AttributeError, ValueError):
+        pass
+    return ""
+
+
+def places():
+    """Where a shortcut that opens Cinder can be: Discord's own that the installer took over or made, and Cinder's, for each channel."""
+    programs, roaming = known_folder(PROGRAMS), os.environ.get("APPDATA")
+    folders = [programs, programs and os.path.join(programs, "Discord Inc"), known_folder(DESKTOP),
+               roaming and os.path.join(roaming, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar")]
+    names = ["Discord", *(f"Cinder{channel}{more}" for channel in ("", " PTB", " Canary") for more in ("", " (try again)"))]
+    return [os.path.join(folder, f"{name}.lnk") for folder in folders if folder for name in names]
+
+
+def open_app_again(home, where=None, read=read, write=move):
+    """An update renames app to app.prev. When somebody clicks a shortcut while there is no app, Windows finds Cinder.exe in
+    app.prev and writes that into the shortcut, which then opens nothing once app.prev is deleted. Each one in where (places())
+    that opens exactly HOME's app.prev\\Cinder.exe opens app\\Cinder.exe again; no other is changed. Returns [(path, why)] for
+    those that still open app.prev."""
+    exe, prev = (os.path.join(home, folder, "Cinder.exe") for folder in ("app", "app.prev"))
+    left = []
+    for path in places() if where is None else where:
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            if os.path.normcase(os.path.abspath(read(path)["target"])) != os.path.normcase(os.path.abspath(prev)):
+                continue
+        except OSError:     # (no shortcut, or it can't be read: nobody knows that it is one of these)
+            continue
+        if not os.path.isfile(exe):
+            left.append((path, f"{exe} is not there"))
+            continue
+        try:
+            with writable(path):
+                write(path, exe, os.path.dirname(exe))
+        except OSError as e:
+            left.append((path, str(e)))
+    return left
