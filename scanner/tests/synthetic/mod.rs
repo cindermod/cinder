@@ -3,6 +3,29 @@
 //! "hello world" in .rodata and a call through the GOT, whose slot a relocation fills.
 #![allow(dead_code)]
 
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A file of its own with `bytes` in it, deleted at the end of its scope. Make it before the image
+/// that is read from it: then the image goes first. Windows doesn't overwrite a file that is still
+/// mapped, and may refuse to delete it.
+pub struct TempFile(PathBuf);
+
+impl TempFile {
+    pub fn new(name: &str, bytes: &[u8]) -> TempFile {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("cinder-scan-{}-{n}-{name}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        TempFile(path)
+    }
+    pub fn path(&self) -> &str { self.0.to_str().unwrap() }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+}
+
 // File layout (file offset = RVA: one PT_LOAD at offset 0, address 0).
 pub const PH: usize = 0x40; // program headers, room for two
 pub const TEXT: usize = 0x100; // one function, 0x100..0x120
