@@ -128,7 +128,7 @@ Cinder has no usage tracking of its own. Before you turn on any plugin, it conta
   has ended or doesn’t work with Cinder. It downloads a newer one after you say yes, or by itself with `cinder --updates auto`.
   `cinder --updates off` turns both off.
 - GitHub, when you open the Windows installer window: it looks for a newer installer, and downloads it if you choose so.
-- PyPI, on Linux, only when the installer has to unpack Phoenix and finds nothing that can. It then gets Python’s `brotli`
+- PyPI, on Linux, only when Cinder or its installer has to unpack Phoenix and finds nothing that can. It then gets Python’s `brotli`
   package with pip, which also tells PyPI your Python version, system and processor type.
 
 These are plain downloads. The server sees your IP address, the name of the program and which file it asks for, and
