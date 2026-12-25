@@ -51,14 +51,33 @@ def test_a_discord_known_not_to_work():
     listed = {"windows-x86_64": {"builds": {"2.0.7": {"status": "bad", "note": "made up"}}}}
     assert make_manifest.check_compat(listed) == listed
     text = make_manifest.manifest_text({"schema": 1, "version": "1.0.0", "build": "1.0.0", "files": [], "missing": [], "discord": listed})
-    assert "compat\twindows-x86_64\t2.0.7\tbad\t-\t0\n" in text
-    wrong = ({"linux-x86_64": listed["windows-x86_64"]}, {"macos-arm64": listed["windows-x86_64"]},     # their installers don't know it
+    assert "compat\twindows-x86_64\t2.0.7\tbad\t-\t0\t-\n" in text
+    linux = {"linux-x86_64": {"builds": {"2.0.7": {"status": "bad", "release": "2.0.20270101000000.7"}}}}
+    assert make_manifest.check_compat(linux) == linux
+    wrong = ({"macos-arm64": listed["windows-x86_64"]},     # its installer doesn't know it
              {"windows-x86_64": {"pin": "2.0.7", **listed["windows-x86_64"]}},
              {"windows-x86_64": {"builds": {"2.0.7": {"status": "bad", "cinder": "1.0.0"}}}})
     for compat in wrong:
         try:
             make_manifest.check_compat(compat)
             raise AssertionError(f"accepted {compat}")
+        except ValueError:
+            pass
+
+
+def test_a_linux_build_says_when_discord_made_it():
+    build = {"status": "ok", "cinder": "0.9.0", "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.7/full.distro",
+             "sha256": "0" * 64, "size": 5, "built": 1797552934, "release": "2.0.20261217224052.105"}
+    listed = {"linux-x86_64": {"pin": "2.0.7", "builds": {"2.0.7": build}}}
+    assert make_manifest.check_compat(listed) == listed
+    text = make_manifest.manifest_text({"schema": 1, "version": "1.0.0", "build": "1.0.0", "files": [], "missing": [], "discord": listed})
+    # (at the end of its line: an older install.sh reads the fields before it)
+    assert "compat\tlinux-x86_64\t2.0.7\tok\t0.9.0\t0\t2.0.20261217224052.105\n" in text
+    assert f"phoenix\tlinux-x86_64\t2.0.7\t5\t{'0' * 64}\t{build['url']}\t1\t1797552934\n" in text
+    for wrong in ({"built": None}, {"built": "1797552934"}, {"built": 1797552934000}, {"release": "0.1.0-dev"}, {"release": "x\ty"}):
+        try:
+            make_manifest.check_compat({"linux-x86_64": {"pin": "2.0.7", "builds": {"2.0.7": {**build, **wrong}}}})
+            raise AssertionError(f"accepted {wrong}")
         except ValueError:
             pass
 
