@@ -278,6 +278,7 @@ std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
 void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
+void (*g_credit_cb)(size_t credit, uint64_t user, bool open) = nullptr;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
 // A plugin option changed on this page: JS runs its onChange (Vencord calls it for every change,
@@ -843,7 +844,10 @@ std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without th
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
-    if (modal_ready() && modal_request_open(credit_key(i))) return;
+    if (modal_ready() && modal_request_open(credit_key(i))) {
+        if (g_credit_cb) g_credit_cb(i, kCredits[i].user, true);   // their picture and name (js/cinder/credits.js)
+        return;
+    }
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
 }
 
@@ -2322,7 +2326,18 @@ void logs_modal(DivBuf& root) {
     }
 }
 
-// A credit's card: who, their role, and their Discord profile, GitHub and website.
+// What js/cinder/credits.js has for a credit: a picture or a name as Discord shows it, in a box of its own.
+// False: nothing (yet), box is as it was.
+bool credit_look(DivBuf& box, size_t i, const char* what) {
+    const std::string slot = std::string(kCreditPrefix) + std::to_string(i) + ":" + what;
+    if (!ui_inject_slot(slot)) return false;
+    column(box, 0);
+    add_slot(box, slot);
+    return true;
+}
+
+// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay when Discord can't
+// be asked for their avatar and display name.
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
@@ -2333,17 +2348,26 @@ void credit_modal(DivBuf& root, size_t i) {
     cinder_modal(root, credit_key(i), c.name, action(K_MODAL_CLOSE, i, M_CREDIT), 440, false, [&](DivBuf& b) {
         DivBuf row, who;
         hrow(row, 16);
-        DivBuf disc;   // the initial in a flame-coloured disc
-        hrow(disc, 0);
+        DivBuf disc;
+        const bool avatar = credit_look(disc, i, "avatar");
+        if (!avatar) hrow(disc, 0);
         st_no_shrink(disc);
         st_width(disc, 56, false);
-        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); S[kJustify] = 4; }
-        st_box(disc, 0xf6a874ff, 28, -1, -1);
-        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, 0x1b0d05ff);
+        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); if (!avatar) S[kJustify] = 4; }
+        if (!avatar) {   // the initial in a flame-coloured disc
+            st_box(disc, 0xf6a874ff, 28, -1, -1);
+            add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, 0x1b0d05ff);
+        }
         add_div(row, disc);
         stack(who, 2);
         st_grow(who);
-        add_label(who, c.name, 18, 700, g_look.text);
+        DivBuf name;
+        if (credit_look(name, i, "name")) {
+            st_text(name, 18, 700, g_look.text);   // for a name without colours of its own
+            add_div(who, name);
+        } else {
+            add_label(who, c.name, 18, 700, g_look.text);
+        }
         add_label(who, pooled(std::string(c.role) + (c.github ? std::string(" \xc2\xb7 github.com/") + c.github : std::string())), 14, 0, g_look.muted);
         add_div(row, who);
         add_div(b, row);
@@ -3523,6 +3547,11 @@ bool native_page_modal_scroll_stale() {
 
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
+    if (key.starts_with(kCreditPrefix)) {
+        const size_t i = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
+        if (i < kCreditCount && g_credit_cb) g_credit_cb(i, kCredits[i].user, false);
+        return;
+    }
     if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             it->second.live = false;
@@ -3839,6 +3868,7 @@ void native_page_read_entity(const void* entity, void* app) {
 }
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
+void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open)) { g_credit_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }
