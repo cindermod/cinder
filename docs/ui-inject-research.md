@@ -350,3 +350,21 @@ before. Not yet seen live on Windows.
 4. No gap or shift on messages without history; MessageLogger off leaves no trace (the `message-top` slot gone).
 5. Turning `inlineEdits` off with an edited message on screen: the element stays (empty) until the next redraw
    of that message; check that an empty column adds no visible gap.
+
+## 13. The server list's heights (runtime/platform/linux/rail_heights.cpp)
+
+The server list is a gpui list in RailView, and its items keep the height they were first measured with. Phoenix has the
+list measure again only when it changes something itself: servers come and go, or the density setting changes (the
+function that names "rail-measured-density" calls `ListState::remeasure`). The slot below the Home button is Cinder's:
+when it was set after the first drawing, the Home item kept its height without it, and the text lay over the first
+server's icon. That needs a start where the list is drawn from Discord's cache before the plugins run, and where the
+login then changes nothing in it, so it did not show at every start.
+
+`rail_render` (RailView's render, before the list measures) compares the slot with the one the heights are from, and
+calls `rail_remeasure` on the list at `rail_list` when it is another. Nothing is measured again otherwise.
+
+| | 2.0.101686 | 2.0.101989 |
+|---|---|---|
+| rail_render | 0xc879545 | 0xca82a37 |
+| rail_remeasure | 0x14dd9030 | 0x15535d10 |
+| rail_list | 0x370 | 0x370 |

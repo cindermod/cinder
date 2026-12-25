@@ -164,6 +164,8 @@ GROUPS = [
         ("ui_site_chatbar_send", "wlm", ""),
         ("ui_site_settings_footer", "wlm", ""),
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
+        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
+        ("rail_remeasure", "l", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -391,6 +393,8 @@ LINUX_RUST_ONLY = (
     "open_url",
     "settings_page_subnav",
     "a11y_node_set",
+    "rail_render",
+    "rail_remeasure",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -403,6 +407,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "a11y_label",
     "a11y_role",
     "a11y_node_role",
+    "rail_list",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

@@ -61,6 +61,7 @@ FIELDS = {
     "a11y_label": "gpui's element: its name for screen readers (aria_label, a SharedString)",
     "a11y_role": "gpui's element: its role for screen readers (0xff none)",
     "a11y_node_role": "accesskit's Node: its role",
+    "rail_list": "RailView (server list): offset of its ListState",
     "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
     "tokio_context": "tokio's thread-local Context: its offset from the thread pointer (negative)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",

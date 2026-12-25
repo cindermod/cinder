@@ -15,6 +15,7 @@ pub mod native;
 pub mod navmenus;
 pub mod net;
 pub mod pictures;
+pub mod rail;
 pub mod rest;
 pub mod settings;
 pub mod sites;
@@ -165,6 +166,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("open_url", "clipboard", links::symbol),
     ("settings_page_subnav", "settings", settings::symbol),
     ("a11y_node_set", "access", access::symbol),
+    ("rail_render", "rail", rail::symbol),
+    ("rail_remeasure", "rail", rail::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -191,6 +194,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
+    (rail::fields, Some("rail")),             // rail_list
 ];
 
 pub struct Found {

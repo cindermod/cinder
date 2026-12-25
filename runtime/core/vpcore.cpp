@@ -787,6 +787,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
 #ifdef __linux__
     { extern void a11y_text_install(); a11y_text_install(); }   // screen readers get texts without Cinder's marks
+    { extern void rail_heights_install(); rail_heights_install(); }   // room for plugins' parts in the server list
 #endif
 #if defined(_WIN32) || defined(__linux__)
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol

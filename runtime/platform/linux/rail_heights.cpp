@@ -1,0 +1,64 @@
+// The server list measures an item once and keeps its height, until Discord itself changes something about the list. A
+// plugin's part below the Home button (the slot serverlist-above, ui/ui_inject.cpp) changes that item's height behind its
+// back: when it came, went or grew after the list was first drawn, the item kept the old height, and the part lay over
+// the first server's icon, or left a gap.
+//
+// So the first render of the server list with another part has the list forget its heights, as Discord does when the
+// density setting changes (scanner/src/finders/rail.rs): rail_render(out, RailView, window, cx) runs before the list
+// measures, and rail_remeasure(&RailView.list) forgets them. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
+#include <cstdint>
+#include <memory>
+#include <string>
+#include "MinHook.h"
+#include "core/hook_batch.h"
+#include "core/log.h"
+#include "core/seh.h"
+#include "core/symbols.h"
+#include "json.hpp"
+
+std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
+
+namespace {
+
+using RailRender = void* (*)(void* out, uint8_t* rail, void* window, void* cx);
+using ListRemeasure = void (*)(void* list);
+RailRender g_render = nullptr;
+ListRemeasure g_remeasure = nullptr;
+size_t g_list = 0;
+std::shared_ptr<const nlohmann::json> g_measured;   // the part the heights are from (UI thread)
+bool g_failed = false;
+
+bool forget_heights(uint8_t* list) {
+    SEH_TRY {
+        const uint8_t* rc = *(uint8_t* const*)list;
+        if (*(const int64_t*)(rc + 0x10) != 0) return false;   // in use: at the next render
+        g_remeasure(list);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        g_failed = true;
+        return false;
+    }
+}
+
+void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
+    if (!g_failed) {
+        auto part = ui_inject_slot("serverlist-above");
+        if (part != g_measured && forget_heights(rail + g_list)) g_measured = std::move(part);
+        if (g_failed) vp_log("server list: its list isn't where it was found, plugins' parts there may lie over an icon");
+    }
+    return g_render(out, rail, window, cx);
+}
+
+}  // namespace
+
+void rail_heights_install() {
+    const int64_t list = cinder_field_opt("rail_list", 0);
+    g_remeasure = (ListRemeasure)cinder_symbol_opt("rail_remeasure");
+    if (!g_remeasure || !cinder_symbol_opt("rail_render") || list <= 0 || list > 0x4000) {
+        vp_log("server list: its heights are not found on this build, plugins' parts there may lie over an icon");
+        return;
+    }
+    g_list = (size_t)list;
+    if (!cinder_hook("rail_render", (void*)&hook_rail_render, (void**)&g_render))
+        vp_log("server list: hook failed, plugins' parts there may lie over an icon");
+}
