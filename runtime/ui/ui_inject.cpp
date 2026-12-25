@@ -922,15 +922,19 @@ void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
     }
 }
 
-// Whether a site of kSites took its hook, or ("chatbar") any button of the message box did, or ("account_panel") its cards.
+// The hook on the gift button starts each pass over the chat bar's buttons and has the pane at hand (chat_hook). Without it
+// the others place the slot once at most, and the message box is neither read nor written.
+static bool chat_pass_on() { return g_chat_hooked[0] && !cinder_hook_not_in(g_chat_hooked[0]); }
+
+// Whether a site of kSites took its hook, or ("chatbar") the message box's buttons, or ("account_panel") its cards.
 bool ui_inject_site_on(const char* name) {
-    if (strcmp(name, "chatbar") == 0) return std::any_of(std::begin(g_chat_hooked), std::end(g_chat_hooked), [](void* at) { return at && !cinder_hook_not_in(at); });
+    if (strcmp(name, "chatbar") == 0) return chat_pass_on();
     if (g_account_cards && strcmp(name, "account_panel") == 0) return true;
     for (int i = 0; i < kSiteCount; i++)
         if (kSites[i].name && strcmp(kSites[i].name, name) == 0) return g_hooked[i];
     return false;
 }
-bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
+bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read && chat_pass_on(); }
 
 void ui_inject_append_draft(const std::string& text) {
     {

@@ -12,8 +12,8 @@ const systems = {
   linux: {
     name: 'Linux',
     text: 'Cinder already starts on 64-bit Linux (x86-64), but it isn’t ready for everybody yet.',
-    works: ['Cinder’s settings', 'Many plugins', 'Themes'],
-    missing: ['Plugin entries in menus', 'Slash commands', 'Extras next to messages'],
+    works: ['Cinder’s settings', 'Many plugins', 'Plugin entries in menus', 'Themes'],
+    missing: ['Slash commands', 'Keyboard shortcuts of plugins', 'Extras next to names'],
   },
 };
 export type Later = keyof typeof systems;
