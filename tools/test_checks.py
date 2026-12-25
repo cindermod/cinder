@@ -5,6 +5,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from typing import Optional
@@ -143,6 +145,24 @@ def test_the_jobs_are_those_of_the_workflow():
     needs, green = re.search(r"needs: \[(.*)\]", gate), re.search(r'= "([a-z ]+)" \]', gate)
     assert needs and needs[1].split(", ") == [n for n in jobs[1::2] if n != "checks"]
     assert green and green[1].split() == ["success"] * (len(jobs[1::2]) - 1)
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
+def test_the_gate_is_red_when_any_job_is_not_green():
+    """The gate's own two lines, run with what GitHub would fill in. One job more or less than the line knows is red too."""
+    gate = checks.text(".github/workflows/checks.yml").split("\n  checks:\n")[1]
+    line = re.search(r'        run: \|\n          (echo "\$RESULTS")\n          (\[ "\$RESULTS" = .*\])\n', gate)
+    needs = re.search(r"needs: \[(.*)\]", gate)
+    assert line and needs and "scanner" in needs[1]
+    count = len(needs[1].split(", "))
+
+    def red(results):
+        return subprocess.run(["sh", "-ec", "\n".join(line.groups())], env={**os.environ, "RESULTS": " ".join(results)}, capture_output=True).returncode != 0
+    assert not red(["success"] * count)
+    for at in range(count):
+        for end in ("failure", "cancelled", "skipped", ""):
+            assert red(["success"] * at + [end] + ["success"] * (count - at - 1)), (at, end)
+    assert red(["success"] * (count - 1)) and red(["success"] * (count + 1)) and red([])
 
 
 def test_only_a_new_description_tests_nothing_and_stops_nothing():
