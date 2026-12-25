@@ -2028,6 +2028,13 @@ find_phoenix() {
    fi
 }
 
+# download_place: before Discord is downloaded to the usual folder. An app in there that install.conf doesn't name stays, also when
+# Cinder uses another Discord now (--channel) or nothing in there can be started.
+download_place() {
+   [ "$os" = linux ] && [ -z "$dir_arg$phx_owned$prev_owned" ] && [ -n "$(ls -A "$owned_default" 2>/dev/null)" ] || return 0
+   die "Cinder downloads its copy of Discord's app to $(tilde "$owned_default"), and has no record of what is in there now. Nothing was changed. To let Cinder replace a Discord that it downloaded there, run this again with --dir $(tilde_cmd "$owned_default"). Else name another folder with --dir"
+}
+
 # own_phoenix: the app in $phx_copy is the one this script downloaded.
 own_phoenix() {
    phx_owned=$phx_copy phx_copy='' phx_foreign=''
@@ -2062,15 +2069,22 @@ package_waits() {
 # can't ask changes nothing. After a yes $phx_how is still "search": the plan names the folder, and the install records it.
 ask_found() {
    [ "$phx_how" = search ] || return 0
-   af_dir=$(linux_phoenix_root "$phx") af_use=2
+   af_dir=$(linux_phoenix_root "$phx") af_use=2 af_note="If not, Cinder downloads a copy of its own from Discord."
+   af_other="Download a copy" af_no="No, download a copy from Discord for Cinder"
+   # (where a download would go too: that would take the place of the one that is there)
+   if same_folder "$af_dir" "$(phoenix_home)"; then
+      af_other=Cancel af_no="No, change nothing"
+      af_note="If not, nothing is changed: Cinder downloads its copy of Discord to the same folder."
+   fi
    af_text="Cinder found Discord's new app in $(tilde "$af_dir")"
    if [ -n "$channel" ]; then :   # (that asks for a download)
    elif [ -n "$win" ]; then
       win_dialog --question "$af_text. Use it?
 
-If not, Cinder downloads a copy of its own from Discord." --ok-label="Use it" --cancel-label="Download a copy" && af_use=1
+$af_note" --ok-label="Use it" --cancel-label="$af_other" && af_use=1
+      [ "$af_use$af_other" != 2Cancel ] || die "cancelled"
    elif [ -n "$tty_in" ]; then
-      menu af_use 1 "$af_text. Use it?" "Yes" "No, download a copy from Discord for Cinder"
+      menu af_use 1 "$af_text. Use it?" "Yes" "$af_no"
    elif [ "$action" != install ]; then
       die "$af_text and can't ask here whether to use it. Nothing was changed. To use it, run $(use_found "$af_dir")"
    else say "  $af_text and doesn't use it without asking. To use it, run $(use_found "$af_dir")"
@@ -2566,10 +2580,11 @@ do_install() {
 
    # ---- questions first, then the work runs without stopping
    want_phoenix=
-   # (one that was chosen just now is used as it is: the next update looks for a newer one)
-   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && [ -z "$phx_adopted" ] && maybe_newer; }; then
+   # (one that was chosen just now is used as it is, unless it is about to end: the next update looks for a newer one)
+   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && { [ -z "$phx_adopted" ] || renews; } && maybe_newer; }; then
       choose_phoenix
    fi
+   [ -z "$want_phoenix" ] || download_place
    if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
       section "Up to date"
       say "  Cinder $release_build is installed, and no newer Discord build for it was found.$(discord_until)"

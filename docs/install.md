@@ -114,6 +114,7 @@ Cinder goes along without a question only with the copy it downloaded itself and
 
 Cinder may have no record of a Discord in `~/.local/opt/cinder-phoenix`: an early test version downloaded it, or you uninstalled Cinder
 and kept it. Then you are asked about that copy once, or get the notification above. After that Cinder looks after it as before.
+The installer with `--yes` stops there and shows the command to run.
 
 ### Update and remove
 
@@ -319,17 +320,17 @@ One that only the search found:
 
 | | |
 |---|---|
-| `install.sh` in a terminal, `--window` | names the folder and asks. The plan names it again. No: it downloads a copy of its own |
+| `install.sh` in a terminal, `--window` | names the folder and asks. The plan names it again. No: it downloads a copy of its own. When the one it found is in the folder it would download to, a no changes nothing |
 | `install.sh --yes`, or no terminal | downloads a copy of its own, and says which one it found and how to use that. When the one it found is in the folder it would download to, it stops and changes nothing |
 | `--update` and `--repair` with `--yes` or without a terminal | stop and change nothing. The message has the command |
-| `--channel` | downloads the channel's build, as asked |
+| `--channel` | downloads the channel's build, as asked. It stops and changes nothing when an app is in `~/.local/opt/cinder-phoenix` that `phoenix_owned` doesn't name; `--dir` with that folder lets it replace the one it downloaded there |
 | the launcher | starts nothing and writes nothing. A notification and `launcher.log` have the folder and `cinder --phoenix <folder>` |
 | `install-linux.sh`, `linux.py --install` | stop, before the build, with the command to run |
 
 The answer is asked once: `--phoenix`, `$CINDER_PHOENIX` for an install, and a yes are written down as the last install (3).
 `cinder --phoenix PATH` does the same for an installed Cinder and starts Discord. When the folder that was found is a link, the
 question, the plan, the messages and the record have the folder that it leads to. A chosen `~/.local/opt/cinder-phoenix` with the script's
-file in it is Cinder's own copy from then on (`phoenix_owned`). When `linux.json` names that folder and `phoenix_owned` doesn't, Cinder uses it
+file in it is Cinder's own copy from then on (`phoenix_owned`), so an install also renews it when it has ended or is about to. When `linux.json` names that folder and `phoenix_owned` doesn't, Cinder uses it
 without a question, and `install.sh` leaves it as it is and says that `--dir` lets Cinder update it.
 
 `discord-packaging.json` names the program in its folder (`runtime_executable`). A path that leaves the folder, also through a

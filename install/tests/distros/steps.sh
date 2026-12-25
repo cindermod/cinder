@@ -204,7 +204,9 @@ wget)      # without curl: the distribution's own wget. And the other mode, whic
    discord_starts with ;;
 
 again)     # an install over nothing, after the uninstall
-   try sh /t/www/dl/four/install.sh --yes; ends 0 "a new install"
+   try sh /t/www/dl/four/install.sh --yes; ends 1 "Discord's app is still there and no record names it: --yes doesn't take it"
+   says "run this again with --phoenix ~/'.local/opt/cinder-phoenix'"
+   try sh /t/www/dl/four/install.sh --yes --phoenix "$app"; ends 0 "a new install"
    is "$(installed)" 9.3.0+4444444 "Cinder"
    discord_starts with ;;
 

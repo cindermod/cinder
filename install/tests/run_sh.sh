@@ -925,6 +925,17 @@ lacks linux-window-found "download Discord's new desktop app"
 with_env ZENITY_ANSWER=copy wrun linux-window-copy linux x86_64 home-linux-phoenix 0
 has linux-window-copy "download Discord's new desktop app"
 lacks linux-window-copy "use the Discord in"
+# Cinder's own folder, and no record of that: a download would go there too, so the other button changes nothing.
+rm -rf "$out/home-linux-kept"; mkdir -p "$out/home-linux-kept/.local/opt"
+cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-kept/.local/opt/"
+with_env ZENITY_ANSWER=copy wrun linux-window-kept linux x86_64 home-linux-kept 1
+has linux-window-kept "Cinder found Discord's new app in ~/.local/opt/cinder-phoenix. Use it?"
+has linux-window-kept "If not, nothing is changed"
+has linux-window-kept "--ok-label=Use it --cancel-label=Cancel"
+lacks linux-window-kept "ZENITY --error"
+lacks linux-window-kept "Install Cinder"
+wrun linux-window-kept-yes linux x86_64 home-linux-kept 0
+has linux-window-kept-yes "use the Discord in ~/.local/opt/cinder-phoenix"
 wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
 has linux-window-aarch64 "has no build for linux-aarch64 yet"

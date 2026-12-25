@@ -347,6 +347,7 @@ def test_cinders_own_folder_without_a_record(tmp_path, before):
     assert code == 1 and "another one is there. Nothing was changed" in said and "--phoenix ~/'.local/opt/cinder-phoenix'" in said, said
     code, said = sh(tmp_path, RECORDS, action="install", keys=[b"2\n", b"y\r"])
     assert code == 1 and "another one is there. Nothing was changed" in said, said
+    assert "No, change nothing" in said and "download a copy" not in said, said
     assert conf.read_text() == before
     for how in ({"keys": [b"\r", b"y\r"]}, {"phoenix_arg": own, "yes": "1"}, {"CINDER_PHOENIX": own, "yes": "1"}, {"dir_arg": own, "keys": [b"y\r"]}):
         start_over()
@@ -356,6 +357,39 @@ def test_cinders_own_folder_without_a_record(tmp_path, before):
         assert f"phoenix_owned={own}\n" in conf.read_text() and "no record of downloading" not in said, said
         code, said = sh(tmp_path, RECORDS, action="update")
         assert code == 0 and "uses=[1]" in said and "Cinder found" not in said and "no record of downloading" not in said, said
+
+
+def test_one_that_is_about_to_end_is_renewed_after_the_answer(tmp_path):
+    """Kept by an uninstall some weeks ago: chosen again, it is Cinder's own, and an install brings such a one up to date."""
+    own, exe = own_copy(tmp_path)
+    how = {"action": "install", "yes": "1", "phoenix_arg": own}
+    renews = "maybe_newer() { renews; }\ndo_install"
+    code, said = sh(tmp_path, renews, **how)
+    assert code == 0 and f"uses=[{exe}]" in said, said
+    os.utime(own / ".cinder-phoenix", (1_000_000_000,) * 2)
+    code, said = sh(tmp_path, renews, **how)
+    assert code == 0 and "uses=[a download" in said, said
+    code, said = sh(tmp_path, renews, action="install", yes="1")
+    assert code == 1 and "another one is there. Nothing was changed" in said, said
+
+
+@pytest.mark.parametrize("starts", [True, False])
+def test_no_download_over_a_copy_without_a_record(tmp_path, starts):
+    """Cinder uses another Discord, and --channel would download to the usual folder, where one is that install.conf doesn't name."""
+    own, exe = own_copy(tmp_path)
+    if not starts:
+        os.remove(exe)
+    record(tmp_path, discord(tmp_path / "Downloads" / "phx"))
+    code, said = sh(tmp_path, "do_install", action="update", channel="ptb")
+    assert code == 1 and "uses=" not in said and "Nothing was changed. To let Cinder replace a Discord that it downloaded there, " \
+        "run this again with --dir ~/'.local/opt/cinder-phoenix'" in said, said
+    for folder in (own, tmp_path / "opt" / "ptb"):
+        code, said = sh(tmp_path, "do_install", action="update", channel="ptb", dir_arg=folder)
+        assert code == 0 and "uses=[a download" in said, said
+    with open(tmp_path / ".local" / "share" / "cinder" / "install.conf", "a") as f:
+        f.write(f"phoenix_owned={own}\n")
+    code, said = sh(tmp_path, "do_install", action="update", channel="ptb")
+    assert code == 0 and "uses=[a download" in said, said
 
 
 def test_the_recorded_one_in_cinders_own_folder_without_a_record(tmp_path):
