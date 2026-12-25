@@ -43,7 +43,9 @@ std::atomic<bool> g_seen{false};
 std::atomic<bool> g_posted{false};    // g_task is in the queue: nobody else touches it
 
 bool run(void*) {
-    g_posted.store(false, std::memory_order_release);   // before fn: what asks from now on gets another
+    // Before fn: what asks from now on gets another. An exchange, and acq_rel, as in ui_task_post: who found the
+    // task still queued there posts none, so fn has to see what that thread changed before it asked.
+    g_posted.exchange(false, std::memory_order_acq_rel);
     g_fn();
     return false;
 }
@@ -111,7 +113,7 @@ bool ui_task_install(void (*fn)()) {
 bool ui_task_post() {
     void* self = g_self.load(std::memory_order_acquire);
     if (!self) return false;
-    if (g_posted.exchange(true, std::memory_order_acquire)) return true;
+    if (g_posted.exchange(true, std::memory_order_acq_rel)) return true;
     timespec now;   // std::time::Instant is CLOCK_MONOTONIC
     clock_gettime(CLOCK_MONOTONIC, &now);
     uint8_t* task = (uint8_t*)&g_task;

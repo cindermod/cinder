@@ -2,12 +2,16 @@
 // and what the main loop finds in it. Built and run by test/ui_task_test.sh, which starts it once
 // per case (a process installs the hook once).
 #include <time.h>
+#include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include "core/symbols.h"
 #include "platform/linux/ui_task.h"
 
@@ -29,11 +33,13 @@ struct Arc { uint64_t strong, weak; uint64_t dispatcher[10]; } g_arc;
 
 struct Queued { void* self; void* task; uint32_t priority; };
 static std::deque<Queued> g_queue;
-static void phoenix_post(void* self, void* task, uint32_t priority) { g_queue.push_back({self, task, priority}); }
+static std::mutex g_queue_mu;
+static void phoenix_post(void* self, void* task, uint32_t priority) { std::lock_guard<std::mutex> lk(g_queue_mu); g_queue.push_back({self, task, priority}); }
 static int g_ran_own = 0, g_ran = 0;
 static bool g_again = false;
 static bool run_own(void*) { g_ran_own++; return false; }
-static void cinders() { g_ran++; if (g_again) { g_again = false; CHECK(ui_task_post()); } }
+static void (*g_on_run)() = nullptr;
+static void cinders() { if (g_on_run) { g_on_run(); return; } g_ran++; if (g_again) { g_again = false; CHECK(ui_task_post()); } }
 
 // core/symbols.h and core/log.h, for this
 static std::string g_case, g_log;
@@ -62,8 +68,8 @@ void vp_log(const char* fmt, ...) {
 }
 
 static void run_first() {   // the main loop: Runnable::run, a jump through the task's vtable
-    Queued q = g_queue.front();
-    g_queue.pop_front();
+    Queued q;
+    { std::lock_guard<std::mutex> lk(g_queue_mu); q = g_queue.front(); g_queue.pop_front(); }
     ((bool (*)(void*))(*(const void* const* const*)q.task)[kRun / 8])(q.task);
 }
 
@@ -128,6 +134,34 @@ int main(int argc, char** argv) {
     CHECK(g_ran == 2 && g_queue.size() == 1);
     run_first();
     CHECK(g_ran == 3 && g_queue.empty());
+
+    // Asked for on another thread while it runs: it sees what was changed before that, or runs again.
+    {
+        static std::atomic<uint32_t> changed{0}, seen{0};
+        g_on_run = [] { seen.store(changed.load(std::memory_order_relaxed), std::memory_order_relaxed); };
+        std::atomic<bool> done{false};
+        std::thread loop([&] {
+            while (!done.load(std::memory_order_relaxed)) {
+                bool any;
+                { std::lock_guard<std::mutex> lk(g_queue_mu); any = !g_queue.empty(); }
+                if (any) run_first();
+            }
+        });
+        uint32_t lost = 0;
+        for (uint32_t i = 1; i <= 200000 && !lost; i++) {
+            changed.store(i, std::memory_order_relaxed);
+            ui_task_post();
+            if (i % 2) continue;   // two in a row: the second meets the first one's run
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (seen.load(std::memory_order_relaxed) != i)
+                if (std::chrono::steady_clock::now() > end) { lost = i; break; }
+        }
+        CHECK(!lost);
+        done = true;
+        loop.join();
+        g_on_run = nullptr;
+        g_queue.clear();
+    }
 
     // A queue that is dropped at exit calls entries of the vtable but run: nothing happens.
     CHECK(ui_task_post());
