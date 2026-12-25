@@ -15,6 +15,7 @@ import numpy as np
 import pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 import cinder_symbols   # the symbol declarations (patcher/cinder_symbols.py)
+import look_elements
 
 
 class PatchError(Exception):
@@ -1679,6 +1680,41 @@ def sym_settings_page_visible(img):
     return _one(hits, "settings page_visible")
 
 
+SETTINGS_SUBNAV_LIST = "us-developer-options-subnav"
+
+
+def sym_settings_page_subnav(img):
+    """page_subnav(out: rcx, state: rdx, page: r8b, window: r9, cx: stack) -> out: the entries under a page in the
+    sidebar, an Option. The one function that names Developer Options' own list, called by the sidebar. Cinder asks it
+    for page 0, so it has to begin with `movzx eax, r8b; dec eax; cmp eax, <last page - 1>; ja <none>`, and <none> may
+    only write the empty Option's -1 and return `out`."""
+    if not img.strings(SETTINGS_SUBNAV_LIST):
+        raise PatchError("settings sub-entries: this build has none")
+    f = _one((b for b, _ in funcs_referencing(img, SETTINGS_SUBNAV_LIST)), "settings sub-entries")
+    if f not in _calls_in(img, *img.func_of(_settings(img)["sidebar"])):
+        raise PatchError("settings sub-entries: the sidebar does not ask for them there")
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(f, f + 0x80)[:24]]
+    ja = next((k for k, (m, _) in enumerate(ops) if m in ("call", "ret") or m.startswith("j")), 0)
+    head = ops[:ja]
+    try:
+        page, dec = head.index(("movzx", "eax, r8b")), head.index(("dec", "eax"))
+        last = int(head[-1][1].removeprefix("eax, "), 0) if head[-1][0] == "cmp" else 0
+    except ValueError:
+        page = dec = last = 0
+    if ops[ja][0] != "ja" or not page < dec < ja - 1 or not SETTINGS_BORROWED_PAGE - 1 <= last < 32:
+        raise PatchError("settings sub-entries: the page's bound check is not recognised")
+    empty = {o.partition(", ")[0] for m, o in head if m == "mov" and o.endswith(", 0xffffffffffffffff")}
+    out = {o.partition(", ")[0] for m, o in head if m == "mov" and o.endswith(", rcx")}
+    none = int(ops[ja][1], 0)
+    way = [(x.mnemonic, x.op_str) for x in img.disasm(none, none + 0x30)]
+    way = way[:way.index(("ret", "")) + 1] if ("ret", "") in way else []
+    store = re.match(r"qword ptr \[(\w+) \+ \w+\], (\w+)$", way[0][1]) if way and way[0][0] == "mov" else None
+    if not store or store[1] not in out or store[2] not in empty or way[1] != ("mov", f"rax, {store[1]}") \
+            or any(m not in ("add", "pop", "ret") or m == "add" and not o.startswith("rsp, ") for m, o in way[2:]):
+        raise PatchError("settings sub-entries: page 0 is not known to have none")
+    return f
+
+
 def sym_settings_category_header(img):
     """header(out, &Category) -> out: the sidebar's category title. Tests the entry's flag
     (`cmp dword ptr [rdx], 1`), calls one intl wrapper on both paths and stores tag 3 or 2."""
@@ -1833,6 +1869,7 @@ SYMBOLS = [
     ("settings_category_header", sym_settings_category_header, "discord.exe"),
     ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
     ("settings_page_dispatch_closure", sym_settings_page_dispatch, "discord.exe"),   # the check knows which of the two it is
+    ("settings_page_subnav", sym_settings_page_subnav, "discord.exe"),
     ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
     ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
     ("rust_dealloc", sym_rust_dealloc, "discord.exe"),
@@ -8836,6 +8873,42 @@ def _win_element_id(img):
     return off
 
 
+def _win_scroll_handle(img):
+    """Interactivity's tracked_scroll_handle (Option<ScrollHandle>) on Windows, as _lx_scroll_handle finds
+    it on Linux: gpui's prepaint for a scrolled div loads it from the Interactivity, its first argument
+    (rcx, or the register rcx was moved to), then stores the bounds (`movups [R + 0x50], xmm`) and
+    scroll_to_bottom (`mov byte [R + 0x6a], 0`) into that state. 0x458 on 2.0.101989, 2.0.102170 and
+    canary 2.0.102219."""
+    offs = set()
+    for f in _lx_scan(img, rb"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", max_into=0x100):
+        this, loads, bounds = {"rcx"}, {}, None
+        for x in _lx_body(img, f, 0x100):
+            m = re.match(r"^byte ptr \[(r\w+) \+ 0x6a\], 0$", x.op_str)
+            if x.mnemonic == "mov" and m:
+                if m.group(1) == bounds and bounds in loads:
+                    offs.add(loads[bounds])
+                break
+            m = re.match(r"^xmmword ptr \[(r\w+) \+ 0x50\], xmm\d+$", x.op_str)
+            if x.mnemonic == "movups" and m:
+                bounds = m.group(1)
+            if x.mnemonic in ("cmp", "test"):
+                continue   # changes no register
+            to, _, source = x.op_str.partition(", ")
+            copied = x.mnemonic == "mov" and source in this
+            m = re.match(r"^qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", source)
+            off = int(m.group(2), 16) if x.mnemonic == "mov" and m and m.group(1) in this else 0
+            this.discard(to)
+            loads.pop(to, None)
+            if copied:
+                this.add(to)
+            elif 0x200 <= off < 0x1000:
+                loads[to] = off
+    return _one(offs, "ui_scroll_handle (div prepaint)")
+
+
+DERIVED_FIELDS["ui_scroll_handle"] = _win_scroll_handle
+
+
 def _win_redraw(img):
     """How Cinder asks a GPUI window to draw again (native_page_request_redraw): GPUI's own
     "force update window" message, posted with the window's validation token as wParam. The window
@@ -9388,6 +9461,8 @@ def _fast(name, slow):
 
 
 SYMBOLS = [(name, _fast(name, fn), file) for name, fn, file in SYMBOLS]
+# gpui's ScrollHandle::new(): the same instructions as on Linux, and it takes nothing.
+SYMBOLS.append(("scroll_handle_new", lambda img: _lx_scroll_handle_new(img), "discord.exe"))
 
 
 SYMBOLS += _native_symbols()
@@ -9764,6 +9839,9 @@ for _name, _fn in (("modal_open", _hook("modal_open_fn")), ("modal_close", _hook
                    ("context_menu_open", _hook("context_menu_open_fn")), ("modal_opts_vtable_lea", _modal_opts_vtable_lea),
                    ("chat_pane_type_id", _chat_pane_type_id)):
     SYMBOLS.append((_name, _fn, "discord.exe"))
+look_elements.register(sys.modules[__name__])
+
+
 # Which Windows symbols a build may lack (update.py: a warning, and the runtime leaves that feature
 # off) comes from the declarations (cinder_symbols.py); the pattern helpers are all optional. A
 # symbol registered here but not declared there counts as required (patcher/tests catches it).
@@ -11578,7 +11656,7 @@ def _lx_paint_svg(img):
 
 
 def _lx_scroll_handle_new(img):
-    """gpui's ScrollHandle::new() on Linux: it allocates the state and two Rcs, the offset (0x20)
+    """gpui's ScrollHandle::new() on Linux and Windows: it allocates the state and two Rcs, the offset (0x20)
     and one of Discord's fork (0x30, initialised `mov dword [rax + 0x20], -1; mov byte [rax + 0x28], 2`),
     then fills the state: no active item (`mov byte [S + 0x38], 2`), the Rcs at 0x40 and 0x48, and
     bounds and max offset zeroed from 0x50 (the layout native_page's scrollbar reads)."""
@@ -12063,6 +12141,32 @@ def _settings_page_reads(img, rva):
     return ins, [(k, m and m.group(1)) for k, m in zip(at, base)]
 
 
+def _staff_pages(img):
+    """The pages the runtime borrows (find_category in core/settings_entry.cpp): the first three of the sidebar
+    category that holds Developer Options."""
+    off = img.rva_to_off(_settings(img)["table"])
+    for k in range(6):
+        ptr, n = struct.unpack_from("<QQ", img.data, off + 0x40 * k + 0x30)
+        if not 0 < n < 32:
+            break
+        pages = list(img.data[(at := img.rva_to_off(ptr - img.base)):at + n])
+        if SETTINGS_BORROWED_PAGE in pages:
+            return pages[:3]
+    raise PatchError(f"settings sidebar: no category holds page {SETTINGS_BORROWED_PAGE}")
+
+
+def _check_pages_drawn(img, name, ins, reads):
+    """The dispatcher draws the borrowed pages itself: each has a case of its own in the jump table. Page 1's case
+    draws nothing, because Discord draws that page somewhere else. Canary 2.0.102220 has the staff pages there too:
+    the runtime's hook is never asked for them, and Cinder's rows would open Discord's internal pages."""
+    pages = _staff_pages(img)
+    for k, _ in reads:
+        table = rip_target(ins[k + 1])
+        cases = struct.unpack_from("<31i", img.data, img.rva_to_off(table))
+        if elsewhere := [p for p in pages if cases[p] == cases[1]]:
+            raise PatchError(f"{name}: pages {elsewhere} are drawn somewhere else, Cinder can't take them over")
+
+
 def _check_settings_dispatch(img, rva):
     """The runtime's hook reads the page from the settings state in rdx: (out, state, data, vtable, window,
     cx). Canary 2.0.102155 calls it with (out, a u32, &{state, data, vtable, window, cx}): reading the page
@@ -12070,6 +12174,7 @@ def _check_settings_dispatch(img, rva):
     ins, reads = _settings_page_reads(img, rva)
     if not reads or not all(state and _holds_argument(ins, k, state, "rdx") for k, state in reads):
         raise PatchError(f"settings_page_dispatch: {rva:#x} does not take the settings state as its second argument")
+    _check_pages_drawn(img, "settings_page_dispatch", ins, reads)
 
 
 def _check_settings_dispatch_closure(img, rva):
@@ -12102,7 +12207,7 @@ def _check_settings_dispatch_closure(img, rva):
     elif _stack_args(img, rva) != 4:
         why = "takes more than the registers' arguments"
     else:
-        return
+        return _check_pages_drawn(img, "settings_page_dispatch_closure", ins, reads)
     raise PatchError(f"settings_page_dispatch_closure: {rva:#x} {why}")
 
 
