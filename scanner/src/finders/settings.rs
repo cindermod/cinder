@@ -142,6 +142,27 @@ fn case_names(s: &Scan, case: u64, set: &BTreeSet<u64>) -> R<bool> {
     Ok(xs.iter().take(16).any(|x| rip_target(x).is_some_and(|t| set.contains(&t))))
 }
 
+/// Where the previous page is that `ins` compares the current one (its operand ends with `tail`) with:
+/// `mov r, byte ptr [state + page]` and, within three instructions, `cmp r, byte ptr [state + previous]`.
+fn previous_page(ins: &[Ins], tail: &str) -> BTreeSet<u64> {
+    let mut prev = BTreeSet::new();
+    for (k, y) in ins.iter().enumerate() {
+        if !((y.mnemonic == "mov" || y.mnemonic == "movzx") && y.op_str.ends_with(tail)) { continue; }
+        let lead = format!("{}, ", y.op_str.split(',').next().unwrap());
+        for z in ins[k + 1..].iter().take(3).filter(|z| z.mnemonic == "cmp") {
+            let Some(rhs) = z.op_str.strip_prefix(&lead) else { continue };
+            if let Some(m) = rmatch(r"byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", rhs) { prev.insert(parse_int(&m[2]).unwrap() as u64); }
+        }
+    }
+    prev
+}
+
+/// A leaf that gives a page's name: `movzx eax, dil` in its head, a jump table, no calls.
+fn is_name_of_page(ins: &[Ins]) -> bool {
+    ins.iter().take(3).any(|x| x.mnemonic == "movzx" && x.op_str == "eax, dil")
+        && ins.iter().any(|x| x.mnemonic == "movsxd") && !ins.iter().any(|x| x.mnemonic == "call")
+}
+
 fn search(s: &Scan) -> R<Settings> {
     let a: BTreeSet<u64> = s.funcs_referencing("DESKTOP_PHOENIX_DEV")?.into_iter().map(|f| f.0).collect();
     let b: BTreeSet<u64> = s.funcs_referencing("USER_SETTINGS_PROFILES")?.into_iter().map(|f| f.0).collect();
@@ -269,22 +290,17 @@ fn search(s: &Scan) -> R<Settings> {
 
     // on_page_changed(state, cx): reads the page and compares it with the previous one.
     let (mut changed, mut prev) = (BTreeSet::new(), BTreeSet::new());
-    for (f, _) in s.funcs_referencing("account_paneldata_and_privacy_panel")? {
-        let (yb, ye) = s.func_of(f)?;
-        let ys = s.disasm(yb, ye)?;
-        for k in 0..ys.len().saturating_sub(3) {
-            let y = &ys[k];
-            if !((y.mnemonic == "mov" || y.mnemonic == "movzx") && y.op_str.ends_with(&tail)) { continue; }
-            let reg = y.op_str.split(',').next().unwrap();
-            let lead = format!("{reg},");
-            for z in &ys[k + 1..k + 4] {
-                if z.mnemonic == "cmp" && z.op_str.starts_with(&lead) {
-                    let Some((_, rhs)) = z.op_str.split_once(", ") else { continue };
-                    if let Some(m) = rmatch(r"byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", rhs) {
-                        changed.insert(f);
-                        prev.insert(parse_int(&m[2]).unwrap() as u64);
-                    }
-                }
+    let named: Vec<u64> = s.funcs_referencing("account_paneldata_and_privacy_panel")?.into_iter().map(|f| f.0).collect();
+    for &f in &named {
+        for p in previous_page(&s.lx_body(f, None)?, &tail) { changed.insert(f); prev.insert(p); }
+    }
+    // 2.0.102218 has the names of the panels in a function of their own, `name(page) -> &str`: on_page_changed
+    // is the one of its callers that compares the pages.
+    if changed.is_empty() {
+        for &f in &named {
+            if !is_name_of_page(&s.lx_body(f, None)?) { continue; }
+            for (g, _) in s.lx_callers(f).into_iter().filter_map(|c| s.lx_fn(c)).collect::<BTreeSet<_>>() {
+                for p in previous_page(&s.lx_body(g, None)?, &tail) { changed.insert(g); prev.insert(p); }
             }
         }
     }
@@ -325,4 +341,36 @@ fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> 
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.lines().enumerate().map(|(k, l)| {
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
+            Ins { address: k as u64, size: 1, mnemonic: mnemonic.into(), op_str: op_str.into() }
+        }).collect()
+    }
+
+    #[test]
+    fn the_previous_page_is_what_the_page_is_compared_with() {
+        let tail = "[r12 + 0x3c8]";
+        // 2.0.102218's on_page_changed.
+        let ins = "call 0x100\nmov bl, byte ptr [r12 + 0x3c8]\ncmp bl, byte ptr [r12 + 0x1e0]\nje 0x200";
+        assert_eq!(previous_page(&code(ins), tail), BTreeSet::from([0x1e0]));
+        assert!(previous_page(&code(&ins.replace("cmp bl", "cmp cl")), tail).is_empty());
+        assert!(previous_page(&code(&ins.replace("byte ptr [r12 + 0x1e0]", "0x12")), tail).is_empty());
+        assert!(previous_page(&code(&ins.replace("+ 0x3c8", "+ 0x3d0")), tail).is_empty());
+    }
+
+    #[test]
+    fn the_names_of_the_pages_come_from_a_leaf() {
+        let leaf = "mov edx, 0xd\nmovzx eax, dil\nlea rcx, [rip - 0x9a71985]\nmovsxd rax, dword ptr [rcx + rax*4]\nadd rax, rcx\njmp rax";
+        assert!(is_name_of_page(&code(leaf)));
+        assert!(is_name_of_page(&code(leaf.split_once('\n').unwrap().1)));
+        assert!(!is_name_of_page(&code(&format!("{leaf}\ncall 0x100"))));
+        assert!(!is_name_of_page(&code(&leaf.replace("eax, dil", "eax, byte ptr [rdi]"))));
+    }
 }

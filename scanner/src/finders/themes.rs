@@ -29,7 +29,8 @@ pub fn fields(s: &Scan) -> R<Fields> {
 }
 
 /// `_lx_def_id`: `call theme_builtin; mov r, rax; add r, 0x60; movzx e, byte ptr [rax + ID]` in every
-/// setter: 0x60 is the colour table, ID the last thing in the theme's `size` bytes. All have to agree.
+/// setter (2.0.102218: `lea r, [rax + 0x60]` in most): 0x60 is the colour table, ID the last thing in
+/// the theme's `size` bytes. All have to agree.
 fn def_id(setters: &[Vec<Ins>], is_builtin: impl Fn(&Ins) -> bool, size: i64) -> R<i64> {
     let mut at = BTreeSet::new();
     for ins in setters {
@@ -37,7 +38,8 @@ fn def_id(setters: &[Vec<Ins>], is_builtin: impl Fn(&Ins) -> bool, size: i64) ->
         for (k, x) in ins.iter().enumerate() {
             if x.mnemonic != "call" || !is_builtin(x) { continue; }
             let after = &ins[k + 1..ins.len().min(k + 6)];
-            if !after.iter().any(|y| y.mnemonic == "add" && rmatch(r"^r\w+, 0x60$", &y.op_str).is_some()) { continue; }
+            if !after.iter().any(|y| (y.mnemonic == "add" && rmatch(r"^r\w+, 0x60$", &y.op_str).is_some())
+                || (y.mnemonic == "lea" && rmatch(r"^r\w+, \[rax \+ 0x60\]$", &y.op_str).is_some())) { continue; }
             here.extend(after.iter().filter(|y| y.mnemonic == "movzx")
                 .filter_map(|y| rmatch(r"^e\w+, byte ptr \[rax \+ (0x[0-9a-f]+)\]$", &y.op_str).and_then(|m| parse_int(&m[1]))));
         }
@@ -212,6 +214,10 @@ mod tests {
         assert!(place(&setter.replace("0x900", "0x800"), 0xc58).is_err());            // not from the built-in themes
         assert!(place(&setter.replace("r15, 0x60", "r15, 0x68"), 0xc58).is_err());    // the colours are somewhere else
         assert!(place(&setter.replace("[rax +", "[r8 +"), 0xc58).is_err());           // read from something else
+        let lea = |from: &str| setter.replace("mov r15, rax\nadd r15, 0x60", &format!("lea r13, [{from}]"));
+        assert_eq!(place(&lea("rax + 0x60"), 0xc58), Ok(0xc54));
+        assert!(place(&lea("rax + 0x68"), 0xc58).is_err());
+        assert!(place(&lea("rsp + 0x60"), 0xc58).is_err());
         assert!(place(setter, 0xc28).is_err());                                       // not in the theme
     }
 

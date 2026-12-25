@@ -7,7 +7,8 @@
 //! gathers one group (Vec::from_iter, inlined loop). Found as:
 //!   - the id leaf `id(&entry) -> &str`: the one function referring to "staff-test-message-report",
 //!     which also refers to "add-reaction" and starts `movzx eax, byte ptr [rdi]` with a jump table;
-//!   - message_menu_entry_item: the one function calling that leaf; its head reads the context
+//!   - message_menu_entry_item: the one function calling that leaf (of two, the one that switches on
+//!     the entry's kind); its head reads the context
 //!     through its second argument (`mov r, [rsi]`) and switches on the entry's kind byte
 //!     (`movzx eax, byte ptr [rdx]`, a jump table);
 //!   - message_menu_collect: Phoenix calls the builder through a GOT slot (`mov r, [rip + slot];
@@ -135,8 +136,16 @@ fn search(s: &Scan) -> R<MessageMenu> {
     }
     let copy_id = one(copy_id, "message menu kind with the id \"copy-id\"")?;
 
-    // The builder: the one function calling the leaf.
-    let callers: BTreeSet<(u64, u64)> = s.call_sites(leaf.0).into_iter().filter_map(|c| s.lx_fn(c)).collect();
+    // The builder: the one function calling the leaf. 2.0.102218 has a second one, a part of the builder it
+    // calls for one kind of entry; that one switches on no kind.
+    let mut callers: BTreeSet<(u64, u64)> = s.call_sites(leaf.0).into_iter().filter_map(|c| s.lx_fn(c)).collect();
+    if callers.len() > 1 {
+        let mut builders = BTreeSet::new();
+        for &f in &callers {
+            if switch_table(&s.lx_body(f.0, Some(0x60))?).is_some_and(|t| t.1 == "rdx") { builders.insert(f); }
+        }
+        callers = builders;
+    }
     let builder = one(callers, "message_menu_entry_item (functions calling the id leaf)")?;
     let head = s.lx_body(builder.0, Some(0x60))?;
     let cut = head.iter().position(|x| x.mnemonic == "jmp").unwrap_or(head.len());
@@ -185,4 +194,25 @@ fn search(s: &Scan) -> R<MessageMenu> {
     }
     let collect = one(collect, "message_menu_collect (Vec::from_iter over the entries)")?;
     Ok(MessageMenu { entry_item: builder.0, collect, ctx_message, cases, builder })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.lines().enumerate().map(|(k, l)| {
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
+            Ins { address: k as u64, size: 1, mnemonic: mnemonic.into(), op_str: op_str.into() }
+        }).collect()
+    }
+
+    #[test]
+    fn the_builder_switches_on_the_kind_in_rdx() {
+        let head = "push rbx\nmov r14, qword ptr [rsi]\nmovzx eax, byte ptr [rdx]\nlea rcx, [rip + 0x100]\nmovsxd rax, dword ptr [rcx + rax*4]\nadd rax, rcx\njmp rax";
+        assert_eq!(switch_table(&code(head)).map(|t| t.1), Some("rdx".into()));
+        // 2.0.102218's other caller of the id leaf switches on nothing.
+        assert!(switch_table(&code("push rbx\nmov rbx, rdi\nmov rdi, rsi\ncall 0x100\nret")).is_none());
+        assert!(switch_table(&code("push rbx\njmp 0x9\nmovzx eax, byte ptr [rdx]\nlea rcx, [rip + 0x100]")).is_none());
+    }
 }
