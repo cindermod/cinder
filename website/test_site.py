@@ -10,7 +10,7 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import PreviewCheck, check_names, check_release, check_systems, is_docs_link
+from check_export import PreviewCheck, check_menu, check_names, check_release, check_systems, is_docs_link
 
 
 class SiteTests(unittest.TestCase):
@@ -65,6 +65,21 @@ class SiteTests(unittest.TestCase):
             other = only['linux' if system == 'mac' else 'mac'][0]
             with self.assertRaisesRegex(ValueError, 'not out'):
                 check_systems('install.html', other, plan)
+
+    def test_docs_belong_to_developers(self):
+        def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
+            return f'<nav><a href="/developers"{current}>Developers</a>{menu}</nav>{more}<footer>{footer}</footer>'
+        here, entry = ' aria-current="true"', '<a href="/docs">Open</a>'
+        for page in ('docs.html', 'docs-files.html', 'dev-events.html', 'learn.html'):
+            check_menu(page, html(here))
+            with self.assertRaisesRegex(ValueError, 'not marked'):
+                check_menu(page, html())
+        check_menu('index.html', html())
+        check_menu('developers.html', html(here, more=entry))
+        for page, text, message in [('index.html', html(here), 'is marked'), ('index.html', html(menu=entry), 'no entry'),
+                                    ('index.html', html(footer=''), 'no link'), ('developers.html', html(here), 'no link')]:
+            with self.assertRaisesRegex(ValueError, message):
+                check_menu(page, text)
 
     def test_links_of_the_plugin_reference(self):
         blob = 'https://github.com/cindermod/cinder/blob/main/'

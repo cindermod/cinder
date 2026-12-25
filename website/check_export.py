@@ -149,6 +149,19 @@ def is_docs_link(link):
     return link in (repo + 'issues', 'https://discord.com/developers/docs/events/gateway-events')
 
 
+def check_menu(page, text):
+    """The plugin reference belongs to Developers: that entry is marked on its pages, and the footer leads there."""
+    menu, footer = (re.search(rf'(?s)<{tag}\b.*?</{tag}>', text)[0] for tag in ('nav', 'footer'))
+    entry = re.search(r'<a\b[^>]*href="/developers"[^>]*>', menu)
+    if 'href="/docs"' in menu or not entry:
+        raise ValueError(f'{page}: the menu needs Developers and no entry for the docs')
+    inside = page in ('learn.html', 'developers.html', 'docs.html') or page.startswith(('dev-', 'docs-'))
+    if ('aria-current=' in entry[0]) != inside:
+        raise ValueError(f'{page}: Developers is {"not " * inside}marked in the menu')
+    if 'href="/docs"' not in footer or page == 'developers.html' and text.count('href="/docs"') < 2:
+        raise ValueError(f'{page}: no link to the plugin reference')
+
+
 def check_preview(preview=False):
     if f"/{RELEASE['version']}/" not in RELEASE['installer']:
         raise ValueError('release.json: the installer has another version')
@@ -165,6 +178,7 @@ def check_preview(preview=False):
         pages[page.name] = parser
         check_release(page.name, page.read_text(encoding='utf-8'), RELEASE)
         check_systems(page.name, page.read_text(encoding='utf-8'), RELEASE)
+        check_menu(page.name, page.read_text(encoding='utf-8'))
         if parser.placeholders and not preview:
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
