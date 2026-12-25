@@ -1,0 +1,28 @@
+{
+  "name": "Paper Garden",
+  "author": "Cinder",
+  "description": "A light theme: cream paper and leaf green.",
+  "themes": [
+    {
+      "base": "light",
+      "colors": {
+        "brand": "#3d7a4e",
+        "app-frame-background": "#e6dcc6",
+        "background-base-lowest": "#efe7d5",
+        "background-base-lower": "#faf6ec",
+        "chat-background": "#faf6ec",
+        "background-surface-high": "#fffdf7",
+        "background-surface-higher": "#fffdf7",
+        "background-surface-highest": "#ffffff",
+        "channeltextarea-background": "#fffdf7",
+        "modal-background": "#fffdf7",
+        "text-strong": "#23301f",
+        "text-default": "#3a4236",
+        "text-subtle": "#535c4d",
+        "text-muted": "#626a5b",
+        "text-link": "#1f6b75",
+        "mention-foreground": "#2c5c39"
+      }
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "about": "The names that /docs-themes explains, and the colours its preview starts with. The preview's colours are only close to Discord's; the light ones are our own. checked: Cinder's own pages are drawn with it, or Cinder finds it on the screen by it.",
+  "groups": [
+    {
+      "title": "Backgrounds",
+      "names": [
+        { "name": "app-frame-background", "what": "The frame of the window, with your list of servers.", "dark": "#25262a", "light": "#e4e5ea" },
+        { "name": "background-base-lowest", "what": "The list of channels.", "dark": "#2c2d32", "light": "#eeeff3" },
+        { "name": "background-base-lower", "what": "The large area next to it. In Discord’s dark theme it has the colour of the chat, so change both.", "dark": "#323339", "light": "#fafafc" },
+        { "name": "chat-background", "what": "The chat.", "dark": "#323339", "light": "#fafafc" },
+        { "name": "background-surface-high", "what": "Windows and cards that lie on top.", "checked": true, "dark": "#393a41", "light": "#ffffff" },
+        { "name": "background-surface-higher", "what": "One step above that, such as menus.", "dark": "#3c3d45", "light": "#ffffff" },
+        { "name": "background-surface-highest", "what": "The highest step.", "dark": "#3f4048", "light": "#ffffff" },
+        { "name": "modal-background", "what": "Windows that ask you something.", "dark": "#393a41", "light": "#ffffff" },
+        { "name": "border-normal", "what": "Thin lines around things.", "checked": true, "dark": "#97979f33", "light": "#80828c40" }
+      ]
+    },
+    {
+      "title": "Text",
+      "names": [
+        { "name": "text-default", "what": "Normal text, such as messages.", "checked": true, "dark": "#f3f3f4", "light": "#2e2f36" },
+        { "name": "text-strong", "what": "Headings and names.", "dark": "#ffffff", "light": "#0c0c10" },
+        { "name": "text-subtle", "what": "Text that is a little less important.", "dark": "#c5c6ca", "light": "#4c4d57" },
+        { "name": "text-muted", "what": "Quiet text, such as times.", "checked": true, "dark": "#abacb2", "light": "#62636e" },
+        { "name": "text-link", "what": "Links.", "checked": true, "dark": "#76aff6", "light": "#1f66c1" }
+      ]
+    },
+    {
+      "title": "Buttons and lists",
+      "names": [
+        { "name": "background-brand", "what": "Filled buttons. `brand` changes it too, with all its shades.", "dark": "#5865f2", "light": "#5865f2" },
+        { "name": "interactive-text-default", "what": "Things you can press, such as a channel.", "dark": "#abacb2", "light": "#5c5d68" },
+        { "name": "interactive-text-active", "what": "The same for the one that is open.", "dark": "#ffffff", "light": "#0c0c10" },
+        { "name": "interactive-background-hover", "what": "Behind the thing your mouse is on.", "dark": "#97979f14", "light": "#80828c1a" },
+        { "name": "interactive-background-selected", "what": "Behind the one that is open.", "dark": "#97979f2e", "light": "#80828c33" }
+      ]
+    },
+    {
+      "title": "Chat",
+      "names": [
+        { "name": "mention-foreground", "what": "The words of a mention, such as @Alice. `brand` doesn’t change it.", "checked": true, "dark": "#cdd7ff", "light": "#2e3c88" },
+        { "name": "message-mentioned-background-default", "what": "Behind a message that mentions you.", "dark": "#f0b1321c", "light": "#f0b13230" },
+        { "name": "message-background-hover", "what": "Behind the message your mouse is on.", "dark": "#0000001f", "light": "#0000000a" },
+        { "name": "channeltextarea-background", "what": "The box you write in.", "dark": "#393a41", "light": "#ffffff" }
+      ]
+    }
+  ]
+}

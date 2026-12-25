@@ -58,6 +58,8 @@
 .docs .modules { columns:2 230px; list-style:none; padding:0 }
 .docs .modules li { margin:0; break-inside:avoid }
 .docs .modules a { display:block; padding:7px 0; text-decoration:none }
+/* The preview on /docs-themes comes later. Its place is kept, so that the text below doesn't jump. */
+@media(scripting:enabled) { #theme-lab { min-height:1080px } }
 @media(hover:none) { .docs .anchor { opacity:1 } }
 @media(max-width:940px) {
   .docs { display:block; max-width:760px }

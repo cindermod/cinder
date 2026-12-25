@@ -70,6 +70,9 @@ export default function Contributing() {
               <li>
                 <b>Make a new one.</b> If you’ve never written code before, <a href="/learn">our course</a> teaches you from scratch, right in your browser.
               </li>
+              <li>
+                <b>Make a theme.</b> <a href="/docs-themes">Try your colours in a live preview</a>, without programming.
+              </li>
             </ul>
             <p>
               Once your plugin works, open a pull request and we’ll review it with you. You can also show us a plugin that
