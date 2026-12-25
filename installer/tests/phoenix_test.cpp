@@ -550,6 +550,16 @@ int wmain() {
         check("both open Cinder", std::to_wstring(taken_shortcuts().size()), L"2");
         std::wstring left = give_back();
         check("read-only icons open Discord again", std::to_wstring(taken_shortcuts().size()) + L" open Cinder, " + locked(menu) + L", " + locked(desk) + left, L"0 open Cinder, writable, writable");
+        // and with Discord gone they go: they would open nothing
+        pc(nullptr, nullptr, nullptr);
+        for (const std::wstring& l : {menu, desk}) {
+            make_dirs(l.substr(0, l.find_last_of(L'\\')));
+            make_shortcut(l, app_dir() + L"\\Cinder.exe", app_dir(), L"x");
+            SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_READONLY);
+        }
+        std::wstring were = std::to_wstring(taken_shortcuts().size()) + (discord_own().target.empty() ? L", no Discord, " : L", Discord, ");
+        left = give_back();
+        check("Discord is gone: so are the icons", were + (exists(menu) || exists(desk) ? L"there" : L"gone") + left, L"2, no Discord, gone");
         for (const std::wstring& l : {menu, desk}) { SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(l.c_str()); }
         if (SUCCEEDED(com)) CoUninitialize();
     }

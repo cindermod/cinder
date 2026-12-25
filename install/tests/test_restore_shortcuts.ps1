@@ -14,7 +14,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
         'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
@@ -72,6 +72,22 @@ try {
     Check 'and it says what to do' ($script:NotBack[0]) "${lnk}: its backup is gone and Discord is not installed: install Discord, or delete this shortcut"
     Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
     Check 'the second try, the shortcut deleted' (State) ' | kept 0 | 0 not back'
+
+    # an uninstall after Discord's own: what opens Cinder goes, and nothing that opens a Discord that is gone comes back
+    foreach ($old in 'its copy', 'no copy', 'the icon is gone') {
+        Taken @() ($old -ne 'no copy'); if ($old -ne 'no copy') { New-Shortcut $backup "$script:DiscordDir\Discord.exe" 'before' $top 'the original' $null }
+        [IO.File]::SetAttributes($lnk, 'ReadOnly'); if ($old -eq 'the icon is gone') { Remove-Item -LiteralPath $lnk -Force }
+        $null = Restore-EntryPoints -Leaving
+        Check "Discord is gone too, $old" "$(Test-Path -LiteralPath $lnk) $(Test-Path -LiteralPath $backup) | $(State) | $($script:Gone.Count)" 'False False |  | kept 0 | 0 not back | 0'
+    }
+    Taken @() $true; $null = Restore-EntryPoints -Leaving
+    Check 'Discord is gone, and the icon opened something else before Cinder' (State) 'C:\Windows\notepad.exe before | kept 0 | 0 not back'
+    Taken @() $false; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'mine' $top 'changed since' $null; $null = Restore-EntryPoints -Leaving
+    Check 'Discord is gone, and the icon is the user''s by now' (State) 'C:\Windows\notepad.exe mine | kept 0 | 0 not back'
+    Taken @() $true; [IO.File]::WriteAllText($backup, 'hi'); $null = Restore-EntryPoints -Leaving
+    Check 'Discord is gone, and the copy can''t be read' "$(State) | $(Test-Path -LiteralPath $backup)" 'Cinder\app\Cinder.exe | kept 1 | 1 not back | True'
+    Taken @('phoenix-2.0.9\Discord.exe') $true; New-Shortcut $backup "$script:DiscordDir\Discord.exe" 'before' $top 'x' $null; $null = Restore-EntryPoints -Leaving
+    Check 'only the Discord it opened is gone' (State) 'Discord\phoenix-2.0.9\Discord.exe | kept 0 | 0 not back'
 
     # an update that was cut short: Windows wrote the program from before it into the icon
     foreach ($with in $true, $false) {
@@ -373,6 +389,12 @@ try {
     Check 'no record and no Discord: not done' "$($script:NotBack.Count) not back | kept $(@($script:Record['takeover']).Count)" '1 not back | kept 1'
     Url "`"$script:CinderHome\app\Cinder.exe`""; Restore-Protocol
     Check 'links without Discord: removed' (UrlNow) 'none'
+    foreach ($was in "$script:DiscordDir\Discord.exe", 'C:\Windows\notepad.exe') { foreach ($leaving in $true, $false) {
+        Url "`"$script:CinderHome\app\Cinder.exe`""; $script:Record = @{ protocol_before = @{ existed = $true; command = "`"$was`" --url -- `"%1`""; icon = "`"$was`",0" } }
+        Restore-Protocol $leaving
+        Check "links without Discord, before Cinder: $was, an uninstall: $leaving" (UrlNow) $(if ($leaving -and $was -like '*\Discord.exe') { 'none' } else { "`"$($was.Replace("$top\", ''))`" --url -- `"%1`"" })
+    } }
+    $script:Record = @{}
     # nothing recorded, no Discord: of the command and the icon only the one that points into Cinder goes, and what
     # somebody else put beside them stays
     $other = '"C:\x\Other.exe" "%1"'; $mine = "`"$script:CinderHome\app\Cinder.exe`""

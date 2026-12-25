@@ -2170,14 +2170,15 @@ std::wstring give_back() {
     std::wstring left;
     Own own = discord_own();
     for (const std::wstring& lnk : taken_shortcuts()) {
-        if (own.target.empty()) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
         // (install.ps1 makes the one in the Start menu read-only, and a copy of it is that too: Set-ReadOnly)
         DWORD is = GetFileAttributesW(lnk.c_str());
         bool open = is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_READONLY) && !(is & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
                     SetFileAttributesW(lnk.c_str(), is & ~FILE_ATTRIBUTE_READONLY);
-        if (!make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon) && open) SetFileAttributesW(lnk.c_str(), is);
+        // (without Discord it goes: it would open nothing)
+        bool done = own.target.empty() ? DeleteFileW(lnk.c_str()) != 0 : make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
+        if (!done && open) SetFileAttributesW(lnk.c_str(), is);
     }
-    if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
+    for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
     for (const std::wstring& key : {kLinkCommand, kLinkIcon}) {
         if (!link_taken(key)) continue;
         if (own.target.empty() || !own.args.empty()) remove_link(key);   // Discord registers it again when it starts

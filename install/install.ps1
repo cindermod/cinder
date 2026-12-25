@@ -2629,6 +2629,11 @@ function Discord-Own {
     return @{ target = (Join-Path $dir (App-Exe $dir)); args = ''; dir = $dir; icon = $icon }
 }
 
+# This program was in Discord's own folder, and isn't there any more.
+function Gone-Discord([string]$Exe) {
+    return $Exe.StartsWith("$($script:DiscordDir)\", [StringComparison]::OrdinalIgnoreCase) -and -not [IO.File]::Exists($Exe)
+}
+
 # Puts back what install.json says was taken over, each only while it still points at Cinder
 # (Discord may have rewritten it since; then Discord's version stays). A shortcut whose backup is gone
 # starts Discord itself. One that cannot be put back, or cannot be read (then it is not known to be
@@ -2641,6 +2646,8 @@ function Discord-Own {
 # that is in that place by then. When that doesn't work, nothing opens Cinder there, so an uninstall goes on: it is in
 # $script:Gone, for Gone-Lines. Gone and without a backup: the user deleted it, as the message above says.
 # One that Cinder made (created) is deleted instead: there was none before it.
+# -Leaving (an uninstall): when Discord is gone from the computer, one that opens Cinder goes too, and Discord's doesn't come back:
+# it would open nothing.
 $script:NotBack = @()
 $script:Gone = @()        # @{ path; backup; why; left }; left: it is in a place Cinder doesn't know
 $script:LeaveGone = @()   # paths that stay gone in this run (Entries-Before)
@@ -2695,8 +2702,9 @@ function Is-OurBackup([string]$Path) {
     } catch { return $false }
 }
 
-function Restore-EntryPoints {
-    Restore-Protocol
+function Restore-EntryPoints([switch]$Leaving) {
+    $noDiscord = $Leaving -and -not (Discord-Own)
+    Restore-Protocol $noDiscord
     $script:NotBack = @(); $script:Gone = @()
     $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
         ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created')
@@ -2727,6 +2735,12 @@ function Restore-EntryPoints {
                     continue
                 }
                 $saved = $ours -and (Test-Path -LiteralPath $t.backup)
+                $there = Test-Path -LiteralPath $t.path
+                if ($noDiscord -and (-not $there -or ($now -and (Is-OurExe $now.target))) -and (-not $saved -or (Gone-Discord ([string](Prop (Read-Shortcut $t.backup) 'target'))))) {
+                    if ($there) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
+                    if ($saved) { try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" } }
+                    continue
+                }
                 if ($saved -and -not $DryRun -and -not (Test-Path -LiteralPath $t.path)) {
                     if ($script:LeaveGone -contains $t.path) { $kept += $t; "left $($t.path): it is gone; the original stays in $($t.backup)"; continue }
                     try {
@@ -2830,11 +2844,12 @@ function Remove-ProtoValue([string]$Key) {
 # handler a Replace install set, or the one Discord's exe registered from Cinder\builds. A value
 # anything else wrote since (Discord's own install) stays: the command and the icon are looked at one by
 # one, and without anything to put back only the one that points here goes.
-function Restore-Protocol {
+function Restore-Protocol([bool]$NoDiscord) {
     $n = Proto-Now
     $cmdOurs = Into-Cinder $n.command; $iconOurs = Into-Cinder $n.icon
     if (-not $cmdOurs -and -not $iconOurs) { return }
     $b = Proto-Before
+    if ($NoDiscord -and $b -and [string]$b.command -match '^\s*"?([^"]+?\.exe)' -and (Gone-Discord $matches[1])) { $b = $null }   # (it would open nothing)
     if (-not $b) {   # not recorded (or the record is lost): what Discord registers for itself
         $own = Discord-Own
         if ($own -and -not $own.args) { $b = @{ command = "`"$($own.target)`" --url -- `"%1`""; icon = "`"$($own.target)`",0"; existed = $true } }
@@ -3051,7 +3066,7 @@ function Do-Uninstall {
     Draw-Plan 'Uninstalling'
     Run-Step $sClose { Close-Cinder }
     Run-Step $sEntry {
-        Restore-EntryPoints
+        Restore-EntryPoints -Leaving
         # before anything is removed: the record and this script are what a second try needs
         if ($script:NotBack.Count) { throw ($script:NotBack -join '; ') + '. Then uninstall again; nothing was deleted' }
     }
