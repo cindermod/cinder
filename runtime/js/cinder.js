@@ -1765,10 +1765,12 @@
         if (c === undefined) themeColors.set(name, c = N.themeColor?.(name.slice(2)) ?? null);
         return c;
     }
+    const colors = new Map();   // what parseColor gave: the same few again and again, for every element of every slot
     // From the native side: another theme, or other colours in it. Elements are described again (cinder/ui.js); icons in
     // texts follow on their own (iconMarker's last argument).
     function themeChanged() {
         themeColors.clear();
+        colors.clear();
         globalThis.__cinder.uiSchedule?.(true);
     }
     const CSS_VAR = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/;
@@ -1778,6 +1780,16 @@
     function parseColor(c, themed = true) {
         if (typeof c === "number") return c >>> 0;
         if (typeof c !== "string") return 0;
+        if (!themed) return readColor(c, false);
+        let v = colors.get(c);
+        if (v === undefined) {
+            v = readColor(c, true);
+            if (colors.size >= 500) colors.clear();
+            if (c.length < 100) colors.set(c, v);   // (a picture as a background is no colour, and long)
+        }
+        return v;
+    }
+    function readColor(c, themed) {
         const v = c.trim().match(CSS_VAR);
         if (v) return (themed ? themeColor(v[1]) : null) ?? (CSS_VARS[v[1]] ? parseColor(CSS_VARS[v[1]]) : v[2] ? parseColor(v[2], themed) : 0);
         let m = c.trim().match(/^#([0-9a-f]{3,8})$/i);
