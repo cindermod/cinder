@@ -212,13 +212,16 @@ def test_a_program_an_older_patch_changed_is_refused():
 def test_another_error_while_looking_is_reported_not_raised():
     saved = P.PATCHES, P.app_access_gate
     P.PATCHES = []
-    P.OPTIONAL_PATCHES["app-access"], keep = ("app-access", lambda img: 1 // 0, P.OPTIONAL_PATCHES["app-access"][2]), P.OPTIONAL_PATCHES["app-access"]
+
+    def failing(img):
+        raise ZeroDivisionError("made up, too")
+    P.OPTIONAL_PATCHES["app-access"], keep = ("app-access", failing, P.OPTIONAL_PATCHES["app-access"][2]), P.OPTIONAL_PATCHES["app-access"]
 
     def broken(img):
         raise struct.error("made up")
     P.app_access_gate = broken
     try:
-        assert P.plan(image(), ("app-access",)) == ([], [("app-access", "ZeroDivisionError: integer division or modulo by zero")])
+        assert P.plan(image(), ("app-access",)) == ([], [("app-access", "ZeroDivisionError: made up, too")])
         assert P.plan(image()) == ([], [("app-access-off", "error: made up")])
     finally:
         P.PATCHES, P.app_access_gate = saved
