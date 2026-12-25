@@ -44,7 +44,7 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `cindercore.log`
-   before relying on message decorations or slash commands.
+   before relying on message decorations.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `cindercore.log`:
    `%LOCALAPPDATA%\Cinder\cindercore.log` on Windows, `~/.local/share/cinder/cindercore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
@@ -746,7 +746,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   notifications don't come here. Windows only for now (2.0.101989). JS has a 100 ms budget for the
   answer; without one the click goes ahead.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
-  picker cannot list them, so they run when you send a message typed as `/name ...`: a command
+  picker cannot list them, so they run when you send a message typed as `/name ...` in a chat (the small box
+  on a profile card sends it as text). Files waiting in the box stay there, and the next Enter sends them. A command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
   `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
@@ -792,7 +793,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   without one the sticker is sent, so don't rely on it to keep something from being sent.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
-  `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box
+  `{ cancel: true }` keeps the message from being sent. On Windows and Linux at Enter it stays in the box
   (the text, files and reply), with the note "Not sent: <plugin> cancelled it". A message that a
   listener cancels on the request (it reached the request without that Enter, or a listener cancels
   only there) is refused: the desktop core makes
@@ -828,13 +829,13 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   option left empty, a thread without a message. An option of a type Discord adds later is held
   only when it could hold a text. Not checked: a message's poll and embeds, a forum post's title,
   tags and embeds, what goes to a bot while a command is typed (its suggestions), and bots' forms.
-  On Windows such a listener is also asked at Enter for text starting with `/` that isn't a Cinder command, where
+  On Windows and Linux such a listener is also asked at Enter for text starting with `/` that isn't a Cinder command, where
   Cinder can't tell a command of Discord or a bot from a message: a cancel keeps the text in the box, a change goes only
   into a message, never into a command. Every other listener is asked on the message request, so never for a command.
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
-  As in Vencord, a send listener is called once per message. On Windows it runs at Enter, on what
+  As in Vencord, a send listener is called once per message. On Windows and Linux it runs at Enter, on what
   was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
   files yet, so there `options.messageReference` and `options.stickerIds` read as none and
   `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read

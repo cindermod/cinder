@@ -156,8 +156,9 @@ void* __fastcall hk_classify(void* out, void* client, uint64_t ch, const char* t
 }
 ```
 
-- The second caller is `0x6e1785f` (`pane_pickers.rs:1629`, the picker sends). It is harmless, because only texts
-  that start with `/` and match a Cinder name are touched. (high)
+- The second caller is `0x6e1785f` (`pane_pickers.rs:1629`, the picker sends: a GIF picked there). It
+  looks at tag 6 only and **sends the text on any other tag**, 3 and 4 included (high on Linux, section 9.1; the
+  same source file here). So nothing can be kept back at that call; a plugin's check has to hold on the request.
 - The replacement buffer only has to live for the call: `compose` copies the text into owned `String`s
   (`0xaaf55`) on every path read. (medium-high)
 - The replacement text must not start with `/`, or it goes through the command lookup again.
@@ -318,6 +319,83 @@ command (`/preview` and a bot's `/previewer`), Enter on the typed `/preview` run
 3. `/prev` + Enter: the highlighted row, as without Cinder.
 4. A bot command with an option that has choices: arrow keys and Enter choose the value.
 5. `/gif cat` + Enter, `@name` + Enter and `:smile` + Enter work as before.
+
+## 9. Enter on Linux
+
+Builds 2.0.101686 and 2.0.101989 (x86-64). Read from the code; the hooks run in
+`runtime/test/composer_native_test.cpp`, and 2.0.101989 itself was run with them against a pretend Discord (section
+9.5). The finders are in `scanner/src/finders/composer.rs`. Both builds have the same code here but for field offsets.
+
+| what | 2.0.101686 | 2.0.101989 |
+|---|---|---|
+| `submit_classify` | `0x16b66758` | `0x173903e8` |
+| `pane_send` | `0xeaf7081` | `0xea26f44` |
+| the picker's send | `0xeb0f1d5` | `0xea3f0d9` |
+| `autocomplete_enter` | `0x137b48b5` | `0x140ae8f0` |
+| `reset_composer` | `0xeaf6bc7` | `0xea26a8a` |
+| the composer in the pane | `+0x1a58` | `+0x1a90` |
+
+- The functions take what they take on Windows, in the System V registers. `pane_send` copies the outcome as 9
+  words (0x48 bytes), so its size is the same.
+- **Tag 3** only runs drops of what is on `pane_send`'s stack; dropping an outcome with tag 3 or 4 returns at once.
+  **Tag 4** calls slot +0x18 of the pane's function table, `reset_composer`, and then does the same. The finder
+  checks all of this, and the hook goes in only where it holds.
+
+### 9.1 The other callers
+
+- `submit_classify` has two callers. The picker's send handles tag 6 and sends on every other tag. The hook hands
+  that call to Phoenix as it is: a "kept in the box" there would be untrue, and a command would run and be sent.
+  A plugin's check of such a message is made on its request. A GIF from the picker takes this way; a sticker doesn't
+  ask `submit_classify` at all: it is sent at once, or put above the box when there is text in it.
+- `autocomplete_enter` has five callers. The other four are other text boxes: with `false`, a message being
+  edited is saved. So the hook answers only `pane_send`.
+- The hooks tell them apart by where the call returns to (`submit_classify_ret`, `autocomplete_enter_ret`).
+  Without those two in the map, nothing is hooked on Linux. Windows has no such symbols yet, so both hooks answer
+  every caller there. For a picked GIF this makes no difference unless a plugin refuses or cancels it.
+
+### 9.2 The command picker's Enter
+
+The same code as on Windows (section 8), found the same way: `pane_send` looks at the state first and calls entry
+6 of the picker's table when a row is highlighted.
+
+| what | 2.0.101686 | 2.0.101989 |
+|---|---|---|
+| `picker_enter`, entry 6 | `0xeafcbd6` | `0xea2cabc` |
+| `picker_move`, entry 5 | `0xeafc4c4` | `0xea2c3aa` |
+| the table | `0x1a500ae0` | `0x1ad6e4c8` |
+| state, index, kind | `+0x910`, `+0x9b8`, `+0x9c0` | `+0x980`, `+0xa28`, `+0xa30` |
+
+The finder follows `picker_enter` for a row past the last one: the copy of the row is skipped, `usable`
+(`0x140190c8`) answers false, the state is dropped and set to closed, and the last call is the pane's send with
+the same three arguments. Any other shape is a miss, and then neither hook goes in.
+
+### 9.3 What `autocomplete_enter` asks
+
+It is not about the picker. It looks for a time or a game that is typed but not turned into its pill yet
+(`@time:`, `@game:`; `0x13f68e2c`, `0x195d2280`), makes that change and answers true, and `pane_send` returns. The
+hook answers false for a Cinder command, as on Windows: the command gets the text as it was typed. When the box
+can't be read the question goes to Phoenix; the text of the last chat bar is no longer taken for it, on Windows
+too, since it can be an older one.
+
+### 9.4 Without the submit hook
+
+The other hooks lead a command past Phoenix's pickers to `submit_classify`. If that hook doesn't go in after all,
+Phoenix would post the command, so they then change nothing (`g_submit_in`).
+
+### 9.5 Seen against a pretend Discord
+
+2.0.101989 with this code, offline, with made-up people and channels; what reached the server was read there.
+
+- `/hi` (a CustomCommands tag) with Discord's command list open and a bot's row marked: only the tag's words were
+  sent, and the box was empty. After arrow keys the marked bot command was taken, as without Cinder.
+- `/hi @Mari` with the names open: the first Enter completed the name, the second ran the command.
+- A message a plugin cancelled stayed with its text, reply and file, and went out once after the word was gone.
+- A picked GIF was sent once with `/hi` in the box, and `/hi` stayed there.
+- `@time:tomorrow` typed out: the first Enter made it a pill, the second sent it.
+- Twelve messages and commands one after the other: each was sent or run once.
+- **Files stay:** a command empties the box but leaves the files waiting above it. The next Enter sends them.
+- **A profile card has a box of its own** ("Message @Alice"). It doesn't come through these functions: a Cinder
+  command typed there is sent as text. A plugin's cancel holds there too, on the request.
 
 ## Reading and writing the message box (DraftStore, insertTextIntoChatInputBox)
 

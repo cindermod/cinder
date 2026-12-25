@@ -25,7 +25,7 @@ You can also build it from source if you have access to Phoenix, and
 | Build from source | What works today |
 | --- | --- |
 | [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes work. |
-| [Linux x86-64](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
+| [Linux x86-64](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Slash commands are new and wait for a check in Discord. Message decorations are missing. |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
 Windows ARM64, iOS and Android have no installable builds on this branch.

@@ -359,7 +359,7 @@ and set it back after.
 
 ## FakeNitro (the question where links aren't shown)
 
-Windows. Needs an account without Nitro, and a channel of a test server where it may write but not
+Windows or Linux. Needs an account without Nitro, and a channel of a test server where it may write but not
 embed links.
 1. In that channel, pick an emoji of another server and press Enter: "Hold on!" opens, the message
    stays in the box, nothing is sent. If it is sent at once instead, note what the message box gives
@@ -372,10 +372,28 @@ embed links.
 5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
 6. A channel where links are shown, a direct message and an emoji of the same server: no question.
 
+## Enter in the message box (Linux)
+
+Linux, 2.0.101989, in a private test server. `python3 tools/startcheck.py ~/.local/share/cinder/cindercore.log`
+says "ready" for "Slash commands and checks at Enter" first; if not, stop here.
+1. With no plugin on: write "hello" and press Enter. It is sent once. `/shrug hi` is still Discord's.
+2. CustomCommands on, with a tag "hi": `/hi` and Enter runs the tag, and the box is empty after it.
+   Also in a server with bots, while Discord's command list is open with one of its entries marked: the log says
+   "Cinder command, the command picker's row skipped", and nothing goes to the bot. Then the same text with the
+   arrow keys down and up before Enter: the marked entry is taken.
+3. `/hi @` and the first letters of a name, with the list of names open: Enter completes the name and
+   runs nothing. The next Enter runs the command. The same with `#` and a channel, `:` and an emoji.
+4. ShowHiddenChannels on, in a channel you can't see: Enter keeps the text in the box. Its note comes with the next
+   event from Discord (somebody writes, a status changes), as Linux has no instant event delivery yet.
+   Pick a GIF there: Discord refuses it, no message of yours stays behind.
+5. A user plugin whose `onBeforeMessageSend` returns `{ cancel: true }` for one word: the message with that
+   word stays in the box, with its reply and files. Without the word it is sent once.
+6. Pick a GIF and a sticker in the picker: each is sent as without Cinder.
+7. Edit a message of yours to `/hi` and press Enter: the edit is saved, no command runs.
+
 ## Plugins and the message box's text (Linux)
 
-Linux, 2.0.101989. `python3 tools/startcheck.py ~/.local/share/cinder/cindercore.log` says "ready" for "Plugins
-and the message box's text" first; if not, stop here.
+Linux, 2.0.101989. The same check says "ready" for "Plugins and the message box's text".
 1. PreviewMessage on: its button shows as soon as the box has text, and shows that text. It goes when
    the box is empty.
 2. QuickMention on: write "hi", then a message's menu, "Quick Mention". The mention stands behind "hi",

@@ -187,8 +187,9 @@ through Phoenix's own clipboard. Notifications and file dialogs are the desktop'
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
 clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
 takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
-code themes. Plugins can read and write the message box; this is new and still needs a check in
-Discord. Instant delivery, message decorations and slash commands are still missing. Check the
+code themes. Cinder's slash commands and plugins' checks run at Enter, and plugins can read and write the
+message box; both are new and still need a check in Discord. Instant delivery and message decorations are
+missing. Check the
 [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 

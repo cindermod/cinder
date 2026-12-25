@@ -80,7 +80,7 @@ At the deadline, completed changes survive. An unfinished ordinary handler loses
 
 | When | Where | What happens |
 |---|---|---|
-| At Enter | hosts with `hostHas("message.cancel")` (from `cinder/host`), Windows for now | the text stays in the message box, and no request is made |
+| At Enter | hosts with `hostHas("message.cancel")` (from `cinder/host`), Windows and Linux for now | the text stays in the message box, and no request is made |
 | When the request goes out | a host that lists its features (a phone) | the request isn't sent |
 | When the request goes out | the desktop | the message or edit is replaced by `{}`, which Discord refuses. The message shows as failed, and nothing of it is posted |
 
