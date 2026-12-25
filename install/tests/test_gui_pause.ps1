@@ -34,6 +34,16 @@ foreach ($c in @(
     if ($got -ne $c[2]) { "FAIL: Older-Release '$($c[0])' '$($c[1])' = $got, want $($c[2])"; $fail++ }
     else { "PASS: Older-Release '$($c[0])' '$($c[1])' = $got" }
 }
+# After an install that didn't end there are two, app and app.old: the newer one counts, and the message names it.
+foreach ($c in @(
+    @(@('2.0.0+b', '1.0.0+a'), '1.0.0', '1.5.0', $true, '2.0.0+b'), @(@('1.0.0+a', '2.0.0+b'), '1.0.0', '1.5.0', $true, '2.0.0+b'),
+    @(@('2.0.0+b', '1.0.0+a'), '1.0.0', '2.0.0', $false, '1.0.0'), @(@(), '2.0.0', '1.5.0', $true, '2.0.0'), @(@('dev'), $null, '1.5.0', $false, $null))) {
+    $script:Versions = $c[0]; $script:InstalledVersion = $c[1]; $script:Release = $c[2]
+    $got = "$(Older-Release) $($script:InstalledVersion)"
+    if ($got -ne "$($c[3]) $($c[4])") { "FAIL: Older-Release with '$($c[0])' and '$($c[1])', release $($c[2]) = $got, want $($c[3]) $($c[4])"; $fail++ }
+    else { "PASS: Older-Release with '$($c[0])' and '$($c[1])', release $($c[2]) = $got" }
+}
+$script:Versions = @()
 # The -Gui branch uses it to keep "paused" and to ask the updater to check (never to install: the updater asks the user
 # first). That part of Do-CheckUpdate itself runs here, and what it would save is only noted.
 $do = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Do-CheckUpdate' }, $true)
