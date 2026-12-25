@@ -315,7 +315,13 @@ STOCK_HANDLER = "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nEx
 def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
     with temp_root() as h:
         conf, path = handler_home(h)
-        want = linux.URL_HANDLER.format(launcher=conf["launcher"], start=conf["launcher"], icon=conf["desktop_id"])
+        # (exec_path: quotes a path such as Windows' temporary folder)
+        want = linux.URL_HANDLER.format(launcher=conf["launcher"], start=linux.linux_desktop.exec_path(conf["launcher"]), icon=conf["desktop_id"])
+
+        def text():
+            with open(path) as f:
+                return f.read()
+
         with open(path, "w") as f:
             f.write(STOCK_HANDLER)
         t = [0.0]
@@ -326,10 +332,10 @@ def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
             if t[0] == 4.0:
                 with open(path, "w") as f:
                     f.write(STOCK_HANDLER)
-            writes.append(open(path).read() == want)
+            writes.append(text() == want)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             assert linux.relink(h.root, secs=10, poll=2.0, sleep=sleep, clock=lambda: t[0]) == 0
-        assert open(path).read() == want
+        assert text() == want
         assert err.getvalue().count("pointed back") == 2, err.getvalue()
         assert t[0] == 10.0 and not os.path.exists(path + ".cinder")
 
