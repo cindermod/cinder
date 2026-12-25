@@ -257,8 +257,8 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Every job above has passed
-        if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+      - name: Every job above has passed      # always(): also when this run is stopped while the job is going on
+        if: ${{ always() && !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
@@ -269,7 +269,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Only the description changed, so this is the answer of the full run
-        if: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base }}
+        if: ${{ always() && (github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
