@@ -789,7 +789,7 @@ nav .install-link:hover { background:#ffd094 }
 [data-accent=mint] { --peach:#92ebcb }
 [data-accent=lavender] { --peach:#cbbaff }
 .no-scenery .art *, .no-scenery .art *::before { animation:none !important }
-.no-scenery .motion,.no-play #try,.no-play .actions a[href="#try"] { display:none }
+.no-scenery .motion,.no-play #try { display:none }
 .page-note { background:var(--panel); padding:14px 20px; text-align:center; white-space:pre-wrap; overflow-wrap:anywhere }
 [data-notice=info] { --tone:#a9d8ff; --wash:#132b48 }
 [data-notice=success] { --tone:#9aefc5; --wash:#123431 }
