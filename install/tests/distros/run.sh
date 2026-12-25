@@ -108,6 +108,7 @@ one() {
       return ;;
    esac
    step "sudo and what the message named" root sudo $(ask user base)
+   grep -q '^FAIL' "$made/step" && return        # without its packages the other steps would only fail too
    if "$DOCKER" exec "$box" sh -c 'command -v python3' >/dev/null; then echo "note  Python is in this image"
    else step "what is missing" user asks; fi
    root online one
