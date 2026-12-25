@@ -1011,7 +1011,13 @@ def test_status_and_doctor_say_when_it_ends():
 def test_status_has_the_version_of_a_discord_that_cinder_downloaded():
     """The program itself only has a release id."""
     with home() as h:
+        only_id = "Discord build 2.0.20270101000000.100\n"
+        assert only_id in said_by(linux.status, h.root)      # no list says that this is the downloaded one
+        with open(os.path.join(h.folder, LD.FILES), "wb") as f:
+            f.writelines(sorted(LD.contents(h.folder)))
         assert f"Discord build {OLD} (2.0.20270101000000.100)\n" in said_by(linux.status, h.root)
+        h.put("opt/cinder-phoenix/bin/discord-phoenix", program(OLD, h.built) + b"another", 0o755)
+        assert only_id in said_by(linux.status, h.root)
     with home(own=False) as h:
         assert "Discord build 2.0.20270101000000.100\n" in said_by(linux.status, h.root)
 

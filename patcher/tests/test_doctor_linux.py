@@ -138,8 +138,9 @@ def test_the_version_is_of_the_discord_that_cinder_starts(home, monkeypatch, cap
     for program in (own, discords, other):
         program.parent.mkdir(parents=True)
         program.write_text("")
-    marker = home / "app/.cinder-phoenix"
+    marker, listed = home / "app/.cinder-phoenix", home / "app/.cinder-phoenix-files"
     marker.write_text("2.0.102204\npinned\n")
+    listed.write_text("4294967295 0 ./bin/discord-phoenix\ndir ./bin\n")
     no_actions(monkeypatch)
 
     def version(phoenix, record="", **conf):
@@ -156,6 +157,14 @@ def test_the_version_is_of_the_discord_that_cinder_starts(home, monkeypatch, cap
     (home / "link").symlink_to(home / "other")
     assert version(other, f"phoenix={home}/link/bin/discord-phoenix\n") == "2.0.101989"   # (the same one)
     assert version(other, before) == "unknown"
+    recorded = f"phoenix={own}\n"
+    own.write_text("another Discord, put there by hand")
+    assert version(own, recorded) == version(own, before) == "unknown"
+    own.write_text("")
+    assert version(own, recorded) == "2.0.102204"
+    listed.unlink()
+    assert version(own, recorded) == "unknown"
+    listed.write_text("4294967295 0 ./bin/discord-phoenix\n")
     marker.write_text("private 2.0.102204\n")
     assert version(own, before) == "unknown"
 

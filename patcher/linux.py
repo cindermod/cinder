@@ -3138,15 +3138,15 @@ def owned_phoenix(root):
     return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
-def discord_version(ph):
+def discord_version(ph, recorded=""):
     """Discord's version ("2.0.102204"), from the folder of this Phoenix: one of Discord's own, or one that Cinder downloaded.
-    "" for another, where only the program tells what it is (phoenix_release)."""
+    recorded for another: only the program tells what that is (phoenix_release). "" for one that somebody put into the folder
+    of Cinder's download. The line in User Settings goes by the same (runtime/platform/linux/phoenix_folder.h)."""
     import linux_discord
     if not isinstance(ph, str) or not ph:
-        return ""
-    folder = os.path.dirname(os.path.dirname(os.path.realpath(ph)))
-    found = linux_discord.marker(folder) if os.path.isfile(os.path.join(folder, linux_discord.MARKER)) else None
-    return found[0] if found else linux_official.version(ph)
+        return recorded
+    own = linux_discord.downloaded(ph)
+    return linux_official.version(ph) or recorded if own is None else own
 
 
 INSTALL_COMMAND = "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"
@@ -3387,14 +3387,13 @@ def share_report(root):
     # The record is from the last install or renewal: Discord's own package has moved on since, or `cinder --phoenix` chose
     # another Discord, which the record says nothing about.
     ph = conf.get("phoenix")
-    number = discord_version(ph)
     # (install.sh writes the path down as it was given, so also one through a link)
-    if number or (record.get("phoenix") and isinstance(ph, str) and os.path.realpath(record["phoenix"]) != os.path.realpath(ph)):
-        record["discord_build"] = number
+    another = record.get("phoenix") and isinstance(ph, str) and os.path.realpath(record["phoenix"]) != os.path.realpath(ph)
+    build = discord_version(ph, "" if another else record.get("discord_build") or "")
     version = conf.get("version") or record.get("version")
     if isinstance(version, str) and version.endswith(" (dev)"):
         version = version[:-6]
-    return render(root, "Linux", checks=checks, version=version, build=record.get("discord_build"))
+    return render(root, "Linux", checks=checks, version=version, build=build)
 
 
 def new_discord(root):
