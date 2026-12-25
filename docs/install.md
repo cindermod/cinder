@@ -285,7 +285,8 @@ is gone) look in this order. 1 to 5 are used as they are, 6 only after a yes:
    `--dir` before that;
 5. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, then
    `~/.local/opt/cinder-phoenix`). It is Cinder's own copy when `phoenix_owned` names it and the script's `.cinder-phoenix` file
-   is in it. Else it counts as found by the search;
+   is in it. The script writes that record as soon as the app is there, so a run that stops later doesn't lead to a question. Else it
+   counts as found by the search;
 6. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
    and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
    on a tie the one whose real path sorts first bytewise. A folder whose real path has a control character (a line
@@ -296,7 +297,7 @@ One that only the search found:
 | | |
 |---|---|
 | `install.sh` in a terminal, `--window` | names the folder and asks. The plan names it again. No: it downloads a copy of its own |
-| `install.sh --yes`, or no terminal | downloads a copy of its own, and says which one it found and how to use that |
+| `install.sh --yes`, or no terminal | downloads a copy of its own, and says which one it found and how to use that. When the one it found is in the folder it would download to, it stops and changes nothing |
 | `--update` and `--repair` with `--yes` or without a terminal | stop and change nothing. The message has the command |
 | `--channel` | downloads the channel's build, as asked |
 | the launcher | starts nothing and writes nothing. A notification and `launcher.log` have the folder and `cinder --phoenix <folder>` |
