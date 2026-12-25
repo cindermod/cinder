@@ -38,6 +38,17 @@
 //     Phoenix's window is no longer in front or the mouse left it (checked every kWatchMs while one
 //     is shown, without redrawing), and when its row is drawn again with other icons but not its own.
 //
+// Linux: the same, with what stands in for Win32's part.
+//   Timers run from the frame hook (ui/modal.cpp), which wakes Phoenix for them; on Wayland it can't, so
+//     there they run with its next frame or mouse move.
+//   No input hook: a press comes from a second listener on the marker. A wheel, a key and a drag are not
+//     seen, so every region counts as stale and each show is checked first, and a shown bubble also goes
+//     when its list was drawn again without its icon (a scroll).
+//     Regions don't expire after a redraw (live, icons still on screen had lost theirs that way); one
+//     whose check fails goes.
+//   No question where the mouse is: it left the window when no move came for kRestMs, or the window
+//     lost the focus. An unfocused window's icons show their text too, as Phoenix's own do.
+//
 // What can't be checked before it runs: the hitbox's bounds at +8 ({x, y, w, h} after the HitboxId)
 // and the mouse-move event's position at +0 (as the mouse-down event's, ui/click_actions.cpp). Each
 // move checks them against what is known: the marker is exactly the size it was made, and while
@@ -46,7 +57,7 @@
 // session tooltips turn off (logged once).
 #include "ui/tooltip.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 #include <windows.h>
 #include "core/seh.h"
 #include <algorithm>
@@ -65,7 +76,55 @@
 
 bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app));
 
+#ifdef __linux__
+#include "platform/linux/os.h"
+bool click_actions_add_any_press(uint8_t* div, void (*handler)());
+void modal_wake_in(unsigned ms);   // ui/modal.cpp
+bool modal_frames();
+#endif
+
 namespace {
+
+#ifdef __linux__
+constexpr UINT USER_TIMER_MINIMUM = 10;
+constexpr ULONGLONG kRestMs = 10000;
+// SetTimer and KillTimer for this file (they hide platform/linux's, which do nothing): repeating, on the UI thread.
+using TimerFn = void (*)(HWND, UINT, UINT_PTR id, DWORD);
+struct Timer { UINT_PTR id; UINT ms; ULONGLONG at; TimerFn fn; };
+std::mutex g_timer_mu;
+std::vector<Timer> g_timers;
+std::atomic<int> g_timer_count{0};
+UINT_PTR SetTimer(std::nullptr_t, int, UINT ms, TimerFn fn) {
+    static UINT_PTR last = 0;
+    std::lock_guard<std::mutex> lk(g_timer_mu);
+    g_timers.push_back({++last, ms, GetTickCount64() + ms, fn});
+    g_timer_count = (int)g_timers.size();
+    modal_wake_in(ms);
+    return last;
+}
+void KillTimer(std::nullptr_t, UINT_PTR id) {
+    std::lock_guard<std::mutex> lk(g_timer_mu);
+    g_timers.erase(std::remove_if(g_timers.begin(), g_timers.end(), [id](const Timer& t) { return t.id == id; }), g_timers.end());
+    g_timer_count = (int)g_timers.size();
+}
+void run_timers() {
+    if (!g_timer_count.load(std::memory_order_relaxed)) return;
+    std::vector<Timer> due;
+    {
+        std::lock_guard<std::mutex> lk(g_timer_mu);
+        const ULONGLONG now = GetTickCount64();
+        for (Timer& t : g_timers)
+            if (now >= t.at) { due.push_back(t); t.at = now + t.ms; }
+    }
+    for (const Timer& t : due) t.fn(nullptr, 0, t.id, 0);
+    std::lock_guard<std::mutex> lk(g_timer_mu);   // the others, and a repeating one, need a frame of their own
+    const ULONGLONG now = GetTickCount64();
+    ULONGLONG next = 0;
+    for (const Timer& t : g_timers)
+        if (!next || t.at < next) next = t.at;
+    if (next) modal_wake_in(next > now ? (unsigned)(next - now) : 1);
+}
+#endif
 
 struct Region {
     float b[4];
@@ -130,7 +189,13 @@ constexpr ULONGLONG kNoHostLogMs = 60000;
 void* g_app = nullptr;
 ULONGLONG g_last_refresh = 0;
 UINT_PTR g_refresh_timer = 0, g_watch_timer = 0, g_dwell_timer = 0;
+#ifdef _WIN32
 HHOOK g_hook = nullptr;
+#else
+ULONGLONG g_moved_at = 0;        // the last move
+ULONGLONG g_list_at = 0;         // when another icon of the shown one's list was last drawn
+bool g_focused = false;          // SHOWN: the window had the focus
+#endif
 
 bool same(const Region& a, const Region& b) {
     for (int i = 0; i < 4; i++) if (std::fabs(a.b[i] - b.b[i]) > 0.5f) return false;
@@ -180,6 +245,9 @@ void CALLBACK refresh_timer(HWND, UINT, UINT_PTR id, DWORD) {
     native_page_request_redraw();
 }
 
+#ifdef __linux__
+bool window_ok() { return GetTickCount64() - g_moved_at < kRestMs && (!g_focused || os_app_focused()); }
+#else
 // A window of Phoenix's is in front, with the mouse inside it. Sends no messages (safe while gpui
 // draws or handles an event).
 bool window_ok() {
@@ -192,6 +260,7 @@ bool window_ok() {
     if (!GetClassNameW(h, cls, 32) || wcscmp(cls, L"Zed::Window") != 0) return false;
     return GetCursorPos(&p) && GetWindowRect(h, &r) && PtInRect(&r, p);
 }
+#endif
 
 void stop_dwell() {
     if (g_dwell_timer) KillTimer(nullptr, g_dwell_timer);
@@ -221,6 +290,10 @@ bool start_show(bool rested) {
         g_state = State::IDLE;
         return false;
     }
+#ifdef __linux__
+    g_dirty_at = GetTickCount64();   // a wheel or a drag since may have moved it
+    g_focused = os_app_focused();
+#endif
     g_state = g_target.seen > g_dirty_at ? State::SHOWN : State::CHECK;
     g_asked_at = GetTickCount64();
     g_row_other = false;
@@ -255,19 +328,27 @@ void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
         // A redraw that drew no icon at all kept its views cached: what they drew stays.
         if (g_expire_at && t - g_expire_at >= kSettleMs && g_last_region_at < g_expire_at) g_expire_at = 0;
         if (g_expire_at && t - g_expire_at >= kSettleMs) {
+#ifdef _WIN32
             ULONGLONG at = g_expire_at;
             g_regions.erase(std::remove_if(g_regions.begin(), g_regions.end(), [at](const Region& r) { return r.seen < at; }), g_regions.end());
+#endif
             g_expire_at = 0;
         }
         if (g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs) {   // not drawn: gone
             TIP_STEP("not shown: the redraw did not draw the icon again (%zu region(s) left)", g_regions.size());
             g_state = State::IDLE;
+#ifdef __linux__
+            g_regions.erase(std::remove_if(g_regions.begin(), g_regions.end(), [](const Region& r) { return same(r, g_target); }), g_regions.end());
+#endif
         }
         if (g_target_set && g_state == State::SHOWN) {
             bool win = window_ok(), menu = g_menu_open.load(std::memory_order_relaxed);
             // Its icon gone: its row was drawn again since, without it. A redraw that left the row
             // cached (2.0.101989's DM rows) or drew only other views' icons says nothing about it.
             bool gone = t - g_asked_at >= kSettleMs && g_target.seen < g_asked_at && g_row_other;
+#ifdef __linux__
+            gone = gone || g_list_at > g_target.seen + kMinGapMs;   // its list was drawn without it: scrolled
+#endif
             bool moved = g_dirty_at > g_asked_at;   // a click or key since: what it points at may have moved
             if (!win || menu || gone || moved) {
                 TIP_STEP("hidden: %s", !win ? "Phoenix's window is not in front or the mouse left it"
@@ -285,6 +366,14 @@ void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
     if (hide) refresh(nullptr, 0);
 }
 
+#ifdef __linux__
+// A press, of any button and anywhere in the window: as msg_hook's.
+void on_press() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_dirty_at = GetTickCount64();
+    g_menu_open.store(false, std::memory_order_relaxed);
+}
+#else
 // Phoenix's UI thread's input: a wheel moves what was drawn (the bubble and the regions go); a
 // click, key or resize may (what was drawn before is checked before it is shown), and closes a menu
 // (Escape, a click elsewhere; a right-click opens the next one, which its builder reports).
@@ -312,6 +401,7 @@ LRESULT CALLBACK msg_hook(int code, WPARAM wp, LPARAM lp) {
     }
     return CallNextHookEx(g_hook, code, wp, lp);
 }
+#endif
 
 // Under g_mu.
 void turn_off(const char* why) {
@@ -340,6 +430,10 @@ void on_move(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window
     if (g_off.load(std::memory_order_relaxed)) return;
     float pos[2], hb[4];
     if (!read_move(ev, hitbox, pos, hb)) return;
+#ifdef __linux__
+    run_timers();
+    g_moved_at = GetTickCount64();
+#endif
     Redraw r;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -399,6 +493,9 @@ void host_decorate(uint8_t* div, void* ctx) {
         g_no_listener.store(true, std::memory_order_relaxed);
         return;
     }
+#ifdef __linux__
+    click_actions_add_any_press(div, &on_press);
+#endif
     const nlohmann::json* node = (const nlohmann::json*)ctx;
     if (!node) return;
     alignas(16) uint8_t any[0x40] = {};
@@ -440,14 +537,21 @@ bool init() {
     // ui_inject, not the symbol map: a hooked function's first bytes no longer match its map entry.
     const char* missing = !g_refresh ? "app_refresh_windows not found on this build"
                           : !ui_inject_tip_host() ? "the server list's Home button (their host) not found on this build" : nullptr;
+#ifdef __linux__
+    if (!missing && !modal_frames()) missing = "no frame hook on this build, nothing would run their timers";
+#endif
     if (missing) {
         g_refresh = nullptr;
         std::lock_guard<std::mutex> lk(g_mu);
         turn_off(missing);
         return false;
     }
+#ifdef _WIN32
     g_hook = SetWindowsHookExW(WH_GETMESSAGE, &msg_hook, nullptr, GetCurrentThreadId());
     vp_log("tooltips: on (hosted by the server list's Home button)%s", g_hook ? "" : ", no input hook");
+#else
+    vp_log("tooltips: on (hosted by the server list's Home button)");
+#endif
     return true;
 }
 
@@ -472,6 +576,9 @@ void cinder_tooltip_region(const float bounds[4], const std::string& tip, const 
         if (g_target_set && g_state == State::SHOWN && r.window == g_target.window && !same(r, g_target) &&
             std::fabs((r.b[1] + r.b[3] / 2) - (g_target.b[1] + g_target.b[3] / 2)) < g_target.b[3] / 2)
             g_row_other = true;
+#ifdef __linux__
+        if (g_target_set && r.window == g_target.window && !same(r, g_target) && std::fabs(r.b[0] - g_target.b[0]) < 200) g_list_at = r.seen;
+#endif
         if (g_log_regions < kLogFirst)
             vp_log("tooltips: region %d: %.1f,%.1f %.1fx%.1f, %zu byte(s) of text", ++g_log_regions, r.b[0], r.b[1], r.b[2], r.b[3], tip.size());
         // Icons are drawn, but the last full redraw (which renders every cached view again) did not
@@ -537,6 +644,10 @@ bool tooltip_host(void* sret) {
 void tooltip_host_skipped() {
     if (g_any.load(std::memory_order_relaxed)) g_skipped.fetch_add(1, std::memory_order_relaxed);
 }
+
+#ifdef __linux__
+void tooltip_frame() { run_timers(); }
+#endif
 
 void tooltip_note_menu() {
     if (g_any.load(std::memory_order_relaxed)) g_menu_open.store(true, std::memory_order_relaxed);

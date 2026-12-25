@@ -6,7 +6,7 @@
 // by the server list's Home button (a small fixed marker, the button left in the flow), a listener holding no Cinder state, a redraw only when the hovered icon
 // changes and at most every 50 ms, a bubble only once the icon has been drawn again and gone when a
 // later full redraw misses it, tooltip icon slots capped, off (logged, no toast) when what it reads
-// is not where expected, a no-op off Windows.
+// is not where expected, and what stands in for Win32's part on Linux.
 // Run: node runtime/test/tooltip_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
@@ -97,7 +97,14 @@ check("a redraw that drew no icon expires nothing and hides nothing",
 check("a click or key hides a shown bubble", /bool moved = g_dirty_at > g_asked_at;/.test(cpp), true);
 check("warm only after a bubble the mouse rested for", [/if \(shown && g_rested\) g_warm_until/.test(cpp), /start_show\(true\)/.test(cpp), /start_show\(false\)/.test(cpp)], [true, true, true]);
 // M3: what a full redraw did not draw expires.
-check("regions a full redraw did not draw expire", [/g_expire_at = t;/.test(cpp), /return r\.seen < at; \}/.test(cpp), /if \(g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs\) \{[^}]*g_state = State::IDLE;\s*\}/.test(cpp)], [true, true, true]);
+check("regions a full redraw did not draw expire", [/g_expire_at = t;/.test(cpp), /#ifdef _WIN32\n[^#]*return r\.seen < at; \}[^#]*\n#endif/.test(cpp.replace(/\r/g, "")), /if \(g_target_set && g_state == State::CHECK && t - g_asked_at >= kSettleMs\) \{[^}]*g_state = State::IDLE;/.test(cpp)], [true, true, true]);
+// Linux: no input hook and no timers of the system's.
+const modal = fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8");
+check("linux: timers run from the frame hook, a press from the marker, and every show is checked first",
+    [/void tooltip_frame\(\) \{ run_timers\(\); \}/.test(cpp), /g_frame_asked = 0;\s*tooltip_frame\(\);/.test(modal), /g_tip_press && phase == kPhaseCapture/.test(clicks),
+     /click_actions_add_any_press\(div, &on_press\);/.test(cpp), /#ifdef __linux__\s*g_dirty_at = GetTickCount64\(\);[^#]*#endif\s*g_state = g_target\.seen > g_dirty_at/.test(cpp)], [true, true, true, true, true]);
+check("linux: a check that fails takes the region away, a scrolled list the bubble",
+    [/\[\]\(const Region& r\) \{ return same\(r, g_target\); \}/.test(cpp), /gone = gone \|\| g_list_at > g_target\.seen \+ kMinGapMs;/.test(cpp)], [true, true]);
 // M4: menus.
 check("a hover that shows nothing logs where it stopped (the first steps)",
     [/kLogSteps = 16/.test(cpp), (cpp.match(/TIP_STEP\(/g) ?? []).length >= 7], [true, true]);
@@ -134,6 +141,6 @@ check("checks what it reads, then turns off with a log line only",
     [/std::fabs\(hb\[3\] - g_host_h\) <= 0\.5f/.test(cpp), /hovered != 1 \|\| inside\(hb, pos, 1\)/.test(cpp), /turn_off\("the hitbox or the mouse position/.test(cpp), /toast/.test(cpp.replace(/^\/\/.*$/gm, ""))],
     [true, true, true, false]);
 check("hidden on wheels and when Phoenix is not in front or the mouse left it", [/WM_MOUSEWHEEL/.test(cpp), /g_regions\.clear\(\);\s*if \(g_target_set\) hide = drop_target\(\);/.test(cpp), /HWND h = GetForegroundWindow\(\);/.test(cpp) && /PtInRect\(&r, p\)/.test(cpp)], [true, true, true]);
-check("a no-op off Windows", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*\) \{ return false; \}\nvoid tooltip_host_skipped\(\) \{\}\nvoid tooltip_note_menu\(\) \{\}\n#endif/.test(cpp.replace(/\r/g, "")), true);
+check("a no-op on macOS", /#else\nvoid cinder_tooltip_region\(const float\*, const std::string&, const void\*, void\*\) \{\}\nbool tooltip_host\(void\*\) \{ return false; \}\nvoid tooltip_host_skipped\(\) \{\}\nvoid tooltip_note_menu\(\) \{\}\n#endif/.test(cpp.replace(/\r/g, "")), true);
 
 done();

@@ -65,7 +65,7 @@ ELSEWHERE = {T + n for n in """
     accountpanel_native_test authorcolor_native_test channelclick_native_test click_keys_native_test
     composer_native_test composersticker_native_test data_folder_test data_path_test dev_log_test
     disablecallidle_native_test enter_guard_test error_log_test exe_segments_test exit_test fetch_mac_test fetch_test
-    first_frame_test
+    first_frame_test tooltip_native_test
     flux_slices_test frame_parts_test gateway_main_test grey_rules_test guarded_test held_keys_test
     hook_stack_args_test hover_colors_test http_guard_test image_policy_test js_budget_test js_bytecode_test
     js_lock_test js_native_test json_get_test json_head_test key_settle_test linux_image_test linux_keys_test

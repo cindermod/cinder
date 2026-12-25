@@ -17,7 +17,7 @@ is what [PROGRESS.md](../PROGRESS.md) and [plugin-status.md](plugin-status.md) s
 
 ## In short
 
-Of 136 bundled plugins: 111 work, 16 work partly, 1 is off and says so, 8 can't be tested here. None is known to be
+Of 136 bundled plugins: 112 work, 15 work partly, 1 is off and says so, 8 can't be tested here. None is known to be
 broken.
 
 - **Less than Windows**: NoSystemBadge, oneko, TypingTweaks; also Ctrl+Shift+F10.
@@ -42,7 +42,7 @@ broken.
 | Plugin items in menus | works | messages, search results, people, profiles, channels, group chats, servers, roles, the emoji picker | both | **Better** in one place: nothing in the emoji picker's menu on Windows 2.0.101989 |
 | Menus that plugins open | works | - | both | Same |
 | Buttons next to the message box, elements under and above messages | works | - | both | Same. Above messages was not checked on Windows |
-| Icons after names (messages, member list, DMs) | partly | several plugins' icons fit on one row. No text when the mouse rests on one in a list | both | The text on hover was written for Windows, and not checked there |
+| Icons after names (messages, member list, DMs) | works | several plugins' icons fit on one row, and one in a list says what it is when the mouse rests on it (in DMs Discord's own box with the person's name can cover that) | both | Same code. The text on hover was not checked on Windows |
 | Channel rows for plugins | works | names and icons on text, voice and forum channels, threads and posts; clicks on text and voice channels, also stopped by a plugin. Discord keeps a text row as it is until something of the channel changes | both | Same |
 | Slash commands | works | typed in full and sent; Discord's list doesn't show them | both | Same |
 | Plugin keys | works | on X11. Not tried on Wayland | both | Same. Ctrl+Shift+F10 only on Windows |
@@ -140,7 +140,7 @@ broken.
 | petpet | works | `/petpet` with a user sent the GIF | 2.0.102170 | Same |
 | PictureInPicture | works | a video goes on in the floating card | 2.0.102170 | Same code. Not checked on Windows |
 | PinDMs | partly | pinning, the order, Add Category. Category headers are not drawn | 2.0.102170 | Same |
-| PlatformIndicators | partly | icons in messages, the member list and DMs, badges on profiles. No name when the mouse rests on an icon in a list | both | Lists: the name on hover was written for Windows, and not checked there either |
+| PlatformIndicators | works | icons in messages, the member list and DMs, badges on profiles; the platform's name when the mouse rests on an icon | both; in DMs on 2.0.102170 | Same code. The name on hover in lists was not checked on Windows |
 | PreviewMessage | partly | the preview; no attachments in it | 2.0.102170 | Same |
 | QuickMention | works | the mention is put in the message box | 2.0.102170 | Same |
 | QuickReply | works | reply and edit by keys on X11; Wayland not tried | 2.0.102170 | Same |

@@ -31,6 +31,7 @@
 #include "json.hpp"
 #include "MinHook.h"
 #include "core/symbols.h"
+#include "ui/tooltip.h"
 #include "ui/native_page.h"
 #include "ui/modal_queue.h"
 #include "ui/redraw_plan.h"
@@ -602,6 +603,11 @@ void wake_frame_in(unsigned ms) {
     }();
     if (runs) cv.notify_one();
 }
+}  // namespace
+// Any thread: a frame in `ms`, before which the frame hook runs the tooltips' timers (ui/tooltip.cpp).
+void modal_wake_in(unsigned ms) { if (g_frame_hooked) wake_frame_in(ms); }
+bool modal_frames() { return g_frame_hooked; }
+namespace {
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
 constexpr int kMaxFields = 64;
@@ -694,6 +700,7 @@ void frame_diag(int k, double ms, double cpu) {
 bool g_redraw_asked = false;   // the previous frame notified a view, which this one draws (frame_diag's kind 2)
 void frame_hook(void* self, void* opts) {
     g_frame_asked = 0;
+    tooltip_frame();
     int kind = g_redraw_asked ? 2 : 0;
     g_redraw_asked = false;
     if (g_frame_diag) g_ticks++;

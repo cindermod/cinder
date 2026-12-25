@@ -1,6 +1,6 @@
 #pragma once
-// Hover tooltips for things Cinder paints into Phoenix's UI (ui/tooltip.cpp). Windows; elsewhere
-// both are no-ops.
+// Hover tooltips for things Cinder paints into Phoenix's UI (ui/tooltip.cpp). Windows and Linux; on
+// macOS all are no-ops.
 #include <string>
 
 // From paint: `tip` is shown while the mouse is over `bounds` ({x, y, w, h}, window pixels), drawn
@@ -15,3 +15,7 @@ void tooltip_host_skipped();
 // From Phoenix's context menu builders (ui/nav_menus.cpp): a menu is open, so no tooltip shows
 // until the next click or key.
 void tooltip_note_menu();
+#ifdef __linux__
+// From the frame hook (ui/modal.cpp), on Phoenix's UI thread before each frame: runs the timers that are due.
+void tooltip_frame();
+#endif

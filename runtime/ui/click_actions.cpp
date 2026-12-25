@@ -821,6 +821,28 @@ bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, con
     }
 }
 
+// The same for presses, any button's, wherever they go (hover tooltips on Linux, which have no input hook).
+namespace {
+void (*g_tip_press)() = nullptr;
+void __fastcall tip_press(void*, uint8_t*, uint8_t phase, void*, void*, void*) {
+    if (g_tip_press && phase == kPhaseCapture) g_tip_press();
+}
+const void* const kTipPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&tip_press, (void*)&tip_press, (void*)&tip_press};
+}  // namespace
+
+bool click_actions_add_any_press(uint8_t* div, void (*handler)()) {
+    if (!g_push || !div) return false;
+    g_tip_press = handler;
+    SEH_TRY {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        if (!inter) return false;
+        g_push(inter + g_mouse_down_list, (void*)(uintptr_t)1, kTipPressVtable);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // A right-press listener on a Div (plugins/betterUploadButton), with the press's position in window
 // pixels. Unlike a plugin element's it lets the press go on to what is under it.
 namespace {
