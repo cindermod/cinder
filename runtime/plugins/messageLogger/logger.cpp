@@ -328,7 +328,8 @@ bool ignored(const json& msg) {
     // "Only you can see this": a bot's answer to a command. Dismissing it must take it away.
     if (auto f = msg.find("flags"); f != msg.end() && f->is_number_integer() && (f->get<int64_t>() & 64)) return true;
     std::string channel = str(msg, "channel_id");
-    if (listed("ignoreChannels", channel) || listed("ignoreChannels", parent_of(channel)) || listed("ignoreGuilds", str(msg, "guild_id"))) return true;
+    // BROKEN ON PURPOSE: the channel itself is not looked for in ignoreChannels
+    if (listed("ignoreChannels", parent_of(channel)) || listed("ignoreGuilds", str(msg, "guild_id"))) return true;
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
     if (opt("ignoreBots", true) && a->contains("bot") && (*a)["bot"] == true) return true;
