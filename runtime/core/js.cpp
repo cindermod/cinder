@@ -1884,7 +1884,7 @@ static void js_off() {
 
 // From here a READY waits for the JS runtime and then for the plugins (cinder_js_init, cinder_js_start):
 // the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
-// fails to start.
+// fails to start. Other events are kept meanwhile (EarlyEvents).
 void cinder_js_expect() { g_startup.begin(); }
 bool cinder_js_starting() { return g_startup.running(); }
 bool cinder_js_wait_started(uint32_t ms) {
@@ -1991,6 +1991,31 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file, const ch
     post([text = why.empty() ? text : std::string(), from_file, why] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page", why}); });
     return true;
 }
+
+// Gateway events that come before the plugins have started. Which ones the plugins want isn't known yet, so each waits in the
+// JS queue (its thread starts after them), in order. READY and INITIAL_GUILD hold up what is behind them (js_lock_after_startup),
+// so this gets much only when that wait runs out, or when Discord's session is older than the hooks: then up to 64 MB of text (a
+// large account's READY is about 10), and later ones are left out, however small, so that what the plugins get has no gap in it.
+struct EarlyEvents {
+    static constexpr size_t kMaxBytes = 64u << 20;
+    std::mutex mu;
+    size_t kept = 0, bytes = 0, left_out = 0;
+    bool room(size_t len) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (left_out || len > kMaxBytes - bytes) { left_out++; return false; }
+        kept++;
+        bytes += len;
+        return true;
+    }
+    void told() {
+        std::lock_guard<std::mutex> lk(mu);
+        if (kept) vp_log("js: %zu gateway event(s), %zu bytes, came before the plugins had started; they get them now", kept, bytes);
+        if (!left_out) return;
+        vp_log("js: %zu gateway event(s) after those had no room: plugins lack them until the next session", left_out);
+        cinder_health("startup", "events", false, "more events than Cinder keeps came before the plugins had started");
+    }
+};
+static EarlyEvents g_early_events;
 
 // The hooks have gone in or not: what each plugin lacks here goes on its page, and one that can do nothing is off for
 // as long as this Discord runs. Its saved choice stays.
@@ -2114,6 +2139,7 @@ void cinder_js_start() {
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));
+    g_early_events.told();
     // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch): one patch for all of them.
     context_menu_add_message_patch("", js_message_menu, "js");
     plat::start_thread(1 << 20, js_thread);
@@ -2461,14 +2487,18 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 // been left half way through a change.
 bool cinder_js_after_fault() { return g_mu.abandon(); }
 
+static bool flux_wanted(const std::string& type) {
+    if (!g_flux_any) return false;
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    return wanted_locked(type, false);
+}
+
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
-    if (!g_flux_any) return;
-    {
-        std::lock_guard<std::mutex> lk(g_flux_mu);
-        bool wanted = false;
-        wanted = wanted_locked(type, false);
-        if (!wanted) return;
-    }
+    if (type.empty() || type == "(no t)") return;   // (HELLO, heartbeat answers: no event)
+    // starting: the plugins haven't all started, and one may ask for this type in its start(), so whether it is wanted is
+    // asked when its job runs (they have started by then), not now.
+    const bool starting = g_startup.running();
+    if (starting ? !g_early_events.room(len) : !flux_wanted(type)) return;
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
     if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
@@ -2480,14 +2510,15 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
         // job, which then hands the event to the plugins without feeding the stores again.
         static std::atomic<uint64_t> ids{0};
         std::string id = std::to_string(++ids);
-        js_post(jsq(), [type, text, id] { call_cinder("flux", {type, *text, id}); }, true,
-                [type, text, id] { call_cinder("feedEarly", {id, type, *text}); });
+        js_post(jsq(), [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("flux", {type, *text, id}); }, true,
+                [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("feedEarly", {id, type, *text}); });
         return;
     }
     // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
     // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
     // Each call has the budget the whole job had: a handler that ran before runs now.
-    js_post(jsq(), [type, text] {
+    js_post(jsq(), [type, text, starting] {
+        if (starting && !flux_wanted(type)) return;
         static std::atomic<unsigned> n_sliced{0};
         uint64_t t0 = plat::now_ms();
         unsigned calls = 0, yields = 0;
@@ -2808,10 +2839,11 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             late = true;
             std::string list;
             for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
-            if (list.empty()) list = "(the one starting then)";
+            if (!g_plugins_loaded.load(std::memory_order_acquire)) list = "all of them, still being loaded";
+            else if (list.empty()) list = "(the one starting then)";
             // (told once READY has the JS lock, or gave up on it: no plugin starts meanwhile)
-            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they see the next "
-                   "one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
+            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they still read it, but "
+                   "change only the next one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
             cinder_health("startup", type.c_str(), false, "went on before these plugins had started: " + list);
         };
         if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};
