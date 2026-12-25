@@ -5,7 +5,7 @@ takes it for good. In a temp home, with stand-ins for the scan and for Discord.
 Run with `python -m pytest patcher/tests/test_linux_found.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import json, os, shlex, shutil, subprocess, sys, types
+import contextlib, io, json, os, shlex, shutil, subprocess, sys, types
 
 import pytest
 
@@ -18,7 +18,7 @@ import linux_discord  # noqa: E402
 import linux_official as lo  # noqa: E402
 from make_fixtures import OFFICIAL_NEW as NEW, OFFICIAL_OLD as OLD, elf  # noqa: E402
 from test_linux_install import ELF, run_main, temp_home, write  # noqa: E402
-from test_linux_official import add, exits, installed, names, official, runs_launcher, scan_only, start  # noqa: E402
+from test_linux_official import add, exits, installed, names, official, printed, runs_launcher, scan_only, start  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="Discord for Linux, with Linux paths")
 LATE = 4_000_000_000    # newer than any Discord in this computer's own /opt, which is searched too
@@ -119,7 +119,8 @@ def test_the_recorded_one_has_another_program_name(notices):
 
 
 def test_cinders_own_copy_is_followed(notices):
-    """The one the installer downloaded, when it is in another folder than before. Only with the installer's marker."""
+    """The one the installer downloaded, when it is in another folder than before. Only with the installer's marker, and only
+    the one that install.conf names."""
     with temp_home() as h:
         discord(os.path.join(h.home, "Downloads", "phx"), late=9)
         for place in ("elsewhere/Discord", ".local/opt/cinder-phoenix"):
@@ -136,9 +137,36 @@ def test_cinders_own_copy_is_followed(notices):
         # the marker without an app beside it says nothing about an app in a folder further up
         write(os.path.join(h.home, ".local", "opt", "cinder-phoenix", ".cinder-phoenix"), "2.0.100\npinned\n")
         installed(h, "/gone/bin/discord-phoenix")
-        os.remove(os.path.join(h.root, "install.conf"))
         discord(h.home, late=10)
         assert scan_only(h)[:2] == (linux.EXIT_FOUND, [])
+
+
+def test_cinders_own_folder_without_a_record(monkeypatch, notices):
+    """Installed by an earlier Cinder, whose install.conf doesn't name the copy it downloaded: one notice, and after its
+    command that copy is Cinder's own again. When linux.json still names the program there is no notice."""
+    with temp_home() as h:
+        own = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
+        exe = discord(own)
+        write(os.path.join(own, ".cinder-phoenix"), "2.0.100\npinned\n")
+        discord(os.path.join(h.home, "Downloads", "phx"), late=9)
+        conf = write(os.path.join(h.root, "install.conf"), "version=0.9.0\nphoenix=/gone/bin/discord-phoenix\n")
+        installed(h, exe)
+        assert scan_only(h)[:2] == (0, [exe]) and not notices
+        installed(h, "/gone/bin/discord-phoenix", version="0.9.0")
+        before = records(h)
+        assert scan_only(h)[:2] == (linux.EXIT_FOUND, []) and records(h) == before
+        assert len(notices) == 1 and notices[0].endswith("--phoenix ~/.local/opt/cinder-phoenix"), notices
+
+        def execv(*args):
+            raise StopIteration
+        monkeypatch.setattr(os, "execv", execv)
+        run_main("--phoenix", own)
+        assert linux.owned_phoenix(h.root) == own and linux_discord.own_folder(h.root, linux, exe) == own
+        assert open(conf).read().startswith("version=0.9.0\n") and scan_only(h)[:2] == (0, [exe]) and len(notices) == 1
+        # another place is recorded already: it stays
+        write(conf, f"phoenix_owned={own}\n")
+        run_main("--phoenix", os.path.join(h.home, "Downloads", "phx"))
+        assert linux.owned_phoenix(h.root) == own
 
 
 def test_discords_own_package_is_followed(notices):
@@ -172,6 +200,46 @@ def test_only_discords_own_folder_is_followed_to_a_newer_build(notices):
         installed(h, "/gone/bin/discord-phoenix")
         rc, _, said = scan_only(h)
         assert rc == linux.EXIT_FOUND and said.endswith(f" --phoenix ~/Downloads/copy/phoenix-{NEW}\n") and len(notices) == 1, said
+
+
+def test_a_link_is_named_by_the_folder_it_leads_to(notices):
+    with temp_home() as h:
+        folder = os.path.join(h.home, "disk", "apps", "phx")
+        exe = discord(folder)
+        os.makedirs(os.path.join(h.home, "Downloads"))
+        os.symlink(folder, os.path.join(h.home, "Downloads", "phx"))
+        installed(h, "/gone/bin/discord-phoenix")
+        rc, _, said = scan_only(h)
+        want = "Found one in ~/disk/apps/phx. To use it: ~/.local/bin/cinder --phoenix ~/disk/apps/phx"
+        assert rc == linux.EXIT_FOUND and want in said and want in notices[0] and "Downloads" not in said, said
+        assert linux.choose_phoenix(None, h.root) == (exe, "search")
+
+
+def test_control_characters_in_a_folders_name(monkeypatch, notices):
+    """The search leaves such a folder out. A named one is used, and shown with \\x1b for that character."""
+    for name in ("a\033[1mb", "a\nb", "a\tb", "a\x7fb", "a\x9bb"):
+        with temp_home() as h:
+            folder = os.path.join(h.home, "Downloads", name)
+            exe = discord(folder, late=9)
+            os.makedirs(os.path.join(h.home, "opt"))
+            os.symlink(folder, os.path.join(h.home, "opt", "link"))   # (by where it leads to)
+            assert "Could not find" in exits(linux.choose_phoenix, None, h.root)
+            other = discord(os.path.join(h.home, "Applications", "Büro (1)"))
+            assert linux.choose_phoenix(None, h.root) == (other, "search")
+
+            def execv(*args):
+                raise StopIteration
+            monkeypatch.setattr(os, "execv", execv)
+            installed(h, other)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                run_main("--phoenix", folder)
+            shown = "Downloads/a" + "\\x%02x" % ord(name[1]) + name[2:]
+            assert linux.load_conf(h.root)["phoenix"] == exe
+            out = [err.getvalue(), printed(linux.status, h.root), printed(linux.doctor, h.root), exits(run_main, "--phoenix", folder + "/x")]
+            os.remove(exe)
+            out += [printed(linux.doctor, h.root), linux.found_text(other, linux.load_conf(h.root))]
+            for text in out:
+                assert shown in text and name not in text, text
 
 
 def test_a_notifications_text(monkeypatch):

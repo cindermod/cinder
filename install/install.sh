@@ -371,8 +371,19 @@ cinder_cmd() {
 # shellcheck disable=SC2088  # printed for a person to paste, not expanded here
 tilde_cmd() { case $1 in "$home"/*) printf '~/%s' "$(sh_quote "${1#"$home"/}")" ;; *) sh_quote "$1" ;; esac; }
 
+# visible TEXT: control characters in it as \x1b, so that a path can be read where it is printed (linux.py shown).
+# (awk only writes the bytes' numbers, for printf: not every awk can write a byte.)
+visible() {
+   case $1 in *[![:print:]]*) ;; *) printf '%s' "$1"; return 0 ;; esac
+   printf '%b' "$(printf '%s' "$1" | od -An -v -tu1 | awk '{ for (i = 1; i <= NF; i++) b[n++] = $i }
+      END { for (i = 0; i < n; i++) {
+         two = b[i] == 194 && b[i + 1] >= 128 && b[i + 1] < 160   # U+0080 to U+009F
+         i += two
+         if (two || b[i] < 32 || b[i] == 127) printf "\\\\x%02x", b[i]; else printf "\\0%03o", b[i] } }')"
+}
+
 # A path with the home folder shown as ~ (summaries stay narrow).
-tilde() { case $1 in "$home"/*) printf '~%s' "${1#"$home"}" ;; *) printf '%s' "$1" ;; esac; }
+tilde() { case $1 in "$home"/*) printf '~%s' "$(visible "${1#"$home"}")" ;; *) visible "$1" ;; esac; }
 
 section() { printf '\n%s%s%s\n' "$c_bold" "$*" "$c_reset"; }
 # Facts are detail: shown with --verbose, always written to install.log.
@@ -1338,13 +1349,15 @@ conf_get() {
 
 # conf_set KEY VALUE ... : rewrites install.conf with these keys changed (dry run: only says so).
 conf_set() {
-   if [ -n "$dry_run" ]; then vlog "would set in $conf: $*"; return 0; fi
+   if [ -n "$dry_run" ]; then vlog "would set in $conf: $(visible "$*")"; return 0; fi
    (umask 077 && mkdir -p "$state_dir")
    # (without the `paused=` line older scripts kept: the pause is the paused file, see read_paused)
    grep -v '^paused=' "$conf" >"$conf.new" 2>/dev/null || : >"$conf.new"
    while [ $# -ge 2 ]; do
       grep -v "^$1=" "$conf.new" >"$conf.tmp" || :
-      printf '%s=%s\n' "$1" "$2" >>"$conf.tmp"
+      # (one line for each: a path with a line break in it is only in linux.json)
+      case $2 in *"
+"*) printf '%s=\n' "$1" ;; *) printf '%s=%s\n' "$1" "$2" ;; esac >>"$conf.tmp"
       mv "$conf.tmp" "$conf.new"
       shift 2
    done
@@ -1355,12 +1368,8 @@ sha256() { $sha_cmd "$1" | cut -d' ' -f1; }
 
 # act CMD ARGS...: runs a command that changes the system; with --dry-run only logs it.
 act() {
-   if [ -n "$dry_run" ]; then
-      { printf 'would run:'; printf ' %s' "$@"; printf '\n'; } >>"$log"
-      [ -n "$verbose" ] && { printf '%s  would run:' "$c_dim"; printf ' %s' "$@"; printf '%s\n' "$c_reset"; }
-      return 0
-   fi
-   vlog "+ $*"
+   if [ -n "$dry_run" ]; then vlog "would run: $(visible "$*")"; return 0; fi
+   vlog "+ $(visible "$*")"
    "$@"
 }
 
@@ -1902,13 +1911,14 @@ phoenix_offers() {
 stable_offer() { awk -F'|' -v keep="$keep" '$7 == "stable" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers"; }
 
 # Phoenix installs: sets phx (binary or app), phx_version, phx_owned (folder this script made), phx_how.
+# phx_adopted: install.conf didn't name phx_owned before this run.
 find_phoenix() {
-   phx='' phx_version='' phx_owned='' phx_how='' phx_channel='' phx_foreign='' phx_copy='' phx_named=''
+   phx='' phx_version='' phx_owned='' phx_how='' phx_channel='' phx_foreign='' phx_copy='' phx_named='' phx_adopted=''
    if [ "$os" = linux ]; then
       # A --phoenix that names no Phoenix is a mistake to say, not a reason to take another one or
       # download one (linux.py stops the same way).
       if [ -n "$phoenix_arg" ] && ! linux_official "$phoenix_arg" >/dev/null && ! linux_phoenix_binary "$phoenix_arg" >/dev/null; then
-         die "no Phoenix executable in $phoenix_arg (--phoenix): pass the Phoenix folder (the one with discord-packaging.json) or its binary"
+         die "no Phoenix executable in $(visible "$phoenix_arg") (--phoenix): pass the Phoenix folder (the one with discord-packaging.json) or its binary"
       fi
       # The order linux.py choose_phoenix takes too: --phoenix, $CINDER_PHOENIX, the last install
       # (linux.json, then install.conf), Discord's own package (after a --dir with a Phoenix in it), the
@@ -1926,11 +1936,11 @@ find_phoenix() {
          [ "$cand" = "$phoenix_arg" ] && phx_how="--phoenix" || phx_how="found"
          break
       done
+      # (the copy this script downloaded is the one that install.conf names)
       [ -n "$phx" ] || for cand in "$(phoenix_home)" "$owned_default"; do
          b=$(linux_phoenix_binary "$cand") || continue
-         phx=$b
-         [ -f "$cand/.cinder-phoenix" ] && phx_how="found" || phx_how="search"
-         break
+         if [ "$cand" = "$prev_owned" ] && [ -f "$cand/.cinder-phoenix" ]; then phx=$b phx_how="found"; break; fi
+         phx=$(real_plain "$b") && phx_how="search" && break
       done
       if [ -z "$phx" ]; then
          phx=$(linux_phoenix_search) && phx_how="search"
@@ -1939,19 +1949,20 @@ find_phoenix() {
       if [ -z "$phx" ] && case ${action:-check} in check | uninstall) false ;; esac; then package_waits; fi
       if [ -n "$phx" ]; then
          root=$(linux_phoenix_root "$phx")
-         # (a folder like Discord's own that the search found is still one to ask about)
+         # (a link to Discord's own folder that the search found is still one to ask about)
          if [ "$phx_how" != search ] && linux_official "$phx" >/dev/null; then
             phx_version=${root##*/phoenix-} phx_how="from Discord's own package"
             # (without that record, an SQLite file, Discord doesn't update it)
             [ "$(head -c 15 "${root%/phoenix-*}/installer.db" 2>/dev/null)" != "SQLite format 3" ] || phx_how="$phx_how, which keeps it up to date"
-         # (a copy the user made of the app has the marker too: only the places this script knows are its own)
-         elif [ -f "$root/.cinder-phoenix" ] && { same_folder "$root" "$(phoenix_home)" || same_folder "$root" "$prev_owned" || same_folder "$root" "$owned_default"; }; then
-            phx_owned=$root
-            phx_version=$(sed -n 1p "$root/.cinder-phoenix")
-            phx_channel=$(sed -n 2p "$root/.cinder-phoenix")
          else
             phx_version=$(linux_phoenix_build "$phx") phx_foreign=1
-            [ ! -f "$root/.cinder-phoenix" ] || phx_copy=$root
+            # (a copy the user made of the app has the marker too: only the one that install.conf or --dir names is this
+            # script's own, and the one in the usual folder once somebody has chosen it)
+            if [ -f "$root/.cinder-phoenix" ]; then
+               phx_copy=$root
+               if same_folder "$root" "$prev_owned" || same_folder "$root" "$dir_arg"; then own_phoenix
+               elif [ -n "$phx_named" ]; then adopt_phoenix; fi
+            fi
          fi
       fi
    else
@@ -1975,6 +1986,17 @@ find_phoenix() {
       fi
    fi
 }
+
+# own_phoenix: the app in $phx_copy is the one this script downloaded.
+own_phoenix() {
+   phx_owned=$phx_copy phx_copy='' phx_foreign=''
+   phx_version=$(sed -n 1p "$phx_owned/.cinder-phoenix")
+   phx_channel=$(sed -n 2p "$phx_owned/.cinder-phoenix")
+}
+
+# adopt_phoenix: somebody chose the app that was found: when it is the one this script downloaded before install.conf said so,
+# it is looked after again.
+adopt_phoenix() { [ -z "$phx_copy" ] || ! same_folder "$phx_copy" "$owned_default" || { own_phoenix; phx_adopted=1; }; }
 
 # renamed_program PATH: the program recorded at the last install, or its folder when Discord calls the program something
 # else there by now (linux.py last_phoenix).
@@ -2012,7 +2034,7 @@ If not, Cinder downloads a copy of its own from Discord." --ok-label="Use it" --
       die "$af_text and can't ask here whether to use it. Nothing was changed. To use it, run $(use_found "$af_dir")"
    else say "  $af_text and doesn't use it without asking. To use it, run $(use_found "$af_dir")"
    fi
-   [ "$af_use" != 1 ] || return 0
+   [ "$af_use" != 1 ] || { adopt_phoenix; return 0; }
    ! same_folder "$af_dir" "$(phoenix_home)" ||
       die "Cinder downloads its copy of Discord's app to $(tilde "$af_dir"), and another one is there. Nothing was changed. To use that one, run this again with --phoenix $(tilde_cmd "$af_dir"). To download one to another folder: --dir"
    phx='' phx_version='' phx_how='' phx_foreign='' phx_copy=''
@@ -2095,6 +2117,9 @@ linux_official() (
    return $none
 )
 
+# real_plain PATH: where it really is, so that what is named is what is used. Fails when that has a control character in it.
+real_plain() { rp_p=$(readlink -f "$1") && [ -n "$rp_p" ] && [ "$(visible "$rp_p")" = "$rp_p" ] && printf '%s' "$rp_p"; }
+
 # linux_phoenix_search: the Phoenix installs in the usual places (two levels deep), the newest
 # binary (mtime in whole seconds; ties: the real path, bytewise), as linux.py find_phoenix orders them.
 linux_phoenix_search() {
@@ -2103,10 +2128,10 @@ linux_phoenix_search() {
          [ -f "$pkg" ] || continue
          ls_d=$(dirname "$pkg")
          ls_b=$(linux_official "$ls_d") || ls_b=$(linux_phoenix_binary "$ls_d") || continue   # (the build that --phoenix takes there)
-         ls_m=$(stat -Lc %Y "$ls_b" 2>/dev/null || stat -Lf %m "$ls_b" 2>/dev/null) || continue
-         printf '%s\t%s\t%s\n' "$ls_m" "$(readlink -f "$ls_b" 2>/dev/null || printf '%s' "$ls_b")" "$ls_b"
+         ls_b=$(real_plain "$ls_b") && ls_m=$(stat -Lc %Y "$ls_b" 2>/dev/null || stat -Lf %m "$ls_b" 2>/dev/null) || continue
+         printf '%s\t%s\n' "$ls_m" "$ls_b"
       done
-   done | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 | head -n 1 | cut -f3 | grep .
+   done | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 | head -n 1 | cut -f2 | grep .
 }
 
 linux_phoenix_root() {
@@ -2411,7 +2436,7 @@ show_facts() {
       [ "$ba" = unknown ] && ba=''
       fact "Discord Phoenix" "${phx_version:-?}${phx_foreign:+ (build id; not installed by this script)}${phx_channel:+ ($phx_channel)}${ba:+, $ba}"
       fact "  where" "$(tilde "$phx") ($phx_how${phx_owned:+, installed by Cinder})"
-      [ -z "$phx_copy" ] || say "  Discord's app in $(tilde "$phx_copy") is a copy, or was moved there: Cinder uses it, but doesn't update or remove it. To let Cinder do that: --dir $(sh_quote "$phx_copy")"
+      [ -z "$phx_copy" ] || say "  Cinder uses Discord's app in $(tilde "$phx_copy"), but has no record of downloading it, so it doesn't update or remove it. To let Cinder do that: --dir $(visible "$(sh_quote "$phx_copy")")"
    else
       fact "Discord Phoenix" "${c_warn}not found${c_reset}"
    fi
@@ -2497,7 +2522,8 @@ do_install() {
 
    # ---- questions first, then the work runs without stopping
    want_phoenix=
-   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && maybe_newer; }; then
+   # (one that was chosen just now is used as it is: the next update looks for a newer one)
+   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && [ -z "$phx_adopted" ] && maybe_newer; }; then
       choose_phoenix
    fi
    if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
@@ -2527,7 +2553,7 @@ do_install() {
    if [ "$os" = linux ] && [ -n "$prev_owned" ] && [ -f "$prev_owned/.cinder-phoenix" ] && [ -z "$keep_phoenix" ]; then
       final_owned=$phx_owned
       [ -n "$want_phoenix" ] && final_owned=$(phoenix_home)
-      if [ "$final_owned" != "$prev_owned" ]; then
+      if ! same_folder "$final_owned" "$prev_owned"; then
          ro=1
          # (left for one that `cinder --phoenix` took: an update that can't ask deletes nothing for that, and
          # install.conf goes on naming it, for a way back and for the uninstall)
@@ -2963,7 +2989,7 @@ source_fallback() {
    here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
    if [ -f "$here/../install-linux.sh" ]; then
       say "  This is a Cinder checkout: build from source with"
-      say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $phoenix_arg}"
+      say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $(visible "$phoenix_arg")}"
    else
       say "  To build it from source: git clone --recursive --branch main https://github.com/cindermod/cinder"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."

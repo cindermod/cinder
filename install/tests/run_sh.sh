@@ -161,8 +161,8 @@ has linux-repair-other "Remove the copy of Discord's app Cinder no longer uses"
 # An app with Cinder's marker in a place Cinder doesn't know is the user's copy: used, and it says so.
 rm -rf "$out/home-linux-copy"; mkdir -p "$out/home-linux-copy"; cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-copy/Discord-good"
 run linux-copy-uninstall  linux x86_64  home-linux-copy       0 --uninstall --yes --phoenix "$out/home-linux-copy/Discord-good"
-has linux-copy-uninstall "~/Discord-good is a copy, or was moved there: Cinder uses it, but doesn't update or remove it"
-lacks linux-uninstall "is a copy, or was moved there"
+has linux-copy-uninstall "Cinder uses Discord's app in ~/Discord-good, but has no record of downloading it, so it doesn't update or remove it"
+lacks linux-uninstall "has no record of downloading it"
 run linux-repair-keep     linux x86_64  home-linux-installed  0 --repair --yes --keep-phoenix --phoenix "$other_phx"
 lacks linux-repair-keep "Remove the copy of Discord's app Cinder no longer uses"
 run linux-repair-same     linux x86_64  home-linux-installed  0 --repair --yes
@@ -803,7 +803,7 @@ if [ "$(uname -s)" = Linux ]; then
       case $fo_n in killed | stopped) mkdir -p "$fo/.cinder-phoenix.cinder-new/bin" ;; esac
       [ "$fo_n" != killed ] || printf 'new\npinned\n' >"$fo/.cinder-phoenix.cinder-new/.cinder-phoenix"
       fo_own=$(sh -c '. "$1"; os=linux dry_run= dir_arg= phx_owned= prev_owned= prev_phoenix= owned_default=$2/cinder-phoenix home=$2/none
-         state_dir=$2/none phoenix_arg=$2/cinder-phoenix.old; [ "$3" != killed ] || phoenix_arg=; unset CINDER_PHOENIX
+         state_dir=$2/none phoenix_arg=$2/cinder-phoenix.old; [ "$3" != killed ] || { phoenix_arg= prev_owned=$owned_default; }; unset CINDER_PHOENIX
          phoenix_leftovers; find_phoenix; printf %s "$phx_owned"' sh "$out/install-lib.sh" "$fo" "$fo_n")
       case $fo_n in killed) fo_want=cinder-phoenix fo_wown=$fo/cinder-phoenix ;; *) fo_want=cinder-phoenix.old fo_wown= ;; esac
       if [ "$(ls -A "$fo")" = "$fo_want" ] && [ "$fo_own" = "$fo_wown" ] && [ "$(cat "$fo/$fo_want/notes")" = mine ]; then printf 'ok    %-26s %s\n' "old-$fo_n" "$fo_want is there"

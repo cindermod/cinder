@@ -60,6 +60,7 @@ package keeps up to date (linux_official.py), then the folder install.sh downloa
 search of the usual places (~/Applications, ~/.local/share, ~/.local/opt, ~/opt, /opt, ~/Downloads, ~),
 the newest binary first. install.sh picks by the same rules. What only the search found is not used
 before somebody says so: it is named, with the command that takes it (--phoenix; install.sh asks).
+The copy install.sh downloaded is the one that its record names (install.conf phoenix_owned).
 When the chosen install is gone, the launcher goes by itself only to the copy install.sh downloaded
 or to Discord's own package, and rewrites itself. It does the same when Discord has updated that
 package's Phoenix, which is a new folder each time.
@@ -454,6 +455,14 @@ def is_elf(path):
         return False
 
 
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def shown(path):
+    """A path for the screen and the log: control characters as \\x1b (install.sh visible)."""
+    return CONTROL.sub(lambda m: f"\\x{ord(m[0]):02x}", path)
+
+
 def phoenix_root(path):
     """The install folder holding discord-packaging.json, from the folder or a file inside it."""
     p = os.path.realpath(os.path.expanduser(path))
@@ -489,8 +498,8 @@ def phoenix_binary(path):
 
 def find_phoenix():
     """Phoenix installs in the usual places (two levels deep), newest first: by the binary's mtime
-    in whole seconds, ties by path (bytewise), each once (by its real path). install.sh
-    linux_phoenix_search orders them the same way."""
+    in whole seconds, ties by path (bytewise), each once (by its real path). Not one with a control
+    character in that path. install.sh linux_phoenix_search orders them the same way."""
     home = os.path.expanduser("~")
     bases = [os.path.join(home, d) for d in ("Applications", ".local/share", ".local/opt", "opt", "Downloads")]
     bases += ["/opt", home]
@@ -500,7 +509,7 @@ def find_phoenix():
                    glob.glob(os.path.join(glob.escape(b), "*", "*", "discord-packaging.json")):
             folder = os.path.dirname(pkg)
             exe = linux_official.follow(folder) or phoenix_binary(folder)   # (the build that --phoenix takes there)
-            if exe and exe not in found:
+            if exe and exe not in found and not CONTROL.search(exe):
                 try:
                     found[exe] = int(os.stat(exe).st_mtime)
                 except OSError:
@@ -528,12 +537,13 @@ def choose_phoenix(arg, root):
     package, the folder the one-line installer downloads Phoenix to (install.conf phoenix_owned, else
     ~/.local/opt/cinder-phoenix), then a search (find_phoenix: the newest). Any path in the package's
     folder stands for the build that its next start runs (linux_official.follow). A Discord that is "search" is
-    not used before somebody chooses it (found_text)."""
+    not used before somebody chooses it (found_text): also the one in ~/.local/opt/cinder-phoenix when
+    install.conf doesn't name it."""
     for cand, how in ((arg, "--phoenix"), (os.environ.get("CINDER_PHOENIX"), "$CINDER_PHOENIX")):
         if cand:
             exe = linux_official.follow(cand) or existing_phoenix(cand)
             if not exe:
-                sys.exit(f"cinder: no Phoenix executable in {cand} ({how})")
+                sys.exit(f"cinder: no Phoenix executable in {shown(cand)} ({how})")
             return exe, how
     installer = install_conf(root)
     for last in (load_conf(root).get("phoenix"), installer.get("phoenix")):
@@ -543,11 +553,13 @@ def choose_phoenix(arg, root):
     exe = linux_official.find()
     if exe:
         return exe, "Discord's own package"
-    for owned in filter(None, (installer.get("phoenix_owned"), os.path.expanduser("~/.local/opt/cinder-phoenix"))):
-        exe, own = existing_phoenix(owned), os.path.join(os.path.realpath(os.path.expanduser(owned)), "")
-        if exe:   # (in a folder without an app in it, existing_phoenix looks further up)
-            ours = exe.startswith(own) and os.path.isfile(own + ".cinder-phoenix")
-            return exe, "the installer's download" if ours else "search"
+    recorded = owned_phoenix(root)
+    for owned in filter(None, (installer.get("phoenix_owned"), default_phoenix())):
+        exe = existing_phoenix(owned)   # (in a folder without an app in it, this looks further up)
+        if exe and owned == recorded and exe.startswith(os.path.join(os.path.realpath(owned), "")):
+            return exe, "the installer's download"
+        if exe and not CONTROL.search(exe):
+            return exe, "search"
     found = find_phoenix()
     if not found:
         waits = linux_official.unfinished()
@@ -563,6 +575,11 @@ def choose_phoenix(arg, root):
     return found[0], "search"
 
 
+def default_phoenix():
+    """Where install.sh downloads Phoenix to, unless --dir says something else."""
+    return os.path.expanduser("~/.local/opt/cinder-phoenix")
+
+
 def found_text(phoenix, conf, command=None):
     """What is said about a Discord that only the search found, instead of using it. With ~ for the home folder:
     launcher.log leaves the user's name out of a path, and the command has to work from there too."""
@@ -573,7 +590,7 @@ def found_text(phoenix, conf, command=None):
         return "~/" + quote(path[len(home):]) if home else quote(path)
     folder = phoenix_root(phoenix) or phoenix
     was = conf.get("phoenix")
-    return (f"Discord is not where it was ({short(was)}). " if was else "") + \
+    return (f"Discord is not where it was ({shown(short(was))}). " if was else "") + \
         f"Found one in {short(folder)}. To use it: {command or cinder_command(conf)} --phoenix {short(folder, shlex.quote)}"
 
 
@@ -1047,7 +1064,7 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
 
     scanner = require_scanner(load_conf(os.path.dirname(os.path.abspath(cache_path))))
     import cinder_symbols   # plain data: which symbols the runtime can do without
-    log(f"scanning {phoenix} (once per Discord update)...")
+    log(f"scanning {shown(phoenix)} (once per Discord update)...")
     if maps and not quiet:
         notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
                "This usually takes a few seconds and runs once per update.")
@@ -2200,7 +2217,7 @@ def install(a, root):
     except OSError as e:
         sys.exit(f"cinder: could not save or write a menu entry ({e}): your own entries were not changed. "
                  f"`{launcher}` works all the same; install again once that is fixed.")
-    log(f"Phoenix: {phoenix} ({how})")
+    log(f"Phoenix: {shown(phoenix)} ({how})")
     for line in linux_official.notes(phoenix):
         log(line)
     log(f"installed Cinder {conf['version']}: {launcher}"
@@ -2876,7 +2893,7 @@ def status(root):
     print(f"  data       {root}")
     ph = conf.get("phoenix", "")
     ok = os.path.isfile(ph)
-    print(f"  Discord    {ph}{'' if ok else '  (missing: the next start searches for it)'}")
+    print(f"  Discord    {shown(ph)}{'' if ok else '  (missing: the next start searches for it)'}")
     for line in linux_official.notes(ph):
         print(f"             {line}")
     runs = discord_running(ph) if ph else None
@@ -3085,13 +3102,13 @@ def doctor(root):
     conf = load_conf(root)
     ph = conf.get("phoenix", "")
     if not os.path.isfile(ph):
-        print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found. {how_to_install()}")
+        print(f"  MISS  Discord (Phoenix): {shown(ph) or 'none'} not found. {how_to_install()}")
     elif phoenix_expired(ph):
         print(f"  MISS  Discord (Phoenix): Discord says this build has expired; {new_discord(root)}")
     else:
         import linux_discord
         soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
-        print(f"  {'warn' if soon else 'ok  '}  Discord (Phoenix): {ph}{''.join('; ' + line for line in lines)}")
+        print(f"  {'warn' if soon else 'ok  '}  Discord (Phoenix): {shown(ph)}{''.join('; ' + line for line in lines)}")
     for line in linux_official.notes(ph):
         print(f"  --    {line}")
     launcher = launcher_path(conf)
@@ -3239,7 +3256,12 @@ def main():
         conf["phoenix"] = phoenix
         save_conf(root, conf)
         launcher = write_launcher(conf, root)
-        log(f"Cinder uses the Discord in {phoenix_root(phoenix) or phoenix} from now on")
+        folder = phoenix_root(phoenix) or phoenix
+        if folder == os.path.realpath(default_phoenix()) and os.path.isfile(os.path.join(folder, ".cinder-phoenix")) and \
+                os.path.isfile(os.path.join(root, "install.conf")) and not owned_phoenix(root):
+            import linux_update   # the copy install.sh downloaded before it kept a record of that: it looks after it again
+            linux_update.set_install_conf(root, phoenix_owned=folder)
+        log(f"Cinder uses the Discord in {shown(folder)} from now on")
         os.execv(launcher, [launcher] + a.args)
     runtime = a.runtime or conf.get("runtime") or default_runtime()
     if not os.path.isfile(runtime):
@@ -3254,7 +3276,7 @@ def main():
     moved = conf.get("phoenix") != phoenix and (updated or how not in ("--phoenix", "$CINDER_PHOENIX"))
     if conf.get("python") and (moved or watches_another(conf)):
         if moved:
-            log(f"Discord updated itself: now {linux_official.version(phoenix)} ({phoenix})" if updated else f"Phoenix moved: now {phoenix}")
+            log(f"Discord updated itself: now {linux_official.version(phoenix)} ({phoenix})" if updated else f"Phoenix moved: now {shown(phoenix)}")
             conf["phoenix"] = phoenix
             save_conf(root, conf)
         write_launcher(conf, root)

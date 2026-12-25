@@ -93,6 +93,9 @@ start that one by itself. A notification names the folder and the command that t
 Cinder goes along without a question only with the copy it downloaded itself and with
 [Discord's own package](#discords-own-linux-package).
 
+Cinder may have no record of a Discord in `~/.local/opt/cinder-phoenix`: an early test version downloaded it, or you uninstalled Cinder
+and kept it. Then you are asked about that copy once, or get the notification above. After that Cinder looks after it as before.
+
 ### Update and remove
 
 - When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once. `cinder --updates auto` installs
@@ -281,10 +284,12 @@ is gone) look in this order. 1 to 5 are used as they are, 6 only after a yes:
    `$XDG_CONFIG_HOME` (`~/.config`) whose `launcher_settings.toml` has `distribution = "phoenix"`. `install.sh` looks into
    `--dir` before that;
 5. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, then
-   `~/.local/opt/cinder-phoenix`). Without the script's `.cinder-phoenix` file in it, it counts as found by the search;
+   `~/.local/opt/cinder-phoenix`). It is Cinder's own copy when `phoenix_owned` names it and the script's `.cinder-phoenix` file
+   is in it. Else it counts as found by the search;
 6. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
    and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
-   on a tie the one whose real path sorts first bytewise.
+   on a tie the one whose real path sorts first bytewise. A folder whose real path has a control character (a line
+   break, say) is left out. `--phoenix` takes it, and Cinder shows that character as `\x0a`.
 
 One that only the search found:
 
@@ -298,14 +303,18 @@ One that only the search found:
 | `install-linux.sh`, `linux.py --install` | stop, before the build, with the command to run |
 
 The answer is asked once: `--phoenix`, `$CINDER_PHOENIX` for an install, and a yes are written down as the last install (3).
-`cinder --phoenix PATH` does the same for an installed Cinder and starts Discord.
+`cinder --phoenix PATH` does the same for an installed Cinder and starts Discord. When the folder that was found is a link, the
+question, the plan, the messages and the record have the folder that it leads to. A chosen `~/.local/opt/cinder-phoenix` with the script's
+file in it is Cinder's own copy from then on (`phoenix_owned`). When `linux.json` names that folder and `phoenix_owned` doesn't, Cinder uses it
+without a question, and `install.sh` leaves it as it is and says that `--dir` lets Cinder update it.
 
 `discord-packaging.json` names the program in its folder (`runtime_executable`). A path that leaves the folder, also through a
 link, is not taken, and neither is one of the usual names (`bin/discord-phoenix`) that is a link to somewhere else.
 
-A path in the package's folder (1 to 3 too) stands for the build that its next start runs: the one that
+A path in the package's folder in `$XDG_CONFIG_HOME` or `~/.config`, 1 to 3 too, stands for the build that its next start runs: the one that
 `install-state/phoenix.toml` names as `next`, or the newest complete one while that one isn't complete. Complete: it has
-`discord-packaging.json`, and `bin/discord-phoenix` is as long as its ELF header says.
+`discord-packaging.json`, and `bin/discord-phoenix` is as long as its ELF header says. Only that folder is followed to a newer
+build. In a copy of it anywhere else, the recorded build stays.
 
 The tests run both sides on the same layouts: `make_fixtures.py several_phoenix` and `official_phoenix`, used by
 `run_sh.sh`, `test_linux_install.py` and `test_linux_official.py`.
