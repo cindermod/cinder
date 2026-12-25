@@ -13,7 +13,7 @@ export default function Navigation() {
   function current(route: string) {
     if (path === route) return 'page';
     if (route === '/docs' && path.startsWith('/docs-')) return 'true';
-    if (route === '/developers' && path.startsWith('/dev-')) return 'true';
+    if (route === '/developers' && (path === '/learn' || path.startsWith('/dev-'))) return 'true';
   }
   return (
     <header>

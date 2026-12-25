@@ -1,6 +1,6 @@
 # Plugin reference
 
-Everything a Cinder plugin can use, with a short example for each part. New to this? The [guide for developers](/developers) teaches it step by step.
+Everything a Cinder plugin can use, with a short example for each part. New to this? [Learn it step by step](/developers) in your browser.
 
 ## What are you looking for?
 

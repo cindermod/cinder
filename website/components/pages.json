@@ -30,6 +30,11 @@
     "description": "Learn to write Cinder plugins for Discord Phoenix in TypeScript, from a first example to native C++ helpers and tests.",
     "picture": "og-developers"
   },
+  "/learn": {
+    "title": "Make your first Discord plugin",
+    "description": "Build your own Cinder plugin for Discord Phoenix step by step in your browser. You can start without knowing how to program.",
+    "picture": "og-developers"
+  },
   "/dev-first-plugin": {
     "title": "Your first Discord Phoenix plugin",
     "description": "Write a small Cinder plugin for Discord Phoenix that has a setting and changes the text you send.",

@@ -16,6 +16,7 @@ RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
 
 
+LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',
@@ -102,6 +103,17 @@ def check_release(page, text, release):
         raise ValueError(f'{page}: offers {offered}, not {names}')
 
 
+def check_ids():
+    # The names and Discord IDs of Cinder's authors are for the plugins. No page needs one.
+    known = (REPO / 'runtime/js/@utils/constants.js').read_text(encoding='utf-8')
+    ids = re.findall(r'\bid: (\d{15,})n', known)
+    if not ids:
+        raise ValueError('No IDs found in @utils/constants.js')
+    for file in OUTPUT.rglob('*'):
+        if file.suffix in ('.html', '.js', '.txt') and any(one in file.read_text(encoding='utf-8') for one in ids):
+            raise ValueError(f'{file.name}: contains the Discord ID of an author')
+
+
 # Steps and commands that only people with that system need. The pages for developers have the ones to build it from source.
 STEPS = {
     'mac': re.compile(r'id="mac-(?:primary|other)"|CinderInstaller\.dmg|About This Mac|Open Cinder when Discord opens'
@@ -137,6 +149,7 @@ def check_preview(preview=False):
     if f"/{RELEASE['version']}/" not in RELEASE['installer']:
         raise ValueError('release.json: the installer has another version')
     check_authors()
+    check_ids()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()
@@ -151,7 +164,7 @@ def check_preview(preview=False):
         if parser.placeholders and not preview:
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','privacy.html','guide.html','builds.html','docs.html'}
+                'security.html','privacy.html','guide.html','builds.html','docs.html','learn.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -182,11 +195,13 @@ def check_preview(preview=False):
                 if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
-                    doc = link[len(repo):]
+                if (name in ('developers.html', 'learn.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
+                    doc = link[len(repo):].split('#')[0]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue
                 if name.startswith('docs') and is_docs_link(link):
+                    continue
+                if name == 'learn.html' and link in LEARN_LINKS:
                     continue
                 if name == 'project.html' and target.scheme == 'https' and target.netloc in (
                         'github.com', 'inimi.dev', 'soulthread.dev'):
