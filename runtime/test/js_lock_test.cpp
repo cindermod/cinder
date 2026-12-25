@@ -102,7 +102,10 @@ int main() {
     timeBeginPeriod(1);   // else every short wait lasts to the next tick, up to 16 ms, and hides what is measured
 #endif
     // The gateway rewrite of a dropped / rewritten type during a burst (B1).
-    CHECK(js_gateway_wait_ms(false, true) >= kGatewayRewriteBudgetMs);
+    CHECK(js_gateway_wait_ms(false, true) >= js_task_longest_ms(kGatewayRewriteBudgetMs));
+#ifdef __linux__
+    CHECK(js_gateway_wait_ms(false, true) >= js_task_longest_ms(kJsRequestBudgetMs));   // a request's handlers on a busy computer
+#endif
     burst("rewrite during a burst", true, 60, 10, 20, 7);
     // A thread that waits without a bound (the outgoing presence, a menu being built) is let in
     // between jobs too, rather than after the burst.

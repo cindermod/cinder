@@ -21,6 +21,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "core/js_budget.h"
 
 class JsLock {
 public:
@@ -272,9 +273,10 @@ unsigned js_feed_ahead(JsLock& lock, JsQueue& q, Run&& run, uint32_t budget_ms =
 // How long a gateway rewrite on Phoenix's gateway thread waits for the JS lock. READY comes once per
 // connection and carries what fakeNitro, Experiments and ShowHiddenChannels change for the whole
 // session: it waits for the plugins' startup first (JsStartup), and for the lock, all within
-// kReadyStartupWaitMs. A type a plugin may drop or rewrite waits as long as its rewrite may run (a
-// frame that goes on unchanged shows a blocked message, or a change that stays wrong until
-// reconnect); a type that is only watched (the stores' typing interceptors) waits briefly.
+// kReadyStartupWaitMs. A type a plugin may drop or rewrite waits as long as its rewrite may run, on
+// Linux as long as a request's handler may hold the lock on a busy computer (js_budget.h): a frame that
+// goes on unchanged shows a blocked message, or a change that stays wrong until reconnect. A type
+// that is only watched (the stores' typing interceptors) waits briefly.
 //
 // How long READY waits for the plugins to start (js_lock_after_startup), from when it came. Discord's
 // gateway asks for a heartbeat about every 41 s (HELLO's heartbeat_interval) and closes the
@@ -300,9 +302,15 @@ constexpr uint32_t kReadyLateLockMs = 3500;
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
+constexpr uint32_t kJsRequestBudgetMs = 150;        // a request's handlers (js.cpp cinder_js_http)
+#ifdef __linux__
+constexpr uint32_t kGatewayRewriteWaitMs = js_task_longest_ms(kJsRequestBudgetMs);
+#else
+constexpr uint32_t kGatewayRewriteWaitMs = kGatewayRewriteBudgetMs;
+#endif
 // (READY: js_lock_after_startup, within kReadyStartupWaitMs)
 inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
-    return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
+    return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteWaitMs : kGatewayWatchWaitMs;
 }
 
 // The plugins' startup (core/js.cpp): held from when they are loaded (cinder_js_init, before any

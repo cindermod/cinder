@@ -25,9 +25,18 @@ inline uint64_t js_thread_ms() {
 // computer the thread may hardly have run when it is over: such a call goes on until it has used the budget itself, at
 // most kJsLongest times as long. A short one is there for whoever waits for the call (Discord's window), so it is over
 // when it is over, and it doesn't pay for asking how long the thread ran. Discord's requests and gateway frames are short
-// too, but no window waits for them, and a call cut off loses the plugins' change: is_long is 0 for those (JsWork::task).
+// too, but no window waits for their answer, and a call cut off loses the plugins' change: is_long is 0 for those
+// (JsWork::task). Until such a call ends it holds the JS lock, so what waits for that lock waits longer as well.
 constexpr uint32_t kJsLongBudgetMs = 3000;
 constexpr uint32_t kJsLongest = 3;
+// The longest that a call of JsWork::task with this budget goes on.
+constexpr uint32_t js_task_longest_ms(uint32_t ms) {
+#ifdef __linux__
+    return ms * kJsLongest;
+#else
+    return ms;
+#endif
+}
 struct JsDeadline {
     uint64_t end = 0;      // of js_clock_ms (0: no limit)
     uint64_t ran = 0;      // of js_thread_ms (0: only end counts)
@@ -46,9 +55,14 @@ struct JsDeadline {
     void later(uint64_t ms) {
         if (end) end += ms, longest += ms;
     }
-    void at_least(uint32_t ms) {
-        const uint64_t want = js_clock_ms() + ms;
-        if (end < want) end = want;
-        if (longest < want) longest = want;
+    // The thread is about to wait up to ms on purpose, and has at least grace for itself after that (as far as the thread's
+    // own time counts: that much of it, up to kJsLongest times as long).
+    void wait(uint32_t ms, uint32_t grace) {
+        const uint64_t until = js_clock_ms() + ms, most = until + (uint64_t)grace * kJsLongest;
+        if (end < until + grace) end = until + grace;
+        if (longest < most) longest = most;
+        if (!ran) return;
+        const uint64_t used = js_thread_ms() + grace;
+        if (ran < used) ran = used;
     }
 };

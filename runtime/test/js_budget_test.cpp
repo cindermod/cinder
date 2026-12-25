@@ -52,7 +52,7 @@ int main() {
     wait(30);
     check(brief.over(), "a short budget is over after its time, also when the thread didn't run");
     brief = JsDeadline::in(20);
-    brief.at_least(20000);
+    brief.wait(20000, 0);
     wait(30);
     check(!brief.over(), "one that was made longer isn't over");
     brief = JsDeadline::in(20);
@@ -68,6 +68,18 @@ int main() {
     check(!task.over(), "a short budget of a background task isn't used up by a thread that hardly ran");
     for (const auto t0 = Clock::now(); !task.over() && Clock::now() - t0 < std::chrono::seconds(30);) {}
     check(task.over() && js_thread_ms() > task.ran, "it is, once the thread ran that long");
+    // a handler that waits for something (__native.waitIO): what it has left afterwards is counted the same way
+    task = JsDeadline::in(20, 0);
+    task.wait(10, 1000);
+    check(task.longest - task.end == 1000 * (kJsLongest - 1), "after a wait it has up to three times what it gets for itself");
+    task = JsDeadline::in(20, 0);
+    for (const uint64_t from = js_thread_ms(); js_thread_ms() < from + 50;) {}   // (more than it had, before it waits)
+    task.wait(0, 20);
+    task.longest += 60000;
+    wait(60);
+    check(!task.over(), "a thread that hardly ran since hasn't used it up");
+    for (const auto t0 = Clock::now(); !task.over() && Clock::now() - t0 < std::chrono::seconds(30);) {}
+    check(task.over() && js_thread_ms() > task.ran, "and has, once it ran that long");
 #else
     check(task.over(), "a short budget of a background task is over after its time");
 #endif

@@ -284,9 +284,10 @@ void reset_if_interrupted() {
 
 // While Discord paints: a call does its lookup and nothing that other JS left behind. Promise jobs stay for the JS
 // thread, and no garbage is collected, which goes through everything there is (a big server's members).
-// task: the call is on one of Discord's background tasks (a request, a gateway frame), so no window waits for it. On Linux it
-// has its budget as time that it really ran, up to three times as long (core/js_budget.h): cut off, a message is refused, or
-// READY goes on without the plugins' changes, only because other programs keep the computer busy.
+// task: the call is on one of Discord's background tasks (a request, a gateway frame), so no window waits for its answer. On
+// Linux it has its budget as time that it really ran, up to three times as long (core/js_budget.h): cut off, a message is
+// refused, or an event goes on without the plugins' changes, only because other programs keep the computer busy. Not for
+// READY: its budget is long enough, and what it adds up to with its waits is counted (core/js_lock.h).
 enum class JsWork { all, paint, task };
 // How often JS ran, those calls left out: what a plugin knows can only have changed when this did (core/js_message_menu.h).
 std::atomic<uint64_t> g_js_runs{0};
@@ -483,7 +484,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
     if (ms < 0) ms = 0;
     if (ms > 1000) ms = 1000;
-    g_deadline.at_least(ms + 100);
+    g_deadline.wait(ms, 100);
     std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
@@ -2534,7 +2535,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         auto tell = [key] { call_cinder("http", {key, "/auth/logout", "0", "{}", ""}); };
         if (!g_mu.lock_for(kHttpStartupWaitMs)) { post(tell); return {}; }   // (JS still starting)
         std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-        JsScope js(150, JsWork::task);
+        JsScope js(kJsRequestBudgetMs, JsWork::task);
         tell();
         return {};
     }
@@ -2564,7 +2565,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         held = true;
     }
     struct Release { bool on; ~Release() { if (on) g_mu.unlock(); } } release{held};   // (JsScope holds it once more)
-    JsScope js(150, JsWork::task);   // runs on Phoenix's HTTP task: keep it short
+    JsScope js(kJsRequestBudgetMs, JsWork::task);   // runs on Phoenix's HTTP task: keep it short
     // Cut off by its time budget, or failed in cinder.js: what cinder.js said holds by then
     // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
     // never the body as it came once a protecting plugin changed it. Under the JS lock.
@@ -2661,9 +2662,9 @@ void cinder_js_notice_scope(uint64_t a, uint64_t b) {
     if (!line.empty()) vp_log("%s", line.c_str());
 }
 
-// How long an outgoing command waits for the JS lock, and may then take in JS. Phoenix sends its heartbeats from the same
-// task, so nothing here waits longer, at a login neither.
-constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
+// How long an outgoing command waits for the JS lock, and may then take in JS (core/js_budget.h: longer on a busy Linux
+// computer). Phoenix sends its heartbeats from the same task, so nothing here waits longer, at a login neither.
+constexpr uint32_t kGatewaySendWaitMs = kGatewayRewriteWaitMs, kGatewaySendBudgetMs = 100;
 
 // The hook for what Discord sends is in before the plugins are loaded, and what they are isn't known then: Cinder's own
 // that protect a presence, by name (test/outgoing_presence_test.mjs compares). A user plugin counts once it is loaded.
@@ -2838,7 +2839,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     {
         // runs on Phoenix's gateway task: keep it short
-        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, JsWork::task);
+        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
         res = call_cinder("intercept", {type, text});
     }
     if (res.empty()) return {};
