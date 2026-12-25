@@ -217,6 +217,8 @@ it has to stop and say so. The servers and Discord are stand-ins, and the releas
 a made-up key. Real are the distribution's packages, its shell, `curl`, `ssh-keygen` and Python, and Cinder's own files. So it doesn't
 show that Discord's window opens. Give one or more names instead of `all` for some of them, `DOCKER=podman` for podman, and
 `--discord FILE` to also scan a real Discord (its `bin/discord-phoenix`). It removes its containers and the images it had to download.
+Some images are the distribution's `latest`, which changes: the log names the digest and the date of each. When a run that was green
+is red without a change in Cinder, compare them first.
 
 `linux_start_test.sh [LIBRARY]` starts the finished `libcinder.so` as the launcher does, in a small program in Phoenix's
 place: once without a symbol map, once with every plugin on and one of the user's own, once with broken settings, and it looks

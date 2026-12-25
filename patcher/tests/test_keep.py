@@ -143,3 +143,66 @@ def test_a_link_is_kept_as_the_link(tmp_path):
     path = keep.keep(str(tmp_path / "l"), folder, "a")
     assert path.endswith("a.kept-1") and os.readlink(path) == "gone/original"
     assert keep.keep(str(tmp_path / "l"), folder, "a") == path
+
+
+# ---------------------------------------------------------------- Cinder's own files: put, copy, whole
+
+def test_a_file_is_the_old_or_the_new_one_at_every_step(tmp_path):
+    src = put(tmp_path / "src", b"new")
+    for write in (lambda p: keep.put(p, "new"), lambda p: keep.copy(src, p)):
+        folder = tmp_path / "count"
+        folder.mkdir(exist_ok=True)
+        steps = faults.count(str(folder), lambda: write(str(folder / "a")))
+        assert len(steps) >= 3, steps
+        for mode in faults.MODES:
+            for n, step in enumerate(steps, 1):
+                if mode == "half" and not step.startswith("write "):
+                    continue
+                folder = tmp_path / f"{mode}-{n}"
+                folder.mkdir(exist_ok=True)
+                put(folder / "a", b"old")
+                with faults.Faults(str(folder), n, mode):
+                    with pytest.raises(OSError):
+                        write(str(folder / "a"))
+                there = names(folder)
+                assert there.pop("a") == b"old", (mode, n)
+                # (killed, or with a disk that is read-only from now on, its unfinished file can stay: under a name of its own)
+                assert not there or mode in ("rest", "killed"), (mode, n, there)
+                keep.drop_left(str(folder / "a"), None)
+                assert names(folder) == {"a": b"old"}, (mode, n)
+
+
+def test_the_new_file_is_on_the_disk_before_it_gets_the_name(tmp_path, monkeypatch):
+    done, real_sync, real_replace = [], os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: done.append("on the disk") or real_sync(fd))
+    monkeypatch.setattr(os, "replace", lambda a, b: done.append("named") or real_replace(a, b))
+    keep.put(str(tmp_path / "a"), "x")
+    keep.copy(str(tmp_path / "a"), str(tmp_path / "b"))
+    assert done == ["on the disk", "named"] * 2 and names(tmp_path) == {"a": b"x", "b": b"x"}
+
+
+def test_what_an_ended_run_left_goes_and_nothing_else(tmp_path, monkeypatch):
+    left = [".a.ab_d3fgh.cinder-new", ".a.12345678.cinder-new"]
+    others = [".a.mine.cinder-new", ".a.ab_d3fgh.cinder-new.txt", ".b.ab_d3fgh.cinder-new", "a.ab_d3fgh.cinder-new", ".a.b.ab_d3fgh.cinder-new"]
+    for n in left + others:
+        put(tmp_path / n, b"x")
+    (tmp_path / ".a.abcdefgh.cinder-new").mkdir()
+    keep.put(str(tmp_path / "a"), "1")   # (another run can be writing them just now)
+    assert {*left, *others} < set(os.listdir(tmp_path))
+    now = keep.time.time()
+    monkeypatch.setattr(keep.time, "time", lambda: now + keep.LEFT + 60)
+    keep.put(str(tmp_path / "a"), "2")
+    assert set(os.listdir(tmp_path)) == {"a", ".a.abcdefgh.cinder-new", *others}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="modes and links: posix")
+def test_mode_times_and_links(tmp_path):
+    src = put(tmp_path / "src", b"x")
+    os.chmod(src, 0o750)
+    os.utime(src, (1000, 2000))
+    os.symlink("src", tmp_path / "a")
+    keep.put(str(tmp_path / "a"), "mine")
+    assert not os.path.islink(tmp_path / "a") and os.stat(tmp_path / "a").st_mode & 0o7777 == 0o600 and names(tmp_path)["src"] == b"x"
+    keep.copy(src, str(tmp_path / "a"))
+    st = os.stat(tmp_path / "a")
+    assert st.st_mode & 0o7777 == 0o750 and st.st_mtime == 2000

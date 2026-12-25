@@ -545,20 +545,97 @@ def test_shell_safe_is_for_one_start_and_also_after_without_cinder():
         assert runs == ["ran preload=none args="], runs
 
 
-def test_shell_safe_says_that_discord_still_runs():
+def test_shell_says_that_discord_still_runs():
     with tempfile.TemporaryDirectory() as t:
         s = shell_home(t)
         sleeper = os.path.join(t, "bin", "sleep")   # (its own name: one program is all of coreutils on some systems)
         os.mkdir(os.path.dirname(sleeper))
         shutil.copy2(shutil.which("sleep") or "/bin/sleep", sleeper)
-        linux.save_conf(s.root, {"phoenix": sleeper})
+        conf = {"launcher": s.launcher, "python": sys.executable, "cli": os.path.join(PATCHER, "linux.py"), "phoenix": sleeper,
+                "runtime": os.path.join(t, "libcinder.so"), "desktop_id": "none"}
+        linux.write_launcher(conf, s.root)
         p = subprocess.Popen([sleeper, "60"])
         try:
-            r = subprocess.run([s.launcher, "--safe"], env=s.env, capture_output=True, text=True, timeout=60)
+            for record in (json.dumps(conf), "{damaged"):   # (the script itself knows which Discord it is)
+                with open(os.path.join(s.root, "linux.json"), "w") as f:
+                    f.write(record)
+                for option in ("--safe", "--stock"):
+                    r = subprocess.run([s.launcher, option], env=s.env, capture_output=True, text=True, timeout=60)
+                    assert r.returncode == 1 and "Discord is still running" in r.stderr, (record, option, r)
         finally:
             p.kill()
             p.wait()
-        assert r.returncode == 1 and "Discord is still running" in r.stderr and not os.path.exists(os.path.join(t, "runs"))
+        assert not os.path.exists(os.path.join(t, "runs"))
+
+
+def files(root):
+    found = {}
+    for d, _, names in os.walk(root):
+        for n in names:
+            with open(os.path.join(d, n), "rb") as f:
+                found[os.path.relpath(os.path.join(d, n), root)] = (f.read(), os.stat(f.fileno()).st_mtime_ns)
+    return found
+
+
+def test_shell_stock_is_for_one_start_and_changes_no_record():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        linux.save_state(s.root, {"crashes": {s.key: {"count": 1}}})
+        # what an ordinary start acts on first: a release that waits, a new Discord that waits, a check that is due
+        for name, text in (("update.json", '{"state": "staged"}'), ("discord.json", '{"state": "ready"}'), ("install.sh", "exit 9\n")):
+            with open(os.path.join(s.root, name), "w") as f:
+                f.write(text)
+        before = files(s.root)
+        rc, runs = start(s, "segv", "--stock", "discord://-/channels/1", "--", "--share")
+        assert rc == 0 and runs == ["ran preload=none args=discord://-/channels/1 -- --share"], (rc, runs)
+        assert files(s.root) == before
+        for name in ("update.json", "discord.json", "install.sh"):
+            os.remove(os.path.join(s.root, name))
+        rc, runs = start(s, "ok")
+        assert rc == 0 and len(runs) == 1 and "preload=none" not in runs[0], runs
+
+
+def test_shell_stock_leaves_the_way_back_to_the_launchers_own():
+    """discord:// links: linux.py --relink runs beside this start, as beside every one without Cinder."""
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        cli = os.path.join(t, "cli.py")
+        with open(cli, "w") as f:
+            f.write('import os, sys\nopen(os.path.join(os.environ["T"], "calls"), "a").write(sys.argv[1] + "\\n")\nsys.exit(1)\n')
+        linux.write_launcher({"launcher": s.launcher, "python": sys.executable, "cli": cli, "phoenix": os.path.join(t, "discord"),
+                              "runtime": os.path.join(t, "libcinder.so"), "desktop_id": linux.DEFAULT_DESKTOP_ID}, s.root)
+        rc, runs = start(s, "ok", "--stock")
+        assert rc == 0 and runs == ["ran preload=none args="], runs
+        calls, deadline = os.path.join(t, "calls"), time.time() + 20
+        while (not os.path.exists(calls) or "--relink" not in open(calls).read()) and time.time() < deadline:
+            time.sleep(0.05)
+        assert open(calls).read().split() == ["--running", "--relink"]
+        while any(n.startswith("say.") for n in os.listdir(os.path.join(s.root, "runtime"))) and time.time() < deadline:
+            time.sleep(0.05)   # (it still tidies up, in the folder that is deleted next)
+
+
+def test_shell_stock_with_a_damaged_cinder():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        for name in ("linux.json", linux.STATE):
+            with open(os.path.join(s.root, name), "w") as f:
+                f.write("{damaged")
+        os.remove(os.path.join(t, "libcinder.so"))
+        shutil.rmtree(os.path.join(s.root, "runtime"))
+        assert start(s, "ok", "--stock", "link") == (0, ["ran preload=none args=link"])
+        # its Python part is gone as well
+        conf = {"launcher": s.launcher, "python": os.path.join(t, "gone"), "cli": os.path.join(t, "gone.py"),
+                "phoenix": os.path.join(t, "discord"), "runtime": os.path.join(t, "libcinder.so"), "desktop_id": "none"}
+        linux.write_launcher(conf, s.root)
+        assert start(s, "ok", "--stock", "link") == (0, ["ran preload=none args=link"])
+        # a folder that others can open: said, and Discord opens without the word
+        os.chmod(s.root, 0o755)
+        assert start(s, "ok", "--stock", "link") == (0, ["ran preload=none args=link"])
+        os.chmod(s.root, 0o700)
+        # no Discord there any more
+        os.remove(os.path.join(t, "discord"))
+        r = subprocess.run([s.launcher, "--stock"], env=s.env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 1 and "it looks for Discord" in r.stderr, r
 
 
 def test_shell_a_start_that_lasts_clears_the_count_while_discord_runs():

@@ -15,8 +15,11 @@ REPO = HERE.parent
 OUTPUT = HERE / 'out'
 RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
+# The Linux package lies next to install.sh, not in the version's folder (install/dl_page.py).
+DEB = f"https://cinder.inimi.dev/dl/cinder-setup_{RELEASE['version']}_all.deb"
 
 
+LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',
@@ -130,7 +133,7 @@ SHELL = re.compile(r'install\.sh</code>|install\.sh \||(?<![\w-])--(?:mode|updat
 
 def check_systems(page, text, release):
     # A system that isn't out has the same words on every page, and nothing that looks like people could install it.
-    if page.startswith('dev-'):
+    if page.startswith(('dev-', 'docs')):
         return
     text = unescape(text).replace('<!-- -->', '')   # React's mark between two parts of a text
     later = [system for system in STEPS if not (release['released'] and system in release['systems'])]
@@ -139,6 +142,15 @@ def check_systems(page, text, release):
         found.append(('mac and linux', hit))
     if found:
         raise ValueError(f'{page}: has steps for {found[0][0]}, which is not out: {found[0][1][0]}')
+
+
+def is_docs_link(link):
+    # The plugin reference leads to the guides in the repository and to Discord's list of events.
+    repo = 'https://github.com/cindermod/cinder/'
+    file = link.removeprefix(repo + 'blob/main/').split('#')[0]
+    if link.startswith(repo + 'blob/main/'):
+        return '..' not in file and not file.startswith('/') and (REPO / file).exists()
+    return link in (repo + 'issues', 'https://discord.com/developers/docs/events/gateway-events')
 
 
 def check_preview(preview=False):
@@ -160,7 +172,7 @@ def check_preview(preview=False):
         if parser.placeholders and not preview:
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','privacy.html','guide.html','builds.html'}
+                'security.html','privacy.html','guide.html','builds.html','docs.html','learn.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -180,7 +192,8 @@ def check_preview(preview=False):
             if tag == 'a' and attr == 'href':
                 if link == DISCORD:
                     continue
-                if RELEASE['released'] and name == 'install.html' and link in (RELEASE['installer'], RELEASE['github']):
+                downloads = [RELEASE['installer'], RELEASE['github']] + [DEB] * ('linux' in RELEASE['systems'])
+                if RELEASE['released'] and name == 'install.html' and link in downloads:
                     continue
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue
@@ -191,10 +204,14 @@ def check_preview(preview=False):
                 if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name in ('developers.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
-                    doc = link[len(repo):]
+                if (name in ('developers.html', 'learn.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
+                    doc = link[len(repo):].split('#')[0]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue
+                if name.startswith('docs') and is_docs_link(link):
+                    continue
+                if name == 'learn.html' and link in LEARN_LINKS:
+                    continue
                 if name == 'project.html' and target.scheme == 'https' and target.netloc in (
                         'github.com', 'inimi.dev', 'soulthread.dev'):
                     continue
