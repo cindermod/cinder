@@ -27,7 +27,7 @@ let online = true, now = 1_800_000_000_000;
 Date.now = () => now;
 const picture = (url, w, h, r) => `${url} ${w}x${h} r${r}`;
 const C = bootCinder({
-    pluginEnabled: () => true, log: (_level, text) => logged.push(text),
+    now: () => now, pluginEnabled: () => true, log: (_level, text) => logged.push(text),
     uiSet: (slot, json) => json ? slots.set(slot, JSON.parse(json)) : slots.delete(slot),
     imageMarker: (...a) => { wanted.add(picture(...a)); return `[${picture(...a)}]`; },
     imageReady: (...a) => loaded.has(picture(...a)),
@@ -43,14 +43,23 @@ const C = bootCinder({
         return true;
     },
 });
-const { fetchUserLook, fetchUserProfile, UserUtils, UserStore, UserProfileStore, UserAvatar, StyledName, nameColors, renderAll, describe } = await bundle({ ts: `
+const { fetchUserLook: look_, fetchUserProfile: profile_, UserUtils, UserStore, UserProfileStore, UserAvatar, StyledName, nameColors, renderAll, describe } = await bundle({ ts: `
     export { fetchUserLook, UserUtils, UserStore, UserProfileStore } from "@webpack/common";
     export { fetchUserProfile } from "@utils/discord";
     export { UserAvatar, StyledName, nameColors } from "@components/UserLook";
     export { renderAll, describe } from "cinder/ui";
 ` }, { imports: BOOT_IMPORTS });
+// Time goes by while somebody is asked for: that is slowed down (cinder/lookups.js), and only for who is signed in.
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "100000000000000099", username: "me" }, guilds: [] } }));
+const wait = async promise => {
+    let over = false;
+    promise.then(() => over = true, () => over = true);
+    while (!over) { await new Promise(setImmediate); now += 50; C.tick(); }
+    return promise;
+};
+const fetchUserLook = (...a) => wait(look_(...a)), fetchUserProfile = (...a) => wait(profile_(...a));
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(setImmediate); };
-const questions = () => asked.splice(0);
+const questions = () => asked.splice(0).filter(q => /users\/\d/.test(q));
 
 // ---- what there is to know ----
 for (const [who, id, name] of [["a friend", FRIEND, "Alice"], ["only a shared server", SHARED, "Bob"], ["a stranger", STRANGER, "Carol"]]) {
@@ -74,9 +83,16 @@ const refused = await fetchUserLook(STRANGER, { profile: true });
 await fetchUserLook(STRANGER, { profile: true });
 check("a stranger's profile is refused: the look is there, and it was asked for once", [refused.displayName, refused.profile, await fetchUserProfile(STRANGER), questions()], ["Carol", undefined, undefined, [`GET /users/${STRANGER}/profile`]]);
 
-for (const [who, id] of [["nobody has the id", GONE], ["everything refused", REFUSED]])
+check("after a refusal nobody is asked for", [await fetchUserLook(GONE), questions()], [undefined, []]);
+for (const [who, id] of [["nobody has the id", GONE], ["everything refused", REFUSED]]) {
+    now += 301_000;
     check(`${who}: nothing, asked once`, [await fetchUserLook(id), await fetchUserLook(id), questions()], [undefined, undefined, [`GET /users/${id}`]]);
-check("no connection: nothing, and not remembered", [await fetchUserLook(OFFLINE), await fetchUserLook(OFFLINE), questions().length], [undefined, undefined, 2]);
+}
+now += 301_000;
+const offline = [await fetchUserLook(OFFLINE), await fetchUserLook(OFFLINE), questions().length];
+now += 11_000;
+await fetchUserLook(OFFLINE);
+check("no connection: nothing, asked again only after a while", [offline, questions().length], [[undefined, undefined, 1], 1]);
 check("no id: nobody is asked", [await fetchUserLook("me"), await fetchUserLook("1/../2"), await fetchUserLook(undefined), questions()], [undefined, undefined, undefined, []]);
 now += 601_000;
 await fetchUserLook(STRANGER);
@@ -99,19 +115,21 @@ online = false;
 says({ id: FRIEND, username: "alice", global_name: "Alice" });
 check("no connection, but the store knows the name", (await fetchUserLook(FRIEND)).displayName, "Alice");
 online = true;
+now += 11_000;   // over: the pause after no answer
+const getUser = id => wait(UserUtils.getUser(id));
 questions();
 
 // ---- what is drawn ----
 const texts = n => !n ? [] : n.t === "text" ? [n.s] : (n.c ?? []).flatMap(texts);
 const colors = n => !n ? [] : [...n.st?.color !== undefined ? [(n.st.color >>> 8).toString(16).padStart(6, "0")] : [], ...(n.c ?? []).flatMap(colors)];
-const user = await UserUtils.getUser(STRANGER);
+const user = await getUser(STRANGER);
 const h = C.h, name = (u, props) => describe(h(StyledName, { user: u, ...props }));
 check("a name in five colours, letter by letter, from the first to the last", [texts(name(user)).join(""), colors(name(user))], ["Carol", ["ff0000", "ffff00", "00ff00", "00ffff", "ff00ff"]]);
 check("... spaces stay", texts(name(user, { name: "A B" })), ["A", "\u00a0", "B"]);
 check("an emoji isn't taken apart: the first colour", (n => [texts(n).join(""), colors(n)])(name(user, { name: "Carol 👩‍🚀" })), ["Carol 👩‍🚀", ["ff0000"]]);
 check("neither is a long name, which has to wrap", texts(name(user, { name: "Carol of the many long names" })).length, 1);
-check("without a style: plain text", (n => [texts(n), colors(n)])(name(await UserUtils.getUser(PLAIN))), [["dave"], []]);
-ok("black on a dark window can still be read", parseInt(colors(name(await UserUtils.getUser(BLACK)))[0].slice(0, 2), 16) > 100);
+check("without a style: plain text", (n => [texts(n), colors(n)])(name(await getUser(PLAIN))), [["dave"], []]);
+ok("black on a dark window can still be read", parseInt(colors(name(await getUser(BLACK)))[0].slice(0, 2), 16) > 100);
 check("colours that aren't any", [nameColors(null), nameColors({ colors: "red" }), nameColors({ colors: [1.5, -1, 0x1000000, "x", null, 7] }), nameColors({ colors: Array(500).fill(1) }).length], [[], [], [7], 16]);
 
 const look = n => { for (; n && n.t !== "look"; n = n.c?.[0]); return n; };   // what Discord's own element gets
@@ -120,7 +138,7 @@ check("Discord's own name: the colours as they are, its font and effect, the siz
 check("... every font number goes through as it is", [3, 4, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17].filter(font_id => look(name({ ...user, displayNameStyles: { font_id, colors: [1, 2], effect_id: 2 } })).font !== font_id), []);
 check("... under it Cinder's still one, for a build without that element", texts(look(name(user))).join(""), "Carol");
 check("... without a size: 16", (n => [n.size, n.line, n.weight])(look(name(user))), [16, 20, undefined]);
-check("... nobody's style, nothing of Discord's", look(name(await UserUtils.getUser(PLAIN))), undefined);
+check("... nobody's style, nothing of Discord's", look(name(await getUser(PLAIN))), undefined);
 const odd = style => look(name({ ...user, username: "carol", displayNameStyles: style }));
 check("odd styles: numbers only, and without colours or a font nothing", [odd({ colors: ["x", 5], font_id: "16", effect_id: 1e400 }), odd({ colors: "red" }), odd({})].map(n => n && [n.colors, n.font, n.effect]), [[[5], 0, 0], undefined, undefined]);
 const twice = describe([h(StyledName, { user }), h(StyledName, { user })], [], "a"), other = describe(h(StyledName, { user }), [], "b");

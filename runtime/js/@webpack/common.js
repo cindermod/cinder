@@ -120,7 +120,7 @@ export {
     VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
 } from "cinder/stores";
 
-// UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client (kept 10 minutes).
+// UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client (cinder/lookups.js says how often).
 import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
 import { RestAPI as RestAPI_ } from "cinder/rest";
 import { fetchUser } from "cinder/userLook";

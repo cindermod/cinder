@@ -237,7 +237,7 @@ bool run(Job& j) {
         if (!g_wake_cv.wait_until(lk, deadline, [] { return g_woken; })) break;
     }
     int status = 0;
-    std::string body, error;
+    std::string body, error, detail;   // detail: numbers for the log. Never the message, which can be about a person
     if (!ok) {
         g_broken = true;
         error = "request faulted";
@@ -250,8 +250,10 @@ bool run(Job& j) {
             status = e.status;
             body = "{\"code\":" + std::to_string(e.code) + ",\"message\":" + json_str(e.msg) + "}";
             error = "HTTP " + std::to_string(status);
+            detail = ", Discord's code " + std::to_string(e.code);
         } else {
-            error = "request failed";
+            error = "request failed";   // network error, rate limit, ...: not decoded, so the log has which kind of error it was
+            detail = ", kind " + std::to_string(out[1]);
         }
     } else {
         status = *(uint16_t*)((uint8_t*)out + 0x60);
@@ -277,8 +279,8 @@ bool run(Job& j) {
         log_fault("freeing a request");
     }
     if (ok && !g_broken) free(opts);   // after the future: it borrowed opts
-    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
-           error.empty() ? "" : ", ", error.c_str());
+    vp_log("rest: method %d %s -> %d, %zu bytes%s%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
+           error.empty() ? "" : ", ", error.c_str(), detail.c_str());
     return finished(j, status, std::move(body), std::move(error));
 }
 

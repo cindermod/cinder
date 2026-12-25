@@ -3,36 +3,18 @@
 //
 // The basis is GET /users/:id, which needs neither a friend nor a shared server. GET /users/:id/profile is an
 // extra: Discord may refuse it for strangers, and nothing here depends on it.
-// Both go through Phoenix's own client (cinder/rest) and only when somebody asks. Each is asked for once per person and
-// 10 minutes, and kept in memory only. A refusal is remembered as well; no connection or a rate limit isn't, and
-// nothing here asks again by itself.
+// Both go through Phoenix's own client (cinder/rest) and only when somebody asks. cinder/lookups.js says how often and how fast:
+// one after the other, each remembered for 10 minutes in memory, and nobody for a while after a refusal.
 import { RestAPI } from "cinder/rest";
 import { asUser, UserStore } from "cinder/stores";
 import { IconUtils } from "cinder/iconUtils";
 
-const KEPT = 600_000, MOST = 2000;
-const answers = new Map();   // key -> { at, promise, value }
-// Discord's no. Not one: signed out, timed out, too many requests.
-const refused = e => e?.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
-
-function once(key, ask) {
-    const hit = answers.get(key);
-    if (hit && Date.now() - hit.at < KEPT) return hit.promise;
-    const entry = { at: Date.now(), promise: undefined, value: undefined };
-    entry.promise = ask().then(value => entry.value = value, e => {
-        if (!refused(e) && answers.get(key) === entry) answers.delete(key);
-        throw e;
-    });
-    entry.promise.catch(() => { });
-    answers.delete(key);
-    answers.set(key, entry);
-    if (answers.size > MOST) answers.delete(answers.keys().next().value);
-    return entry.promise;
-}
+const KEPT = 600_000, MOST = 500;
+const profiles = new Map();   // the account and the id -> { at, value }
 
 // The answer has what Discord's user objects have (getAvatarURL ...), but doesn't go into the user store: ValidUser
 // takes who isn't in there for unknown.
-export const fetchUser = id => once(String(id), () => RestAPI.get({ url: `/users/${id}` }).then(r => asUser(r.body)));
+export const fetchUser = id => RestAPI.get({ url: `/users/${id}` }).then(r => asUser(r.body));
 
 // What one account may see of a profile another may not.
 const profileKey = id => `${UserStore.getCurrentUser()?.id ?? ""}:${id}`;
@@ -67,18 +49,26 @@ function profileOf(id, body, fetchStartedAt) {
 }
 
 // Vencord's fetchUserProfile(id, options), but undefined where Vencord's throws: no profile is nothing unusual.
-export function fetchUserProfile(id, options) {
-    const started = Date.now();
-    return once(profileKey(id), () => RestAPI.get({
-        url: `/users/${id}/profile`,
-        query: { with_mutual_guilds: false, with_mutual_friends_count: false, ...options },
-    }).then(r => profileOf(String(id), r.body, started))).catch(() => undefined);
+export async function fetchUserProfile(id, options) {
+    const key = profileKey(id), started = Date.now();
+    let body;
+    try {
+        ({ body } = await RestAPI.get({
+            url: `/users/${id}/profile`,
+            query: { with_mutual_guilds: false, with_mutual_friends_count: false, ...options },
+        }));
+    } catch { return undefined; }
+    const value = profileOf(String(id), body, started);
+    profiles.delete(key);
+    profiles.set(key, { at: Date.now(), value });
+    if (profiles.size > MOST) profiles.delete(profiles.keys().next().value);
+    return value;
 }
 
 // Only the profiles asked for with fetchUserProfile; those Discord loads for itself aren't in here.
 export const UserProfileStore = {
     getUserProfile(id) {
-        const hit = answers.get(profileKey(id));
+        const hit = profiles.get(profileKey(id));
         return hit && Date.now() - hit.at < KEPT ? hit.value : undefined;
     },
     getGuildMemberProfile: () => null,

@@ -381,6 +381,10 @@ Discord takes sticker uploads; so does Discord's `attachments: [{ name, file, fi
 with `body` then sent as `payload_json`. Anything else is sent as JSON. With the environment
 variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GET are refused.
 
+Looking somebody up by id (`UserUtils.getUser`, `GET /users/:id`, `GET /users/:id/profile`) is slowed down for all plugins together:
+one request at a time, an answer is remembered for 10 minutes, and after a refusal nobody is looked up for a minute or longer. During
+that time it rejects at once with `paused: true`. Don't try again by yourself, show what you have.
+
 While Cinder isn't sure which account a change would be for, only `GET` is sent. That is so while two
 accounts are connected, after one of them left until Discord's next own request (which is very likely for the
 account that is left, not surely), after a sign-in that didn't get through, and for 30 seconds at most when
@@ -541,8 +545,9 @@ if (look) console.log(look.displayName, look.avatarURL, look.displayNameStyles?.
 - **The profile** (`pronouns`, `bio`, `themeColors`, `profileEffect`, `badges`) is an extra: `fetchUserLook(id, { profile: true })` puts it in
   `look.profile`, and Vencord's `fetchUserProfile(id)` from `@utils/discord` gives it alone. Discord refuses it for many people you
   share nothing with; it is `undefined` then, so your plugin has to work without it.
-- **Requests:** one per person and 10 minutes, a refusal included, through Discord's own client. Nothing is stored on disk, and the
-  person isn't told. No connection isn't remembered, so don't call it again and again by yourself: once when something opens is enough.
+- **Requests:** through Discord's own client, one at a time for all plugins together. An answer is remembered for 10 minutes, and after a
+  refusal nobody is looked up for a minute or longer (it gives `undefined` then). Nobody is stored on disk, and the person isn't told.
+  Don't call it again and again by yourself: once when something opens is enough.
 - **`UserAvatar`** (`user`, `size`, `decoration`, `fallback`) draws the avatar with its decoration, and a letter until the picture is there.
   **`StyledName`** (`user`, `name`, `style`) draws the name in its colours, font and effect. Give it a `fontSize`: without one it is 16.
 - **What moves:** on Windows Discord draws both itself, as in its own profile popout: moving avatars and decorations, name fonts, moving
