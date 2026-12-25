@@ -177,8 +177,11 @@ def package(phoenix):
 def program(phoenix):
     """The package's own command, which downloads Phoenix again when no build is left, or ""."""
     p = package(phoenix)
-    exe = os.path.join(PROGRAMS, p) if p else ""
-    return exe if exe and os.access(exe, os.X_OK) else ""
+    return command(p) if p and os.access(command(p), os.X_OK) else ""
+
+
+def command(name):
+    return os.path.join(PROGRAMS, name)
 
 
 def menu_entry(phoenix):
