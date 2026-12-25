@@ -47,6 +47,7 @@ APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failu
 IN_USE_TRIES = 5     # EXIT_IN_USE this often in a row without an open Discord: from then on only every IN_USE_EVERY
 IN_USE_EVERY = 6 * 3600
 LAUNCHER_ENDS = 10     # seconds an install waits for a Cinder.exe that is about to end, or still starts (less than leave_prev's wait)
+START_AGAIN = (0.5, 1, 2)   # seconds between the tries to start Discord after an install, when Windows refuses it
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
 EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, or launcher.json could not be read; try again
@@ -1605,7 +1606,22 @@ def put_back_args(version):
     return ["--apply-update", version, "--roll-back", "--if-missing"]
 
 
-def put_back(paths, version, *, start, wait=None, restart=False, clicks=lambda: ()):
+def open_discord(app_exe, start):
+    """Starts app\\Cinder.exe for the click behind an install or a way back: it opens Discord. Windows can refuse a program that
+    was put there a moment ago (a virus scanner looks at it), so there are a few tries. False when it refused each one."""
+    tries = len(START_AGAIN) + 1
+    for n, pause in enumerate((*START_AGAIN, None), 1):
+        try:
+            start(app_exe, [])
+            return True
+        except OSError as e:
+            _warn("Windows refused to start %s, which opens Discord (try %d of %d): %s: %s", app_exe, n, tries, type(e).__name__, e)
+        if pause is not None:
+            time.sleep(pause)
+    return False
+
+
+def put_back(paths, version, *, start, wait=None, restart=False, clicks=lambda: (), not_opened=lambda: None):
     """The downloaded copy, started by the RunOnce entry (way_back) or by a Cinder.exe that was
     started from app.prev (leave_prev). app\\ there: whatever happened since (the swap finished, an
     installer ran), nothing is touched. Missing: the previous release goes back, the update stays
@@ -1614,10 +1630,10 @@ def put_back(paths, version, *, start, wait=None, restart=False, clicks=lambda: 
         wait()
     if os.path.isdir(paths.app):
         _log("app is there: nothing to put back")
-        if restart:
-            start(os.path.join(paths.app, "Cinder.exe"), [])
+        if restart and not open_discord(os.path.join(paths.app, "Cinder.exe"), start):
+            not_opened()
         return 0
-    apply_update(paths, version, run=None, start=start, restart=restart, roll_back_only=True, clicks=clicks)
+    apply_update(paths, version, run=None, start=start, restart=restart, roll_back_only=True, clicks=clicks, not_opened=not_opened)
     return 0 if os.path.isdir(paths.app) else 1
 
 
@@ -1983,7 +1999,7 @@ def set_display_version(paths, build):
 
 
 def apply_update(paths, version, *, run, start, wait=None, procs=None, restart: object = False, discord_build=None,
-                 roll_back_only=False, clicks=lambda: ()):
+                 roll_back_only=False, clicks=lambda: (), not_opened=lambda: None):
     """Swap in a staged release, patch Discord with it, roll back when that fails. Runs from the
     staged copy (updates\\<v>\\app\\Cinder.exe --apply-update). run(cmd) -> exit code; start(exe,
     args) starts a process on its own. Returns 0 when the new release is in, 1 otherwise.
@@ -1994,7 +2010,8 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart: 
     APPLY_TRIES times. EXIT_IN_USE (Discord was opened meanwhile, or the settings can't be read) rolls back too, but is
     not one of those tries: it goes in when Discord closes, or later. Whatever happens, app\\ is there and a watcher starts at the end.
     restart: whether Discord opens after it; or a function that says so, asked at the end.
-    clicks(): starts of Cinder that only wait for a rename (starts_end)."""
+    clicks(): starts of Cinder that only wait for a rename (starts_end).
+    not_opened(): called at the end when Discord was to open and Windows refused it (open_discord)."""
     if wait:
         wait()
     app_exe = os.path.join(paths.app, "Cinder.exe")
@@ -2024,10 +2041,10 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart: 
                     copy_back(paths)
         try:
             start(app_exe, ["--watch"])
-            if (restart() if callable(restart) else restart) and not discord_open:
-                start(app_exe, [])
-        except OSError as e:
-            _warn("could not start %s: %s", app_exe, e)
+        except OSError as e:   # (Discord's own start starts one too)
+            _warn("could not start %s to watch: %s", app_exe, e)
+        if (restart() if callable(restart) else restart) and not discord_open and not open_discord(app_exe, start):
+            not_opened()
 
 
 def _apply(paths, version, run, procs, discord_build, clicks=lambda: ()):
