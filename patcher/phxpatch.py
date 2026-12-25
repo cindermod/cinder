@@ -8621,7 +8621,8 @@ def _win_scroll_handle(img):
     """Interactivity's tracked_scroll_handle (Option<ScrollHandle>) on Windows, as _lx_scroll_handle finds
     it on Linux: gpui's prepaint for a scrolled div loads it from the Interactivity, its first argument
     (rcx, or the register rcx was moved to), then stores the bounds (`movups [R + 0x50], xmm`) and
-    scroll_to_bottom (`mov byte [R + 0x6a], 0`) into that state. 0x458 on 2.0.101989 and 2.0.102170."""
+    scroll_to_bottom (`mov byte [R + 0x6a], 0`) into that state. 0x458 on 2.0.101989, 2.0.102170 and
+    canary 2.0.102219."""
     offs = set()
     for f in _lx_scan(img, rb"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", max_into=0x100):
         this, loads, bounds = {"rcx"}, {}, None
