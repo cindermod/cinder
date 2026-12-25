@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 
 import build_coverage
 import handbook
@@ -217,9 +218,13 @@ def build():
     seo.write(OUTPUT, HERE / 'generated', [name for name, mark, _ in table('Platforms') if mark in ('✅', '⚠️')])
     build_coverage.export_ratings(OUTPUT)
     for_agents(OUTPUT)
-    plugins = catalog()
+    # Cinder's own JavaScript with a practice Discord, for the course. The version in the address keeps an old one out of the cache.
+    # The names that its editor offers are read from the same source.
     dest = HERE / 'generated'
     dest.mkdir(exist_ok=True)
+    engine = subprocess.run(['node', HERE / 'course/build.mjs', OUTPUT / 'static/course-engine.js', dest / 'course-names.json'],
+                            check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    plugins = catalog()
     always = always_on()
     data = {
         'date': UPDATED, 'names': [p[0] for p in plugins if p[0].lower() not in always], 'team': team(), 'platforms': systems(),
@@ -230,7 +235,7 @@ def build():
     authors, credited = plugin_authors(plugins)
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
-    for key, obj in [('content', data), ('chapters', docs), ('authors', authors),
+    for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
