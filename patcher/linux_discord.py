@@ -555,7 +555,7 @@ def decoder(folder):
     if made:
         with open(wants, "w") as f:
             f.write(BROTLI + "\n")
-    if not made or _quiet([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--only-binary", ":all:", "--require-hashes",
+    if not made or _quiet([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir", "--only-binary", ":all:", "--require-hashes",
                            "--no-deps", "-r", wants]) != 0:
         raise OSError("Discord's package can't be unpacked: install the program brotli")
     return [py, "-c", PY_UNBROTLI]

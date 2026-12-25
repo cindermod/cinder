@@ -68,6 +68,15 @@ def test_an_update_that_was_not_wanted_names_it_too(tmp_path, folders, command):
     assert out == f"Not updated. To update: {command} --update\n"
 
 
+def test_no_colour_codes_in_the_log(tmp_path):
+    then = ("work=$HOME log=$HOME/run.log c_warn=$(printf '\\033[38;5;179m') c_reset=$(printf '\\033[0m'); mkdir \"$state_dir\"; "
+            "fact Discord \"${c_warn}not found$c_reset\"; keep_run_log 0; dry_run=1 CINDER_TEST_LOG=$HOME/dry.log; keep_run_log 0")
+    _, home = ready(tmp_path, [], then=then)
+    for name in ("data/install.log", "dry.log"):
+        text = (home / name).read_text()
+        assert "Discord          not found\n" in text and "\033" not in text, text
+
+
 def test_a_mac_keeps_its_own_lines(tmp_path):
     out, _ = ready(tmp_path, [], os="macos")
     assert "install.sh' --update (or --uninstall)" in out and ".local/bin" not in out

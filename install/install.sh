@@ -104,6 +104,7 @@ main() {
    work=$(mktemp -d "${TMPDIR:-/tmp}/cinder-install.XXXXXX") || die "could not make a temp folder"
    trap 'cleanup' EXIT
    trap 'cleanup 130; exit 130' INT TERM
+   trap 'cleanup 129; exit 129' HUP   # (the terminal was closed)
    log=$work/install.log
    : >"$log"
 
@@ -228,6 +229,9 @@ clean_log() {
       -e 's!(/+Users/+|/+home/+)[^\\/:"<>|[:space:]]+!\1~!g' -e 's!(^|[^0-9.]|[^0-9][.])([1-9][0-9]{15,})!\1:id!g'
 }
 
+# Colour codes are for a terminal only.
+no_colours() { LC_ALL=C sed "s/$(printf '\033')\[[0-9;]*m//g"; }
+
 # People can put anything where a log is expected: a link to another file, a second name of one (a hard link), a folder.
 # A shell can't look at a file and write to the same one, so it never writes to a log at all: it makes a new file beside
 # it and gives that the log's name. Renaming replaces the name and never follows it, so nothing behind it is touched even
@@ -284,7 +288,7 @@ first_line() { printf '%sNo names, texts, links or ids\n' "$log_note"; }
 keep_run_log() {
    [ -n "${log:-}" ] && [ -s "$log" ] || return 0
    if [ -n "${dry_run:-}" ]; then
-      { first_line; clean_log <"$log"; } | put_log "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}"
+      { first_line; no_colours <"$log" | clean_log; } | put_log "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}"
       return 0
    fi
    [ -n "${state_dir:-}" ] || return 0
@@ -304,7 +308,7 @@ keep_run_log() {
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
    {
       if [ -s "$kept" ]; then cat "$kept"; else first_line; fi
-      { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log
+      { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | no_colours | clean_log
    } 2>/dev/null | put_log "$kept"
    return 0
 }
@@ -2539,7 +2543,7 @@ brotli_python() {
    echo "setting up a Python venv in $bp_venv for brotli" >&2
    python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
    printf '%s\n' "$BROTLI" >"$bp_venv/brotli.txt" &&
-      "$bp_py" -m pip install --quiet --disable-pip-version-check --only-binary :all: --require-hashes --no-deps -r "$bp_venv/brotli.txt" >&2 ||
+      "$bp_py" -m pip install --quiet --disable-pip-version-check --no-cache-dir --only-binary :all: --require-hashes --no-deps -r "$bp_venv/brotli.txt" >&2 ||
       { echo "could not get Python's brotli module from PyPI" >&2; return 1; }
    printf '%s' "$bp_py"
 }

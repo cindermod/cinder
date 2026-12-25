@@ -856,23 +856,28 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 
 # Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
-# group, and the step, a background job of a script, ignores it. Nothing of the run may be left.
+# group, and the step, a background job of a script, ignores it. Closing the terminal sends SIGHUP. Nothing of the run may be left.
 if command -v pgrep >/dev/null 2>&1; then
-   # its own process group (pgrep -g), with SIGINT as at a terminal (a job of this script has it ignored)
-   CINDER_TEST_SLOW=1 CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$fix/home-linux-empty" \
-      python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setpgid(0, 0); os.execvp("sh", ["sh"] + sys.argv[1:])' \
-      "$script" --dry-run --yes >"$out/linux-ctrl-c.sh.txt" 2>&1 &
-   cc_pid=$!
-   cc_i=0   # until the first download runs
-   while [ $cc_i -lt 300 ] && ! grep -q '^Installing' "$out/linux-ctrl-c.sh.txt"; do sleep 0.1; cc_i=$((cc_i + 1)); done
-   sleep 0.3
-   kill -s INT -- "-$cc_pid" 2>/dev/null
-   wait "$cc_pid"; cc_rc=$?
-   sleep 0.1
-   cc_left=$(pgrep -g "$cc_pid" | tr '\n' ' ')
-   if [ "$cc_rc" = 130 ] && [ -z "$cc_left" ]; then printf 'ok    %-26s exit 130, nothing left running\n' linux-ctrl-c
-   else printf 'FAIL  %-26s exit %s, still running: %s\n' linux-ctrl-c "$cc_rc" "$cc_left"; fail=$((fail + 1)); fi
-   [ -n "$cc_left" ] && kill -KILL $cc_left 2>/dev/null
+   for cc_sig in INT:130:linux-ctrl-c HUP:129:linux-terminal-closed; do
+      cc_name=${cc_sig#*:*:} cc_want=${cc_sig#*:} cc_want=${cc_want%%:*} cc_sig=${cc_sig%%:*}
+      mkdir "$out/$cc_name.tmp"
+      # its own process group (pgrep -g), with the signals as at a terminal (a job of this script has SIGINT ignored)
+      TMPDIR=$out/$cc_name.tmp CINDER_TEST_SLOW=1 CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$fix/home-linux-empty" \
+         python3 -c 'import os, signal, sys; [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGINT, signal.SIGHUP)]; os.setpgid(0, 0); os.execvp("sh", ["sh"] + sys.argv[1:])' \
+         "$script" --dry-run --yes >"$out/$cc_name.sh.txt" 2>&1 &
+      cc_pid=$!
+      cc_i=0   # until the first download runs
+      while [ $cc_i -lt 300 ] && ! grep -q '^Installing' "$out/$cc_name.sh.txt"; do sleep 0.1; cc_i=$((cc_i + 1)); done
+      sleep 0.3
+      kill -s "$cc_sig" -- "-$cc_pid" 2>/dev/null
+      wait "$cc_pid"; cc_rc=$?
+      sleep 0.1
+      cc_left=$(pgrep -g "$cc_pid" | tr '\n' ' ')
+      cc_tmp=$(cd "$out/$cc_name.tmp" && ls -d cinder-install.?????? 2>/dev/null)   # (the log of the dry run stays)
+      if [ "$cc_rc" = "$cc_want" ] && [ -z "$cc_left$cc_tmp" ]; then printf 'ok    %-26s exit %s, nothing left\n' "$cc_name" "$cc_want"
+      else printf 'FAIL  %-26s exit %s, still running: %s, left: %s\n' "$cc_name" "$cc_rc" "$cc_left" "$cc_tmp"; fail=$((fail + 1)); fi
+      [ -n "$cc_left" ] && kill -KILL $cc_left 2>/dev/null
+   done
 fi
 
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
