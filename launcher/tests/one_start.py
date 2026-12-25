@@ -14,11 +14,30 @@ import cinder  # noqa: E402
 SLOW = 180      # seconds: a busy computer can take a minute to start one process
 
 
+def add_line(path, line):
+    """Adds it at the end of a file that other starts add to at the same moment. Windows looks for the end and writes there in two
+    steps, so without the lock one of them writes over the other's line. (The byte that is locked is far behind what anybody reads.)"""
+    import msvcrt
+    end = time.monotonic() + SLOW
+    with open(path, "a", encoding="utf-8") as f:
+        f.seek(1 << 30)
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                assert time.monotonic() < end, "another start never let go of " + path
+                time.sleep(0.002)
+        f.write(line + "\n")
+        f.flush()
+        f.seek(1 << 30)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def child(c):
     """main() with the patcher and the message boxes replaced; what happens is written to c["dir"]."""
     def note(what, *v):
-        with open(os.path.join(c["dir"], what), "a", encoding="utf-8") as f:
-            f.write(json.dumps(v) + "\n")
+        add_line(os.path.join(c["dir"], what), json.dumps(v))
 
     def wait_for(name):
         end = time.monotonic() + SLOW
