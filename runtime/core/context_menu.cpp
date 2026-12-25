@@ -311,7 +311,12 @@ const MenuCache& menu_for(uint64_t message) {
         // "js" is every JS plugin's (core/js.cpp), which looks at each one itself.
         if (p.source != "debug" && p.source != "js" && !cinder_plugin_enabled(p.plugin.c_str(), false)) continue;
         try { p.fn(t_menu.menu); }
-        catch (...) { vp_log("menu: patch of %s threw", p.plugin.c_str()); }
+        catch (...) {
+#ifdef __linux__
+            cinder_exception_stopped(__builtin_return_address(0));   // a panic of Phoenix's
+#endif
+            vp_log("menu: patch of %s threw", p.plugin.c_str());
+        }
     }
     t_menu.hide.insert(t_menu.menu.hide.begin(), t_menu.menu.hide.end());
     return t_menu;

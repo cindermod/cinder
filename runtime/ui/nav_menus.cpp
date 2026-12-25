@@ -165,7 +165,13 @@ const std::vector<Item>& items_for(const Ctx& c) {
         if (!cinder_plugin_enabled(plugin.c_str(), false)) continue;
         std::vector<MenuItem> add;
         try { patch(c.nav, c.a, c.b, add); }
-        catch (...) { vp_log("menus: patch of %s threw", plugin.c_str()); continue; }
+        catch (...) {
+#ifdef __linux__
+            cinder_exception_stopped(__builtin_return_address(0));   // a panic of Phoenix's
+#endif
+            vp_log("menus: patch of %s threw", plugin.c_str());
+            continue;
+        }
         for (MenuItem& m : add) {
             Item item{plugin, m.id, m.label, m.icon, m.danger, nullptr};
             item.disabled = m.disabled;
