@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 
 import build_coverage
 import handbook
@@ -233,6 +234,7 @@ def build():
     for key, obj in [('content', data), ('chapters', docs), ('authors', authors),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
+    subprocess.run(['node', HERE / 'docs/build.mjs', dest], check=True)   # the plugin reference, /docs
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
 
 

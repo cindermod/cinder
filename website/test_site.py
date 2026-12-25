@@ -10,7 +10,7 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import PreviewCheck, check_names, check_release, check_systems
+from check_export import PreviewCheck, check_names, check_release, check_systems, is_docs_link
 
 
 class SiteTests(unittest.TestCase):
@@ -65,6 +65,13 @@ class SiteTests(unittest.TestCase):
             other = only['linux' if system == 'mac' else 'mac'][0]
             with self.assertRaisesRegex(ValueError, 'not out'):
                 check_systems('install.html', other, plan)
+
+    def test_links_of_the_plugin_reference(self):
+        blob = 'https://github.com/cindermod/cinder/blob/main/'
+        for link in (blob + 'docs/themes.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
+            self.assertTrue(is_docs_link(link), link)
+        for link in (blob + 'docs/no-such-file.md', blob + '../x', blob + '/etc/hosts', 'https://example.org/', 'http://github.com/cindermod/cinder/issues'):
+            self.assertFalse(is_docs_link(link), link)
 
     def test_unfinished_parts_are_counted(self):
         page = PreviewCheck()

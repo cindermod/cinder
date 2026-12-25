@@ -10,6 +10,7 @@ export const pages = {
   'dev-native': 'Native code',
   'dev-platforms': 'Platforms',
   'dev-testing': 'Testing',
+  docs: 'Docs',
   security: 'Security',
   project: 'About',
   install: 'Install',
