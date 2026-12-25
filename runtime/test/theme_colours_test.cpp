@@ -1,0 +1,160 @@
+// ui/themes.cpp: the colours of the theme on screen for plugins (themes_look, themes_colour), without Phoenix. They are those
+// Discord draws with, the listeners hear of each change once, and a theme that can't be read gives none.
+// Phoenix's functions, MinHook and the UI thread's queue are stand-ins.
+// Run from runtime/: sh test/theme_colours_test.sh, or test\theme_colours_test.cmd
+#include "ui/themes.cpp"
+#include <cstdio>
+
+static int g_checks = 0, g_failed = 0;
+static const char* g_case = "";
+static void check(bool ok, const char* what) {
+    g_checks++;
+    if (!ok) { g_failed++; printf("FAIL %s: %s\n", g_case, what); }
+}
+
+// ---- Phoenix: four built-in themes, the current one, and what resolves it
+struct Def { alignas(16) uint8_t b[0xd00]; };
+struct alignas(16) Held { uint64_t count, pad; uint32_t t[200]; };
+struct Mana { uint64_t def_tag; uint8_t* def; uint64_t tag; uint8_t* table; };
+static Def g_defs[4];
+static Held g_arcs[64];
+static int g_arc_n = 0;
+static Mana g_mana;
+static bool g_gradient = false;
+static int g_currents = 0;   // how often Discord was asked for its theme
+static uint8_t* fake_current(void*) { g_currents++; return (uint8_t*)&g_mana; }
+static uint8_t* fake_builtin(uint32_t id) { return g_defs[id].b; }
+static uint64_t* fake_resolve(uint64_t* out, uint8_t* theme) {
+    uint8_t* def = ((Mana*)theme)->def;
+    out[0] = 0; out[1] = (uint64_t)(def + 0x60);
+    if (g_gradient) {
+        Held& a = g_arcs[g_arc_n++ % 64];
+        a.count = 1;
+        memcpy(a.t, def + 0x60, sizeof a.t);
+        a.t[5] ^= 0x01010100;   // a colour is mixed in
+        out[0] = 2; out[1] = (uint64_t)&a;
+    }
+    return out;
+}
+static void fake_app(void*) {}
+static std::string g_blob;
+
+// ---- what themes.cpp calls
+void vp_log(const char*, ...) {}
+uint8_t* cinder_symbol_opt(const char* n) {
+    std::string s = n;
+    return s == "theme_current" ? (uint8_t*)&fake_current : s == "theme_resolve" ? (uint8_t*)&fake_resolve : s == "theme_rebuild_derived" ? (uint8_t*)&fake_app :
+           s == "app_refresh_windows" ? (uint8_t*)&fake_app : s == "theme_builtin" ? (uint8_t*)&fake_builtin : s == "theme_tokens_json" ? (uint8_t*)g_blob.data() : nullptr;
+}
+int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
+nlohmann::json cinder_setting(const char*, const char*) { return nullptr; }
+bool cinder_setting_set(const char*, const char*, const nlohmann::json&) { return true; }
+std::wstring native_page_cinder_dir() { return {}; }   // no folder of theme files
+void native_page_request_redraw() {}
+static Resolve g_detour = nullptr;
+MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) { g_detour = (Resolve)detour; *orig = target; return MH_OK; }
+MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
+const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
+static std::vector<std::function<void(const void*, void*, void*)>> g_queue;
+bool modal_run_ui(std::function<void(const void*, void*, void*)> fn) { g_queue.push_back(std::move(fn)); return true; }
+
+// ---- the test
+constexpr int kColor = 7, kBorder = 59, kText = 199;   // some colours' places
+constexpr uint32_t kMine = 0x112233ff;
+static uint32_t own(int b, int i) { return 0x40000000u | (uint32_t)(b << 20 | i << 8) | 0xff; }
+static int g_app = 0, g_told = 0;
+static uint32_t seen(const char* name) { uint32_t c = 0; return themes_colour(name, &c) ? c : 0; }
+static void reset(const char* name, bool gradient, bool theme_on) {
+    g_case = name;
+    g_tables.clear(); g_tokens.clear(); g_token_idx.clear(); g_header.clear(); g_plugin_over.clear();
+    g_screen = nullptr; g_ready = false; g_start = S_LOOK; g_builtins_done = false; g_sure = 0; g_detour = nullptr; g_resolve_orig = nullptr;
+    g_look = true; g_seen.clear(); g_told = 0; g_queue.clear(); g_gradient = gradient;
+    for (int b = 0; b < 4; b++) {
+        for (int i = 0; i < 200; i++) ((uint32_t*)(g_defs[b].b + 0x60))[i] = own(b, i);
+        g_defs[b].b[0xc24] = (uint8_t)b;
+    }
+    g_mana = {0, g_defs[3].b, 0, nullptr};   // "darker"
+    if (theme_on) g_plugin_over["a"][0] = {{kColor, kMine}};
+}
+// Discord makes its theme: through the hook if it is in.
+static void discord() {
+    uint64_t out[5] = {};
+    (g_detour ? g_detour : &fake_resolve)(out, (uint8_t*)&g_mana);
+    g_mana.tag = out[0]; g_mana.table = (uint8_t*)out[1];
+}
+static void between_frames() { auto q = std::move(g_queue); g_queue.clear(); for (auto& f : q) f(nullptr, &g_app, nullptr); }
+static void frame() { between_frames(); themes_look(&g_app); themes_first_frame(&g_app); }
+static uint32_t shown(int i) { return table_of(g_mana.tag, g_mana.table)[i]; }
+
+int main() {
+#ifdef __linux__
+    cinder_fault_handler_install();
+#endif
+    g_blob = "{\"colors\": {";
+    for (int i = 0; i < 200; i++) {
+        char name[32], b[80];
+        snprintf(name, sizeof name, "%c-%03d", i < kBorder ? 'a' : 'n', i);   // sorted, as Discord's
+        const char* n = i == kBorder ? "border-normal" : i == kText ? "text-default" : name;
+        snprintf(b, sizeof b, "%s\"%s\": \"#%06x\"", i ? ", " : "", n, own(0, i) >> 8);
+        g_blob += b;
+    }
+    g_blob += "}}";
+
+    themes_on_colours([] { g_told++; });
+    themes_on_colours([] {});
+    for (bool hook_first : {true, false})
+        for (bool gradient : {false, true}) {
+            reset(hook_first ? gradient ? "hook first, gradient" : "hook first" : gradient ? "Discord first, gradient" : "Discord first", gradient, true);
+            check(!seen("text-default"), "no colours before the start");
+            if (hook_first) { themes_init(nullptr); discord(); } else { discord(); themes_init(nullptr); }
+            check(themes_ready(), "(themes work)");
+            check(!seen("text-default") && !g_told, "none before a frame");
+            frame();
+            check(seen("text-default") == shown(kText) && seen("a-007") == shown(kColor), "with the first frame: Discord's");
+            check(seen("a-007") == kMine, "and what Cinder changed in them");
+            check(seen("text-normal") == shown(kText) && seen("text-primary") == shown(kText) && seen("background-modifier-accent") == shown(kBorder),
+                  "older names and those of the web client");
+            check(!seen("no-such-colour") && !seen("") && !seen("--text-default"), "none for a name nobody knows");
+            frame(); frame();   // the start is over, with its repaint
+            const int told = g_told, asked = g_currents;
+            check(told >= 1 && told <= 2, "told");
+            for (int i = 0; i < 100; i++) frame();
+            check(g_told == told && g_currents == asked, "nothing happened: not told, and Discord isn't even asked");
+
+            discord(); frame();
+            check(g_told == told, "the same theme made again: looked at, not told");
+            g_mana.def = g_defs[1].b; discord();
+            check(seen("text-default") == own(3, kText), "(nothing in the middle of a switch)");
+            themes_look(&g_app);
+            check(seen("text-default") == own(1, kText) && seen("a-007") == own(1, kColor) && g_told == told + 1, "light: there before the next frame, told once");
+            themes_set_plugin_colors("b", {}, {{"text-default", 0x778899ff}});
+            frame(); frame();
+            check(seen("text-default") == 0x778899ff && g_told == told + 2, "a theme's colour goes in");
+            themes_set_plugin_colors("b", {}, {});
+            frame(); frame();
+            check(seen("text-default") == own(1, kText) && g_told == told + 3, "and out");
+            themes_look(nullptr);
+        }
+
+    for (bool gradient : {false, true}) {
+        reset("the tables lie elsewhere", gradient, true);
+        for (auto& d : g_defs) memmove(d.b + 0x64, d.b + 0x60, 199 * 4);
+        themes_init(nullptr); discord(); frame(); frame();
+        check(!seen("text-default") && !seen("a-007") && !g_told, "no colours, nobody told");
+    }
+    reset("a handle nobody knows", false, false);
+    themes_init(nullptr); discord(); frame(); frame();
+    const uint32_t before = seen("text-default");
+    const int told = g_told;
+    g_mana.tag = 7; g_look = true;
+    themes_look(&g_app);
+    check(before && seen("text-default") == before && g_told == told, "the colours stay as they were");
+    reset("a theme that can't be read", false, false);
+    themes_init(nullptr); discord();
+    g_mana.table = (uint8_t*)8;
+    themes_look(&g_app);
+    check(!seen("text-default") && !g_told, "no crash and no colours");
+
+    printf("theme_colours_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed != 0;
+}
