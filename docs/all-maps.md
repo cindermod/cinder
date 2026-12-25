@@ -31,7 +31,7 @@ Builds nobody has a map for come first, then the systems most people use. One fa
 | Target | Map | Cinder runs there |
 | --- | --- | --- |
 | Windows x64 | yes | yes |
-| Linux x64 | yes, with `cinder-scan` (or the slow Python scan) | yes |
+| Linux x64 | yes, with `cinder-scan` ([what the machine needs](#what-the-machine-needs)) | yes |
 | Mac arm64 | yes | yes |
 | Windows arm64 | yes | not yet |
 | Mac x64 | not yet: its scan is in [#261](https://github.com/cindermod/cinder/pull/261) | not yet |
@@ -119,11 +119,13 @@ python tools/allmaps.py doctor --install    # offers to get it, one question eac
 ```
 
 - Python 3.11 or newer, `brotli` 1.2 or newer, and the packages in `patcher/requirements-scan.txt`.
-- For Linux maps `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`, from the same source as this checkout (another one is passed over). Without it the Python scan runs, which takes minutes and more than 2 GB.
+- For Linux maps `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`, from the same source as this checkout (another one is passed over). Without it no Linux map is made: the table says "this machine lacks something", and the other targets go on.
+- To get it, run `doctor --install`, or `cargo build --release --locked` in `scanner/`. Both need Rust ([rustup.rs](https://rustup.rs)) and a C compiler. Build it again when `scanner/` changed, for example after an update of the checkout.
 - `doctor --install` installs Python packages for your user only, and builds `cinder-scan` when Rust is there. It never asks for admin rights.
+- `doctor` counts everything for all targets. It ends with exit code 1 when `cinder-scan` or a package isn't there, also if you want only some of the maps.
 
-**Memory decides how many scans run at once.** A scan begins when what it needs fits beside the others, with 700 MB to spare. What it needs is what the same kind of scan took on this machine before, with the same scanner (`cinder-scan` or Python). One scan always runs, also with little memory, and the script says when that will be slow. `--jobs N` sets an upper limit.
+**Memory decides how many scans run at once.** A scan begins when what it needs fits beside the others, with 700 MB to spare. What it needs is what the same kind of scan took on this machine before. For the first one the script has a number of its own: about 0.8 GB for Linux, 2 to 2.5 GB for the others. One scan always runs, also with little memory, and the script says when that will be slow. `--jobs N` sets an upper limit.
 
-It runs on Windows, Linux and macOS, and every target can be made on every one of them.
+It runs on Windows, Linux and macOS, and every target can be made on every one of them, Linux ones with a `cinder-scan` built there.
 
 Tests: `tools/test_allmaps.py`, with a made-up feed and made-up scans, and `tools/test_unpack_limits.py`, with hostile packages.

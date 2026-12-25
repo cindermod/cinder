@@ -68,6 +68,26 @@ def test_a_run_leaves_unsigned_maps(tmp_path):
     assert len(s["waiting"]) == 2 and s["problems"] == []
 
 
+def test_a_missing_cinder_scan_is_a_problem(tmp_path, monkeypatch):
+    """Nobody watches the job: without its Linux maps the run must not look like a good one. A build that no
+    machine can scan is none."""
+    linux = mapjob.mp.mapplatforms.PLATFORMS["linux"]
+    monkeypatch.setattr(type(linux), "native", lambda self: (None, "no cinder-scan on PATH"))
+    builds = [{"channel": "stable", "platform": "linux", "arch": a, "build": "2.0.1"} for a in ("x64", "arm64")]
+
+    def run(*arches):
+        return mapjob.run(str(tmp_path / "job"), "0.39.0", platforms=("linux",), fetch=lambda out, work, channels, cinder_min, platforms: mapjob.mp.fetch(
+            out, work, channels, cinder_min, lambda *a: ([b for b in builds if b["arch"] in arches], []), lambda *a: 1 / 0, platforms=platforms))
+    assert run("x64", "arm64")[0] == 1
+    assert "doctor --install" in last_run(tmp_path / "job")["targets"]["stable-linux-x64-2.0.1.json"]
+    assert run("arm64")[0] == 0
+    m = a_map("2.0.1", "verified-static")
+    m["discord"]["platform"] = "linux"
+    (tmp_path / "job" / "maps" / "stable-linux-x64-2.0.1.json").write_text(json.dumps(m))
+    assert run("x64")[0] == 0                                # nothing is missing: its map was made before
+    assert last_run(tmp_path / "job")["targets"] == {"stable-linux-x64-2.0.1.json": "has a map already"}
+
+
 def test_it_does_not_run_as_somebody_with_the_key(tmp_path, monkeypatch):
     root, key, logged = str(tmp_path / "job"), tmp_path / "key", []
     fetch = lambda *a, **k: 1 / 0                            # noqa: E731

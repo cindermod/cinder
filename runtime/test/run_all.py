@@ -28,7 +28,7 @@ RUN = {T + n for n in """
     arm64_reasons_test broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test fetch_policy_test
     fetch_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
-    oneko_test page_parts_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
+    oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
     sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_table_test token_guard_test tree_window_test typing_runs_test user_plugins_test
 """.split()}
 # Only with --vm, and why.
@@ -81,9 +81,10 @@ ELSEWHERE = {T + n for n in """
     entity_slot_test frame_wake_test ui_task_test
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
-    a11y_text_test
+    a11y_text_test card_colors_test rail_heights_test
     open_channel_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
+    file_writer_test log_queue_test no_throw_test settings_slow_test text_pool_test theme_files_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
 NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp",
