@@ -20,7 +20,7 @@ const RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/';
 const long = `# Long\n\nThe beginning.\n\n${Array.from({ length: 40 }, (_, i) => `## Part ${i}\n\n${'Many words. '.repeat(100)}`).join('\n\n')}`;
 const made = (more = {}) =>
   make({
-    read: (file) => (file === 'docs/themes.md' ? '# Themes\n\nColours, see [install](install.md#start) and [here](#two).\n\n## Two\n\nText.\n' : file === 'docs/long.md' ? long : read(file)),
+    read: (file) => (file === 'docs/colours.md' ? '# Themes\n\nColours, see [install](install.md#start) and [here](#two).\n\n## Two\n\nText.\n' : file === 'docs/long.md' ? long : read(file)),
     pages: {
       '': { address: '/docs', html: '<h1>Plugin reference</h1><p>Look things up.</p>' },
       data: {
@@ -39,7 +39,7 @@ const made = (more = {}) =>
     folders: { Wave: 'wave', ReadAloud: 'readAloud' },
     release: { released: true, version: '1.0.0', systems: ['windows'] },
     agents: '# Cinder for AI agents\n\nRead this.\n\n## Out of scope\n\nTokens.\n',
-    guides: ['docs/themes.md', 'docs/long.md', 'docs/plugin-status.md'],
+    guides: ['docs/colours.md', 'docs/long.md', 'docs/plugin-status.md'],
     ...more,
   });
 const data = made();
@@ -65,12 +65,12 @@ test('the page as Markdown', () => {
 });
 
 test('the data has the pages, and nothing it shouldn’t', () => {
-  assert.deepEqual(data.docs.map(({ name }) => name), ['docs', 'docs-data', 'dev-events', 'agents', 'themes', 'long']);
-  assert.match(data.docs[4].text, new RegExp(`\\(${RAW}docs/install.md#start\\) and \\[here\\]\\(${RAW}docs/themes.md#two\\)`));
+  assert.deepEqual(data.docs.map(({ name }) => name), ['docs', 'docs-data', 'dev-events', 'agents', 'colours', 'long']);
+  assert.match(data.docs[4].text, new RegExp(`\\(${RAW}docs/install.md#start\\) and \\[here\\]\\(${RAW}docs/colours.md#two\\)`));
   assert.equal(data.plugins[1].source, 'https://github.com/cindermod/cinder/tree/v1.0.0/runtime/plugins/readAloud');
   assert.doesNotMatch(JSON.stringify(data), /"a1"|"b2"|Chapters/);
   assert.match(full(data), /^# All of Cinder's docs in one file[^]*From https:\/\/cinder\.inimi\.dev\/docs-data\n\n# Events/);
-  assert.throws(() => made({ guides: ['docs/themes.md', 'website/themes.md'], read: () => '# T\n' }), /Two docs/);
+  assert.throws(() => made({ guides: ['docs/colours.md', 'website/colours.md'], read: () => '# T\n' }), /Two docs/);
 });
 
 test('the example of start_here is complete and passes Cinder’s own check', { timeout: 120000 }, () => {
@@ -111,13 +111,13 @@ test('the tools ask for plain texts only', () => {
 
 test('search_docs and read_doc', () => {
   assert.match(able.search_docs({ query: 'sends a thing' }, open), /name "docs-data", section "sendThing - from the next version"/);
-  assert.throws(() => able.search_docs({ query: 'zebra' }, open), /Nothing matches these words[^]*- themes: Themes/);
+  assert.throws(() => able.search_docs({ query: 'zebra' }, open), /Nothing matches these words[^]*- colours: Themes/);
   assert.throws(() => able.search_docs({ query: '?!' }, open), /any words/);
   assert.match(able.read_doc({ name: 'Themes' }, open), /^From https:\/\/raw[^]*# Themes/);
   assert.match(able.read_doc({ name: 'agents', section: '## out of scope' }, open), /Tokens\.$/);
   assert.throws(() => able.read_doc({ name: '../../etc/passwd' }, open), /no page with this name[^]*- docs-data: Events/);
   assert.throws(() => able.read_doc({ name: '__proto__' }, open), /no page/);
-  assert.throws(() => able.read_doc({ name: 'themes', section: 'Two things' }, open), /Did you mean Two\?/);
+  assert.throws(() => able.read_doc({ name: 'colours', section: 'Two things' }, open), /Did you mean Two\?/);
   const text = able.read_doc({ name: 'long' }, open);
   assert.match(text, /This page is long[^]*- Part 39[^]*The beginning/);
   assert.ok(text.length < 10000);
@@ -149,7 +149,7 @@ test('what the owner hides isn’t here, and their own words are', () => {
   assert.throws(() => able.read_doc({ name: 'docs-data' }, site), (error) => !/docs-data:/.test(error.message));
   assert.throws(() => able.search_docs({ query: 'thing' }, site), /Nothing matches/);
   assert.throws(() => able.get_api({ name: 'flux' }, site), /isn’t available/);
-  assert.match(able.read_doc({ name: 'themes' }, site), /Colours/);
+  assert.match(able.read_doc({ name: 'colours' }, site), /Colours/);
   assert.throws(() => able.list_plugins({}, { ...open, pages: new Set(['library']) }), /None of Cinder’s plugins/);
 });
 
