@@ -204,23 +204,30 @@ static void* utf8_hook(void* out, const uint8_t* ptr, size_t len) {
 
 // Both gateway parse paths through from_utf8's GOT slot (symbol gateway_utf8_got: the slot, its
 // "head" the bytes it holds, i.e. from_utf8's rva) and the two call sites' return addresses.
-static void utf8_install(uint8_t* exe) {
-    static bool done = false;
-    if (done) return;
+static bool utf8_install(uint8_t* exe) {   // whether it is in; tried once
+    static bool done = false, ok = false;
+    if (done) return ok;
     done = true;
+    auto off = [](const char* why) {
+        vp_log("hook gateway_utf8: %s", why);
+        cinder_health("hook", "gateway_utf8", false, why);
+        return false;
+    };
     uint8_t* slot = cinder_symbol_unchecked("gateway_utf8_got");
     uint8_t* ra = cinder_symbol_opt("gateway_utf8_ret_a");
     uint8_t* rb = cinder_symbol_opt("gateway_utf8_ret_b");
     std::string head = cinder_symbol_head("gateway_utf8_got");
-    if (!slot || !ra || !rb || head.size() < 16) { vp_log("hook gateway_utf8: not in symbol map or bytes changed"); return; }
+    if (!slot || !ra || !rb || head.size() < 16) return off("not in symbol map or bytes changed");
     uint64_t want = __builtin_bswap64(strtoull(head.substr(0, 16).c_str(), nullptr, 16));   // little-endian rva
     void** p = (void**)slot;
-    if ((uint8_t*)*p != exe + want) { vp_log("hook gateway_utf8: GOT slot does not hold from_utf8, skipped"); return; }
+    if ((uint8_t*)*p != exe + want) return off("GOT slot does not hold from_utf8, skipped");
     extern bool cinder_got_swap(void** slot, void* value, void** old);
     g_utf8_ret_a = ra; g_utf8_ret_b = rb;
     g_utf8_orig = (gateway_parse_t)*p;
-    bool ok = cinder_got_swap(p, (void*)&utf8_hook, (void**)&g_utf8_orig);
+    ok = cinder_got_swap(p, (void*)&utf8_hook, (void**)&g_utf8_orig);
     vp_log("hook gateway_utf8 @ +%#llx: %s (a GOT slot)", (unsigned long long)(slot - exe), ok ? "MH_OK" : "FAILED");
+    cinder_health("hook", "gateway_utf8", ok, ok ? "" : "its GOT slot can't be written");
+    return ok;
 }
 #endif
 
@@ -566,20 +573,32 @@ static bool hooks_allowed() {
 static void session_hooks(const std::filesystem::path& dir) {
     if (dir.empty()) return;
     const uint64_t t0 = plat::now_ms();
+    // One that fails (no thread to be had for the settings' backup) doesn't keep the others from being done: vp_main doesn't
+    // do them again, and hooks mustn't go in without the list of those that are off.
+    auto step = [](const char* what, auto&& run) {
+        try { run(); }
+        catch (const std::exception& e) { vp_log("start: %s: %s", what, e.what()); }
+        catch (...) { vp_log("start: %s: failed", what); }
+    };
     cinder_js_expect();
-    cinder_settings_init(dir / "settings.json");
-    msglog_open(dir / "msglog.jsonl");
-    { extern void crashlog_install(); crashlog_install(); }   // before the hooks: a crash in one leaves its trace
+    step("settings", [&] { cinder_settings_init(dir / "settings.json"); });
+    step("message log", [&] { msglog_open(dir / "msglog.jsonl"); });
+    extern void crashlog_install();
+    crashlog_install();   // before the hooks: a crash in one leaves its trace
     vp_log("vpcore: crash log on");
     cinder_broken_apply(dir);   // (load_map_early read the map)
     if (!hooks_allowed()) return;
-    utf8_install(cinder_exe_lo());
+    bool in = false;
+    int out = 0;
+    step("incoming events", [&] { in = utf8_install(cinder_exe_lo()); });
     cinder_hooks_begin("session");
-    gateway_out_install();
-    cinder_hooks_apply();
+    step("outgoing events", [] { gateway_out_install(); });
+    step("outgoing events", [&] { out = cinder_hooks_apply(); });
     const uint64_t t1 = plat::now_ms();
     cinder_gateway_hooks_in(t1);
-    vp_log("hooks: Discord's session is hooked before its main() runs, in %llu ms", (unsigned long long)(t1 - t0));
+    if (in && out == 2) vp_log("hooks: Discord's session is hooked before its main() runs, in %llu ms", (unsigned long long)(t1 - t0));
+    else vp_log("hooks: Discord's session is NOT hooked as it should be (what it gets: %s, what it sends: %s; %llu ms): the lines above say why",
+                in ? "yes" : "no", out == 2 ? "yes" : "no", (unsigned long long)(t1 - t0));
 }
 #endif
 
@@ -883,8 +902,7 @@ void cinder_linux_start_main() {
     if (!g_start_main) return;
     g_start_main = false;
     g_started_ms = plat::now_ms();
-    // An exception that leaves a constructor ends Discord before it began. What isn't hooked then, vp_main hooks.
-    try { session_hooks(linux_data_dir()); }
+    try { session_hooks(linux_data_dir()); }   // (an exception that leaves a constructor ends Discord before it began)
     catch (...) { vp_log("hooks: Discord's session couldn't be hooked before its main(), Cinder's thread goes on with it"); }
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);

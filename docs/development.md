@@ -168,8 +168,9 @@ uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash
 
 What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. The
 plugins are loaded and started after that, on a thread of Cinder's. The events that carry the account's data (`READY`,
-`INITIAL_GUILD`) wait up to 10 seconds for them; others that come earlier are kept (up to 64 MB) and handed on in order.
-`gateway: READY MISSED` in `cindercore.log` means that the hooks didn't go in; the lines above it say why.
+`INITIAL_GUILD`) wait 10 seconds for them, and on a very busy computer some more until the plugin that is starting then is
+done; others that come earlier are kept (up to 64 MB) and handed on in order. When these hooks can't go in, `cindercore.log`
+says that Discord's session is `NOT hooked`, the lines above it say why, and `cinder --status` names what is missing.
 
 A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
 seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the
