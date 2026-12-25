@@ -17,6 +17,10 @@ LEFT = [("Discord.lnk", "Access is denied")]
 def pc(tmp_path, monkeypatch):
     """did: what happened, in its order. left: what open_app_again gives back, or raises. during: while it looks."""
     class PC:
+        did: list
+        logged: list
+        paths: updater.Paths
+        start: object
         left, refuse, open, during = [], False, False, staticmethod(lambda: None)
     pc = PC()
     pc.did, pc.logged, pc.paths = [], [], updater.Paths(str(tmp_path / "Home"))
