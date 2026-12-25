@@ -380,6 +380,17 @@ def test_undo_keeps_what_it_could_not_undo():
         assert os.listdir(h.root) == [] and "the user's own" in open(os.path.join(blocked, "discord")).read()
 
 
+def test_what_a_power_cut_left_beside_the_launcher_goes_with_it():
+    with temp_home() as h:
+        fake_install(h, checkout=False)
+        launcher = linux.launcher_path(linux.load_conf(h.root))
+        folder = os.path.dirname(launcher)
+        for n in (".cinder.ab_d3fgh.cinder-new", ".cinder.mine.cinder-new"):
+            write(os.path.join(folder, n), "")
+        assert linux.uninstall(h.root, purge=False, force=True) == 0
+        assert os.listdir(folder) == [".cinder.mine.cinder-new"]
+
+
 def test_temp_home_is_home_on_windows_too():
     """expanduser("~") is the temp home with Windows' rules too (USERPROFILE), so a run there never
     writes into the real home."""
