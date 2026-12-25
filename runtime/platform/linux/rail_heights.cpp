@@ -6,6 +6,7 @@
 // So the first render of the server list with another part has the list forget its heights, as Discord does when the
 // density setting changes (scanner/src/finders/rail.rs): rail_render(out, RailView, window, cx) runs before the list
 // measures, and rail_remeasure(&RailView.list) forgets them. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
+// cx is the RailView's Context, which says which view a changed part has to be drawn in.
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -17,6 +18,7 @@
 #include "json.hpp"
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
+void modal_redraw_note_rail(const void* cx);                                      // ui/modal.cpp
 
 namespace {
 
@@ -41,6 +43,7 @@ bool forget_heights(uint8_t* list) {
 }
 
 void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
+    modal_redraw_note_rail(cx);
     if (!g_failed) {
         auto part = ui_inject_slot("serverlist-above");
         if (part != g_measured && forget_heights(rail + g_list)) g_measured = std::move(part);

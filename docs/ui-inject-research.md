@@ -363,6 +363,10 @@ login then changes nothing in it, so it did not show at every start.
 `rail_render` (RailView's render, before the list measures) compares the slot with the one the heights are from, and
 calls `rail_remeasure` on the list at `rail_list` when it is another. Nothing is measured again otherwise.
 
+A change of the slot has to notify the RailView: gpui draws the view again as it was when only a whole frame is forced, so
+a new text showed up with the next hover over the list or the next thing that Discord changed there. Its id is in the
+`Context` that `rail_render` gets, after the App pointer.
+
 | | 2.0.101686 | 2.0.101989 |
 |---|---|---|
 | rail_render | 0xc879545 | 0xca82a37 |

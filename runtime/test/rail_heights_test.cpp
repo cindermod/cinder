@@ -29,6 +29,8 @@ int64_t cinder_field_opt(const char*, int64_t absent) { return g_have ? g_offset
 uint8_t* cinder_symbol_opt(const char* name) { return !g_have ? nullptr : strcmp(name, "rail_remeasure") ? &g_byte : (uint8_t*)&phoenix_remeasure; }
 bool cinder_hook(const char*, void* detour, void** original) { g_detour = detour; *original = (void*)&phoenix_render; return true; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return name == "serverlist-above" ? g_part : nullptr; }
+static const void* g_noted = nullptr;
+void modal_redraw_note_rail(const void* cx) { g_noted = cx; }
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
 
@@ -50,6 +52,7 @@ int main() {
     auto render = [&] { return ((RailRender)g_detour)(&out, rail, (void*)2, (void*)3); };
 
     check("Phoenix's render gets its arguments and answers", render() == &out && g_rail_seen == rail);
+    check("the view that draws a changed part is known", g_noted == (void*)3);
     check("no part: nothing is measured again", h.home == 40 && g_remeasures == 0);
     g_part = std::make_shared<const nlohmann::json>(nlohmann::json{{"type", "div"}});
     g_real = 63;
