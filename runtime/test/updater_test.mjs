@@ -141,7 +141,10 @@ let t = U.tell(mk({ state: "staged", latest: "0.5.0" }), {});
 check("staged: a Restart notice", [t.notice?.button, t.notice?.action], ["Restart now", "restart"]);
 check("staged, windows: says when it installs", t.notice?.text, "Cinder 0.5.0 is ready. You don’t need to do anything: it installs when you close Discord.");
 check("staged, linux: says when it installs there", U.tell(mk({ state: "staged", latest: "0.5.0" }, lx), {}).notice?.text,
-    "Cinder 0.5.0 is ready. It installs the next time Discord starts.");
+    "Cinder 0.5.0 is ready. You don’t need to do anything: it installs the next time Discord starts.");
+check("... where to read what is new, and by itself only when it is", [U.tell(mk({ state: "staged", latest: "0.5.0", notes: "- one" }, lx), {}), U.tell(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify", ...lx }), {})]
+    .map(x => [x.notice.text, x.notice.quiet]), [["Cinder 0.5.0 is ready. You don’t need to do anything: it installs the next time Discord starts. What’s new: Plugins → Updater.", true],
+    ["Cinder 0.5.0 is ready. Click Restart now to install it.", false]]);
 const again = (state, mode = "notify") => !!U.tell(mk({ state: "staged", latest: "0.5.0", ...state }, { mode }), { notice: "staged|0.5.0" }).notice;
 check("staged, not agreed to: only once", again({}), false);
 check("staged and agreed to, linux: only once", !!U.tell(mk({ state: "staged", latest: "0.5.0", wanted: true }, lx), { notice: "staged|0.5.0" }).notice, false);
@@ -149,7 +152,7 @@ check("staged and agreed to, or automatic: only once, too", [again({}, "auto"), 
 check("... another build of it is told", again({ latest_build: "0.5.0+new" }, "auto"), true);
 const whatsNew = (state, extra) => / What’s new: Plugins → Updater\.$/.test(U.tell(mk({ state: "staged", latest: "0.5.0", ...state }, extra), {}).notice.text);
 check("staged: says where the changelog is, when there is one and the page shows it", [whatsNew({ notes: "- one" }), whatsNew({}), whatsNew({ notes: "- one" }, { pagesReady: false }), whatsNew({ notes: "- one" }, lx)],
-    [true, false, false, false]);
+    [true, false, false, true]);
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
 check("available, notify mode: Update now notice", [t.notice?.button, t.notice?.action], ["Update now", "install"]);
@@ -223,6 +226,11 @@ check("page: the switch sets launcher.json's updates", calls, [["mode", "auto"]]
 info = mk({ state: "idle" }, { installed: false });
 all = text(page() ?? {});
 check("page: a dev build says so, no buttons", [all.includes("development build"), nodes(page()).some(x => x.click && /Check|Update|Restart/.test(text(x)))], [true, false]);
+const says = extra => { info = mk({ state: "idle" }, extra); return text(page() ?? {}); };
+const WINDOWS = "install them when you close Discord.", LINUX = "install them the next time Discord starts.", TOO = "If Cinder downloaded your Discord, the same goes for its new versions";
+check("page: the switch says when updates go in, and on Linux that Cinder's copy of Discord is renewed too",
+    [says({}), says(lx)].map(all => [WINDOWS, LINUX, TOO, "With this off, Cinder tells you"].map(x => all.includes(x))), [[true, false, false, true], [false, true, true, true]]);
+check("page: and off, neither", says({ mode: "off", ...lx }).includes("Updates are off in launcher.json"), true);
 C.settingsExpanded("Updater", false);
 
 // round 2: wording of the ready notice, no endless spinner, the notification click
@@ -341,8 +349,8 @@ check("... and both once", shown.length, 2);
 
 const line = (extra, seen = {}, state = { state: "idle" }) => U.tell(mk(state, extra), seen).line;
 check("the line: not for a mode the user chose, not twice, not where updates ask first",
-    [line({ chosen: false }), line({ chosen: true }), line({}), line({ chosen: false }, { auto: true }), line({ mode: "notify", chosen: false, ...lx }), line({ chosen: false, installed: false })],
-    [LINE, undefined, undefined, undefined, undefined, undefined]);
+    [line({ chosen: false }), line({ chosen: true }), line({}), line({ chosen: false }, { auto: true }), line({ mode: "notify", chosen: false, ...lx }), line({ chosen: false, installed: false }), line({ chosen: false, ...lx })],
+    [LINE, undefined, undefined, undefined, undefined, undefined, LINE]);
 check("the line without the settings pages: where to change it", line({ chosen: false, pagesReady: false }),
     'Cinder now updates by itself. You can change that with "updates": "notify" in launcher.json.');
 {
