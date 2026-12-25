@@ -73,14 +73,15 @@ pub fn icon_names(s: &Scan) -> R<u64> {
 }
 
 /// The settings sidebar's sub-entries, `(out: rdi, state: rsi, page: dl, window: rcx, cx: r8) -> out`, an Option: the
-/// one function that names Developer Options' own list. Older builds list no sub-entries (Absent). It has to begin with
+/// one function that names both Developer Options' own list and Appearance's (since 2.0.102218 the views of these pages
+/// name their list too). Older builds list no sub-entries (Absent). It has to begin with
 /// `movzx eax, dl; dec eax; cmp eax, <last page - 1>; ja <none>`, so that page 0, which Cinder asks it for, gets None.
 fn page_subnav(s: &Scan) -> R<u64> {
     const LIST: &str = "us-developer-options-subnav";
     if s.strings(LIST).is_empty() {
         return Err(Miss::Absent("settings sub-entries: this build has none".into()));
     }
-    let f = one(s.funcs_referencing(LIST)?.into_iter().map(|f| f.0), "settings sub-entries")?;
+    let f = one(&s.string_funcs(LIST) & &s.string_funcs("us-appearance-subnav"), "settings sub-entries")?;
     let (b, e) = s.func_of(f)?;
     let ins = s.disasm(b, e.min(b + 0x80))?;
     let ops: Vec<(&str, &str)> = ins.iter().take(24).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();

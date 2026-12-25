@@ -100,9 +100,10 @@ Per page, `0x832607d` gives the selected page (+0x65c, for the highlight), `0x83
 
 2.0.101989 lists the sections of the selected page under its entry (My Account, Appearance, ...). One function answers
 for a page: `settings_page_subnav`, `(out: Option<entries>, state, page: u8, window, cx) -> out`, 0xb09a0bc there, the
-only one that names "us-developer-options-subnav". It begins with a bound check and a jump table over page - 1; a page
-outside it, 0 included, gets None, and all ten callers handle that. Developer Options, which Cinder borrows for its
-Themes page, has "Overrides" and "Logging" there. Cinder asks for page 0 in its place while the pages are its own.
+only one that names both "us-developer-options-subnav" and "us-appearance-subnav" (since 2.0.102218 the pages' own views
+name their list too). It begins with a bound check and a jump table over page - 1; a page outside it, 0 included, gets
+None, and all ten callers handle that. Developer Options, which Cinder borrows for its Themes page, has "Overrides" and
+"Logging" there. Cinder asks for page 0 in its place while the pages are its own.
 2.0.101686 has no sub-entries.
 
 ## 2. How the selected page is rendered
