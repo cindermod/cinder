@@ -73,7 +73,7 @@ import keep  # noqa: E402  (backups: written once, never over another)
 import linux_crash  # noqa: E402  (what a crash at start leads to: a small table)
 import linux_desktop  # noqa: E402  (Cinder's icon, and who opens discord:// links)
 import linux_official  # noqa: E402  (the Phoenix of Discord's own package)
-from keep import PART  # noqa: E402
+from keep import PART, drop_left  # noqa: E402
 from buildinfo import mounted_in, sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # The modules here that only the Windows and macOS scans, or work in the repo, use. They are not part
@@ -922,9 +922,7 @@ def save_entry(cache_path, cache, exe_sha, entry):
     if entry:
         cache[exe_sha] = entry
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-    with open(cache_path + ".new", "w") as f:
-        json.dump(cache, f)
-    os.replace(cache_path + ".new", cache_path)
+    keep.put(cache_path, json.dumps(cache))   # (a scan in the background and a start can both be here)
 
 
 def without_removed(m, errors, removed, report):
@@ -1379,9 +1377,7 @@ def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monoto
         except OSError:
             have = None
         if have != want and os.path.isdir(apps):
-            with open(path + ".cinder", "w") as f:
-                f.write(want)
-            os.replace(path + ".cinder", path)
+            put_file(path, want)   # (two starts without Cinder can both be here)
             log(f"links: discord:// handler pointed back at {launcher_path(conf)} (Discord without Cinder had taken it)")
             if shutil.which("update-desktop-database"):
                 subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1894,16 +1890,7 @@ def write_launcher(conf, root):
 
 def put_file(path, text, mode=0o644):
     """The whole file, or what was there before. Written beside it under a name nobody has yet."""
-    fd, new = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".cinder-new", dir=os.path.dirname(path))
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.chmod(new, mode)
-        os.replace(new, path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.remove(new)
-        raise
+    keep.put(path, text, mode)
 
 
 def same_file(a, b):
@@ -2031,6 +2018,7 @@ def remove_desktop(root, names, conf_lost=False):
         names += [n for n in sorted(os.listdir(apps)) if n.endswith(".desktop") and n not in names and is_ours(os.path.join(apps, n), by_name=False)]
     for name in names:
         path, saved = os.path.join(apps, name), os.path.join(root, "backup", "applications", name)
+        drop_left(path, None)
         try:
             if is_ours(path):
                 os.remove(path)
@@ -2417,7 +2405,8 @@ OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", 
               STATE + ".new", "launcher.json.tmp", "update-request.json.tmp", f"launcher.json.tmp.{SIX}", f"update-request.json.tmp.{SIX}",
               CUT_SHORT, f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
               f"update-request.json.{EIGHT}.tmp", f"update-request.json.{SECONDS}." + "[0-9a-f]" * 32 + ".taking",
-              f".log.{SIX}", f".update-request.json.{SIX}"}
+              f".log.{SIX}", f".update-request.json.{SIX}",
+              f".symbols-cache.json.{EIGHT}{keep.NEW}"}   # (keep.whole)
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
@@ -2824,6 +2813,7 @@ def uninstall(root, purge, force):
     try:
         if is_launcher_of(launcher, root, recorded=bool(conf)):
             os.remove(launcher)
+            drop_left(launcher, None)
             log(f"removed {launcher}")
         elif is_our_launcher(launcher):
             log(f"left where it is: {launcher} starts the Cinder in {launcher_folder(launcher) or 'another folder'}")

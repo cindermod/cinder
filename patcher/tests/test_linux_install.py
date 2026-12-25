@@ -721,7 +721,8 @@ def test_an_undo_list_cut_short_goes():
         with temp_home() as h:
             write(os.path.join(h.root, "linux.json"), record(h.root))
             write(os.path.join(h.root, "installer-undo.new"), "remove\t/x")
-            with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), contextlib.suppress(KeyboardInterrupt):
+            with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), patch.object(linux.os, "remove", side_effect=KeyboardInterrupt), \
+                    contextlib.suppress(KeyboardInterrupt):   # (killed: it doesn't clean up either)
                 linux.put_file(os.path.join(h.root, "installer-undo"), "remove\t/x\tcinder-install\n")
             write(os.path.join(h.root, ".installer-undo.mine.cinder-new"), "mine")
             assert len(os.listdir(h.root)) == 4, os.listdir(h.root)
