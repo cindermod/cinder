@@ -352,6 +352,35 @@ own check before they ship.
   them on without the flag (live, 0.35.6: the channel shows). With two accounts signed in, each
   sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
 
+## What changes on Linux after 2.0.102204
+
+Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
+finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either. The Windows and macOS
+builds of that version have not been looked at.
+
+- **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
+  borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
+  view holds them; for a page in it Discord never calls the body dispatcher, whose cases for them are the empty one. With
+  every hook in place, "Cinder" in the sidebar would still open Discord's own page. `settings_page_has_view` is the lookup
+  in that map, `(&views, &page) -> bool`: Cinder answers no for its pages. The function is left out of the map of a build whose
+  dispatcher draws these pages. Without it on a build that has the views, there is no Cinder category, and the log says so.
+- on_page_changed takes the names of the panels from a function of its own (`name(page) -> &str`).
+- **Switch rows.** The function for a row with a switch is built into each page. `ui_child_switch` stands in for `ui_switch_row`:
+  the runtime makes the row itself, a box as wide as its parent with the switch in it. A build has one of the two.
+- **Buttons and text fields.** A Button is 0x378 bytes (0x360 before), which did not fit the runtime's buffer, and a
+  TextInput 0x328, as on Windows since 2.0.102155. The state of a text field has its text at +0x58/+0x60 (+0x38/+0x40 before).
+- **The settings footer** is drawn with nodes that all systems share, not with gpui's texts. `ui_site_settings_footer` is
+  found through them; the five `footer_*` functions do not exist. Cinder's lines go under the footer.
+- **User menu.** A fourth function loops over the kinds of items, and the list builder has a second caller, for the menu
+  of one page. menu_user_build is the caller that hands the list to the collector the other menus use. The page's
+  menu and the fourth loop are not hooked, so they get no items from plugins.
+- The server list's items no longer hold the code of `rail/pending.rs`.
+- Moved, and read from each build: `app_pending_updates`, `app_propagate`, `tokio_context`, `rest_future_size`,
+  `theme_def_id`, `settings_page_off`, `ui_window_viewport`, `window_modifiers` and the button's fields. Unchanged: the style
+  box, element ids, the sizes of Switch and Select, RequestOpts (0x2b8), message rows, the channel, group and server menus.
+- It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
+  same way: this one stops connecting on 8 January 2027.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron
