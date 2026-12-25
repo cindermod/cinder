@@ -1,7 +1,9 @@
 // ui/frame_wake.h: when the UI thread is woken for what waits for a frame. Built and run by
 // test/frame_wake_test.sh.
 #include <windows.h>
+#include <pthread.h>
 #include <cstdio>
+#include <cstring>
 #include "ui/frame_wake.h"
 
 void vp_log(const char*, ...) {}   // (what core/no_throw.h writes to, from CreateThread)
@@ -13,7 +15,8 @@ static std::atomic<int> g_wakes{0}, g_looks{0};
 static std::atomic<uint64_t> g_woken_at{0};
 static std::atomic<bool> g_waits{false};
 static void wake() { g_woken_at = GetTickCount64(); g_wakes++; }
-static bool waits() { g_looks++; return g_waits.load(); }
+static char g_thread[16];   // the name of the thread that looks (before g_looks counts it)
+static bool waits() { pthread_getname_np(pthread_self(), g_thread, sizeof g_thread); g_looks++; return g_waits.load(); }
 
 static bool until(const std::atomic<int>& n, int want) {   // 5 s: a busy machine
     for (int i = 0; i < 5000 && n.load() < want; i++) Sleep(1);
@@ -38,6 +41,7 @@ int main() {
     CHECK(g_wakes == 2);
     g_waits = false;   // the frame came
     CHECK(until(g_looks, 1));
+    CHECK(!strcmp(g_thread, "cinder-frames"));   // core/thread_name.h
     Sleep(60);
     CHECK(g_wakes == 2 && g_looks == 1);   // looked at once for all of them, and not again
 

@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "core/log.h"
+#include "core/thread_name.h"
 
 namespace {
 // Never freed: a detached thread still waits on the condition variable when the process exits,
@@ -33,6 +34,7 @@ void run_one(std::function<void()>& job) {
 }
 
 void worker() {
+    cinder_thread_name("cinder-defer");
     std::unique_lock<std::mutex> lk(st().mu);
     for (;;) {
         st().cv.wait(lk, [] { return !st().jobs.empty(); });

@@ -18,6 +18,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include "core/thread_name.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -128,6 +129,7 @@ private:
     }
 
     void run() {
+        cinder_thread_name("cinder-log");
         for (;;) {
             size_t lost;
             char at[kTime];
