@@ -278,9 +278,9 @@ the draft and the `/dl` upload are published by hand.
      read the install page. With the first Linux release, also take out that there is none yet:
      - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
        come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
-     - [README.md](../README.md): "Linux and Mac come later" under "Install" and the Linux row of the table.
+     - [README.md](../README.md): the first lines under "Get Cinder" and the Linux row of the table.
      - [PROGRESS.md](../PROGRESS.md): the "Public release" row.
-     - `website/app/install/page.tsx`: "Mac and Linux come after it".
+     - The website's install page (`website/app/install/page.tsx`): what it says about Linux.
 
      Then publish the site
      ([website/README.md](../website/README.md#a-new-cinder-release)).
