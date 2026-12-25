@@ -44,7 +44,7 @@ These are the steps behind those commands and how to try the result in Discord.
 5. **Turn it on.** Plugins start off: the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
    outgoing rewrites work. Check [Linux support](development.md#linux) and `cindercore.log`
-   before relying on message decorations or slash commands.
+   before relying on message decorations (new there, not checked in the real Discord yet) or slash commands (not there yet).
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `cindercore.log`:
    `%LOCALAPPDATA%\Cinder\cindercore.log` on Windows, `~/.local/share/cinder/cindercore.log` on Linux.
    People share that file when they ask for help: never log what somebody typed or received, names or ids.
@@ -705,7 +705,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   Messages Cinder has not seen (author unknown) are not reported.
 - `renderMessageDecoration({ message, channel, author })` or `addMessageDecoration(id, fn)`:
   as Vencord's message decorations: return a string or an element and it is shown after the time
-  in the message's header ("2:41 PM  ·  your text"), in the time's style. Of an element, its text
+  in the message's header (not in Phoenix's compact view) ("2:41 PM  ·  your text"), in the time's style. Of an element, its text
   and its `<svg>` icons are shown (see "Icons in text" below); other styling is not. The text of a
   `Tooltip` (or `TooltipContainer`) in it is added under the full date in the time's own tooltip
   (Phoenix's tooltip when the time is hovered), one line per tooltip.
@@ -772,7 +772,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `"author"` (the name above a message, with `channelId`, `guildId` (missing in DMs, and
   while Cinder doesn't know the channel yet), `userId`, `name` and `colored`:
   whether Discord has a role colour for it; Cinder moves the lightness of your colour until it has
-  3:1 contrast with the chat's background; names with a gradient keep it; Windows only for now),
+  3:1 contrast with the chat's background; names with a gradient keep it; not on macOS yet),
   `"voice"` (names in the voice channel user list, with `guildId`/`userId`; a speaking user keeps
   Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
   yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`

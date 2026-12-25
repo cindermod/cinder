@@ -386,6 +386,22 @@ hides a missing redraw.
    quiet chat. Something of a plugin's then (a toast, a notice, a changed button) shows at once, not
    only when something else moves.
 
+## Text and icons at message times and author names (Linux)
+
+Linux. Phoenix 2.0.101989 showed all of it against a pretend Discord; not checked with the real one yet.
+The log first: `header: time builder hook` and `header: author name hook` with MH_OK
+(`python3 tools/startcheck.py` reads them, "Plugin text next to names and times").
+1. No plugin that shows anything at names (PlatformIndicators, ShowMeYourName, IrcColors and the others off):
+   scroll a busy channel. As smooth as without Cinder.
+2. PlatformIndicators on: icons after the time in messages, at once when the plugin is turned on. Each one
+   follows that account's status within four seconds.
+3. Point at the time of such a message: the full date, and the platforms' names under it.
+4. ShowMeYourName on: the name above a message changes, for your own messages and others'. A click on the
+   name still opens the profile. The member list and mentions keep Discord's names.
+5. IrcColors on (its steps above): every author's name in its colour, also with step 4's plugin on.
+6. Settings > Appearance, compact messages: names and colours change there as well, the time stays plain.
+7. Every plugin off again: messages are Discord's own at once.
+
 ## MessageLogger: overlay, bulk deletes, attachments
 Windows and Linux, 2.0.101989, with the alt in a server only the test accounts read.
 1. The alt sends a text, a picture without text, a link alone and a server emoji alone, then deletes them. Linux:
