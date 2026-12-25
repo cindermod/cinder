@@ -67,7 +67,7 @@ import { definePluginSettings } from "@api/Settings";
 import { copyWithToast } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Menu } from "@webpack/common";
+import { ChannelStore, Menu } from "@webpack/common";
 
 const settings = definePluginSettings({
     withLink: { type: OptionType.BOOLEAN, description: "Copy a link instead of the ID", default: false }
@@ -81,8 +81,9 @@ export default definePlugin({
     security: [],
     settings,
     contextMenus: {
-        message(children, { message, channel }) {
-            const guild = message.guild_id ?? channel?.guild_id ?? "@me";
+        message(children, { message }) {
+            // Older messages come without guild_id. Their channel knows it.
+            const guild = message.guild_id ?? ChannelStore.getChannel(message.channel_id)?.guild_id ?? "@me";
             const url = `https://discord.com/channels/${guild}/${message.channel_id}/${message.id}`;
             const item = <Menu.MenuItem id="cmt-copy" icon="Copy"
                 label={settings.store.withLink ? "Copy message link" : "Copy message ID"}
