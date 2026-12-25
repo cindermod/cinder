@@ -2056,7 +2056,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             if buildinfo.FROZEN and not a.gate_only:   # (that Discord runs without Cinder's runtime)
                 install_works()
             if buildinfo.FROZEN and updater.confirmed(updater.Paths(CINDER_HOME)):
-                log.info("the new Cinder release started Discord: the previous one (app.prev) is removed")
+                stays = os.path.isdir(updater.Paths(CINDER_HOME).prev)
+                log.info("the new Cinder release started Discord: the previous one (app.prev) %s", "stays for now" if stays else "is removed")
             return None
         if (rc & 0xFFFFFFFF) in KILLED_EXITS:
             log.info("Discord was ended (exit 0x%08x) within %d s; crash count unchanged", rc & 0xFFFFFFFF, secs)
