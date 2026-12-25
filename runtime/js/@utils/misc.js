@@ -15,7 +15,10 @@ export function classes(...c) { return c.filter(Boolean).join(" "); }
 // A Discord link stays in the client where the host can do that (js/cinder.js openUrl).
 export function openUrl(url) { globalThis.__cinder.openUrl(url); }
 // Cinder: asks Phoenix to redraw its windows, so hooks like channelListName are asked again.
-export function requestRedraw() { globalThis.__native.requestRedraw?.(); }
+export function requestRedraw() {
+    globalThis.__native.requestRedraw?.();
+    globalThis.__cinder.rowsChanged();
+}
 // The same when only channelListName answers changed. Does nothing where no channel row asks for them
 // (Linux and macOS for now, __native.channelListRows), as a redraw is expensive.
 export function redrawChannelNames() {

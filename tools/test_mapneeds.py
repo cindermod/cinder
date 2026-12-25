@@ -23,7 +23,7 @@ SOURCES = {                         # the files that bring up the features of ma
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
                      "core/smolstr.cpp", "ui/modal.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
-                       "platform/linux/ui_task.cpp"),
+                       "ui/message_header.cpp", "platform/linux/ui_task.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -661,7 +661,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"names", "wake"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

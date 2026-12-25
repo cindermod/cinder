@@ -169,6 +169,7 @@ NICE = {
     "#text_paint_app": "nothing: the runtime has another way",
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",
+    "list_rows_outdate": "what plugins show in an open list comes and goes late",
     "#request_frame_force": "pages redraw a little late on Linux",
     "ui_task_post #ui_task_run #ui_task_location #ui_task_time": "toasts, windows and redraws wait for Discord's next frame on Linux",
     "app_update_end #app_pending_updates": "toasts and redraws come a little late on Wayland",
@@ -186,7 +187,7 @@ NICE = {
     "entity_read_rich_text rich_text_set_text entity_handle_clone entity_weak_drop #pane_composer": "plugins that read or write the message box",
     "click_hitbox_is_hovered click_row_render #app_propagate #listeners_mouse_down #listeners_mouse_move #row_message_id":
         "clicks on plugins' parts and on messages",
-    "dm_row_render header_author_name header_time_build member_row_a member_row_b member_row_c": "plugins' parts next to names",
+    "dm_row_render header_author_name header_time_build member_row_a member_row_b member_row_c #header_name_color": "plugins' parts next to names",
 }
 
 

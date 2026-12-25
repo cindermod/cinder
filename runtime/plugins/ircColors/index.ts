@@ -20,7 +20,7 @@
  * Cinder port of Vencord's IrcColors (Devs.Grzesiek11, Devs.jamesbt365).
  *
  * The same colour for each user as there, given to the name above a message through Cinder's
- * userColor hook (kind "author", ui/message_header.cpp, Windows only for now). Cinder makes it
+ * userColor hook (kind "author", ui/message_header.cpp, not on macOS yet). Cinder makes it
  * lighter or darker where it could not be read on the chat's background. Not done yet: the member
  * list, and names with a gradient, which keep it.
  */

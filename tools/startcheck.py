@@ -35,7 +35,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
-# "emojimenu", "voicerows" and "wake" are only here: a map without them can still be signed, but a test should see that they're off.
+# "emojimenu", "voicerows", "names" and "wake" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -65,6 +65,8 @@ LINES = {
         "modals": (("modal: ready",), ("modals off",)),
         "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
+        "names": (("header: time builder hook ", "header: author name hook "),
+                  ("message decorations off", "plugin author names off", "plugin author colours off", "comes and goes late")),
         "requests": REQUESTS,
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
     },
@@ -85,7 +87,8 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
-         "voicerows": "Plugin names on voice channels", "wake": "Toasts and changes at once while Discord is idle"}
+         "voicerows": "Plugin names on voice channels", "names": "Plugin text next to names and times",
+         "wake": "Toasts and changes at once while Discord is idle"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
@@ -98,7 +101,8 @@ IN_GROUPS = {"win": {
     "emojimenu": ("menu_emoji_open", "menu_emoji_click"),
     "voicerows": ("channel_list_label",),
 }}
-STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook "}
+STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook ",
+          "header: time builder hook ", "header: author name hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
   2. The bottom of the settings list: does Cinder's version stand there?

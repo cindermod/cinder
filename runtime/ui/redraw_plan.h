@@ -12,11 +12,12 @@
 
 struct RedrawFrame {
     bool window = false;      // force the frame: every view
+    bool rebuild = false;     // force the frame, and build the rows of Discord's lists again, which it otherwise keeps
     bool page = false;        // notify the view Cinder draws in (an open modal's Workspace, the settings view)
     bool front = false;       // notify only the front one of these: the modal's Workspace, else the settings view
     bool pane = false;        // notify the chat pane
     bool workspace = false;   // notify the Workspace: any draw will do (what waits runs inside a render)
-    bool any() const { return window || page || front || pane || workspace; }
+    bool any() const { return window || rebuild || page || front || pane || workspace; }
 };
 
 class RedrawPlan {
@@ -25,13 +26,14 @@ public:
     static constexpr int kWindowFrames = 2, kWorkspaceFrames = 2;
 
     void want_window() { window_ = kWindowFrames; }
+    void want_rebuild() { rebuild_ = 1; }   // nothing waits for a render there: one frame
     void want_page() { page_ = 1; }
     void want_front() { front_ = 1; }
     void want_pane() { pane_ = 1; }
     void want_workspace() { workspace_ = kWorkspaceFrames; }
     // Any thread: whether a request still waits for a frame.
     bool waiting() const {
-        for (const auto* n : {&window_, &page_, &front_, &pane_, &workspace_})
+        for (const auto* n : {&window_, &rebuild_, &page_, &front_, &pane_, &workspace_})
             if (n->load(std::memory_order_relaxed) > 0) return true;
         return false;
     }
@@ -52,6 +54,7 @@ public:
         // Phoenix's cached views may outlive a forced frame, so Cinder's is notified with it.
         if (f.window) { take(page_); take(front_); f.page = true; }
         narrow_last_ = f.any() && !f.window;
+        f.rebuild = take(rebuild_);
         return f;
     }
 
@@ -63,7 +66,7 @@ private:
         n.fetch_sub(1, std::memory_order_acq_rel);
         return true;
     }
-    std::atomic<int> window_{0}, page_{0}, front_{0}, pane_{0}, workspace_{0};
+    std::atomic<int> window_{0}, rebuild_{0}, page_{0}, front_{0}, pane_{0}, workspace_{0};
     bool narrow_last_ = false;   // UI thread: the last frame redrew views only
 };
 

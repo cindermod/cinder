@@ -113,6 +113,7 @@ void modal_refresh_from_event(void* app);   // ui/modal.cpp
 // ui/modal.cpp: redraws on request and while typing (see its notify_hook).
 void modal_redraw_request();
 void modal_redraw_page();
+void modal_redraw_rebuild();
 void modal_redraw_note_view(void* cx);
 void modal_redraw_watch_field(const void* entity);
 #define WATCH_FIELD(e) modal_redraw_watch_field(e)
@@ -3581,6 +3582,13 @@ void native_page_request_redraw() {
 #endif
 }
 #endif
+void native_page_request_rebuild() {
+#ifdef __linux__
+    modal_redraw_rebuild();
+#else
+    native_page_request_redraw();
+#endif
+}
 void native_page_request_page_redraw() {
 #ifdef __linux__
     modal_redraw_page();
