@@ -315,7 +315,8 @@ say how to get a newer one.
 
 ## Milestones and the version
 
-A pull request can be merged when `checks` is green.
+A pull request can be merged when `checks` is green. After a change of only its description, a small run repeats the answer
+of the full run, once: when failed jobs of the full run are run again, run the small run again too, after they have passed.
 
 ### Milestones
 

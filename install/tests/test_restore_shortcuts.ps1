@@ -14,17 +14,20 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue') {
+foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
 $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$DiscordLnks' }, $true)
 . ([scriptblock]::Create($f.Extent.Text))
+# ($lnk below is one of the known places in the first half of this)
+$places = $DiscordLnks; $DiscordLnks = { @(& $places) + $lnk }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Short([string]$Path) { return $Path }
+function Log { }
 function Get-RegValue([string]$Key, [string]$Name) { try { return (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { return $null } }
-$DryRun = $false
+$DryRun = $false; $Update = $false; $script:Gone = @(); $script:LeaveGone = @()
 $fail = 0
 function Check([string]$Name, $Got, $Want) {
     if ("$Got" -eq "$Want") { "PASS: $Name" } else { "FAIL: $Name`n   got  $Got`n   want $Want"; $script:fail++ }
@@ -104,10 +107,42 @@ try {
     # a record that names a file outside Cinder's folder: it can be read, but is not Cinder's to delete
     Taken @('Discord.exe') $false; New-Shortcut "$top\mine.lnk" 'C:\Windows\notepad.exe' 'mine' $top 'x' $null
     $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\mine.lnk" }) }; $null = Restore-EntryPoints
-    Check 'a backup outside takeover is not deleted' "$(State) | $(Test-Path -LiteralPath "$top\mine.lnk")" 'C:\Windows\notepad.exe mine | kept 0 | 0 not back | True'
+    Check 'a backup outside takeover is not used or deleted' "$(State) | $(Test-Path -LiteralPath "$top\mine.lnk")" 'Discord\Discord.exe | kept 0 | 0 not back | True'
+    # a path that is none of the places Discord's shortcuts are in: nothing is written or changed there, and it is said
+    foreach ($there in $false, $true) {
+        Taken @('Discord.exe') $true; $else = "$top\else\Discord.lnk"
+        if ($there) { New-Shortcut $else "$script:AppDir\Cinder.exe" '' $top 'x' $null }
+        $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $else; backup = $backup }) }; Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+        Check "a place Cinder doesn't know, a shortcut there: $there" "$(Test-Path -LiteralPath $else) | $((Read-Shortcut $else).target.Replace("$top\", '')) | kept $(@($script:Record['takeover']).Count) | $($script:NotBack.Count) not back | $(Test-Path -LiteralPath $backup) | $((Gone-Lines).Replace("$top\", ''))" "$there | $(if ($there) { 'Cinder\app\Cinder.exe' }) | kept 1 | 0 not back | True | The shortcut else\Discord.lnk was left as it is: Cinder only restores shortcuts in the places it knows. Its saved copy is Cinder\takeover\shortcut-1.lnk"
+    }
+    Taken @('Discord.exe') $false; Remove-Item -LiteralPath $lnk
+    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\Cinder\takeover\..\mine.lnk" }) }; New-Shortcut "$top\Cinder\mine.lnk" 'C:\Windows\notepad.exe' 'mine' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'gone, and its backup is somewhere else' "$(Test-Path -LiteralPath $lnk) | kept $(@($script:Record['takeover']).Count) | $(@(Gone-Lines).Count) said" 'False | kept 1 | 1 said'
     # somebody changed the shortcut since: that stays, and the original too
     Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
     Check 'changed since: both stay' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | True'
+
+    # gone from its place, with Cinder.exe or without it: the original comes back, also when its folder is gone too
+    foreach ($how in 'only the shortcut', 'Cinder.exe too', 'its folder too') {
+        Taken @('Discord.exe') $true; $at = $lnk
+        if ($how -eq 'its folder too') { $at = "$top\programs\Discord Inc\Discord.lnk"; $script:Record['takeover'][0]['path'] = $at }
+        if ($how -eq 'Cinder.exe too') { Remove-Item -LiteralPath "$script:AppDir\Cinder.exe" }
+        Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+        $s = Read-Shortcut $at
+        Check "gone ($how): the original is back" "$($s.target) $($s.args) | kept $(@($script:Record['takeover']).Count) | $(@(Gone-Lines).Count) said | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe before | kept 0 | 0 said | False'
+    }
+    # it can't come back: said, with where its copy is, and no reason to stop an uninstall
+    Taken @('Discord.exe') $false; New-Shortcut $backup "$top\old\Discord.exe" '' $top 'x' $null; Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+    Check 'gone, and so is what it opened' "$(State) | $(Test-Path -LiteralPath $backup) | $((Gone-Lines).Replace("$top\", ''))" ' | kept 1 | 0 not back | True | The Discord shortcut Discord.lnk is missing and could not be put back (what it opened is not there any more: old\Discord.exe). Its saved copy is Cinder\takeover\shortcut-1.lnk'
+    Taken @('Discord.exe') $true; [IO.File]::WriteAllText($backup, 'hi'); Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+    Check 'gone, and its backup is no shortcut' "$(State) | $(Test-Path -LiteralPath $backup) | $(@(Gone-Lines).Count) said" ' | kept 1 | 0 not back | True | 1 said'
+    # -Update leaves it gone, and the record still has it for the uninstall
+    Taken @('Discord.exe') $true; Remove-Item -LiteralPath $lnk; $script:LeaveGone = @($lnk); $null = Restore-EntryPoints; $script:LeaveGone = @()
+    Check 'gone, in an update' "$(State) | $(Test-Path -LiteralPath $backup) | $(@(Gone-Lines).Count) said" ' | kept 1 | 0 not back | True | 0 said'
+    # something takes the place in the meantime: it stays, whatever it is
+    Taken @('Discord.exe') $true; [IO.File]::WriteAllText($lnk, 'theirs'); $said = ''
+    try { Copy-Whole $backup $lnk -IfFree } catch { $said = 'refused' }
+    Check 'never over something new' "$said | $([IO.File]::ReadAllText($lnk)) | $(@(Get-ChildItem -LiteralPath $top -Filter *.cinder-new).Count)" 'refused | theirs | 0'
 
     # a file of the user's that has the name the temporary copy had: untouched, also when the restore fails
     $mine = "$lnk.cinder-new"
@@ -129,6 +164,7 @@ try {
     Check 'a file that cannot be read is not saved' "$said $(@(Get-ChildItem -LiteralPath "$top\keep").Count)" 'refused 5'
 
     # install, then a second repair: with the record, without it, and with a backup nobody names
+    $DiscordLnks = $places
     function Save-ProtoBefore { }
     $script:PhxOwned = $null; $script:GateNow = 'Keep'; $script:ModeNow = 'Replace'; $script:LnkName = 'Cinder'; $script:SideName = ''
     $script:RecordPath = "$script:CinderHome\install.json"
@@ -155,13 +191,13 @@ try {
     foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
     $own = "$top\desktop\Discord.lnk"; New-Shortcut $own "$script:DiscordDir\Discord.exe" 'original' $top 'mine' $null
     New-Shortcut "$script:CinderHome\takeover\shortcut-1.lnk" 'C:\Windows\notepad.exe' 'orphan' $top 'x' $null
-    Remove-Item -LiteralPath $lnk; Put "$lnk\in-the-way"   # (cannot be given back: it keeps its line)
-    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$script:CinderHome\takeover\shortcut-2.lnk" }) }
+    Remove-Item -LiteralPath $lnk; $way = "$top\taskbar\Discord.lnk"; Put "$way\in-the-way"   # (cannot be given back: it keeps its line)
+    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $way; backup = "$script:CinderHome\takeover\shortcut-2.lnk" }) }
     $null = Set-EntryPoints 'Replace' $false
     $rec = @((To-Hash (Read-Json $script:RecordPath))['takeover'] | Where-Object { $_.kind -eq 'shortcut' } | ForEach-Object { "$(Split-Path -Leaf (Split-Path $_.path))=$(Split-Path -Leaf $_.backup)" })
-    Check 'an orphan and a reserved name: neither is used' "$($rec -join ' ') $(Test-Path -LiteralPath "$script:CinderHome\takeover\shortcut-2.lnk")" "$(Split-Path -Leaf $top)=shortcut-2.lnk desktop=shortcut-3.lnk False"
+    Check 'an orphan and a reserved name: neither is used' "$($rec -join ' ') $(Test-Path -LiteralPath "$script:CinderHome\takeover\shortcut-2.lnk")" "taskbar=shortcut-2.lnk desktop=shortcut-3.lnk False"
     $script:Record = To-Hash (Read-Json $script:RecordPath); $null = Restore-EntryPoints
-    Check 'and the restore gives each its own' "$((Read-Shortcut $own).args) $(Test-Path -LiteralPath "$lnk\in-the-way") $($script:NotBack.Count)" 'original True 1'
+    Check 'and the restore gives each its own' "$((Read-Shortcut $own).args) $(Test-Path -LiteralPath "$way\in-the-way") $($script:NotBack.Count)" 'original True 1'
 
     # every step of a repair, and of giving everything back, fails once. (What an install changes goes through
     # Act or Save-Json.) The user's original is always there whole, and a later uninstall finishes.

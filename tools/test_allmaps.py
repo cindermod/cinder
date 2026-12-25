@@ -114,7 +114,8 @@ def test_a_run_makes_what_is_missing_and_the_next_one_nothing(tmp_path, monkeypa
     assert got[LINUX] == "feed" and code == 1            # Discord ships it, so an error there is a problem
     assert w.maps() == ["stable-osx-arm64-2.0.9.json", "stable-win-x64-2.0.9.json"]
     assert all(w.read(n)["signature"] is None for n in w.maps())
-    assert r["unsigned"] == 2 and "sign --all" in r["sign"]
+    assert r["unsigned"] == 2 and r["sign"].startswith("2 map(s) wait for a signature. Cinder's team does that")
+    assert "mappipeline" not in r["sign"]                # most people who read it can't sign
     assert r["headline"].startswith("stable moved to 2.0.9, which had no map. Made now: Windows x64, Mac arm64.")
     assert json.loads((tmp_path / "root" / "report.json").read_text())["exit"] == 1
     md = (tmp_path / "root" / "report.md").read_text()
