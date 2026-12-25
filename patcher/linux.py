@@ -97,6 +97,7 @@ Cinder adds plugins and themes to Discord's new app.
 Commands:
   cinder                       open Discord with Cinder
   cinder --status              show what is installed and if Discord starts with Cinder
+  cinder --version             print Cinder's version
   cinder --doctor              check what Discord and Cinder need on this computer
   cinder --doctor --share      print a report for a bug report, without paths or names
   cinder --safe                open Discord with plugins and themes off, this once
@@ -1545,7 +1546,7 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
       --safe | --stock) shift ;;
    esac
    tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
@@ -1562,7 +1563,7 @@ not_open() {{   # (linux.json can be damaged: this script still knows which Disc
 }}
 without=
 case "${{1:-}}" in
-   --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # (Not while a release is on trial: a crash more still has to bring the one before it back, linux_crash.py.)
    --retry)
@@ -3535,7 +3536,7 @@ def main():
     ap = argparse.ArgumentParser(prog="cinder", usage="cinder [COMMAND]", description=HELP, add_help=False,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-h", "--help", action="help", help=hidden)
-    for option in ("--status", "--doctor", "--update", "--update-now", "--uninstall", "--purge"):   # (in HELP)
+    for option in ("--status", "--version", "--doctor", "--update", "--update-now", "--uninstall", "--purge"):   # (in HELP)
         ap.add_argument(option, action="store_true", help=hidden)
     ap.add_argument("--phoenix", help=hidden)
     ap.add_argument("--links", choices=("on", "off"), help=hidden)
@@ -3591,6 +3592,9 @@ def main():
             return uninstall(root, a.purge, a.force)
     if a.status:
         return status(root)
+    if a.version:
+        print(f"Cinder {load_conf(root).get('version') or git_version(REPO)}")
+        return 0
     if a.doctor:
         return doctor(root)
     private_root(root)

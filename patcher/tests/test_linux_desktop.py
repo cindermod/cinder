@@ -618,7 +618,7 @@ def test_help_is_for_people_who_installed_cinder(h):
     users, developers = r.stdout.split("For developers:\n")
     lines = re.findall(r"^  (cinder\b.*?)  +(\S.*)$", users, re.M)
     assert [command for command, _ in lines] == [
-        "cinder", "cinder --status", "cinder --doctor", "cinder --doctor --share", "cinder --safe", "cinder --stock", "cinder --retry",
+        "cinder", "cinder --status", "cinder --version", "cinder --doctor", "cinder --doctor --share", "cinder --safe", "cinder --stock", "cinder --retry",
         "cinder --phoenix FOLDER", "cinder --update", "cinder --update-now", "cinder --updates MODE", "cinder --links on",
         "cinder --uninstall", "cinder --uninstall --purge"]
     assert ("cinder --update", "install the newest Cinder (in a source checkout: pull and rebuild)") in lines
@@ -630,6 +630,15 @@ def test_help_is_for_people_who_installed_cinder(h):
         assert not re.search(rf"{option}\b(?!-)", users), option
     for option in ("--exited", "--running", "--relink", "--apply-staged", "--handed-over"):
         assert option in options and option not in r.stdout, option
+
+
+def test_cinder_says_its_version(h):
+    install(h, "none", version="0.9.0+1234567")
+    for record in (None, "{damaged"):   # (then app/VERSION has it)
+        if record:
+            t.write(os.path.join(h.root, "linux.json"), record)
+        r = subprocess.run([os.path.join(h.home, ".local/bin/cinder"), "--version"], capture_output=True, text=True, timeout=60)
+        assert (r.returncode, r.stdout, r.stderr) == (0, "Cinder 0.9.0+1234567\n", ""), r
 
 
 def test_the_launcher_passes_it_on(h):
