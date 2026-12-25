@@ -2,6 +2,8 @@
 //   update.json          the update state, read only here
 //   update-request.json  {"action", "at"}: written here, taken (and deleted) by the watcher
 //   launcher.json        the launcher's settings; "updates" is changed here, everything else kept
+//   discord-end.json     when the Discord that is open stops working, and whether a newer one is ready (launcher/cinder.py tell_end)
+//   discord-request.json {"action", "at"}: written here, taken by the watcher, also with "updates" off
 //   app\Cinder.exe       the installed launcher (absent in a dev setup: nothing to update)
 // Windows: the launcher's watcher (launcher/cinder.py --watch, there while Discord is open) takes requests. Linux (a release
 // install of the one-line installer: install.sh saved, app/patcher/linux_update.py there): there is
@@ -234,6 +236,9 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         // only while a request waits: a watcher that is there but busy (patching a new Discord
         // build, a window open) takes it later; the page says so instead of "did not take it"
         if (requested) j["watcher"] = watcher_running();
+        json end = read_json(h.empty() ? h : h / "discord-end.json");
+        // (one that an earlier Discord left behind says nothing about this one)
+        if (!end.empty() && "phoenix-" + str_of(end, "version") == cinder_build()) j["discord"] = std::move(end);
 #endif
         std::string s = j.dump(-1, ' ', false, json::error_handler_t::replace);
         return JS_NewStringLen(ctx, s.data(), s.size());
@@ -372,4 +377,42 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
     return JS_FALSE;
 } catch (const std::exception& e) {
     return JS_ThrowPlainError(ctx, "updateQuit: %s", e.what());
+}
+
+JSValue cinder_n_discord_request(JSContext* ctx, JSValueConst, [[maybe_unused]] int argc, [[maybe_unused]] JSValueConst* argv) try {
+#ifdef _WIN32
+    std::string action = str_arg(ctx, argc, argv, 0);
+    if ((action != "get" && action != "restart") || !installed()) return JS_FALSE;
+    json req = {{"action", action}, {"at", utc_now()}};
+    if (!plat::write_file_atomic(home() / "discord-request.json", req.dump())) {
+        vp_log("updater ui: could not write discord-request.json");
+        return JS_FALSE;
+    }
+    vp_log("updater ui: asked the launcher for a newer Discord (%s)", action.c_str());
+    ensure_watcher();
+    return JS_TRUE;
+#else
+    return JS_FALSE;
+#endif
+} catch (const std::exception& e) {
+    return JS_ThrowInternalError(ctx, "discordRequest: %s", e.what());
+}
+
+JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) try {
+#ifdef _WIN32
+    fs::path h = home();
+    json end = read_json(h.empty() ? h : h / "discord-end.json");
+    auto go = end.find("go");
+    long long since = go != end.end() && go->is_number_integer() ? (long long)std::time(nullptr) - go->get<long long>() : -1;
+    bool waits = since >= 0 && since < 45;   // (the launcher waits for 60 seconds: RESTART_SECS)
+    std::string ready = str_of(end, "ready");
+    bool watcher = watcher_running(), doomed = watcher && g_watcher_in_our_job && job_kills_on_close();
+    if (!installed() || !waits || ready.empty() || !watcher || doomed) return JS_FALSE;   // (asked again every 2 seconds)
+    vp_log("updater ui: closing Discord so the launcher opens Discord %s", ready.c_str());
+    cinder_settings_flush();
+    TerminateProcess(GetCurrentProcess(), 0);
+#endif
+    return JS_FALSE;
+} catch (const std::exception& e) {
+    return JS_ThrowInternalError(ctx, "discordQuit: %s", e.what());
 }

@@ -35,6 +35,8 @@ import definePlugin, { OptionType } from "@utils/types";
 import { showToast, Toasts } from "@webpack/common";
 import { gitHash, version } from "cinder/version";
 
+import { askDiscord, describeEnd, endOf, startEnd, stopEnd, tellEnd } from "./discord";
+
 const N = (globalThis as any).__native;
 
 export interface UpdateInfo {
@@ -48,6 +50,7 @@ export interface UpdateInfo {
     requestedSince?: number; // when this page first saw it waiting (ms; readInfo)
     watcher?: boolean;       // while a request waits: a launcher watcher is running (busy, maybe)
     state: any;              // update.json (launcher/updater.py)
+    discord?: any;           // discord-end.json: when this Discord stops working (./discord.ts)
 }
 
 let requestedSince = 0;
@@ -251,6 +254,17 @@ const settings = definePluginSettings({
 
 const versionLine = () => `Cinder ${version}${gitHash ? ` (${gitHash})` : ""}`;
 
+function DiscordLine({ info }: { info: UpdateInfo | null; }) {
+    const v = describeEnd(endOf(info));
+    if (!v) return null;
+    return (
+        <>
+            <Paragraph size="sm" style={{ color: v.last ? "var(--text-danger)" : "var(--text-muted)" }}>{v.detail ? `${v.text} ${v.detail}` : v.text}</Paragraph>
+            {v.action && <Button size="small" className={Margins.top8} onClick={() => { askDiscord(v.action!); N.requestRedraw?.(); }}>{v.button}</Button>}
+        </>
+    );
+}
+
 function Notes({ view }: { view: View; }) {
     if (!view.notes && !view.notesUrl) return null;
     // Release notes are markdown; Cinder's text has no markdown here, so lines are shown as they are
@@ -289,6 +303,7 @@ export function UpdaterPage() {
             <Heading tag="h4">Version</Heading>
             <Paragraph size="sm">{versionLine()}</Paragraph>
             {info?.build && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{`Discord ${info.build.replace(/^phoenix-/, "")}`}</Paragraph>}
+            <DiscordLine info={info} />
             {info?.state?.current && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{`Installed release: ${info.state.current}`}</Paragraph>}
 
             <Heading tag="h4" className={Margins.top16}>Updates</Heading>
@@ -355,7 +370,7 @@ function stopPoll() {
 
 // ---- notices and toasts (always; the only UI where the settings pages are off) ----------------
 
-export interface Seen { result?: string; notice?: string; }
+export interface Seen { result?: string; notice?: string; discord?: { key: string; at: number; }; }
 const readSeen = (): Seen => { try { return JSON.parse(settings.store.seen || "{}"); } catch { return {}; } };
 const writeSeen = (s: Seen) => { settings.store.seen = JSON.stringify(s); };
 
@@ -484,11 +499,14 @@ export default definePlugin({
         // settings pages off on this build" where they are off (core/updater_native.cpp).
         setTimeout(tellNow, 15000);              // after start-up, not over the splash
         tellTimer = setInterval(tellNow, 10 * 60 * 1000);
+        setTimeout(() => tellEnd(readInfo()), 20000);
+        startEnd(readInfo, { get: () => readSeen().discord, set: discord => writeSeen({ ...readSeen(), discord }) });
     },
     stop() {
         if (tellTimer) clearInterval(tellTimer);
         tellTimer = null;
         stopSoon();
+        stopEnd();
         stopPoll();
     },
 });

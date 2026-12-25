@@ -173,7 +173,7 @@
         ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
         ["choices", "", "What Discord decides differently while a plugin is on: values from a fixed list, not code"],
         ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
-        ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
+        ["updater", "updateInfo updateRequest updateSetMode updateQuit discordRequest discordQuit", "Cinder’s own updates through its launcher"],
     ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
     const STATES = new Set(["yes", "starting", "no", "missing"]);
     const PLATFORMS = new Set(["windows", "macos", "linux", "ios", "android"]);

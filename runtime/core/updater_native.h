@@ -4,7 +4,7 @@
 // runtime reads the launcher's state and hands it requests, the launcher does the work.
 #include "quickjs.h"
 
-// updateInfo(): JSON {supported, installed, build, pagesReady, mode, state: <update.json>}.
+// updateInfo(): JSON {supported, installed, build, pagesReady, mode, state: <update.json>, discord: <discord-end.json, Windows>}.
 // On Windows the first call also starts the launcher's watcher when none runs.
 JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
 // updateRequest(action, version?, build?): "check" | "install" | "restart" into update-request.json
@@ -18,3 +18,9 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
 // returns false otherwise (and then Discord stays open). On Linux version and build (the release the
 // button showed) have to be the staged one, and go to the install helper.
 JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+// discordRequest(action): "get" (a newer Discord) | "restart" (open the one that is ready) into discord-request.json for the
+// launcher's watcher. It is there also when Cinder's own updates are off. Windows only.
+JSValue cinder_n_discord_request(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
+// discordQuit(): closes Discord (settings flushed first) so that the watcher opens the new version. Only while the watcher
+// says that it waits for that (discord-end.json "go"); returns false otherwise, and Discord stays open.
+JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
