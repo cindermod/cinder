@@ -10,6 +10,7 @@ import cinder  # noqa: E402
 import shortcut  # noqa: E402
 import updater  # noqa: E402
 
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")     # (the updater, whose locks are Windows')
 LEFT = [("Discord.lnk", "Access is denied")]
 
 
