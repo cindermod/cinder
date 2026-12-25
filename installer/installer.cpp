@@ -2521,7 +2521,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     if (own && (in_app || same_name(running, moved))) {
         // This installer's own file goes once this process has exited, and nothing else. The helper waits on its pid (a fixed delay lost the race whenever
         // the window stayed open), and tries for half a minute: a virus scanner can hold the file just then. With purge it also removes the then empty Cinder folder (not
-        // recursive).
+        // recursive). Only .NET's own calls, no commands of a module: PowerShell looks for the module of the first command among all that are
+        // installed, which took it up to 50 seconds. (GetProcessById fails when this process has already ended.)
         auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
             std::wstring r = L"'";
             for (wchar_t c : s) {
@@ -2530,9 +2531,10 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
             }
             return r + L"'";
         };
-        std::wstring helper = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
-                              L" -ErrorAction SilentlyContinue; foreach ($i in 1..60) { Remove-Item -LiteralPath " + ps_quote(running) +
-                              L" -Force -ErrorAction SilentlyContinue; if (-not [IO.File]::Exists(" + ps_quote(running) + L")) { break }; Start-Sleep -Milliseconds 500 }";
+        std::wstring helper = L"try { [Diagnostics.Process]::GetProcessById(" + std::to_wstring(GetCurrentProcessId()) +
+                              L").WaitForExit() } catch {}; foreach ($i in 1..60) { try { [IO.File]::SetAttributes(" + ps_quote(running) +
+                              L", 'Normal') } catch {}; try { [IO.File]::Delete(" + ps_quote(running) +
+                              L") } catch {}; if (-not [IO.File]::Exists(" + ps_quote(running) + L")) { break }; [Threading.Thread]::Sleep(500) }";
         if (whole) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
                            helper + L"\"";
