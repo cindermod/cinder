@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest safeMode stores timers ui url userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -384,6 +384,8 @@
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && onByDefault(p));
     }
+    // In a start without plugins (core/safe_mode.h): those the user has on that would protect something.
+    const savedProtectors = () => plugins.filter(p => !requiredOf(p) && protects(p.name) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     // One line for each feature the plugin uses that isn't there, "no" first.
     function lackLines(p) {
         // (uses is for a host that says it: a phone that doesn't list one of them has its own way)
@@ -407,7 +409,7 @@
     const host = {
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
-        usable: hostUsable, notes: hostNotes, offWanted, absentWanted,
+        usable: hostUsable, notes: hostNotes, offWanted, absentWanted, savedProtectors,
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -775,8 +777,8 @@
         if (!f) return;
         fetches.delete(id);
         if (status === "0") {
-            // Only a reason of Cinder's own (core/js.cpp). The system's may have the address in it.
-            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^redirect: manual not supported on \w+$/.test(error) ? error : "failed"}`));
+            // Only a reason of Cinder's own (core/js.cpp, the host's fetch). The system's may have the address in it.
+            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^(redirect: manual not supported on \w+|timed out|libcurl not available|response too large)$/.test(error) ? error : "failed"}`));
         }
         const headers = new Headers();
         for (const line of rawHeaders.split("\r\n").slice(1)) {
@@ -1918,16 +1920,16 @@
         return out;
     }
 
-    // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
-    function messageMenu(pluginName, messageJson) {
-        let message = JSON.parse(messageJson);
-        if (message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
-        const p = byName.get(pluginName);
+    // One plugin's patches for the message menu of the message getMessage() gives: { hide, add } for the native
+    // side, or null. Only a started plugin that has patches asks for the message.
+    function messageMenuOf(p, getMessage) {
         if (!p?.started) return null;
+        const pluginName = p.name;
         const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
         const own = handlerOf(p, "contextMenus", "message");
         if (own) entries.push({ plugin: pluginName, fn: own });
         if (!entries.length) return null;
+        const message = getMessage();
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
         const stock = new Set(), added = [];
@@ -1945,7 +1947,37 @@
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
-        return JSON.stringify({ hide, add });
+        return { hide, add };
+    }
+    function menuMessage(messageJson) {
+        const message = JSON.parse(messageJson);
+        return message.content === undefined ? globalThis.__cinder.findMessage?.(message.id) ?? message : message;
+    }
+    function messageMenu(pluginName, messageJson) {
+        const menu = messageMenuOf(byName.get(pluginName), () => menuMessage(messageJson));
+        return menu && JSON.stringify(menu);
+    }
+    // The same of every started plugin in one call: JSON [{ plugin, hide, add }]. When the time budget cuts one off,
+    // nothing can be caught here and the call has no answer: messageMenusRest() goes on behind that plugin.
+    let menuRun = null;   // { at, list }: the plugin being asked, what the ones before it gave
+    function messageMenus(messageJson) {
+        menuRun = { at: -1, list: [] };
+        return messageMenusRest(messageJson);
+    }
+    function messageMenusRest(messageJson) {
+        const run = menuRun;
+        if (!run) return null;
+        let message;
+        const getMessage = () => message ??= menuMessage(messageJson);
+        while (++run.at < plugins.length) {
+            const p = plugins[run.at];
+            try {
+                const menu = messageMenuOf(p, getMessage);
+                if (menu) run.list.push({ plugin: p.name, ...menu });
+            } catch (e) { report(`${p.name} context menu`, e); }
+        }
+        menuRun = null;
+        return JSON.stringify(run.list);
     }
 
     // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
@@ -3322,7 +3354,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

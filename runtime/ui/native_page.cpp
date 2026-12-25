@@ -31,7 +31,6 @@ typedef unsigned long DWORD;
 #endif
 #endif
 #include <fstream>
-#include <sstream>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -66,6 +65,7 @@ extern char** environ;
 #include "core/plugin_authors.h"
 #include "core/plugins.h"
 #include "core/plugin_notes.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
 #include "ui/page_parts.h"
@@ -74,6 +74,8 @@ extern char** environ;
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
+#include "core/notify.h"
+#include "core/picked_file.h"
 #include "core/platform.h"
 #include "core/utf8_text.h"
 
@@ -384,27 +386,24 @@ void set_backup_status(const std::string& s) {
     native_page_request_page_redraw();
 }
 
-std::string read_file(const std::wstring& path, bool* ok) {
-    std::ifstream f(wpath(path), std::ios::binary);
-    *ok = (bool)f;
-    std::stringstream ss;
-    if (f) ss << f.rdbuf();
-    if (f.bad()) *ok = false;
-    return ss.str();
-}
 
 #ifndef _WIN32
-// A file picked in zenity's or kdialog's dialog, "" when cancelled or there is none.
-std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
-    std::string err;
+// A file picked in the desktop's dialog, "" when cancelled, or when there is none (err: why).
+std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name, std::string& err) {
     std::string p = os_pick_file_ex(save, cinder_utf8(title), default_name ? cinder_utf8(default_name) : "",
                                      save ? "*.json" : "*.json settings.json.damaged-*", err);   // (a copy Cinder's note names)
-    if (!err.empty()) vp_log("backup: %s", err.c_str());
     return cinder_wide(p);
+}
+// Where an export goes when there is no dialog to choose with: a new file in Cinder's folder.
+std::string export_name(const std::filesystem::path& dir, std::string name) {
+    const std::string stem = name.substr(0, name.rfind('.'));
+    std::error_code ec;
+    for (int i = 2; std::filesystem::exists(dir / name, ec) && i < 100; i++) name = stem + "-" + std::to_string(i) + ".json";
+    return name;
 }
 #else
 // A file picked in Windows' file dialog (IFileDialog), "" when cancelled or it failed.
-std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name) {
+std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_name, std::string&) {
     IFileDialog* dlg = nullptr;
     HRESULT hr = CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_PPV_ARGS(&dlg));
@@ -441,23 +440,33 @@ DWORD WINAPI backup_thread(LPVOID param) {
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
+    std::string err;
     if (do_export) {
         SYSTEMTIME t;
         GetLocalTime(&t);
         wchar_t name[64];
         swprintf(name, 64, L"cinder-settings-backup-%04u-%02u-%02u.json", t.wYear, t.wMonth, t.wDay);
-        std::wstring file = pick_file(true, L"Export Cinder settings", name);
+        std::wstring file = pick_file(true, L"Export Cinder settings", name, err);
+#ifdef __linux__
+        if (!err.empty()) {
+            std::filesystem::path dir = wpath(native_page_cinder_dir());
+            std::string own = export_name(dir, cinder_utf8(name));
+            set_backup_status(cinder_settings_export_to(dir / own) ? "Settings exported to " + own + " in Cinder's folder (" + err + ")."
+                : "Could not export settings: " + err + ".");
+        }
+#endif
         if (!file.empty()) {
             set_backup_status(cinder_settings_export_to(wpath(file)) ? "Settings exported."
                 : "Could not export settings. Check settings.json and choose a separate, writable file.");
         }
     } else {
-        std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr);
+        std::wstring file = pick_file(false, L"Import Cinder or Vencord settings", nullptr, err);
+        if (!err.empty()) set_backup_status("Nothing was imported: " + err + ".");
         if (!file.empty()) {
-            bool ok;
-            std::string text = read_file(file, &ok);
+            std::string text;
+            const std::string wrong = read_picked_file(wpath(file), kBackupFileMax, text);
             nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
-            if (!ok) set_backup_status("That file could not be read. Nothing was changed.");
+            if (!wrong.empty()) set_backup_status(wrong + " Nothing was changed.");
             else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
                 set_backup_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
@@ -594,6 +603,7 @@ constexpr size_t kLogLines = 500;
 std::mutex g_logv_mu;
 std::vector<std::string> g_logv;
 int g_logv_bottom = 0;   // builds left that scroll the viewer to its end (open, Refresh)
+std::atomic<const char*> g_log_copy{"Copy"};   // the Copy button's label: what came of the last click
 
 std::filesystem::path log_path() {
 #ifdef __APPLE__
@@ -660,6 +670,7 @@ std::string redact(const std::string& in) {
 }
 
 void logv_load() {
+    g_log_copy = "Copy";
     std::vector<std::string> lines;
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
@@ -876,8 +887,14 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     case K_LOG_COPY: {
         std::string all;
         for (const auto& l : logv_snapshot()) { all += l; all += '\n'; }
-        bool ok = plat::clipboard_set(all);
-        vp_log("settings: copied %zu bytes of the log (%s)", all.size(), ok ? "ok" : "failed");
+        size_t size = all.size();
+        plat::clipboard_copy(all, [size](bool ok, std::string why) {   // (Linux: another thread, a moment later)
+            vp_log("settings: copied %zu bytes of the log (%s)", size, ok ? "ok" : "failed");
+            g_log_copy = ok ? "Copied" : "Couldn't Copy";
+            if (!ok) tell_user("Couldn't copy the log" + (why.empty() ? "" : ": " + why));
+            native_page_request_redraw();
+        });
+        redraw_after_change(app);
         return;
     }
     case K_PROFILE: {   // plugin: the credit
@@ -945,7 +962,12 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", (wchar_t*)d, nullptr, nullptr, SW_SHOWNORMAL);
 #else
-            cinder_open_url_direct(cinder_utf8(std::wstring((wchar_t*)d)));   // xdg-open opens folders too
+            std::string why;
+            std::error_code ec;
+            if (!os_open_path((wchar_t*)d, why)) {
+                vp_log("settings: a folder could not be opened: %s", why.c_str());
+                tell_user((std::filesystem::is_directory(wpath((wchar_t*)d), ec) ? "Couldn't open the folder: " : "Couldn't open the file: ") + why);
+            }
 #endif
             free(d);
             return 0;
@@ -2278,7 +2300,7 @@ void logs_modal(DivBuf& root) {
         else for (auto it = lines.rbegin(); it != lines.rend(); ++it) add_label(l, pooled(*it), 12, 0, g_look.text);
         add_div(b, l);
     }, {{"cinder-logs-refresh", "Refresh", BV_SECONDARY, "Refresh", action(K_LOG_REFRESH)},
-        {"cinder-logs-copy", "Copy", BV_SECONDARY, "Copy", action(K_LOG_COPY)},
+        {"cinder-logs-copy", g_log_copy.load(), BV_SECONDARY, "Copy", action(K_LOG_COPY)},
         {"cinder-logs-open", "Open Log File", BV_SECONDARY, "File", action(K_OPEN, 0, 3)}});
     // Open at the end: once gpui has laid the list out (its max offset known), scroll to it.
     ScrollState& s = g_scrolls[kLogsModal];
@@ -2343,6 +2365,21 @@ void cinder_banner(DivBuf& root) {
     add_div(root, box);
 }
 
+// On the pages where something can be done about it: why nothing of Cinder runs, and the way back.
+void safe_mode_card(DivBuf& root) {
+    if (!cinder_safe_start()) return;
+    info_card(root, "Plugins and themes are off this time",
+              {cinder_safe_mode() == SafeMode::Crashed ? "Discord closed right after its last starts with Cinder, so this start leaves them out."
+                                                       : "You started Discord with Cinder's plugins off.",
+               "Nothing you saved has changed. Turn off the plugin or theme you added or changed last, then restart Discord: the others are on again then."}, true);
+    space(root, 12);
+    if (relaunch_possible()) {
+        quick_actions(root, {{"cinder-safe-relaunch", "Relaunch Discord", "Redo", action(K_RELAUNCH)}});
+        space(root, 12);
+    }
+    space(root, 8);
+}
+
 // The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
@@ -2352,6 +2389,7 @@ void build_cinder(DivBuf& root) {
         info_card(root, "Settings recovery", {pooled(warning)}, true);
         space(root, 20);
     }
+    safe_mode_card(root);
     cinder_banner(root);
     space(root, 20);
     {
@@ -2574,6 +2612,11 @@ void plugin_modal(DivBuf& root, const PluginDef& p, size_t i) {
     add_div(root, area);
 }
 
+// In a start with plugins off a switch shows what is saved, which is what counts at the next start.
+bool switch_on(const PluginDef& p) {
+    return cinder_safe_start() ? cinder_setting_bool(p.name, "enabled", p.enabledByDefault) : cinder_plugin_enabled(p.name, p.enabledByDefault);
+}
+
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
     std::vector<size_t> order(ps.size());
@@ -2600,6 +2643,7 @@ void build_plugins(DivBuf& root) {
         vp_log("native page: dev expand %s (%s)", ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name, open ? "modal requested" : "already open");
         dev_pending = (size_t)-1;
     }
+    safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});
     space(root, 20);
@@ -2614,7 +2658,7 @@ void build_plugins(DivBuf& root) {
     std::vector<size_t> shown;
     for (size_t i : order) {
         const PluginDef& p = ps[i];
-        bool enabled = cinder_plugin_enabled(p.name, p.enabledByDefault);
+        bool enabled = switch_on(p);
         if ((filter == 1 && !enabled) || (filter == 2 && enabled) || (filter == 3 && p.options.empty() && p.components.empty())) continue;
         if (!contains_ci(p.name, query) && !contains_ci(p.description, query)) continue;
         shown.push_back(i);
@@ -2633,7 +2677,7 @@ void build_plugins(DivBuf& root) {
             if (k + j >= shown.size()) { grid_filler(r); continue; }
             size_t i = shown[k + j];
             { std::lock_guard<std::mutex> lk(g_expand_mu); open[j] = g_expanded.count(i) && !g_in_modal.count(i); }
-            plugin_card(r, ps[i], i, cinder_plugin_enabled(ps[i].name, ps[i].enabledByDefault));
+            plugin_card(r, ps[i], i, switch_on(ps[i]));
         }
         add_div(grid, r);
         for (size_t j = 0; j < 2; j++) if (open[j]) plugin_settings(grid, ps[shown[k + j]], shown[k + j]);
@@ -2647,7 +2691,8 @@ void build_themes(DivBuf& root, bool own_page) {
         add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
         return;
     }
-    if (!own_page) {
+    if (own_page) safe_mode_card(root);
+    else {
         DivBuf h;
         section(h, "Themes");
         add_div(root, h);

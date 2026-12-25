@@ -37,6 +37,7 @@
 #include <algorithm>
 #include "plugins/messageLogger/logger.h"
 #include "plugins/messageLogger/render.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/settings_ui.h"
 #ifdef CINDER_PROBES
@@ -952,6 +953,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
+    cinder_safe_mode_begin();
     bool second = false;
     if (const std::filesystem::path& dir = linux_data_dir(); !dir.empty()) {
         // Single instance, as on Windows. Without the lock nobody knows whether this one is alone: Cinder runs, but the log

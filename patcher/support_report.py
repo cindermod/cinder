@@ -13,7 +13,7 @@ import net
 
 _CHECKS = (
     "Discord found", "Runtime found", "Launcher active", "Build ready", "Launcher config readable",
-    "Prepared copy present", "Launcher", "Scanner", "Notifications", "Clipboard", "Dialogs", "Open links",
+    "Prepared copy present", "Launcher", "Scanner", "Notifications", "Dialogs", "Open links",
 )
 # js/cinder.js FEATURES (tests/test_support_report.py compares): the parts of Discord that Cinder can report by name.
 _FEATURES = (

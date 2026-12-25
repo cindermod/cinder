@@ -4,7 +4,7 @@
 //   redirect limits   neither way to limit redirects
 //   limits            no way to limit protocols at all
 //   tls, body, hops   CURLOPT_SSLVERSION; CURLOPT_WRITEFUNCTION; CURLOPT_MAXREDIRS
-// A request answers 200 with the options it had. With FAKE_CURL_REAL (a path) everything it doesn't
+// A request answers 200 with the options it had (and says so if it had a limit on its whole time). With FAKE_CURL_REAL (a path) everything it doesn't
 // refuse goes to that libcurl.
 #include <dlfcn.h>
 #include <cstdarg>
@@ -14,7 +14,7 @@
 #include <string>
 
 namespace {
-enum { SSLVERSION = 32, FOLLOWLOCATION = 52, MAXREDIRS = 68, PROTOCOLS = 181, REDIR_PROTOCOLS = 182, WRITEDATA = 10001,
+enum { TIMEOUT = 13, TIMEOUT_MS = 155, SSLVERSION = 32, FOLLOWLOCATION = 52, MAXREDIRS = 68, PROTOCOLS = 181, REDIR_PROTOCOLS = 182, WRITEDATA = 10001,
        PROTOCOLS_STR = 10318, REDIR_PROTOCOLS_STR = 10319, WRITEFUNCTION = 20011, RESPONSE_CODE = 0x200002 };
 struct Handle { std::map<int, long> numbers; std::map<int, void*> pointers; };
 
@@ -67,6 +67,7 @@ int curl_easy_perform(void* v) {
     std::string s = h->numbers[SSLVERSION] == 6 ? "tls>=1.2" : "any tls";
     s += " allowed:" + limit(h, PROTOCOLS_STR, PROTOCOLS);
     s += " redirects:" + (h->numbers[FOLLOWLOCATION] ? limit(h, REDIR_PROTOCOLS_STR, REDIR_PROTOCOLS) + "/" + std::to_string(h->numbers[MAXREDIRS]) : "none");
+    if (h->numbers.count(TIMEOUT) || h->numbers.count(TIMEOUT_MS)) s += " limited in all";
     ((size_t (*)(char*, size_t, size_t, void*))h->pointers[WRITEFUNCTION])(s.data(), 1, s.size(), h->pointers[WRITEDATA]);
     return 0;
 }
