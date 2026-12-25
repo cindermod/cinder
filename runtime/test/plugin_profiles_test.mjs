@@ -18,7 +18,7 @@ for (const { id, info, skip } of profiles) {
     check(id + " identity", [host.info().contract, host.platform(), host.info().client, host.info().arch],
         [1, ios ? "ios" : id, client, arch]);
     check(id + " explicit features only on phones", host.full(), ios);
-    check(id + " a keyboard-only plugin", host.usable({ onKeyDown() {} }), !ios);
+    check(id + " a keyboard-only plugin", host.usable({ onKeyDown() {} }), !ios && id !== "linux");
     check(id + " draft plugin can start", host.usable(draft), true);
     check(id + " optional menu limitation", host.notes(draft).length, id === "ios-phoenix" ? 1 : 0);
     check(id + " required menu gates startup", host.usable({ ...draft, requires: ["menu.message"] }), id !== "ios-phoenix");

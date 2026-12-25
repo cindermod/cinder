@@ -344,6 +344,17 @@ def test_the_new_design_of_the_notice_bar(allow):
     assert "notices" in mn.missing(m)
 
 
+def test_a_switch_without_discords_row(allow):
+    old, new = "ui_switch_row", "ui_child_switch"
+    m = a_map(channel="canary")
+    head = m["symbols"].pop(old)
+    assert {"pages", "plugins"} <= set(mn.missing(m))                            # neither
+    m["symbols"][new] = head
+    assert mn.missing(m)["pages"].names == [f"{new} (no released Cinder takes it yet)"]
+    m["symbols"][old] = head
+    assert mn.missing(m) == {}
+
+
 @pytest.mark.parametrize("field, value, said", [
     ("ui_button_size", 0x408, "0x408 is more than the 0x400 the runtime has room for, so the runtime has to change"), ("ui_switch_size", 0x281, "more than the 0x280"),
     ("ui_select_size", 0x4a8, "more than the 0x4a0"), ("ui_switch_inner", 0x201, "more than the 0x200"), ("ui_select_option_size", 0x1008, "more than the 0x1000"),
@@ -625,6 +636,13 @@ def test_startcheck_a_good_start(platform):
     assert {k: v[0] for k, v in found.items()} == dict.fromkeys(startcheck.LINES[platform], "ready")
 
 
+def test_startcheck_names_a_part_that_discord_lost():
+    whole, lost = "features: every part that Cinder has for this platform is in", "features: not in this version of Discord: text.typing"
+    gone, silent = (startcheck.check(log, "linux") for log in (a_log("linux", {whole}, (lost,)), a_log("linux", {whole})))
+    assert gone and gone["parts"] == ("off", lost)
+    assert silent and silent["parts"][0] == "no word"
+
+
 def test_startcheck_says_what_is_off(tmp_path, capsys):
     off = "native page: flex not found on this build, native pages off"
     log = a_log("osx", {"native page: ready", "hook settings_page_dispatch", "inline icons: ready"},
@@ -661,7 +679,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

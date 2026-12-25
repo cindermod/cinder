@@ -158,4 +158,4 @@ void start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Portable: every offset of out comes from fields (off without them), the message id is checked.
-static NativePatch reg{"ReplyTimestamp", start, true};
+static NativePatch reg{"ReplyTimestamp", start, true, "text.replyName"};

@@ -2,6 +2,7 @@
 // Settings window), plus the desktop helpers in os.h.
 #include <windows.h>
 #include "platform/linux/os.h"
+#include "core/features.h"
 #include "core/fetch.h"
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -185,6 +186,9 @@ bool cinder_key_pressed_within(int, unsigned) { return false; }
 // Plugin keybinds (core/links.cpp on Windows): not ported, so plugins get no onKeyDown here.
 void cinder_key_want(int, int, bool) {}
 void cinder_set_key_listener(void (*)(int, int, bool)) {}
+// js/cinder.js's features "keys" and "links.hook" (core/features.h): what is not ported above.
+bool cinder_keys_on() { cinder_feature_none(); return false; }
+bool cinder_link_hook_on() { cinder_feature_none(); return false; }
 
 // ---------------------------------------------------------------- settings window (the crash log: crash_trace.cpp)
 void settings_ui_start() {}
