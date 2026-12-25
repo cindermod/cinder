@@ -65,7 +65,7 @@ import linux_crash  # noqa: E402  (what a crash at start leads to: a small table
 import linux_desktop  # noqa: E402  (Cinder's icon, and who opens discord:// links)
 import linux_official  # noqa: E402  (the Phoenix of Discord's own package)
 import linux_start  # noqa: E402  (what the launcher needs of the system)
-from keep import PART  # noqa: E402
+from keep import PART, drop_left  # noqa: E402
 from buildinfo import mounted_in, sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # The modules here that only the Windows and macOS scans, or work in the repo, use. They are not part
@@ -463,6 +463,8 @@ def save_conf(root, conf):
     try:
         with f:
             json.dump(conf, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())   # (as keep.whole)
         os.replace(f.name, os.path.join(root, "linux.json"))
     except BaseException:
         os.unlink(f.name)
@@ -769,9 +771,7 @@ def phoenix_sha256(path, root):
     sha = sha256_file(path)
     try:
         os.makedirs(root, exist_ok=True)
-        with open(cache + ".new", "w") as f:
-            json.dump({"stat": key, "sha256": sha}, f)
-        os.replace(cache + ".new", cache)
+        keep.put(cache, json.dumps({"stat": key, "sha256": sha}))
     except OSError:
         pass
     return sha
@@ -998,9 +998,7 @@ def save_entry(cache_path, cache, exe_sha, entry):
     if entry:
         cache[exe_sha] = entry
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-    with open(cache_path + ".new", "w") as f:
-        json.dump(cache, f)
-    os.replace(cache_path + ".new", cache_path)
+    keep.put(cache_path, json.dumps(cache))   # (a scan in the background and a start can both be here)
 
 
 def without_removed(m, errors, removed, report):
@@ -1187,9 +1185,7 @@ def write_preload(rt, so):
         out = ""
     m = re.search(r"^\s*libasan\.so[\w.]*\s+=>\s+(/\S+)", out, re.M)
     if m:
-        with open(path + ".new", "w") as f:
-            f.write(m.group(1) + ":\n")
-        os.replace(path + ".new", path)
+        keep.put(path, m.group(1) + ":\n")
         log(f"the runtime is built with AddressSanitizer: {m.group(1)} is preloaded first")
     elif os.path.exists(path):
         os.remove(path)
@@ -1224,14 +1220,12 @@ def prepare(phoenix, runtime, root, rescan=False, quiet=False):
         else:
             log(f"[{name}] not found, feature off: {err}")
     # Copy, don't link: rebuilding or updating the runtime while Discord runs must not swap the
-    # loaded file.
+    # loaded file. `cinder --rescan` and a start can be here at once, and Discord must never load half a file.
     so = os.path.join(rt, "libcinder.so")
-    shutil.copy2(runtime, so + ".new")
-    os.replace(so + ".new", so)
+    keep.copy(runtime, so)
     write_preload(rt, so)
-    with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
+    with keep.whole(os.path.join(rt, "vp-symbols.json")) as f:
         json.dump(for_runtime(m, phoenix), f, indent=2)
-    os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     import linux_maps   # (symbol_map put this folder on sys.path)
     import mapapply
     if any(err == mapapply.NOT_LOOKED_FOR for _, err in errors):
@@ -1303,10 +1297,8 @@ def save_state(root, st):
             os.remove(path)
         return
     os.makedirs(root, exist_ok=True)
-    with open(path + ".new", "w") as f:
-        json.dump({"crashes": st.get("crashes", {}), "failed": st.get("failed", {}),
-                   **({"trial": st["trial"]} if st.get("trial") else {})}, f, indent=2)
-    os.replace(path + ".new", path)
+    keep.put(path, json.dumps({"crashes": st.get("crashes", {}), "failed": st.get("failed", {}),
+                               **({"trial": st["trial"]} if st.get("trial") else {})}, indent=2))
 
 
 def carry_trial(root):
@@ -1322,9 +1314,7 @@ def write_stock(root, key, why):
     told is touched too: whoever wrote this has just said so."""
     rt = os.path.join(root, "runtime")
     os.makedirs(rt, exist_ok=True)
-    with open(os.path.join(rt, STOCK + ".new"), "w") as f:
-        f.write(f"{key}\n{' '.join(why.split())}\n")
-    os.replace(os.path.join(rt, STOCK + ".new"), os.path.join(rt, STOCK))
+    keep.put(os.path.join(rt, STOCK), f"{key}\n{' '.join(why.split())}\n")
     with open(os.path.join(rt, "told"), "w"):
         pass
 
@@ -1466,9 +1456,7 @@ def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monoto
         except OSError:
             have = None
         if name and have != want and os.path.isdir(apps):
-            with open(path + ".cinder", "w") as f:
-                f.write(want)
-            os.replace(path + ".cinder", path)
+            put_file(path, want)   # (two starts without Cinder can both be here)
             log(f"links: discord:// handler pointed back at {launcher_path(conf)} (Discord without Cinder had taken it)")
             if shutil.which("update-desktop-database"):
                 subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2035,16 +2023,7 @@ def watches_another(conf):
 
 def put_file(path, text, mode=0o644):
     """The whole file, or what was there before. Written beside it under a name nobody has yet."""
-    fd, new = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".cinder-new", dir=os.path.dirname(path))
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.chmod(new, mode)
-        os.replace(new, path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.remove(new)
-        raise
+    keep.put(path, text, mode)
 
 
 def same_file(a, b):
@@ -2193,6 +2172,7 @@ def remove_desktop(root, names, conf_lost=False, folders=None, uninstalling=Fals
     names += [n for n in our_entries(apps) if n not in names] if conf_lost else []
     for name in names:
         path, saved = os.path.join(apps, name), os.path.join(root, "backup", "applications", name)
+        drop_left(path, None)
         try:
             if is_ours(path):
                 os.remove(path)
@@ -2676,7 +2656,9 @@ OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", 
               STATE + ".new", "launcher.json.tmp", "update-request.json.tmp", f"launcher.json.tmp.{SIX}", f"update-request.json.tmp.{SIX}",
               CUT_SHORT, f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
               f"update-request.json.{EIGHT}.tmp", f"update-request.json.{SECONDS}." + "[0-9a-f]" * 32 + ".taking",
-              f".log.{SIX}", f".update-request.json.{SIX}"}
+              f".log.{SIX}", f".update-request.json.{SIX}",
+              *(f".{n}.{EIGHT}{keep.NEW}" for n in ("symbols-cache.json", HASH_CACHE, STATE, "install.conf", "install.sh", "linux.json.prev")),   # (keep.whole)
+              f".install.conf.{SIX}", f".install.sh.{SIX}"}   # (install.sh put_whole)
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
@@ -2800,7 +2782,8 @@ MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_a
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "map-refused", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "open-without", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
 START_MARKS = ("start.lock", "start.stock", "start.ready")   # all there is in runtime when the first start of all failed
-RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
+# What a helper of the launcher said (mktemp), when it was killed before it was logged, and what keep.whole left when it was cut short
+RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}|\.(?:libcinder\.so|vp-symbols\.json|preload|stock)\.[0-9a-z_]{8}\.cinder-new", re.A)
 
 
 APP_FOLDERS = ("app", "app.new", "app.old", "app.prev", "app.failed")   # copy_app; the update keeps the old one as app.prev
@@ -2887,6 +2870,25 @@ def remove_maps(root, left):
         left.append("maps")
         return
     remove_empty(root, "maps")
+
+
+def drop_cut_short(root):
+    """What was written beside a file and never got its name, because the run was killed or the power went: each time under
+    another name, so nothing else would ever delete it. Only by the names Cinder gives, and only a day later (keep.LEFT):
+    until then somebody can still be writing it."""
+    ends, runtime = (".new", ".tmp", ".taking", keep.NEW, SIX), os.path.join(root, "runtime")
+    names = [p for p in OURS_FILES if p.endswith(ends)]
+    for folder, ours in ((root, lambda n: any(fnmatch.fnmatchcase(n, p) for p in names)),
+                         (runtime, lambda n: RUNTIME_SAID.fullmatch(n) or n in RUNTIME_FILES and n.endswith(".new")),
+                         (os.path.join(root, "maps"), MAP_CUT_SHORT.fullmatch)):
+        if folder != root and not is_folder(folder):
+            continue
+        with contextlib.suppress(OSError):
+            for n in os.listdir(folder):
+                path = os.path.join(folder, n)
+                with contextlib.suppress(OSError):
+                    if ours(n) and os.path.isfile(path) and not os.path.islink(path) and time.time() - os.stat(path).st_ctime > keep.LEFT:
+                        os.remove(path)
 
 
 def not_ours(root):
@@ -3084,6 +3086,7 @@ def uninstall(root, purge, force):
     try:
         if is_launcher_of(launcher, root, recorded=bool(conf)):
             os.remove(launcher)
+            drop_left(launcher, None)
             log(f"removed {launcher}")
         elif is_our_launcher(launcher):
             others = True
@@ -3594,6 +3597,7 @@ def main():
         if a.update_check:
             import linux_discord
             os.nice(10)   # (in the background, a new Discord unpacked and scanned included)
+            drop_cut_short(root)
             rc = linux_update.tick(root, me) if os.path.isfile(os.path.join(root, "install.sh")) else 0
             return linux_discord.refresh(root, me) or rc
         return linux_update.apply_staged(root, me, after_pid=a.after_pid, restart_for=a.restart_for)

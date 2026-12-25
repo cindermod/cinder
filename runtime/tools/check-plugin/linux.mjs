@@ -32,8 +32,8 @@ export const FEATURE_SYMBOLS = {
     "commands": ["submit_classify"],
     "composer.refuse": ["submit_classify"],
     "composer.stickerToDraft": ["composer_sticker_draft"],
-    "composer.text": ["rich_text_set_text", "entity_read_rich_text"],
-    "slot.chatbar": ["ui_site_chatbar_send"],
+    "composer.text": ["ui_site_chatbar_gift", "rich_text_set_text", "entity_read_rich_text"],
+    "slot.chatbar": ["ui_site_chatbar_gift"],   // (its hook starts each pass over the buttons, ui/ui_inject.cpp)
     "slot.serverList": ["ui_site_rail_item"],
     "slot.account": ["user_panels_child_call"],   // (ui_site_account_panel: older builds of Windows and macOS)
     "message.click": ["click_row_render", "chat_pane_type_id"],
@@ -47,7 +47,7 @@ export const FEATURE_SYMBOLS = {
     "text.dmRow": ["dm_row_render"],
     "text.channelRow": ["channel_list_item"],
     "text.typing": ["smolstr_new"],
-    "color.user": ["paint_line"],
+    "color.user": ["paint_line", "rich_text_glyph_runs"],
     "color.voice": ["voice_user_row", "voice_name_leaf"],
     "spoilers.reveal": ["spoiler_is_open"],
     "loading.quotes": ["loading_tip_text"],
