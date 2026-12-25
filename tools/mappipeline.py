@@ -320,13 +320,13 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
     for b in builds:
         expect = {k: b[k] for k in ("channel", "platform", "arch", "build")}
         name = map_name(expect)
+        if os.path.isfile(os.path.join(out, name)):
+            done.append((name, "has a map already"))
+            continue
         try:
             plat = mapplatforms.adapter(b["platform"], b["arch"], need_scan=scan is None)
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
-            continue
-        if os.path.isfile(os.path.join(out, name)):
-            done.append((name, "has a map already"))
             continue
         target, t0, unpacked = name[:-len(".json")], time.monotonic(), ownfolder.Unpacked()
         try:

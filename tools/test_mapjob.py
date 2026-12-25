@@ -81,6 +81,11 @@ def test_a_missing_cinder_scan_is_a_problem(tmp_path, monkeypatch):
     assert run("x64", "arm64")[0] == 1
     assert "doctor --install" in last_run(tmp_path / "job")["targets"]["stable-linux-x64-2.0.1.json"]
     assert run("arm64")[0] == 0
+    m = a_map("2.0.1", "verified-static")
+    m["discord"]["platform"] = "linux"
+    (tmp_path / "job" / "maps" / "stable-linux-x64-2.0.1.json").write_text(json.dumps(m))
+    assert run("x64")[0] == 0                                # nothing is missing: its map was made before
+    assert last_run(tmp_path / "job")["targets"] == {"stable-linux-x64-2.0.1.json": "has a map already"}
 
 
 def test_it_does_not_run_as_somebody_with_the_key(tmp_path, monkeypatch):

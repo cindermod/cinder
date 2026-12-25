@@ -38,7 +38,7 @@ Each run:
 **Needs:** Python 3.11+, `brotli` 1.2 or newer (`pip install "brotli>=1.2"`), and what the scans need:
 
 - Windows and Mac maps: `patcher/requirements-scan.txt`.
-- Linux maps: `cinder-scan`, built from the job's own checkout. Without it no Linux map is made, and the run ends with exit code 1. Build it in the checkout before the first run and after every update of the checkout, as the user who owns the checkout:
+- Linux maps: `cinder-scan`, built from the job's own checkout. Without it a new Linux build gets no map, and the run ends with exit code 1. Build it in the checkout before the first run and after every update of the checkout, as the user who owns the checkout:
 
   ```
   cargo build --release --locked --manifest-path scanner/Cargo.toml
