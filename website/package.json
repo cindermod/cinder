@@ -5,7 +5,7 @@
     "prepare-data": "python3 build.py",
     "dev": "npm run prepare-data && next dev",
     "build": "npm run prepare-data && next build --webpack",
-    "test": "python3 -m unittest discover && node --test --test-concurrency=1 tests/*.test.mjs"
+    "test": "python3 -m unittest discover && node --test --test-concurrency=1 --test-reporter=./tests/reporter.mjs tests/*.test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",
