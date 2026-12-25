@@ -351,6 +351,9 @@ later or more, without another question. Discord is not opened, and the watcher 
   the downloaded copy, which puts `app` back and starts Discord. Where Windows does not find it
   (another file system, a `discord://` link), the shortcut or link does nothing useful until the next
   sign-in; stock Discord's own `Discord.exe` works, and so does running the installer again.
+  Windows can also write `app.prev` into the shortcut that was clicked. `shortcut.open_app_again`
+  makes such a shortcut open `app\Cinder.exe` again, and names those it can't read or change; Repair and an
+  uninstall know them as Cinder's too.
 - Why not a small starter outside `app` that everything points at: it would move every registered
   path of every install, be one more unsigned program, and need an update of its own. The entry
   exists for a moment during an update and changes nothing else.
@@ -435,8 +438,14 @@ Discord the user starts keeps the handler.
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
 - **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord
   builds), plus updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs (a few seconds after it closed).
-  The launcher and the runtime start it. When Discord's updater has rewritten a `Discord.lnk` that Cinder took over, the
-  installer's Repair takes it over again.
+  The launcher and the runtime start it. In Replace mode it also looks at each `Discord.lnk` that Cinder took over
+  (`install.json` `takeover`), and at the one in the Start menu's Programs folder: Discord makes that one when it starts and there is none,
+  also after the install, or writes over the one that Cinder made (`takeover\start-menu.lnk` is Discord's then).
+  That one only when it starts the Discord in `%LOCALAPPDATA%\Discord` and the Start menu is in `%APPDATA%`: the uninstall looks nowhere else.
+  When the file of one changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
+  opens Cinder again and keeps its icon; Discord's file is saved beside the original in `takeover\`, and goes when the icon is given back.
+  The new icon is made there too and then put in place whole (when the icon is on another drive than Cinder: from a copy beside it). One that points anywhere else
+  stays; one the user pointed at Discord doesn't, as nothing tells it from Discord's (Alongside is for that). A click that finds the regular Discord open does the same, once Discord is in front.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
   `updates\<version>\app\`, starts that copy as `Cinder.exe --apply-update <version>`, and exits
@@ -636,6 +645,27 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
   that one has ended. This Cinder then doesn't take that build again.
 
+**On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
+Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.
+
+- **When it ends**: the same date in the binary, else the day Discord signed it, counted a day earlier. The file has some 570 MB,
+  so the watcher reads it, once for each version. A start only reads it when the signature says that the end may be here.
+- **The new one**: whoever has Discord's own app gets it from 5 days before the end, in the background and without a question.
+  `install.ps1 -CheckUpdate` downloads it from Discord's server into `Cinder\phoenix`, only when Cinder supports it. Discord's own folder is
+  never changed. Once all of it is there, the launcher puts `.cinder-renewed` into that folder and uses it (`renewed_source`). `source`
+  in `launcher.json` stays unset, and `own_app` says that the folder only stands in for Discord's own app. That one is used again as
+  soon as it is as new. Discord without Cinder is always Discord's own app.
+- **A Discord that Cinder downloaded** is renewed as before: in the background, with a question when Cinder doesn't support the new one.
+- **It goes in** with the next start of Discord, as the newest version always does. Nothing closes Discord.
+- **What the user sees**: `discord-end.json` holds the version that is open, its end, the day and time as Windows writes them for this user, whether
+  a newer one is ready and why there is none. The Updater page has a line about it, and from 5 days before the end there is a notice,
+  clearer in the last 2 days. **Update now** writes `discord-request.json` with `get`. **Restart now** writes `restart`: the watcher
+  answers with `go`, the runtime closes Discord, and the watcher opens the new version.
+- **After the end** a start gets the new one first, with a window. When Cinder doesn't support it yet, or it can't be downloaded, Cinder offers
+  Discord's own app without Cinder. That answer counts until there is a newer version for Cinder; "Open it anyway" for a day.
+- **Tries**: the look is every 6 hours, every hour once it has ended. After the third failed download in a row it is a day, or an hour once it has ended.
+  Times from the future don't count. A new version that has ended by a wrong clock as well is not downloaded again.
+
 ## macOS
 
 The same state file and modes. `cinder_mac.py` already builds into `.partial` and renames; the
@@ -659,7 +689,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   a page, too, but never during a voice call in this Discord: then one comes at the next look after it, every 10 minutes. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,
-  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit(version?, build?)`), the
+  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit(version?, build?)`, and for a new Discord `__native.discordRequest(action)` and
+  `__native.discordQuit()`), the
   rest is a JS plugin.
 
 ## Work plan (one PR each)
@@ -668,7 +699,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 2. Launcher: crash-loop fallback, failed-build memo, `discord://` taken back from stock Cinder
    started (Windows).
 3. Patcher: a failed rebuild keeps the last good build.
-4. (Replaced: the installer's Repair takes back `Discord.lnk` files that Discord's updater rewrote.)
+4. Watcher: take back `Discord.lnk` files that the regular Discord rewrote (Replace mode).
 5. Release layout for GitHub (`make_manifest.py --flat`, `notes`, `notes_url`) and the
    interrupted-swap recovery in `install.ps1`.
 6. Self-update: check, stage, applier with rollback, modes, requests (Windows launcher).
