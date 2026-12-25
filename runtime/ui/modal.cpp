@@ -309,7 +309,9 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     // A tree that faulted is not built again in the frames until its modal is closed.
     if (!key.empty() && !g_broken.count(key)) tree = ui_inject_slot("modal:" + key);
     native_tree_set_context(app, window);   // text inputs in the modal
+    native_tree_set_window(tree ? &key : nullptr);
     int built = tree ? build_tree_guarded(tree.get(), out) : 0;
+    native_tree_set_window(nullptr);
     native_tree_set_context(nullptr, nullptr);
     if (built == 1) { say_drawn(id); return out; }
     // An empty box over Discord helps nobody: this modal is closed, and the plugin hears of it as of
@@ -462,8 +464,8 @@ void drain() {
 #ifdef _WIN32
 // A wheel over an open modal moves its body's scroll offset, but Phoenix's settings views are
 // cached and nothing repaints them, so the body looks stuck until something else redraws. (Linux
-// sees the offset change from its frame hook, native_page_modal_scroll_stale; Windows has no
-// scroll handle symbols.) Typing into a text field in a modal has the same problem: the field's
+// sees the offset change from its frame hook, native_page_modal_scroll_stale; on Windows the poll timer
+// asks that, for a scrollbar the last build couldn't place yet: the first layout's sizes.) Typing into a text field in a modal has the same problem: the field's
 // text changes, but the cached view isn't redrawn until the next mouse move. So while a modal is
 // open, each wheel or key message on Phoenix's UI thread asks for one redraw, coalesced: it is
 // posted after the message, so gpui has applied the scroll or the keystroke by then.
@@ -511,7 +513,11 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
         if (GetTickCount64() >= g_click_until || !g_modal_open.load(std::memory_order_relaxed)) KillTimer(hwnd, kClickTimer);
         return 0;
     }
-    if (m == WM_TIMER && wp == kPollTimer) { poll(); return 0; }
+    if (m == WM_TIMER && wp == kPollTimer) {
+        poll();
+        if (g_modal_open.load(std::memory_order_relaxed) && native_page_modal_scroll_stale()) refresh_open_modal(hwnd);
+        return 0;
+    }
     if (m == WM_TIMER && wp == kRetryTimer) { KillTimer(hwnd, kRetryTimer); PostMessageW(hwnd, kMsgWork, 0, 0); return 0; }
     return DefWindowProcW(hwnd, m, wp, lp);
 }

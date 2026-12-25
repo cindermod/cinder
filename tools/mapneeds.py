@@ -155,7 +155,8 @@ NICE = {
     "look_avatar_new look_avatar_into_any look_pictures #look_avatar_size": "moving avatars and decorations: they stand still",
     "look_name_new look_name_into_any #look_name_size": "Discord's fonts and effects on names: they have their colours only",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",
-    "#ui_element_id #ui_window_viewport #ui_scroll_handle scroll_handle_new": "long parts of pages don't scroll by themselves",
+    "#ui_element_id #ui_window_viewport": "long parts of pages don't scroll by themselves",
+    "#ui_scroll_handle scroll_handle_new": "scrollbars in Cinder's and plugins' windows",
     "#ui_button_variant #ui_button_scale #ui_button_icon": "buttons have text only, or one look",
     "#style_text_white_space #style_text_font_weight #style_text_font_size #style_text_color #style_padding #style_margin #style_size "
     "#style_max_size #style_min_size #style_background #style_corner_radii #style_justify_content #style_align_items #style_mouse_cursor "

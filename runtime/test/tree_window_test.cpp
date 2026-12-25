@@ -1,4 +1,4 @@
-// How high a plugin's window may be and which background it gets (ui/tree_window.h). Run from runtime/:
+// How high a plugin's window may be, which background it gets and its scrollbars (ui/tree_window.h). Run from runtime/:
 // sh test/tree_window_test.sh  or  test\tree_window_test.cmd
 #include <cstdio>
 #include "ui/tree_window.h"
@@ -21,6 +21,21 @@ int main() {
     check("a light theme: its own", window_background(0xffffffff, own) == own);
     check("a light grey: its own", window_background(0xe3e5e8ff, own) == own);
     check("a see-through colour: its own", window_background(0x00000080, own) == own);
+
+    for (const char* k : {"w", "fullWidth", "h", "minh", "maxh", "fit", "fixed", "m", "pos", "inset", "bg", "themeBg", "radius"})
+        check(k, scroll_outer_style(k));
+    for (const char* k : {"p", "gap", "scroll", "sid", "justify", "align", "center", "color", "size", "pointer", "layer", ""})
+        check(k, !scroll_outer_style(k));
+
+    check("everything fits: no thumb", scroll_thumb(0, 400, 0).length == 0 && scroll_thumb(0, 400, 0.5f).length == 0);
+    check("a box too low for a thumb", scroll_thumb(0, 39, 500).length == 0 && scroll_thumb(0, 40, 500).length == 0);
+    check("not laid out yet", scroll_thumb(0, 0, 0).length == 0);
+    const ScrollThumb top = scroll_thumb(0, 408, 408), end = scroll_thumb(408, 408, 408);
+    check("half of it is seen: half as long as the track", top.length == 200 && end.length == 200);
+    check("at the top and at the end", top.top == 4 && end.top == 204);
+    check("half way", scroll_thumb(204, 408, 408).top == 104);
+    check("a very long box: still 32 px", scroll_thumb(0, 408, 100000).length == 32);
+    check("further than the end: at the end", scroll_thumb(900, 408, 408).top == 204);
     printf("%d failed\n", fails);
     return fails != 0;
 }

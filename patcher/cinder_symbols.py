@@ -130,7 +130,7 @@ GROUPS = [
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
         ("ui_app_notify", "lm", ""),
-        ("scroll_handle_new", "l", ""),
+        ("scroll_handle_new", "wl", ""),
     ]),
     ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
         ("look_avatar_new", "w", ""),
