@@ -163,6 +163,12 @@ The installer with `--yes` stops there and shows the command to run.
 If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
 `~/.local/share/cinder/install.log`.
 
+### Plugins that don't work yet
+
+Some plugins need a way into Discord that Cinder doesn't have on Linux yet. Such a plugin has no switch, and its card says
+what is missing. One that lost only a part keeps its switch and says on its page which part. `cinder --status` names both,
+those that you switched on first, and [Plugins on Linux](linux-plugins.md) lists them all.
+
 ### Discord's own Linux package
 
 Discord's packages from 1:1.0.174 on bring a small launcher that downloads Discord into your home folder. When it opens
@@ -245,8 +251,7 @@ downloaded changes when Cinder [renews it](#update-and-remove), with `cinder --u
 
 When a compatible Cinder release becomes available, the question changes.
 
-- **Windows** in the default notification mode asks **Install Cinder [version] now?** while
-  paused. **Yes** approves the release and build shown for that Discord build. **No** is the
+- **Windows** asks **Install Cinder [version] now?** while paused, unless you turned on **Automatically update** yourself. **Yes** approves the release and build shown for that Discord build. **No** is the
   default and leaves Cinder paused. Run the installer to update later.
 - **Linux and macOS shell installs** may ask **Update Cinder to [release] for Discord [build]?**
   Choose **Update** to proceed or **Not now** to wait. In a terminal, press Enter to wait.
@@ -803,8 +808,8 @@ launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new bui
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
   Passing `--yes` without `--gui` confirms the update in advance.
   On Windows, `-Gui` asks the watcher to check. The watcher follows the
-  [Windows update setting](updater.md). In the default notification mode, it asks in a
-  window while Cinder is paused. Automatic mode installs when Discord with Cinder closes.
+  [Windows update setting](updater.md#states). While Cinder is paused, it asks in a
+  window, unless the user chose automatic updates. Otherwise updates are automatic by default: they go in when Discord with Cinder closes.
   With updates off, use the installer to update manually.
 - Known not to work on Linux (`"status": "bad"`): not supported, also with `unlisted: try`. The background check pauses Cinder for
   a build in use that has become bad, and lifts that pause when the list takes it back. The list names a build by its version. A Discord that Cinder

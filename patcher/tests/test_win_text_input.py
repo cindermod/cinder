@@ -8,7 +8,7 @@ to 0x328 bytes at its end:
   to +0x298 and sets the placeholder at +0x1d8 to None; another size, or a moved field, is refused,
   and the map's field ui_text_input_size is then 0 (text fields off), never left out.
 - The placeholder setter is the one that stores at +0x1d8 and moves a TextInput of that size.
-- Div::child::<TextInput> is the copy that calls the Switch row's Div push; of identical copies the
+- Div::child::<TextInput> is the copy that calls Div::child::<AnyElement>'s push; of identical copies the
   most called is taken, a copy with another push is not, and different code is refused.
 - App::new::<FieldState>: a closure with one of its calls through a pointer is not taken for the
   plain one (it was, when only direct calls counted). Of the closures with the fewest calls, those
@@ -178,7 +178,7 @@ def test_placeholder_setter_moves_that_size():
 
 # ---------------------------------------------------------------- Div::child::<TextInput>
 
-ROW, ANCHOR, PUSH, OTHER_PUSH, MEMCPY = 0x3000, 0x3100, 0x3200, 0x3300, 0x3400
+CHILD_ANY, PUSH, OTHER_PUSH, MEMCPY = 0x3100, 0x3200, 0x3300, 0x3400
 
 
 def child(img, at, push, extra=b""):
@@ -197,25 +197,24 @@ def div_children(copies):
     img.put(TI_ANY, b"\xc3")
     for f in (PUSH, OTHER_PUSH, MEMCPY):
         img.put(f, b"\xc3")
-    img.code(ANCHOR, [("call", RET), ("call", PUSH), ("call", MEMCPY), b"\xc3"])   # the row's Div::child
-    img.code(ROW, [("call", RET), ("call", ANCHOR), b"\xc3"])
+    img.code(CHILD_ANY, [("call", RET), ("call", PUSH), ("call", MEMCPY), b"\xc3"])
     for i, (at, push, n, extra) in enumerate(copies):
         child(img, at, push, extra)
         callers(img, 0x8000 + 0x400 * i, at, n)
     return img, replaced(_win_text_input=lambda img: {"into_any": TI_ANY, "size": 0x328},
-                         sym_ui_switch_row=lambda img: ROW)
+                         pattern_copies=lambda img, name: {"ui_child_any": [CHILD_ANY]}[name])
 
 
-def test_most_called_identical_copy_with_the_rows_push():
+def test_most_called_identical_copy_with_the_push():
     img, patch = div_children([(0x4000, PUSH, 1, b""), (0x5000, PUSH, 3, b""), (0x6000, OTHER_PUSH, 5, b"")])
     with patch:
         assert P.sym_ui_child_text_input(img) == 0x5000
 
 
-def test_no_copy_with_the_rows_push():
+def test_no_copy_with_the_push():
     img, patch = div_children([(0x6000, OTHER_PUSH, 5, b"")])
     with patch:
-        assert "Switch row's push" in refused(P.sym_ui_child_text_input, img)
+        assert "<AnyElement>'s push" in refused(P.sym_ui_child_text_input, img)
 
 
 def test_different_copies_are_refused():

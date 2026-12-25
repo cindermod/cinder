@@ -28,6 +28,7 @@ export default definePlugin({
     name: "QuickMention",
     description: "Adds a quick mention button to the message actions bar",
     authors: [Devs.kemo],
+    uses: ["composer.text"],   // else it copies the mention
     privacy: [],
     security: [],
 

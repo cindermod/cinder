@@ -453,6 +453,7 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert built("linux", "runtime/test/linux_early_hooks_test.cpp")   # it loads out/libcinder.so
     assert built("linux", "runtime/test/init_last_test.sh") and built("linux", "runtime/test/qjs_smoke.sh")
     assert not built("linux", "runtime/test/linux_minhook_test.sh")
+    assert checks.needs_build({"runtime/test/js_lacks_test.sh": 1}, ["docs/a.md"]) == (checks.system() == "linux")   # links out/obj
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
 
 
