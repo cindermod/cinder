@@ -589,6 +589,22 @@ def is_link(path):
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
 
 
+def mounted_in(path):
+    """Is another disk or folder mounted at path or anywhere below it? Yes too when that cannot be found out.
+    (Linux; elsewhere only at path itself)"""
+    real = os.path.realpath(path)
+    try:
+        with open("/proc/self/mountinfo", "rb") as f:   # (bytes: the locale can have another encoding than the disk)
+            # (the kernel writes a space, a tab, a newline and a backslash in a path as \\040, \\011, \\012 and \\134)
+            points = [re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8) & 255]), line.split(b" ")[4]) for line in f]
+    except (OSError, IndexError):
+        if sys.platform.startswith("linux"):
+            return True
+        points = []
+    here = os.fsencode(real.rstrip(os.sep) + os.sep)
+    return os.path.ismount(real) or any((p + b"/").startswith(here) for p in points)
+
+
 def discord_in(folder):
     """The first folder in FOLDER (or that one) that has a copy of Discord's app, or can't be read; None without one. The same
     signs as the installers' is_phoenix: the marker, Discord's own state, .cinder-keep, or a build. No link is followed."""

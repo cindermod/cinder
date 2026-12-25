@@ -25,8 +25,13 @@ Both modes keep your original Discord installation. Pick the one that matches ho
 | **Alongside** | Open **Cinder**. | Quit Cinder and use your usual Discord shortcut. |
 | **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. On Linux: `sh ~/.local/share/cinder/install.sh --repair --mode alongside`. |
 
-The Windows graphical installer creates a separate Cinder shortcut. In PowerShell, a first
-Stable install defaults to Replace. Choose `-Mode Alongside` to keep your usual shortcut.
+On Windows, the PowerShell command and the installer window offer the same two modes for Stable. Replace is the default:
+
+- **Replace** looks like the real Discord. Discord's own shortcuts and links open Discord with Cinder, with Discord's name
+  and icon, and there is no additional Cinder icon. Without a Discord shortcut on the PC, you get one named Discord in the Start menu.
+- **Alongside** gives Cinder its own icon. Discord's shortcuts stay as they are. Choose it in the window, or add `-Mode Alongside` to the PowerShell command.
+
+The PowerShell command can also download Discord's new app. The window needs it on the PC already.
 PTB and Canary always install alongside Stable.
 
 On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
@@ -83,9 +88,18 @@ after you sign in again if the folder is new. Until then, use the full path, for
 - When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once. `cinder --updates auto` installs
   new ones at the next start without asking, `cinder --updates off` stops looking.
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
-  newer build when the release brings one. A PTB or Canary app moves to the newest build of its own channel, if the
-  release supports it. That copy doesn't update itself, and Cinder doesn't look for new Discord
-  builds in the background. A copy you installed yourself is yours to update.
+  newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
+  build of its own channel, if the release supports it.
+- **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
+  From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
+  - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
+    on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
+    doesn't ask. With `cinder --updates off` it only warns, and you run `cinder --update` yourself. Running the installer
+    again also gets a new one when yours is about to end.
+  - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
+  - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
+    work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
+    as long as that one still connects.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
   downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
@@ -135,6 +149,7 @@ On Windows, a copy of Discord that runs from Cinder's folder doesn't update itse
 working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
 and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
 Once your Discord is too old, it tries every hour.
+Cinder does this while Discord is open and until about two minutes after you close it. Nothing of it starts with Windows.
 Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
 every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
 about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
@@ -142,7 +157,7 @@ that app may stay behind. Cinder then shows a note once a day: open Discord once
 update itself.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
-downloaded only changes with `cinder --update`, or when you run
+downloaded changes when Cinder [renews it](#update-and-remove), with `cinder --update`, or when you run
 `sh ~/.local/share/cinder/install.sh --check-update` and accept a newer build.
 
 When a compatible Cinder release becomes available, the question changes.
@@ -213,7 +228,7 @@ exists yet.
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
-| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, licenses/), `cindercore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
+| windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION, LICENSE, THIRD_PARTY_NOTICES.md, licenses/), `cindercore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, first patch |
 | linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, the patcher modules Linux uses, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
@@ -251,7 +266,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
-| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel. Without this option a download is the pinned build: the one this release was tested with, even if Discord already has a newer one. With it, the channel's latest build is the default in the menu, but for `stable` install.sh starts with the pinned one. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. Nothing is downloaded when Cinder already installed the chosen build. CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut, sign-in entry and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
+| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel. Without this option a download is the pinned build: the one this release was tested with, even if Discord already has a newer one. With it, the channel's latest build is the default in the menu, but for `stable` install.sh starts with the pinned one. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. Nothing is downloaded when Cinder already installed the chosen build. CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder. install.ps1 takes no other folder in `%LOCALAPPDATA%\Cinder`, also not through a link: it asks for another one, or uses the default when it can't ask (`-Yes`, `-Update`) |
 | | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
 | `--yes`, `--verbose`, `--dry-run`, `--no-color` | `-Yes`, `-Verbose`, `-DryRun`, `-NoColor` | no questions / every command / change nothing / plain |
@@ -358,8 +373,9 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     becomes `"Cinder.exe" -- --url -- "%1"` and its `DefaultIcon` `"Cinder.exe",0`.
     Discord registers discord:// (command and `DefaultIcon`) to its own exe each time it starts, and
     Cinder's build is a `Discord.exe` under `Cinder\builds`, so the handler drifts to that copy. The
-    watcher (`Cinder.exe --watch`, every 2 minutes) puts Cinder's back (`launcher.json`
+    launcher puts Cinder's back once Discord has run for 90 seconds (`launcher.json`
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
+  - Windows, when the regular Discord is open already: Cinder asks whether to close it and open it with Cinder.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
     entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
     (an existing one is moved to `backup/bin/` and put back). The command runs the launcher by its
@@ -390,7 +406,41 @@ restore would see Cinder's file still there, drop its line, and leave the user's
 an uninstall also looks for what `linux_mode` makes (its `discord`, the user's own in `backup/`, the
 "Cinder" menu entry), and without a readable `linux.json` for saved menu entries of any desktop id. A menu
 entry that cannot be put back stops `linux.py --uninstall` before it deletes anything. A `--purge`
-that cannot delete a file goes on with the rest and names what it kept. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
+that cannot delete a file goes on with the rest and names what it kept.
+
+On Linux an install or an update replaces Cinder's `app` folder. A file in it that isn't Cinder's is kept in
+`app.kept` in the data folder, which Cinder never deletes, also not with `--purge`. An `app` folder that
+isn't Cinder's at all stops the install and stays as it is. Before a folder is deleted whole, the scripts look
+whether another disk is mounted in it. If one is, or if that cannot be found out, the folder stays. When Discord's app
+is inside such a folder (`userplugins`, `themes`, an old `venv`), the file or folder in it that holds the app stays too,
+and the uninstall names it. The app itself goes only when you say so.
+
+On Linux an install, `--uninstall` and `--purge` touch a data folder with files in it only when something proves that
+it is Cinder's. Without a proof they stop before the first change. That holds for the default folder too, because
+another program can be called cinder. These are proofs:
+- `.cinder-folder`. An install writes it. An uninstall, also with `--purge`, leaves it there as long as a file is left in
+  the folder (your settings, or a file that isn't Cinder's), so that a second uninstall or a new install isn't refused.
+- `installer-undo`, `install.conf` with `discord_build=`, or an `app` or `runtime` with Cinder's own files.
+- a downloaded release in `updates`, in a folder called like its version. Links do not count.
+- `linux.json` with the fields an install writes, and about this folder. The name alone counts for nothing.
+- a `cinder` command in `~/.local/bin` that is for this folder.
+- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log` or `cindercore.log`, the self-update's
+  `update.json` with the fields a check writes, or a `settings.json` with Cinder's own settings (written when the welcome
+  window is closed). A new `settings.json` is only `{"plugins": {}}`, which could be another program's.
+
+Some of these are only in the content of a file, and `install.sh` needs python3 to read it. Without python3 it says so.
+
+The message gives the `touch` command that adds `.cinder-folder`, for a folder that is Cinder's all the same. After
+that `--purge` deletes `settings.json`, `themes` and `userplugins` there. The other way out is `CINDER_DATA_DIR` with
+a new or empty folder. `cinder --update` starts the `install.sh` in the data folder only with such a proof too.
+
+With two installs in two folders, the `cinder` command and the menu entries belong to the last one. An uninstall of
+the other one leaves the command alone and says so. When a menu entry it would remove belongs to the last one, it stops
+before the first change, with the commands for both. It goes on when the last one's folder holds no Cinder any
+more, but not when its disk may only be away. An install with sudo is refused. `--uninstall` as root works only in root's own
+home. A data folder of root's in your home needs `sudo chown -R` first, and the message gives the command (not for a link, which can lead to a whole disk).
+
+On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
 the handler Replace set or the one Cinder's build registered (also in Alongside mode). With no
@@ -401,7 +451,8 @@ handler before Cinder the `discord` key is removed.
 `DOWNLOAD_PHOENIX_ALLOWED=1` (`$DownloadPhoenixAllowed` in install.ps1, both at the top). When no Phoenix is installed, with `--channel`, or
 when a Phoenix the script installed is older than the tested pin, the script offers:
 
-1. the tested pin from our manifest (`discord.<os-arch>.pin` with url, size, SHA-256), and
+1. the tested pin from our manifest (`discord.<os-arch>.pin` with url, size, SHA-256). On Linux it comes last when it ends within
+   3 days, and not at all once it has ended (`built` plus 14 days), so a new install then gets Discord's latest stable build. And
 2. Discord's latest build per channel from
    `https://discord.com/api/updates/distributions/phoenix/manifests/latest?channel=..&platform=win|linux|osx&arch=x64|arm64`
    (`full.url`, `full.package_sha256`, `full.host_version`; size from a HEAD request).
@@ -427,20 +478,23 @@ after a brotli decoder:
   folder, runs Cinder.exe from there and checks its exit code (stderr goes into the error message).
 
 It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
-(version, channel); the scripts replace or remove only folders with that marker and never touch
+(version, channel) and, on Linux, a list of its files with their checksums (`.cinder-phoenix-files`); the scripts replace or remove only folders with that marker and never touch
 Discord's own install. On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 (tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
 half done:
 - The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
-  (the folder to `.old`, the new one in its place). Each rename is checked. When the first fails
+  (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails
   (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
-  as it was. So does a `.old` left from before that cannot be deleted: the rename would move the
+  as it was. So does an old app left from before that cannot be deleted: the rename would move the
   folder inside it. A stop between the two renames puts the old app back before the unpack folder
   is deleted. After a kill (`kill -9`, no cleanup), the next real run does it, and it does so
-  before it looks for a Phoenix, which would otherwise find the app at its `.old` path. Only a
-  `.old` with Cinder's `.cinder-phoenix` marker is moved back. A package counts as a Phoenix when its binary is found as for an installed one
+  before it looks for a Phoenix. Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
+  yours and stays, also a copy of the app (older installers used that name for the swap: it is moved back only
+  when the app is missing and their finished unpack folder is there). An app with the marker counts as Cinder's only in
+  `--dir`, the recorded folder or the default one. Anywhere else (you copied or moved it) Cinder uses it and says so, but
+  doesn't update or remove it until `--dir` names it. A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
 - The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
   (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.
@@ -456,6 +510,12 @@ unknown (no size in the manifest and no `curl` for the HEAD request) or `df` giv
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
 it cannot be undone. `--keep-phoenix` always keeps it.
+
+On Linux only what is in that list, and still the same, is deleted. A file that you put there or changed stays in the
+folder after an uninstall. After an update it is in `<name>.kept` next to the app (`.kept-2` and so on when there is one
+already). Both say so. In Cinder's data folder it also gets a `.cinder-keep`, so that a later `--purge` leaves it alone. A download from before there was a list goes only when nothing in it was added or changed since:
+otherwise all of it stays, because nobody can tell what was yours. That is also the case after you copied your home folder
+back from a backup.
 
 **CinderInstaller.exe** downloads nothing and uses the Phoenix the installed launcher uses: the folder
 `launcher.json` names (`source`) while a Phoenix is in it, else Discord's own, else the copy
@@ -477,10 +537,20 @@ stays, wherever it is in Cinder's folder and whatever `install.json` says; each 
 question names it when it goes too, which is only the one in Cinder's own `phoenix` folder, or says that it stays.
 (`installer/kept.h`; its test is `installer/tests/kept_test.cmd`.)
 
-Both installers get Discord ready at the end (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
+install.ps1 changes what opens Cinder last: Discord's shortcuts, `discord://` and the line in Windows' list of apps
+only after `Cinder.exe --build-only` worked (3, paused, and 8, Discord is open, are not failures). The app from before stays
+as `app.old` until then. When a step fails, the changes of that run go back (`Undo-Install`): the app and settings from
+before return, and the shortcuts and links open what they opened before. A first install leaves its files in Cinder's folder, but nothing that opens
+them; a second try or `-Uninstall` goes on from there.
+
+When a Discord shortcut that Cinder took over is gone from its place (another program deleted it), Repair and Uninstall put it back
+from its copy in `takeover`, if what it opened is still there. Nothing that is in that place by then is replaced. What can't come back
+is named at the end, with where its copy is; that doesn't stop an uninstall. Update leaves such a shortcut gone and keeps the copy.
+
+Both installers get Discord ready (`Cinder.exe --build-only`) and wait for it as long as it takes; only the
 exit code of a setup that has ended says that it failed. The window stops waiting after 20 minutes without any sign of
-progress, says that the setup goes on in the background, and can be closed then. The watcher starts when that setup has
-ended (or at the next sign-in, when the window was closed before). Repair / Update and Uninstall end a setup that still
+progress, says that the setup goes on in the background, and can be closed then. If Discord was open during
+the setup, the watcher starts when that setup has ended (or when Discord opens the next time, when the window was closed before). Repair / Update and Uninstall end a setup that still
 runs, so they ask first. (`installer/wait.h`; its test is `installer/tests/wait_test.cmd`.)
 
 Neither installs Cinder for Discord's ARM64 build: they stop before anything is changed. Discord's program decides, not
@@ -500,7 +570,7 @@ Phoenix shows "No Access" to accounts Discord has not let in.
   write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then
   builds with `app_access="auto"`: where the patch is refused the build still works and
   `build.json` says `"gate_open": false`. The access-gate-only mode (as Sunbird has one):
-  `Cinder.exe --gate-only`, Start Menu "Cinder (access gate only)", builds into `builds\gate\` with no
+  `Cinder.exe --gate-only`, without a shortcut of its own, builds into `builds\gate\` with no
   runtime. Status per build is the manifest's `gate` flag: `true` once the change was tested in a VM,
   `false` where it can't work, left out while nobody knows (2.0.101652 and 2.0.102170 today). Before anything is
   installed, install.ps1 and CinderInstaller.exe say in plain words ("Good to know") that Discord's new app is
@@ -552,11 +622,12 @@ All four installers ask this once, with the same words:
 
 ## Discord update gate (`--check-update`)
 
-Runs from the launchers when a new Discord build appears (Windows: the sign-in watcher runs
+Runs from the launchers when a new Discord build appears (Windows: the watcher runs
 `install.ps1 -CheckUpdate -Gui` once per new unbuilt build; Linux: the `cinder` launcher's slow path
 runs `install.sh --check-update --gui` once the installed Discord or Cinder has changed, so not
 for a build Discord only offers; macOS: `cinder_mac.py` before building a new build), or by
-hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
+hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers (not from the Linux
+launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new builds).
 
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`; on
   Windows also a build that isn't listed when a [signed patch map](patch-maps.md#installing-from-a-map)
@@ -584,6 +655,9 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
   [Windows update setting](updater.md). In the default notification mode, it asks in a
   window while Cinder is paused. Automatic mode installs when Discord with Cinder closes.
   With updates off, use the installer to update manually.
+- Known not to work on Linux (`"status": "bad"`): not supported, also with `unlisted: try`. The background check pauses Cinder for
+  a build in use that has become bad, and lifts that pause when the list takes it back. The list names a build by its version. A Discord that Cinder
+  didn't download only tells the id in its binary, so an entry needs that too (`release`).
 - Known not to work (Windows, `"status": "bad"` in the list): never patched, and that goes before a fitting map, an
   earlier "try it" and an earlier skip. The watcher reads the list every 6 hours for the build in use too: when it
   is bad by now, Cinder is paused for it and says so in a window. No Cinder update ends that pause while its list calls the build bad.
@@ -653,9 +727,11 @@ publishes the releases.
 
 `manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
-{status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?}}}}}`. `discord` comes from
+{status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?, built?, release?}}}}}`. `discord` comes from
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
-API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run.
+API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run. A Linux build with a `url` also needs `built`, when Discord made it:
+`python3 patcher/linux_discord.py <binary>` prints it and the `release` id. tools/release.py makes no draft when the Linux pin
+stops connecting in less than 5 days.
 
 ## Tests (no system changes)
 
@@ -676,6 +752,7 @@ pwsh -File install/tests/test_swap_recovery.ps1                                 
 pwsh -File install/tests/test_download_folder.ps1                                      # -Dir never takes one of Cinder's own folders
 powershell -File install/tests/test_uninstall_setup.ps1                                      # an uninstall after a setup that was cut off
 powershell -File install/tests/test_restore_shortcuts.ps1                               # Discord's shortcuts back, also without a backup
+powershell -File install/tests/test_entry_points_last.ps1                               # a failed install leaves the shortcuts, links and entries as they were
 powershell -File install/tests/test_uninstall_files.ps1                                 # what -Uninstall removes and keeps
 powershell -File install/tests/test_first_build.ps1                                     # what the first build's result says, and whether a watcher runs
 powershell -File install/tests/test_map_permission.ps1                                  # a new Discord version: when it asks, and what each answer does
@@ -778,8 +855,8 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    updater path (vpcore on Windows: the function that applies an update / writes `phoenix.toml`,
    skipped while `launcher.json` has a `hold` build; the macOS equivalent in the mac runtime).
 5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
-   Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. The
-   watcher takes discord:// back from a Cinder build and from stock Discord that Cinder started
-   itself (paused or falling back), not from one the user started. On Linux Phoenix rewrites its
+   Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. Each
+   start through Cinder also takes discord:// back, from a Cinder build and from stock Discord that Cinder
+   started itself (paused or falling back), not from one the user started. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
    handler entry at every start too: the runtime puts Cinder's back while it runs, and
    `linux.py --relink` for 2 minutes after a start without Cinder.

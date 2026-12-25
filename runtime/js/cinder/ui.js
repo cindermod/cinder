@@ -9,7 +9,8 @@
 // onMouseEnter and onMouseLeave work on any element.
 //
 // Slots are rendered again when something changes (any Flux event, at most every 250 ms, and once
-// a second), and sent to the native side only when the description changed.
+// a second), and sent to the native side only when the description changed. A provider of many slots
+// can say which events matter to it (addSlotProvider).
 
 // Rendering, hover and click timers are the UI's, not a plugin's (cinder/timers).
 import { setTimeout, setInterval, clearTimeout, clearInterval } from "cinder/timers";
@@ -384,10 +385,12 @@ function renderSlot(name, s) {
 
 // Slots named at render time (one per message, ...): fn() -> Map<slot, () => tree>. A slot it no
 // longer names is cleared.
-const providers = new Map();   // fn -> Map<slot, { last, clicks }>
-export function addSlotProvider(fn) { providers.set(C.claim(fn), new Map()); schedule(); }
+// changes(type, d): whether this event of Discord's can change what the provider shows. Without it every event
+// can. The pass once a second and every other request to draw again ask fn whatever it says.
+const providers = new Map();   // fn -> { had: Map<slot, { last, clicks }>, changes, due }
+export function addSlotProvider(fn, changes) { providers.set(C.claim(fn), { had: new Map(), changes, due: true }); schedule(); }
 export function removeSlotProvider(fn) {
-    const had = providers.get(fn);
+    const had = providers.get(fn)?.had;
     providers.delete(fn);
     for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); forgetHovers(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
 }
@@ -412,18 +415,25 @@ function renderProvider(fn, had) {
     }
 }
 
-export function renderAll() {
+// onlyDue: without the providers nothing has happened for.
+export function renderAll(onlyDue) {
     for (const [name, s] of slots) renderSlot(name, s);
-    for (const [fn, had] of providers) renderProvider(fn, had);
+    for (const [fn, p] of providers) {
+        if (onlyDue === true && !p.due) continue;
+        p.due = false;
+        renderProvider(fn, p.had);
+    }
 }
 
 // Renders again at most every 250 ms; soon (after a click, typing or a state change) sooner.
+// type, d: the event of Discord's it is for, if it is for one.
 let timer = null, timerSoon = false;
-function schedule(soon) {
+function schedule(soon, type, d) {
+    for (const p of providers.values()) p.due ||= type === undefined || !p.changes || p.changes(type, d);
     if (timer && (timerSoon || !soon)) return;
     if (timer) clearTimeout(timer);
     timerSoon = !!soon;
-    timer = setTimeout(() => { timer = null; renderAll(); }, soon ? 16 : 250);
+    timer = setTimeout(() => { timer = null; renderAll(true); }, soon ? 16 : 250);
 }
 
 // From the native side: an element with onClick was clicked.

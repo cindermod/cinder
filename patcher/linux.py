@@ -40,6 +40,9 @@ the launcher checks for a new release in the background every 6 hours, and a rel
 downloaded (mode auto, or asked for) is installed before Discord starts, with the old one kept and
 put back if it fails.
 
+Discord's builds stop connecting 14 days after they were made. The launcher warns before, and renews
+the copy the one-line installer downloaded (linux_discord.py, docs/updater.md).
+
 At each start the launcher compares Phoenix and the runtime with the last scan (a stamp file) and
 starts Discord right away when nothing changed. After a Discord update it scans the new binary once
 (cinder-scan, the Rust scanner in ../scanner; a few seconds, with a notification) and caches the
@@ -61,7 +64,7 @@ sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 import keep  # noqa: E402  (backups: written once, never over another)
 from keep import PART  # noqa: E402
-from buildinfo import sha256_file  # noqa: E402
+from buildinfo import mounted_in, sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # The modules here that only the Windows and macOS scans, or work in the repo, use. They are not part
 # of the Linux app: not in the bundle (install/make_manifest.py), not copied into <data>/app, and not
@@ -78,7 +81,8 @@ START_WAIT = 30   # and how long a second start waits for the one that is gettin
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
-PHOENIX_LOG = os.path.expanduser("~/.local/state/discord-phoenix/logs/discord-desktop.log")
+PHOENIX_LOG = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                           "discord-phoenix/logs/discord-desktop.log")
 EXIT_RELOCATED = 3   # --scan-only: the launcher was rewritten for a moved Phoenix; run it again
 EXIT_SCAN_FAILED = 4   # --scan-only: cinder-scan ran and failed on this Discord build (ScanFailed)
 EXIT_STOCK = 5         # --exited: Discord crashed at start once too often; start it without Cinder now
@@ -96,12 +100,13 @@ RUST_PANIC = 101                # a Rust panic's exit status (Phoenix is Rust)
 CRASH_SIGNALS = (4, 5, 6, 7, 8, 11, 31)   # SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSYS
 KILL_SIGNALS = (1, 2, 9, 15)              # SIGHUP, SIGINT, SIGKILL, SIGTERM: ended from outside
 RELINK_SECS = 120   # how long after a stock start --relink keeps Cinder's discord:// handler in place
-EXIT_RELAUNCH = 6    # --apply-staged: a new Cinder release is in (linux_update.EXIT_RELAUNCH)
+EXIT_RELAUNCH = 6    # --apply-staged: a new Cinder release is in (linux_update.EXIT_RELAUNCH); --discord-start, --exited: another Discord is
 CHECK_EVERY = 6 * 3600   # the launcher's background release check (linux_update.CHECK_EVERY)
+LOOK_EVERY = 1800        # how often the launcher sees whether that check is due while Discord runs
 # What a self-update keeps besides app/ (linux_update.py): a fresh install or an uninstall removes it.
 SELF_UPDATE_FILES = ("update.json", "update.json.lock", "update-request.json", "update.lock", "update-check.lock",
                      "update-stage.lock", "linux.json.prev")
-SELF_UPDATE_DIRS = ("updates", "app.prev", "app.failed")
+DISCORD_FILES = ("discord.json", "discord.lock")   # linux_discord.py's; a fresh install keeps them
 
 
 def data_dir():
@@ -170,13 +175,22 @@ def folder_advice(root, owned, linked=False):
             "folder for CINDER_DATA_DIR and reinstall Cinder.")
 
 
+def home_folders():
+    """The user's home folder as $HOME says, and as the system has it (HOME can be missing or wrong)."""
+    homes = [os.path.expanduser("~")]
+    with contextlib.suppress(ImportError, KeyError, OSError, AttributeError):
+        import pwd
+        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+    return [os.path.realpath(h) for h in homes if h]
+
+
 def unsafe_base(root):
     """Why root can never be Cinder's folder, or None. Everything Cinder writes and deletes is named from
-    it, --purge deletes all of it, and a relative one is another folder in every working directory."""
+    it, and a relative one is another folder in every working directory."""
     if not os.path.isabs(root):
         return f"CINDER_DATA_DIR has to be a full path, not {root!r}."
-    real, home = os.path.realpath(root), os.path.realpath(os.path.expanduser("~"))
-    if os.path.dirname(real) == real or (home + os.sep).startswith(real + os.sep):
+    real = os.path.realpath(root)
+    if os.path.dirname(real) == real or any((home + os.sep).startswith(real + os.sep) for home in home_folders()):
         return f"CINDER_DATA_DIR has to be a folder of its own, not {root} (your home folder or one above it)."
     return None
 
@@ -184,6 +198,20 @@ def unsafe_base(root):
 def link_gone_advice(root):
     return (f"Cinder's data folder {root} is a link to a folder that is not there. Is its disk connected? "
             "Otherwise remove the link and reinstall Cinder.")
+
+
+def roots_advice(root):
+    """The folder is root's: an install with sudo can have made it so (install.sh says the same). The command only for
+    one that is surely Cinder's: CINDER_DATA_DIR can name a folder of the system's, and a link can lead to a whole disk."""
+    try:
+        sure = not os.path.islink(root) and (os.path.normpath(root) == os.path.normpath(default_data_dir()) or proof(root))
+    except OSError:   # (closed to everybody else)
+        sure = False
+    if not sure:
+        return folder_advice(root, False)
+    return (f"{root} belongs to root. If Cinder was installed with sudo, make the folder yours again, then try again:\n"
+            f"sudo chown -R -- {os.getuid()}:{os.getgid()} {shlex.quote(os.path.realpath(root))}\n"
+            "Otherwise choose a private folder you own for CINDER_DATA_DIR.")
 
 
 def folder_problem(root):
@@ -200,7 +228,7 @@ def folder_problem(root):
         return f"Cinder's data folder {root} is not a folder."
     me = os.geteuid()
     if st.st_uid != me or os.lstat(root).st_uid != me:
-        return folder_advice(root, False)
+        return folder_advice(root, False) if st.st_uid else roots_advice(root)
     return folder_advice(root, True, linked) if st.st_mode & 0o077 else None
 
 
@@ -208,14 +236,156 @@ def folder_problem(root):
 INSTALLER_FILES = {"install.log", "install.log.1", "install.conf", "progress.txt", "progress-detail.txt", "paused", ".brotli-venv"}
 
 
+MARKER = ".cinder-folder"   # says that a data folder is Cinder's, also when only settings are left (install.sh knows it too)
+
+
 def only_cinders(root):
-    names = set(os.listdir(root))
-    return "linux.json" in names or names <= INSTALLER_FILES
+    return set(os.listdir(root)) <= INSTALLER_FILES or proof(root)
+
+
+def same_folder(a, b):
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
+def content(path, most=1 << 20):
+    """The start of a file as text. "" for a link, a folder or what cannot be read."""
+    try:
+        if not os.path.isfile(path) or os.path.islink(path):
+            return ""
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(most)
+    except OSError:
+        return ""
+
+
+def parsed(path):
+    try:
+        c = json.loads(content(path))
+    except (ValueError, RecursionError):
+        return {}
+    return c if isinstance(c, dict) else {}
+
+
+def is_record(conf):
+    """Has it what every install of Cinder's ever wrote to linux.json? Other programs use that name too."""
+    return all(isinstance(conf.get(k), str) and conf[k] for k in ("phoenix", "python", "cli", "runtime"))
+
+
+def cinders_record(root):
+    """Is linux.json Cinder's, and about this folder? (A --dev install runs from a checkout, so there it says so itself.)"""
+    conf, ours = parsed(os.path.join(root, "linux.json")), os.path.join(os.sep, "app", "patcher", "linux.py")
+    if not is_record(conf):
+        return False
+    if conf.get("dev") is True:
+        folder = conf.get("folder", root)   # (not in older ones)
+        return isinstance(folder, str) and same_folder(folder, root) and \
+            conf["cli"].endswith(os.path.join(os.sep, "patcher", "linux.py")) and os.path.basename(conf["runtime"]) == "libcinder.so"
+    return conf["cli"].endswith(ours) and same_folder(conf["cli"][:-len(ours)], root)
+
+
+def older_cinders(root):
+    """What a Cinder from before the marker leaves in the default folder, by what is in the files."""
+    if os.path.normpath(root) != os.path.normpath(default_data_dir()):
+        return False
+    # (the log's names before and since 1.0.0; a log that was started again has only its first line)
+    logs = [content(os.path.join(root, n)) for n in ("vpcore.log", "cindercore.log")]
+    if "\n# Cinder installer for Linux" in content(os.path.join(root, "install.sh"), 400) or \
+            any(x.startswith("Cinder's log (") or "vpcore loaded: pid=" in x for x in logs):
+        return True
+    # (The self-update's state, after a check. A Cinder from before the self-update doesn't know that file, so its
+    # uninstall leaves it there when a newer one had been installed.)
+    state = parsed(os.path.join(root, "update.json"))
+    if type(state.get("schema")) is int and isinstance(state.get("state"), str) and {"mode", "current", "checked_at"} <= set(state):
+        return True
+    # (Cinder's own settings, from the welcome window and the loading quotes. The first settings.json is only
+    # {"plugins": {}}, which could be anybody's.)
+    plugins = parsed(os.path.join(root, "settings.json")).get("plugins")
+    own = plugins.get("Cinder") if isinstance(plugins, dict) else None
+    return isinstance(own, dict) and (own.get("welcomeSeen") is True or isinstance(own.get("loadingQuotes"), dict))
+
+
+def proof(root):
+    """Does something prove that this data folder is Cinder's? A name that other programs use too (settings.json,
+    themes, linux.json) proves nothing without its content. install.sh's cinders_proof agrees."""
+    def has(*names):
+        return any(os.path.isfile(os.path.join(root, *n.split("/"))) for n in names)
+    if any(os.path.isfile(p) and not os.path.islink(p) for p in (os.path.join(root, n) for n in (MARKER, "installer-undo"))):
+        return True
+    for d in APP_FOLDERS:   # (libcinder.so is also the name of a C++ library)
+        if has(*(f"{d}/{n}" for n in APP_LAST if n != "libcinder.so")) or \
+                has(f"{d}/libcinder.so") and (has(f"{d}/VERSION") or os.path.isdir(os.path.join(root, d, "patcher"))):
+            return True
+    if has("runtime/check-failed", "runtime/patch-source.txt", "runtime/vp-symbols.json") or os.path.isdir(os.path.join(root, "venv" + REMOVING)):
+        return True
+    with contextlib.suppress(OSError):   # a downloaded release
+        if any(os.path.isfile(os.path.join(p, "bundle", "patcher", "linux.py")) for p in stages(root)):
+            return True
+    if "discord_build" in install_conf(root, bounded=True) or cinders_record(root) or older_cinders(root):
+        return True
+    folder = launcher_value(os.path.expanduser("~/.local/bin/cinder"), "data")
+    if folder and same_folder(folder, root):   # (installed into this folder)
+        return True
+    try:
+        return any(fnmatch.fnmatchcase(n, CUT_SHORT) for n in os.listdir(root))
+    except OSError:
+        return False
+
+
+def is_cinders(root):
+    """May Cinder use and delete its files in this data folder? With a proof, or when there is nothing to lose in it.
+    install.sh's cinders_folder agrees."""
+    return not os.path.isdir(root) or proof(root) or only_folders(root)
+
+
+def only_folders(root, but=None):
+    """Is nothing in root but empty folders, and the file called but? What cannot be read counts as something."""
+    blind = []
+    for d, dirs, files in os.walk(root, onerror=blind.append):
+        if [n for n in files if d != root or n != but] or any(os.path.islink(os.path.join(d, n)) for n in dirs):
+            return False
+    return not blind
+
+
+def mark(root):
+    """Leaves the proof in the folder. Without it (a full disk) a later --purge deletes nothing, and says so."""
+    path = os.path.join(root, MARKER)
+    with contextlib.suppress(OSError):
+        if not os.path.lexists(path):
+            with open(path, "x", encoding="utf-8") as f:
+                f.write("This folder is Cinder's. `cinder --purge` deletes settings, themes and user plugins only next to this file.\n")
+
+
+def mark_advice(root):
+    """What to do about a folder without a proof. install.sh's says the same."""
+    if not os.access(root, os.R_OK | os.X_OK):
+        return "It cannot be read. Allow yourself to read it, then try again."
+    return ("If it is Cinder's, such as settings that an older Cinder left there, run this and try again. It only makes an "
+            "empty file, but after that Cinder treats settings.json, themes and userplugins there as its own, and --purge "
+            f"deletes them:\ntouch -- {shlex.quote(os.path.join(root, MARKER))}")
+
+
+def refuse_foreign(root):
+    """Stops before anything is changed in a folder that holds something else. The default one too: another program
+    can be called cinder."""
+    if not set(os.listdir(root)) <= INSTALLER_FILES and not is_cinders(root):
+        sys.exit(f"cinder: {root} holds other files, and nothing in it shows that it is Cinder's. Nothing was changed. "
+                 f"Set CINDER_DATA_DIR to a new or empty folder to use that one. {mark_advice(root)}")
+
+
+def refuse_sudo(install):
+    """Cinder is one user's: as root it would leave files in their home that they cannot change. In root's own home it
+    is root's: nothing new goes there with sudo, but what an earlier one put there can be removed."""
+    if os.name != "posix" or os.geteuid() != 0:
+        return
+    home = os.path.expanduser("~")
+    by = os.environ.get("SUDO_USER") or os.environ.get("DOAS_USER") or "root"
+    if install and by != "root" or os.path.isdir(home) and os.stat(home).st_uid != 0:
+        sys.exit("cinder: run this as yourself, without sudo. Nothing was changed.")
 
 
 def private_root(root):
     """The data folder, made private to the user, or a clear message instead of using a shared one.
-    Only the default folder's mode is changed, and behind a link only when Cinder's files are there."""
+    Only the default folder's mode is changed, and only when Cinder's files are there or nothing is."""
     try:
         if os.path.islink(root) and not os.path.exists(root):
             sys.exit("cinder: " + link_gone_advice(root))
@@ -226,14 +396,20 @@ def private_root(root):
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | (0 if linked else os.O_NOFOLLOW))
         try:
             st = os.fstat(fd)
-            if st.st_mode & 0o077 and st.st_uid == os.geteuid() and root == default_data_dir() \
-                    and (not linked or os.lstat(root).st_uid == os.geteuid() and only_cinders(root)):
-                os.fchmod(fd, 0o700)
+            if st.st_mode & 0o077 and st.st_uid == os.geteuid() and root == default_data_dir():
+                if not linked:
+                    refuse_foreign(root)
+                if not linked or os.lstat(root).st_uid == os.geteuid() and only_cinders(root):
+                    os.fchmod(fd, 0o700)
         finally:
             os.close(fd)
         problem = folder_problem(root)
     except OSError as e:
-        sys.exit(f"cinder: cannot use the data folder: {e}")
+        problem = None
+        with contextlib.suppress(OSError):
+            problem = folder_problem(root) if isinstance(e, PermissionError) else None   # (another user's, mode 700)
+        if not problem:
+            sys.exit(f"cinder: cannot use the data folder: {e}")
     if problem:
         sys.exit(f"cinder: {problem}")
 
@@ -350,7 +526,11 @@ def choose_phoenix(arg, root):
 
 def phoenix_expired(phoenix):
     """True when Phoenix's last run logged that this build has expired (it then never connects).
-    Each run starts with a "logging" startup step; a log older than the binary is about a previous one."""
+    Each run starts with a "logging" startup step; a log older than the binary is about a previous one.
+    A Discord in Discord's own install never ends: what the log says is about another copy."""
+    import linux_discord
+    if linux_discord.in_discords_install(phoenix):
+        return False
     try:
         if os.path.getmtime(PHOENIX_LOG) < os.path.getmtime(phoenix):
             return False
@@ -717,8 +897,8 @@ def cache_fresh(hit, runnable):
         return False
 
 
-def symbol_map(phoenix, cache_path, rescan=False):
-    """{"version", "symbols", "fields"} for this binary, from the cache or a fresh scan."""
+def symbol_map(phoenix, cache_path, rescan=False, quiet=False):
+    """{"version", "symbols", "fields"} for this binary, from the cache or a fresh scan. quiet: no notification."""
     exe_sha = phoenix_sha256(phoenix, os.path.dirname(os.path.abspath(cache_path)))
     try:
         cache = json.load(open(cache_path))
@@ -776,8 +956,9 @@ def symbol_map(phoenix, cache_path, rescan=False):
     scanner = require_scanner(load_conf(os.path.dirname(os.path.abspath(cache_path))))
     import cinder_symbols   # plain data: which symbols the runtime can do without
     log(f"scanning {phoenix} (once per Discord update)...")
-    notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
-           "This usually takes a few seconds and runs once per update.")
+    if not quiet:
+        notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
+               "This usually takes a few seconds and runs once per update.")
     t0 = time.time()
     m, errors, names = run_scanner(scanner, phoenix, exe_sha, report)
     optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
@@ -988,8 +1169,13 @@ def exited(root, key, rc, secs, tell=None):
     """--exited: the shell launcher's report on the Discord with Cinder it started (stamp key, exit
     status rc, after secs seconds). Ended within CRASH_SECS by a crash: one more crash in a row for
     key; at CRASH_LIMIT, runtime/stock makes later starts go without Cinder and EXIT_STOCK asks for
-    Discord without Cinder now. A run of CRASH_SECS or more, or any other exit, clears the count; a
+    Discord without Cinder now. While a new Discord is on trial (linux_discord.py) the old one comes back instead, and
+    EXIT_RELAUNCH asks for another start. A run of CRASH_SECS or more, or any other exit, clears the count; a
     kill leaves it. Counts of other stamps (an older Discord or Cinder) are dropped."""
+    if os.path.isfile(os.path.join(root, DISCORD_FILES[0])):
+        import linux_discord
+        if linux_discord.ran(root, sys.modules[__name__], rc, secs):
+            return EXIT_RELAUNCH
     st = load_state(root)
     kind = "good" if secs >= CRASH_SECS else exit_kind(rc)
     old = st["crashes"].get(key, {}).get("count", 0)
@@ -1149,8 +1335,23 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
    say "$said"
    [ $rc = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
 fi
-if [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || [ -z "$(find "$data/update.json" -mmin -{check_mins} 2>/dev/null)" ]; }}; then
-   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 9>&- & )
+# The same check looks after Discord's own end (linux_discord.py): also at every start once this build has ended.
+# (A file from the future was written while the clock was wrong: not fresh.)
+fresh() {{ age=$(($(date +%s) - $(stat -Lc %Y "$data/$1" 2>/dev/null || echo 0))); [ $age -ge 0 ] && [ $age -lt {check_every} ]; }}
+check_due() {{
+   {{ [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || ! fresh update.json; }}; }} || ! fresh discord.json
+}}
+check() {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }}
+if check_due || [ "$(date +%s)" -ge "$(cat "$rt/discord-end" 2>/dev/null || echo 9999999999)" ] 2>/dev/null; then
+   ( check >/dev/null 2>&1 9>&- & )
+fi
+# A new Discord is downloaded and scanned: it goes in now, unless one runs (or a swap that was cut short is finished).
+if grep -Eq '"state": *"(ready|swapping)"' "$data/discord.json" 2>/dev/null; then
+   said=$(note)
+   CINDER_DATA_DIR="$data" "$py" "$cli" --discord-start </dev/null >"$said" 2>&1 9>&-
+   rc=$?
+   say "$said"
+   [ $rc = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
 fi
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so start straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
@@ -1248,6 +1449,21 @@ t0=$(date +%s)
 CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$rt/libcinder.so${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} \\
    "$bin" "$@" &
 pid=$!
+# While Discord runs: the checks above when they are due, and once a new Discord has run for {crash_secs} s, so that the old one goes.
+(
+   trap 'kill $nap 2>/dev/null; exit 0' TERM
+   nap= wait_for={crash_secs}
+   grep -Eq '"state": *"trial"' "$data/discord.json" 2>/dev/null || wait_for={look_every}
+   while :; do
+      sleep $((wait_for + 5)) &
+      nap=$!
+      wait $nap
+      kill -0 $pid 2>/dev/null || exit 0
+      {{ [ $wait_for = {crash_secs} ] || check_due; }} && check
+      wait_for={look_every}
+   done
+) </dev/null >/dev/null 2>&1 &
+look=$!
 trap 'kill -s TERM $pid 2>/dev/null' TERM
 trap 'kill -s HUP $pid 2>/dev/null' HUP
 trap 'kill -s TERM $pid 2>/dev/null' INT
@@ -1257,6 +1473,7 @@ while :; do
    kill -0 $pid 2>/dev/null || break   # (a trapped signal ends the wait, not Discord)
 done
 trap - TERM HUP INT
+kill $look 2>/dev/null
 # linux.py counts it (launcher-state.json): only after a start that ended within {crash_secs} s with
 # something other than 0 (0: a second Discord handed its link to the first), or to clear a count.
 secs=$(($(date +%s) - t0))
@@ -1266,6 +1483,7 @@ if {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher
    told=$?
    say "$said"
    [ $told = {exit_stock} ] && stock "$@"   # the crash limit: Discord without Cinder now
+   [ $told = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"   # a new Discord crashed: the old one is back
 fi
 exit $rc
 """
@@ -1340,38 +1558,46 @@ def git_version(src):
 
 
 def copy_app(root, runtime, scanner):
-    """libcinder.so, cinder-scan and the patcher (app_modules) into <root>/app, replaced as a whole."""
+    """libcinder.so, cinder-scan and the patcher (app_modules) into <root>/app, replaced as a whole. A file in the
+    old one that isn't Cinder's is kept (take_apart)."""
     app = app_dir(root)
     new = app + ".new"
-    shutil.rmtree(new, ignore_errors=True)
+    try:
+        for name in ("app.new", "app.old", "app"):   # before anything changes
+            remove_empty(root, name)
+            if not app_is_ours(root, name):
+                raise not_cinders(root, name)
+        take_apart(root, "app.new")   # (left by an install that was cut short)
+        take_apart(root, "app.old")
+    except OSError as e:
+        sys.exit(f"cinder: Cinder was not installed. {e.filename}: {e.strerror}")
     os.makedirs(os.path.join(new, "patcher"))
     modules = [os.path.join(HERE, name) for name in app_modules()]
-    for path in modules:
-        shutil.copy2(path, os.path.join(new, "patcher"))
     # linux_update.py's shared half: next to it in a bundle, in launcher/ of a checkout (where
     # linux_update.py finds it)
     shared = os.path.join(os.path.dirname(HERE), "launcher", "updater.py")
     if not os.path.isfile(os.path.join(HERE, "updater.py")) and os.path.isfile(shared):
-        shutil.copy2(shared, os.path.join(new, "patcher"))
         modules.append(shared)
-    with open(os.path.join(new, MODULE_LIST), "w") as f:   # what an uninstall may delete there (our_modules)
+    # What may be deleted there later (our_modules). Before the modules, so a copy cut short has it too.
+    with open(os.path.join(new, MODULE_LIST), "w") as f:
         f.write("".join(os.path.basename(p) + "\n" for p in modules))
+    for path in modules:
+        shutil.copy2(path, os.path.join(new, "patcher"))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
     # The source may have no x bit (a bundle unpacked on a noexec /tmp, or by a tar that drops it):
     # the copy gets one, and must run where it is, or the app is not swapped in.
     shutil.copy2(scanner, os.path.join(new, SCANNER))
     os.chmod(os.path.join(new, SCANNER), 0o755)
     if not os.access(os.path.join(new, SCANNER), os.X_OK):
-        shutil.rmtree(new, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            delete_tree(new)
         sys.exit(cannot_run(os.path.join(app, SCANNER)) + f" ({root} has to allow running programs)")
     with open(os.path.join(new, "VERSION"), "w") as f:
         f.write(git_version(REPO) + "\n")
-    old = app + ".old"
-    shutil.rmtree(old, ignore_errors=True)
-    if os.path.isdir(app):
-        os.replace(app, old)
+    if os.path.lexists(app):
+        os.replace(app, app + ".old")
     os.replace(new, app)
-    shutil.rmtree(old, ignore_errors=True)
+    tidy_up(root, "app.old")
     return app
 
 
@@ -1399,18 +1625,20 @@ def launcher_folder(path):
 
 def is_launcher_of(path, root, recorded=False):
     """Is it the `cinder` command of the install in root? There can be another Cinder, with a data folder of its own.
-    recorded: root's linux.json names this file. Then it also is when no other install uses it (root was moved)."""
+    recorded: root's linux.json names this file. Then it also is when no other install uses it (root was moved), nor
+    can one on a disk that isn't connected. install.sh's launcher_of agrees."""
     if not is_our_launcher(path):
         return False
     folder = launcher_folder(path)
     if folder and os.path.realpath(folder) == os.path.realpath(root):
         return True
-    return recorded and not (folder and os.path.isfile(os.path.join(folder, "linux.json")))
+    return recorded and not (folder and (disk_away(folder) or any(
+        os.path.isfile(os.path.join(folder, *n)) for n in (("linux.json",), ("app", "patcher", "linux.py")))))
 
 
 def lost_launcher(root):
     """The `cinder` command of an install whose linux.json, the record of where it is (--bindir), is lost: in its usual
-    place, else in a folder of PATH. A file from PATH is only this install's when it says so itself."""
+    place, else in a folder of PATH. A file from PATH is only this install's when it says so itself. (install.sh's own_command)"""
     folders = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d)]
     usual = launcher_path()
     return next((p for p in (usual, *(os.path.join(d, "cinder") for d in folders)) if is_launcher_of(p, root)), usual)
@@ -1426,6 +1654,53 @@ def own_backup(root, sub):
     return os.path.join(path, sub)
 
 
+def launcher_value(path, name):
+    """data (the data folder) or cli (its linux.py) of the `cinder` command at path. None: it isn't Cinder's, or doesn't say."""
+    if not is_our_launcher(path):
+        return None
+    line = next((x for x in content(path).splitlines() if x.startswith(name + "=")), "")
+    try:
+        return next(iter(shlex.split(line[len(name) + 1:])), None)
+    except ValueError:
+        return None
+
+
+def disk_away(folder):
+    """Could this folder be on a disk that isn't connected? A broken link, or its parent is gone or empty."""
+    try:
+        if os.path.isdir(folder):
+            return False
+        parent = os.path.dirname(folder)
+        return os.path.islink(folder) or not os.path.isdir(parent) or not os.listdir(parent)
+    except OSError:
+        return False
+
+
+def other_install(root, conf):
+    """Why an uninstall must not start: a menu entry that it would remove belongs to a Cinder in another folder, one that
+    is still there or whose disk may be away. Else None. The `cinder` command of another one is no reason: an uninstall
+    leaves it alone (is_launcher_of). install.sh's other_install agrees."""
+    apps, names = apps_dir(), [*desktop_files(conf), *saved_entries(root)]   # (as remove_desktop takes them)
+    if not conf and os.path.isdir(apps):
+        names += [n for n in sorted(os.listdir(apps)) if n.endswith(".desktop") and is_ours(os.path.join(apps, n), by_name=False)]
+    q = shlex.quote
+    for path in dict.fromkeys(os.path.join(apps, n) for n in names):
+        m = is_ours(path) and re.search(r'^Exec="?([^"\n]+/cinder)"? ', content(path), re.M)
+        launcher = m[1] if m else ""
+        folder, cli = launcher_value(launcher, "data"), launcher_value(launcher, "cli")
+        if not folder or same_folder(folder, root):
+            continue
+        if cli and os.path.isfile(cli) and os.path.isdir(folder):
+            script = os.path.join(root, "install.sh")
+            again = f"sh {q(script)}" if os.path.isfile(script) else f"python3 {q(os.path.join(root, 'app', 'patcher', 'linux.py'))}"
+            return (f"{path} belongs to the Cinder in {folder}, not to the one in {root}. Nothing was changed. Uninstall that one "
+                    f"first, then this one:\n{q(launcher)} --uninstall\nCINDER_DATA_DIR={q(root)} {again} --uninstall")
+        if disk_away(folder):
+            return (f"{path} belongs to the Cinder in {folder}, and that folder is not there. Is its disk connected? Nothing was "
+                    f"changed. Connect it and uninstall that one first. If it is gone for good, delete {launcher} yourself, then try again.")
+    return None
+
+
 def write_launcher(conf, root):
     launcher = launcher_path(conf)
     os.makedirs(os.path.dirname(launcher), exist_ok=True)
@@ -1439,7 +1714,7 @@ def write_launcher(conf, root):
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
-                           relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60)
+                           relaunch=EXIT_RELAUNCH, check_every=CHECK_EVERY, look_every=LOOK_EVERY)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
     put_file(launcher, body, 0o755)
@@ -1597,16 +1872,23 @@ def install(a, root):
     if not is_elf(scanner):
         sys.exit(f"cinder: {scanner} is not a Linux program (an incomplete download or build?)")
     private_root(root)
+    refuse_foreign(root)
     python = sys.executable   # linux.py needs only the standard library (the scanner is cinder-scan)
     conf = load_conf(root)
+    if not is_record(conf):   # (cut off, or not Cinder's)
+        conf = {}
     old_desktop = desktop_files(conf)
-    conf.update({"phoenix": phoenix, "python": python, "dev": bool(a.dev), "installed": int(time.time())})
+    conf.update({"phoenix": phoenix, "python": python, "dev": bool(a.dev), "folder": root, "installed": int(time.time())})
     if a.desktop_id is not None:
         if "/" in a.desktop_id:
             sys.exit(f"cinder: --desktop-id is a name such as {DEFAULT_DESKTOP_ID}, not a path: {a.desktop_id}")
         conf["desktop_id"] = a.desktop_id
     if a.bindir:
         conf["launcher"] = os.path.join(os.path.abspath(os.path.expanduser(a.bindir)), "cinder")
+    if os.path.isdir(launcher_path(conf)) and not os.path.islink(launcher_path(conf)):   # (before anything is replaced)
+        sys.exit(f"cinder: {launcher_path(conf)} is a folder, and Cinder's command needs that name. Nothing was installed. "
+                 "Move the folder, or choose another place for the command with --bindir.")
+    mark(root)   # (first: an install that is cut short leaves a folder the next one knows)
     if os.path.isfile(os.path.join(REPO, "install-linux.sh")):
         conf["source"] = REPO   # for `cinder --update`
         # A checkout install takes over from the one-line installer (install.sh): its saved copy
@@ -1627,8 +1909,9 @@ def install(a, root):
     if not os.environ.get("CINDER_SELF_UPDATE"):
         # A fresh install (or install.sh --update): no earlier self-update to finish or roll back
         # to. The self-update's own install of a new release (linux_update.py) keeps them.
-        for d in SELF_UPDATE_DIRS:
-            shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+        remove_folder(root, "updates", [])
+        for d in ("app.prev", "app.failed"):
+            tidy_up(root, d)
         for f in SELF_UPDATE_FILES:
             with contextlib.suppress(OSError):
                 os.remove(os.path.join(root, f))
@@ -1637,8 +1920,12 @@ def install(a, root):
     # (the scanner is cinder-scan; install.sh makes its brotli venv beside Discord's app and deletes it after use).
     venv = os.path.join(root, "venv")
     if is_old_scanner_venv(venv):
-        shutil.rmtree(venv, ignore_errors=True)
-        if os.path.exists(venv):
+        stay = []
+        with contextlib.suppress(OSError):
+            stay = delete_tree(venv, root)
+        if stay:
+            pass   # (delete_tree said so)
+        elif os.path.exists(venv):
             log(f"could not remove {venv} (the old scanner's Python packages, unused now)")
         else:
             log(f"removed {venv} (the old scanner's Python packages; the scanner is cinder-scan now)")
@@ -1782,13 +2069,15 @@ def undo_lines(root, path):
 SIX = "[0-9A-Za-z]" * 6      # mktemp, in install.sh
 EIGHT = "[0-9a-z_]" * 8      # tempfile.mkstemp, in updater.py write_json
 SECONDS = "[0-9]" * 10       # a unix time
+CUT_SHORT = f"linux.json.{EIGHT}.tmp"   # save_conf: the name tempfile makes, and no other
 MILLIS = "[0-9]" * 13        # one in milliseconds
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
-              "paused", "launcher.json", STATE, *SELF_UPDATE_FILES,
+              "paused", "launcher.json", STATE, *SELF_UPDATE_FILES, *DISCORD_FILES, f"discord.json.{EIGHT}.tmp", "paused.new",
               # beside a file and renamed over it, or taken by a round of the update: left when that was cut short
+              "installer-undo.new", f".installer-undo.{EIGHT}.cinder-new",   # (install.sh undo_extras; put_file)
               "install.sh.new", "install.sh.tmp", "install.conf.new", "install.conf.tmp", "symbols-cache.json.new", HASH_CACHE + ".new",
               STATE + ".new", "launcher.json.tmp", "update-request.json.tmp", f"launcher.json.tmp.{SIX}", f"update-request.json.tmp.{SIX}",
-              f"linux.json.{EIGHT}.tmp", f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
+              CUT_SHORT, f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
               f"update-request.json.{EIGHT}.tmp", f"update-request.json.{SECONDS}." + "[0-9a-f]" * 32 + ".taking",
               f".log.{SIX}", f".update-request.json.{SIX}"}
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
@@ -1839,6 +2128,54 @@ def still_in_backup(root):
                   for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
 
 
+def discord_places(root):
+    """The real folders of the Discord apps that are written down in root: the downloaded one and the one Cinder starts."""
+    conf, installer = load_conf(root), install_conf(root)
+    found = set()
+    for path in (installer.get("phoenix_owned"), installer.get("phoenix"), conf.get("phoenix")):
+        if isinstance(path, str) and os.path.isabs(path) and "\0" not in path and os.path.lexists(path):
+            found.add(phoenix_root(path) or os.path.realpath(path))
+    return found
+
+
+def marked_discords(path):
+    """The real folders in path, or path itself, with the installer's marker of a downloaded Discord, or of what was
+    left of one (.cinder-keep). One that an earlier uninstall kept is written down nowhere else: its records went. OSError when not all of path can be read."""
+    def fail(e):
+        raise e
+    found = set()
+    for folder, below, files in os.walk(path, onerror=fail):
+        if {".cinder-phoenix", ".cinder-keep"} & set(files):
+            found.add(os.path.realpath(folder))
+            below.clear()
+    return found
+
+
+def discords_in(path, root):
+    """The real folders of the Discord apps in path, or path itself: written down in root, or marked by the installer."""
+    real = os.path.realpath(path)
+    return {p for p in discord_places(root) | marked_discords(path) if p == real or p.startswith(real + os.sep)}
+
+
+def delete_tree(path, root=None):
+    """A folder of Cinder's with everything in it, but never another disk's files. With root, a Discord app (discords_in)
+    that is in there stays, with the whole file or folder in path that holds it. Returns what stayed."""
+    if mounted_in(path):
+        raise OSError(errno.EBUSY, "another disk or folder is mounted in it, or that cannot be found out", path)
+    real = os.path.realpath(path)
+    apps = {os.path.relpath(p, real).split(os.sep)[0] for p in (discords_in(path, root) if root else ())}
+    if not apps:
+        shutil.rmtree(path)
+        return []
+    stay = [path] if os.curdir in apps else [os.path.join(path, n) for n in sorted(apps)]
+    log(f"left {', '.join(stay)}: Discord's app is in there")
+    for name in sorted(os.listdir(path)) if os.curdir not in apps else ():
+        entry = os.path.join(path, name)
+        if name not in apps:
+            shutil.rmtree(entry) if is_folder(entry) else os.remove(entry)
+    return stay
+
+
 def remove_ours(root, names, left, folders=False):
     """Deletes these files of root, or with folders these folders. What is the other kind is not Cinder's and stays.
     A link goes itself, never what it points at. left gets what stayed of Cinder's."""
@@ -1848,7 +2185,7 @@ def remove_ours(root, names, left, folders=False):
             if os.path.islink(path) or (not folders and os.path.isfile(path)):
                 os.remove(path)
             elif folders and os.path.isdir(path):
-                shutil.rmtree(path)
+                delete_tree(path, root)
         except OSError as e:
             log(f"could not remove {path}: {e}")
             left.append(name)
@@ -1860,16 +2197,16 @@ MODULE_LIST = "cinder-modules.txt"   # <app>: the modules copy_app put into patc
 APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libcinder.so", MODULE_LIST)   # (the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_discord linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
-                 "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
+                 "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
 START_MARKS = ("start.lock", "start.stock", "start.ready")   # all there is in runtime when the first start of all failed
 RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
 
 
 APP_FOLDERS = ("app", "app.new", "app.old", "app.prev", "app.failed")   # copy_app; the update keeps the old one as app.prev
-STAGE = re.compile(r"(?:\.(?:new|old)-)?\d+\.\d+\.\d+(?:[+-][0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\.(?:new|old))?")   # updates/<version>
+STAGE = re.compile(r"(?:\.(?:new|old)-)?\d+\.\d+\.\d+(?:[+-][0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\.(?:new|old))?", re.A)   # updates/<version> (install.sh's is_stage)
 
 
 def stages(root):
@@ -1933,6 +2270,27 @@ def our_files(folder):
     return [p for p in (os.path.join(folder, *n.split("/")) for n in names) if os.path.isfile(p) or os.path.islink(p)]
 
 
+MAP_NAME = re.compile(r"(?:[a-z0-9][a-z0-9._]{0,63}-){3}[a-z0-9][a-z0-9._]{0,63}\.json", re.A)   # mapapply.map_name
+MAP_CUT_SHORT = re.compile(r"tmp[a-z0-9_]{8}", re.A)   # mapapply._write_atomic: the name tempfile makes
+
+
+def remove_maps(root, left):
+    """The maps Cinder downloaded (signed_map), by the names only it gives them. The folder goes when it is empty then."""
+    folder = os.path.join(root, "maps")
+    if not is_folder(folder):
+        return
+    try:
+        for n in sorted(os.listdir(folder)):
+            path = os.path.join(folder, n)
+            if (MAP_NAME.fullmatch(n) or MAP_CUT_SHORT.fullmatch(n)) and os.path.isfile(path) and not os.path.islink(path):
+                os.remove(path)
+    except OSError as e:
+        log(f"could not remove the maps in {folder}: {e}")
+        left.append("maps")
+        return
+    remove_empty(root, "maps")
+
+
 def not_ours(root):
     """What is left in Cinder's folders (files, links, empty folders), which Cinder did not put there. Only a
     report: a folder that cannot be read is named as such, one that is gone by now is not."""
@@ -1941,7 +2299,8 @@ def not_ours(root):
     def unreadable(e):
         if not isinstance(e, (FileNotFoundError, NotADirectoryError)):
             found.append(f"{os.path.relpath(e.filename, root)} (could not look into it)")
-    for f in (*APP_FOLDERS, "runtime", "updates"):
+    kept = [os.path.basename(p) for p in sorted(glob.glob(os.path.join(glob.escape(root), KEPT + "*")))]
+    for f in (*APP_FOLDERS, "runtime", "updates", "maps", *kept):
         top = os.path.join(root, f)
         if os.path.islink(top):
             continue
@@ -1958,11 +2317,13 @@ def remove_folder(root, name, left):
     releases, and the folders when they are empty then: a file of the user's stays where it is. A venv is not Cinder's file by file: it gets a name only
     Cinder uses before it is deleted, so the next try knows what is left of it. left gets what stayed of Cinder's."""
     path = os.path.join(root, name)
+    if name == "updates" and os.path.islink(path):   # (the user's: Cinder makes a folder, see stages)
+        return
     if name in (*APP_FOLDERS, "runtime", "updates") and not os.path.islink(path):
         f = path
         try:
             for f in stages(root) if name == "updates" else our_files(path):
-                shutil.rmtree(f) if name == "updates" else os.remove(f)
+                delete_tree(f, root) if name == "updates" else os.remove(f)
         except OSError as e:
             log(f"could not remove {f}: {e}")
             left.append(os.path.relpath(f, root))
@@ -1971,8 +2332,9 @@ def remove_folder(root, name, left):
         return
     if name == "venv" and not os.path.islink(path):
         try:
-            if os.path.lexists(path + REMOVING):
-                shutil.rmtree(path + REMOVING)
+            if os.path.lexists(path + REMOVING) and delete_tree(path + REMOVING, root) or discords_in(path, root):
+                delete_tree(path, root)   # (Discord's app is in one of them, and keeps its path)
+                return
             os.rename(path, path + REMOVING)
         except OSError as e:
             log(f"could not remove {path}: {e}")
@@ -1982,8 +2344,58 @@ def remove_folder(root, name, left):
     remove_ours(root, {name}, left, folders=True)
 
 
+KEPT = "app.kept"   # take_apart: a user's files from a replaced app. Nothing of Cinder's ever deletes it.
+
+
+def app_is_ours(root, name):
+    """Is this copy of app (one of APP_FOLDERS) Cinder's, by what is in it, or not there at all?"""
+    return name in our_folders(root) or not os.path.lexists(os.path.join(root, name))
+
+
+def not_cinders(root, name):
+    path = os.path.join(root, name)
+    return FileExistsError(errno.EEXIST, "Cinder needs this name, but what is in there isn't Cinder's, so it was left alone. "
+                           f"To keep it and go on, move it with this command, then try again:\n"
+                           f"mv -- {shlex.quote(path)} {shlex.quote(free_kept(root))}", path)
+
+
+def free_kept(root):
+    n, kept = 1, os.path.join(root, KEPT)
+    while os.path.lexists(kept):
+        n += 1
+        kept = os.path.join(root, f"{KEPT}-{n}")
+    return kept
+
+
+def take_apart(root, name):
+    """Makes the name free that a copy of app (one of APP_FOLDERS) has: Cinder's files in it are deleted, and
+    when something else is in there, that is kept in a folder called app.kept. A folder that isn't Cinder's is
+    neither changed nor moved. Raises OSError when the name is not free afterwards."""
+    path, left = os.path.join(root, name), []
+    remove_empty(root, name)
+    if not app_is_ours(root, name):
+        raise not_cinders(root, name)
+    if os.path.isdir(path) and not os.path.islink(path):   # (a link is set aside as it is, never followed)
+        remove_folder(root, name, left)
+    if left:   # (what a folder is known by goes last, so the next try still knows it)
+        raise OSError(errno.EBUSY, f"could not delete {', '.join(left)} (see why above, then try again)", path)
+    if not os.path.lexists(path):
+        return
+    kept = free_kept(root)
+    os.rename(path, kept)
+    log(f"kept what was in {os.path.join(root, 'app')} and isn't Cinder's: it is in {kept} now")
+
+
+def tidy_up(root, name):
+    """take_apart where the work is done already: what cannot go is only named."""
+    try:
+        take_apart(root, name)
+    except OSError as e:
+        log(f"left {e.filename}: {e.strerror}")
+
+
 # The folders Cinder itself makes in its data folder, inner ones first. Only these are ever removed for being empty.
-FOLDERS = ("backup/applications", "backup/bin", "backup", "runtime", "updates",
+FOLDERS = ("backup/applications", "backup/bin", "backup", "runtime", "updates", "maps",
            *(d + sub for d in APP_FOLDERS for sub in ("/patcher/__pycache__", "/patcher", "")))
 
 
@@ -2014,14 +2426,20 @@ def uninstall(root, purge, force):
         sys.exit(f"cinder: {root} is a link to {os.path.realpath(root)}, and --purge does not delete through a link. "
                  "Nothing was removed. Run cinder --uninstall (it keeps settings, themes, user plugins and logs), then "
                  "look into that folder: it can hold other files too. Remove only what you know is Cinder's, and the link.")
-    conf = load_conf(root)
+    if not is_cinders(root):   # (before anything changes: also what backup/ holds is somebody else's then)
+        log(f"nothing in {root} shows that it is Cinder's, so nothing in it was deleted, and nothing else was changed. {mark_advice(root)}")
+        return 1
+    conf, proven = load_conf(root), os.path.isdir(root) and proof(root)   # (not proven: nothing is in it)
+    other = other_install(root, conf)
+    if other:
+        sys.exit(f"cinder: {other}")
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
     # Installed by the one-line installer: its --uninstall does it all, also the Phoenix it downloaded
     # (install.conf, the only record of that, would go below with nothing left to find it by).
     # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
     one_line = os.path.join(root, "install.sh")
-    if not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
+    if proven and not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
         os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
                    dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
     by_installer = bool(os.environ.get("CINDER_INSTALLER"))
@@ -2038,12 +2456,15 @@ def uninstall(root, purge, force):
                  "Then uninstall again. Settings, backups and Cinder itself were not deleted.")
     left = []
     here = set(os.listdir(root)) if os.path.isdir(root) else set()
-    ours = our_folders(root)
+    mine, ours = here, our_folders(root)
+    if proven:
+        mark(root)   # before the other proofs go: a later --purge, or a second try, needs one
     for name in sorted(ours - {"app"}):
         remove_folder(root, name, left)
-    remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in OURS_FILES)} - keep - SECOND_TRY, left)
+    remove_maps(root, left)
+    remove_ours(root, {n for n in mine if any(fnmatch.fnmatchcase(n, p) for p in OURS_FILES)} - keep - SECOND_TRY, left)
     if purge:
-        remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
+        remove_ours(root, {n for n in mine if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
         remove_ours(root, set(DATA_FOLDERS), left, folders=True)
     if not left and "app" in ours:
         remove_folder(root, "app", left)
@@ -2066,9 +2487,15 @@ def uninstall(root, purge, force):
     except OSError as e:
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
-    remove_ours(root, (SECOND_TRY & here) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
+    if proven:
+        mark(root)   # (linux.json goes now, and the first try to write it can have failed)
+    remove_ours(root, (SECOND_TRY & mine) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
     remove_parts(root, names)
     remove_empty(root)   # what is still in them is the user's
+    # The proof goes last, and only when no file is left. With one of the user's still there, a second uninstall or a new
+    # install would otherwise take the folder for another program's.
+    if not left and only_folders(root, MARKER):
+        remove_ours(root, {MARKER}, left)
     # (also a folder with the name of one of Cinder's files: it isn't one)
     theirs = not_ours(root) + sorted(n for n in here if os.path.isdir(os.path.join(root, n)) and
                                      any(fnmatch.fnmatchcase(n, p) for p in (*OURS_FILES, *DATA_NAMES))) if not left else []
@@ -2129,14 +2556,25 @@ def owned_phoenix(root):
     return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
+INSTALL_COMMAND = "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"
+
+
+def how_to_install():
+    """For a missing install: this script may come from a checkout, or from a release, which has no install-linux.sh."""
+    script = os.path.join(REPO, "install-linux.sh")
+    return f"To install Cinder: {shlex.quote(script)}" if os.path.isfile(script) else f"To install Cinder: {INSTALL_COMMAND}"
+
+
 def update(root):
     src = load_conf(root).get("source")
     script = os.path.join(src or "", "install-linux.sh")
     one_line = os.path.join(root, "install.sh")   # saved by install/install.sh (release installs)
     if not src and os.path.isfile(one_line):
+        if not is_cinders(root):   # (it could be another program's install.sh)
+            sys.exit(f"cinder: nothing in {root} shows that it is Cinder's, so its install.sh was not started. {mark_advice(root)}")
         os.execvp("sh", ["sh", one_line, "--update"])
     if not src or not os.path.isfile(script):
-        sys.exit("cinder: the checkout Cinder was installed from is gone; run install-linux.sh from a new one")
+        sys.exit(f"cinder: the checkout Cinder was installed from is gone. {how_to_install()}")
     if subprocess.call(["git", "-C", src, "pull", "--ff-only"]) != 0:
         log("git pull failed; installing the checkout as it is")
     os.execvp("sh", ["sh", script] + (["--dev"] if load_conf(root).get("dev") else []))
@@ -2156,7 +2594,7 @@ def status(root):
             return 1
     conf = load_conf(root)
     if not conf:
-        print("Cinder is not installed (run install-linux.sh from a checkout).")
+        print(f"Cinder is not installed. {how_to_install()}")
         print(share_hint(conf))
         return 1
     print(f"Cinder {conf.get('version', '?')}{'  [dev: loads the checkout build]' if conf.get('dev') else ''}")
@@ -2169,8 +2607,13 @@ def status(root):
         ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
         print(f"             Discord build {phoenix_release(ph) or 'sha256-' + ph_hash[:12]}")
-        if phoenix_expired(ph):
-            print("             EXPIRED: Discord says this build has expired and no longer connects; update your Phoenix install")
+        import linux_discord
+        soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
+        for line in lines:
+            print(f"             {line}")
+        if not soon and phoenix_expired(ph):
+            print("             EXPIRED: Discord says this build has expired and no longer connects; "
+                  + new_discord(root))
         try:
             cache = json.load(open(os.path.join(root, "symbols-cache.json")))
             hit = cache.get(ph_hash)
@@ -2315,6 +2758,12 @@ def share_report(root):
     return render(root, "Linux", checks=checks, version=version, build=record.get("discord_build"))
 
 
+def new_discord(root):
+    """How the user gets another Discord build."""
+    return f"get a new one: quit Discord, then {cinder_command(load_conf(root))} --update" if owned_phoenix(root) else \
+        "get a newer one where you got this one"
+
+
 def doctor(root):
     """Each optional helper, what it is for, and how to get it."""
     import ctypes.util
@@ -2336,11 +2785,13 @@ def doctor(root):
     conf = load_conf(root)
     ph = conf.get("phoenix", "")
     if not os.path.isfile(ph):
-        print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found: pass --phoenix PATH to install-linux.sh")
+        print(f"  MISS  Discord (Phoenix): {ph or 'none'} not found. {how_to_install()}")
     elif phoenix_expired(ph):
-        print(f"  MISS  Discord (Phoenix): Discord says this build has expired; update your Phoenix install")
+        print(f"  MISS  Discord (Phoenix): Discord says this build has expired; {new_discord(root)}")
     else:
-        print(f"  ok    Discord (Phoenix): {ph}")
+        import linux_discord
+        soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
+        print(f"  {'warn' if soon else 'ok  '}  Discord (Phoenix): {ph}{''.join('; ' + line for line in lines)}")
     launcher = launcher_path(conf)
     print(f"  {'ok  ' if os.path.isfile(launcher) else 'MISS'}  launcher {launcher}")
     handler = ""
@@ -2404,8 +2855,10 @@ def main():
     ap.add_argument("--update-now", action="store_true", help="a release install: check for a new Cinder now and "
                     "download it; it goes in at the next start of Discord")
     ap.add_argument("--updates", choices=("auto", "notify", "off"), help="a release install: install new releases by "
-                    "themselves (auto), say them and install when asked (notify, the default) or neither (off)")
+                    "themselves (auto), say them and install when asked (notify, the default) or neither (off); the same "
+                    "for a new Discord in place of one that the one-line installer downloaded")
     ap.add_argument("--update-check", action="store_true", help=argparse.SUPPRESS)   # the launcher, in the background
+    ap.add_argument("--discord-start", action="store_true", help=argparse.SUPPRESS)   # the launcher, before Discord
     ap.add_argument("--apply-staged", action="store_true", help=argparse.SUPPRESS)   # the launcher, before Discord
     ap.add_argument("--after-pid", type=int, help=argparse.SUPPRESS)                 # with --apply-staged: wait for it
     ap.add_argument("--restart-for", nargs=2, metavar=("VERSION", "BUILD"), help=argparse.SUPPRESS)   # and: Restart was for this
@@ -2418,6 +2871,8 @@ def main():
     problem = unsafe_base(root)   # before anything is written or deleted
     if problem:
         sys.exit(f"cinder: {problem}")
+    if a.install or a.uninstall:
+        refuse_sudo(a.install)
     if a.install:
         return install(a, root)
     if a.uninstall:
@@ -2438,6 +2893,9 @@ def main():
         return exited(root, a.exited[0], rc, secs)
     if a.relink:
         return relink(root)
+    if a.discord_start:
+        import linux_discord
+        return linux_discord.start(root, sys.modules[__name__])
     if a.update_check or a.apply_staged or a.update_now or a.updates:
         import linux_update   # (the release check and install: only for these, the fast path stays light)
         me = sys.modules[__name__]
@@ -2446,14 +2904,17 @@ def main():
         if a.update_now:
             return linux_update.want(root, me)
         if a.update_check:
-            return linux_update.tick(root, me)
+            import linux_discord
+            os.nice(10)   # (in the background, a new Discord unpacked and scanned included)
+            rc = linux_update.tick(root, me) if os.path.isfile(os.path.join(root, "install.sh")) else 0
+            return linux_discord.refresh(root, me) or rc
         return linux_update.apply_staged(root, me, after_pid=a.after_pid, restart_for=a.restart_for)
 
     conf = load_conf(root)
     phoenix, how = choose_phoenix(a.phoenix, root)
     runtime = a.runtime or conf.get("runtime") or default_runtime()
     if not os.path.isfile(runtime):
-        sys.exit(f"cinder: missing {runtime} (reinstall: install-linux.sh)")
+        sys.exit(f"cinder: missing {runtime}. {how_to_install()}")
     if a.refresh_map:
         refresh_map(phoenix, runtime, root)
         return 0
