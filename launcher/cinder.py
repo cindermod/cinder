@@ -58,7 +58,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
 import argparse, calendar, contextlib, gc, io, json, logging, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -1571,7 +1571,7 @@ def being_opened(a):
 
 
 OPENING_TITLE = "Cinder: opening Discord"     # (not "Cinder": wait_here takes a window with that title for a question)
-STAYED = object()       # open_discord: first() said no
+STAYED: Any = object()  # open_discord: first() said no
 SLOW_TEXT = ("Discord is starting. The first time, Windows may check it before it opens.\n"
              "This can take a few minutes. You don't have to do anything.")
 
