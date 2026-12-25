@@ -122,9 +122,20 @@ check("... not at the next start", s.notices, []);
 s = await session(undefined, { states: { ...states, "text.typing": "yes" } });
 s.ready();
 check("... and nothing is off once it is there", ["off" in s.page.Dots, s.notices, saved.get("Cinder.absentTold")], [false, [], "[]"]);
+s = await session(undefined, { states: { ...states, "text.typing": "missing" } });
+s.ready();
+check("... only lost in this version of Discord: not said of Linux", s.notices, ["Dots can't do anything here. The Plugins page says why. You chose it, so it starts by itself once Cinder can do it."]);
+// Linux has no notice bar yet, and what goes on for months must not come as a notification at every start.
+fresh({ "Unused.enabled": "false" });
+s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
+s.ready();
+check("no bar: a notification, told with it", [s.notifications.length, saved.get("Cinder.absentTold")], [1, '["Dots"]']);
+s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
+s.ready();
+check("... and not again", s.notifications, []);
 {
     const { absentText } = await bundle("cinder/offNotice");
-    check("several, one of them protects something", absentText([{ name: "A", protects: "" }, { name: "B", protects: "file names" }]),
+    check("several, one of them protects something", absentText([{ name: "A", protects: "", yet: true }, { name: "B", protects: "file names", yet: true }]),
         "A and B can't do anything on Linux yet. The Plugins page says why. You chose them, so they start by themselves once Cinder can do it. Not protected until then: file names (B).");
 }
 

@@ -377,8 +377,9 @@
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
     const wanted = line => plugins.filter(p => says(() => line(p) !== undefined) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
     const offWanted = () => wanted(offLine);
-    // ... and those that can't do anything here for another reason.
-    const absentWanted = () => wanted(p => offLine(p) === undefined ? absentLine(p) : undefined);
+    // ... and those that can't do anything here for another reason. yet: Linux lacks it, not this version of Discord.
+    const absentWanted = () => wanted(p => offLine(p) === undefined ? absentLine(p) : undefined)
+        .map(p => ({ ...p, yet: absentLine(byName.get(p.name)).startsWith("Does nothing on Linux yet") }));
     function savedOn(p) {
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && onByDefault(p));

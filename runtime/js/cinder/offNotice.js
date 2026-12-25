@@ -29,20 +29,23 @@ export function offText(off) {
 }
 export function absentText(off) {
     const one = off.length === 1;
-    return `${names(off)} can't do anything ${host.platform() === "linux" ? "on Linux yet" : "here"}. The Plugins page says why. You chose ${one ? "it" : "them"}, so ${one ? "it starts" : "they start"} by ${one ? "itself" : "themselves"} once Cinder can do it.${open(off)}`;
+    return `${names(off)} can't do anything ${off.every(p => p.yet) ? "on Linux yet" : "here"}. The Plugins page says why. You chose ${one ? "it" : "them"}, so ${one ? "it starts" : "they start"} by ${one ? "itself" : "themselves"} once Cinder can do it.${open(off)}`;
 }
 
-function tell(key, off, words) {
+// remind: say it at every start until the user closed it or clicked on it. Else a notification counts as told by itself: this
+// can stay so for months, and where there is no bar (Linux for now) nobody can close it for good.
+function tell(key, off, words, remind) {
     const before = told(key), all = off.map(p => p.name), fresh = off.filter(p => !before.includes(p.name));
     const remember = () => N.settingSet("Cinder", key, JSON.stringify(all));
     if (fresh.length)
-        showNotice({ message: words(fresh), color: NoticeColors.WARNING, onClosed: remember, onNotificationClick: remember, onToast: remember });
+        showNotice({ message: words(fresh), color: NoticeColors.WARNING, onClosed: remember, onNotificationClick: remember, onToast: remember,
+            onShown: () => { if (!remind && !host.has("notice")) remember(); } });
     else if (before.length > all.length) remember();   // back again: told anew if it breaks again
 }
 
 function connected() {
     FluxDispatcher.unsubscribe("CONNECTION_OPEN", connected);
-    tell("offTold", host.offWanted(), offText);
+    tell("offTold", host.offWanted(), offText, true);
     tell("absentTold", host.absentWanted(), absentText);
 }
 
