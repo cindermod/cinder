@@ -2,16 +2,18 @@
 
 This is the first release for Linux, and it is early. Plugins, themes, Cinder's settings pages, buttons in the chat bar and plugin items in right-click menus work.
 
-Still off: slash commands and keyboard shortcuts of plugins, and what plugins add next to names. So some plugins do little or nothing yet. A Discord update can turn more off until Cinder catches up.
+Still off: slash commands and keyboard shortcuts of plugins, and what plugins add next to names. Some plugins do little or nothing yet. A Discord update can turn more off until Cinder catches up.
 
-- Discord stops each version of its new app 14 days after it was made. If Cinder downloaded your Discord, it warns you before that and asks if it should get a new one.
+- Discord stops each version of its new app 14 days after it was made. If Cinder downloaded your Discord, it warns you before that and asks if it should get a new one. Discord's own package updates itself.
 - Discord opens its new app to some accounts only. Cinder doesn't change that on Linux.
 - Client mods are against Discord's Terms of Service and can put your account at risk.
 
 # Back to plain Discord
 
-Quit Discord, then run cinder --uninstall in a terminal. Your menu entries come back and your Cinder settings stay. If Cinder downloaded Discord, it asks whether that goes too.
+Quit Discord, then run this in a terminal: ~/.local/bin/cinder --uninstall
+
+Your menu entries come back and your Cinder settings stay. If Cinder downloaded Discord, it asks whether that goes too.
 
 # Something is wrong?
 
-Tell us at https://github.com/cindermod/cinder/issues or on https://discord.gg/qjFwxh7JRA. What cinder --doctor --share prints helps us. Read it before you post it.
+Tell us at https://github.com/cindermod/cinder/issues or on https://discord.gg/qjFwxh7JRA. What ~/.local/bin/cinder --doctor --share prints in a terminal helps us. Read it before you post it.
