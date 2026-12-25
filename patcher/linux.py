@@ -196,6 +196,18 @@ def notify(title, body):
         subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL)
 
 
+@contextlib.contextmanager
+def usual_sigpipe():
+    """Around each exec of a shell script. Python ignores SIGPIPE, and so would the script and all it starts: in a pipe whose
+    last part ends early, the first one then says "Broken pipe" in the user's terminal."""
+    was = signal.signal(signal.SIGPIPE, signal.SIG_DFL) if hasattr(signal, "SIGPIPE") else None
+    try:
+        yield
+    finally:   # (nothing was started)
+        if was is not None:
+            signal.signal(signal.SIGPIPE, was)
+
+
 def load_conf(root):
     try:
         c = json.load(open(os.path.join(root, "linux.json")))
@@ -3057,8 +3069,9 @@ def uninstall(root, purge, force):
     # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
     one_line = os.path.join(root, "install.sh")
     if proven and not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
-        os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
-                   dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
+        with usual_sigpipe():
+            os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
+                       dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
     by_installer = bool(os.environ.get("CINDER_INSTALLER"))
     owned = owned_phoenix(root)
     # What could not be undone keeps its line in installer-undo and its backup (the user's own
@@ -3202,12 +3215,14 @@ def update(root):
     if not src and os.path.isfile(one_line):
         if not is_cinders(root):   # (it could be another program's install.sh)
             sys.exit(f"cinder: nothing in {root} shows that it is Cinder's, so its install.sh was not started. {mark_advice(root)}")
-        os.execvp("sh", ["sh", one_line, "--update"])
+        with usual_sigpipe():
+            os.execvp("sh", ["sh", one_line, "--update"])
     if not src or not os.path.isfile(script):
         sys.exit(f"cinder: the checkout Cinder was installed from is gone. {how_to_install()}")
     if subprocess.call(["git", "-C", src, "pull", "--ff-only"]) != 0:
         log("git pull failed; installing the checkout as it is")
-    os.execvp("sh", ["sh", script] + (["--dev"] if load_conf(root).get("dev") else []))
+    with usual_sigpipe():
+        os.execvp("sh", ["sh", script] + (["--dev"] if load_conf(root).get("dev") else []))
 
 
 # ------------------------------------------------------------------ status and doctor
@@ -3639,7 +3654,8 @@ def main():
             import linux_update   # the copy install.sh downloaded before it kept a record of that: it looks after it again
             linux_update.set_install_conf(root, phoenix_owned=folder)
         log(f"Cinder uses the Discord in {shown(folder)} from now on")
-        os.execv(launcher, [launcher] + a.args)
+        with usual_sigpipe():
+            os.execv(launcher, [launcher] + a.args)
     runtime = a.runtime or conf.get("runtime") or default_runtime()
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}. {how_to_install()}")
