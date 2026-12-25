@@ -3,8 +3,10 @@
 //!
 //! One module per group of finders; each ports the Python named in its header.
 pub mod clicks;
+pub mod clipboard;
 pub mod footer;
 pub mod gateway;
+pub mod links;
 pub mod menus;
 pub mod misc;
 pub mod modal;
@@ -159,6 +161,9 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("tokio_enter", "net", rest::symbol),
     ("paint_image", "native", pictures::symbol),
     ("div_element_paint", "native", pictures::symbol),
+    ("clipboard_write", "clipboard", clipboard::symbol),
+    ("clipboard_item_new", "clipboard", clipboard::symbol),
+    ("open_url", "clipboard", links::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -531,11 +536,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_125() {
+    fn symbols_are_unique_and_128() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 125);
+        assert_eq!(n.len(), 128);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 125);
+        assert_eq!(n.len(), 128);
     }
 }
