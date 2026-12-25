@@ -23,6 +23,7 @@
 //     (capacity at +0x30: < 2 = inline, length = capacity; else +0x20 ptr, +0x28 len).
 //   LineLayout (Arc + 0x10): +0x08 runs ptr, +0x10 runs len (0x20 each: +0x08 glyphs ptr, +0x10 len),
 //     +0x20 font size, +0x24 width. Glyph (0x18): +0 x f32, +8 byte index usize.
+#include "core/features.h"
 #include "core/session_marker.h"
 #include "core/image_policy.h"
 #include "core/inline_icons.h"
@@ -403,6 +404,9 @@ bool g_line_colours = false;   // every painted line, rich text spans too, passe
 
 #ifdef __linux__
 bool inline_line_colours() { return g_line_colours; }
+bool inline_pictures_on() { cinder_feature_none(); return g_paint_image != nullptr; }   // (no decoder yet: inline_icons_init)
+#else
+bool inline_pictures_on() { return g_paint_image || (cinder_symbol_opt("paint_image"), false); }   // (names it for core/features.h)
 #endif
 
 bool inline_icons_init(uint8_t* exe) {

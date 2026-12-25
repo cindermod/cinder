@@ -2520,6 +2520,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
+    if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2570,6 +2571,10 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
+    if (p.note) {
+        std::istringstream lines(p.note);
+        for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
+    }
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
