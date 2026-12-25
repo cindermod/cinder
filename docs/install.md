@@ -52,7 +52,7 @@ open at the end. See [Modes](#modes) to override that choice.
 
 | System | Command |
 |---|---|
-| Ubuntu, Debian | `sudo apt install curl python3 python3-venv tar brotli openssh-client` |
+| Ubuntu, Debian | `sudo apt install curl python3 tar brotli openssh-client` |
 | Fedora | `sudo dnf install curl python3 tar brotli openssh` |
 | Arch | `sudo pacman -S --needed curl python tar brotli openssh` |
 | openSUSE | `sudo zypper install curl python3 tar brotli openssh` |
@@ -72,10 +72,14 @@ Discord's app can't run on some systems, whatever you install. The installer the
 | ARM, 32-bit and other processors | Nothing: Discord's Linux app is for x86-64 only. |
 | The folder is on a disk mounted `noexec` | Pick another folder with `--dir` (Discord) or `CINDER_DATA_DIR` (Cinder). |
 
+Cinder keeps using Python later. It takes the system's own (`/usr/bin/python3`) when that one is new enough, also when you run
+the installer in a virtual environment.
+
 `ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
-fetches that module from PyPI for the moment. Only then does Ubuntu or Debian need `python3-venv`.
+fetches that module from PyPI for the moment: one version, checked against hashes that Cinder has. It asks for `brotli`
+instead when Python is missing too, and on Ubuntu and Debian unless `python3-venv` is there.
 
 ### Install
 
@@ -377,6 +381,15 @@ relative path, `/`, the home folder or a folder above it, when others can open i
 someone else. `--purge` doesn't delete through a link: uninstall without `--purge`, then look into the
 folder the link leads to, since it can hold other files.
 
+Without `CINDER_DATA_DIR` the installer looks for a Cinder in the default folder first, then in the one that
+`~/.local/bin/cinder` is for. So an update or uninstall from a terminal without the variables of the first install finds it.
+
+Some apps from Snap and Flatpak set `XDG_DATA_HOME` to a folder of their own in their built-in terminal. A value under
+`~/snap` or `~/.var/app` isn't used, nor is one that isn't a full path: Cinder goes to `~/.local/share` and says so.
+
+The path of the data folder can have spaces and colons in it. `LD_PRELOAD` can't name such a path, so at each start the
+launcher makes a link to `<data>/runtime` in `$XDG_RUNTIME_DIR` (else in `/tmp`) and names the library through that.
+
 The step that scans Discord shows which of Discord's functions Cinder looks for and finds. A
 headline names how many and in which parts of Discord ("Looking for 205 Discord functions:
 widgets, chat, menus, settings, ..."), the line under the steps names the one being looked for,
@@ -440,6 +453,8 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     name, `discord.desktop`, so that it covers that one), and the script adds a `~/.local/bin/discord` command
     (an existing one is moved to `backup/bin/` and put back). The command runs the launcher by its
     path in single quotes, so a home folder with a quote, `$` or backtick in it works.
+    With **Open Discord** at login turned on, that entry in `~/.config/autostart` starts Cinder's launcher too: from the
+    install on, and again when Discord writes it anew. Cinder never makes one, and an uninstall puts Discord's line back.
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
 - **Install alongside**: Cinder is its own app (Windows: "Cinder" in the Start Menu; Linux:
   `dev.inimi.Cinder.desktop`; macOS: Cinder.app in the Dock), stock Discord stays as it is.
@@ -507,9 +522,10 @@ that `--purge` deletes `settings.json`, `themes` and `userplugins` there. The ot
 a new or empty folder. `cinder --update` starts the `install.sh` in the data folder only with such a proof too.
 
 With two installs in two folders, the `cinder` command and the menu entries belong to the last one. An uninstall of
-the other one leaves the command alone and says so. When a menu entry it would remove belongs to the last one, it stops
+the other one leaves the command alone, and names the Cinder it is for. When a menu entry it would remove belongs to the last one, it stops
 before the first change, with the commands for both. It goes on when the last one's folder holds no Cinder any
-more, but not when its disk may only be away. An install with sudo is refused. `--uninstall` as root works only in root's own
+more, but not when its disk may only be away. An install with sudo is refused, and so is `cinder` with sudo. Root in its own login, as in a
+container, can install for itself. `--uninstall` as root works only in root's own
 home. A data folder of root's in your home needs `sudo chown -R` first, and the message gives the command (not for a link, which can lead to a whole disk).
 
 On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
@@ -538,8 +554,9 @@ after a brotli decoder:
 - Linux/macOS: `brotli`, else node's zlib; on Linux (python3 is required there anyway) else Python's
   `brotli` module, python3's own or pip-installed into a venv (internet; removed afterwards). The
   venv is a new `.cinder-brotli.XXXXXX` folder beside the folder Discord's app goes into, not in the
-  temp folder: on a `/tmp` mounted `noexec` its C extension would not load. Only that case needs
-  `python3-venv`, and the Linux preflight asks for it only then, also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
+  temp folder: on a `/tmp` mounted `noexec` its C extension would not load. pip takes only the wheels of one
+  version, by their SHA-256, and builds nothing. When Python can't make a venv (Debian and Ubuntu without `python3-venv`), the
+  Linux preflight asks for `brotli`, also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
   a real run would, and leaves Discord's package packed.
   A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else a pwsh that starts, `brotli` or node, else the release's own
