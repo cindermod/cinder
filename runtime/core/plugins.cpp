@@ -101,7 +101,7 @@ bool cinder_plugin_has_native(const std::string& plugin) {
 #endif
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 void cinder_plugin_lacks(const std::string& name, const char* off, const char* part, const char* note) {
-    for (PluginDef& p : registry()) if (name == p.name) p.off = off, p.part = part, p.note = note;
+    for (PluginDef& p : registry()) if (name == p.name) p.off = off ? off : p.off, p.part = part, p.note = note;
 }
 
 json cinder_default_settings() {

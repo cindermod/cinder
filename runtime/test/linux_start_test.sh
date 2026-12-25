@@ -79,8 +79,8 @@ all_on() {
   expect "js: $((plugins + 1)) plugin(s) loaded, 1 failed"
 }
 
-# The file takes away what the core asks for what the plugins lack here: without that answer every one of them starts.
-all_on every-plugin 'globalThis.__cinder.hostReady = () => "[]";'
+# The file takes away what the core's installs came to: without it every one of the plugins starts.
+all_on every-plugin 'const n = globalThis.__native, was = n.hostInfo; n.hostInfo = () => { const i = JSON.parse(was()); delete i.states; return JSON.stringify(i); };'
 expect "cinder: crash reports off (gate patched)"
 missing=""
 for name in $(names) UserPluginOfTheTest; do

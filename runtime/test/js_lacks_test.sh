@@ -13,8 +13,13 @@ ${CXX:-g++} -std=c++20 -O1 -g -Wall -pthread $inc -c test/js_lacks_test.cpp -o "
 sh -c "$link \"\$1\" -o \"\$2\"" link "$dir/test.o" "$dir/js_lacks_test"
 export ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 unset CINDER_TARGET CINDER_JS_DIR
-mkdir "$dir/data" "$dir/odd" "$dir/none" "$dir/dev"
+mkdir "$dir/data" "$dir/own" "$dir/odd" "$dir/none" "$dir/dev"
 CINDER_DATA_DIR="$dir/data" "$dir/js_lacks_test" "$dir/data"
 # (CINDER_JS_DIR: the user's files run without being asked about)
-CINDER_JS_DIR="$dir/dev" CINDER_DATA_DIR="$dir/odd" "$dir/js_lacks_test" "$dir/odd" 'JSON.stringify([1, null, {}, { name: 5 }, { name: "Translate", user: "x", on: "yes", off: "x" }, { name: "Mine", user: false, off: "x" }])'
-CINDER_JS_DIR="$dir/dev" CINDER_DATA_DIR="$dir/none" "$dir/js_lacks_test" "$dir/none" '"x"'
+changed() { CINDER_JS_DIR="$dir/dev" CINDER_DATA_DIR="$dir/$1" "$dir/js_lacks_test" "$dir/$1" "$2" "$1"; }
+list='[1, null, {}, { name: 5 }, { name: "Translate", user: "x", on: "yes", off: "x" }, { name: "Mine", user: false, off: "x" }, { name: "NoTrack", off: "x" }, { name: "Settings", off: "x" }]'
+changed own "globalThis.__cinder.hostReady = () => JSON.stringify($list)"
+# the answer itself changed, on its way out of Cinder's function
+way='const say = JSON.stringify; JSON.stringify = (v, ...more) => Array.isArray(v) && v.some(p => p && typeof p === "object" && "part" in p) ?'
+changed odd "$way say($list) : say(v, ...more)"
+changed none "$way '\"x\"' : say(v, ...more)"

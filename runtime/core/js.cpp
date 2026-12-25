@@ -334,14 +334,15 @@ int interrupt_handler(JSRuntime*, void*) {
 
 // Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
 // undefined/null or on error).
-std::string call_cinder(const char* fn, std::initializer_list<std::string> args, bool* threw = nullptr) {
+// own: call this function instead of what __cinder has under that name now.
+std::string call_cinder(const char* fn, std::initializer_list<std::string> args, bool* threw = nullptr, JSValueConst own = JS_UNDEFINED) {
     if (g_mu.dead()) {   // after a fault: failed, so a caller with a safe default uses that
         if (threw) *threw = true;
         return {};
     }
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
-    JSValue f = JS_GetPropertyStr(g_ctx, cinder, fn);
+    JSValue f = JS_IsUndefined(own) ? JS_GetPropertyStr(g_ctx, cinder, fn) : JS_DupValue(g_ctx, own);
     std::vector<JSValue> argv;
     for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
     JSValue r = JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data());
@@ -1547,8 +1548,13 @@ const char* arm64_off_of(const json& p) {
 // What describe() says about Cinder's own plugins, asked before any file of the user's runs: such a file can change the
 // function, or keep it from ending (userplugins::Loader::page).
 json g_own_plugins;
+JSValue g_host_ready = JS_UNDEFINED;   // Cinder's own hostReady, for plugins_lack (kept for as long as Discord runs)
 void describe_own_plugins() {
     JsScope one(10000);
+    JSValue global = JS_GetGlobalObject(g_ctx), cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
+    g_host_ready = JS_GetPropertyStr(g_ctx, cinder, "hostReady");
+    JS_FreeValue(g_ctx, cinder);
+    JS_FreeValue(g_ctx, global);
     g_own_plugins = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
     if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) g_user_plugins.own.insert(json_str(p, "name", ""));
     else vp_log("js: the list of Cinder's own plugins failed, so only the files that ran tell which plugins are the user's");
@@ -1945,14 +1951,18 @@ static void plugins_lack() {
     if (features.empty()) return;   // (macOS: its installs don't say what they came to yet)
     JsScope js(3000);
     const uint64_t t0 = plat::now_ms();
-    const json lacks = json::parse(json_from_js(call_cinder("hostReady", {})), nullptr, false);
+    const json lacks = json::parse(json_from_js(call_cinder("hostReady", {}, nullptr, g_host_ready)), nullptr, false);
     json report = json::array();
     int off = 0, part = 0;
     auto text = [](const std::string& t) { return t.empty() ? nullptr : keep(t); };
-    // A file of the user's ran by now and can have changed the function: an entry that isn't what is expected is left out
-    // (an exception that nobody catches here ends Discord), and whose plugin it is comes from the core's own list.
+    // Files of the user's ran by now, so what comes back is taken with care: an entry that isn't what is expected is left
+    // out (an exception that nobody catches here ends Discord), whose plugin it is comes from the core's own list, and so
+    // does which one may lose its switch (cinder_switch_may_go).
     if (lacks.is_array()) for (const json& p : lacks) {
-        const std::string name = json_str(p, "name", ""), why = json_str(p, "off", ""), note = json_str(p, "note", "");
+        const std::string name = json_str(p, "name", ""), note = json_str(p, "note", "");
+        std::string why = json_str(p, "off", "");
+        const auto it = std::find_if(g_js_plugins.begin(), g_js_plugins.end(), [&](const JsPlugin& j) { return j.name == name; });
+        if (!cinder_switch_may_go(it != g_js_plugins.end() && it->required, cinder_plugin_blocked(name.c_str()))) why.clear();
         if (name.empty() || (why.empty() && note.empty())) continue;
         cinder_plugin_lacks(name, text(why), text(json_str(p, "part", "")), text(note));
         if (!why.empty()) cinder_plugin_block(name), off++;

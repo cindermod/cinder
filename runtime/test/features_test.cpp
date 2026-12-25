@@ -66,6 +66,14 @@ int main() {
     missed("later", true);
     CHECK(is("outer") == "missing: not found: out");
 
+    // a plugin loses its switch on Linux only, elsewhere it can only have lost it before, and never one that Cinder needs
+#ifdef __linux__
+    CHECK(cinder_switch_may_go(false, false));
+#else
+    CHECK(!cinder_switch_may_go(false, false));
+#endif
+    CHECK(cinder_switch_may_go(false, true) && !cinder_switch_may_go(true, false) && !cinder_switch_may_go(true, true));
+
     std::printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail ? 1 : 0;
 }

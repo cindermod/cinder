@@ -118,6 +118,16 @@ inline void cinder_features_not_in(const std::vector<void*>& targets) {
     std::lock_guard<std::mutex> lk(s.mu);
     s.not_in.insert(targets.begin(), targets.end());
 }
+// Whether a plugin that can do nothing here loses its switch: only on Linux, elsewhere one that is off already (core/broken.h).
+// Never one that Cinder needs.
+inline bool cinder_switch_may_go(bool required, bool off_already) {
+#ifdef __linux__
+    (void)off_already;
+    return !required;
+#else
+    return !required && off_already;
+#endif
+}
 // Whether the hook on this function was queued and then not written (for parts that put in several hooks).
 inline bool cinder_hook_not_in(void* target) {
     cinder_features::Store& s = cinder_features::store();
