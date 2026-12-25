@@ -1281,6 +1281,8 @@ def _applier(tmp_path, apply, wait):
                mock.patch.object(cinder, "CINDER_HOME", str(home)),
                mock.patch.object(cinder, "setup_logging", side_effect=PermissionError("log in use")),
                mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES),
+               # (a real window would come up for a moment, and in a thread it hangs on a Mac)
+               mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()),
                mock.patch.object(cinder, "start_detached", lambda exe, args=(): starts.append((os.path.basename(exe), list(args)))),
                mock.patch.object(cinder.updater, "wait_pid", wait), mock.patch.object(cinder.updater, "_apply", apply)]
     return Applier(daemon=True), starts, boxes, patches

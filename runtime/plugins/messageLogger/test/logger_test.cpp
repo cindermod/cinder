@@ -47,7 +47,8 @@ static void settings(const char* opts) {
     if (!f) { printf("FAIL settings_test.json can't be written: another program holds it\n"); exit(1); }
     fprintf(f, R"({"plugins":{"MessageLogger":{"enabled":true%s%s}}})", *opts ? "," : "", opts);
     fclose(f);
-    Sleep(1100);   // the settings file is re-read when its time changes
+    // Read now what Cinder would see by itself within a second (settings_test.cpp tests that): the same reading, without the wait.
+    cinder_settings_init(L"settings_test.json");
 }
 static std::string create(const char* id, const char* author, const char* content, bool bot = false) {
     json d = {{"id", id}, {"channel_id", "900"}, {"content", content}, {"author", {{"id", author}, {"username", "u"}}}};
@@ -467,11 +468,12 @@ int main() {
     event("READY", {{"user", {{"id", "1"}}}, {"guilds", {{{"id", "g1"}, {"channels", {{{"id", "910"}, {"parent_id", "777"}}, {{"id", "911"}, {"parent_id", "778"}}}}}}}});
     event("GUILD_CREATE", {{"id", "g2"}, {"channels", {{{"id", "912"}, {"parent_id", "777"}}}}, {"threads", json::array()}});
     event("THREAD_CREATE", {{"id", "913"}, {"parent_id", "777"}});
-    for (const char* ch : {"910", "911", "912", "913"}) {
+    for (const char* ch : {"777", "910", "911", "912", "913"}) {
         std::string id = std::string("15") + ch;
         msg_in("MESSAGE_CREATE", ch, id.c_str(), "a");
         msg_in("MESSAGE_UPDATE", ch, id.c_str(), "b");
     }
+    check(entry("777", "15777").is_null(), "ignoreChannels: the channel itself");
     check(entry("910", "15910").is_null(), "ignoreChannels: a channel in an ignored category (READY)");
     check(!entry("911", "15911").is_null(), "ignoreChannels: a channel in another category is logged");
     check(entry("912", "15912").is_null(), "ignoreChannels: a channel in an ignored category (GUILD_CREATE)");

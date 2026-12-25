@@ -2836,7 +2836,8 @@ def update_opens(a, paths):
     """The program that installs an update now, asked to open Discord after it (with this start's link), or None. It says in
     launcher-state.json that it can be asked ("applier"), from its beginning until it looks for that wish at its end
     (apply_update). When it runs and doesn't say so, it is just starting or ending: then it is looked at for a moment. One that
-    runs for HANG_SECS already may hang, and nobody waits for that."""
+    runs for HANG_SECS already may hang, and nobody waits for that. When that look takes longer, a window says why. A start
+    that has waited for it in vain only looks once after that."""
     pids = []
 
     def wish(st):
@@ -2846,9 +2847,11 @@ def update_opens(a, paths):
         if a.discord_args:
             st["links"] = [*left_links(st), [now, list(a.discord_args)]][-10:]
         return True
-    end = time.monotonic() + updater.LAUNCHER_ENDS
-    try:
-        while (found := installers(paths)) and time.monotonic() < end:
+
+    def look():
+        nonlocal pids
+        end = time.monotonic() + (0 if getattr(a, "update_silent", False) else updater.LAUNCHER_ENDS)
+        while found := installers(paths):
             pids, exe = found
             st = load_state()
             if pids == [st.get("applier_says")]:     # (it is done, and only its message is still open)
@@ -2859,7 +2862,14 @@ def update_opens(a, paths):
             if st.get("applier") in pids and update_state(wish):
                 st = load_state()   # (it may not have been saved; without an applier in it, the wish was taken already)
                 return exe if "applier" not in st or st.get("update_wish", "none") != "none" else None
+            if time.monotonic() >= end:
+                a.update_silent = True      # (main() asks again after the check for a new Discord)
+                break
             time.sleep(0.1)
+        return None
+    try:
+        if installers(paths):
+            return with_window(look, UPDATE_TITLE, UPDATE_TEXT, 1)
     except (OSError, ValueError, AttributeError) as e:   # (AttributeError: not on Windows)
         log.info("could not look for a running update: %s", e)
     return None

@@ -2146,7 +2146,11 @@ std::wstring give_back() {
     Own own = discord_own();
     for (const std::wstring& lnk : taken_shortcuts()) {
         if (own.target.empty()) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
-        make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
+        // (install.ps1 makes the one in the Start menu read-only, and a copy of it is that too: Set-ReadOnly)
+        DWORD is = GetFileAttributesW(lnk.c_str());
+        bool open = is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_READONLY) && !(is & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+                    SetFileAttributesW(lnk.c_str(), is & ~FILE_ATTRIBUTE_READONLY);
+        if (!make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon) && open) SetFileAttributesW(lnk.c_str(), is);
     }
     if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
     for (const std::wstring& key : {kLinkCommand, kLinkIcon}) {
@@ -2517,7 +2521,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     if (own && (in_app || same_name(running, moved))) {
         // This installer's own file goes once this process has exited, and nothing else. The helper waits on its pid (a fixed delay lost the race whenever
         // the window stayed open), and tries for half a minute: a virus scanner can hold the file just then. With purge it also removes the then empty Cinder folder (not
-        // recursive).
+        // recursive). Only .NET's own calls, no commands of a module: PowerShell looks for the module of the first command among all that are
+        // installed, which took it up to 50 seconds. (GetProcessById fails when this process has already ended.)
         auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
             std::wstring r = L"'";
             for (wchar_t c : s) {
@@ -2526,9 +2531,10 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
             }
             return r + L"'";
         };
-        std::wstring helper = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
-                              L" -ErrorAction SilentlyContinue; foreach ($i in 1..60) { Remove-Item -LiteralPath " + ps_quote(running) +
-                              L" -Force -ErrorAction SilentlyContinue; if (-not [IO.File]::Exists(" + ps_quote(running) + L")) { break }; Start-Sleep -Milliseconds 500 }";
+        std::wstring helper = L"try { [Diagnostics.Process]::GetProcessById(" + std::to_wstring(GetCurrentProcessId()) +
+                              L").WaitForExit() } catch {}; foreach ($i in 1..60) { try { [IO.File]::SetAttributes(" + ps_quote(running) +
+                              L", 'Normal') } catch {}; try { [IO.File]::Delete(" + ps_quote(running) +
+                              L") } catch {}; if (-not [IO.File]::Exists(" + ps_quote(running) + L")) { break }; [Threading.Thread]::Sleep(500) }";
         if (whole) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
                            helper + L"\"";

@@ -365,7 +365,8 @@ def commands(kind, picked):
     if kind == "js":
         return [("js tests", ["node", "runtime/test/run_all.mjs", *(["-v"] if len(picked) == 1 else []), *(os.path.basename(t) for t in picked)], REPO)]
     if kind == "py":
-        return [(t, [py, "-B", "-m", "pytest", "-q", "-rfEs", "--failures-at-once", "-p", "no:cacheprovider", t], REPO) for t in picked]
+        return [(t, [py, "-B", "-m", "pytest", "-q", "-rfEs", "--failures-at-once", "--durations=5", "--durations-min=5",
+                     "-p", "no:cacheprovider", t], REPO) for t in picked]
     if kind == "sh":
         return [(t, ["sh", t], REPO) for t in picked]
     if kind == "native":
@@ -400,6 +401,11 @@ def shortened(said):
     return said if len(said) <= 40000 else f"{said[:20000]}\n[... {len(said) - 40000} characters left out ...]\n{said[-20000:]}"
 
 
+def slowest(said):
+    """pytest's lines about the slowest tests of a file: at most 5, and only those that took 5 s or longer (commands)."""
+    return re.findall(r"^\d+\.\d+s (?:call|setup|teardown) .*", said, flags=re.M)[-5:]
+
+
 def limit(what, minutes):
     """Minutes for this command."""
     return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
@@ -431,6 +437,9 @@ def run(picked, minutes, within=None):
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
+            if kind == "py" and state == "ok":      # (else they are in what it said, below)
+                for line in slowest(said):
+                    print(f"{'':<8}{line}", flush=True)
             if skipped:
                 bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
             if skipped or code != 0:
