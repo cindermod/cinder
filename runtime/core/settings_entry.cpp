@@ -9,7 +9,9 @@
 //   - page_visible: the borrowed pages are visible,
 //   - category header and page titles: Cinder's names; icon table: Cinder's icons,
 //   - body dispatcher: the borrowed pages get an empty body (the jump-table entries point at the
-//     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself.
+//     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself,
+//   - Linux, where Phoenix has views of their own for the borrowed pages (2.0.102218): it is told
+//     that they have none, or it would show those views and never call the body dispatcher.
 // Accounts that already see the real pages (staff, or a build that shows them) get Cinder's pages
 // in their place too, or Cinder would have no settings UI there (one can be kept: the Cinder
 // setting keepStaffPage). Everything stays off unless every piece is found. See
@@ -61,6 +63,11 @@ Dispatch g_dispatch = nullptr;
 // The same as a closure (Linux, and Windows from 2.0.102180 on): (out, id, &{state, data, vtable, window, cx}) -> out
 using DispatchClosure = void* (*)(void* out, uint32_t id, void** caps);
 DispatchClosure g_dispatch_closure = nullptr;
+#ifdef __linux__
+// Whether a page is drawn by a view of its own (contains_key of the map from page to view).
+using HasView = bool (*)(const void* views, const uint8_t* page);
+HasView g_has_view = nullptr;
+#endif
 
 const uint8_t* g_category = nullptr;    // the borrowed category's table entry
 uint8_t g_pages[kMaxPages] = {};        // its pages, in sidebar order
@@ -281,6 +288,12 @@ void* hook_dispatch_closure(void* out, uint32_t id, void** caps) {
     return g_dispatch_closure(out, id, caps);
 }
 
+#ifdef __linux__
+bool hook_has_view(const void* views, const uint8_t* page) {
+    return settings_view_answer(ours() && index_of(*page) >= 0, g_has_view(views, page));
+}
+#endif
+
 // The body dispatcher, and whether it is the closure. On Windows the two forms have a name each, and a map has
 // the one whose arguments the patcher has proven. So a Cinder that only knows the other form finds nothing,
 // instead of reading the page from a number.
@@ -450,6 +463,13 @@ void settings_entry_install() {
                g_page_off, g_prev_off, g_npages, (void*)g_jump);
         return;
     }
+#ifdef __linux__
+    const bool views = settings_have_views(g_jump, g_pages, g_npages);
+    if (views && !cinder_symbol("settings_page_has_view")) {
+        vp_log("settings entry: Discord has views of its own for these pages and settings_page_has_view is missing, no Cinder category");
+        return;
+    }
+#endif
     // All or nothing: the hooks pass through until g_active is set.
     HookUnit unit;
     if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed) ||
@@ -459,6 +479,12 @@ void settings_entry_install() {
         vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
+#ifdef __linux__
+    if (views && !cinder_hook("settings_page_has_view", (void*)&hook_has_view, (void**)&g_has_view)) {
+        vp_log("settings entry: Discord's own views of these pages cannot be left out, no Cinder category");
+        return;
+    }
+#endif
     const char* name = "settings_page_dispatch";
     void* detour = (void*)&hook_dispatch_closure;
     void** orig = (void**)&g_dispatch_closure;

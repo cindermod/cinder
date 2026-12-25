@@ -45,6 +45,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("settings_category_header", "settings", settings::symbol),
     ("settings_page_icons", "settings", settings::symbol),
     ("settings_page_dispatch", "settings", settings::symbol),
+    ("settings_page_has_view", "settings", settings::symbol),
     ("settings_page_changed", "settings", settings::symbol),
     // LINUX_NATIVE_NAMES
     ("ui_div", "native", native::symbol),
@@ -542,11 +543,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_131() {
+    fn symbols_are_unique_and_132() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 132);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 132);
     }
 }

@@ -48,6 +48,20 @@ int main() {
     check("answer: category off", settings_visible_answer(true, false, true, false), false);
     check("answer: another page", settings_visible_answer(false, true, true, false), false);
     check("answer: another page, yes", settings_visible_answer(false, true, false, true), true);
+
+    // Pages with a view of their own (Linux): 22, 23 and 24 are the borrowed ones.
+    const uint8_t borrowed[] = {22, 23, 24};
+    int32_t jump[31];
+    for (int i = 0; i < 31; i++) jump[i] = -100 - i;
+    check("views: 2.0.102204, the dispatcher draws them", settings_have_views(jump, borrowed, 3), false);
+    jump[24] = jump[1];
+    check("views: one of the pages has one", settings_have_views(jump, borrowed, 3), true);
+    check("views: a page Cinder doesn't take", settings_have_views(jump, borrowed, 2), false);
+    jump[22] = jump[23] = jump[1];
+    check("views: 2.0.102218, all of them", settings_have_views(jump, borrowed, 3), true);
+    check("view answer: Cinder's page", settings_view_answer(true, true), false);
+    check("view answer: another page", settings_view_answer(false, true), true);
+    check("view answer: another page without one", settings_view_answer(false, false), false);
     printf("%d failed\n", fails);
     return fails != 0;
 }

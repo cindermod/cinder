@@ -53,6 +53,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("settings_page_visible", 5, true),
     ("settings_category_header", 5, true),
     ("settings_page_dispatch", 5, true),
+    ("settings_page_has_view", 5, false),
     ("ui_div", 6, false),
     ("ui_flex", 6, false),
     ("ui_flex_col", 6, false),

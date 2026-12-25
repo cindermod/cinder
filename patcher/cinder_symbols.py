@@ -85,6 +85,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
+        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -352,6 +353,7 @@ GROUPS = [
 # these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
 # (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
 LINUX_RUST_ONLY = (
+    "settings_page_has_view",
     "ui_child_switch",
     "message_menu_entry_item",
     "message_menu_collect",

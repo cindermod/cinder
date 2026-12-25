@@ -24,6 +24,8 @@ pub struct Settings {
     pub category_table: u64,
     pub jump_table: u64,
     pub keep_page: u8,
+    /// The pages of the category Cinder borrows (Staff Only).
+    pub staff: Vec<u8>,
     /// Python fills its cache before raising "jump table not found", so only the first caller of
     /// `_linux_settings` sees that error; later ones get the cached values with the jump table 0.
     jump_raised: std::sync::atomic::AtomicBool,
@@ -34,6 +36,9 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         return icon_names(s);
     }
     let t = find(s)?;
+    if name == "settings_page_has_view" {
+        return page_has_view(s, &t);
+    }
     Ok(match name {
         "settings_page_title" => t.title,
         "settings_page_visible" => t.visible,
@@ -140,6 +145,52 @@ fn case_of(s: &Scan, jt: u64, page: u8) -> u64 {
 fn case_names(s: &Scan, case: u64, set: &BTreeSet<u64>) -> R<bool> {
     let xs = s.disasm(case, case + 0x60)?;
     Ok(xs.iter().take(16).any(|x| rip_target(x).is_some_and(|t| set.contains(&t))))
+}
+
+/// `has(views, &page) -> bool`: what User Settings asks to know whether a page is drawn by a view of its own
+/// (then the body dispatcher is not called). 2.0.102218 has such views for the staff pages, whose cases in the
+/// dispatcher are the empty one all these pages share (Account's, page 1). Before, the dispatcher draws them.
+fn page_has_view(s: &Scan, t: &Settings) -> R<u64> {
+    if t.jump_table == 0 { miss!("settings_page_has_view: no jump table"); }
+    if !t.staff.iter().any(|&p| case_of(s, t.jump_table, p) == case_of(s, t.jump_table, 1)) {
+        return Err(Miss::Absent("settings_page_has_view: the body dispatcher draws the staff pages".into()));
+    }
+    let bodies = &s.string_funcs("us-sidebar-native") & &s.string_funcs("dom-user-settings");
+    let body = one(bodies, "settings_page_has_view: functions that draw User Settings")?;
+    let mut hits = BTreeSet::new();
+    for f in asked_for_a_view(&s.lx_body(body, None)?) {
+        if is_lookup(&s.lx_body(f, None)?) && s.lx_callers(f).len() == 1 { hits.insert(f); }
+    }
+    one(hits, "settings_page_has_view")
+}
+
+/// The functions `ins` asks `f(&self.views, &page)` and, if they say yes, the settings `[vtable + 0x38](page)`;
+/// further on it passes the struct with the views in it (at + 0x48) to the function that makes the page's view.
+fn asked_for_a_view(ins: &[Ins]) -> Vec<u64> {
+    let mut out = Vec::new();
+    for (k, x) in ins.iter().enumerate() {
+        let tested = |k: usize| ins.get(k + 1).is_some_and(|y| y.mnemonic == "test" && y.op_str == "al, al")
+            && ins.get(k + 2).is_some_and(|y| y.mnemonic == "je");
+        if x.mnemonic != "call" || !tested(k) { continue; }
+        let Some(f) = x.op_str.strip_prefix("0x").and_then(|h| u64::from_str_radix(h, 16).ok()) else { continue };
+        let args = &ins[k.saturating_sub(4)..k];
+        if !args.iter().any(|y| y.mnemonic == "mov" && y.op_str == "byte ptr [rsi], al") { continue; }
+        let Some(views) = args.iter().filter(|y| y.mnemonic == "lea")
+            .find_map(|y| rmatch(r"rdi, \[(r\w+) \+ (0x[0-9a-f]+)\]$", &y.op_str)) else { continue };
+        let Some(asks) = (k + 1..ins.len().min(k + 20)).find(|&j| ins[j].mnemonic == "call") else { continue };
+        if rmatch(r"qword ptr \[r\w+ \+ 0x38\]$", &ins[asks].op_str).is_none() || !tested(asks) { continue; }
+        let Some(at) = parse_int(&views[2]).and_then(|v| v.checked_sub(0x48)) else { continue };
+        let of = format!("rsi, [{} + {at:#x}]", &views[1]);
+        if ins[asks..].iter().any(|y| y.mnemonic == "lea" && y.op_str == of) { out.push(f); }
+    }
+    out
+}
+
+/// A hash map's `contains_key(rdi: &map, rsi: &key) -> bool`: false for an empty map (its count is at + 0x18).
+fn is_lookup(ins: &[Ins]) -> bool {
+    let is = |k: usize, m: &str, o: &str| ins.get(k).is_some_and(|x| x.mnemonic == m && (o.is_empty() || x.op_str == o));
+    is(0, "cmp", "qword ptr [rdi + 0x18], 0") && is(1, "je", "")
+        && (2..ins.len()).any(|k| is(k, "xor", "eax, eax") && is(k + 1, "ret", ""))
 }
 
 /// Where the previous page is that `ins` compares the current one (its operand ends with `tail`) with:
@@ -312,6 +363,7 @@ fn search(s: &Scan) -> R<Settings> {
     Ok(Settings {
         title, visible, header, icons, dispatch, changed,
         page_off: off, prev_off: prev, category_table: table, jump_table: jump.unwrap_or(0), keep_page: keep[0],
+        staff: staff.clone(),
         jump_raised: std::sync::atomic::AtomicBool::new(false),
     })
 }
@@ -372,5 +424,33 @@ mod tests {
         assert!(is_name_of_page(&code(leaf.split_once('\n').unwrap().1)));
         assert!(!is_name_of_page(&code(&format!("{leaf}\ncall 0x100"))));
         assert!(!is_name_of_page(&code(&leaf.replace("eax, dil", "eax, byte ptr [rdi]"))));
+    }
+
+    // 2.0.102218: the function that draws User Settings.
+    const BODY: &str = "mov al, byte ptr [rsp + 0x491]\nlea rsi, [rsp + 0x60]\nmov byte ptr [rsi], al\n\
+        lea rdi, [rbx + 0xe8]\ncall 0x700\ntest al, al\nje 0x900\nmov rcx, qword ptr [rbx + 0x138]\n\
+        movzx esi, byte ptr [rsp + 0x491]\ncall qword ptr [rcx + 0x38]\ntest al, al\nje 0x980\n\
+        lea rsi, [rbx + 0xa0]\ncall 0x800";
+
+    #[test]
+    fn user_settings_ask_whether_a_page_has_a_view() {
+        assert_eq!(asked_for_a_view(&code(BODY)), [0x700]);
+        for (what, with) in [
+            ("mov byte ptr [rsi], al\n", ""),                       // not a page
+            ("[rcx + 0x38]", "[rcx + 0x40]"),                       // something else is asked
+            ("lea rsi, [rbx + 0xa0]", "lea rsi, [rbx + 0xa8]"),     // not the same views
+            ("test al, al\nje 0x900", "mov rdi, rax\nje 0x900"),    // no yes or no
+        ] {
+            assert!(BODY.contains(what));
+            assert!(asked_for_a_view(&code(&BODY.replace(what, with))).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_lookup_says_no_for_an_empty_map() {
+        let f = "cmp qword ptr [rdi + 0x18], 0\nje 0x100\npush rbp\ncall 0x200\nret\nxor eax, eax\nret";
+        assert!(is_lookup(&code(f)));
+        assert!(!is_lookup(&code(&f.replace("+ 0x18", "+ 0x10"))));
+        assert!(!is_lookup(&code(&f.replace("xor eax, eax\n", ""))));
     }
 }
