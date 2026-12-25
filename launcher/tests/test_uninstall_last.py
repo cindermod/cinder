@@ -128,11 +128,11 @@ for ($more = 50; $failed = [Test.Hive]::RegLoadAppKeyW($env:T_HIVE, [ref]$hive, 
 if ([Test.Hive]::RegOverridePredefKey([IntPtr](-2147483647), $hive) -or (Test-Path -LiteralPath 'HKCU:\Environment')) { throw 'this is the user''s own registry' }
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
-foreach ($l in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$Cinder(Dirs|Files|Data|Left|Unfinished|App[a-zA-Z]*)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
+foreach ($l in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$(Cinder(Dirs|Files|Data|Left|Unfinished|App[a-zA-Z]*)|DiscordLnks)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Get-RegValue([string]$Key, [string]$Name) { try { (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { $null } }
 $DryRun = $false; $Purge = $false; $script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = ''
-$script:CinderHome = $PSScriptRoot; $script:RecordPath = "$PSScriptRoot\install.json"; $script:ProgramsDir = $script:DesktopDir = "$PSScriptRoot\..\none"
+$script:CinderHome = $PSScriptRoot; $script:RecordPath = "$PSScriptRoot\install.json"; $script:ProgramsDir = $script:DesktopDir = $script:TaskbarDir = "$PSScriptRoot\..\none"
 $script:RunKey = $script:RunOnceKey = "HKCU:\$env:T_REG\none"; $script:UninstallKey = "HKCU:\$env:T_REG\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
 $script:PhxOwned = $env:T_OWNED; $script:Phx = ''; $script:Record = @{ phoenix_owned = $env:T_OWNED }
 if (-not (Test-Path -LiteralPath $env:T_OWNED)) { throw 'no such download' }
@@ -148,7 +148,7 @@ $script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); 
 $script:Away = $script:OwnDir = $null; $script:PhxOwned = $script:Phx = $null; $script:Record = @{}; $script:LCfg = @{}
 $script:LocalAppData = $env:LOCALAPPDATA; $script:CinderHome = "$env:LOCALAPPDATA\Cinder"; $script:AppDir = "$script:CinderHome\app"
 $script:RecordPath = "$script:CinderHome\install.json"; $script:LauncherCfg = "$script:CinderHome\launcher.json"
-$script:Work = "$PSScriptRoot\work"; $script:ProgramsDir = $script:DesktopDir = "$PSScriptRoot\none"
+$script:Work = "$PSScriptRoot\work"; $script:ProgramsDir = $script:DesktopDir = $script:TaskbarDir = "$PSScriptRoot\none"
 $script:RunKey = $script:RunOnceKey = $script:UninstallKey = "HKCU:\$env:T_REG\none"
 $script:ReleaseBuild = '9.9.9'; $script:Logged = @()
 function Log([string]$Text) { $script:Logged += $Text }

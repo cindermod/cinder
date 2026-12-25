@@ -3,6 +3,7 @@ change stays. The shortcuts are small text files that hold their target; only th
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib
 import ctypes
+import errno
 import os
 import re
 import stat
@@ -123,6 +124,47 @@ def test_a_read_only_icon(pc, monkeypatch, before, noted):
     monkeypatch.setattr(cinder.os, "replace", windows)
     assert pc.look() == [str(icon)] and icon.read_text() == pc.exe and locked(icon) == (before or noted)
     os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+@pytest.fixture
+def other_drive(monkeypatch, tmp_path):
+    """The icons are on another drive than Cinder's folder. .beside: the names that took an icon's place from beside it."""
+    d, replace = SimpleNamespace(beside=[], fails=False, before=lambda: None), os.replace
+
+    def windows(src, dst):
+        if Path(src).parent != Path(dst).parent:
+            d.before()
+            raise OSError(errno.EXDEV, "The system cannot move the file to a different disk drive", str(src), 17, str(dst))
+        if str(dst).endswith(".lnk"):
+            if locked(dst) or d.fails:
+                raise PermissionError(13, "Access is denied")
+            assert re.fullmatch(re.escape(Path(dst).name) + r"\.[0-9a-f]{32}\.cinder-new", Path(src).name)
+            d.beside.append(Path(src).name)
+        replace(src, dst)
+    monkeypatch.setattr(cinder.os, "replace", windows)
+    d.left = lambda: [str(p) for p in tmp_path.rglob("*") if p.name.endswith((".cinder-new", ".tmp")) or ".new-" in p.name]
+    return d
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_an_icon_on_another_drive(pc, other_drive, read_only):
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + r"\Discord.exe")
+    if read_only:
+        os.chmod(icon, stat.S_IREAD)
+    assert pc.look() == [str(icon)] and icon.read_text() == pc.exe and locked(icon) == read_only
+    assert len(other_drive.beside) == 1 and other_drive.left() == []
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_one_on_another_drive_that_cannot_be_replaced_or_was_changed(pc, other_drive):
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + r"\Discord.exe")
+    other_drive.fails = True
+    assert pc.look() == [] and icon.read_text() == DISCORD + r"\Discord.exe" and other_drive.left() == []
+    other_drive.fails, other_drive.before = False, lambda: icon.write_text("the user's")
+    cinder._LNK_RETRY.clear()
+    assert pc.look() == [] and icon.read_text() == "the user's" and other_drive.left() == [] and other_drive.beside == []
 
 
 def test_the_users_original_is_never_replaced(pc):
@@ -422,6 +464,21 @@ def test_one_that_somebody_changes_meanwhile_stays(prev):
         Path(icon).write_text("the user's")
     assert prev.go(icon, write=write) == [(icon, "it was changed meanwhile")] and Path(icon).read_text() == "the user's"
     assert sorted(os.listdir(prev.home)) == ["app", "app.prev"]
+
+
+def test_one_on_another_drive(prev, other_drive):
+    """A desktop on D:, say."""
+    icon = prev.icon("Discord.lnk", prev.old)
+    other_drive.fails = True
+    (path, why), = prev.go(icon)
+    assert path == icon and "Access is denied" in why and Path(icon).read_text() == prev.old and other_drive.left() == []
+    other_drive.fails, other_drive.before = False, lambda: Path(icon).write_text("the user's")
+    assert prev.go(icon) == [(icon, "it was changed meanwhile")] and Path(icon).read_text() == "the user's" and other_drive.left() == []
+    Path(icon).write_text(prev.old)
+    other_drive.before = lambda: None
+    os.chmod(icon, stat.S_IREAD)
+    assert prev.go(icon) == [] and Path(icon).read_text() == prev.exe and locked(icon) and len(other_drive.beside) == 1 and other_drive.left() == []
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_one_that_goes_while_it_is_read(prev):

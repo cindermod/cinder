@@ -1,6 +1,7 @@
 """Windows shortcuts (.lnk), read and changed with Windows' own IShellLink, in this process. Both raise OSError."""
 import contextlib
 import ctypes
+import errno
 import os
 import re
 import shutil
@@ -100,12 +101,33 @@ def writable(path):
                 os.chmod(path, stat.S_IREAD)
 
 
-def put(new, path):
-    """The finished shortcut new takes the place of the one at path, as a whole: neither a full disk nor a power cut leaves half of it."""
+def put(new, path, still=lambda: True):
+    """The finished shortcut new takes the place of the one at path, as a whole: neither a full disk nor a power cut leaves half of it.
+    When path is on another drive (a desktop can be on D:), a copy beside it does. still(): nobody has changed the one at path."""
     with open(new, "r+b") as f:
         os.fsync(f.fileno())
-    with writable(path):
-        os.replace(new, path)
+    try:
+        with writable(path):
+            os.replace(new, path)
+        return
+    except OSError as e:
+        if e.errno != errno.EXDEV and getattr(e, "winerror", None) != 17:   # ERROR_NOT_SAME_DEVICE
+            raise
+    beside = f"{path}.{uuid.uuid4().hex}.cinder-new"    # (as install.ps1's Copy-Whole; both uninstallers know this name)
+    with open(beside, "xb") as f:
+        try:
+            f.write(_bytes(new))
+            f.flush()
+            os.fsync(f.fileno())
+            f.close()
+            if not still():
+                raise OSError("it was changed meanwhile")
+            with writable(path):
+                os.replace(beside, path)
+        finally:
+            f.close()
+            if os.path.lexists(beside):
+                os.remove(beside)
 
 
 def _bytes(path):
@@ -164,9 +186,12 @@ def open_app_again(home, where=None, read=read, write=move):
             os.close(fd)
             shutil.copyfile(path, new)
             write(new, exe, os.path.dirname(exe))
-            if _bytes(path) != was:     # (the user or Discord was there meanwhile)
+
+            def still():
+                return _bytes(path) == was
+            if not still():     # (the user or Discord was there meanwhile)
                 raise OSError("it was changed meanwhile")
-            put(new, path)
+            put(new, path, still)
         except OSError as e:
             left.append((path, str(e)))
         finally:

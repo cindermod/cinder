@@ -2081,15 +2081,21 @@ Own discord_own() {
     return !v.empty() ? Own{build + L"\\" + app_exe(build, S.channel), L"", build, ico} : Own{};   // (it has one: newest_phoenix)
 }
 
+// Where Discord's own shortcuts can be: install.ps1's $DiscordLnks.
+std::vector<std::wstring> discord_lnks() {
+    std::vector<std::wstring> out;
+    if (S.channel != 0) return out;   // a PTB/canary Cinder takes over nothing
+    std::wstring programs = known_folder(FOLDERID_Programs);
+    for (const std::wstring& dir : {programs, programs + L"\\Discord Inc", known_folder(FOLDERID_Desktop),
+                                    known_folder(FOLDERID_RoamingAppData) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"})
+        if (absolute(dir)) out.push_back(dir + L"\\Discord.lnk");   // (else Windows didn't say where that is)
+    return out;
+}
 // Discord's own shortcuts that open Cinder now, whatever install.json says (it can be broken or gone).
 std::vector<std::wstring> taken_shortcuts() {
     std::vector<std::wstring> out;
-    if (S.channel != 0) return out;   // a PTB/canary Cinder takes over nothing
-    std::wstring programs = known_folder(FOLDERID_Programs), exe = app_dir() + L"\\Cinder.exe", prev = app_dir() + L".prev\\Cinder.exe";   // (prev: install.ps1 Is-OurExe)
-    for (const std::wstring& dir : {programs, programs + L"\\Discord Inc", known_folder(FOLDERID_Desktop),
-                                    known_folder(FOLDERID_RoamingAppData) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"}) {
-        if (!absolute(dir)) continue;   // (Windows didn't say where that is)
-        std::wstring lnk = dir + L"\\Discord.lnk";
+    std::wstring exe = app_dir() + L"\\Cinder.exe", prev = app_dir() + L".prev\\Cinder.exe";   // (prev: install.ps1 Is-OurExe)
+    for (const std::wstring& lnk : discord_lnks()) {
         IShellLinkW* sl = nullptr;
         IPersistFile* pf = nullptr;
         wchar_t to[MAX_PATH * 2] = L"";
@@ -2099,6 +2105,25 @@ std::vector<std::wstring> taken_shortcuts() {
             out.push_back(lnk);
         if (pf) pf->Release();
         if (sl) sl->Release();
+    }
+    return out;
+}
+
+// Copies of an icon beside it, from a Cinder or an install that was ended before one took the icon's place: install.ps1's Remove-HalfIcons.
+std::vector<std::wstring> half_icons() {
+    std::vector<std::wstring> out, lnks = discord_lnks();
+    for (REFKNOWNFOLDERID id : {FOLDERID_Programs, FOLDERID_Desktop})
+        for (const wchar_t* more : {L"", L" (try again)"}) lnks.push_back(lnk_in(id, lnk_name() + more));
+    for (const std::wstring& lnk : lnks) {
+        if (lnk.empty()) continue;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((lnk + L".*.cinder-new").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && matches((path_leaf(lnk) + L".<guid>.cinder-new").c_str(), fd.cFileName))
+                out.push_back(lnk.substr(0, lnk.find_last_of(L'\\') + 1) + fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
     }
     return out;
 }
@@ -2444,6 +2469,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     gone_lnk(start_menu_lnk());
     gone_lnk(desktop_lnk());
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"}) gone_lnk(lnk_in(FOLDERID_Programs, lnk_name() + n));
+    for (const std::wstring& lnk : half_icons()) DeleteFileW(lnk.c_str());
     if (!own) {   // Cinder's folder is a link to somebody else's: the link goes, and nothing else
         OpenFolder above(home.substr(0, home.find_last_of(L'\\')));
         Entry link = above.find(path_leaf(home));
