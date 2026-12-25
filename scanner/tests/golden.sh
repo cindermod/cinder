@@ -7,6 +7,7 @@
 # the first count whose split of a 305-item par_map once ran past the end).
 # A binary with no reference map is reported, and fails the check.
 set -u
+[ $# -ge 2 ] || { echo "golden.sh <cinder-scan> <phoenix binary>...: nothing to check" >&2; exit 2; }
 scan=$1; shift
 dir=$(dirname "$0")/golden
 counts=${GOLDEN_THREADS:-"1 $(nproc) 19"}

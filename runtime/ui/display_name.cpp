@@ -272,38 +272,48 @@ int paint_icons(const InlineGlyph* g, size_t ng, float font, void* window, void*
     }
 }
 
+struct GlyphRun {
+    size_t n;                  // glyphs of the name
+    float font, ox, oy;        // the font size and the run's origin
+    bool whole;                // a glyph stands for the name's last character
+};
+
+// Reads the name's glyphs out of the run; false when it isn't the name's run, or on a fault. last:
+// where the name's last character begins.
+bool read_glyphs(const uint8_t* run, float yoff, size_t last, InlineGlyph (&g)[512], GlyphRun* out) {
+    SEH_TRY {
+        const uint8_t* e = *(const uint8_t* const*)run;
+        size_t count = *(const size_t*)(run + 8);
+        GlyphRun r{0, *(const float*)(run + 0x10), *(const float*)(run + 0x14), *(const float*)(run + 0x18), false};
+        if (!e || e != tl.glyphs || count > 4096) return false;
+        for (size_t k = 0; k < count && r.n < 512; k++, e += g_glyph_size) {
+            const uint8_t* f = e + g_glyph_shift;
+            size_t idx = *(const size_t*)(f + 0x18);
+            if (idx >= tl.len) continue;
+            if (idx >= last) r.whole = true;
+            float x = *(const float*)(f + 0x20) + r.ox, y = *(const float*)(f + 0x24), x_end = *(const float*)(f + 0x28);
+            if (g_glyph_shift) { x += *(const float*)(e + 0x10); y += *(const float*)(e + 0x14); }
+            g[r.n++] = {idx, x, y + r.oy + yoff, x_end > 0 ? x_end + r.ox : 0};
+        }
+        *out = r;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        if (g_faults.fetch_add(1) < 3) vp_log("display name: fault reading the name's glyphs (ignored)");
+        return false;
+    }
+}
+
 // Draws the name's icons from the run's glyphs. `how` names the path for the log.
 void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigned long long from) {
     InlineGlyph g[512];
-    size_t ng = 0;
-    float font = 0, ox = 0, oy = 0;
     // A name in several lines paints line by line, or all lines in one run, and each glyph only knows
     // its place in its own line. Its icons are drawn only when a glyph stands for the name's last
     // character, which proves that the run is one line with the whole name.
     size_t last = tl.len ? tl.len - 1 : 0;
     while (last && (tl.text[last] & 0xC0) == 0x80) last--;
-    bool whole = tl.whole;
-    SEH_TRY {
-        const uint8_t* e = *(const uint8_t* const*)run;
-        size_t count = *(const size_t*)(run + 8);
-        font = *(const float*)(run + 0x10);
-        ox = *(const float*)(run + 0x14);
-        oy = *(const float*)(run + 0x18);
-        if (!e || e != tl.glyphs || count > 4096) return;
-        for (size_t k = 0; k < count && ng < 512; k++, e += g_glyph_size) {
-            const uint8_t* f = e + g_glyph_shift;
-            size_t idx = *(const size_t*)(f + 0x18);
-            if (idx >= tl.len) continue;
-            if (idx >= last) whole = true;
-            float x = *(const float*)(f + 0x20) + ox, y = *(const float*)(f + 0x24), x_end = *(const float*)(f + 0x28);
-            if (g_glyph_shift) { x += *(const float*)(e + 0x10); y += *(const float*)(e + 0x14); }
-            g[ng++] = {idx, x, y + oy + yoff, x_end > 0 ? x_end + ox : 0};
-        }
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        if (g_faults.fetch_add(1) < 3) vp_log("display name: fault reading the name's glyphs (ignored)");
-        return;
-    }
-    if (!whole) {
+    GlyphRun r{};
+    if (!read_glyphs(run, yoff, last, g, &r)) return;
+    if (!tl.whole && !r.whole) {
         if (g_misses.load() < 3 && g_misses.fetch_add(1) < 3)
             vp_log("display name: a name in several lines, its icons are left out");
         return;
@@ -311,13 +321,13 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
     void* app = tl.app ? tl.app : modal_app();
     float b[5] = {};
     Masks mk = g_mask_ptr ? lower_masks(window) : Masks{};
-    int n = paint_icons(g, ng, font, window, app, b, mk);
+    int n = paint_icons(g, r.n, r.font, window, app, b, mk);
     if (n < 0) return;
     if (n > 0) {
         if (!g_first_draw.exchange(true) || g_draw_log.ok(fnv(b, sizeof b, (uint32_t)n)))
             vp_log("display name: icon drawn at %.1f,%.1f (bounds %.1f %.1f %.1f %.1f, baseline %.1f, font %.1f, "
                    "origin %.1f,%.1f, %d icon(s), %zu glyphs, via %s from +%#llx)",
-                   b[0], b[1], b[0], b[1], b[2], b[3], b[4], font, ox, oy + yoff, n, ng, how, from);
+                   b[0], b[1], b[0], b[1], b[2], b[3], b[4], r.font, r.ox, r.oy + yoff, n, r.n, how, from);
         if (g_draw_log.count.load() <= 3 && g_dump_log.ok(1)) log_glyphs(run);
         if (g_mask_log.ok(fnv(mk.top, sizeof mk.top, (uint32_t)(mk.depth << 8 | tl.masks))))
             vp_log("display name: content masks %zu at the painter, %zu at the glyph (%s); glyph's mask %.1f %.1f %.1f %.1f, "
@@ -333,7 +343,7 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
     for (size_t i = 0; i + 7 <= tl.len; i++) {
         if (!marker_start(tl.text, tl.len, i)) continue;
         markers++;
-        for (size_t k = 0; k < ng; k++)
+        for (size_t k = 0; k < r.n; k++)
             if (g[k].idx >= i && g[k].idx < i + 7) { mapped++; break; }
         i += 6;
     }
@@ -341,7 +351,7 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
     if (!first && !g_miss_log.ok(0x80000000u | (uint32_t)(markers << 8 | mapped))) return;
     vp_log("display name: no icon drawn (%d marker(s), %d on a glyph, %zu glyphs mapped, font %.1f, via %s from "
            "+%#llx; icon slots not ready if all are on a glyph)",
-           markers, mapped, ng, font, how, from);
+           markers, mapped, r.n, r.font, how, from);
     if (g_verbose) log_glyphs(run);
 }
 

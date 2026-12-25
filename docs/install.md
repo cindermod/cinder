@@ -71,7 +71,8 @@ Which one it is depends on the Discord you have:
 
 | Your Discord | What the installer does |
 |---|---|
-| From Discord's `.deb`, your distribution, Flatpak or Snap | Leaves it alone. It downloads Discord's new app to `~/.local/opt/cinder-phoenix` and adds **Cinder** to your app menu (Alongside). |
+| Discord's own package (December 2026 or newer), and Phoenix is what it opens | [Uses that copy](#discords-own-linux-package), which Discord keeps up to date. **Discord** in your app menu opens it with Cinder (Replace). |
+| The regular Discord from a `.deb`, your distribution, Flatpak or Snap | Leaves it alone. It downloads Discord's new app to `~/.local/opt/cinder-phoenix` and adds **Cinder** to your app menu (Alongside). |
 | Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today), also beside another Discord | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). |
 | None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
 
@@ -89,7 +90,8 @@ after you sign in again if the folder is new. Until then, use the full path, for
   new ones at the next start without asking, `cinder --updates off` stops looking.
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
-  build of its own channel, if the release supports it.
+  build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
+  updates itself, and Cinder goes along.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
@@ -113,6 +115,27 @@ If something doesn't work, run `cinder --status` and `cinder --doctor`. The inst
 Some plugins need a way into Discord that Cinder doesn't have on Linux yet. Such a plugin has no switch, and its card says
 what is missing. One that lost only a part keeps its switch and says on its page which part. `cinder --status` names both,
 those that you switched on first, and [Plugins on Linux](linux-plugins.md) lists them all.
+
+### Discord's own Linux package
+
+Discord's packages from 1:1.0.174 on bring a small launcher that downloads Discord into your home folder. When it opens
+Discord's new app (Phoenix), that app is already there, and Cinder uses it instead of downloading a second one:
+
+- **Updates**: Discord downloads each new build into a folder of its own, `~/.config/discord/phoenix-<version>`. Close
+  Discord and open it again: Cinder sees the new build, checks it and starts it. `cinder --status` shows when an update waits
+  or the old build is still open. A build that is not completely there yet is left alone.
+- **App menu**: Cinder's **Discord** takes the place of the package's while Cinder is installed, and
+  `cinder --uninstall` gives you the package's back. With `--mode alongside` both stay.
+- **Discord hasn't finished downloading**: the installer says so. Start Discord once, wait until it opens, then run the
+  installer again.
+- **Discord is set to the regular app**: Cinder doesn't choose Phoenix for you and does what the table above says. If you
+  change that setting later, Cinder keeps using Phoenix, and `cinder --status` says that the copy may no longer be updated.
+- **PTB and Canary**: Cinder uses one of them at a time, the first of Discord, PTB and Canary that opens Phoenix. Choose
+  another one with `--phoenix ~/.config/discordcanary`. It then stays with that one.
+- **No copy is left** (you deleted them): Cinder opens Discord's own launcher, which downloads one. That start is without
+  Cinder, the next one has it again.
+
+Cinder only reads those folders, also when you uninstall it.
 
 ## First launch
 
@@ -246,14 +269,21 @@ is gone) take the first of these that holds one:
 3. the last install: `linux.json`'s `"phoenix"`, then `install.conf`'s. `install.sh` reads a
    `linux.json` path only when JSON did not escape it (a quote, a backslash, not ASCII), so for
    such a path it goes on to `install.conf`'s;
-4. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, else
+4. [Discord's own package](#discords-own-linux-package): the first of `discord`, `discordptb` and `discordcanary` in
+   `$XDG_CONFIG_HOME` (`~/.config`) whose `launcher_settings.toml` has `distribution = "phoenix"`. `install.sh` looks into
+   `--dir` before that;
+5. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, else
    `~/.local/opt/cinder-phoenix`);
-5. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
+6. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
    and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
    on a tie the one whose real path sorts first bytewise.
 
-The tests run both sides on the same layouts: `make_fixtures.py several_phoenix`, used by `run_sh.sh`
-and `test_linux_install.py`.
+A path in the package's folder (1 to 3 too) stands for the build that its next start runs: the one that
+`install-state/phoenix.toml` names as `next`, or the newest complete one while that one isn't complete. Complete: it has
+`discord-packaging.json`, and `bin/discord-phoenix` is as long as its ELF header says.
+
+The tests run both sides on the same layouts: `make_fixtures.py several_phoenix` and `official_phoenix`, used by
+`run_sh.sh`, `test_linux_install.py` and `test_linux_official.py`.
 
 On Linux without a prebuilt bundle the script points at the source build (`install-linux.sh` in a
 clone). The architecture comes from the Phoenix binary when there is one (ELF `e_machine`, Mach-O via
@@ -383,7 +413,8 @@ download. macOS still asks ("Open Cinder when you open Discord?").
     `url_handler`/`url_icon`), only over a value that points into `%LOCALAPPDATA%\Cinder`.
   - Windows, when the regular Discord is open already: Cinder asks whether to close it and open it with Cinder.
   - Linux: `linux.py` writes Discord's own desktop id (menu entry and `discord://` via xdg-mime, old
-    entries backed up and restored by linux.py), and the script adds a `~/.local/bin/discord` command
+    entries backed up and restored by linux.py; with Discord's own package the menu entry has the package's
+    name, `discord.desktop`, so that it covers that one), and the script adds a `~/.local/bin/discord` command
     (an existing one is moved to `backup/bin/` and put back). The command runs the launcher by its
     path in single quotes, so a home folder with a quote, `$` or backtick in it works.
   - macOS: `--takeover`, the existing "Open Cinder when Discord opens" (Dock tile, links, login item).
@@ -488,7 +519,7 @@ It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 Discord's own install. On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 (tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
 half done:
-- The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
+- The package (337 MB for 2.0.102204) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
   (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails

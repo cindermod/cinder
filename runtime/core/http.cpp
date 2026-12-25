@@ -35,6 +35,7 @@
 #include "core/log.h"
 #include "core/log_clean.h"
 #ifdef __linux__
+#include "core/owned_body.h"
 #include "platform/linux/rest_request.h"
 #endif
 
@@ -88,6 +89,8 @@ std::string route_of(const std::string& path) {
 // no safe moment to free it. Only bodies Cinder replaced cost memory this way: those a plugin
 // changed, and pages cut back to the limit Phoenix asked for (a "url:" handler raised it).
 // (A refcounted vtable of our own crashed only because its drop expected &data, see BytesDrop.)
+// Linux: a Bytes of Cinder's own that is freed with its last holder (core/owned_body.h), where the static one's code
+// shows how a vtable is called; else as above.
 const void* g_static_vtable = nullptr;
 
 // A Bytes' vtable is static data in Phoenix's image, and its drop (slot 4) is Phoenix code. Both
@@ -95,6 +98,9 @@ const void* g_static_vtable = nullptr;
 // Bytes are read at are only checked on the builds they were found on, and a wrong offset must
 // leave the body alone rather than call through a stray pointer.
 BytesDrop bytes_drop(const uint64_t* b) {
+#ifdef __linux__
+    if (owned_body::is_one(b)) return (BytesDrop)&owned_body::drop;
+#endif
     const uint8_t *lo = cinder_exe_base(), *hi = cinder_exe_end();
     if (!lo || !hi) return nullptr;
     auto inside = [&](uint64_t p) { return p >= (uint64_t)lo && p < (uint64_t)hi; };
@@ -114,6 +120,14 @@ bool set_bytes(uint64_t* b, const std::string& s) {
         if (logged++ < 3) vp_log("http: body not replaced, its Bytes vtable is not in Phoenix's image");
         return false;
     }
+#ifdef __linux__
+    uint64_t own[4];
+    if (owned_body::make(own, s.data(), s.size())) {
+        drop((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
+        memcpy(b, own, sizeof own);
+        return true;
+    }
+#endif
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, s.size() ? s.size() : 1);
     if (!buf) return false;
     memcpy(buf, s.data(), s.size());
@@ -485,6 +499,11 @@ const void* cinder_bytes_static_vtable() { return g_static_vtable; }
 // The drop function of a Bytes {vtable, ptr, len, data}, or null when its vtable or drop is not in
 // Phoenix's image (core/gateway_out.cpp checks a frame's payload with it before dropping it).
 void* cinder_bytes_drop_checked(const uint64_t* b) { return (void*)bytes_drop(b); }
+#ifdef __linux__
+void cinder_http_diag_report() {
+    vp_log("diag:   %zu changed HTTP bodies held by Discord, %.1f MB", owned_body::g_bodies.load(), (double)owned_body::g_bytes.load() / 1e6);
+}
+#endif
 uint32_t cinder_rest_future_size() { return g_state_off ? g_state_off + 8 : 0; }
 bool cinder_url_rewrites_on() { return g_url_rewrites; }
 bool cinder_rest_hooks_on() { return g_poll != nullptr && g_drop != nullptr; }
@@ -572,6 +591,9 @@ void http_install() {
         vp_log("http: %s not found, REST hooks off", g_static_vtable ? "request future state" : "bytes STATIC_VTABLE");
         return;
     }
+#ifdef __linux__
+    vp_log("http: a changed body is %s", owned_body::learn(g_static_vtable) ? "freed when Discord is done with it" : "never freed (the static Bytes' code is new)");
+#endif
     cinder_hook("rest_future_poll", (void*)&hook_poll, (void**)&g_poll);
     cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop);
     cinder_hook("rest_encode_body", (void*)&hook_encode, (void**)&g_encode);

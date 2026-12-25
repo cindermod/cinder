@@ -838,9 +838,7 @@ uint8_t* builtin_def_guarded(uint32_t id) {
     return def;
 }
 bool copy_guarded(void* dst, const void* src, size_t n) {
-    bool ok = true;
-    SEH_TRY { memcpy(dst, src, n); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { ok = false; }
-    return ok;
+    SEH_TRY { memcpy(dst, src, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // The light theme's default colours: Phoenix's built-in light table, with what Cinder wrote into it
