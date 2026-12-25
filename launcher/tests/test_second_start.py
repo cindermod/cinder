@@ -23,6 +23,7 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32" or not os.path.isfile(CS
 LINK = "discord://-/channels/1/2"
 NO = 7
 SLOW = one_start.SLOW
+LOCKED = 3      # seconds that a start waits for open.lock, instead of 15, where a test never lets go of it (World.times)
 HELD = 1        # seconds instead of cinder.SLOW_START once a test holds the start of Discord: slow is certain then
 ROUNDS = int(os.environ.get("CINDER_TEST_ROUNDS", "3"))     # of many starts at the same moment
 # Writes "open" (it is the one) or "handed" into $FAKE_DIR/seen/, with its folder and arguments. Needs a
@@ -71,7 +72,7 @@ class World:
     def start(self, *args, ok=True, real_times=False, **c):
         """real_times: with the launcher's own SLOW_START, although the start of Discord is held."""
         if c.get("slow_start") and not real_times:
-            self.times = {"slow": HELD}         # (for the clicks after it too)
+            self.times["slow"] = HELD           # (for the clicks after it too)
         made = os.path.join(self.dir, "made", str(len(self.kids)))      # what the patcher will have made
         T.make_build(made, self.stock, self.env.runtime, phash=cinder.buildinfo.patcher_hash(),
                      status="ok" if ok else "failed", errors=[{"patch": "x", "error": "boom"}])
@@ -406,8 +407,8 @@ def test_a_discord_that_cannot_be_started_is_never_taken_for_open(w, why, where)
         T.write(exe, b"not a program")
     else:
         w.go("crash")
-    p = w.first("--", LINK, settle=20 if why != "broken" and where == "progress" else 1, **({"press": "stock"} if where == "progress" else {}))
-    window = w.waiting(**({"press": "stock", "when": "press", "settle": 20} if where == "waiting" else {}))
+    p = w.first("--", LINK, crash_settle=20, **({"press": "stock"} if where == "progress" else {}))
+    window = w.waiting(crash_settle=20, **({"press": "stock", "when": "press"} if where == "waiting" else {}))
     w.go("press")
     w.until("boxes")
     assert "could not be opened without Cinder" in w.notes("boxes")[0] and not w.discord("open")
@@ -555,6 +556,7 @@ def test_the_waiting_window_goes_when_the_slow_start_begins(w):
 
 
 def test_the_button_pressed_right_before_that_opens_no_second_discord(w):
+    w.times["open_lock"] = LOCKED
     p = w.first(slow_start=True, real_times=True)       # (time enough to press it before that window goes)
     window = w.waiting("--", LINK, press="stock", when="press")
     w.go()
@@ -626,6 +628,8 @@ def test_a_click_brings_the_closed_window_back(tmp_path):
 
 @pytest.mark.parametrize("stock", [False, True])
 def test_a_first_start_that_never_comes_back_locks_nobody_out(w, stock):
+    if stock:           # (the other one waits as long as the launcher really does)
+        w.times["open_lock"] = LOCKED
     ready(w)
     p = w.start(slow_start=True)
     w.until("windows")
@@ -651,6 +655,7 @@ def test_a_start_time_that_is_no_time_locks_nobody_out(w, at):
 
 
 def test_a_process_that_is_listed_during_the_slow_start_is_not_started_again(w):
+    w.times["open_lock"] = LOCKED
     ready(w)
     p = w.start(slow_start="listed")
     w.until("discord")

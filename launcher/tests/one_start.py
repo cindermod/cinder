@@ -49,7 +49,6 @@ def child(c):
     logging.basicConfig(filename=os.path.join(c["dir"], "log"), level=logging.INFO, format="%(asctime)s %(process)d %(message)s")
     cinder.log.setLevel(logging.INFO)
     cinder.setup_logging = lambda: None
-    cinder.SETTLE_SECS = c.get("settle", cinder.SETTLE_SECS)
     cinder.CONFIRM_SECS = 0         # (how long a start waits for a Discord without Cinder)
     cinder.SHOW_SECS = 0.5          # (the made-up Discord has no window)
     cinder.SLOW_START = c.get("slow", cinder.SLOW_START)
@@ -66,6 +65,16 @@ def child(c):
                 raise PermissionError(13, "Access is denied")
             return start(exe, args)
         cinder.start_detached = slow
+    if c.get("crash_settle"):       # only for the Discord that crashes: a good one would be waited for that long too
+        begin, settle = cinder.start_detached, cinder.SETTLE_SECS
+
+        def watched(exe, args=()):
+            cinder.SETTLE_SECS = c["crash_settle"] if os.path.exists(os.path.join(c["dir"], "crash")) else settle
+            return begin(exe, args)
+        cinder.start_detached = watched
+    if c.get("open_lock"):          # how long this start waits for another one that is still opening Discord
+        lock = cinder.single_instance
+        cinder.single_instance = lambda path, timeout=900: lock(path, c["open_lock"] if path == cinder.open_lock() else timeout)
     if c.get("confirm"):
         cinder.confirm_start.__defaults__ = (6,)     # seconds that count as a good start
     else:
