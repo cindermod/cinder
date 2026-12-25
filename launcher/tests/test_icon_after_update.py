@@ -103,11 +103,11 @@ def test_the_message_about_discord_doesnt_wait_for_them_nor_they_for_it(pc, monk
 
 
 def test_a_folder_that_hangs_doesnt_keep_the_program_forever(pc, monkeypatch):
-    go = threading.Event()
-    pc.during = lambda: go.wait(20)
+    go, over = threading.Event(), []
+    pc.during = lambda: (go.wait(5), over.append(True))
     monkeypatch.setattr(cinder, "SAYS_SECS", 0.05)
     try:
-        assert end(pc, monkeypatch, "install") == 0 and not go.is_set() and "applier_says" not in cinder.load_state()
+        assert end(pc, monkeypatch, "install") == 0 and not over and "applier_says" not in cinder.load_state()
     finally:
         go.set()
 
