@@ -2153,7 +2153,7 @@ this_installer() {
    [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] || ti_base="CINDER_BASE_URL=$(sh_quote "$CINDER_BASE_URL") "
    case $CINDER_BASE_URL in
       https://*)
-         if need curl; then printf 'curl -fsSL '; else printf 'wget -qO- '; fi
+         if need curl; then printf '%s ' curl -fsSL; else printf '%s ' wget -qO-; fi
          case $CINDER_BASE_URL in *[!a-zA-Z0-9:/._-]*) sh_quote "$CINDER_BASE_URL/install.sh" ;; *) printf '%s/install.sh' "$CINDER_BASE_URL" ;; esac
          printf ' | %ssh -s --' "$ti_base" ;;
       *) printf '%ssh install.sh' "$ti_base" ;;
