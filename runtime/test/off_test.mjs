@@ -114,7 +114,20 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
         "This version of Discord broke P0, P1, P2, P3 and 3 more plugins, so they are off for now and come back by themselves. Not protected until then: file names (P6).");
     check("a user plugin's name can't push the rest away", offText([{ name: `A\u202e${"\u200b".repeat(9)}${"\u0301".repeat(50)}${"x".repeat(500)}`, protects: "" }]),
         `This version of Discord broke A${"\u0301".repeat(3)}${"x".repeat(56)}..., so it is off for now and comes back by itself.`);
-    const { shownName } = globalThis.__cinder;
+    const { shownName, protects } = globalThis.__cinder;
+    const accents = [...shownName(`A${"\u0301\u200d".repeat(50)}b`)].filter(c => c === "\u0301");
+    check("... nor can accents with joiners between them", accents.length, 3);
+    const burmese = "\u1019\u103c\u103d\u103e\u1031\u1037 \u1000\u103b\u103d\u1014\u103a";
+    check("... Burmese keeps all its signs", shownName(burmese), burmese);
+    check("... but it is no tower either", shownName(`\u1019${"\u102d".repeat(57)}`), `\u1019${"\u102d".repeat(8)}`);
+    check("... nor with accents between them", shownName(`\u1019${"\u102d\u0301".repeat(50)}\u1000\u102d`), `\u1019${"\u102d\u0301".repeat(3)}\u102d\u102d\u1000\u102d`);
+    await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        definePlugin({ name: "Known", description: "d", authors: [], protects: ["file names", "message text", "typing", "tracking", "activities"] });
+        definePlugin({ name: "Endless", description: "d", authors: [], protects: Array(1000).fill("typing") });
+    ` });
+    check("a long list of what a plugin protects is cut", protects("Endless"), `${Array(5).fill("that you are typing").join(", ")} and 995 more`);
+    check("... one with everything Cinder knows isn't", protects("Known"), "file names, message text, that you are typing, your activity from Discord's analytics, what you play or listen to");
     check("... an ordinary one stays", ["ShowMe #1", "\u5f20\u4f1f", "\u{1f469}\u200d\u{1f4bb} 1\ufe0f\u20e3", "\u2800"].map(shownName), ["ShowMe #1", "\u5f20\u4f1f", "\u{1f469}\u200d\u{1f4bb} 1\ufe0f\u20e3", "?"]);
 }
 

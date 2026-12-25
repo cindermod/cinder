@@ -146,7 +146,7 @@ def test_a_link_is_removed_and_never_followed():
     one = one[:one.index("\n}\n")]
     assert "FILE_FLAG_OPEN_REPARSE_POINT" in one and 'final_path(h) == in.real + L"\\\\" + e.name' in one and "if (!same) halt(path);" in one
     # what isn't in Cinder's folder, or is a file that the program itself just made or is about to write (write_file)
-    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str(", "path.c_str("}
+    assert set(re.findall(r"(?:DeleteFileW|RemoveDirectoryW)\(([^;]+?)\)[;) ]", CPP)) == {"desktop_lnk().c_str(", "lnk.c_str(", "(cinder_home(", "raw(home).c_str(", "tmp.c_str(", "copy.c_str(", "path.c_str(", "news"}
     assert re.findall(r'DeleteFileW\(\(cinder_home\(\) \+ L"([^"]+)', CPP) == [r"\\progress.txt", r"\\progress-detail.txt"]
     ps = PS[PS.index("function Do-Uninstall {"):PS.index("# ===================================================================== Discord update check")]
     assert [x for x in re.findall(r"Remove-Item [^;}]+-Recurse", ps) if "$script:UninstallKey" not in x] == []
@@ -222,7 +222,10 @@ def test_a_new_start_forgets_a_running_setup_only_once_it_was_stopped():
     assert done.index("if (wp || setup_stopped) S.setup[S.channel] = (int)wp;") < done.index("PostMessageW(w, kMsgSetup, 1, e)")
     assert ended.index("ended_meanwhile.push_back(lp);") < ended.index("start_watcher(")
     # only what ends with kMsgDone, which empties that list: "Get Cinder X" makes the window busy too
-    assert "if (S.busy && !newest::O.fetching && ((Setup*)lp)->channel == S.channel) {" in ended
+    assert "if (S.busy && !newest::O.fetching) {" in ended
+    # it works in that install's folders, and the Cinder from before goes only when the new one is ready
+    assert ended.index("std::exchange(S.channel, e.channel)") < ended.index("start_watcher(") < ended.index("install_done(e.before)") < ended.index("S.channel = shown;")
+    assert "if (is_ready(e.code) && (e.code == 8 || e.before.watched)) start_watcher(" in ended and ended.count("way_back(e.before, ") == 2
     # one that ended by itself just before is forgotten too: where nothing was replaced, its watcher starts
     does = body(CPP, "std::wstring install_app(bool desktop) {")
     assert does.index("bool watched = stop_cinder_watcher() || S.setup[S.channel];") < does.index("auto watch_again = [&] { if (watched ")
@@ -253,7 +256,7 @@ def test_files_in_app_that_are_not_cinders_are_moved_and_never_deleted():
     assert "remove_tree(" not in aside and "remove_ours(" not in aside and "raw(to).c_str(), 0)" in aside
     assert "set_aside(home, d)" not in cpp and "said += kept_text();" in body(CPP, "std::wstring do_install(bool desktop) {")   # (what stays is said)
     assert PS.count("foreach ($k in Kept-Lines)") == 2 and "if ($result -ne 'ok') { foreach ($k in Kept-Lines)" in PS   # (also when the setup for Discord fails)
-    assert "$script:KeptStill += $f" in body(PS, "function Put-App(")
+    assert "$script:KeptStill += $Folder" in body(PS, "function Clear-OldCopy(") and "Clear-OldCopy $f" in body(PS, "function Put-App(")
     ps = body(PS, "function Put-App(")
     assert "Remove-Whole $old" not in ps and "Remove-Unused $f" not in ps
     assert not re.search("Remove-(Item|Ours|Whole|Tree|Unused)", body(PS, "function Set-Aside("))
@@ -313,7 +316,7 @@ def test_an_install_takes_a_folder_with_what_an_uninstall_leaves():
 def test_an_install_moves_nothing_into_a_folder_that_stayed():
     """Remove-Ours keeps a copy of Discord's app. Moved to a folder that is there, the new one would end up in it."""
     for start, order in (("function Put-App(", ["Linked-Elsewhere -Install", "Remove-Whole $new", "Copy-Item -LiteralPath $stage $new -Recurse", "Set-Aside $old",
-                                                "Move-Whole $script:AppDir $old", "Move-Whole $new $script:AppDir", "Set-Aside $f"]),
+                                                "Move-Whole $script:AppDir $old", "Move-Whole $new $script:AppDir", "Clear-OldCopy $f"]),
                          ("function Install-Phoenix(", ["(Get-Place $target).Dispose()", "'.cinder-phoenix'", "Remove-Whole $dest $target", "Remove-Whole $part $target",
                                                        "[IO.File]::WriteAllText((Join-Path $target '.cinder-phoenix')", "Move-Item -LiteralPath $un $part", "Move-Whole $part $dest", "Remove-OldBuilds $target "])):
         at = [body(PS, start).index(x) for x in order]
@@ -390,8 +393,15 @@ def test_only_cinders_names_go_in_its_own_folders():
         assert [n for n in ("0.15.0", "0.15.0+abc.1", "1.2.3-rc.1", ".new-0.15.0", ".old-0.15.0", "0.15.0.new", "0.15.0.old") if not ours(n)] == [], rule
         assert [n for n in ("only in the record", "my notes", "0.15", "0.15.0 copy", "0.15.0.bak", "v0.15.0", ".new-mine", "") if ours(n)] == [], rule
     names = [set(re.findall(r"'([^']+)'", ps[ps.index("if ($Folder)"):])), set(re.findall(r'L"([^"]+)"', cpp[cpp.index("folders = "):]))]
-    assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "LICENSE",
+    assert names[0] == names[1] == {"_internal", "licenses", "Cinder.exe", "cindercore.dll", "vpcore.dll", "version.txt", "VERSION", "CinderInstaller.exe", "install-unfinished", "LICENSE",
                                     "THIRD_PARTY_NOTICES.md", "cinder-files.txt"}
+
+
+def test_a_sign_in_entry_goes_only_when_it_is_cinders():
+    """Any program can have an entry with that name: all four places compare what it starts."""
+    assert CPP.count("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, ") == CPP.count("has_sign_in_entry() ? RegDeleteKeyValueW(") + CPP.count("if (has_sign_in_entry()) RegDeleteKeyValueW(") == 2
+    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == ["Get-RegValue $script:RunKey $script:LnkName"] * 2   # (Get-SignInEntry itself, and whether the name is free)
+    assert PS.count("if ($null -ne (Get-SignInEntry)) { Act") == 2 and "run = (Get-SignInEntry);" in PS
 
 
 def test_what_the_patcher_keeps_beside_the_builds_goes():
@@ -437,7 +447,7 @@ def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
         text = f.read_text(encoding="utf-8-sig")
         if re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
             took[f.name] = text
-    assert len(took) == 13
+    assert len(took) == 14
     for name, text in took.items():
         at = text.find("copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))")
         assert 0 < at < text.index("FunctionDefinitionAst]"), name
@@ -468,7 +478,10 @@ def test_the_uninstall_entry_goes_last():
     ps = PS[PS.index("function Remove-UninstallEntry {"):]
     ps = ps[:ps.index("\n}\n")]
     assert ps.index("{ Remove-Ours $json }") < ps.index("{ Remove-Item -LiteralPath $script:UninstallKey") < ps.index("{ Remove-Ours $ps }")
-    assert "Remove-Item -LiteralPath $script:UninstallKey" not in PS.replace(ps, "")
+    # (a failed install takes back the one it made, and only when there was none before)
+    undo = body(PS, "function Undo-Install(")
+    assert undo.count("Remove-Item -LiteralPath $script:UninstallKey") == 1 and "Remove-Item -LiteralPath $script:UninstallKey" not in PS.replace(ps, "").replace(undo, "")
+    assert undo.index("if ($null -eq $Was.entry) {") < undo.index("Remove-Item -LiteralPath $script:UninstallKey") < undo.index("} else {", undo.index("if ($null -eq $Was.entry) {"))
     steps = PS[PS.index("function Do-Uninstall {"):]
     assert steps.index("Run-Step $sRm") < steps.index("Run-Step $sPx") < steps.index("Run-Step $sLast { Remove-UninstallEntry }") < steps.index("End-Plan")
     last = CPP[CPP.index("std::wstring remove_entry("):]
@@ -567,3 +580,37 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
         assert first == ["@echo off", "setlocal", 'call "%~dp0only_vm.cmd" || exit /b 2'], n
     rule = (ROOT / "installer/tests/only_vm.cmd").read_text(encoding="utf-8")
     assert 'if /i "%GITHUB_ACTIONS%"=="true" if /i "%RUNNER_ENVIRONMENT%"=="github-hosted" if /i "%USERNAME%"=="runneradmin" exit /b 0' in rule
+
+
+def test_the_window_asks_what_opens_cinder():
+    """Two real radio buttons, for stable only, and install.ps1 makes the shortcuts. Screen readers and tests find them by these."""
+    assert "constexpr int kChoiceId[2] = {201, 202};" in CPP and "AUTORADIOBUTTON" in CPP
+    assert 'L"Replace (suggested): Your usual Discord icon opens Discord with Cinder."' in CPP
+    assert 'L"Alongside: Cinder gets its own icon, and Discord\'s shortcuts stay as they are."' in CPP
+    script = body(CPP, "Icons set_icons(const Choice& c, bool saved) {")
+    for option in re.findall(r"-(\w+)", " ".join(re.findall(r'L"([^"]*)"', script))):
+        assert re.search(r"\[(?:switch|string)\]\$%s\b" % option, PS), option
+    starts = body(CPP, "void start(bool install) {")
+    # the box for the desktop counts only where Cinder has its own icon, and an update is one over another version
+    assert "desktop = S.desktop && !(stable && S.replace)" in starts and "!S.installed.empty() && S.installed != S.version" in starts
+    # only for a Cinder that is ready: install.ps1 refuses one whose install isn't finished
+    does = body(CPP, "std::wstring install_app(bool desktop) {")
+    assert does.index("install_done(previous)") < does.rindex("add_entries(") < does.index("set_icons(wants, asks)")
+    ended = body(CPP, "LRESULT CALLBACK wnd_proc(")
+    ended = ended[ended.index("case kMsgSetup: {"):]
+    assert ended.index("install_done(e.before)") < ended.index("finisher, f")
+    assert "set_icons(f.wants, true)" in body(CPP, "DWORD WINAPI finisher(LPVOID p) {")
+
+
+def test_powershell_starts_without_the_modules_of_another_one():
+    """PowerShell 7 puts its modules in PSModulePath, and Windows PowerShell can't use those. The user's own variable stays."""
+    starts = body(CPP, "bool start_powershell(std::wstring cmd, const wchar_t* folder, PROCESS_INFORMATION* pi) {")
+    assert starts.index('SetEnvironmentVariableW(L"PSModulePath", nullptr)') < starts.index("CreateProcessW(") < starts.index('SetEnvironmentVariableW(L"PSModulePath", modules.c_str())')
+    assert CPP.count("WindowsPowerShell") == CPP.count("start_powershell(cmd, ") == 2   # (each one goes through it)
+
+
+def test_what_the_window_says_at_the_end():
+    says = body(CPP, "std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks, const Icons& icons = {}) {")
+    assert 'L"+Cinder is ready. "' in says
+    assert 'Icons::kReplace ? L"Open Discord as usual." : icons.how == Icons::kAlongside ? L"Open it with its own icon."' in says
+    assert says.count("icons_said(icons)") == 4   # (every way a setup can end well says when the shortcuts are not the chosen ones)

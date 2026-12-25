@@ -85,7 +85,9 @@ def shell(folder, text):
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
 @pytest.mark.parametrize("deadline", [False, True])
 def test_a_list_without_an_end_is_not_downloaded(tmp_path, deadline):
-    """The download is stopped, not only refused afterwards. (Made-up curl; the last one keeps to the limit.)"""
+    """The download is stopped, not only refused afterwards. (Made-up curl; the last one keeps to the limit.)
+    A Mac's sh counts in blocks of 1024 bytes and not of 512, so there it is stopped at twice as much."""
+    stop = 16384 if sys.platform == "darwin" else 8192
     (tmp_path / "bin").mkdir()
     curl = tmp_path / "bin/curl"
     for size, good in ((40960, False), (8193, False), (8192, True)):
@@ -94,7 +96,7 @@ def test_a_list_without_an_end_is_not_downloaded(tmp_path, deadline):
         by = "net_by=$(($(date +%s) + 30))\n" if deadline else ""
         r = shell(tmp_path, f'PATH=$work/bin:$PATH\n{by}if fetch_small https://example.test/x "$work/x" 8192; then echo taken; else echo refused; fi\n')
         assert r.stdout.split()[-1] == ("taken" if good else "refused"), r.stdout + r.stderr
-        assert (tmp_path / "x").stat().st_size == 8192
+        assert (tmp_path / "x").stat().st_size == min(size, stop)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")

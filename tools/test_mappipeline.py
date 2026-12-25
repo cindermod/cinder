@@ -1,5 +1,6 @@
 """Tests for tools/mappipeline.py on small made-up files: python -m pytest tools/test_mappipeline.py"""
 import base64
+import gc
 import hashlib
 import io
 import json
@@ -9,6 +10,7 @@ import struct
 import sys
 import tarfile
 import tempfile
+import weakref
 
 import pytest
 
@@ -49,6 +51,34 @@ def test_verified_static():
         assert os.path.isfile(os.path.join(out, "stable-win-x64-2.0.101989.debug.jsonc"))
         index = json.load(open(os.path.join(out, "index.json")))
         assert [(x["name"], x["status"], x["signed"]) for x in index["maps"]] == [(NAME, "verified-static", False)]
+
+
+def test_what_the_scan_leaves_is_gone_before_the_static_gate(monkeypatch, tmp_path):
+    """pefile's PE objects are in a cycle and hold a copy of Discord's program: the gate, which needs a few copies
+    itself, ran out of memory beside them."""
+    class Program:
+        def __init__(self):
+            self.itself = self
+
+    left, gate = [], mp.static_gate
+
+    def scan(stock, work):
+        p = Program()
+        left.append(weakref.ref(p))
+        return fake_scan()(stock, work)
+
+    def static_gate(*a):
+        assert left[0]() is None
+        return gate(*a)
+    monkeypatch.setattr(mp, "static_gate", static_gate)
+    was = gc.isenabled()
+    gc.disable()                # or it could be gone by chance
+    try:
+        _, m = mp.make_map(stock_folder(str(tmp_path)), "stable", "0.36.0", str(tmp_path / "out"), scan=scan)
+    finally:
+        if was:
+            gc.enable()
+    assert m["status"] == "verified-static"
 
 
 def test_gate_failures_make_experimental():

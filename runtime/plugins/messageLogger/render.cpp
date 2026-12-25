@@ -419,6 +419,13 @@ bool redden_row(void* app, uint8_t* runs, size_t nruns) {
 
 const uint8_t* render_line_runs(const uint8_t* t, size_t n, const uint8_t* runs, size_t nruns, const float* origin, float line) {
     if (!t || !n || !runs || !nruns || nruns > 4096) return nullptr;
+    // Every line on screen comes here in every frame, and most have nothing to colour: no copy for those.
+    const bool marked = n > word_mark::size && memchr(t + 1, static_cast<uint8_t>(word_mark::mark(word_mark::Deleted)[0]), n - 1);
+    const bool can_name = n <= 100 || (n <= kTypingMax && !memcmp(t + n - 9, "typing...", 9));   // (as recolor_text asks)
+    if (!marked && !shiki_active() && !grey_images_painting_all() && (!can_name || !role_colors_names())) {
+        g_row.other();
+        return nullptr;
+    }
     static std::vector<uint8_t> copy;   // UI thread only; paint_line reads it before the next line
     copy.assign(runs, runs + nruns * kRunSize);
     header_color::Place at{};

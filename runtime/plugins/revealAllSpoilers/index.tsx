@@ -67,7 +67,7 @@ export default definePlugin({
 
     onMessageClick(message: any, { id }: { id: string; }, event: any) {
         if (!event.ctrlKey || event.cinderKeys?.backspace) return;
-        // The store has a channel's last 100 messages: the clicked one can be older than that.
+        // The store has only a channel's newest messages: the clicked one can be older than those.
         reveal(event.shiftKey ? [...MessageStore.getMessages(id).toArray(), message] : [message]);
     },
 
