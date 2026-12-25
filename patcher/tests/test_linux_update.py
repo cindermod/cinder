@@ -355,6 +355,37 @@ def test_apply_lifts_a_pause_the_new_release_supports():
     assert os.path.exists(os.path.join(h.root, "paused"))
 
 
+def test_a_bad_build_and_the_id_of_a_discord_cinder_did_not_download():
+    rid = "2.0.20270101000000.5"                 # (what install.sh writes down for such a copy)
+    for status, stays in (("ok", False), ("bad", True)):
+        for name in ("2.0.5", rid):
+            web = Web(builds=("2.0.5",), unlisted="try")
+            web.manifest["discord"]["linux-x86_64"]["builds"]["2.0.5"] = {"status": status, "release": rid}
+            h = Home("auto")
+            h.tick(web, now=1000)
+            assert h.state()["discord"] == web.manifest["discord"]["linux-x86_64"]     # (for linux_discord.py)
+            write(os.path.join(h.root, "paused"), f"{name}\n1 2 3\n")
+            h.apply(now=2000)
+            assert os.path.exists(os.path.join(h.root, "paused")) == stays, (status, name)
+        # a release isn't offered for the Discord it calls bad
+        LU.set_install_conf(h.root, discord_build=rid)
+        web.manifest["version"], web.manifest["build"] = "0.16.0", "0.16.0+x"
+        h.tick(web, now=10**6)
+        assert ("does not list" in (h.state().get("error") or "")) == stays
+
+
+def test_the_first_check_after_an_older_cinder_asks_which_discords_work():
+    web, h = Web(), Home("auto")
+    h.tick(web, now=1000)
+    U.write_json(h.paths.state, {k: v for k, v in h.state().items() if k != "discord"})      # (as an older Cinder left it)
+    n = len(web.asked)
+    h.tick(web, now=1060)
+    assert h.state()["discord"] and len(web.asked) > n
+    n = len(web.asked)
+    h.tick(web, now=1120)
+    assert len(web.asked) == n
+
+
 def test_a_failed_install_puts_the_old_release_back_and_tries_again_later():
     h = staged_home()
     h.install_rc = 1
@@ -1115,7 +1146,7 @@ def test_launcher_text():
     apply = text[text.index("--apply-staged"):].splitlines()
     assert [line.strip() for line in apply[1:3]] == ["rc=$?", 'say "$said"'] and apply[3].strip().startswith(f"[ $rc = {LU.EXIT_RELAUNCH} ] ")
     assert linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
-    assert f"-mmin -{LU.CHECK_EVERY // 60}" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
+    assert f"$age -lt {LU.CHECK_EVERY} ]" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
     assert "|--update-now|--updates|" in text
     # the update comes before the pause and the scan (it may lift the pause and changes the runtime)
     assert text.index("--apply-staged") < text.index('"$data/paused"') < text.index("--scan-only")
