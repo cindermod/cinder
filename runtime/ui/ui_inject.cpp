@@ -815,10 +815,10 @@ static void redraw_slot(const std::string& name, bool from_event) {
 #else
     (void)from_event;
     // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
-    // setting, openModal).
-    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
+    // setting, openModal, a credit's window).
+    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0 || name.rfind("credit:", 0) == 0) modal_refresh_soon();
 #endif
-    if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
+    if (name.starts_with("modal:") || name.starts_with("setting:") || name.starts_with("credit:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
     if (name == "serverlist-above" && modal_redraw_rail()) return;

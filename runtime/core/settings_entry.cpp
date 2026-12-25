@@ -474,13 +474,15 @@ void settings_entry_install() {
                g_page_off, g_prev_off, g_npages, (void*)g_jump);
         return;
     }
+    const bool drawn = settings_pages_drawn(g_jump, g_pages, g_npages);
+    bool can_take = drawn;
 #ifdef __linux__
-    const bool views = settings_have_views(g_jump, g_pages, g_npages);
-    if (views && !cinder_symbol("settings_page_has_view")) {
-        vp_log("settings entry: Discord has views of its own for these pages and settings_page_has_view is missing, no Cinder category");
+    can_take = drawn || cinder_symbol("settings_page_has_view");   // then Discord can be told to have the dispatcher draw them
+#endif
+    if (!can_take) {
+        vp_log("settings entry: this Discord draws the borrowed pages somewhere else, no Cinder category");
         return;
     }
-#endif
     // All or nothing: the hooks pass through until g_active is set.
     HookUnit unit;
     if (!cinder_hook("settings_page_changed", (void*)&hook_changed, (void**)&g_changed) ||
@@ -491,7 +493,7 @@ void settings_entry_install() {
         return;
     }
 #ifdef __linux__
-    if (views && !cinder_hook("settings_page_has_view", (void*)&hook_has_view, (void**)&g_has_view)) {
+    if (!drawn && !cinder_hook("settings_page_has_view", (void*)&hook_has_view, (void**)&g_has_view)) {
         vp_log("settings entry: Discord's own views of these pages cannot be left out, no Cinder category");
         return;
     }

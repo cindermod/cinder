@@ -71,7 +71,7 @@ function cleanMessage(msg: any) {
     redactUser(msg.author);
     // message logger and Cinder store additions
     deleteProperties(msg, ["editHistory", "deleted", "firstEditTimestamp", "channelId", "editedTimestamp"]);
-    deleteProperties(msg.author, ["globalName", "avatarDecorationData", "tag"]);
+    deleteProperties(msg.author, ["globalName", "avatarDecorationData", "displayNameStyles", "nameplate", "primaryGuild", "tag"]);
     msg.attachments?.forEach(a => delete a.deleted);
     return msg;
 }

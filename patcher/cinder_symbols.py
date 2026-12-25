@@ -86,7 +86,7 @@ GROUPS = [
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
         ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
-        ("settings_page_subnav", "l", ""),             # the entries under a page in the sidebar, on newer builds
+        ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -132,7 +132,14 @@ GROUPS = [
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
         ("ui_app_notify", "lm", ""),
-        ("scroll_handle_new", "l", ""),
+        ("scroll_handle_new", "wl", ""),
+    ]),
+    ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
+        ("look_avatar_new", "w", ""),
+        ("look_avatar_into_any", "w", ""),
+        ("look_pictures", "w", ""),
+        ("look_name_new", "w", ""),
+        ("look_name_into_any", "w", ""),
     ]),
     ("Modals and redraws: plugin modals, the frame hook (ui/modal.cpp, mac frame_mac.mm)", [
         ("modal_open", "wl", ""),
