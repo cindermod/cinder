@@ -92,6 +92,34 @@ def test_app_prev_stays_while_an_icon_may_open_it(pc, left):
     assert updater.confirmed(pc.paths) and pc.did == [ICONS, "deletes app.failed"] and len(pc.logged) == 1
 
 
+def test_an_icon_that_never_gets_right_blocks_no_update(tmp_path, monkeypatch):
+    """A damaged file in one of the places is named each time. Each next update still goes in and replaces the app.prev that stayed."""
+    paths = updater.Paths(str(tmp_path / "Home"))
+    for on, name, value in ((sys, "platform", "win32"), (shortcut, "open_app_again", lambda home: [("Discord.lnk", "can't be read: made up")]),
+                            (updater, "way_back", lambda paths: contextlib.nullcontext()), (updater, "starts_end", lambda *a, **k: None),
+                            (updater, "_warn", lambda *a: None)):
+        monkeypatch.setattr(on, name, value)
+
+    def release(folder, version):
+        os.makedirs(folder)
+        for name, text in (("Cinder.exe", "Cinder " + version), ("version.txt", version), (updater.APP_LIST, "Cinder.exe\nversion.txt\n")):
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
+
+    def cinder(folder):
+        with open(os.path.join(folder, "Cinder.exe")) as f:
+            return f.read()
+    release(paths.app, "1.0.0")
+    for old, new in (("1.0.0", "1.0.1"), ("1.0.1", "1.0.2"), ("1.0.2", "1.0.3")):
+        release(os.path.join(paths.stage(new), "app"), new)
+        assert updater.swap_in(paths, new)
+        assert (cinder(paths.app), cinder(paths.prev)) == ("Cinder " + new, "Cinder " + old)
+        updater.write_json(paths.record, {"version": new})
+        updater.write_json(paths.state, {"schema": updater.SCHEMA, "confirm": True, "state": "idle", "last": {"result": "ok", "version": new}})
+        assert updater.confirmed(paths) and cinder(paths.prev) == "Cinder " + old
+    assert not os.path.exists(os.path.join(paths.home, updater.KEPT)) and "app.new" not in os.listdir(paths.home)
+
+
 def test_not_on_linux(pc, monkeypatch):
     """Its package has updater.py without shortcut.py."""
     monkeypatch.setattr(sys, "platform", "linux")
