@@ -1764,7 +1764,7 @@ constexpr const wchar_t* kOurFiles[] = {
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
     L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
     // written beside a file and renamed over it: left behind when that was cut short
-    L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
+    L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"shortcut.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
     L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
     L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new", L"update-request.json.new",
     L".log-<guid>",

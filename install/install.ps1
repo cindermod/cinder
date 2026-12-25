@@ -2544,7 +2544,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
     }
     # Something always opens Cinder: with no Discord shortcut at all it makes one, and where it can't, Cinder has its own icon.
     $own = [bool]($Was -and $Was.links)
-    if (-not $n -and -not @(Taken-Shortcuts).Count) {
+    if (-not $n -and -not @(Taken-Shortcuts | Where-Object { (Read-Shortcut $_).target -ieq $exe }).Count) {   # (one that opens app.prev opens nothing soon)
         $l = New-DiscordPlace
         if ($Was -and $Was.taken -notcontains $l) { $l = $null }
         if ($l) {
@@ -3555,7 +3555,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
-    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
+    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'shortcut.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
     'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     '.log-<guid>',

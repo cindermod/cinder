@@ -337,7 +337,7 @@ later or more, without another question. Discord is not opened, and the watcher 
   (another file system, a `discord://` link), the shortcut or link does nothing useful until the next
   sign-in; stock Discord's own `Discord.exe` works, and so does running the installer again.
   Windows can also write `app.prev` into the shortcut that was clicked. `shortcut.open_app_again`
-  makes such a shortcut open `app\Cinder.exe` again, and names those it can't change; Repair and an
+  makes such a shortcut open `app\Cinder.exe` again, and names those it can't read or change; Repair and an
   uninstall know them as Cinder's too.
 - Why not a small starter outside `app` that everything points at: it would move every registered
   path of every install, be one more unsigned program, and need an update of its own. The entry

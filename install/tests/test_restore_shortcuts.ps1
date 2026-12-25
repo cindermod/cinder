@@ -78,6 +78,11 @@ try {
         Taken @('Discord.exe') $with; New-Shortcut $lnk "$script:AppDir.prev\Cinder.exe" '' "$script:AppDir.prev" 'x' $null; $null = Restore-EntryPoints
         Check "it opens the Cinder from before an update, with its backup: $with" (State) "$(if ($with) { 'C:\Windows\notepad.exe before' } else { 'Discord\Discord.exe' }) | kept 0 | 0 not back"
     }
+    # a saved copy that opens Cinder itself is not Discord's icon
+    foreach ($folder in 'app', 'app.prev') {
+        Taken @('Discord.exe') $true; New-Shortcut $backup "$top\Cinder\$folder\Cinder.exe" '' $top 'x' $null; $null = Restore-EntryPoints
+        Check "its saved copy opens $folder\Cinder.exe: not used, and kept" "$(State) | $(Test-Path -LiteralPath $backup)" 'Cinder\app\Cinder.exe | kept 1 | 1 not back | True'
+    }
 
     Taken @('Discord.exe') $true
     $held = [IO.File]::Open($lnk, 'Open', 'ReadWrite', 'None')
@@ -219,6 +224,16 @@ try {
         $all = @(Get-ChildItem -LiteralPath "$script:CinderHome\takeover" | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)) })
         $script:Record = To-Hash (Read-Json $script:RecordPath)
         Check "repair twice, $how" "$ok $($all -ccontains $first) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($orphan)) -ceq $was) $((Read-Shortcut $own).target -ieq "$script:AppDir\Cinder.exe")" 'True True True True'
+    }
+
+    # an icon that can't be given back: Cinder gets its own unless it opens app\Cinder.exe
+    foreach ($folder in 'app', 'app.prev') {
+        Taken @('Discord.exe') $false; Remove-Item -LiteralPath $lnk
+        $way = "$top\programs\Discord.lnk"; $copy = "$script:CinderHome\takeover\shortcut-1.lnk"
+        foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
+        foreach ($l in $way, $copy) { New-Shortcut $l "$script:CinderHome\$folder\Cinder.exe" '' $top 'x' $null }
+        $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $way; backup = $copy }) }; $null = Set-EntryPoints 'Replace' $false
+        Check "it still opens $folder\Cinder.exe: Cinder's own icon too?" "$($script:NotBack.Count) $(Test-Path -LiteralPath "$top\programs\Cinder.lnk")" "1 $($folder -eq 'app.prev')"
     }
 
     # the names: shortcut-1 is there and in no record, shortcut-2 is gone but another shortcut's in the record
