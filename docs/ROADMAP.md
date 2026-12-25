@@ -1,6 +1,6 @@
 # Road to Cinder v1
 
-Proposal, 2026-12-18 (Cinder 0.17); status updated 2026-12-22. Based on three read-only studies: Cinder's own feature × platform
+Proposal, 2026-12-18 (Cinder 0.17); status updated 2026-12-22, for Linux 2026-12-25. Based on three read-only studies: Cinder's own feature × platform
 audit, Vencord's API and product against Cinder's, and Sunbird, another mod for Phoenix (facts and ideas
 only, EUPL). The studies aren't in the repo.
 Numbers marked ≈ are their estimates and can't be recounted from the tree. M1.4's health report
@@ -19,11 +19,26 @@ each of them:
 |---|---|---|
 | Core capabilities working (the 52 rows of the platform audit: network, settings, UI elements, menus, composer, input) | ≈ Windows 48, macOS 29, Linux 23 (estimates). Measured: symbols declared, Windows 239, macOS 132, Linux 229 | ≥ 48 on every OS; any row still off says why, in the app |
 | A new Phoenix build, from download to "every locator checked" | one command per OS: `tools/fetch_phoenix.py`, then `cinder-scan check` (Linux) or `patcher/check.py` (Windows, macOS) with `--baseline` (M1.1); porting what it finds missing is still manual. 40–56% of symbols were unresolved on each of the last two updates before fixes. Linux 2.0.101989 is pinned in `compat.json` (#121) as 2.0.102170 is, and the scan finds 227 of the 229 Linux symbols on both (the other two are optional). | one command per OS, run against every supported build; a supported build is pinned within days |
-| What a user sees when something is off | log lines; `--doctor` on all three (#303) for the install; `cinder --status` on Linux only, and it misses ≈24 off items | every off feature and affected plugin listed in the app and in `--status` on all OSes |
+| What a user sees when something is off | log lines; a plugin's page says what it lacks; `--doctor` on all three (#303) for the install; `cinder --status` on Linux only: functions not found, hooks that failed and parts that are off, but not which plugins that touches | every off feature and affected plugin listed in the app and in `--status` on all OSes |
 | A Vencord plugin, unedited, loads in Cinder | 173 of 188, 70 of them with a part Cinder calls (`runtime/test/vencordcompat_test.mjs`) | ≥ 130 of 188, with a warning for each part Phoenix can't do |
-| A developer writes a TypeScript plugin outside the repo | not possible without rebuilding the runtime | type-checked, hot-reloaded, published as a file or link |
-| Updating Cinder | Windows: the Updater page, with rollback (#108, #130). Linux and macOS: from outside the app | in-app updater with release notes; Discord pins follow it |
-| Getting Cinder | Linux: one-line `install.sh`, a `.deb` and an `.rpm`, from a release built by hand. Windows and macOS: GUI installers and `install.ps1`, built by hand. `tools/release.py` drafts a GitHub release from collected builds | a GitHub release per version for Linux, macOS and Windows, built by CI, each artifact with LICENSE and THIRD_PARTY_NOTICES; the installers on all three OSes take Phoenix from Discord's pinned, hash-checked builds and handle Discord's update gate |
+| A developer writes a TypeScript plugin outside the repo | `cinder-plugin new`, `dev`, `check` and `build` ([writing-plugins.md](writing-plugins.md)): type-checked, built into a running Discord at each save, given to others as one file | type-checked, hot-reloaded, published as a file or link |
+| Updating Cinder | Windows and Linux: the Updater page, with rollback (#108, #130, #206, #207). macOS: from outside the app | in-app updater with release notes; Discord pins follow it |
+| Getting Cinder | Linux: one-line `install.sh`, a `.deb` and an `.rpm`, from a release built by hand. Windows and macOS: GUI installers and `install.ps1`, built by hand. `tools/release.py` drafts a GitHub release from collected builds; `before-release.yml` builds Windows' and Linux' files in CI and tries them, but keeps them for one day only | a GitHub release per version for Linux, macOS and Windows, built by CI, each artifact with LICENSE and THIRD_PARTY_NOTICES; the installers on all three OSes take Phoenix from Discord's pinned, hash-checked builds and handle Discord's update gate |
+
+### Linux, gate by gate
+
+Checked on 2026-12-25 against 2.0.102170 and 2.0.101989. "Seen" is on the [live rig](../runtime/test/live/README.md): a made-up
+account, not a real one.
+
+| Gate | Linux | Why |
+|---|---|---|
+| Core capabilities | not shown | The audit with the 52 rows isn't in the repo, so 48 of 52 can't be counted. What can be: the scan finds 227 of 229 functions, both missing ones optional; of the 70 features Cinder reports at a start, 69 are there, and oneko's says in the app why it isn't; [112 of 136 plugins work](linux-status.md), 15 partly, 1 is off, 8 couldn't be tested |
+| A new Phoenix build | met, but the maps are old | `tools/fetch_phoenix.py`, then `cinder-scan check`: 17 of 17 required on both. 2.0.102170 was pinned within days of Discord asking for it. The published patch map for 2.0.102170 is from before most of the Linux functions: with it Cinder has 87 of 227. `tools/release.py` stops a draft over that, so the maps have to be made again and signed first |
+| What is off is said | not met | `cinder --status` names functions, hooks and parts, and a plugin's page what it lacks. Neither lists the plugins that a missing part touches, and the app has no list of what is off |
+| Vencord plugins load unedited | met | 173 of 188 (`runtime/test/vencordcompat_test.mjs`), with a note for the parts Phoenix can't do |
+| A TypeScript plugin outside the repo | met | `cinder-plugin`; seen: made, allowed, changed while Discord ran |
+| Updating Cinder | met | The Updater page with the notes; seen with a made-up release. `cinder --update-discord` for a Discord that Cinder downloaded |
+| Getting Cinder | not met | There is no release. `install.sh`, the `.deb` and the `.rpm` are ready and have LICENSE and THIRD_PARTY_NOTICES (the packages carry `install.sh`, which downloads Cinder), and CI builds them when started by hand. Missing: the first signed release, its GitHub release, and one try of each on a real desktop with a real account |
 
 v1 stays GPL-3.0-or-later, keeps the Vencord credit, and ships LICENSE and THIRD_PARTY_NOTICES.md in
 every artifact (zip, tarball, .deb, .rpm, installers).
@@ -152,7 +167,7 @@ works on one OS is marked so in PROGRESS.md.
   - the prompt when Discord's update gate blocks a build.
   Each takes Phoenix only from Discord's URLs as pinned and hash-checked in `compat.json`.
 - In-app updater: check, notes, update on restart, Discord pin alongside.
-  *Status:* done on Windows (#90, #108, #130). On Linux it is #206 and #207; macOS is still to do.
+  *Status:* done on Windows (#90, #108, #130). On Linux too (#206, #207); macOS is still to do.
 - Health in the UI: the Cinder page shows what's off on this build, and the plugin list marks
   plugins that can't work here, with the reason.
 - Plugin list: search on tags and search terms, New, User plugins and Favourites filters, more info.

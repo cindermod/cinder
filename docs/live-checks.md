@@ -45,6 +45,8 @@ Windows check below is not done by it.
 | QuickReply's reply and edit keys (X11) | 2.0.102170 |
 | Names, icons and clicks of plugins on text channel rows; ShowHiddenChannels' lock (2.0.102170) | both |
 | The name of a platform when the mouse rests on its icon: member list; hidden by a click, a scroll and a menu (2.0.102170) | both |
+| A made-up release: installed, offered on the Updater page, downloaded, put in at the next start; a server that can't be reached | 2.0.102170 |
+| A TypeScript plugin made with `cinder-plugin`, changed while Discord runs | 2.0.102170 |
 | LoadingQuotes on the loading screen, `@api/Assets` with an icon of Discord's and one of the plugin's | both |
 | All plugins on and all off, plugins switched while channels change | both |
 | 76 starts, 56 on X11 (four at a time) and 20 on Wayland, half with every plugin, each ended with Ctrl+Q: no crash, hang or error | both |

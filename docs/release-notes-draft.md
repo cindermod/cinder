@@ -1,4 +1,4 @@
-# Cinder 0.60.3 · Experimental preview (draft)
+# Cinder 1.5.0 · Experimental preview (draft)
 
 Cinder adds plugins and themes to Phoenix, Discord’s native desktop app. You can try it alongside Discord and keep your usual Discord shortcut. Your account needs access to Phoenix.
 
@@ -20,7 +20,7 @@ Use the downloads from this release for Discord Stable. On Windows, check that D
 
 If the installer offers a mode, **Alongside** leaves Discord’s shortcuts in place. **Replace** makes those shortcuts start Cinder. Choose Alongside if you want to switch between the two.
 
-On Windows, the default update setting asks before installing a Cinder update. On Linux, run the update command above when you want the new version.
+On Windows, the default update setting asks before installing a Cinder update. On Linux it looks for a new version when Discord starts, at most every 6 hours, and asks too: choose **Update now** on the Updater plugin’s page, or run the update command above.
 
 After signing in, look for **Welcome to Cinder**. On supported builds, open **User Settings → Cinder Settings → Plugins** to choose your plugins.
 
@@ -37,3 +37,5 @@ Keep the installer. Use its **Uninstall** button and leave the settings deletion
 ## What we tested
 
 We checked the release layout and checksums with sample files and ran the Linux installer in dry-run mode on macOS. The Apple silicon dry run covered installation, repair, update and removal with sample files. We also simulated a Windows update and rollback. These dry runs did not launch the native installers or Discord.
+
+On Linux we ran Cinder in Discord’s own client, 2.0.102170 and 2.0.101989, offline with a made-up account: every plugin, the settings pages, 76 starts, and an install and update from a made-up release. [What works on Linux](linux-status.md) lists all of it. We did not try it with a real account, a real graphics card, sound or a tray.

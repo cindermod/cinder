@@ -10,7 +10,6 @@ seen with a real account, and answers of other sites (YouTube titles, Spotify, r
 - **partly**: something is missing, or only a part of it was seen; the row says which.
 - **off, says so**: does nothing on Linux, and its settings say that.
 - **not testable here**: needs something this setup lacks. It may work.
-- **not seen**: nothing is known but that it starts, or says why it can't.
 
 "Same" means the same code and the same limits as on Windows, not that both were compared side by side. The Windows side
 is what [PROGRESS.md](../PROGRESS.md) and [plugin-status.md](plugin-status.md) say; no Windows client ran for this.
@@ -50,7 +49,8 @@ broken.
 | Replacing Discord's own icons (`@api/Assets`) | works | another of Discord's icons, and a drawing of the plugin's own, in the channel list and in mentions. The dots that show who is online are shapes, not files | both | Same code |
 | Sentences on the loading screen | works | from the first frame on | both | Same code. Not checked on Windows |
 | Sounds, speech, tray | not testable here | no sound card, no tray | - | Written for both |
-| Updates | not seen | there is no release to update to; the Updater page names the command | - | Both check every 6 hours and ask, on Linux when Discord starts. Installed from a checkout: `cinder --update` |
+| Updates | works | with a made-up release, signed with a key of its own: `install.sh`, then the Updater page: "available" and what is new, Update now, "ready", and after the next start "Cinder updated". Restart closed Discord; that it starts again was not seen, as the rig ends with it. There is no real release yet | 2.0.102170 | Both check every 6 hours and ask, on Linux when Discord starts. Installed from a checkout: `cinder --update` |
+| Plugins of your own | works | `cinder-plugin new` and `dev` in a folder outside the repo: the question before it runs first, then the new version at each save | 2.0.102170 | Same code |
 | `cinder --doctor` | works | names the helpers that are missing (zenity, xdg-open) | any | Windows has its own |
 
 ## Plugins
