@@ -493,6 +493,22 @@
       "rva": 368159136,
       "head": "554157415641554154534881ec680300"
     },
+    "rich_text_type_id": {
+      "rva": 24020816,
+      "head": "5ad2e7e9be3903d3634159b49baade2f"
+    },
+    "rich_text_set_text": {
+      "rva": 241554502,
+      "head": "554157415641554154534883ec684889"
+    },
+    "entity_handle_clone": {
+      "rva": 367627280,
+      "head": "f20f1006488b46084883f8ff7407f048"
+    },
+    "entity_weak_drop": {
+      "rva": 200949152,
+      "head": "488b3f4883ffff7417f048ff4f087510"
+    },
     "clipboard_write": {
       "rva": 367917760,
       "head": "488b8600030000488b8e08030000488b"
@@ -558,6 +574,7 @@
     "window_modifiers": 17382,
     "tokio_context": -5088,
     "rest_opts_size": 672,
+    "pane_composer": 6744,
     "a11y_label": 232,
     "a11y_role": 1265,
     "a11y_node_role": 124,

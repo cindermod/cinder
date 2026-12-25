@@ -5,6 +5,7 @@
 pub mod access;
 pub mod clicks;
 pub mod clipboard;
+pub mod composer;
 pub mod footer;
 pub mod gateway;
 pub mod links;
@@ -164,6 +165,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("tokio_enter", "net", rest::symbol),
     ("paint_image", "native", pictures::symbol),
     ("div_element_paint", "native", pictures::symbol),
+    ("rich_text_type_id", "composer", composer::symbol),
+    ("rich_text_set_text", "composer", composer::symbol),
+    ("entity_handle_clone", "composer", composer::symbol),
+    ("entity_weak_drop", "composer", composer::symbol),
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
@@ -194,6 +199,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (composer::fields, Some("composer")),     // pane_composer
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
@@ -543,11 +549,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_131() {
+    fn symbols_are_unique_and_135() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 135);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 131);
+        assert_eq!(n.len(), 135);
     }
 }

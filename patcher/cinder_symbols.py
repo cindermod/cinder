@@ -172,9 +172,10 @@ GROUPS = [
         ("footer_text_new", "l", ""),
         ("footer_text_into_any", "l", ""),
         ("entity_read_rich_text", "w", ""),            # chat drafts (insertTextIntoChatInputBox)
-        ("rich_text_set_text", "w", ""),
-        ("entity_handle_clone", "w", ""),
-        ("entity_weak_drop", "w", ""),
+        ("rich_text_type_id", "l", ""),                # Linux has no Entity::read of its own to call
+        ("rich_text_set_text", "wl", ""),
+        ("entity_handle_clone", "wl", ""),
+        ("entity_weak_drop", "wl", ""),
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
     ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
@@ -390,6 +391,10 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "rich_text_type_id",
+    "rich_text_set_text",
+    "entity_handle_clone",
+    "entity_weak_drop",
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
@@ -404,6 +409,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_modifiers",
     "tokio_context",
     "rest_opts_size",
+    "pane_composer",
     "a11y_label",
     "a11y_role",
     "a11y_node_role",

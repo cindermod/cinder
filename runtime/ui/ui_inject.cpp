@@ -254,6 +254,23 @@ size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: 
 // Cinder stays off, instead of Entity::read panicking on a wrong handle.
 const uint8_t* g_composer_type = nullptr;
 
+#ifdef __linux__
+// Phoenix has no Entity::read of its own there (it is inlined everywhere), so this does what pane_send
+// does: the entity from the app's map, then its TypeId, asked through its vtable, against the
+// composer's. nullptr for one that is gone or of another type.
+struct AnyEntity { uint8_t* state; void* const* vtable; };   // &dyn Any
+AnyEntity (*g_entity_get)(void* map, uint32_t index, uint32_t generation) = nullptr;
+uint8_t* entity_read(const void* handle, void* app) {
+    uint32_t id[2];
+    memcpy(id, handle, sizeof id);
+    AnyEntity any = g_entity_get((uint8_t*)app + 0x28, id[0], id[1]);
+    if (!any.state) return nullptr;
+    uint8_t type[16];
+    ((void (*)(uint8_t*, const void*))any.vtable[3])(type, any.state);
+    return memcmp(type, g_composer_type, sizeof type) == 0 ? any.state : nullptr;
+}
+#endif
+
 // The text behind an &Entity<RichTextState>. False when the handle isn't one, or on a fault.
 bool read_text_raw(const uint8_t* handle, void* app, const char** ptr, size_t* len) {
     SEH_TRY {
@@ -379,13 +396,19 @@ void read_draft(void* pane, uint64_t cx) {
     if (!g_entity_read || !pane || !cx) return;
     const char* p = nullptr;
     size_t n = 0;
-    if (!read_draft_raw(pane, cx, &p, &n)) {
-        g_entity_read = nullptr;
-        vp_log("ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off");
-        return;
+    std::string text;
+    bool ok = read_draft_raw(pane, cx, &p, &n);
+    if (ok) {
+        text.assign(n, '\0');
+        ok = copy_guarded(text.data(), p, n);
     }
-    std::string text(n, '\0');
-    if (!copy_guarded(text.data(), p, n)) return;
+    if (!ok) {
+        // From here on nothing is known of the box: the text it last had is not what is in it, and
+        // Enter must not take it for that (ui/composer.cpp).
+        g_entity_read = nullptr;
+        text.clear();
+        vp_log("ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off");
+    }
     // Empty as the chat bar props mean it: nothing but whitespace.
     auto blank = [](const std::string& s) { return s.find_first_not_of(" \t\r\n") == std::string::npos; };
     bool was_empty, empty = blank(text);
@@ -414,8 +437,9 @@ namespace {
 // 2.0.101321 and 2.0.101652 and Linux 2.0.101686. On Windows and macOS the pane is read only when
 // its composer handle carries the composer's RichTextState TypeId, as read_draft_raw checks, so a
 // build whose ChatPaneView layout moved is caught before a stray value is taken for the channel.
-// Linux has no entity_read_rich_text yet, so there, while the TypeId is unknown, the tag byte must
-// be 0 or 1: any other value means the layout moved, and the read stays off for the session.
+// On Linux this check is made where the scan found the TypeId and the composer's place; without them
+// the tag byte alone must do: any value but 0 or 1 means the layout moved, and the read stays off for
+// the session.
 // Either way a value that is not a plausible snowflake is ignored.
 // The pane may be built before the listener is set (Phoenix draws before the JS runtime starts, and
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
@@ -919,12 +943,20 @@ void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
 
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
 
+// The queued text is written while the chat bar is built.
+static void redraw_chat_bar() {
+#ifdef __linux__
+    if (modal_redraw_pane()) return;
+#endif
+    native_page_request_redraw();
+}
+
 void ui_inject_append_draft(const std::string& text) {
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         g_pending.push_back({text, GetTickCount64()});
     }
-    native_page_request_redraw();
+    redraw_chat_bar();
 }
 
 void ui_inject_replace_draft(const std::string& expected, const std::string& text) {
@@ -932,7 +964,7 @@ void ui_inject_replace_draft(const std::string& expected, const std::string& tex
         std::lock_guard<std::mutex> lk(g_draft_mu);
         g_pending_replace.push_back({expected, text, GetTickCount64()});
     }
-    native_page_request_redraw();
+    redraw_chat_bar();
 }
 
 // The plugin element site (kSites name, "typing", ...) Phoenix is building on this thread right
@@ -1005,6 +1037,13 @@ bool ui_inject_install(uint8_t* exe) {
         else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
     }
     if (chat) on++;
+#ifdef __linux__
+    g_composer_type = composer < 0 ? nullptr : cinder_symbol_opt("rich_text_type_id");
+    if (composer >= 0) g_pane_composer = (size_t)composer;
+    g_entity_get = (decltype(g_entity_get))cinder_symbol_opt("ui_entity_map_get");
+    g_entity_read = g_composer_type && g_entity_get ? &entity_read : nullptr;
+    if (!g_entity_read) vp_log("ui: the message box's text not found on this build, DraftStore off");
+#else
     {
         static const uint8_t head[16] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
         uint8_t* p = cinder_symbol_opt("entity_read_rich_text");
@@ -1023,6 +1062,7 @@ bool ui_inject_install(uint8_t* exe) {
         g_entity_read = g_composer_type ? (EntityReadFn)p : nullptr;
         if (!g_entity_read) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
     }
+#endif
     {
         struct Fn { const char* sym; void** out; };
         Fn fns[] = {
@@ -1037,6 +1077,7 @@ bool ui_inject_install(uint8_t* exe) {
             if (!p) vp_log("ui: %s not found on this build, insertTextIntoChatInputBox uses the clipboard", f.sym);
         }
     }
+    if (ui_inject_can_write_draft()) vp_log("ui: the message box: ready (its text is read and written)");
 #ifdef __linux__
     if (native_page_ready()) g_footer_inline = footer_inline_install(exe);
 #endif

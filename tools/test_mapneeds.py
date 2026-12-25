@@ -567,6 +567,15 @@ def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
     assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
 
 
+@pytest.mark.parametrize("said", [
+    "ui: the message box's text not found on this build, DraftStore off",
+    "ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off",
+    "ui: rich_text_set_text not found on this build, insertTextIntoChatInputBox uses the clipboard"])
+def test_startcheck_the_message_boxs_text_on_linux(said):
+    found = startcheck.check(a_log("linux", {"ui: the message box: ready"}, (said,)), "linux") or {}
+    assert found.pop("draft") == ("off", said) and {s for s, _ in found.values()} == {"ready"}
+
+
 def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
     new = a_log("win")
     old = "\n".join(x for x in new.splitlines() if "start: Cinder" not in x) + "\n"
@@ -639,7 +648,8 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        only = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows"}, "linux": {"draft", "wake"}}
+        assert set(features) == listed | only.get(platform, set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)
