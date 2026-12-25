@@ -1,5 +1,6 @@
 // Linux implementations behind platform/linux/include/windows.h.
 #include <windows.h>
+#include "core/no_throw.h"
 #include <cxxabi.h>
 #include <unwind.h>
 #include <dirent.h>
@@ -121,8 +122,16 @@ static bool is_ours(int sig) { return is_fault(sig) || sig == SIGABRT; }
 
 void (*cinder_unguarded_fault)(int, const siginfo_t*, const void*) = nullptr;   // platform/linux/crash_trace.cpp
 
-// Not a guard's: written to the log, then to whoever handled it before.
+static void (*g_before_crash)() = nullptr;
+static std::atomic_flag g_crashing = ATOMIC_FLAG_INIT;   // a fault in fn itself must not call it again
+void cinder_before_crash(void (*fn)()) { g_before_crash = fn; }
+
+// Not a guard's: written to the log (after the lines that still waited for it), then to whoever handled it before.
 static void pass_on(int sig, siginfo_t* info, void* ctx) {
+    if (g_before_crash && !g_crashing.test_and_set()) {
+        g_before_crash();
+        g_crashing.clear();
+    }
     if (auto* trace = __atomic_load_n(&cinder_unguarded_fault, __ATOMIC_ACQUIRE)) trace(sig, info, ctx);
     const struct sigaction& c = g_chained[sig];
     if (g_chained_set[sig] && (c.sa_flags & SA_SIGINFO) && c.sa_sigaction) { c.sa_sigaction(sig, info, ctx); return; }
@@ -237,7 +246,7 @@ HANDLE CreateThread(void*, size_t, LPTHREAD_START_ROUTINE fn, LPVOID arg, DWORD,
     t->kind = kThread;
     try {
         std::thread([t, fn, arg] {
-            fn(arg);
+            cinder_no_throw("thread", [&] { fn(arg); });
             { std::lock_guard<std::mutex> lk(t->mu); t->done = true; }
             t->cv.notify_all();
             thread_release(t);

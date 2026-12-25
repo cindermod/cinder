@@ -72,6 +72,7 @@ ELSEWHERE = {T + n for n in """
     json_head_test key_settle_test linux_image_test linux_minhook_test linux_modes_test linux_notify_test linux_spawn_test
     linux_vcnarrator_test log_clean_test log_file_test menu_item_style_test modal_queue_test name_colors_test
     stores_memory_test js_memory_test kept_frames_test
+    js_message_menu_test
     linux_start_test
     nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
     overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
@@ -80,6 +81,7 @@ ELSEWHERE = {T + n for n in """
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
+    file_writer_test log_queue_test no_throw_test settings_slow_test text_pool_test theme_files_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
 NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp"}

@@ -4,7 +4,9 @@
 // it). Faults are real: reads of a PROT_NONE page. Built at -O2 with -Werror=clobbered by
 // test/seh_test.sh, so the guards written here (the pattern the runtime uses) also build clean.
 #include <windows.h>
+#include <csignal>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <atomic>
@@ -322,6 +324,41 @@ int main() {
     check(fault_code(boundary(), &code) == -1 && code == EXCEPTION_ACCESS_VIOLATION,
           "the filter sees EXCEPTION_ACCESS_VIOLATION");
     check(outer(boundary()) == 2, "nested guards: each fault lands in the innermost live guard");
+
+    // cinder_before_crash (the log's last lines): called for a fault that ends the process, before it does, and
+    // not for one that a guard catches. A fault in it ends the process too, instead of calling it for ever.
+    // abort() is no fault: a guard doesn't catch it, and a handler that somebody else installed still runs.
+    enum { kFault, kFaultTwice, kAbort, kAbortHandled };
+    const char* const what[] = {"before a crash: called once, not for a caught fault", "a fault in what runs before a crash still ends the process",
+                                "before abort() too, also inside a guard", "and somebody else's handler for it runs after that"};
+    for (int how : {kFault, kFaultTwice, kAbort, kAbortHandled}) {
+        int said[2];
+        if (pipe(said) != 0) { check(false, "pipe"); break; }
+        static int to;
+        static const uint8_t* bad;
+        to = said[1];
+        bad = boundary();
+        fflush(stdout);
+        pid_t p = fork();
+        if (p == 0) {
+            if (how == kFaultTwice) cinder_before_crash([] { if (write(to, "x", 1) == 1) (void)*(const volatile uint8_t*)bad; });
+            else cinder_before_crash([] { (void)!write(to, "x", 1); });
+            if (how == kAbortHandled) signal(SIGABRT, [](int) { (void)!write(to, "h", 1); });
+            inner(boundary());
+            if (write(to, "-", 1) != 1) _exit(0);
+            if (how >= kAbort) { SEH_TRY { abort(); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { (void)!write(to, "caught", 6); } }
+            else (void)*(const volatile uint8_t*)bad;
+            _exit(0);
+        }
+        close(said[1]);
+        char got[8] = {};
+        size_t n = 0;
+        for (ssize_t k; n < sizeof got - 1 && (k = read(said[0], got + n, sizeof got - 1 - n)) > 0;) n += (size_t)k;
+        close(said[0]);
+        int st = 0;
+        waitpid(p, &st, 0);
+        check(strcmp(got, how == kAbortHandled ? "-xh" : "-x") == 0 && WIFSIGNALED(st) && WTERMSIG(st) == (how >= kAbort ? SIGABRT : SIGSEGV), what[how]);
+    }
 
     exceptions();
     locks();

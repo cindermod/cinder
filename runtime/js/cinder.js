@@ -1143,6 +1143,7 @@
     // Each start of a plugin gets a number of its own (startOf): work a plugin began before it was
     // switched off counts for nothing once it is off, also when it was switched on again meanwhile.
     let startSeq = 0;
+    const oddTypes = new Set();   // "plugin.setting": said in the log by describe()
     const unread = new Set();   // the names of plugins describe() couldn't describe: they don't start (syncOne)
     // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
     const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
@@ -1882,16 +1883,16 @@
         return out;
     }
 
-    // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
-    function messageMenu(pluginName, messageJson) {
-        let message = JSON.parse(messageJson);
-        if (message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
-        const p = byName.get(pluginName);
+    // One plugin's patches for the message menu of the message getMessage() gives: { hide, add } for the native
+    // side, or null. Only a started plugin that has patches asks for the message.
+    function messageMenuOf(p, getMessage) {
         if (!p?.started) return null;
+        const pluginName = p.name;
         const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
         const own = handlerOf(p, "contextMenus", "message");
         if (own) entries.push({ plugin: pluginName, fn: own });
         if (!entries.length) return null;
+        const message = getMessage();
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
         const stock = new Set(), added = [];
@@ -1909,7 +1910,37 @@
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
-        return JSON.stringify({ hide, add });
+        return { hide, add };
+    }
+    function menuMessage(messageJson) {
+        const message = JSON.parse(messageJson);
+        return message.content === undefined ? globalThis.__cinder.findMessage?.(message.id) ?? message : message;
+    }
+    function messageMenu(pluginName, messageJson) {
+        const menu = messageMenuOf(byName.get(pluginName), () => menuMessage(messageJson));
+        return menu && JSON.stringify(menu);
+    }
+    // The same of every started plugin in one call: JSON [{ plugin, hide, add }]. When the time budget cuts one off,
+    // nothing can be caught here and the call has no answer: messageMenusRest() goes on behind that plugin.
+    let menuRun = null;   // { at, list }: the plugin being asked, what the ones before it gave
+    function messageMenus(messageJson) {
+        menuRun = { at: -1, list: [] };
+        return messageMenusRest(messageJson);
+    }
+    function messageMenusRest(messageJson) {
+        const run = menuRun;
+        if (!run) return null;
+        let message;
+        const getMessage = () => message ??= menuMessage(messageJson);
+        while (++run.at < plugins.length) {
+            const p = plugins[run.at];
+            try {
+                const menu = messageMenuOf(p, getMessage);
+                if (menu) run.list.push({ plugin: p.name, ...menu });
+            } catch (e) { report(`${p.name} context menu`, e); }
+        }
+        menuRun = null;
+        return JSON.stringify(run.list);
     }
 
     // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
@@ -2680,6 +2711,13 @@
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
+            // A setting whose type isn't one of OptionType has no row. Said once: whoever writes the plugin looks for it.
+            const shown = (p, key, type) => {
+                if (Object.values(OptionType).includes(type)) return type;
+                const name = `${p.name}.${key}`;
+                if (!oddTypes.has(name)) { oddTypes.add(name); console.warn(`[Cinder] plugin ${p.name}: its setting ${key} isn't shown, its type isn't one of OptionType`); }
+                return -1;
+            };
             // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
             // user's own plugin, so its page says that first, and also when it says nothing about privacy.
             // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
@@ -2729,7 +2767,7 @@
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => d && typeof d === "object" && (!d.hidden || typeof d.hidden === "function"))
                     .map(([key, d]) => ({
-                        key, type: Number.isInteger(d.type) ? d.type : -1, description: String(d.description ?? ""), default: plain(defaultOf(d)),
+                        key, type: shown(p, key, d.type), description: String(d.description ?? ""), default: plain(defaultOf(d)),
                         ...("ifUnreadable" in d ? { ifUnreadable: plain(d.ifUnreadable) } : {}),
                         options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: plain(o.value) })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
@@ -3270,7 +3308,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

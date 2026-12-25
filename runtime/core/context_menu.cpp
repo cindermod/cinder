@@ -307,8 +307,9 @@ const MenuCache& menu_for(uint64_t message) {
     { std::lock_guard<std::mutex> lk(g_patches_mu); patches = g_patches; }
     for (const Patch& p : patches) {
         // Without a saved choice the plugin's own default counts (cinder_settings_know, before any plugin's patch is
-        // added): on for the required ones, which have no switch. "debug" is the Mac debug channel's test item, no plugin.
-        if (p.source != "debug" && !cinder_plugin_enabled(p.plugin.c_str(), false)) continue;
+        // added): on for the required ones, which have no switch. "debug" is the Mac debug channel's test item, no plugin;
+        // "js" is every JS plugin's (core/js.cpp), which looks at each one itself.
+        if (p.source != "debug" && p.source != "js" && !cinder_plugin_enabled(p.plugin.c_str(), false)) continue;
         try { p.fn(t_menu.menu); }
         catch (...) { vp_log("menu: patch of %s threw", p.plugin.c_str()); }
     }

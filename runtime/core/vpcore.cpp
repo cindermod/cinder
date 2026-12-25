@@ -7,6 +7,8 @@
 #include "core/seh.h"
 #include "core/log.h"
 #include "core/log_file.h"
+#include "core/log_queue.h"
+#include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
@@ -55,7 +57,11 @@
 #include "core/hook_batch.h"
 
 static FILE* g_log = nullptr;
-static std::mutex g_log_mu;
+static int g_log_fd = -1;
+// Made when it is first asked for: on Linux the log is opened before this file's own objects are made. Never freed: its
+// thread runs until the process is gone.
+static LogQueue<>& log_q() { static LogQueue<>& q = *new LogQueue<>; return q; }
+static void log_write(const char* text, size_t n) { cinder_log_put(g_log_fd, text, n); }
 
 static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 
@@ -93,25 +99,41 @@ static void open_log(const std::wstring& dir, CinderLogUse use) {
     std::vector<std::string> refused;
     g_log = cinder_log_open(wpath(dir), "cindercore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
+    if (g_log) {
+#ifdef _WIN32
+        g_log_fd = _fileno(g_log);
+#else
+        g_log_fd = fileno(g_log);
+        cinder_before_crash(cinder_log_flush);
+#endif
+        log_q().open(log_write);
+        // The process ends the normal way. Not a destructor: on Linux none runs then (platform/linux/exit.cpp).
+#ifdef _WIN32
+        atexit([] { log_q().finish(0); });   // the log's thread is gone by then: nothing to wait for
+        log_q().start();   // (Linux: cinder_linux_start_main)
+#else
+        atexit([] { log_q().finish(); });
+#endif
+    }
     log_start();
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
-    std::lock_guard<std::mutex> lk(g_log_mu);
+    std::lock_guard<std::mutex> lk(log_q().mu);
     static char line[16384];   // not on the stack: a crash is logged with what is left of it
     va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
     if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
     size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
     SYSTEMTIME t; GetLocalTime(&t);
-    fprintf(g_log, "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    fwrite(line, 1, len, g_log);
-    fputc('\n', g_log); fflush(g_log);
+    char at[16];
+    snprintf(at, sizeof at, "%02d:%02d:%02d.%03d ", t.wHour % 24, t.wMinute % 60, t.wSecond % 100, t.wMilliseconds % 1000);
+    log_q().add(at, strlen(at), line, len);
 }
-
+void cinder_log_flush() { if (g_log) log_q().flush(); }
 #ifndef _WIN32
-int cinder_log_fd() { return g_log ? fileno(g_log) : -1; }   // for platform/linux/crash_trace.cpp, which can't use stdio
+int cinder_log_fd() { return g_log_fd; }   // for platform/linux/crash_trace.cpp, which can't use stdio
 #endif
 
 #ifdef _WIN32
@@ -822,6 +844,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
     return 0;
 }
 
+// Cinder's start reads what people write: settings, themes, plugins. Whatever is in there, Discord goes on.
+static DWORD WINAPI vp_start(LPVOID self) {
+    cinder_no_throw("vpcore: the start", [&] { vp_main(self); });
+    return 0;
+}
+
 extern "C" __declspec(dllexport) int vp_init() { return 1; }
 
 #ifdef _WIN32
@@ -841,7 +869,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
                 CloseHandle(old);
             }
         }
-        HANDLE t = CreateThread(nullptr, 0, vp_main, h, 0, nullptr);  // never work under the loader lock
+        HANDLE t = CreateThread(nullptr, 0, vp_start, h, 0, nullptr);  // never work under the loader lock
         if (t) CloseHandle(t);
     }
     return TRUE;
@@ -855,9 +883,11 @@ static bool g_start_main = false;   // constant-initialised
 void cinder_linux_start_main() {
     if (!g_start_main) return;
     g_start_main = false;
-    HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
+    HANDLE t = CreateThread(nullptr, 0, vp_start, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
     else vp_log("cinder: its thread could not be started; Discord runs without Cinder");
+    // The log's thread too, for the same reason. After the other one: test/init_last_test.sh holds the first thread made.
+    if (g_log) log_q().start();
 }
 
 // Preloaded into every process started from Phoenix's environment too (its crash handler,
