@@ -24,6 +24,7 @@ import functools
 import io
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -45,15 +46,18 @@ WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PA
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
+START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
 # What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
 INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
-ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_replace linux_steps linux_discord url_handler linux_scan mapapply".split()} | \
+ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_replace linux_steps linux_discord linux_official url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
+             "scanner/tests/check_golden.rs": DISCORDS + ": a step before a release (docs/maintaining.md)",
+             "scanner/tests/rust_only.rs": DISCORDS + ": golden.sh compares the same symbols, in the same step",
              "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
              "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person",
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
@@ -62,14 +66,18 @@ NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
           "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_install linux_launcher_recovery linux_replace linux_start_lock linux_steps "
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_discord linux_install linux_launcher_recovery linux_official linux_replace linux_start_lock linux_steps "
                                                                   "sanitize_preload url_handler").split()},
+          "patcher/tests/test_linux_stale_map.py": "unix",
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
 RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
-JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
+JOBS = {"linux": ("linux", "js,sh", False), "linux-python": ("linux", "py", False), "scanner": ("linux", "cargo", False),
+        "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
         "website": ("linux", "website", False)}
-WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
+# Minutes for a file that needs more than the others on Windows on ARM. What it waits for itself stays as short as elsewhere.
+LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
+WINDOWS_WORDS = re.compile(r"win32|sys\.platform|os\.name|winreg|powershell|only_vm")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -142,7 +150,7 @@ def tests():
 
 def base_ok(path):
     # test_https_only.ps1 is started by test_https_only.py; test_uninstall_names.ps1 by settings_test.cmd, with its folders
-    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1", "scanner/tests/check_golden.rs")
+    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1")
 
 
 @functools.lru_cache(None)
@@ -268,6 +276,9 @@ def pick(now, gone):
         for t, k in every.items():
             if k == "website":
                 out.setdefault(t, made_of)
+    built = next((f for f in now if goes_into_build(f, "linux")), None)
+    if built and START in every:
+        out.setdefault(START, built)
     # what puts the plugins together counts for every JS test, whether or not a test names it
     if any(f.startswith("runtime/tools/") and not PROSE.search(f) and not kind_of(f) for f in now):
         for t, k in every.items():
@@ -331,10 +342,15 @@ def nobody_runs(picked):
             not any(wanted(t, only.split(","), windows_py) and not why_not(t, tests()[t], on) for on, only, windows_py in JOBS.values())]
 
 
+def goes_into_build(f, on):
+    """Whether a system's runtime is built from this file."""
+    other = NOT_FOR.get(on)
+    return bool(BUILT_FROM.match(f)) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f))
+
+
 def needs_build(picked, files):
     """Whether this system's runtime has to be built: something it is built from has changed, or a test uses what was built."""
-    other = NOT_FOR.get(system())
-    return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
+    return any(goes_into_build(f, system()) for f in files) or \
         any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
 
 
@@ -349,7 +365,7 @@ def commands(kind, picked):
     if kind == "js":
         return [("js tests", ["node", "runtime/test/run_all.mjs", *(["-v"] if len(picked) == 1 else []), *(os.path.basename(t) for t in picked)], REPO)]
     if kind == "py":
-        return [(t, [py, "-B", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", t], REPO) for t in picked]
+        return [(t, [py, "-B", "-m", "pytest", "-q", "-rfEs", "--failures-at-once", "-p", "no:cacheprovider", t], REPO) for t in picked]
     if kind == "sh":
         return [(t, ["sh", t], REPO) for t in picked]
     if kind == "native":
@@ -379,6 +395,16 @@ def start(command, folder, seconds):
         return code, out.read().decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+def shortened(said):
+    """The end, where most programs say what is wrong, and the beginning, where pytest's first failure is."""
+    return said if len(said) <= 40000 else f"{said[:20000]}\n[... {len(said) - 40000} characters left out ...]\n{said[-20000:]}"
+
+
+def limit(what, minutes):
+    """Minutes for this command."""
+    return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
+
+
 def run(picked, minutes, within=None):
     """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
     left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job."""
@@ -398,7 +424,7 @@ def run(picked, minutes, within=None):
             if began >= end:
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
-            code, said = start(command, folder, min(minutes * 60, end - began))
+            code, said = start(command, folder, min(limit(what, minutes) * 60, end - began))
             # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
             result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
             last = (result or said.strip().splitlines() or [""])[-1][:120]
@@ -409,7 +435,7 @@ def run(picked, minutes, within=None):
                 bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
             if skipped or code != 0:
                 bad.append(what if isinstance(code, int) else f"{what}: {code}")
-                print(f"---- {what}: {code}\n{said[-20000:]}", flush=True)
+                print(f"---- {what}: {code}\n{shortened(said)}", flush=True)
     return bad, not_run
 
 

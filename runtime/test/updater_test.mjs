@@ -65,6 +65,17 @@ const view0 = (i, now) => { const v = U.describe(i, now); return [v.status, v.ac
 
 check("no natives", view(null), ["The updater is not available in this Cinder build.", null, false]);
 check("not Windows", view(mk({}, { supported: false }))[1], null);
+{
+    // Linux takes a release back that crashes Discord at its first starts (patcher/linux_update.py take_back).
+    const last = { version: "0.5.0", result: "rolled-back", crashed: true, at: new Date().toISOString(), why: "Discord closed 2 times right after starting with it" };
+    const info = last => mk({ state: "idle", latest: "0.5.0", checked_at: 1797645600, error: "x", last }, { platform: "linux" });
+    const text = "Cinder 0.5.0 was taken back: Discord crashed right after it was installed. Your previous version of Cinder was restored, and 0.5.0 isn’t installed again.";
+    check("a release that crashed and was taken back", view(info(last)), ["Cinder 0.5.0 was taken back.", "check", false]);
+    check("... and why, on the page and in a toast", [U.lastLine(U.describe(info(last)).last), U.tell(info(last), {}).toast], [text, { text, ok: false }]);
+    const failed = { ...last, crashed: undefined }, old = "Cinder 0.5.0 couldn’t prepare Discord. Your previous version of Cinder was restored.";
+    check("a release that couldn't prepare Discord: as before", [view(info(failed))[0], U.lastLine(failed), U.tell(info(failed), {}).toast],
+        ["Cinder 0.5.0 could not be installed.", old, { text: old, ok: false }]);
+}
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
 check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
 check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);

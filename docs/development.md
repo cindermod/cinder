@@ -133,7 +133,8 @@ It copies `libcinder.so`, `cinder-scan` and the Python launcher files into
 `~/.local/share/cinder/app`. The installed copy can run without the checkout.
 Use `--dev` for development to load `runtime/out/libcinder.so` directly from the checkout.
 
-The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then common
+The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then
+[Discord's own package](install.md#discords-own-linux-package), then common
 locations under your home folder and `/opt`. These include `~/Applications`,
 `~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
 containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
@@ -157,6 +158,7 @@ if Phoenix changes it.
 | `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
+| `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
 
 ### Startup and recovery
 
@@ -169,19 +171,21 @@ plugins are loaded and started after that, on a thread of Cinder's. The events t
 `INITIAL_GUILD`) wait up to 10 seconds for them; others that come earlier are kept (up to 64 MB) and handed on in order.
 `gateway: READY MISSED` in `cindercore.log` means that the hooks didn't go in; the lines above it say why.
 
-A scan failure or a two-minute timeout starts regular Discord. Two failed scans of the
-same build, or two crashes within 90 seconds of startup, can keep Cinder off until
-an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. A Phoenix build outside
+A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
+seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the
+same build fail, Cinder stays off until an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. A Phoenix build outside
 Discord's own install stops connecting 14 days after it was made. `cinder --status` shows when, and
 Cinder renews a copy its installer downloaded ([details](updater.md#a-new-discord)). Update any other copy yourself.
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
-before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
+before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).
 
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
-The doctor checks notification, clipboard, dialog, URL and network support.
+The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
+through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus
+(`dbus.cpp`); `zenity` or `kdialog` is only used where the desktop portal has no file dialog.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
 clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text

@@ -241,7 +241,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 |---|:-:|---|
 | Windows (x64) | ✅ | Main platform: plugin statuses above are for Windows unless the note says otherwise |
 | macOS (arm64) | ⚠️ | Installer, gateway, REST, settings pages, chat bar buttons, decorations, message menu, toasts and notices work. Stubbed for now (`runtime/platform/mac/unported_mac.cpp`): themes, modals, reading or writing the message box draft, MessageClickActions' click position, menus opened by plugins, images inside text |
-| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events (from the first one on) and rewrites, REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405). Not yet: instant event delivery, plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
+| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events (from the first one on) and rewrites, REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405), copying and web links through Phoenix's own functions, notifications and file dialogs through the desktop's (not checked live yet). Not yet: instant event delivery, plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
 | Windows (arm64) | 🚧 | In progress. Patch maps from the mac arm64 finders and win arm64 locators (63 symbols on stable 2.0.101989, every required one) with ARM64 entry-loader and crash-reports-off edits, and a runtime that builds for ARM64 ([docs/building.md](docs/building.md)). Not yet: its hooks into Discord, the installer, a run on a device |
 | macOS (Intel x64) | ➖ | Planned. Not started |
 | Linux (arm64) | ➖ | Planned. Not started |
@@ -260,7 +260,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | macOS installer | ✅ | `CinderInstaller.dmg` (not notarized); "Open Cinder when Discord opens" takes over Dock, links and login item ([docs/mac-install.md](docs/mac-install.md)) |
 | macOS: stock and Cinder at once | ➖ | Should work (separate data folders), not tested yet |
 | Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--rescan`, `--update`, `--uninstall`) |
-| Linux: Phoenix builds | ⚠️ | `install.sh` downloads Discord's own build when there is none; `install-linux.sh` needs one that is already there |
+| Linux: Phoenix builds | ⚠️ | The one of Discord's own package, followed through its updates (not checked live yet); else `install.sh` downloads Discord's build when there is none, and `install-linux.sh` needs one that is already there |
 | Sandbox test runs | ✅ | Windows Sandbox configs for offline test runs (`sandbox/`) |
 
 ## Settings

@@ -172,7 +172,7 @@ def test_an_update_whose_cinder_is_gone_goes_back(tmp_path, there):
     stay = {n: mock.DEFAULT for n in ("recover", "swap_in", "_drop", "_save_installer", "save_state", "_warn", "_log", "repause", "unpause")}
     with mock.patch.multiple(updater, load_state=lambda p: st, installed_build=lambda p: "0.15.0", _ready_to_install=lambda *a: {"payload": {"install.ps1": ""}},
                              busy=lambda *a: False, record_saved=lambda *a: True, _replaced_during_rollback=lambda *a: False, _remember=lambda s: False,
-                             roll_back=lambda p: back.append(p) or True, set_installed=lambda p, v: says.append(v), **stay):
+                             roll_back=lambda p, clicks: back.append(p) or True, set_installed=lambda p, v: says.append(v), **stay):
         rc, _ = updater._apply(paths, "0.16.0", run, {}, "2.0.7")
     assert (rc, len(back), says) == ((0, 0, ["0.16.0"]) if there else (1, 1, []))
     assert st["last"]["result"] == ("ok" if there else "retry") and st["state"] == ("idle" if there else "staged")

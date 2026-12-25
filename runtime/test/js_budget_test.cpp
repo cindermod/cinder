@@ -1,8 +1,10 @@
 // core/js_budget.h: a JS time budget lasts as long as it says. Work of 1 ms, at 4,000 different moments, must never use up a
 // budget of 10 ms. With GetTickCount64, which core/js.cpp used, every 16th of them did.
+// On Linux a long budget is not used up by the work of other programs either.
 // Linux: sh test/js_budget_test.sh. Windows: cl /std:c++20 /EHsc /O1 /I. test\\js_budget_test.cpp
 #include "core/js_budget.h"
 #include <cstdio>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -39,5 +41,39 @@ int main() {
     const bool ends = js_clock_ms() > deadline;
     printf("%s  a call of 12 ms is over it\n", ends ? "ok  " : "FAIL");
     bad += !ends;
+
+    const auto check = [&bad](bool ok, const char* what) {
+        printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+        bad += !ok;
+    };
+    const auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };   // (time in which this thread doesn't run)
+    check(!JsDeadline{}.over(), "no limit is never over");
+    JsDeadline brief = JsDeadline::in(20);
+    wait(30);
+    check(brief.over(), "a short budget is over after its time, also when the thread didn't run");
+    brief = JsDeadline::in(20);
+    brief.at_least(20000);
+    wait(30);
+    check(!brief.over(), "one that was made longer isn't over");
+    brief = JsDeadline::in(20);
+    wait(30);
+    brief.later(20000);
+    check(!brief.over(), "time the thread waited on purpose doesn't count");
+
+    constexpr uint32_t kLong = 500;
+    JsDeadline busy = JsDeadline::in(kLong, kLong);
+    busy.longest += 60000;   // (the computer that runs this can be a busy one)
+    wait(kLong + 100);
+#ifdef __linux__
+    check(!busy.over(), "a long budget isn't used up by a thread that hardly ran");
+    const auto t0 = Clock::now();
+    while (!busy.over() && Clock::now() - t0 < std::chrono::seconds(30)) {}
+    check(busy.over() && js_thread_ms() > busy.ran && busy.ran, "it is, once the thread ran that long");
+    busy = JsDeadline::in(kLong, kLong);
+    wait(kLong * kJsLongest + 100);
+    check(busy.over(), "and after three times as long in any case");
+#else
+    check(busy.over(), "a long budget is over after its time");
+#endif
     return bad;
 }

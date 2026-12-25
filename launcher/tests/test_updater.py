@@ -1419,7 +1419,7 @@ def test_a_failed_recover_still_starts_a_watcher():
 
     calls = []
 
-    def boom(paths):
+    def boom(paths, clicks):
         calls.append(1)
         if len(calls) > 1:                                            # the final recover, app\\ gone
             raise OSError("locked")
@@ -1427,7 +1427,7 @@ def test_a_failed_recover_still_starts_a_watcher():
     def gone(cmd):
         shutil.rmtree(h.paths.app)
         raise OSError("no")
-    with mock.patch.object(updater, "recover", boom), mock.patch.object(updater, "roll_back", lambda p: False):
+    with mock.patch.object(updater, "recover", boom), mock.patch.object(updater, "roll_back", lambda p, clicks: False):
         updater.apply_update(h.paths, "0.15.0", run=gone, start=h.start, procs={})
     assert h.started[-1][1] == ["--watch"] and os.path.isdir(h.paths.app)
 

@@ -1906,14 +1906,15 @@ find_phoenix() {
    if [ "$os" = linux ]; then
       # A --phoenix that names no Phoenix is a mistake to say, not a reason to take another one or
       # download one (linux.py stops the same way).
-      if [ -n "$phoenix_arg" ] && ! linux_phoenix_binary "$phoenix_arg" >/dev/null; then
+      if [ -n "$phoenix_arg" ] && ! linux_official "$phoenix_arg" >/dev/null && ! linux_phoenix_binary "$phoenix_arg" >/dev/null; then
          die "no Phoenix executable in $phoenix_arg (--phoenix): pass the Phoenix folder (the one with discord-packaging.json) or its binary"
       fi
       # The order linux.py choose_phoenix takes too: --phoenix, $CINDER_PHOENIX, the last install
-      # (linux.json, then install.conf), the folder this script downloads Phoenix to, a search.
-      for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$(json_last_phoenix)" "$prev_phoenix" "$(phoenix_home)"; do
+      # (linux.json, then install.conf), Discord's own package (after a --dir with a Phoenix in it), the
+      # folder this script downloads Phoenix to, a search.
+      for cand in "$phoenix_arg" "${CINDER_PHOENIX:-}" "$(json_last_phoenix)" "$prev_phoenix" "$dir_arg" "$(linux_official)" "$(phoenix_home)"; do
          [ -n "$cand" ] || continue
-         b=$(linux_phoenix_binary "$cand") || continue
+         b=$(linux_official "$cand") || b=$(linux_phoenix_binary "$cand") || continue
          phx=$b
          [ "$cand" = "$phoenix_arg" ] && phx_how="--phoenix" || phx_how="found"
          break
@@ -1921,10 +1922,17 @@ find_phoenix() {
       if [ -z "$phx" ]; then
          phx=$(linux_phoenix_search) && phx_how="search"
       fi
+      # Discord is downloading it, or that was cut off: no second copy beside it, unless one is asked for.
+      if [ -z "$phx" ] && [ -z "${channel:-}$dir_arg" ] && case ${action:-check} in check | uninstall) false ;; esac; then
+         linux_official >/dev/null
+         [ $? != 2 ] || die "Discord has not finished downloading its new app. Start Discord once, wait until it opens, then run this again. (With --channel stable Cinder downloads a copy of its own instead.)"
+      fi
       if [ -n "$phx" ]; then
          root=$(linux_phoenix_root "$phx")
+         if linux_official "$phx" >/dev/null; then
+            phx_version=${root##*/phoenix-} phx_how="from Discord's own package, which keeps it up to date"
          # (a copy the user made of the app has the marker too: only the places this script knows are its own)
-         if [ -f "$root/.cinder-phoenix" ] && { same_folder "$root" "$(phoenix_home)" || same_folder "$root" "$prev_owned" || same_folder "$root" "$owned_default"; }; then
+         elif [ -f "$root/.cinder-phoenix" ] && { same_folder "$root" "$(phoenix_home)" || same_folder "$root" "$prev_owned" || same_folder "$root" "$owned_default"; }; then
             phx_owned=$root
             phx_version=$(sed -n 1p "$root/.cinder-phoenix")
             phx_channel=$(sed -n 2p "$root/.cinder-phoenix")
@@ -1975,6 +1983,52 @@ linux_phoenix_build() {
 json_last_phoenix() {
    sed -n 's/^ *"phoenix": *"\([^"\\]*\)",\{0,1\} *$/\1/p' "$state_dir/linux.json" 2>/dev/null | head -n 1
 }
+
+# linux_official [PATH]: the Phoenix that Discord's own package runs next, as patcher/linux_official.py finds it (the
+# layout is described there). PATH: a folder of Discord's or anything in one of its builds, also one that is deleted by
+# now. Without it, the first channel's whose launcher is set to Phoenix. 1 when there is none, 2 when one is set to
+# Phoenix and has no complete build.
+linux_official() (
+   LC_ALL=C cfg=${XDG_CONFIG_HOME:-$home/.config} n='[0-9][0-9]*' none=1
+   export LC_ALL
+   [ -z "${CINDER_TEST_HOME:-}" ] || cfg=$home/.config
+   build() {   # FOLDER VERSION: complete, so an ELF that is as long as its header says (the section table is the last thing in it)
+      b_f=$1/phoenix-$2/bin/discord-phoenix
+      [ -f "$1/phoenix-$2/discord-packaging.json" ] && [ -f "$b_f" ] && b_size=$(stat -Lc %s "$b_f" 2>/dev/null || wc -c <"$b_f") || return 1
+      set -- $(od -An -v -tu1 -N64 "$b_f")
+      [ $# = 64 ] && [ "$1 $2 $3 $4" = "127 69 76 70" ] && shift 40 &&
+         [ $(($1 + ($2 << 8) + ($3 << 16) + ($4 << 24) + ($5 << 32) + ($6 << 40) + (${19} + (${20} << 8)) * (${21} + (${22} << 8)))) -le "$b_size" ] &&
+         printf '%s' "$b_f"
+   }
+   current() {   # FOLDER: the build phoenix.toml names, else the newest that is complete
+      c_v=$(sed -n "/^[[:blank:]]*next[[:blank:]]*=[[:blank:]]*\"\\($n\\.$n\\.$n\\)\".*/{s//\\1/p;q;}" "$1/install-state/phoenix.toml" 2>/dev/null)
+      [ -n "$c_v" ] && build "$1" "$c_v" && return 0
+      for c_v in $(ls "$1" 2>/dev/null | sed -n "s/^phoenix-\\($n\\.$n\\.$n\\)\$/\\1/p" | sort -t . -k1,1nr -k2,2nr -k3,3nr); do
+         build "$1" "$c_v" && return 0
+      done
+      return 1
+   }
+   want=${1:-} up='' v=''
+   if [ -n "$want" ]; then
+      want=$(readlink -m "$want" 2>/dev/null || printf '%s' "$want") up=$want
+      case $want in */phoenix-[0-9]*)
+         up=${want%/phoenix-[0-9]*} v=${want#"${want%/phoenix-[0-9]*}/phoenix-"} v=${v%%/*}
+         [ -z "$(printf '%s\n' "$v" | sed "s/^$n\\.$n\\.$n\$//")" ] || return 1
+         if [ -d "$up/install-state" ]; then current "$up"; return; fi ;;
+      esac
+   fi
+   for dir in discord discordptb discordcanary; do
+      dir=$(cd "$cfg/$dir" 2>/dev/null && pwd -P) || continue
+      if [ -n "$want" ]; then
+         [ "$up" != "$dir" ] || { current "$dir"; return; }
+      elif [ -f "$dir/launcher_settings.toml" ] && tr -d '\r' <"$dir/launcher_settings.toml" |
+         grep -Eq "^[[:blank:]]*distribution[[:blank:]]*=[[:blank:]]*[\"']phoenix[\"'][[:blank:]]*(#.*)?\$"; then
+         current "$dir" && return 0
+         none=2
+      fi
+   done
+   return $none
+)
 
 # linux_phoenix_search: the Phoenix installs in the usual places (two levels deep), the newest
 # binary (mtime in whole seconds; ties: the real path, bytewise), as linux.py find_phoenix orders them.
@@ -2945,7 +2999,16 @@ TryExec=$launcher
 Icon=com.discord.libdiscord
 Categories=Network;InstantMessaging;
 Terminal=false
-X-Cinder=true" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
+X-Cinder=true
+Actions=cinder-safe;cinder-retry;
+
+[Desktop Action cinder-safe]
+Name=Start with Cinder's plugins off
+Exec=\"$launcher\" --safe
+
+[Desktop Action cinder-retry]
+Name=Try again with Cinder
+Exec=\"$launcher\" --retry" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
       need update-desktop-database && act update-desktop-database "$apps"
    fi
    return 0

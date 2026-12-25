@@ -289,8 +289,14 @@ constexpr uint32_t kReadyStartupWaitMs = 10000;
 // startup, the second doesn't wait for it again (JsStartup::give_up), so together they stay far below
 // the heartbeat's 41 s.
 inline bool js_carries_session(const std::string& type) { return type == "READY" || type == "INITIAL_GUILD"; }
-// After that, the lock between two plugins: at most one plugin's start (its 3 s budget), and a bit.
+// After that, the lock between two plugins: at most one plugin's start (its 3 s budget), and a bit. On Linux a start may take
+// longer on a busy computer (js_budget.h), so READY waits longer there too, though not for the longest start (9 s): that
+// would hold up Discord's gateway too long.
+#ifdef __linux__
+constexpr uint32_t kReadyLateLockMs = 7500;
+#else
 constexpr uint32_t kReadyLateLockMs = 3500;
+#endif
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;

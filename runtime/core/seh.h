@@ -17,7 +17,8 @@
 //     function that calls setjmp), and assign that in the caller: `int n = line_draws(...)`.
 // Not `volatile` on a loop's locals: it keeps them out of registers, a cost on hot paths. The
 // helper's parameters must be PODs or pointers (MSVC: no __try where objects need unwinding).
-// test/seh_test.sh checks the guard with real faults, built with -Werror=clobbered.
+// build.sh compiles everything with -Werror=clobbered, so gcc refuses such a local. test/seh_test.sh
+// checks the guard with real faults.
 //
 // MSVC also refuses __try in a function that has any object it must destroy (C2712: locals,
 // by-value parameters, temporaries); put the guarded code in a small helper of its own. Linux can't

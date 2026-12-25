@@ -89,15 +89,16 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
   launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
   this off) for `index.json` and the build's map. They also ask when they build with a local map
-  after a Cinder update, and every few hours while the map in use was made before Cinder looked for
-  some symbol (docs/patch-maps.md, "Stale maps"). The index is not signed and is only used to find
+  after a Cinder update, and in the background every 6 hours: on Windows always, on Linux while a map
+  is in use and updates aren't off (docs/patch-maps.md, "Stale maps"). The index is not signed and is only used to find
   the map: map names are rebuilt from plain tokens and never used as paths, and a downloaded map is
   checked exactly like a local one (signature, build, platform, architecture, channel, file hashes)
   before it is used or cached. A server that is down, slow (5 seconds in all, 20 on Windows, 60 for the look in the
   background) or has no map only means the local map stays in use, or without one that the local scan
   runs. Only maps signed with Cinder's key are published there
   (`mappipeline.py publish`). Someone who controls the server or the network can withhold maps
-  (Cinder then uses the map it has, or scans locally), but cannot get an unsigned or altered map
+  (Cinder then uses the map it has, or scans locally; on Linux it also scans when the list no longer
+  names the map in use), but cannot get an unsigned or altered map
   applied.
 - **Old signed maps:** a signature doesn't expire, so whoever controls the server or the network can
   offer any map ever signed for the installed build. A client that has a map takes another only if
@@ -117,11 +118,12 @@ If anything below is not true, that is a vulnerability: please report it.
   changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
   if there are any. Otherwise it looks for a map and takes one only if its signature verifies,
   its platform and architecture match, it has no edits, and its stock hash for the Discord binary
-  equals that binary's SHA-256. A refused map is logged with the reason. Without a map it runs
-  the scanner, `cinder-scan`, a static program that comes in the verified release bundle (no
-  Python packages are installed for it). The installer checks that the bundle's copy is an ELF
-  file and copies it into `<data>/app`, and the launcher runs that copy unless `$CINDER_SCAN`
-  names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
+  equals that binary's SHA-256. A refused map is logged with the reason. Without a map, or with one
+  made before Cinder looked for some functions, it runs the scanner, `cinder-scan`, a static program
+  that comes in the verified release bundle (no Python packages are installed for it). The installer
+  checks that the bundle's copy is an ELF file and copies it into `<data>/app`, and the launcher runs
+  that copy unless `$CINDER_SCAN` names another. A scan is stopped after 120 seconds. Cinder then uses
+  the signed map if it has one, else Discord starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
 - **Inline images** only load directly over HTTPS from cdn.discordapp.com or media.discordapp.net.
@@ -204,7 +206,7 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 | Address | When | What the request shows | Turn it off |
 | --- | --- | --- | --- |
 | `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, only while Discord is open, and Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | On Linux, `cinder --updates off` turns the look every 6 hours off. On Windows, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` stops looking for and installing new versions, but [the list is still read](#updates-off-on-windows). The Updater plugin's switch only chooses between installing by itself and asking first |
-| `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
+| `https://cinder.inimi.dev/maps` | A new Discord or Cinder version, and every 6 hours: on Windows while Discord is open, on Linux while a map is in use | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off`. On Linux `cinder --updates off` ends the regular look |
 | `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours while Discord is open to see which version is the newest, sooner when that failed or the version here is too old (Windows) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. The look every 6 hours can't be turned off |
 | `https://github.com/cindermod/cinder/releases` | The Windows installer window opens and looks for a newer installer, or downloads it when you choose so | The file's name | Use `install.ps1` |
 | PyPI, through pip | The Linux installer unpacks Phoenix and finds no Brotli decoder (`brotli`, Node.js or Python's `brotli` module) | The name of the `brotli` package, and what pip says about itself: its version, your Python, system and processor type | Install `brotli` first |

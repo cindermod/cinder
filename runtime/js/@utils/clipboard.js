@@ -7,7 +7,9 @@
 // Vencord: src/utils/clipboard.ts
 import { Clipboard, Toasts } from "@webpack/common";
 export function copyToClipboard(text) { return Clipboard.copy(text); }
+// The toast comes once the text is there (Clipboard.copy says when it isn't).
 export function copyWithToast(text, toastMessage = "Copied to clipboard!") {
-    Clipboard.copy(text);
-    Toasts.show({ message: toastMessage, type: Toasts.Type.SUCCESS, id: Toasts.genId() });
+    const say = ok => { if (ok) Toasts.show({ message: toastMessage, type: Toasts.Type.SUCCESS, id: Toasts.genId() }); };
+    const r = Clipboard.copy(text);
+    return r?.then ? r.then(say) : say(r);
 }

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 #include "platform/linux/held_keys.h"
+#include "platform/linux/seat_focus.h"
 
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -95,6 +96,30 @@ int main() {
     CHECK(evdev_of_vk(0x10).a == LEFT_SHIFT && evdev_of_vk(0x10).b == RIGHT_SHIFT);
     CHECK(evdev_of_vk(0x5B).a == 125 && evdev_of_vk(0x5C).a == 126);
     CHECK(evdev_of_vk(0x41).a == 0);   // no table for letters
+
+    // Which surface a seat's keyboard or pointer is on (seat_focus.h).
+    SeatFocus f;
+    int kb1 = 0, kb2 = 0, s1 = 0, s2 = 0;
+    CHECK(f.on() == -1);
+    f.enter(&kb1, &s1);
+    CHECK(f.on() == -1);   // not listened to
+    CHECK(f.listen(&kb1) && f.listen(&kb1) && f.listen(&kb2) && f.on() == 0);
+    f.enter(&kb1, &s1);
+    f.enter(&kb2, &s2);
+    f.leave(&kb1);
+    CHECK(f.on() == 1);   // the second seat's is still on one
+    f.gone(&s1);
+    f.gone(nullptr);
+    CHECK(f.on() == 1);
+    f.gone(&s2);
+    CHECK(f.on() == 0);
+    f.enter(&kb2, nullptr);   // on a surface that is gone already
+    CHECK(f.on() == 0);
+    f.enter(&kb2, &s1);
+    f.gone(&kb2);
+    CHECK(f.on() == 0);
+    f.gone(&kb1);
+    CHECK(f.on() == -1);
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

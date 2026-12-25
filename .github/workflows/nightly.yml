@@ -24,13 +24,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x64, os: ubuntu-24.04, only: "js,py,sh,cargo" }
-          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1" }
-          - { name: windows-arm64, os: windows-11-vs2026-arm, only: "js,py,native,ps1" }
-          - { name: mac-arm64, os: macos-15, only: "js,py,sh" }
+          - { name: linux-x64, os: ubuntu-24.04, only: "js,py,sh,cargo", within: 85, limit: 120 }
+          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1", within: 85, limit: 120 }
+          - { name: windows-arm64, os: windows-11-vs2026-arm, only: "js,py,native,ps1", within: 110, limit: 150 }
+          - { name: mac-arm64, os: macos-15, only: "js,py,sh", within: 85, limit: 120 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.limit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,7 +81,7 @@ jobs:
         if: runner.os == 'macOS'
         run: bash runtime/platform/mac/build.sh
       - name: Every test for this system
-        run: python tools/checks.py run --all --only ${{ matrix.only }} --within 85
+        run: python tools/checks.py run --all --only ${{ matrix.only }} --within ${{ matrix.within }}
       - name: The ARM64 test programs, built for ARM64 and run
         # The tests above run there as x64 programs. Only the programs' names, results and failed checks reach the log.
         if: matrix.name == 'windows-arm64' && !cancelled()

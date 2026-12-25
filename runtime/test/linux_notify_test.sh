@@ -1,23 +1,14 @@
 #!/bin/sh
-# Builds test/linux_notify_test.cpp with platform/linux/os.cpp and runs it twice against a fake
-# notify-send: a current one, and an old one without --action (Linux only).
+# Builds test/linux_notify_test.cpp with platform/linux/notify.cpp and dbus.cpp and runs it on a session bus
+# of its own (Linux only; needs dbus-daemon).
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p out
 . test/sanitize.inc
-${CXX:-g++} -O1 -std=c++20 -w $SAN_FLAGS -I. -Iplatform/linux/include test/linux_notify_test.cpp platform/linux/os.cpp -ldl -pthread -o out/linux_notify_test
-fake=$(mktemp -d)
-trap 'rm -rf "$fake"' EXIT
-cat > "$fake/notify-send" <<'FAKE'
-#!/bin/sh
-if [ "$1" = "--help" ]; then
-    [ -n "$FAKE_OLD" ] && echo "  -u, --urgency=LEVEL" || echo "  -A, --action=[NAME=]Text..."
-    exit 0
-fi
-case "$*" in *--action*) sleep "${FAKE_DELAY:-0}"; [ -n "$FAKE_CLICK" ] && echo default ;; esac
-echo "$*" >> "$FAKE_LOG"
-FAKE
-chmod +x "$fake/notify-send"
-export FAKE_LOG="$fake/log" PATH="$fake:$PATH"
-out/linux_notify_test
-FAKE_OLD=1 out/linux_notify_test old
+# shellcheck disable=SC2086
+${CXX:-g++} -O1 -g -std=c++20 -Wall -Wno-unused-result $SAN_FLAGS -I. -Itest -Iplatform/linux/include test/linux_notify_test.cpp \
+    platform/linux/notify.cpp platform/linux/dbus.cpp -pthread -o out/linux_notify_test
+command -v dbus-daemon >/dev/null || { echo "SKIP linux_notify_test: no dbus-daemon"; exit 0; }
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+out/linux_notify_test "$dir"
