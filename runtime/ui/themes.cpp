@@ -259,8 +259,8 @@ std::vector<int> targets(const std::string& name) {
 // ------------------------------------------------------------------ the colours on screen, for plugins (themes.h)
 
 // More of Discord's CSS variables, only for reading (plugin_token): what a theme file can set stays in aliases(), and it
-// keeps saying that Phoenix has no colour for the others. Lines are drawn as those of Cinder's own page. The numbered colours are the same in every
-// theme of Discord's web client; here they are the colour that has their job.
+// keeps saying that Phoenix has no colour for the others. Lines are drawn as those of Cinder's own page. The numbered
+// colours are the same in every theme of Discord's web client; here they are the colour that has their job.
 const std::unordered_map<std::string, const char*>& web_names() {
     static const std::unordered_map<std::string, const char*> m = {
         {"background-primary", "background-base-lower"},   // (chat-background, its first alias, is "dark"'s in "darker" too)
@@ -283,6 +283,12 @@ const std::unordered_map<std::string, const char*>& web_names() {
         {"info-danger-foreground", "text-feedback-critical"}, {"info-help-foreground", "text-feedback-info"},
         {"green-360", "status-positive"}, {"yellow-300", "status-warning"}, {"red-400", "status-danger"},
         {"red-430", "status-danger"},
+        {"status-idle", "icon-status-idle"}, {"status-dnd", "icon-status-dnd"}, {"status-offline", "icon-status-offline"},
+        {"info-positive-background", "background-feedback-mod-positive"}, {"info-positive-text", "text-feedback-positive"},
+        {"info-warning-background", "background-feedback-mod-warning"}, {"info-warning-text", "text-feedback-warning"},
+        {"info-danger-background", "background-feedback-mod-critical"}, {"info-danger-text", "text-feedback-critical"},
+        {"info-help-background", "background-feedback-mod-info"}, {"info-help-text", "text-feedback-info"},
+        {"card-primary-bg", "card-background-default"}, {"text-link-low-saturation", "text-link"},
     };
     return m;
 }

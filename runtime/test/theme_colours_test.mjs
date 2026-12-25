@@ -106,6 +106,8 @@ const files = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.nam
 const used = new Set(named);   // (Button makes its names)
 for (const f of [...files(path.join(R, "js")), ...files(path.join(R, "plugins"))])
     for (const m of fs.readFileSync(f, "utf8").replace(/^\s*\/\/.*$/gm, "").matchAll(/var\(--([a-z0-9-]+)(?=[,)\s])/g)) used.add(m[1]);
+check("so does it for the web client's names of a user's state and of notices", ["status-idle", "status-dnd", "status-offline",
+    ...["positive", "warning", "danger", "help"].flatMap(k => [`info-${k}-background`, `info-${k}-text`])].filter(n => !STANDS_FOR.has(n)), []);
 ok("(names were found)", used.size > 25, [...used].join(" "));
 check("Phoenix has every one of them, or Cinder knows what stands for it", [...used].filter(n => !TOKENS.includes(n) && !STANDS_FOR.has(n)).sort(), []);
 done();
