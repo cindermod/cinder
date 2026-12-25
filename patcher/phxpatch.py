@@ -12141,6 +12141,32 @@ def _settings_page_reads(img, rva):
     return ins, [(k, m and m.group(1)) for k, m in zip(at, base)]
 
 
+def _staff_pages(img):
+    """The pages the runtime borrows (find_category in core/settings_entry.cpp): the first three of the sidebar
+    category that holds Developer Options."""
+    off = img.rva_to_off(_settings(img)["table"])
+    for k in range(6):
+        ptr, n = struct.unpack_from("<QQ", img.data, off + 0x40 * k + 0x30)
+        if not 0 < n < 32:
+            break
+        pages = list(img.data[(at := img.rva_to_off(ptr - img.base)):at + n])
+        if SETTINGS_BORROWED_PAGE in pages:
+            return pages[:3]
+    raise PatchError(f"settings sidebar: no category holds page {SETTINGS_BORROWED_PAGE}")
+
+
+def _check_pages_drawn(img, name, ins, reads):
+    """The dispatcher draws the borrowed pages itself: each has a case of its own in the jump table. Page 1's case
+    draws nothing, because Discord draws that page somewhere else. Canary 2.0.102220 has the staff pages there too:
+    the runtime's hook is never asked for them, and Cinder's rows would open Discord's internal pages."""
+    pages = _staff_pages(img)
+    for k, _ in reads:
+        table = rip_target(ins[k + 1])
+        cases = struct.unpack_from("<31i", img.data, img.rva_to_off(table))
+        if elsewhere := [p for p in pages if cases[p] == cases[1]]:
+            raise PatchError(f"{name}: pages {elsewhere} are drawn somewhere else, Cinder can't take them over")
+
+
 def _check_settings_dispatch(img, rva):
     """The runtime's hook reads the page from the settings state in rdx: (out, state, data, vtable, window,
     cx). Canary 2.0.102155 calls it with (out, a u32, &{state, data, vtable, window, cx}): reading the page
@@ -12148,6 +12174,7 @@ def _check_settings_dispatch(img, rva):
     ins, reads = _settings_page_reads(img, rva)
     if not reads or not all(state and _holds_argument(ins, k, state, "rdx") for k, state in reads):
         raise PatchError(f"settings_page_dispatch: {rva:#x} does not take the settings state as its second argument")
+    _check_pages_drawn(img, "settings_page_dispatch", ins, reads)
 
 
 def _check_settings_dispatch_closure(img, rva):
@@ -12180,7 +12207,7 @@ def _check_settings_dispatch_closure(img, rva):
     elif _stack_args(img, rva) != 4:
         why = "takes more than the registers' arguments"
     else:
-        return
+        return _check_pages_drawn(img, "settings_page_dispatch_closure", ins, reads)
     raise PatchError(f"settings_page_dispatch_closure: {rva:#x} {why}")
 
 
