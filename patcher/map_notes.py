@@ -87,6 +87,7 @@ FIELDS = {
     "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
+    "ui_scroll_handle": "gpui Interactivity: offset of its scroll handle (Option<ScrollHandle>; for Cinder's scrollbars)",
     "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
     "picker_state": "ChatPaneView: offset of the message box's picker, u32 2: closed",
     "picker_index": "ChatPaneView: offset of the picker's highlighted row",

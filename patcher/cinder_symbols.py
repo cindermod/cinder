@@ -130,7 +130,7 @@ GROUPS = [
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
         ("ui_app_notify", "lm", ""),
-        ("scroll_handle_new", "l", ""),
+        ("scroll_handle_new", "wl", ""),
     ]),
     ("Modals and redraws: plugin modals, the frame hook (ui/modal.cpp, mac frame_mac.mm)", [
         ("modal_open", "wl", ""),

@@ -8617,6 +8617,41 @@ def _win_element_id(img):
     return off
 
 
+def _win_scroll_handle(img):
+    """Interactivity's tracked_scroll_handle (Option<ScrollHandle>) on Windows, as _lx_scroll_handle finds
+    it on Linux: gpui's prepaint for a scrolled div loads it from the Interactivity, its first argument
+    (rcx, or the register rcx was moved to), then stores the bounds (`movups [R + 0x50], xmm`) and
+    scroll_to_bottom (`mov byte [R + 0x6a], 0`) into that state. 0x458 on 2.0.101989 and 2.0.102170."""
+    offs = set()
+    for f in _lx_scan(img, rb"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", max_into=0x100):
+        this, loads, bounds = {"rcx"}, {}, None
+        for x in _lx_body(img, f, 0x100):
+            m = re.match(r"^byte ptr \[(r\w+) \+ 0x6a\], 0$", x.op_str)
+            if x.mnemonic == "mov" and m:
+                if m.group(1) == bounds and bounds in loads:
+                    offs.add(loads[bounds])
+                break
+            m = re.match(r"^xmmword ptr \[(r\w+) \+ 0x50\], xmm\d+$", x.op_str)
+            if x.mnemonic == "movups" and m:
+                bounds = m.group(1)
+            if x.mnemonic in ("cmp", "test"):
+                continue   # changes no register
+            to, _, source = x.op_str.partition(", ")
+            copied = x.mnemonic == "mov" and source in this
+            m = re.match(r"^qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", source)
+            off = int(m.group(2), 16) if x.mnemonic == "mov" and m and m.group(1) in this else 0
+            this.discard(to)
+            loads.pop(to, None)
+            if copied:
+                this.add(to)
+            elif 0x200 <= off < 0x1000:
+                loads[to] = off
+    return _one(offs, "ui_scroll_handle (div prepaint)")
+
+
+DERIVED_FIELDS["ui_scroll_handle"] = _win_scroll_handle
+
+
 def _win_redraw(img):
     """How Cinder asks a GPUI window to draw again (native_page_request_redraw): GPUI's own
     "force update window" message, posted with the window's validation token as wParam. The window
@@ -9160,6 +9195,8 @@ def _fast(name, slow):
 
 
 SYMBOLS = [(name, _fast(name, fn), file) for name, fn, file in SYMBOLS]
+# gpui's ScrollHandle::new(): the same instructions as on Linux, and it takes nothing.
+SYMBOLS.append(("scroll_handle_new", lambda img: _lx_scroll_handle_new(img), "discord.exe"))
 
 
 SYMBOLS += _native_symbols()
@@ -11343,7 +11380,7 @@ def _lx_paint_svg(img):
 
 
 def _lx_scroll_handle_new(img):
-    """gpui's ScrollHandle::new() on Linux: it allocates the state and two Rcs, the offset (0x20)
+    """gpui's ScrollHandle::new() on Linux and Windows: it allocates the state and two Rcs, the offset (0x20)
     and one of Discord's fork (0x30, initialised `mov dword [rax + 0x20], -1; mov byte [rax + 0x28], 2`),
     then fills the state: no active item (`mov byte [S + 0x38], 2`), the Rcs at 0x40 and 0x48, and
     bounds and max offset zeroed from 0x50 (the layout native_page's scrollbar reads)."""
