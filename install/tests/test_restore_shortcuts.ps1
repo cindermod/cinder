@@ -147,6 +147,36 @@ try {
     $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\mine.lnk" }) }; $null = Restore-EntryPoints
     Check 'and only in Cinder''s own folder' "$(Test-Path -LiteralPath "$top\mine.lnk.kept-1")" 'True'
 
+    # the one in the Start menu that Discord made, after the install or over the one Cinder made: Cinder.exe saved it as start-menu.lnk
+    $menu = "$top\programs\Discord.lnk"; $menuSaved = "$script:CinderHome\takeover\start-menu.lnk"
+    function Menu([string[]]$Discord, [bool]$Created, [bool]$Saved) {
+        Taken $Discord $false; Remove-Item -LiteralPath $lnk
+        New-Shortcut $menu "$script:AppDir\Cinder.exe" '' $script:AppDir 'Discord with Cinder' $null
+        if ($Saved) { New-Shortcut $menuSaved "$script:DiscordDir\Discord.exe" '' $top 'x' $null; Put "$menuSaved.kept-1"; Put "$menuSaved.new-4711" }
+        $script:Record = @{ takeover = @(@{ kind = 'protocol' }) + @(if ($Created) { @{ kind = 'shortcut'; path = $menu; backup = ''; created = $true } }) }
+    }
+    function MenuNow {
+        $s = if (Test-Path -LiteralPath $menu) { (Read-Shortcut $menu).target.Replace("$top\", '') } else { 'none' }
+        return "$s | kept $(@($script:Record['takeover']).Count) | $($script:NotBack.Count) not back | $(@(Get-ChildItem -LiteralPath "$script:CinderHome\takeover" -Force -ErrorAction SilentlyContinue).Count) saved"
+    }
+    foreach ($created in $true, $false) {
+        Menu @('Discord.exe') $created $true; $null = Restore-EntryPoints
+        Check "Discord made the one in the Start menu, Cinder's before it: $created" (MenuNow) 'Discord\Discord.exe | kept 0 | 0 not back | 0 saved'
+        Menu @() $created $true; $null = Restore-EntryPoints
+        Check "and Discord is gone: $created" (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
+        Menu @('Discord.exe') $created $true; New-Shortcut $menu 'C:\Windows\notepad.exe' '' $top 'x' $null; $null = Restore-EntryPoints
+        Check "and it is the user's by now: $created" (MenuNow) 'C:\Windows\notepad.exe | kept 0 | 0 not back | 0 saved'
+        Menu @('Discord.exe') $created $true; Remove-Item -LiteralPath $menu; $null = Restore-EntryPoints
+        Check "and it was deleted: $created" (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
+    }
+    Menu @('Discord.exe') $true $false; $null = Restore-EntryPoints
+    Check 'only Cinder made it: it goes' (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
+    Menu @('Discord.exe') $true $true; $held = [IO.File]::Open($menu, 'Open', 'ReadWrite', 'None')
+    try { $null = Restore-EntryPoints } finally { $held.Dispose() }
+    Check 'in use: what is needed for a second try stays' (MenuNow) 'Cinder\app\Cinder.exe | kept 1 | 1 not back | 3 saved'
+    $null = Restore-EntryPoints
+    Check 'and the second try' (MenuNow) 'Discord\Discord.exe | kept 0 | 0 not back | 0 saved'
+
     # somebody changed the shortcut since: that stays, and the original too
     Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
     Check 'changed since: both stay' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | True'

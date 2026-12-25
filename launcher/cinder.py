@@ -2780,11 +2780,17 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
 
 
 def taken_shortcuts(record):
-    """[(Discord.lnk path, backup path)] a Replace install took over (install.json "takeover")."""
-    if record.get("mode") != "Replace" or not isinstance(record.get("takeover"), list):
+    """[(Discord.lnk path, where Discord's is saved)] for a Replace install: what it took over (install.json "takeover"), and the one
+    in the Start menu, which Discord makes when it starts and there is none. Discord can do that after the install, or write over the one
+    that Cinder made; then the record has no backup of it. install.ps1 (Restore-EntryPoints) knows the name start-menu.lnk."""
+    if record.get("mode") != "Replace" or not isinstance(record.get("takeover"), list) or not record["takeover"]:
         return []
-    return [(t["path"], t["backup"]) for t in record["takeover"] if isinstance(t, dict) and t.get("kind") == "shortcut"
-            and isinstance(t.get("path"), str) and isinstance(t.get("backup"), str) and t["backup"]]
+    out = [(t["path"], t["backup"]) for t in record["takeover"] if isinstance(t, dict) and t.get("kind") == "shortcut"
+           and isinstance(t.get("path"), str) and isinstance(t.get("backup"), str) and t["backup"]]
+    menu = os.path.join(programs_dir(), "Discord.lnk")
+    if CHANNEL == "stable" and ntpath.normcase(menu) not in [ntpath.normcase(path) for path, _ in out]:
+        out.append((menu, os.path.join(CINDER_HOME, "takeover", "start-menu.lnk")))
+    return out
 
 
 def _file_sha(path):
@@ -2815,7 +2821,7 @@ def _lnk_failed(path, digest, now):
 
 def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.change, sha=_file_sha, state_path=None, now=None):
     """Replace: the regular Discord writes its Discord.lnk again when it starts, and the user's usual icon then opens Discord
-    without Cinder. Each one the install took over (record(): install.json now) is looked at when its file changed since
+    without Cinder. Each one of taken_shortcuts (record(): install.json now) is looked at when its file changed since
     Cinder last saw it. One that starts Discord itself (a target in stock_dirs) opens Cinder again and keeps its icon. Discord's
     file is saved first, beside the original that the uninstall puts back; without that nothing is changed. The new icon is made
     in that folder too and then put in place as a whole, so a Cinder that is ended halfway leaves Discord's. One that points

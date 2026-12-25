@@ -23,6 +23,14 @@ ICON = DISCORD + r"\app.ico,0"
 LATER = re.compile(r"shortcut-1\.lnk" + re.findall(r"Split-Path -Leaf \$Backup\)\) \+ '(.+)\$'", (ROOT / "install/install.ps1").read_text(encoding="utf-8-sig"))[0])
 
 
+@pytest.fixture(autouse=True)
+def no_real_start_menu(tmp_path, monkeypatch):
+    """The Start menu and Cinder's folder are the test's own."""
+    monkeypatch.setattr(cinder, "programs_dir", lambda: str(tmp_path / "Programs"))
+    monkeypatch.setattr(cinder, "CINDER_HOME", str(tmp_path / "Cinder"))
+    monkeypatch.setattr(cinder, "CHANNEL", "stable")
+
+
 class Pc:
     """A Replace install that took over n icons, all of which open Cinder."""
     def __init__(self, home, n=1):
@@ -107,6 +115,46 @@ def test_the_users_original_is_never_replaced(pc):
 def test_an_icon_that_points_somewhere_else_stays(pc, target):
     pc.icons[0].write_text(target)
     assert pc.look() == [] and pc.icons[0].read_text() == target and not pc.writes and not pc.saved()
+
+
+def in_the_start_menu(pc, target):
+    menu = pc.home / "Programs/Discord.lnk"
+    menu.parent.mkdir(exist_ok=True)
+    menu.write_text(target)
+    return menu
+
+
+@pytest.mark.parametrize("record", ["none", "Cinder made one"])
+def test_the_one_discord_makes_in_the_start_menu_later(pc, record):
+    """Discord makes it when it starts and there is none, or writes over the one that Cinder made. The record has no backup of it."""
+    menu = in_the_start_menu(pc, DISCORD + r"\Discord.exe")
+    if record == "Cinder made one":
+        pc.record["takeover"].append({"kind": "shortcut", "path": str(menu).upper(), "backup": "", "created": True})
+    assert pc.look() == [str(menu)] and menu.read_text() == pc.exe
+    assert pc.saved() == {"start-menu.lnk": DISCORD + r"\Discord.exe"}
+    assert pc.look() == pc.look() == []
+
+
+@pytest.mark.parametrize("why", ["it opens something else", "alongside", "uninstalled", "nothing is taken over", "ptb"])
+def test_the_one_in_the_start_menu_stays(pc, monkeypatch, why):
+    menu = in_the_start_menu(pc, r"C:\Games\Other.exe" if why == "it opens something else" else DISCORD + r"\Discord.exe")
+    was = menu.read_text()
+    if why == "ptb":
+        monkeypatch.setattr(cinder, "CHANNEL", "ptb")
+    pc.record = {"alongside": dict(pc.record, mode="Alongside"), "uninstalled": {}, "nothing is taken over": dict(pc.record, takeover=[])}.get(why, pc.record)
+    assert pc.look() == [] and menu.read_text() == was and not pc.saved()
+
+
+def test_the_one_in_the_start_menu_is_never_made(pc):
+    assert pc.look() == [] and not (pc.home / "Programs").exists()
+
+
+def test_one_in_the_start_menu_that_was_taken_over_keeps_its_backup(pc):
+    menu = in_the_start_menu(pc, DISCORD + r"\Discord.exe")
+    pc.record["takeover"][1]["path"] = str(menu).upper()
+    assert cinder.taken_shortcuts(pc.record) == [(str(menu).upper(), str(pc.backups[0]))]      # (Windows' names have no case)
+    pc.record["takeover"][1]["path"] = str(menu)
+    assert pc.look() == [str(menu)] and list(pc.saved()) == ["shortcut-1.lnk"]
 
 
 def test_with_alongside_and_without_an_icon_nothing_is_written(pc):
