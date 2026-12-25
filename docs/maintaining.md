@@ -102,10 +102,7 @@ The check before a release (`tools/mapbehind.py`) says when a published Mac map 
 
 A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
 
-1. Make the maps again from the release's commit, for the builds below: `python tools/allmaps.py --root <a new folder>`, which puts them into `maps/` there, or `mappipeline.py build` or `fetch`. `finders.txt` beside the maps says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same. A map with an AI's fix in it ([ai-maps.md](ai-maps.md)) doesn't count either: the fix has to be in the release's finders first.
-   - **Linux maps need `cinder-scan`**, built from the same commit: `python tools/allmaps.py doctor --install` builds it (with Rust). Without it the
-     Python scan runs, which never looks for some functions, such as those for right-click menus and toasts. `checks.scanner` in the map has to
-     start with `cinder-scan`.
+1. Make the maps again from the release's commit, for the builds below: `python tools/allmaps.py --root <a new folder>`, which puts them into `maps/` there, or `mappipeline.py build` or `fetch`. Linux maps need a `cinder-scan` built from the same commit: `python tools/allmaps.py doctor` says whether it is there, and `doctor --install` builds it. `finders.txt` beside the maps says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same. A map with an AI's fix in it ([ai-maps.md](ai-maps.md)) doesn't count either: the fix has to be in the release's finders first.
 2. `python tools/release.py --dist DIST --maps https://cinder.inimi.dev/maps --new-maps <the folder with the maps>` compares them with the published ones. This is a dry run that reads the maps from that server. It says what would stop a draft, and ends with exit code 0 also then. `--maps` can name another address or a folder to try something out. `--draft` doesn't take it: a draft always looks at the maps users get.
 3. A map that says the same stays as it is, with its signature. Each one that differs is signed and published first, then the release.
 
@@ -278,8 +275,14 @@ the draft and the `/dl` upload are published by hand.
      version, and a one-line install on a test machine goes through.
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
      set `version`, `installer` and `systems` (only systems this release has files for) in `website/components/release.json`, and
-     read the install page. With the first Linux release, also take out of [install.md](install.md) that there is none yet: at the top of
-     "Linux", in step 1 under "Install", and at the top of "No terminal: cinder-setup.deb". Then publish the site
+     read the install page. With the first Linux release, also take out that there is none yet:
+     - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
+       come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
+     - [README.md](../README.md): "Linux and Mac come later" under "Install" and the Linux row of the table.
+     - [PROGRESS.md](../PROGRESS.md): the "Public release" row.
+     - `website/app/install/page.tsx`: "Mac and Linux come after it".
+
+     Then publish the site
      ([website/README.md](../website/README.md#a-new-cinder-release)).
 
 `make_manifest.py --flat` puts every file at the top of `out/`, each `url` its bare name. Cinder's releases don't
