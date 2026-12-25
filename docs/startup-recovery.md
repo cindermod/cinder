@@ -21,7 +21,8 @@ that you are typing, are off too: a notice in Discord names the ones you had tur
 
 ## The way out: Discord without Cinder, this once
 
-Quit Discord completely first, also in the tray. Else the command only brings the open one to the front.
+Quit Discord completely first, also in the tray. Else the command only brings the open one to the front (Windows), or says that
+Discord is still running (Linux).
 
 - **Windows:** press Windows+R and enter this. For PTB and Canary the folder is `Cinder\ptb\app` or `Cinder\canary\app`:
 
@@ -29,7 +30,16 @@ Quit Discord completely first, also in the tray. Else the command only brings th
   "%LOCALAPPDATA%\Cinder\app\Cinder.exe" --stock
   ```
 
-- **Linux:** `cinder --status` shows a line `Discord` with the path of Discord's own program. Start that file.
+- **Linux:** run this in a terminal, or `~/.local/bin/cinder --stock` if `cinder` isn't found:
+
+  ```
+  cinder --stock
+  ```
+
+  Your settings stay as they are, and Cinder's pages are missing from Discord's settings for this start. If you still see them there, your
+  Cinder is older than this command.
+
+  **If that doesn't open Discord,** start Discord's own program yourself. `cinder --status` shows its path in the line `Discord`.
   **If it says that Cinder isn't installed,** `linux.json` is probably damaged and there is no path to show. Then look in the folder
   of Discord's new app yourself: the program is `bin/discord-phoenix`, or `bin/DiscordDevelopment` in some builds. A copy that Cinder downloaded is in
   `~/.local/opt/cinder-phoenix`, unless you chose another folder with `--dir`. The lines `phoenix` and `phoenix_owned` in `install.conf`, in
@@ -45,8 +55,7 @@ Quit Discord completely first, also in the tray. Else the command only brings th
 | Linux | starts Cinder if you already used Discord's new app (Phoenix), also when the regular Discord is installed as well. Without the new app: the regular Discord opens if there is one, else Cinder. `--mode` changes it |
 
 That is for a first install: a later one keeps what was chosen before, also from the window. If you aren't sure, use the
-way for your system above: it works in both modes. On Linux it needs the path of Discord's own program, and
-`cinder --status` can't show that while `linux.json` is damaged.
+way for your system above: it works in both modes, on Linux also while `linux.json` is damaged. The next start with Cinder's shortcut is with Cinder again.
 
 To stay without Cinder, install it again with Alongside (in the Windows installer window, or `-Mode Alongside`; Linux: `--mode alongside`), or uninstall it. Both put the shortcut back.
 Your settings stay ([install.md](install.md#modes)).
@@ -85,7 +94,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **It crashes twice in a row with a new patch map** | Yes, with Cinder | "Cinder is getting ready". Cinder scans Discord itself, which can take a minute, and doesn't use that map again |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: "Cinder could not start", at every start until you install Cinder again |
-| **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
+| **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run, and `cinder --stock` still opens Discord without it. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
 | **Discord was open already, without Cinder,** for example because another program started it | The open one comes to the front | "Discord was open already, without Cinder", once for each time it runs. Quit Discord completely, also in the tray, then open it again |
 | **Others can open Cinder's data folder,** or it belongs to somebody else (only if you chose it with `CINDER_DATA_DIR`, or if it is a link) | Yes, without Cinder | The notice "Starting Discord without Cinder". `cinder --status` says what to do: make the folder private if only Cinder uses it, else choose another one. The normal folder is made private by itself |
 | **The data folder is a link to a folder that isn't there,** for example on a disk that isn't connected | Yes, without Cinder | The same notice. Connect the disk, or remove the link and install Cinder again |

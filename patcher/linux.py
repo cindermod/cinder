@@ -35,6 +35,7 @@ The `cinder` launcher:
   cinder --update      rebuild and reinstall from the checkout it was installed from
   cinder --uninstall   remove the launcher and menu entries (settings stay; --purge removes them)
   cinder --safe        start Discord with Cinder's plugins and themes off, this once (nothing saved changes)
+  cinder --stock       start Discord without Cinder, this once (nothing saved changes)
   cinder --retry       forget crashes at start and failed scans, then start Discord with Cinder
   cinder --update-now  a release install: check for a new Cinder now; it goes in at the next start
   cinder --updates M   a release install: auto (install new releases), notify (default) or off
@@ -1507,7 +1508,7 @@ if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
       --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
-      --safe) shift ;;
+      --safe | --stock) shift ;;
    esac
    tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
    [ -x "$bin" ] || [ -z "$package" ] || bin=$package   # Discord has deleted that build, and this script stays as it is
@@ -1515,6 +1516,13 @@ if [ -n "$advice" ]; then
    exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
 fi
 [ -d "$rt" ] || (umask 077 && mkdir -p "$rt") 2>/dev/null
+not_open() {{   # (linux.json can be damaged: this script still knows which Discord it is)
+   CINDER_DATA_DIR="$data" "$py" "$cli" --running --phoenix "$bin" </dev/null 2>/dev/null || return 0
+   echo "cinder: Discord is still running. Quit it completely, then try again." >&2
+   tell "Discord is still running" "$1"
+   exit 1
+}}
+without=
 case "${{1:-}}" in
    --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
@@ -1527,15 +1535,25 @@ case "${{1:-}}" in
    # over this script's own exec, until unlock. The crashes counted so far stay: another one now means without Cinder.
    --safe)
       shift
-      if CINDER_DATA_DIR="$data" "$py" "$cli" --running </dev/null 2>/dev/null; then
-         echo "cinder: Discord is still running. Quit it completely, then try again." >&2
-         tell "Discord is still running" "Quit it completely, then start it with plugins off again."
-         exit 1
-      fi
+      not_open "Quit it completely, then start it with plugins off again."
       rm -f "$rt/stock" "$rt/told"
       export CINDERLAUNCH_SAFE=asked ;;
+   # Discord without Cinder for this one start (stock, below). It changes no record, and nothing is checked or scanned first:
+   # it works with a damaged Cinder too, and the next start is as if this one had not been.
+   --stock)
+      shift
+      not_open "Quit it completely, then start it without Cinder again."
+      without=asked ;;
 esac
-# Discord without Cinder, by Cinder's choice (paused, a failed scan, crashes at start). Discord then
+# The lock of a start that gets Cinder ready (below) is this script's fd 9;
+# it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
+unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
+   [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
+   exec 9>&-
+   safe="${{CINDERLAUNCH_SAFE:-}}"
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_SAFE CINDERLAUNCH_CHECKED   # (this check was for this start only)
+}}
+# Discord without Cinder: asked for (--stock), or by Cinder's choice (paused, a failed scan, crashes at start). Discord then
 # points discord:// at itself; `linux.py --relink` points it back at this script while it starts,
 # so links keep coming here (and get Cinder again once Cinder can run).
 stock() {{
@@ -1551,6 +1569,13 @@ stock() {{
    exec "$bin" "$@"
 }}
 self="$(stat -Lc '%s %Y %i' "$0" 2>/dev/null)"
+if [ -n "$without" ]; then
+   if [ ! -x "$bin" ] && [ -z "$package" ]; then
+      echo "cinder: Discord is not in $bin any more. Run $cinder: it looks for Discord." >&2
+      tell "Discord wasn't found" "Start it with Cinder once: Cinder looks for it."
+   fi
+   stock "$@"
+fi
 # Cinder's own updates (linux_update.py): a release downloaded and asked for goes in now, before
 # Discord starts (then this script, rewritten, starts again); every 6 hours, or when the Updater page
 # asks, a check runs in the background. (9>&-: this script may be here again with the lock below, which is not for them.)
@@ -1595,14 +1620,7 @@ if [ -n "$official" ]; then   # the build Discord runs next, as linux_official.s
    next=$(LC_ALL=C sed -n '/{next}/{{s//\\1/p;q;}}' "$official/install-state/phoenix.toml" 2>/dev/null)
    want="$want|$next|$(stat -Lc '%s %Y %i' "$official/phoenix-$next/bin/discord-phoenix" 2>/dev/null)"
 fi
-# One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
-# it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
-unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
-   [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
-   exec 9>&-
-   safe="${{CINDERLAUNCH_SAFE:-}}"
-   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED CINDERLAUNCH_SAFE CINDERLAUNCH_CHECKED   # (this check was for this start only)
-}}
+# One start at a time gets Cinder ready (the check and the scan below).
 waited="${{CINDERLAUNCH_WAITED:-}}" ready=
 unset CINDERLAUNCH_WAITED
 if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
@@ -3521,7 +3539,7 @@ def main():
             return 0
         return exited(root, a.exited[0], rc, secs, safe=len(a.exited) > 3)
     if a.running:
-        ph = load_conf(root).get("phoenix")
+        ph = load_conf(root).get("phoenix") or a.phoenix
         return 0 if ph and discord_running(ph) else 1
     if a.write_launcher:
         conf = load_conf(root)

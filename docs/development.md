@@ -164,6 +164,7 @@ if Phoenix changes it.
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 | `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
+| `cinder --stock` | Start Discord without Cinder, this once. Quit Discord first. |
 
 ### Startup and recovery
 
