@@ -3,7 +3,9 @@ import contextlib
 import ctypes
 import os
 import re
+import shutil
 import stat
+import tempfile
 import uuid
 from ctypes import byref, c_int, c_long, c_uint32, c_void_p, c_wchar_p
 
@@ -98,6 +100,19 @@ def writable(path):
                 os.chmod(path, stat.S_IREAD)
 
 
+def put(new, path):
+    """The finished shortcut new takes the place of the one at path, as a whole: neither a full disk nor a power cut leaves half of it."""
+    with open(new, "r+b") as f:
+        os.fsync(f.fileno())
+    with writable(path):
+        os.replace(new, path)
+
+
+def _bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def known_folder(which):
     """One of the user's own folders (it can be redirected), or "" when Windows doesn't say."""
     try:
@@ -126,23 +141,36 @@ def open_app_again(home, where=None, read=read, write=move):
     """An update renames app to app.prev. When somebody clicks a shortcut while there is no app, Windows finds Cinder.exe in
     app.prev and writes that into the shortcut, which then opens nothing once app.prev is deleted. Each one in where (places())
     that opens exactly HOME's app.prev\\Cinder.exe opens app\\Cinder.exe again; no other is changed. Returns [(path, why)] for
-    those that still open app.prev."""
+    those that still open app.prev, or that can't be read now (in use, say) and so could: app.prev is not deleted then."""
     exe, prev = (os.path.join(home, folder, "Cinder.exe") for folder in ("app", "app.prev"))
     left = []
     for path in places() if where is None else where:
         if os.path.islink(path) or not os.path.isfile(path):
             continue
         try:
+            was = _bytes(path)
             if os.path.normcase(os.path.abspath(read(path)["target"])) != os.path.normcase(os.path.abspath(prev)):
                 continue
-        except OSError:     # (no shortcut, or it can't be read: nobody knows that it is one of these)
+        except OSError as e:
+            if os.path.isfile(path):    # (else it is gone since)
+                left.append((path, f"can't be read: {e}"))
             continue
         if not os.path.isfile(exe):
             left.append((path, f"{exe} is not there"))
             continue
+        new = None
         try:
-            with writable(path):
-                write(path, exe, os.path.dirname(exe))
+            fd, new = tempfile.mkstemp(dir=home, prefix="shortcut.", suffix=".tmp")     # (both uninstallers know this name)
+            os.close(fd)
+            shutil.copyfile(path, new)
+            write(new, exe, os.path.dirname(exe))
+            if _bytes(path) != was:     # (the user or Discord was there meanwhile)
+                raise OSError("it was changed meanwhile")
+            put(new, path)
         except OSError as e:
             left.append((path, str(e)))
+        finally:
+            if new and os.path.lexists(new):
+                with contextlib.suppress(OSError):
+                    os.remove(new)
     return left

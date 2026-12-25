@@ -366,9 +366,9 @@ def prev(tmp_path):
         Path(exe).write_text("")
 
     def write(path, target, workdir):
-        if locked(path):
-            raise PermissionError(13, "Access is denied")
-        p.wrote.append((path, target, workdir))
+        """Changes the copy it gets, never the icon itself."""
+        assert Path(path).parent == p.home and re.fullmatch(r"shortcut\.[0-9a-z_]{8}\.tmp", Path(path).name)
+        p.wrote.append((target, workdir))
         Path(path).write_text(target)
     p.icon = lambda name, target: (tmp_path / name).write_text(target) and str(tmp_path / name)
     p.go = lambda *where, **how: cinder.shortcut.open_app_again(str(p.home), where, **{"read": lambda path: {"target": Path(path).read_text()}, "write": write, **how})
@@ -380,7 +380,7 @@ def test_one_that_opens_the_cinder_from_before_an_update(prev, read_only):
     icon = prev.icon("Discord.lnk", prev.old.upper() if os.name == "nt" else prev.old)
     if read_only:
         os.chmod(icon, stat.S_IREAD)
-    assert prev.go(icon) == [] and prev.wrote == [(icon, prev.exe, os.path.dirname(prev.exe))] and locked(icon) == read_only
+    assert prev.go(icon) == [] and prev.wrote == [(prev.exe, os.path.dirname(prev.exe))] and locked(icon) == read_only
     assert prev.go(icon) == [] and len(prev.wrote) == 1
     os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
 
@@ -394,16 +394,49 @@ def test_every_other_one_stays(prev, tmp_path):
 
 def test_one_that_cannot_be_put_right_is_named(prev):
     """app.prev isn't deleted before these are right."""
-    bad, good, none = (prev.icon(f"{n}.lnk", prev.old) for n in ("bad", "good", "none"))
-    write = lambda path, *a: Path(path).write_text(a[0]) if path != bad else (_ for _ in ()).throw(OSError("made up"))  # noqa: E731
+    bad, good, none = (prev.icon(f"{n}.lnk", prev.old + end) for n, end in (("bad", " "), ("good", ""), ("none", "")))
+
+    def write(path, target, workdir):
+        """The disk is full for the first: half of it is written."""
+        half = Path(path).read_text().endswith(" ")
+        Path(path).write_text(target[:5] if half else target)
+        if half:
+            raise OSError("made up")
 
     def read(path):
         if path == none:
             raise OSError("no shortcut")
-        return {"target": Path(path).read_text()}
-    assert prev.go(bad, none, good, read=read, write=write) == [(bad, "made up")] and Path(good).read_text() == prev.exe
+        return {"target": Path(path).read_text().strip()}
+    assert prev.go(bad, none, good, read=read, write=write) == [(bad, "made up"), (none, "can't be read: no shortcut")]
+    assert Path(good).read_text() == prev.exe and Path(none).read_text() == prev.old and Path(bad).read_text() == prev.old + " "
+    assert sorted(os.listdir(prev.home)) == ["app", "app.prev"]
     os.remove(prev.exe)
-    assert prev.go(bad) == [(bad, f"{prev.exe} is not there")] and Path(bad).read_text() == prev.old
+    assert prev.go(bad, read=read) == [(bad, f"{prev.exe} is not there")] and Path(bad).read_text() == prev.old + " "
+
+
+def test_one_that_somebody_changes_meanwhile_stays(prev):
+    icon = prev.icon("Discord.lnk", prev.old)
+
+    def write(path, target, workdir):
+        Path(path).write_text(target)
+        Path(icon).write_text("the user's")
+    assert prev.go(icon, write=write) == [(icon, "it was changed meanwhile")] and Path(icon).read_text() == "the user's"
+    assert sorted(os.listdir(prev.home)) == ["app", "app.prev"]
+
+
+def test_one_that_goes_while_it_is_read(prev):
+    icon = prev.icon("Discord.lnk", prev.old)
+
+    def read(path):
+        os.remove(path)
+        raise OSError("gone")
+    assert prev.go(icon, read=read) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reason="a link needs a right of its own on Windows")
+def test_a_link_is_left_out(prev, tmp_path):
+    os.symlink(prev.icon("real.lnk", prev.old), tmp_path / "Discord.lnk")
+    assert prev.go(str(tmp_path / "Discord.lnk")) == [] and not prev.wrote
 
 
 def test_where_it_looks(monkeypatch):
