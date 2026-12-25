@@ -192,13 +192,18 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         child = { ...child, props: { ...child.props, "data-cinder-tip": tipProps["data-cinder-tip"] } };
     if (!(shown || forceOpen) || !shouldShow || text == null || text === "" || text === false) return child;
     const below = position === "bottom";
+    // As Discord's own tooltip: a one pixel edge (a box around the box: there are no borders).
     const bubble = C.h("div", {
         style: {
-            background: "#111214", color: "#dbdee1", fontSize: 14, fontWeight: 500, borderRadius: 4,
-            padding: "7px 12px", height: TIP_H,
+            background: "var(--border-normal, #111214)", borderRadius: 4, padding: 1, height: TIP_H,
             ...(below ? { marginTop: spacing } : { marginTop: -(TIP_H + spacing) }),
         },
-    }, text);
+    }, C.h("div", {
+        style: {
+            background: "var(--background-surface-high, #111214)", color: "var(--text-default, #dbdee1)", fontSize: 14, fontWeight: 500, borderRadius: 3,
+            padding: "6px 11px", height: TIP_H - 2,
+        },
+    }, text));
     const layer = C.h("div", { style: { display: "flex", justifyContent: "center", height: 0, width: 0, zIndex: 1000 } }, bubble);
     return C.h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } }, below ? [child, layer] : [layer, child]);
 }
@@ -321,7 +326,7 @@ export const Forms = {
 export const FormTitle = Forms.FormTitle, FormText = Forms.FormText, FormSection = Forms.FormSection, FormDivider = Forms.FormDivider;
 export function Checkbox({ value, onChange, disabled, children }) {
     return C.h("div", { style: { display: "flex", flexDirection: "row", gap: 8 }, onClick: disabled ? undefined : e => onChange?.(e, !value) },
-        C.h("div", { style: { width: 20, height: 20, borderRadius: 4, background: value ? "#5865f2" : "#4e5058", color: "#ffffff", textAlign: "center" } }, value ? "✓" : ""),
+        C.h("div", { style: { width: 20, height: 20, borderRadius: 4, background: value ? "var(--checkbox-background-selected-default, #5865f2)" : "var(--slider-track-background, #4e5058)", color: "#ffffff", textAlign: "center" } }, value ? "✓" : ""),
         children);
 }
 
@@ -335,13 +340,13 @@ export function Modal({ title, subtitle, actions = [], actionBarInput, notice, i
                     C.h("div", { style: { display: "flex", flexDirection: "column", width: "100%" } },
                         VcText({ size: "lg", weight: "bold", children: title }),
                         subtitle ? VcText({ size: "sm", style: { color: "var(--text-muted)" }, children: subtitle }) : null),
-                    C.h("div", { style: { color: "#b5bac1", padding: 4 }, onClick: () => onClose?.() }, "✕"),
+                    C.h("div", { style: { color: "var(--interactive-normal, #b5bac1)", padding: 4 }, onClick: () => onClose?.() }, "✕"),
                 ],
             }),
             input ? C.h("div", { style: { padding: "0 16px 8px 16px" } }, input) : null,
             ModalContent({
                 children: [
-                    notice ? C.h("div", { style: { background: notice.type === "critical" ? "#3d2629" : "#2b2d31", color: notice.type === "critical" ? "#f23f43" : undefined, padding: 8, borderRadius: 4 } }, notice.message) : null,
+                    notice ? C.h("div", { style: { background: notice.type === "critical" ? "var(--background-feedback-mod-critical, #3d2629)" : "var(--card-secondary-bg, #2b2d31)", color: notice.type === "critical" ? "var(--text-feedback-critical, #f23f43)" : undefined, padding: 8, borderRadius: 4 } }, notice.message) : null,
                     children,
                 ],
             }),
@@ -369,7 +374,7 @@ export function TabBar({ selectedItem, onItemSelect, children, style }) {
                 onClick: p.disabled ? undefined : () => onItemSelect?.(p.id),
             },
             C.h("div", { style: { color: selected ? "var(--header-primary, #f2f3f5)" : "var(--interactive-normal, #b5bac1)", fontWeight: 500 } }, p.children),
-            C.h("div", { style: { height: 2, borderRadius: 1, background: selected ? "#5865f2" : "#00000000" } }));
+            C.h("div", { style: { height: 2, borderRadius: 1, background: selected ? "var(--control-primary-background-default, #5865f2)" : "#00000000" } }));
         }));
 }
 TabBar.Item = function TabBarItem(props) { return { type: "cinder-tab", props }; };
@@ -387,17 +392,17 @@ export function Timestamp({ timestamp, compact, style }) {
 // SearchableSelect).
 function SelectBox({ label, placeholder, open, setOpen, disabled }) {
     return C.h("div", {
-        style: { display: "flex", flexDirection: "row", width: "100%", background: "#1e1f22", borderRadius: 4, padding: "8px 12px", gap: 8, color: label ? "var(--text-default, #dbdee1)" : "#80848e" },
+        style: { display: "flex", flexDirection: "row", width: "100%", background: "var(--background-mod-normal, #1e1f22)", borderRadius: 4, padding: "8px 12px", gap: 8, color: label ? "var(--text-default, #dbdee1)" : "var(--input-placeholder-text-default, #80848e)" },
         onClick: disabled ? undefined : () => setOpen(!open),
     }, C.h("div", { style: { width: "100%" } }, label ?? placeholder ?? "Select"), open ? "▴" : "▾");
 }
 function OptionList({ options, isSelected, pick, max }) {
-    return C.h("div", { style: { display: "flex", flexDirection: "column", background: "#2b2d31", borderRadius: 4, padding: 4 } },
+    return C.h("div", { style: { display: "flex", flexDirection: "column", background: "var(--card-secondary-bg, #2b2d31)", borderRadius: 4, padding: 4 } },
         options.slice(0, max).map(o => C.h("div", {
-            style: { padding: "6px 8px", borderRadius: 4, width: "100%", ...(isSelected(o) ? { background: "#404249", color: "#ffffff" } : {}) },
+            style: { padding: "6px 8px", borderRadius: 4, width: "100%", ...(isSelected(o) ? { background: "var(--interactive-background-selected, #404249)", color: "var(--interactive-text-active, #ffffff)" } : {}) },
             onClick: o.disabled ? undefined : () => pick(o),
         }, o.label)),
-        options.length > max ? C.h("div", { style: { padding: "4px 8px", color: "#80848e", fontSize: 12 } }, `${options.length - max} more: type to search`) : null);
+        options.length > max ? C.h("div", { style: { padding: "4px 8px", color: "var(--icon-muted, #80848e)", fontSize: 12 } }, `${options.length - max} more: type to search`) : null);
 }
 export function Select({ options = [], isSelected, select, serialize, placeholder, closeOnSelect = true, isDisabled, maxVisibleItems = 8 }) {
     const [open, setOpen] = C.useState(false);
