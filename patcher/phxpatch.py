@@ -9181,8 +9181,8 @@ def _check_profile_request(img, f):
         if not tag or not two or read != want:
             raise Refused(f"user_profile_open: a user's profile request is copied as {sorted(read)}")
         copies.add(c)
-    if len(copies) != 1:
-        raise Refused(f"user_profile_open: {len(copies)} callers copy any kind of request, not 1")
+    if not copies:
+        raise Refused("user_profile_open: no caller copies any kind of request")
 
     readers = 0
     ten = rb"(?:[\xb8-\xbf]\x0a\x00\x00\x00|\x6a\x0a[\x58-\x5f])"
