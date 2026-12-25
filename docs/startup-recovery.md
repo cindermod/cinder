@@ -113,6 +113,7 @@ This is the same on both systems.
 - **`settings.json` is there but can't be opened** (no permission, or another program holds it): nothing is wrong with the file, so no copy is made and nothing is written. Cinder uses its defaults for now, and its page says that saving is paused. Repair the permissions or close the other program: your settings are back within a few seconds, or at the next start.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
 - **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.
+- **Another file of Cinder's can't be written** (`datastore.json` with the plugins' data, `notification-log.json`): what is new stays in memory and is written as soon as it works again. Closing Discord before that loses it. `cindercore.log` says when it starts and when it works again.
 - **`settings.json` is a link** to a file somewhere else: it is read, but Cinder never writes to it. Changes aren't saved then, and the page says so.
 
 ## Where to look

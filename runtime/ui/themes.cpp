@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -27,6 +28,8 @@
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
+#include "core/no_throw.h"
+#include "core/platform.h"
 #include "core/hook_batch.h"
 extern std::wstring native_page_cinder_dir();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
@@ -74,6 +77,12 @@ uint32_t* g_screen = nullptr;    // the table resolved last, if it is one we may
 // Discord may have made its theme before the resolver was hooked: themes_first_frame looks once.
 enum Start { S_LOOK, S_REPAINT, S_DONE };
 std::atomic<int> g_start{S_LOOK};
+
+// What every colour theme file of the folder says, as it was read at the start or by Reload Themes. Turning a theme on or
+// off happens on Discord's UI thread, which must not wait for the disk.
+struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
+struct ThemeFile { ThemeInfo info; Compiled c; };
+std::vector<ThemeFile> g_files;
 
 // Every colour table we have written: its base and the values it had before.
 struct Patched { int base; std::vector<std::pair<int, uint32_t>> old; };
@@ -308,8 +317,6 @@ std::atomic<void (*)()> g_listeners[kListeners];
 
 // ------------------------------------------------------------------ theme files
 
-struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
-
 std::string utf8(const std::wstring& w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
     std::string s(n, '\0');
@@ -359,7 +366,7 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
 void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
-    nlohmann::json j = nlohmann::json::parse(text, nullptr, false, true);
+    nlohmann::json j = json_file(text, true);
     if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
@@ -468,6 +475,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         for (int depth = 0; depth < 8; depth++) {
             size_t p = v.find("var(");
             if (p == std::string::npos) break;
+            if (v.size() > 1000) return std::string();   // no colour, and many of these would take seconds
             size_t e = v.find(')', p);
             if (e == std::string::npos) break;
             std::string inner = v.substr(p + 4, e - p - 4), fallback;
@@ -515,9 +523,24 @@ void compose() {
     }
 }
 
-void load_all() {
-    std::vector<ThemeInfo> themes;
-    std::vector<Compiled> compiled;
+constexpr uintmax_t kMaxThemeBytes = 4 << 20;
+
+// Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
+void read_theme(const std::wstring& path, bool json, ThemeFile& t) {
+    std::error_code ec;
+    const std::filesystem::path p(wpath(path));
+    if (!std::filesystem::is_regular_file(p, ec)) { t.info.notes.push_back("not a file"); return; }   // (reading a pipe would never end)
+    const uintmax_t size = std::filesystem::file_size(p, ec);
+    if (!ec && size > kMaxThemeBytes) { t.info.notes.push_back("larger than 4 MB, not read"); return; }
+    std::ifstream f(p, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!f.is_open() || f.bad()) { t.info.notes.push_back("could not be read"); return; }
+    if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
+    if (json) load_json(text, t.info, t.c); else load_css(text, t.info, t.c);
+}
+
+std::vector<ThemeFile> read_files() {
+    std::vector<ThemeFile> files;
     std::wstring dir = themes_dir();
     if (!dir.empty()) CreateDirectoryW(dir.c_str(), nullptr);
     WIN32_FIND_DATAW fd;
@@ -528,34 +551,52 @@ void load_all() {
             std::wstring w = fd.cFileName;
             std::string file = utf8(w), ext = lower(file.substr(file.find_last_of('.') + 1));
             if (ext != "json" && ext != "css") continue;
-            std::ifstream f(wpath(dir + L"\\" + w), std::ios::binary);
-            std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
-            ThemeInfo info;
-            info.file = file;
-            info.name = file.substr(0, file.find_last_of('.'));
-            Compiled c;
-            if (ext == "json") load_json(text, info, c); else load_css(text, info, c);
-            themes.push_back(std::move(info));
-            compiled.push_back(std::move(c));
+            // A name that isn't valid text: Phoenix couldn't show it, and settings.json couldn't keep it.
+            if (utf8_repair(file) != file || file.find("\xEF\xBF\xBD") != std::string::npos) {
+                vp_log("themes: a file was left out, as its name isn't valid text");
+                continue;
+            }
+            ThemeFile t;
+            t.info.file = file;
+            t.info.name = file.substr(0, file.find_last_of('.'));
+            if (!cinder_no_throw("themes: a file", [&] { read_theme(dir + L"\\" + w, ext == "json", t); })) {
+                t.c = {};
+                t.info.notes = {"could not be read"};
+            }
+            files.push_back(std::move(t));
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    // Enabled themes in the order they were turned on; later ones win.
-    std::vector<std::string> on = enabled_list();
-    std::vector<std::pair<int, uint32_t>> over[kBases];
-    for (const std::string& f : on)
-        for (size_t i = 0; i < themes.size(); i++)
-            if (themes[i].file == f) {
-                themes[i].enabled = true;
-                if (cinder_safe_start()) continue;   // listed as on, but not drawn
-                for (int b = 0; b < kBases; b++) over[b].insert(over[b].end(), compiled[i].over[b].begin(), compiled[i].over[b].end());
-            }
-    std::sort(themes.begin(), themes.end(), [](const ThemeInfo& a, const ThemeInfo& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+    std::sort(files.begin(), files.end(), [](const ThemeFile& a, const ThemeFile& b) { return _stricmp(a.info.name.c_str(), b.info.name.c_str()) < 0; });
+    return files;
+}
+
+// Enabled themes in the order they were turned on; later ones win.
+void choose() {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_themes = std::move(themes);
-    for (int b = 0; b < kBases; b++) g_file_over[b] = std::move(over[b]);
+    const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
+    g_themes.clear();
+    for (const ThemeFile& f : g_files) {
+        g_themes.push_back(f.info);
+        g_themes.back().enabled = std::find(on.begin(), on.end(), f.info.file) != on.end();
+    }
+    for (auto& over : g_file_over) over.clear();
+    for (const std::string& name : on)
+        for (const ThemeFile& f : g_files)
+            if (f.info.file == name && !cinder_safe_start())   // (listed as on, but not drawn)
+                for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
     compose();
+}
+
+void load_all() {
+    static std::mutex one;   // (Reload Themes clicked twice)
+    std::lock_guard<std::mutex> only(one);
+    std::vector<ThemeFile> files = read_files();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_files = std::move(files);
+    }
+    choose();
 }
 
 // ------------------------------------------------------------------ writing tables
@@ -826,7 +867,17 @@ void themes_on_colours(void (*fn)()) {
 }
 
 void themes_reload() {
-    if (g_ready) load_all();
+    if (!g_ready) return;
+    plat::start_thread(1 << 20, [] {
+        load_all();
+        if (!modal_run_ui([](const void*, void* app, void*) { themes_apply(app); })) {   // (as in themes_set_plugin_colors)
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_builtins_done) patch_builtins();
+            for (auto& [t, p] : g_tables) patch_table(t, p.base);
+            g_look = true;
+        }
+        native_page_request_redraw();
+    });
 }
 
 void themes_first_frame(void* app) {
@@ -923,7 +974,7 @@ void themes_set_enabled(const std::string& file, bool on) {
     nlohmann::json arr = nlohmann::json::array();
     for (auto& f : list) arr.push_back(f);
     cinder_setting_set("Cinder", "enabledThemes", arr);
-    load_all();
+    choose();
 }
 
 // ------------------------------------------------------------------ plugin colours (ClientTheme)

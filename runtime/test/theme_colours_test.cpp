@@ -56,7 +56,9 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) { g_d
 MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 static std::vector<std::function<void(const void*, void*, void*)>> g_queue;
-bool modal_run_ui(std::function<void(const void*, void*, void*)> fn) { g_queue.push_back(std::move(fn)); return true; }
+static bool g_no_ui = false;   // no way to the UI thread
+bool modal_run_ui(std::function<void(const void*, void*, void*)> fn) { if (!g_no_ui) g_queue.push_back(std::move(fn)); return !g_no_ui; }
+void plat::start_thread(size_t, std::function<void()> fn) { fn(); }
 
 // ---- the test
 constexpr int kColor = 7, kBorder = 59, kText = 199;   // some colours' places
@@ -135,6 +137,14 @@ int main() {
             check(seen("text-default") == own(1, kText) && g_told == told + 3, "and out");
             themes_look(nullptr);
         }
+
+    reset("Reload Themes without a way to the UI thread", false, true);
+    themes_init(nullptr); discord(); frame(); frame();
+    check(seen("a-007") == kMine, "(coloured)");
+    g_plugin_over.clear();   // as a theme file that is gone
+    g_no_ui = true; themes_reload(); g_no_ui = false;
+    themes_look(&g_app);
+    check(seen("a-007") == own(3, kColor), "with the next frame all the same");
 
     for (bool gradient : {false, true}) {
         reset("the tables lie elsewhere", gradient, true);

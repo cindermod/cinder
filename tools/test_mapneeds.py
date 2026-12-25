@@ -344,6 +344,17 @@ def test_the_new_design_of_the_notice_bar(allow):
     assert "notices" in mn.missing(m)
 
 
+def test_a_switch_without_discords_row(allow):
+    old, new = "ui_switch_row", "ui_child_switch"
+    m = a_map(channel="canary")
+    head = m["symbols"].pop(old)
+    assert {"pages", "plugins"} <= set(mn.missing(m))                            # neither
+    m["symbols"][new] = head
+    assert mn.missing(m)["pages"].names == [f"{new} (no released Cinder takes it yet)"]
+    m["symbols"][old] = head
+    assert mn.missing(m) == {}
+
+
 @pytest.mark.parametrize("field, value, said", [
     ("ui_button_size", 0x408, "0x408 is more than the 0x400 the runtime has room for, so the runtime has to change"), ("ui_switch_size", 0x281, "more than the 0x280"),
     ("ui_select_size", 0x4a8, "more than the 0x4a0"), ("ui_switch_inner", 0x201, "more than the 0x200"), ("ui_select_option_size", 0x1008, "more than the 0x1000"),

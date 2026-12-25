@@ -195,8 +195,9 @@ export function ModalRoot({ children, size = ModalSize.SMALL, style }) {
     return C.h("div", {
         style: {
             display: "flex", flexDirection: "column", background: WINDOW_BG,
-            // In a low window the header and footer stay, and ModalContent gets less room and scrolls.
-            maxHeight: "100vh", overflow: "hidden",
+            // In a low window the header and footer stay, and ModalContent gets less room and scrolls, also inside a box
+            // of its own (cinder/ui.js giveWay). Where that isn't enough, or there is none, the whole window scrolls.
+            maxHeight: "100vh", overflowY: "auto",
             color: "var(--text-normal, #dbdee1)", borderRadius: 8, ...(width ? { width } : {}), ...style,
         },
     }, children);

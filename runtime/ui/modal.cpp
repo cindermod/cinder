@@ -570,7 +570,7 @@ NotifyFn g_notify = nullptr;
 // - Cinder's own page or modal (native_page_request_page_redraw): App::notify on the view it is
 //   drawn in: a Cinder modal's own view and the Workspace around it, else the settings view.
 //   Phoenix's other views are reused.
-// - The chat bar's plugin elements (modal_redraw_pane): the chat pane.
+// - The chat bar's plugin elements (modal_redraw_pane): the chat pane; the server list's (modal_redraw_rail): its view.
 // - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
 // - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
 //   field request_frame_force), as on macOS (platform/mac/frame_mac.mm).
@@ -586,6 +586,8 @@ int64_t g_force_off = -1;
 RedrawPlan g_redraw;
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
+std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
+std::atomic<bool> g_rail_due{false};
 constexpr int kMaxFields = 64;
 uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
 int g_nfields = 0;
@@ -737,6 +739,7 @@ void frame_hook(void* self, void* opts) {
         if (f.page) notify_drawer(app);
         if (f.front) notify_front(app);
         if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
+        if (g_rail_due.exchange(false)) notify_id(app, g_rail.load(std::memory_order_relaxed));
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
         if (f.window) kind = 3;
         else g_redraw_asked = true;
@@ -964,6 +967,18 @@ void modal_redraw_note_pane(void* cx) {
     uint64_t id;
     memcpy(&id, (const uint8_t*)cx + 8, 8);
     g_pane.store(id, std::memory_order_relaxed);
+}
+// The same two for the plugins' part of the server list, which a forced frame draws as it was (platform/linux/rail_heights.cpp).
+bool modal_redraw_rail() {
+    if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_rail.load(std::memory_order_relaxed)) return false;
+    g_rail_due = true;
+    modal_redraw_any();
+    return true;
+}
+void modal_redraw_note_rail(const void* cx) {
+    uint64_t id;
+    memcpy(&id, (const uint8_t*)cx + 8, 8);
+    g_rail.store(id, std::memory_order_relaxed);
 }
 // A text field Cinder made (UI thread): typing in it redraws the view that draws it.
 void modal_redraw_watch_field(const void* entity) {

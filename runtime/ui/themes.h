@@ -37,7 +37,7 @@ void themes_on_colours(void (*fn)());
 // core/header_color.h their value with every change of theme, and returns their names for the log.
 std::string themes_header_color(uint32_t rgba);
 
-// Re-reads the theme files and the enabled list (no colours change until themes_apply).
+// Re-reads the theme files and the enabled list on a thread of its own, and then applies them.
 void themes_reload();
 // Writes the current overrides into every known colour table and repaints. UI thread only, outside
 // a frame (a click or switch callback), with Phoenix's App*.
