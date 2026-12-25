@@ -123,6 +123,7 @@ CRASH_LIMIT = linux_crash.CRASH_LIMIT
 FAIL_LIMIT = 2
 STATE = "launcher-state.json"   # {"crashes": {stamp: {"count"}}, "failed": {stamp: {"count", "why"}}, "trial": linux_crash.py}
 STOCK = "stock"                 # <data>/runtime/stock: "stamp\nwhy\n", read by the shell launcher
+SCAN_FAILED = "The scan failed on this Discord build"   # how that why begins after a failed scan (else it is about crashes)
 RUST_PANIC = 101                # a Rust panic's exit status (Phoenix is Rust)
 CRASH_SIGNALS = (4, 5, 6, 7, 8, 11, 31)   # SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSYS
 KILL_SIGNALS = (1, 2, 9, 15)              # SIGHUP, SIGINT, SIGKILL, SIGTERM: ended from outside
@@ -891,6 +892,7 @@ def read_scan(out, errs):
     return m, errors
 
 
+FROM_MAP, FROM_SCAN = "Cinder used the signed patch map", "Cinder scanned this Discord build itself"   # (linux_report.py reads them)
 NO_MAP = "experimental: no signed patch map for it"
 STALE_USED = "It is older than this Cinder"   # (doctor warns about it)
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
@@ -929,14 +931,14 @@ def signed_map(phoenix, exe_sha, root, to_use=True, **kw):
     for w in why:
         log(f"patch map refused: {w}")
     if found is None:
-        PATCH_SOURCE[:] = [f"Cinder scanned this Discord build itself ({NO_MAP})"]
+        PATCH_SOURCE[:] = [f"{FROM_SCAN} ({NO_MAP})"]
         return None
     if not to_use:
         return found
     lacks = len(mapapply.not_looked_for(found))
     log(f"the signed patch map {where} ({found.get('status')}) is older than this Cinder: it lacks {lacks} functions"
         if lacks else f"using the signed patch map {where} ({found.get('status')}); no scan")
-    PATCH_SOURCE[:] = [f"Cinder used the signed patch map for this Discord build ({found.get('status')})"]
+    PATCH_SOURCE[:] = [f"{FROM_MAP} for this Discord build ({found.get('status')})"]
     return found
 
 
@@ -982,7 +984,7 @@ def scan_due(hit, runnable):
 
 def map_line(hit, runnable, how):
     """PATCH_SOURCE for a signed map's entry. For a stale map also why no scan took its place."""
-    line, n = f"Cinder used the signed patch map for this Discord build ({how})", len(hit.get("not_looked_for") or ())
+    line, n = f"{FROM_MAP} for this Discord build ({how})", len(hit.get("not_looked_for") or ())
     if not n:
         return line
     why = "CINDER_MAP_URL named the map to use" if hit.get("chosen") else \
@@ -1068,7 +1070,7 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
                 report.miss(name, why.get(name, "not in this Discord build"), optional=name in optional)
         report.done()
         PATCH_SOURCE[:] = [map_line(hit, runnable, "saved earlier") if hit.get("patch_map") else
-                           f"Cinder scanned this Discord build itself ({hit.get('why_scan', NO_MAP)}; saved earlier)"]
+                           f"{FROM_SCAN} ({hit.get('why_scan', NO_MAP)}; saved earlier)"]
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
 
@@ -1118,7 +1120,7 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
         return entry["map"], entry["errors"]
     why_scan = "its signed patch map is not used any more" if not maps else \
         "its signed patch map is older than this Cinder" if entry else NO_MAP
-    PATCH_SOURCE[:] = [f"Cinder scanned this Discord build itself ({why_scan})"]
+    PATCH_SOURCE[:] = [f"{FROM_SCAN} ({why_scan})"]
     optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
     syms = m["symbols"]
     for name in names:   # each found one has had its hit line; this only guards the list's totals
@@ -1429,7 +1431,7 @@ def scan_failed(root, key, why):
     st["crashes"] = {k: v for k, v in st["crashes"].items() if k == key}
     save_state(root, st)
     if n >= FAIL_LIMIT:
-        write_stock(root, key, f"The scan failed on this Discord build ({why})")
+        write_stock(root, key, f"{SCAN_FAILED} ({why})")
     return n
 
 
@@ -2783,7 +2785,7 @@ APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "patc
             "patcher/linux_official.py", "patcher/linux_start.py", "libcinder.so", MODULE_LIST)   # (what linux.py starts with; the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_crash linux_desktop linux_discord linux_maps linux_needs linux_official linux_start linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_crash linux_desktop linux_discord linux_maps linux_needs linux_official linux_report linux_start linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "map-refused", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "open-without", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
@@ -3365,6 +3367,7 @@ def doctor_helpers():
 
 def share_report(root):
     """Read-only checks. Avoid status and doctor, which print paths and logs and run helpers."""
+    import linux_report
     from support_report import read_record, render
 
     def found(path):
@@ -3385,7 +3388,8 @@ def share_report(root):
     version = conf.get("version") or record.get("version")
     if isinstance(version, str) and version.endswith(" (dev)"):
         version = version[:-6]
-    return render(root, "Linux", checks=checks, version=version, build=record.get("discord_build"))
+    return render(root, "Linux", checks=checks, version=version, build=record.get("discord_build"),
+                  facts=linux_report.facts(root, conf, sys.modules[__name__]))
 
 
 def new_discord(root):

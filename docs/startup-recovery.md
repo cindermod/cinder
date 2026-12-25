@@ -127,6 +127,9 @@ This is the same on both systems.
 | What Cinder did inside Discord | `cindercore.log` | `cindercore.log`, `health.json` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
 
+On Linux the summary also says if Discord starts with Cinder, and if not, why: crashes, a failed scan, a pause for this Discord, or that
+Cinder isn't ready for it. Of your system it names only the kind of processor, the distribution, the desktop, X11 or Wayland, and the glibc version.
+
 The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 in a row)", on Windows "2 of 2",
 or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it usually couldn't be written: look at the disk and the folder's permissions first.
 

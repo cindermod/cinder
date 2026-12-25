@@ -20,6 +20,39 @@ _ARCH = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "ar
 _VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8}(?:\+[0-9a-f]{7,40}(?:-dirty)?)?")
 _DISCORD = re.compile(r"(?:phoenix-)?([0-9]{1,3}\.[0-9]{1,3}\.(?:[0-9]{1,9}|[0-9]{14}\.[0-9]{1,6}))")
 _LIMIT = 1024 * 1024
+# os-release's ID, and the names in XDG_CURRENT_DESKTOP: anything else is "other", since people can write what they like there.
+DISTROS = {
+    "almalinux": "AlmaLinux", "alpine": "Alpine", "arch": "Arch Linux", "artix": "Artix", "aurora": "Aurora", "bazzite": "Bazzite",
+    "bluefin": "Bluefin", "cachyos": "CachyOS", "centos": "CentOS", "debian": "Debian", "deepin": "deepin", "devuan": "Devuan",
+    "elementary": "elementary OS", "endeavouros": "EndeavourOS", "fedora": "Fedora", "garuda": "Garuda", "gentoo": "Gentoo",
+    "kali": "Kali", "linuxmint": "Linux Mint", "mageia": "Mageia", "manjaro": "Manjaro", "neon": "KDE neon", "nixos": "NixOS",
+    "nobara": "Nobara", "opensuse-leap": "openSUSE Leap", "opensuse-slowroll": "openSUSE Slowroll",
+    "opensuse-tumbleweed": "openSUSE Tumbleweed", "pop": "Pop!_OS", "rhel": "RHEL", "rocky": "Rocky Linux", "slackware": "Slackware",
+    "solus": "Solus", "steamos": "SteamOS", "tuxedo": "TUXEDO OS", "ubuntu": "Ubuntu", "ultramarine": "Ultramarine",
+    "void": "Void", "zorin": "Zorin OS"}
+DESKTOPS = {
+    "budgie": "Budgie", "cinnamon": "Cinnamon", "cosmic": "COSMIC", "dde": "Deepin", "deepin": "Deepin", "enlightenment": "Enlightenment",
+    "gamescope": "Gamescope", "gnome": "GNOME", "hyprland": "Hyprland", "i3": "i3", "kde": "KDE Plasma", "labwc": "labwc", "lxde": "LXDE",
+    "lxqt": "LXQt", "mate": "MATE", "niri": "niri", "pantheon": "Pantheon", "river": "river", "sway": "Sway", "unity": "Unity",
+    "wayfire": "Wayfire", "x-cinnamon": "Cinnamon", "xfce": "Xfce"}
+
+
+def _words(*words):
+    return "|".join(map(re.escape, words))
+
+
+# The lines that only the Linux report has (linux_report.py), and all that each of them can say. Anything else is "unknown".
+LINUX_FACTS = {
+    "Starts with Cinder": _words("yes", "no (crashes)", "no (failed scan)", "no (paused for this Discord)", "no (files are missing)",
+                                 "no (its data folder can't be used)", "no (not ready for this Discord yet)"),
+    "Crashes in a row": "[0-9]{1,3}",
+    "Symbols": "(?:signed map|own scan)(?:, cached)?(?:, older than this Cinder)?",
+    "This Discord ends": "never|it has ended|today|in a day|in [0-9]{1,3} days",
+    "Session": "x11|wayland|other",
+    "glibc": r"[0-9]{1,2}\.[0-9]{1,3}",
+    "Distribution": _words("other", *DISTROS.values()),
+    "Desktop": _words("other", *DESKTOPS.values()),
+}
 
 
 def read_record(root, filename, *, default=None):
@@ -72,14 +105,20 @@ def _update_failure(error):
     return result
 
 
-def render(root, system, *, checks, version=None, build=None, runtime_root=None):
-    """No arbitrary keys or values from a caller, configuration or exception text."""
+def render(root, system, *, checks, version=None, build=None, runtime_root=None, facts=None):
+    """No arbitrary keys or values from a caller, configuration or exception text.
+    facts: linux_report.py's answers; without them there is not a line about them."""
     system = system if system in ("Windows", "Linux", "macOS") else "unknown"
     arch = _ARCH.get(platform.machine().lower(), "unknown")
     if not isinstance(version, str) or not _VERSION.fullmatch(version):
         version = "unknown"
     lines = ["Cinder support report", f"System: {system} ({arch})", f"Cinder: {version}",
              f"Discord: {_discord(build)}"]
+    for name, words in LINUX_FACTS.items():
+        value = (facts or {}).get(name)
+        if value is not None:
+            known = isinstance(value, str) and re.fullmatch(words, value)
+            lines.append(f"{name}: {value if known else 'unknown'}")
     for name in _CHECKS:
         if name in checks:
             value = checks[name]
