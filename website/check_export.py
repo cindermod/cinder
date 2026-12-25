@@ -13,10 +13,15 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
 RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
-DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
+LINKS = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))
+DISCORD = LINKS['discord']
 
 
 LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
+CONTRIBUTING_LINKS = {'https://github.com/cindermod/cinder/' + page for page in (
+    'issues', 'issues/new/choose', 'discussions/categories/ideas', 'discussions/categories/show-and-tell',
+    'blob/develop/CONTRIBUTING.md', 'blob/develop/CODE_OF_CONDUCT.md', 'blob/develop/AGENTS.md',
+    'blob/develop/PROGRESS.md')}
 PRIVACY_LINKS = {
     'https://www.cloudflare.com/privacypolicy/', 'https://discord.com/privacy',
     'https://github.com/cindermod/cinder#privacy',
@@ -145,6 +150,19 @@ def is_docs_link(link):
     return link in (repo + 'issues', 'https://discord.com/developers/docs/events/gateway-events')
 
 
+def check_menu(page, text):
+    """The plugin reference belongs to Developers: that entry is marked on its pages, and the footer leads there."""
+    menu, footer = (''.join(re.findall(rf'(?s)<{tag}\b.*?</{tag}>', text)[:1]) for tag in ('nav', 'footer'))
+    entry = re.search(r'<a\b[^>]*href="/developers"[^>]*>', menu)
+    if 'href="/docs"' in menu or not entry:
+        raise ValueError(f'{page}: the menu needs Developers and no entry for the docs')
+    inside = page in ('learn.html', 'developers.html', 'docs.html') or page.startswith(('dev-', 'docs-'))
+    if ('aria-current=' in entry[0]) != inside:
+        raise ValueError(f'{page}: Developers is {"not " * inside}marked in the menu')
+    if 'href="/docs"' not in footer or page == 'developers.html' and text.count('href="/docs"') < 2:
+        raise ValueError(f'{page}: no link to the plugin reference')
+
+
 def check_preview(preview=False):
     if f"/{RELEASE['version']}/" not in RELEASE['installer']:
         raise ValueError('release.json: the installer has another version')
@@ -161,10 +179,11 @@ def check_preview(preview=False):
         pages[page.name] = parser
         check_release(page.name, page.read_text(encoding='utf-8'), RELEASE)
         check_systems(page.name, page.read_text(encoding='utf-8'), RELEASE)
+        check_menu(page.name, page.read_text(encoding='utf-8'))
         if parser.placeholders and not preview:
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
-                'security.html','privacy.html','guide.html','builds.html','docs.html','learn.html'}
+                'contributing.html','security.html','privacy.html','guide.html','builds.html','docs.html','learn.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
@@ -202,6 +221,8 @@ def check_preview(preview=False):
                 if name.startswith('docs') and is_docs_link(link):
                     continue
                 if name == 'learn.html' and link in LEARN_LINKS:
+                    continue
+                if name == 'contributing.html' and (link in CONTRIBUTING_LINKS or link and link == LINKS['board']):
                     continue
                 if name == 'project.html' and target.scheme == 'https' and target.netloc in (
                         'github.com', 'inimi.dev', 'soulthread.dev'):

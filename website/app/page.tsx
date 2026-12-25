@@ -147,6 +147,9 @@ export default function Home() {
             Join the Discord
           </a>
         </div>
+        <p className="help">
+          Cinder grows with the people who use it. <a href="/contributing">Help us make it better</a>
+        </p>
       </section>
     </>
   );

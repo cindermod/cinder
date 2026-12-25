@@ -29,6 +29,9 @@ export default function DocsMenu({ pages, current, sections }: Props) {
 
   return (
     <aside className="docs-side">
+      <a className="docs-back" href="/developers">
+        ← Developers
+      </a>
       <form
         role="search"
         onSubmit={(event) => {
