@@ -7,6 +7,7 @@ import keep_in_folder  # noqa: F401  (first: the code under test works out its p
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types, unittest
+from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -1508,7 +1509,7 @@ def test_choose_phoenix_among_several():
             assert got == os.path.join(os.path.realpath(h.home), want), (how, got, want)
 
 
-def run_main(*argv):
+def run_main(*argv) -> Any:
     """linux.main() with these arguments; an exec is caught and returned as ("exec", file, args, env)."""
     saved_argv, saved_exec = sys.argv, os.execvpe
     def fake_exec(file, args, env):

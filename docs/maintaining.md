@@ -152,10 +152,15 @@ the draft and the `/dl` upload are published by hand.
      `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
      `.dmg` is not a release asset).
    - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
-     floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
+     floor and without debug data; `--collect` refuses any other `libcinder.so`, and one that needs a library
+     which Discord doesn't need itself) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
-     Gives `cinder-linux-x86_64.tar.gz`. GitHub's `before-release` workflow does the same when it is started by hand
-     on main (Actions, before-release, Run workflow) and keeps the file for one day:
+     Build both from the commit you are on: `--collect` compares what they say they were built from.
+     Gives `cinder-linux-x86_64.tar.gz` and `libcinder.so.debug`, which is needed to read the addresses in
+     crash reports of this release ([how](building.md#the-release-build-and-reading-an-address-in-a-crash-report)). Nobody
+     installs it, but copy it along: `release.py` puts it on the GitHub release, and a draft stops without it.
+     GitHub's `before-release` workflow does the same when it is started by hand
+     on main (Actions, before-release, Run workflow) and keeps the files for one day:
      `gh run download <run id> -n unsigned-linux` (the run of the commit the other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
@@ -180,7 +185,7 @@ the draft and the `/dl` upload are published by hand.
 
    It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
    and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
-   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
+   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, with `libcinder.so.debug` and `SHA256SUMS`),
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything; or your own text, see below) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
@@ -200,12 +205,16 @@ the draft and the `/dl` upload are published by hand.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
-     in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
-     installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
+     in the Linux bundle, the text inside the bundle's `libcinder.so`, `version.txt` (RCDATA 2) in
+     `CinderInstaller-windows-x86_64.exe`, and the installer app's `CFBundleShortVersionString` on macOS. The bundle's
+     `cinder-scan` must be built from this commit's `scanner/`. A build from another commit or with
      uncommitted changes has to be built again;
    - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
      ([before a release](#before-a-release)). Stop when one is behind: it has to be signed and published
      before the release;
+   - the bundle's own `cinder-scan` finds everything in a real Discord. On Linux, with the `bin/discord-phoenix` of each build in
+     `scanner/tests/golden/` that you have (the tests on GitHub can't do this, because Discord's files never go there):
+     `sh scanner/tests/golden.sh <the unpacked bundle>/cinder-scan <discord-phoenix>...` says `same` for each;
    - the notes read well. The signing fixes those in the update notice. The ones on the draft can still be edited;
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from

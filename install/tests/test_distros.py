@@ -1,6 +1,6 @@
 """What the distribution tests (distros/run.sh) put into a container: releases that are really signed, one that can't run anywhere,
 and a server that answers for Cinder's and Discord's. The containers themselves need docker and time: docs/building.md.
-Needs openssl, a C compiler and objdump.  python3 -m pytest install/tests/test_distros.py
+Needs openssl and a C compiler.  python3 -m pytest install/tests/test_distros.py
 """
 import hashlib
 import http.client
@@ -27,8 +27,8 @@ LIBRARY = b"\x7fELF" + b"\0GLIBC_2.35\0GLIBC_2.4\0"
 
 @pytest.fixture(scope="module")
 def made(tmp_path_factory):
-    if sys.platform != "linux" or not (shutil.which("openssl") and shutil.which("cc") and shutil.which("objdump")):
-        pytest.skip("needs Linux with openssl, cc and objdump")
+    if sys.platform != "linux" or not (shutil.which("openssl") and shutil.which("cc")):
+        pytest.skip("needs Linux with openssl and cc")
     d = tmp_path_factory.mktemp("distros")
     with tarfile.open(d / "bundle.tar.gz", "w:gz") as t:
         for name, data in (("libcinder.so", LIBRARY), ("cinder-scan", b"\x7fELF scan"), ("patcher/updater.py", b"# the real key"),

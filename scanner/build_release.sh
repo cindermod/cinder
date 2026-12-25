@@ -16,6 +16,7 @@ mkdir -p out
   mkdir -p /work && cd /src && tar --exclude=./target --exclude=./out -cf - . | tar -C /work -xf -
   cd /work
   cargo build --release --locked --target x86_64-unknown-linux-musl -q
+  target/x86_64-unknown-linux-musl/release/cinder-scan --version   # it runs
   cp target/x86_64-unknown-linux-musl/release/cinder-scan /dst/cinder-scan
   chown "'"$(id -u):$(id -g)"'" /dst/cinder-scan'
 # Static: no interpreter, no shared libraries.

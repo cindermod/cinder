@@ -31,8 +31,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-sys.path[:0] = [str(HERE.parent), str(REPO / "install"), str(REPO / "runtime" / "tools")]
-import check_linux_abi  # noqa: E402
+sys.path[:0] = [str(HERE.parent), str(REPO / "install")]
 import make_fixtures  # noqa: E402
 import make_manifest  # noqa: E402
 import sign_release  # noqa: E402
@@ -69,10 +68,9 @@ def discords(out):
     """The stand-ins for Discord's packages. Returns {build: {url, sha256, size}} for compat.json."""
     program = out / "standin"
     subprocess.run([os.environ.get("CC", "cc"), "-O1", "-Wall", "-o", str(program), str(HERE / "standin.c")], check=True)
-    new = check_linux_abi.too_new(str(program))
-    if new:
-        raise SystemExit(f"the stand-in for Discord needs {', '.join(new)}, which the older distributions don't have: use an older compiler")
     elf, found = program.read_bytes(), {}
+    if any(int(minor) > 35 for minor in re.findall(rb"\0GLIBC_2\.(\d+)(?=[\0.])", elf)):
+        raise SystemExit("the stand-in for Discord needs a newer glibc than Ubuntu 22.04 has: use an older compiler")
     program.unlink()
     for build in (OLD_DISCORD, NEW_DISCORD):
         files = make_fixtures.phoenix_files("linux-x86_64", build)

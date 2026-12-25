@@ -63,6 +63,53 @@ static void helper(const char* self, const char* flag, const char* app, bool for
     run(argv, fork_exec);
 }
 
+static void write(const std::string& p, const char* text) {
+    if (FILE* f = fopen(p.c_str(), "w")) { fputs(text, f); fclose(f); }
+}
+
+// This program as the Phoenix of Discord's own package, <dir>/discord/phoenix-2.0.1/bin/discord-phoenix (the script
+// puts it there). relaunch_test.sh also makes: the build 2.0.2 beside it, the package's launcher usr/share/discord/discord
+// with its launcher.conf, and usr/bin/discord, a link to that.
+static int official(const std::string& dir) {
+    char self[4096] = {};
+    readlink("/proc/self/exe", self, sizeof self - 1);
+    std::string launcher = getenv("CINDER_LAUNCHER"), root = dir + "/discord", settings = root + "/launcher_settings.toml";
+    std::string next = root + "/phoenix-2.0.2/bin/discord-phoenix", package = dir + "/usr/bin/discord";
+    CHECK(std::string(self) == root + "/phoenix-2.0.1/bin/discord-phoenix");
+    for (bool fork_exec : {false, true}) {
+        // What the helper is told to start, given <app> and one more argument.
+        auto starts = [&](const std::string& app, const char* arg = nullptr) {
+            unlink((dir + "/helper").c_str());
+            char* a[] = {self, (char*)"--phoenix-linux-relaunch", (char*)"1", (char*)app.c_str(), (char*)"1", (char*)arg, nullptr};
+            run(a, fork_exec);
+            return slurp(dir + "/helper");
+        };
+        write(settings, "channel = \"stable\"\ndistribution = \"phoenix\"\n");
+        CHECK(starts(self) == launcher + "\n");
+        CHECK(starts(next) == launcher + "\n");      // restart to the update
+        CHECK(starts(package) == launcher + "\n");   // the same through the package's launcher
+        CHECK(starts(package, "--distribution=phoenix") == launcher + "\n");
+        CHECK(starts(package, "--distribution=electron") == package + "\n");   // back to the regular app: not Cinder's
+        CHECK(starts("/bin/true") == "/bin/true\n");
+        CHECK(starts(root + "/phoenix-crash") == root + "/phoenix-crash\n");   // (no build)
+        CHECK(starts(dir + "/gone") == dir + "/gone\n");
+        write(settings, "distribution = \"electron\"\n");
+        CHECK(starts(package) == package + "\n");
+        CHECK(starts(next) == launcher + "\n");
+        write(settings, "distribution = 'phoenix'");
+        CHECK(starts(package) == launcher + "\n");
+        unlink(settings.c_str());   // no choice made: the package's launcher runs the regular app
+        CHECK(starts(package) == package + "\n");
+        // Without install-state it isn't Discord's folder: only this program itself, as anywhere else.
+        rename((root + "/install-state").c_str(), (root + "/other").c_str());
+        CHECK(starts(next) == next + "\n");
+        CHECK(starts(self) == launcher + "\n");
+        rename((root + "/other").c_str(), (root + "/install-state").c_str());
+    }
+    printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 3 && (strcmp(argv[1], "--phoenix-linux-relaunch") == 0 || strcmp(argv[1], "--other") == 0)) {
         FILE* f = fopen((std::string(getenv("MARK_DIR")) + "/helper").c_str(), "a");   // the helper's <app>
@@ -77,6 +124,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     std::string dir = getenv("MARK_DIR");
+    if (argc > 1 && strcmp(argv[1], "--official") == 0) return official(dir);
     char self[4096] = {};
     readlink("/proc/self/exe", self, sizeof self - 1);
     for (bool fork_exec : {false, true}) {
