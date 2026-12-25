@@ -82,7 +82,7 @@ ELSEWHERE = {T + n for n in """
     entity_slot_test frame_wake_test ui_task_test
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
-    a11y_text_test
+    a11y_text_test card_colors_test rail_heights_test
     open_channel_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
     file_writer_test log_queue_test no_throw_test settings_slow_test text_pool_test theme_files_test

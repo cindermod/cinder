@@ -140,7 +140,8 @@ https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT re
 the draft and the `/dl` upload are published by hand.
 
 1. **Build** every payload from the same commit on main (the version comes from the commit
-   titles, so builds of different commits carry different versions). On each machine,
+   titles, so builds of different commits carry different versions). First run `python tools/version.py` there: the
+   number has to be higher than every test build that was handed out ([why, and how to set it](#setting-the-version)). On each machine,
    `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
    - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
      `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
@@ -199,6 +200,8 @@ the draft and the `/dl` upload are published by hand.
    to be plain text in UTF-8, at most 4000 characters, without Markdown (only headings such as `# New` work), control
    characters, `TODO` or `(draft)`. Otherwise release.py stops and says why; it never cuts anything off. The text is
    signed with the manifest, so it can't be changed afterwards. Keep the file outside the checkout.
+   [release-notes-linux.txt](release-notes-linux.txt) is the Linux part for the first Linux release in that form: check it
+   against the release and copy it into your file.
 
    Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
    download yet.
@@ -270,8 +273,17 @@ the draft and the `/dl` upload are published by hand.
      which is harmless). HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
-   - Then the website's download button: put the new version into `version` and `installer` in
-     `website/components/release.json` and publish the site ([website/README.md](../website/README.md#a-new-cinder-release)).
+   - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
+     set `version`, `installer` and `systems` (only systems this release has files for) in `website/components/release.json`, and
+     read the install page. With the first Linux release, also take out that there is none yet:
+     - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
+       come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
+     - [README.md](../README.md): the first lines under "Get Cinder" and the Linux row of the table.
+     - [PROGRESS.md](../PROGRESS.md): the "Public release" row.
+     - The website's install page (`website/app/install/page.tsx`): what it says about Linux.
+
+     Then publish the site
+     ([website/README.md](../website/README.md#a-new-cinder-release)).
 
 `make_manifest.py --flat` puts every file at the top of `out/`, each `url` its bare name. Cinder's releases don't
 use it: that list would be another one than `/dl`'s, with a signature of its own. `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
@@ -349,4 +361,8 @@ X-Milestone: Themes work on Linux.
 
 [CONTRIBUTING.md](../CONTRIBUTING.md#versions) says how the version comes from the titles.
 
-- **Setting the version outright:** add a `Release-As: 1.0.0` footer.
+- **Setting the version outright:** add a `Release-As: 1.0.0` footer. It goes at the end of the message of the merge into `main`, with
+  the number you want. No commit that the merge brings in may have another one.
+- **Never lower than a test build:** a Cinder never updates itself to the same or a lower number. Test builds from `develop` can have a
+  higher one than `main`, because every merge into `develop` counts there, but on `main` all of `develop` is one step. So before a release,
+  compare `python tools/version.py` with the highest number that anybody got, and set a higher one when needed.

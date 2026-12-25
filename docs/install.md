@@ -135,9 +135,13 @@ The installer with `--yes` stops there and shows the command to run.
 
 ### Update and remove
 
-- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once. `cinder --updates auto` installs
-  new ones at the next start without asking, `cinder --updates off` stops looking.
-- `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
+- **In Discord**, open **User Settings → Cinder Settings → Plugins → Updater**. **Check for Updates** looks for a new Cinder,
+  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again. With **Automatically update**
+  on, new versions go in by themselves when Discord starts.
+- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once.
+- In a terminal, `cinder --updates auto` is the same as **Automatically update**, and `cinder --updates notify` is the normal
+  setting: Cinder tells you and waits. `cinder --updates off` stops looking, and the Updater page then can't update either.
+- `cinder --update` installs the newest Cinder now. Quit Discord first. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
   updates itself, and Cinder goes along.
@@ -145,13 +149,13 @@ The installer with `--yes` stops there and shows the command to run.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
     on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
-    doesn't ask. With `cinder --updates off` it only warns, and you run `cinder --update` yourself. Running the installer
+    doesn't ask. With `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
     again also gets a new one when yours is about to end.
   - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
     work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
     as long as that one still connects.
-- `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
+- Quit Discord, then run `cinder --uninstall`. It removes Cinder and puts your menu entries back. It asks whether the
   downloaded Discord goes too, and keeps your Cinder settings. `cinder --purge` deletes those as well, with your
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.

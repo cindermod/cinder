@@ -740,6 +740,9 @@ bool click_actions_drop_key_commands() {
     return had;
 }
 
+// Whether click_actions_add_press works on this build.
+bool click_actions_takes_presses() { return g_push && g_fn[S_HOVERED]; }
+
 // A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
     if (!g_push || !g_fn[S_HOVERED]) return false;
