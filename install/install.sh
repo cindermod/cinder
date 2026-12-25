@@ -1293,9 +1293,28 @@ detect_system() {
    # The installers' os-arch names: Linux uses aarch64, macOS arm64.
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
+   if [ "$os" = linux ]; then      # what every desktop has, but a small system may not: all of it in one message
+      if [ "$action" != uninstall ] && [ -z "$dry_run" ] && is_linux_here; then   # (Alpine, with few of them: that Discord can't run there comes first)
+         libc_kind
+         [ "$libc_is" != musl ] || discord_can_run
+      fi
+      dt_miss='' dt_need='awk find'
+      if [ "$action" != uninstall ]; then   # (which downloads and unpacks nothing)
+         need curl || need wget || dt_miss=' curl'
+         dt_need="$dt_need gzip"
+      fi
+      for dt_t in $dt_need; do need "$dt_t" || dt_miss="$dt_miss $dt_t"; done
+      if [ -n "$dt_miss" ]; then
+         # shellcheck disable=SC2086  # feature names, one word each
+         dt_h=$(pkg_hint $dt_miss)
+         case $dt_h in sudo*) dt_h="Install it with: $dt_h" ;; *) dt_h="Please $dt_h" ;; esac
+         die "Cinder needs: ${dt_miss# }. $dt_h
+  then run this installer again."
+      fi
+   fi
    if ! need curl; then
-      need wget || die "needs curl or wget"
       # (an uninstall downloads nothing)
+      [ "$action" = uninstall ] || need wget || die "needs curl or wget"
       [ "$action" = uninstall ] || wget_fits ||
          die "this wget can't be limited to https with TLS 1.2 or newer. Install curl or GNU Wget 1.16.1 or newer, then run this again"
    fi
@@ -2847,6 +2866,7 @@ pkg_names() {
          *:tar) pn_p=tar ;;
          *:dialog) pn_p=zenity ;;
          *:brotli) pn_p=brotli ;;
+         *:curl) pn_p=curl ;; *:awk) pn_p=gawk ;; *:find) pn_p=findutils ;; *:gzip) pn_p=gzip ;;   # (only this script: detect_system)
          # what Discord's app uses (discord_libs)
          *:vulkan-driver) pn_p=$(vulkan_pkgs "$pn_pm") ;;
          apt:xkb) pn_p=libxkbcommon0 ;; pacman:xkb | dnf:xkb) pn_p=libxkbcommon ;; zypper:xkb) pn_p=libxkbcommon0 ;;
@@ -2911,9 +2931,10 @@ pkg_hint() {
 }
 
 # can_sudo: may the installer offer to run a command as root? run_sudo CMD: does it (apt with a fresh list when it
-# fails with the old one).
+# fails with the old one). Its output goes into the log, so a question of a package, such as tzdata's for the time
+# zone, would wait unseen: DEBIAN_FRONTEND.
 can_sudo() { [ -z "$(fixed_system)" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; }
-run_sudo() { sudo sh -c "$1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1; }
+run_sudo() { sudo sh -c "export DEBIAN_FRONTEND=noninteractive; $1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1; }
 
 # Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a
 # Discord download has no other brotli decoder (needs_brotli_venv). With a terminal the installer
@@ -2939,7 +2960,7 @@ linux_preflight() {
             pf_missing
             [ -z "$miss" ] && { say "  $c_ok$g_ok$c_reset installed"; return 0; }
          fi
-         die "could not install:$miss. Try: $h (details: $log)"
+         die "could not install:$miss. Try: $h"
       fi
    fi
    die "Cinder needs:$miss. Install it with: $h
@@ -2968,8 +2989,12 @@ pf_missing() {
    if need python3; then
       python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
    fi
-   if needs_brotli_venv && ! { need python3 && python3 -c 'import venv, ensurepip' 2>/dev/null; }; then
-      miss="$miss python3-venv"
+   if needs_brotli_venv; then
+      if need python3; then python3 -c 'import venv, ensurepip' 2>/dev/null || miss="$miss python3-venv"
+      else
+         pf_pm=$(pkg_mgr)
+         if [ -z "$pf_pm" ] || [ -n "$(pkg_names "$pf_pm" venv)" ]; then miss="$miss python3-venv"; fi   # (else it comes with Python)
+      fi
    fi
    need tar || miss="$miss tar"
 }
@@ -3293,7 +3318,7 @@ own_backup() { [ ! -L "$state_dir/backup" ] && [ ! -L "$state_dir/backup/bin" ];
 # saved; the caller then changes nothing.
 keep_same() {   # A B: the same file content, or links with the same text
    if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
-   else [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; fi
+   else [ -f "$1" ] && [ -f "$2" ] && ks=$(${sha_cmd:-sha256sum} <"$1") && [ -n "$ks" ] && [ "$ks" = "$(${sha_cmd:-sha256sum} <"$2")" ]; fi   # (small systems have no cmp)
 }
 keep_once() {
    if [ -n "$dry_run" ]; then vlog "would save $1 as $2 (never over another backup)"; return 0; fi
