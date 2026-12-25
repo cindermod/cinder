@@ -21,7 +21,7 @@ SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
-                     "core/smolstr.cpp", "ui/modal.cpp"),
+                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
                        "platform/linux/ui_task.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
@@ -290,14 +290,17 @@ def test_the_first_cinder_with_canarys_text_input(allow):
 
 
 def test_the_bigger_button_of_canary(allow, monkeypatch):
-    # Windows 2.0.102219, Linux 2.0.102218. A released Cinder for Windows has room for 0x360 bytes; Linux has no release yet
+    # Windows 2.0.102219, Linux 2.0.102218. Cinder 1.0.0 for Windows has room for 0x360 bytes; Linux has no release yet
     m = a_map(("linux", "x64"), channel="canary")
     m["fields"]["ui_button_size"] = 0x378
     assert mn.missing(m) == {}
     m = a_map(channel="canary")
     for size in (0x361, 0x378, 0x400):
-        m["fields"]["ui_button_size"] = size
-        assert mn.missing(m)["pages"].names == [f"ui_button_size (a field: no released Cinder takes {size:#x} yet)"]
+        m["fields"]["ui_button_size"], m["cinder_min"] = size, "1.0.0"
+        assert mn.missing(m)["pages"].names == [
+            f"ui_button_size (a field: only Cinder 1.0.1 and later take {size:#x}, and the map's cinder_min is 1.0.0)"]
+        m["cinder_min"] = "1.0.1"
+        assert mn.missing(m) == {}
     monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("ui_button_size", 0x378): "1.2.0"})
     m["fields"]["ui_button_size"], m["cinder_min"] = 0x378, "1.1.9"
     assert set(mn.missing(m)) == {"pages", "plugins"} and "only Cinder 1.2.0 and later take 0x378" in (mn.why_not(m) or "")
@@ -334,12 +337,15 @@ def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
 def test_the_new_design_of_the_notice_bar(allow):
     old, new = "message_notice_new", "global_banner_new"
     m = a_map(channel="canary")
+    m["cinder_min"] = "1.0.0"
     head = m["symbols"][old]
     assert mn.missing(m) == {}                                                   # only the old one, as every Cinder knows it
     m["symbols"][new] = head
     assert mn.missing(m) == {}                                                   # both: 0.96.0 takes it too
     del m["symbols"][old]
-    assert mn.missing(m)["notices"].names == [f"{new} (no released Cinder takes it yet)"]
+    assert mn.missing(m)["notices"].names == [f"{new} (only Cinder 1.0.1 and later take it, and the map's cinder_min is 1.0.0)"]
+    m["cinder_min"] = "1.0.1"
+    assert mn.missing(m) == {}
     del m["symbols"][new]
     assert "notices" in mn.missing(m)
 
@@ -349,9 +355,11 @@ def test_a_switch_without_discords_row(allow):
     m = a_map(channel="canary")
     head = m["symbols"].pop(old)
     assert {"pages", "plugins"} <= set(mn.missing(m))                            # neither
-    m["symbols"][new] = head
-    assert mn.missing(m)["pages"].names == [f"{new} (no released Cinder takes it yet)"]
-    m["symbols"][old] = head
+    m["symbols"][new], m["cinder_min"] = head, "1.0.0"
+    assert mn.missing(m)["pages"].names == [f"{new} (only Cinder 1.0.1 and later take it, and the map's cinder_min is 1.0.0)"]
+    m["cinder_min"] = "1.0.1"
+    assert mn.missing(m) == {}
+    m["symbols"][old], m["cinder_min"] = head, "1.0.0"
     assert mn.missing(m) == {}
 
 

@@ -73,7 +73,7 @@ SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in t
 # in modules_hash, so changing a Windows finder does not rescan every Linux install. A list of what to
 # leave out, so that a new module is in by default (patcher/tests/test_linux_modules.py checks it).
 NOT_LINUX = frozenset(name + ".py" for name in (
-    "anchor_rules", "check", "elf_arm64", "fields", "gen_native_patterns", "mac_symbols", "mac_ui_symbols", "macho",
+    "anchor_rules", "check", "elf_arm64", "fields", "gen_native_patterns", "look_elements", "mac_symbols", "mac_ui_symbols", "macho",
     "map_notes", "native_anchors", "native_fields", "native_patterns", "pe_arm64", "phxpatch", "port_symbols",
     "update", "winarm64_patch", "winarm64_symbols"))
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
@@ -2795,7 +2795,7 @@ APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "patc
             "patcher/linux_official.py", "patcher/linux_start.py", "libcinder.so", MODULE_LIST)   # (what linux.py starts with; the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_crash linux_desktop linux_discord linux_features linux_maps linux_needs linux_official linux_report linux_start linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_crash linux_desktop linux_discord linux_features linux_maps linux_needs linux_official linux_report linux_start linux_update look_elements mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "map-refused", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "open-without", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")

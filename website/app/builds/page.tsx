@@ -24,6 +24,13 @@ export default function Builds() {
             platform, including Arm64 devices.
           </p>
         </section>
+        <section className="phones">
+          <h2>Computers without Cinder</h2>
+          <p>
+            Windows on ARM is in development. Intel Macs and Linux on ARM have no Cinder build. Discord in the browser
+            can’t run Cinder.
+          </p>
+        </section>
         <section id="key">
           <h2>Reading the results</h2>
           <p>
