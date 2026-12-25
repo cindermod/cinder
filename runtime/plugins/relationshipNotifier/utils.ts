@@ -145,18 +145,26 @@ export function deleteGuild(id: string) {
     syncGuilds();
 }
 
+// Cinder: the open server comes before Discord has said who you are: there is no list to write yet (in all three).
+// And a server in an outage keeps the entry it had, if need be the saved one: at the sign-in Discord sends only its id.
+// Else it would be missing in the list, and a removal later on not told.
 export async function syncGuilds() {
+    const me = UserStore.getCurrentUser()?.id;
+    if (!me) return;
+    const saved = GuildAvailabilityStore.totalUnavailableGuilds ? await DataStore.get<typeof guilds>(guildsKey()) : undefined;
+    if (UserStore.getCurrentUser()?.id !== me) return;
+    const unavailable = GuildAvailabilityStore.unavailableGuilds.map(id => guilds.get(id) ?? saved?.get(id));
     guilds.clear();
 
-    const me = UserStore.getCurrentUser().id;
     for (const [id, { name, icon }] of Object.entries(GuildStore.getGuilds())) {
-        if (GuildMemberStore.isMember(id, me))
+        if (name && GuildMemberStore.isMember(id, me))
             guilds.set(id, {
                 id,
                 name,
                 iconURL: icon && `https://cdn.discordapp.com/icons/${id}/${icon}.png`
             });
     }
+    for (const guild of unavailable) if (guild) guilds.set(guild.id, guild);
     await DataStore.set(guildsKey(), guilds);
 }
 
@@ -170,6 +178,7 @@ export function deleteGroup(id: string) {
 }
 
 export async function syncGroups() {
+    if (!UserStore.getCurrentUser()) return;
     groups.clear();
 
     for (const { type, id, name, rawRecipients, icon } of ChannelStore.getSortedPrivateChannels()) {
@@ -185,6 +194,7 @@ export async function syncGroups() {
 }
 
 export async function syncFriends() {
+    if (!UserStore.getCurrentUser()) return;
     friends.friends = [];
     friends.requests = [];
 
