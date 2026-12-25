@@ -172,6 +172,14 @@ can have an id. Four places do that the same way: `runtime/core/log_clean.h`, `p
 launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. A change
 goes into all four, and the number in the first line of a log goes up with it (`Cinder's log (2).`).
 
+Logging never waits for the disk: `vp_log` puts the line in memory, and one thread writes it, usually at once
+(`runtime/core/log_queue.h`). If the disk is stuck, the oldest waiting lines go and the log says how many are missing. Code that
+ends the process calls `cinder_log_flush()` first. A crash does that too.
+
+Discord's threads and code under the JS lock don't write files either: plugins' data goes through
+`runtime/core/file_writer.h`, settings through `runtime/core/settings.cpp`. `runtime/test/disk_waits_test.mjs` has the list of
+who may wait for the disk.
+
 That first line says what isn't in the log. Whichever of Cinder's programs starts first empties every log that begins with
 another line, with the older half beside it (`.log.1`), so the line is true for all of it.
 
@@ -203,8 +211,9 @@ two others. Those run with `--vm`, in a virtual machine for tests only (`install
 
 `install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
 in containers of Ubuntu, Debian, Fedora, Arch and openSUSE, as a normal user, and removes it again: missing packages, status and
-doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, and what an uninstall leaves. On
-Alpine, where Discord can't run, it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
+doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, Python's `brotli` from PyPI, a
+data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
+it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
 a made-up key. Real are the distribution's packages, its shell, `curl`, `ssh-keygen` and Python, and Cinder's own files. So it doesn't
 show that Discord's window opens. Give one or more names instead of `all` for some of them, `DOCKER=podman` for podman, and
 `--discord FILE` to also scan a real Discord (its `bin/discord-phoenix`). It removes its containers and the images it had to download.

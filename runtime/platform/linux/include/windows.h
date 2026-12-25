@@ -104,6 +104,8 @@ DWORD GetExceptionCode();
 #define EXCEPTION_ACCESS_VIOLATION 0xC0000005u
 // Installs the fault handler (idempotent); done from the runtime's constructor.
 void cinder_fault_handler_install();
+// fn runs once a fault or abort() is about to end the process, in the signal handler: it may not allocate or lock.
+void cinder_before_crash(void (*fn)());
 
 // ---------------------------------------------------------------- interlocked
 // Reads that use it run inside SEH_TRY, which is a fault guard on Linux (seh.h), so a bad

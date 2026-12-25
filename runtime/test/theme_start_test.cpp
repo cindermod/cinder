@@ -74,6 +74,7 @@ static bool g_field = true;
 int64_t cinder_field_opt(const char*, int64_t absent) { return g_field ? 0xc24 : absent; }
 nlohmann::json cinder_setting(const char*, const char*) { return nullptr; }
 bool cinder_setting_set(const char*, const char*, const nlohmann::json&) { return true; }
+void plat::start_thread(size_t, std::function<void()> fn) { fn(); }
 std::wstring native_page_cinder_dir() {
     if (g_no_data) return {};
     if (g_data.empty()) { printf("FAIL: the test has no data folder\n"); exit(1); }

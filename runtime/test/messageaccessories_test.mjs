@@ -64,4 +64,13 @@ second();
 C.paneChannel("c2");
 pass(260);
 check("and those of the channel that opens; the others are gone", [text("22"), slots.get("message:11")], ["cx", ""]);
+// Linux: Phoenix says itself which channel is open, and a thread beside it has a pane of its own.
+C.openChannel("c2");
+C.paneChannel("c1");
+pass(260);
+check("with a thread beside the open channel, the messages of both have theirs", [text("22"), text("11")], ["cx", "cz"]);
+C.paneChannel("c2");
+pass(260);
+check("whichever was drawn last", [text("22"), text("11")], ["cx", "cz"]);
+check("and a reaction in the thread is seen", passes(() => flux("MESSAGE_REACTION_ADD", { channel_id: "c1", message_id: "11", user_id: "4", emoji: { name: "x" } })) > 0, true);
 done();

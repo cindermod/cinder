@@ -511,6 +511,35 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
     return m;
 }
 
+bool inline_icons_spoken(std::string& text) {
+    std::string out;
+    size_t kept = 0;   // up to here the text is in out
+    const auto* t = (const uint8_t*)text.data();
+    const size_t n = text.size();
+    for (size_t i = 0; i + 7 <= n; i++) {
+        size_t len;
+        bool img, fit, room;
+        int tip;
+        uint32_t generation;
+        if (marker_at(t, n, i, &len, &img, &fit, &tip, &room, &generation) < 0) continue;
+        out.append(text, kept, i - kept);
+        if (tip >= 0 && tip < g_tip_count.load(std::memory_order_acquire)) {
+            const std::string& name = *g_tips[tip];
+            size_t fits = (std::min)(name.size(), len - 2);   // two spaces and the name in the marker's place
+            while (fits < name.size() && fits && ((uint8_t)name[fits] & 0xC0) == 0x80) fits--;   // a whole character
+            if (!out.empty() && out.back() != ' ') out += ' ';
+            out.append(name, 0, fits);
+            if (fits && i + len < n && t[i + len] != ' ') out += ' ';
+        }
+        kept = i + len;
+        i = kept - 1;
+    }
+    if (!kept) return false;
+    out.append(text, kept, n - kept);
+    text = std::move(out);
+    return true;
+}
+
 namespace {
 
 void paint_draws(const Draw* draws, int n, void* window, void* app) {

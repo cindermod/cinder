@@ -208,6 +208,19 @@ def running(phoenix, exes):
     return next((e for e in sorted(exes) if e.endswith(os.sep + BINARY) and root and root_of(e) == root), None)
 
 
+def starts(program, phoenix):
+    """Whether this program opens the Discord `phoenix`: that file, or for the one of Discord's own package another build in
+    its folder, or the package's launcher when that runs Phoenix (relaunch.cpp's starts_this_discord says the same)."""
+    if program == os.path.realpath(phoenix):
+        return True
+    root = root_of(phoenix)
+    if not root or not program:
+        return False
+    at = where(program)
+    return bool(at) and at[0] == root or \
+        selected(root) and os.path.isfile(os.path.join(os.path.dirname(os.path.realpath(program)), "launcher.conf"))
+
+
 def updates_itself(root):
     """Whether Discord can update what is in this folder: without its installer.db (an SQLite file) it turns that off."""
     return read(os.path.join(root, "installer.db")).startswith(b"SQLite format 3\0")
