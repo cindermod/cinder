@@ -3971,8 +3971,8 @@ def _makes_any(img, f):
             rf"mov qword ptr \[{out} \+ 0x10\], (r\w+)", rf"mov qword ptr \[{out} \+ 0x18\], 0", rf"mov rax, {out}")
     found = 0
     for k in range(len(ins) - len(want) + 1):
-        m = [re.fullmatch(w, f"{x.mnemonic} {x.op_str}") for w, x in zip(want, ins[k:])]
-        found += all(m) and m[2][1] == m[3][1] and m[0][1] != m[1][1]
+        m = [fits for w, x in zip(want, ins[k:]) if (fits := re.fullmatch(w, f"{x.mnemonic} {x.op_str}"))]
+        found += len(m) == len(want) and m[2][1] == m[3][1] and m[0][1] != m[1][1]
     return found == 1
 
 
@@ -4441,7 +4441,7 @@ def _voice_names(img):
         load = next((k for k, r in reads if r and int(r[1], 0) == at), None)
         after = next((c for c in calls if c > load), None) if load is not None else None
         speaks = k is not None and k < 12 and ops[k + 1] == ("cmp", "byte ptr [rax], 0") and ops[k + 2][0] == "je"
-        if (speaks and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
+        if (speaks and load is not None and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
                 and not any(_reg64(o.split(", ")[0]) == "r8" for _, o in ops[load + 1:after])):
             found.add((b, int(ops[after][1], 16)))
     leaf, text_color = _one(found, "voice_name_leaf: the function colouring a voice user's name")
@@ -4649,7 +4649,8 @@ def _banner_inside(img, f):
     b, e = img.func_of(f)
     if e - b > 0x100 or _stack_args(img, f) != 4:
         return None
-    ins, found, held = img.disasm(b, e), [], {"r8": "kind", "r9": "text"}
+    ins, found = img.disasm(b, e), []
+    held: "dict[str, str | None]" = {"r8": "kind", "r9": "text"}
     def place(op):
         return _reg64(op) if "[" not in op else op[op.index("["):]
     for i, x in enumerate(ins):

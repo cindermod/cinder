@@ -386,7 +386,8 @@ def call(f, last, slot, store="movss"):
 
 def sounds(monkeypatch, *shapes, load="movss", store="movss"):
     funcs = {0x4000 + 0x200 * k: s for k, s in enumerate(shapes)}
-    img = Img({ACTOR: [x for f, s in funcs.items() for x in call(f, *s, store)] + [("ret", "")], **{f: sound(*s, load) for f, s in funcs.items()}})
+    img = Img({ACTOR: [x for f, (last, slot) in funcs.items() for x in call(f, last, slot, store)] + [("ret", "")],
+               **{f: sound(last, slot, load) for f, (last, slot) in funcs.items()}})
     monkeypatch.setattr(P, "funcs_referencing", lambda img, text: [(ACTOR, None)])
     monkeypatch.setattr(P, "_callees", lambda img, f: set(funcs))
     monkeypatch.setattr(P, "_callers", lambda img, f: {ACTOR})
