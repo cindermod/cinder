@@ -124,6 +124,9 @@ Cinder has no usage tracking of its own. Before you turn on any plugin, it conta
   has updated, and every 6 hours for a corrected one. `CINDER_MAP_URL=off` turns it off.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix. On Windows, Cinder also asks every
   6 hours while Discord is open which version is the newest, or sooner when it got no answer or your version is too old.
+  On Linux, if the installer downloaded your Discord, Cinder asks for the newest version when yours has 3 days or less left,
+  has ended or doesn’t work with Cinder. It downloads a newer one after you say yes, or by itself with `cinder --updates auto`.
+  `cinder --updates off` turns both off.
 - GitHub, when you open the Windows installer window: it looks for a newer installer, and downloads it if you choose so.
 - PyPI, on Linux, only when the installer has to unpack Phoenix and finds nothing that can. It then gets Python’s `brotli`
   package with pip, which also tells PyPI your Python version, system and processor type.
