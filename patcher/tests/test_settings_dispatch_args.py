@@ -28,7 +28,9 @@ class Image:
         for x in self.code:                        # every `lea` is a jump table: 31 cases, `empty` share one
             if x.mnemonic == "lea" and "rip" in x.op_str:
                 cases = [0x40 if p in empty else 0x100 + 0x10 * p for p in range(31)]
-                struct.pack_into("<31i", self.data, P.rip_target(x), *cases)
+                table = P.rip_target(x)
+                assert table is not None
+                struct.pack_into("<31i", self.data, table, *cases)
         for k, pages in enumerate(([1, 2], STAFF)):
             struct.pack_into("<QQ", self.data, CATEGORIES + 0x40 * k + 0x30, self.base + PAGES + 0x20 * k, len(pages))
             self.data[PAGES + 0x20 * k:PAGES + 0x20 * k + len(pages)] = bytes(pages)
