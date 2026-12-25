@@ -4638,7 +4638,8 @@ def _banner_inside(img, f):
     """The constructor that f only wraps, or None. On canary 2.0.102219 the notice's renderer calls
     (out, id*, u8 kind, String* text), which makes the id's String, calls the constructor, sets one
     byte of its own and moves the GlobalBanner out. The constructor must be f's alone, get the kind
-    and the text as they came, and f may write only behind what the runtime uses."""
+    and the text as they came, and f may write only behind what the runtime uses. After it, the only
+    call is the memcpy of the 0x150 bytes from where it built them to f's own out."""
     b, e = img.func_of(f)
     if e - b > 0x100 or _stack_args(img, f) != 4:
         return None
@@ -4668,7 +4669,32 @@ def _banner_inside(img, f):
         m = re.match(r"\w+ ptr \[(\w+)(?: \+ (0x[0-9a-f]+))?", x.op_str)
         if m and x.mnemonic not in ("cmp", "test") and (m[1] in ("rbp", "rsp") or int(m[2] or "0", 16) < 0x14b):
             return None
+    def given(k, r):
+        """What r was last set to before the call at k, as "mov X" or "lea X"."""
+        for x in reversed(ins[:k]):
+            if x.mnemonic == "call":
+                return None
+            if _reg64(x.op_str.split(", ")[0]) == r and x.mnemonic not in ("cmp", "test"):
+                return f"{x.mnemonic} {x.op_str.split(', ', 1)[-1]}"
+        return None
+    calls = [k for k, x in enumerate(ins) if k > at and x.mnemonic == "call"]
+    out, made = _kept_out(ins), given(at, "rcx")
+    if len(calls) != 1 or not out or not (made or "").startswith("lea [rbp"):
+        return None
+    k = calls[0]
+    if (given(k, "rcx"), given(k, "rdx"), given(k, "r8")) != (f"mov {out}", made, "mov 0x150") or not _is_memcpy(img, ins[k].op_str):
+        return None
     return inner
+
+
+def _is_memcpy(img, op):
+    """True if a call's operand is the C runtime's memcpy: it returns its first argument and starts with a
+    table for up to 15 bytes."""
+    if not op.startswith("0x"):
+        return False
+    a = int(op, 16)
+    ins = [f"{x.mnemonic} {x.op_str}" for x in img.disasm(a, a + 0x10)[:3]]
+    return len(ins) == 3 and ins[0] == "mov rax, rcx" and ins[1].startswith("lea r10, [rip ") and ins[2] == "cmp r8, 0xf"
 
 
 def sym_global_banner_new(img):
