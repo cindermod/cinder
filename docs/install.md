@@ -513,7 +513,7 @@ It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 Discord's own install. On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 (tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
 half done:
-- The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
+- The package (337 MB for 2.0.102204) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
   (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails

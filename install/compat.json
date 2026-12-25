@@ -70,15 +70,37 @@
     }
   },
   "linux-x86_64": {
-    "pin": "2.0.101989",
+    "pin": "2.0.102204",
     "unlisted": "try",
     "note": "the launcher scans each build at its first start; builds not listed here are tried and fall back to stock Discord when the scan fails",
     "builds": {
+      "2.0.102204": {
+        "status": "partial",
+        "cinder": "0.21.2",
+        "gate": false,
+        "note": "The recommended build. Partial support, checked against a pretend Discord, not with a real account. Works: plugins, Cinder's settings pages, themes, toasts, plugin items in message menus, clicks on messages. Off: decorations on messages and on friend and member rows, voice colours, slash commands and what some plugins add (Cinder's log names each part). The access gate is never touched. Discord stops this build on 7 January 2027.",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.102204/full.distro",
+        "built": 1798081026,
+        "release": "2.0.20261217224052.117",
+        "sha256": "5c07dec9a82f8b5510b1d90e95fb71ce053b2c0067a0a7b23f3b4768f601a46b",
+        "size": 336526502
+      },
+      "2.0.102170": {
+        "status": "partial",
+        "cinder": "0.21.2",
+        "gate": false,
+        "note": "Partial support. Only its start was checked, against a pretend Discord: the same parts are off as in 2.0.101989, and the code that Cinder uses is the same. The access gate is never touched. Discord stops this build on 5 January 2027.",
+        "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.102170/full.distro",
+        "built": 1797978028,
+        "release": "2.0.20261217224052.109",
+        "sha256": "deaa23ebb9bb86e46d3d02751051ce7ac01cc5a94f564ff36e528914309ffeef",
+        "size": 336407189
+      },
       "2.0.101989": {
         "status": "partial",
         "cinder": "0.21.2",
         "gate": false,
-        "note": "live-tested on the stock stable build: the scan finds 87 of 89 symbols, 98 plugins load, icons draw in text. Off on this build: toasts (logged only), message header and top decorations, DM row and member row decorators, the plugin message menu, message clicks, slash commands, RestAPI, voice colours and several plugins' own hooks (cindercore.log lists each). The Linux launcher never touches the access gate.",
+        "note": "Partial support. Works: plugins, Cinder's settings pages, themes, toasts, plugin items in message menus, clicks on messages. Off: decorations on messages and on friend and member rows, voice colours, slash commands and what some plugins add (Cinder's log names each part). The access gate is never touched. Discord stops this build on 1 January 2027.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.101989/full.distro",
         "built": 1797552934,
         "release": "2.0.20261217224052.105",
