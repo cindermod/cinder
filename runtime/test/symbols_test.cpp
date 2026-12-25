@@ -33,9 +33,10 @@ bool cinder_exe_readable(const void* p, size_t n) {
 // health.cpp's writer: no data folder, so nothing is written.
 plat::fs::path plat::data_dir() { return {}; }
 bool plat::write_file_atomic(const plat::fs::path&, const std::string&, int64_t*) { return false; }
+static void* g_no_hook = nullptr;   // a function whose hook can't be written
 #ifdef __APPLE__   // platform/mac/include/MinHook.h: plain void*, no calling convention
 MH_STATUS MH_CreateHook(void*, void*, void**) { return MH_OK; }
-MH_STATUS MH_EnableHook(void*) { return MH_OK; }
+MH_STATUS MH_EnableHook(void* t) { return t == g_no_hook ? MH_ERROR_MEMORY_PROTECT : MH_OK; }
 MH_STATUS MH_DisableHook(void*) { return MH_OK; }
 MH_STATUS MH_QueueEnableHook(void*) { return MH_OK; }
 MH_STATUS MH_QueueDisableHook(void*) { return MH_OK; }
@@ -43,7 +44,7 @@ MH_STATUS MH_ApplyQueued(void) { return MH_OK; }
 const char* MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 #else
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
-MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+MH_STATUS WINAPI MH_EnableHook(LPVOID t) { return t == g_no_hook ? MH_ERROR_MEMORY_PROTECT : MH_OK; }
 MH_STATUS WINAPI MH_DisableHook(LPVOID) { return MH_OK; }
 MH_STATUS WINAPI MH_QueueEnableHook(LPVOID) { return MH_OK; }
 MH_STATUS WINAPI MH_QueueDisableHook(LPVOID) { return MH_OK; }
@@ -176,6 +177,13 @@ int main(int argc, char** argv) {
         };
         CHECK(cinder_feature_try("text.dmRow", [] { return cinder_hook("ui_div", nullptr, nullptr); }) && want("text.dmRow") == "yes: ");
         CHECK(cinder_feature_try("hook.PinDMs", [] { cinder_enable_hook(cinder_symbol_opt("ui_div")); }) && want("hook.PinDMs") == "yes: ");
+        // a hook that is only queued counts until the batch couldn't write it
+        cinder_hooks_begin("test");
+        cinder_feature_try("text.memberRow", [] { return cinder_enable_hook(g_image + 0x20, "row") == MH_OK; });
+        g_no_hook = g_image + 0x20;
+        CHECK(want("text.memberRow") == "yes: " && cinder_hooks_apply() == 0);
+        CHECK(want("text.memberRow") == "missing: its hook could not be put in" && cinder_hook_not_in(g_no_hook));
+        g_no_hook = nullptr;
         cinder_feature_try("toast", [] { return cinder_symbol_opt("absent") && cinder_symbol("moved"); });
         CHECK(want("toast") == "missing: not found: absent");
         cinder_feature_try("toast", [] { return cinder_symbol_opt("moved") != nullptr; });   // there, but another function
