@@ -163,6 +163,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
+    ("settings_page_subnav", "settings", settings::symbol),
     ("a11y_node_set", "access", access::symbol),
 ];
 

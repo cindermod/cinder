@@ -85,6 +85,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
+        ("settings_page_subnav", "l", ""),             # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -388,6 +389,7 @@ LINUX_RUST_ONLY = (
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
+    "settings_page_subnav",
     "a11y_node_set",
 )
 LINUX_RUST_ONLY_FIELDS = (

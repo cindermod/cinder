@@ -155,6 +155,7 @@ NICE = {
     "#style_overflow #style_position #style_inset #style_cursor_pointing_hand #style_flex_grow #style_flex_shrink #style_flex_basis "
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
+    "settings_page_subnav": "on Linux, two of Discord's own entries show under Cinder's Themes page",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":
