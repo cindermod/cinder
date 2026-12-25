@@ -32,7 +32,8 @@ int main(int argc, char** argv) {
     for (int i = 0; i < (how == "on" ? 500 : 50) && !ours; i++) {
         usleep(10 * 1000);
         const std::string now = read(path);
-        ours = now.find("Exec=\"" + dir + "/bin/cinder\" %u\n") != std::string::npos && now.find("\nIcon=an.icon\n") != std::string::npos;
+        const std::string quote = dir.find(' ') == std::string::npos ? "" : "\"";   // (only where it has to be)
+        ours = now.find("\nExec=" + quote + dir + "/bin/cinder" + quote + " %u\n") != std::string::npos && now.find("\nIcon=an.icon\n") != std::string::npos;
     }
     const bool ok = how == "on" ? ours : read(path) == theirs;
     printf("%s  links %s: %s\n", ok ? "ok  " : "FAIL", how.c_str(), how == "on" ? "Cinder's handler is back" : "Discord's handler stays");

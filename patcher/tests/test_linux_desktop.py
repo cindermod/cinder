@@ -201,15 +201,24 @@ def test_the_runtime_writes_the_same_handler():
     with open(os.path.join(REPO, "runtime", "platform", "linux", "os.cpp"), encoding="utf-8") as f:
         found = re.search(r"std::string want =\n(.*?);   // same bytes", f.read(), re.S)
     assert found
-    cpp = found.group(1).replace("(g_desktop_icon.empty() ? g_desktop_id : g_desktop_icon)", "icon")
+    cpp = found.group(1).replace("(g_desktop_icon.empty() ? g_desktop_id : g_desktop_icon)", "icon").replace("exec_path(launcher)", "start")
     out, i = "", 0
-    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|\b(launcher|icon)\b', cpp):
-        out += {"launcher": "/x/cinder", "icon": "an.icon"}[m.group(2)] if m.group(2) else m.group(1).replace("\\n", "\n").replace('\\"', '"')
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|\b(launcher|start|icon)\b', cpp):
+        out += {"launcher": "/x/cinder", "start": "/x/cinder", "icon": "an.icon"}[m.group(2)] if m.group(2) else m.group(1).replace("\\n", "\n").replace('\\"', '"')
         i += 1
-    assert i > 5 and out == linux.URL_HANDLER.format(launcher="/x/cinder", icon="an.icon")
+    assert i > 5 and out == linux.URL_HANDLER.format(launcher="/x/cinder", start="/x/cinder", icon="an.icon")
 
 
 # ------------------------------------------------------------------ discord:// links
+
+def test_a_path_is_quoted_only_where_it_has_to_be():
+    """What the lists of plain characters here and in platform/linux/os.cpp hold is the same."""
+    assert ld.exec_path("/home/you/.local/bin/cinder") == "/home/you/.local/bin/cinder"
+    assert ld.exec_path("/home/you too/cinder") == '"/home/you too/cinder"'
+    with open(os.path.join(REPO, "runtime", "platform", "linux", "os.cpp"), encoding="utf-8") as f:
+        plain = re.search(r'find_first_not_of\("([^"]+)"\)', f.read())
+    assert plain and set(plain[1]) == {chr(c) for c in range(1, 256) if ld.exec_path(chr(c)) == chr(c)}
+
 
 def test_next_to_another_discord_the_links_stay(h):
     t.write(os.path.join(h.home, "system-default"), OTHER)
@@ -224,7 +233,7 @@ def test_links_for_an_install_next_to_another_discord(h):
     install(h, "none", links="on")
     assert apps(h) == [ld.HANDLER] and ld.default_handler() == ld.HANDLER
     text = entry(ld.HANDLER)
-    assert "MimeType=x-scheme-handler/discord;" in text and f'Exec="{h.home}/.local/bin/cinder" %u' in text
+    assert "MimeType=x-scheme-handler/discord;" in text and f"Exec={h.home}/.local/bin/cinder %u\n" in text
     assert "Icon=dev.inimi.Cinder" in text and "NoDisplay=true" in text
     install(h, "none")   # (an update: the answer stays)
     assert apps(h) == [ld.HANDLER] and linux.load_conf(h.root)["links"] is True
@@ -368,7 +377,7 @@ def test_every_way_to_install(h, monkeypatch, package, desktop_id, given, chosen
         for name in want:
             text = entry(name)
             assert (f"\nMimeType={ld.SCHEME};\n" in text) == (on or name == stays), name
-            assert (f'Exec="{h.home}/.local/bin/cinder" ' in text) == (name != stays), name
+            assert (f"TryExec={h.home}/.local/bin/cinder\n" in text) == (name != stays), name
             assert f"\nIcon={'discord' if package and replace else ld.NAME}\n" in text, name
         if replace:
             text = entry(menu)
@@ -376,7 +385,7 @@ def test_every_way_to_install(h, monkeypatch, package, desktop_id, given, chosen
             assert "\nActions=cinder-safe;cinder-retry;\n" in text and 'cinder" --safe\n' in text and 'cinder" --retry\n' in text
             assert text.index("Actions=") < text.index(linux.MARK) < text.index("[Desktop Action")
         if stays in want:
-            assert f'Exec="{h.home}/usr/bin/discord" %u' in entry(stays)
+            assert f"\nExec={h.home}/usr/bin/discord %u\n" in entry(stays)
         icon = "discord" if package and replace else ld.NAME
         assert f"CINDER_DESKTOP_ID={DISCORD if replace else chr(39) * 2} CINDER_DESKTOP_ICON={icon} " \
                f"CINDER_LINKS={'on' if on and replace else 'off'} " in launcher(h)
@@ -420,7 +429,7 @@ def test_an_update_from_before_these_records(h, monkeypatch):
            "runtime": os.path.join(h.root, "app", "libcinder.so"), "version": "0.8.0", "launcher": os.path.join(h.home, ".local", "bin", "cinder")}
     linux.save_conf(h.root, old)
     for name, of in ((f"{DISCORD}.desktop", linux.DESKTOP), (f"{DISCORD}.url-handler.desktop", linux.URL_HANDLER)):
-        t.write(os.path.join(linux.apps_dir(), name), of.format(launcher=old["launcher"], icon=DISCORD, window=DISCORD, mime=""))
+        t.write(os.path.join(linux.apps_dir(), name), of.format(launcher=old["launcher"], start=f'"{old["launcher"]}"', icon=DISCORD, window=DISCORD, mime=""))
     ld.set_default(f"{DISCORD}.url-handler.desktop")
     install(h, None, phoenix=phoenix)
     assert apps(h) == [f"{DISCORD}.url-handler.desktop", OTHER] and "links_before" not in linux.load_conf(h.root)

@@ -30,7 +30,7 @@ Type=Application
 Name=Cinder
 Comment=Discord links
 NoDisplay=true
-Exec="{launcher}" %u
+Exec={start} %u
 TryExec={launcher}
 Icon={icon}
 MimeType=x-scheme-handler/discord;
@@ -49,7 +49,7 @@ Name=Try again with Cinder
 Exec="{launcher}" --retry
 """
 # The links of Discord's own package, whose menu entry Cinder's covers (linux.py package_handler)
-PACKAGE_LINKS = LINKS_ENTRY.replace("Name=Cinder", "Name=Discord").replace("{launcher}", "{program}")
+PACKAGE_LINKS = LINKS_ENTRY.replace("Name=Cinder", "Name=Discord")
 
 
 def data_home():
@@ -144,6 +144,13 @@ def remove_icon(conf):
 
 
 # ------------------------------------------------------------------ discord:// links
+
+def exec_path(path):
+    """A program in a handler's Exec=, quoted only where it has to be: xdg-open 1.2.1 looks for a quoted one with its
+    quotes, finds none, and on a desktop it doesn't know (Sway, i3, Hyprland) gives the link to the web browser.
+    platform/linux/os.cpp has the same."""
+    return path if re.fullmatch(r"[A-Za-z0-9/._+:@-]+", path) else f'"{path}"'
+
 
 def default_handler():
     """The menu entry that opens discord:// links now, or ""."""

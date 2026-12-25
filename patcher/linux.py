@@ -1370,7 +1370,7 @@ def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monoto
         return 0
     apps = apps_dir()
     path = os.path.join(apps, name)
-    want = URL_HANDLER.format(launcher=launcher_path(conf), icon=entry_icon(conf))
+    want = entry_text(name, launcher_path(conf), conf)
     end = clock() + secs
     while True:
         try:
@@ -1675,7 +1675,7 @@ URL_HANDLER = """[Desktop Entry]
 Type=Application
 Name=Discord URL Handler
 NoDisplay=true
-Exec="{launcher}" %u
+Exec={start} %u
 TryExec={launcher}
 Icon={icon}
 MimeType=x-scheme-handler/discord;
@@ -2009,13 +2009,14 @@ def entry_icon(conf):
 
 def entry_text(name, launcher, conf):
     """What one of desktop_files holds."""
-    icon = entry_icon(conf)
+    icon, start = entry_icon(conf), linux_desktop.exec_path(launcher)
     if name == linux_desktop.HANDLER:
-        return linux_desktop.LINKS_ENTRY.format(launcher=launcher, icon=linux_desktop.NAME)
+        return linux_desktop.LINKS_ENTRY.format(launcher=launcher, start=start, icon=linux_desktop.NAME)
     if name == package_handler(conf):
-        return linux_desktop.PACKAGE_LINKS.format(program=linux_official.command(name.removesuffix(".url-handler.desktop")), icon=icon)
+        program = linux_official.command(name.removesuffix(".url-handler.desktop"))
+        return linux_desktop.PACKAGE_LINKS.format(launcher=program, start=linux_desktop.exec_path(program), icon=icon)
     if "url-handler" in name:
-        return URL_HANDLER.format(launcher=launcher, icon=icon)
+        return URL_HANDLER.format(launcher=launcher, start=start, icon=icon)
     return DESKTOP.format(launcher=launcher, window=conf.get("menu_class") or desktop_id(conf), icon=icon,
                           mime=f"MimeType={linux_desktop.SCHEME};\n" if takes_links(conf) else "")
 
@@ -2100,7 +2101,7 @@ def late_handler(root, conf):
     """Cinder's handler with the links off: a Discord that ran while they were turned off has put it back."""
     name = links_handler({**conf, "links": True}) if conf and not links_handler(conf) else None
     path = os.path.join(apps_dir(), name or "")
-    ours = name and is_ours(path) and f'Exec="{launcher_path(conf)}" ' in content(path) and is_launcher_of(launcher_path(conf), root)
+    ours = name and is_ours(path) and f"TryExec={launcher_path(conf)}\n" in content(path) and is_launcher_of(launcher_path(conf), root)
     return [name] if ours else []
 
 
