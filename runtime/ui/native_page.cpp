@@ -80,6 +80,7 @@ extern char** environ;
 #include "core/platform.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
+#include "core/smolstr.h"
 #include "core/utf8_text.h"
 
 bool modal_ready();                                   // ui/modal.cpp
@@ -1797,26 +1798,6 @@ std::string sstr_text(const SStr& s) {
     return std::string();
 }
 
-// Drops our reference to an Arc-backed SharedString (tag 0x19). Phoenix's own drop is a tiny
-// leaf function with many identical copies, so it cannot be found by pattern; instead the strong
-// count is decremented here. The field keeps its own reference, so the count never reaches zero
-// through us; if it would, the string is leaked rather than freed with Phoenix's allocator.
-void sstr_release(SStr& s) {
-    if (s.tag != 0x19 || !s.ptr) return;
-#ifndef __APPLE__
-    volatile LONG64* strong = (volatile LONG64*)s.ptr;
-    for (LONG64 c = *strong; c > 1;) {
-        LONG64 seen = InterlockedCompareExchange64(strong, c - 1, c);
-        if (seen == c) return;
-        c = seen;
-    }
-#else
-    int64_t* strong = (int64_t*)s.ptr;
-    for (int64_t c = __atomic_load_n(strong, __ATOMIC_RELAXED); c > 1;)
-        if (__atomic_compare_exchange_n(strong, &c, c - 1, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) return;
-#endif
-}
-
 std::string search_text() {
     if (!g_text_fields || !g_search_made || !g_app) return std::string();
     uint32_t id_lo, id_hi;
@@ -1827,7 +1808,7 @@ std::string search_text() {
     SStr t{};
     fn<FieldText>(F_FIELD_TEXT)(&t, field, g_app);
     std::string r = sstr_text(t);
-    sstr_release(t);
+    cinder_smolstr_drop(&t);   // the field makes a new one for every caller
     return r;
 }
 
@@ -1867,7 +1848,7 @@ bool entity_field_text(void* app, const uint8_t* entity, std::string& out) {
     SStr t{};
     fn<FieldText>(F_FIELD_TEXT)(&t, field, app);
     out = sstr_text(t);
-    sstr_release(t);
+    cinder_smolstr_drop(&t);   // the field makes a new one for every caller
     return true;
 }
 std::string field_text(const StringField& f) {
