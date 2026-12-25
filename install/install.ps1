@@ -1023,7 +1023,8 @@ function Find-Phoenix {
         $cands += , @($p, '-Phoenix')
     }
     if ($script:LCfg['source']) { $cands += , @($script:LCfg['source'], 'launcher.json') }
-    $cands += , @($script:OwnedDefault, 'installed by Cinder')
+    # (one that only stands in for Discord's own app is the launcher's to use, while there is that app: launcher/cinder.py renewed_source)
+    if (-not $script:LCfg['own_app'] -or -not (Current-Build $script:DiscordDir)) { $cands += , @($script:OwnedDefault, 'installed by Cinder') }
     $cands += , @($script:DiscordDir, "Discord's own install")
     foreach ($c in $cands) {
         $v = Current-Build $c[0]
@@ -1459,6 +1460,32 @@ function Reload-Settings {
         if ($null -ne $now) { $script:LCfg = To-Hash $now; return $true }
     }
     return $false
+}
+
+# Shortly before Cinder's copy of Discord's own app stops working: gets the new version into Cinder's folder, unless Discord's
+# own app has it by now ($Here). Discord's own folder is never changed, and "source" stays as it is: the launcher uses the new
+# one once all of it is here (launcher/cinder.py mark_renewed).
+function Renew-Discord([string]$Build, [string]$By, [bool]$Here) {
+    if (-not $Here) {
+        # First: whatever is in that folder doesn't count as the Discord of this PC (Find-Phoenix)
+        if (-not (Reload-Settings)) { Fail "Cinder's settings can't be read now. Cinder tries again later." }
+        $script:LCfg['own_app'] = $true
+        Save-Json $script:LauncherCfg $script:LCfg
+        $marked = Test-Path -LiteralPath (Join-Path $script:OwnedDefault '.cinder-phoenix') -PathType Leaf
+        # (it can be here already: the PC went off after the download)
+        if ($marked -and @(Phoenix-Builds $script:OwnedDefault | Where-Object { $_.Version -eq $Build }).Count) { $script:Phx = $script:OwnedDefault }
+        else { Update-OwnedPhoenix }
+        if (-not @(Phoenix-Builds $script:Phx | Where-Object { $_.Version -eq $Build }).Count) { Fail "Discord $Build isn't there after its download." }
+        # (now its files are here: a map for this version that doesn't fit them is none. They stay, so that they aren't downloaded again)
+        if ($By -eq 'map' -and -not (Map-Fits $Build)) { Say "Discord ${Build}: its patch map doesn't fit it, so Cinder doesn't use it yet."; return }
+    }
+    if (-not (Reload-Settings)) { Fail "Cinder's settings can't be read now. Cinder tries again later." }
+    $script:LCfg.Remove('pin')
+    if ($script:LCfg['paused'] -eq $Build) { $script:LCfg.Remove('paused') }
+    Allow $Build $By
+    Save-Json $script:LauncherCfg $script:LCfg
+    $script:Record['discord_build'] = $Build; Save-Json $script:RecordPath $script:Record
+    Say "Discord ${Build}: Cinder uses it from the next start on."
 }
 
 # Downloads the Discord $Build that Cinder installs itself. The pause and the pin are for the one that runs now, so
@@ -2854,7 +2881,7 @@ function Restore-Protocol {
 function Save-Settings([string]$Gate) {
     $cfg = $script:LCfg
     # the launcher's Phoenix: Discord's own folder is its default; anything else is written down
-    if ($script:Phx -and $script:Phx -ine $script:DiscordDir) { $cfg['source'] = $script:Phx } else { $cfg.Remove('source') }
+    if ($script:Phx -and $script:Phx -ine $script:DiscordDir) { $cfg['source'] = $script:Phx; $cfg.Remove('own_app') } else { $cfg.Remove('source') }
     $cfg['app_access'] = ($Gate -eq 'Open')
     $cfg['check_update'] = Join-Path $script:CinderHome 'install.ps1'
     $cfg.Remove('paused'); $cfg.Remove('pin')
@@ -3024,7 +3051,9 @@ function Do-Uninstall {
     if (-not $script:Record.Count -and $script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }   # (by its marker)
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
-    if ($owned -and -not $KeepPhoenix) {
+    if (-not $owned -and $script:LCfg['own_app'] -and (Test-Path -LiteralPath (Join-Path $script:OwnedDefault '.cinder-phoenix') -PathType Leaf)) {
+        $owned = $script:OwnedDefault; $removeOwned = $true     # (it only stands in for Discord's own app, which stays)
+    } elseif ($owned -and -not $KeepPhoenix) {
         # nobody to ask: keep it, as install.sh does (removing it can't be undone)
         $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" $(if ($script:Interactive) { 1 } else { 2 }) @('Remove this copy too (keep your Discord login and data)', 'Keep it')
         $removeOwned = ($c -eq 1)
@@ -3125,8 +3154,8 @@ function Remove-OwnedPhoenix([string]$Folder) {
     # after this one, know by it that this isn't a folder of Cinder's to delete as a whole)
     foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { $_.Name -eq '.cinder-phoenix' })) {
         if ($e.Name -eq '.cinder-phoenix' -and -not $DryRun -and @(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 1) { continue }
-        if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
-        if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -eq '.cinder-phoenix')) { continue }
+        if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix', '.cinder-renewed') { continue }
+        if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -in '.cinder-phoenix', '.cinder-renewed')) { continue }
         Act "remove $($e.FullName)" { Remove-Ours "$Folder\$($e.Name)" $Folder }
     }
     Remove-EmptyFolder $Folder
@@ -3860,7 +3889,18 @@ function Do-CheckUpdate {
     Find-Phoenix
     $current = $script:PhxVersion
     $offered = $null
-    if ($script:PhxOwned) {
+    # The watcher only wants to know about a newer Discord. quiet or ask: the one here works; late: perhaps not any more;
+    # now: the user asked for it (launcher/cinder.py check_update)
+    $look = if ($Gui) { [string]$env:CINDER_NEWER_DISCORD } else { '' }
+    # Discord's own app is here. It gets a new version only while it is open without Cinder, so shortly before this one ends Cinder
+    # gets the new one into its own folder. Discord's folder stays as it is.
+    $renew = $look -and $script:Phx -ieq $script:DiscordDir
+    if ($renew) {
+        $offered = @(Phoenix-Builds $script:DiscordDir)[-1].Version
+        Set-Variable -Name Channel -Value $script:Side -Scope Script
+        $o = @(Phoenix-Offers) | Where-Object { $_.Latest -eq $script:Side } | Select-Object -First 1
+        if ($o -and [version]$o.Version -gt [version]$offered) { $offered = $o.Version; $script:PickPhx = $o }   # (else its own app has it)
+    } elseif ($script:PhxOwned) {
         $ch = if ($script:PhxChannel -and $script:PhxChannel -ne 'pinned') { $script:PhxChannel } else { 'stable' }
         $script:ChannelNow = $ch
         Set-Variable -Name Channel -Value $ch -Scope Script
@@ -3874,11 +3914,9 @@ function Do-CheckUpdate {
     $target = if ($offered) { $offered } else { $current }
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     # Whether $target is the Discord that runs: Cinder's own is downloaded only below, and looked at again once it is there
-    $here = -not $script:PhxOwned -or -not $current -or $target -eq $current
-    # The watcher only wants to know about a newer Discord. quiet or ask: the one here works; late: perhaps not any more (launcher/cinder.py check_update)
-    $look = if ($Gui) { [string]$env:CINDER_NEWER_DISCORD } else { '' }
-    if ($look -and ($here -or [version]$target -lt [version]$current)) { Say "Discord ${current}: there is no newer one."; return }
-    if (-not $here) {
+    $here = if ($renew) { -not $script:PickPhx } else { -not $script:PhxOwned -or -not $current -or $target -eq $current }
+    if ($look -and -not $renew -and ($here -or [version]$target -lt [version]$current)) { Say "Discord ${current}: there is no newer one."; return }
+    if (-not $here -and -not $renew) {
         $by = Allowed-By $current
         if ($by -and -not ($by -eq 'list' -and (Needs-NewCinder $script:InstalledVersion (Compat $current).cinder))) {
             Allow $current $by
@@ -3887,11 +3925,17 @@ function Do-CheckUpdate {
         }
     }
     # A skipped version stays skipped only while another one runs instead of it
-    if ($target -eq $script:Record['skipped'] -and $look -ne 'late' -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
+    if ($target -eq $script:Record['skipped'] -and -not $renew -and $look -notin 'late', 'now' -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
     $by = Allowed-By $target
     # Cinder can't use it yet, or only after an update of its own, which is offered anyway: no window and no pause while
     # the one here still works. A copy of Discord in the way is said only when it matters, too.
     $later = $by -and $by -ne 'try' -and (Needs-NewCinder $script:InstalledVersion (Compat $target).cinder)
+    # (whoever has Discord's own app is told on the page in Discord, or at the next start: no window of this script)
+    if ($renew -and (-not $by -or $later -or (Discord-InApp))) {
+        if ($later) { Save-Json (Join-Path $script:CinderHome 'update-request.json') @{ action = 'check'; at = (Get-Date).ToUniversalTime().ToString('s') + 'Z' } }
+        Say "Discord $target is out, but Cinder can't use it yet. Discord $current stays for now."; return
+    }
+    if ($renew) { Renew-Discord $target $by $here; return }
     if (($look -eq 'quiet' -and (-not $by -or $later -or (Discord-InApp))) -or ($look -eq 'ask' -and $later)) {
         Say "Discord $target is out. Discord $current stays for now."; return
     }

@@ -2480,6 +2480,7 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
                 Entry marker = phoenix.find(L".cinder-phoenix");
                 if (marker.name.empty() || marker.folder() || marker.link()) continue;
                 size_t before = stuck.size();
+                gone_file(phoenix, L".cinder-renewed");   // (launcher/cinder.py mark_renewed)
                 for (const Entry& part : phoenix.all())
                     if (part.folder() && !part.link() && (is_build_name(part.name) || same_name(part.name, L"install-state"))) gone(phoenix, part);
                 // (the marker last, and only when nothing else is left: a second try, and every other look at the folder,

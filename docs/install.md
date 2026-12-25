@@ -232,12 +232,16 @@ Once your Discord is too old, it tries every hour.
 Cinder does this while Discord is open and until about two minutes after you close it. Nothing of it starts with Windows.
 Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
 every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
-about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
-that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should
-update itself.
+about to stop working, it asks you what to do.
 
-If you haven't opened Cinder for a few weeks, the Discord that Cinder downloaded can be too old to work. Cinder then
-gets the new one before it opens Discord. A window says so, and it can take a few minutes.
+If you have Discord's own app, that one only updates itself while it is open without Cinder. So from 5 days before your version stops
+working, Cinder gets the new one from Discord's server into its own folder (`%LOCALAPPDATA%\Cinder\phoenix`) and uses it from the next start
+on. A notice in Discord tells you the day, and **Update now** does it at once. Your Discord app stays as it is, and Cinder uses
+it again as soon as it is as new. The Updater page shows until when your version works.
+
+If you haven't opened Cinder for a few weeks, your Discord can be too old to work. Cinder then gets the new one before it opens Discord. A
+window says so, and it can take a few minutes. If Cinder doesn't support the new version yet, it offers to open Discord's own app
+without Cinder until it does.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded changes when Cinder [renews it](#update-and-remove), with `cinder --update`, or when you run
