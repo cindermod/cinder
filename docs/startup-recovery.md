@@ -86,6 +86,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: "Cinder could not start", at every start until you install Cinder again |
 | **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
+| **Discord was open already, without Cinder,** for example because another program started it | The open one comes to the front | "Discord was open already, without Cinder", once for each time it runs. Quit Discord completely, also in the tray, then open it again |
 | **Others can open Cinder's data folder,** or it belongs to somebody else (only if you chose it with `CINDER_DATA_DIR`, or if it is a link) | Yes, without Cinder | The notice "Starting Discord without Cinder". `cinder --status` says what to do: make the folder private if only Cinder uses it, else choose another one. The normal folder is made private by itself |
 | **The data folder is a link to a folder that isn't there,** for example on a disk that isn't connected | Yes, without Cinder | The same notice. Connect the disk, or remove the link and install Cinder again |
 
