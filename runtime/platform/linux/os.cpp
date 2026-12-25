@@ -1,6 +1,6 @@
 // Linux counterparts of the Windows-only runtime files: core/fetch.cpp (WinHTTP), core/notify.cpp
-// (tray balloons), core/links.cpp (opening links), core/crashlog.cpp (vectored handler) and
-// ui/settings_ui.cpp (the Win32 Cinder Settings window), plus the desktop helpers in os.h.
+// (tray balloons), core/links.cpp (opening links) and ui/settings_ui.cpp (the Win32 Cinder
+// Settings window), plus the desktop helpers in os.h.
 #include <windows.h>
 #include "platform/linux/os.h"
 #include "core/fetch.h"
@@ -241,8 +241,7 @@ bool cinder_key_pressed_within(int, unsigned) { return false; }
 void cinder_key_want(int, int, bool) {}
 void cinder_set_key_listener(void (*)(int, int, bool)) {}
 
-// ---------------------------------------------------------------- crash log / settings window
-void crashlog_install() {}   // faults outside guarded blocks go to Phoenix's own crash handler
+// ---------------------------------------------------------------- settings window (the crash log: crash_trace.cpp)
 void settings_ui_start() {}
 void settings_ui_show(const char*) {
     vp_log("settings: the Cinder Settings window is Windows-only; use the Cinder pages in Discord's User Settings");

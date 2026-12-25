@@ -44,6 +44,7 @@ platform (and per arch where they differ), and the others say why they can't be 
 """
 import argparse
 import contextlib
+import gc
 import hashlib
 import json
 import os
@@ -239,6 +240,7 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
     try:
         with timer.phase(target, "scan"):
             folder = scan(stock, work)
+        gc.collect()        # pefile's objects point at each other, so Discord's whole program stays in memory until this
         with timer.phase(target, "map + static gate") as note:
             with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
                 info = json.load(f)

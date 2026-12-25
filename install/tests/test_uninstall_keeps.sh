@@ -228,6 +228,12 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder; remove_brotli_venv; remove_owned_phoenix "$2/opt/real"' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
    [ ! -e "$d/.brotli-venv" ] && [ ! -e "$h/opt/real" ]; ok $? "$case: Cinder's own go"
 
+   case="Discord's app stays"; home_with spares; app=$h/opt/app; mkdir -p "$app" "$app.old" "$h/opt/.app.cinder-old" "$h/opt/.app.cinder-next" "$h/opt/.app2.cinder-next" "$h/opt/other.old"
+   : >"$app/.cinder-phoenix"; : >"$h/opt/.app.cinder-old/.cinder-phoenix"; : >"$app.old/.cinder-phoenix"; : >"$h/opt/.app.cinder-next.0123.distro"; echo "phoenix_owned=$app" >>"$d/install.conf"
+   uninstall "$script"
+   [ -f "$app/.cinder-phoenix" ] && [ -z "$(find "$h/opt" -name '.app.cinder-old' -o -name '.app.cinder-next*')" ]; ok $? "$case: the download that waited and the last one go"
+   [ -d "$h/opt/.app2.cinder-next" ] && [ -d "$h/opt/other.old" ] && [ -f "$app.old/.cinder-phoenix" ]; ok $? "$case: another app's stay, and a copy of the app"
+
    case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
    rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
 mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
