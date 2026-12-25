@@ -1651,14 +1651,15 @@
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
     // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
-    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0
-        || plugins.some(p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f)));
+    // (asked for every presence, of which a login brings thousands: it looks at no plugin)
+    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0 || (pluginUses & 27) > 0;
     // The same for Discord's rows and message headers, which ask the native side whenever they are built
     // (core/names_used.h has the bits). Told when such a plugin starts or stops and when a decorator comes or goes, also
     // when the bits stay the same: Discord keeps built rows, so they have to be built again to show or lose the text.
     // ForceOwnerCrown is only a switch for a native part (ui/member_row.cpp), so it goes by its name.
     const NAME_FIELDS = { renderMessageDecoration: 1, messageAuthorName: 2, userColor: 4, renderMemberListDecorator: 24 };
     const nameUses = new Map();   // plugin -> its bits
+    let pluginUses = 0;           // all of them
     let missedTimer = 0, missedAt = -Infinity;
     // On Linux a row of the member list or DM list stays as it was built, until Discord has news for it. That is often
     // before a plugin knows (a presence), so what the last rows and message headers got is remembered, and when it isn't
@@ -1691,15 +1692,15 @@
                 const text = r.ask();
                 if (text !== r.text) { r.text = text; changed = true; }
             }
+            if (all || changed) rowsAt = globalThis.__native.now();   // (all of them can take 30 ms)
             if (!changed) return;
-            rowsAt = globalThis.__native.now();
             tellNames(!all);   // a presence: with Discord's next frame, it isn't woken for each
         }, Math.max(0, rowsAt + 1000 - globalThis.__native.now()));
     }
     function tellNames(canWait = false) {
         let used = decorationsFactories.size ? 1 : 0;
         for (const { onlyIn } of memberListDecorators.values()) used |= onlyIn === "guilds" ? 8 : onlyIn === "dms" ? 16 : 24;
-        for (const bits of nameUses.values()) used |= bits;
+        used |= pluginUses;
         if (!(used & 27)) rows.clear();
         globalThis.__native.namesUsed?.(used, canWait);
     }
@@ -1708,6 +1709,8 @@
         for (const field in NAME_FIELDS) if (can(p, field)) bits |= NAME_FIELDS[field];
         if (p.started && p.name === "ForceOwnerCrown") bits |= 32;
         if (bits) nameUses.set(p.name, bits); else if (!nameUses.delete(p.name)) return;
+        pluginUses = 0;
+        for (const b of nameUses.values()) pluginUses |= b;
         tellNames();
     }
     // The first plugin's name for the author of a message ("": none has another one).

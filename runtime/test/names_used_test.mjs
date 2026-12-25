@@ -86,6 +86,10 @@ check("a presence of somebody in them: built again", news(() => presence("2", "i
 check("an idle Discord isn't woken for each of them", waits, true);
 check("one that no row shows: nothing", news(() => presence("4", "idle")), [[], []]);
 check("the same answer: nothing", news(() => C.rowsChanged(["3"])), [[], ["3"]]);
+const asks = ms => { globalThis.asked.length = 0; run(ms); return globalThis.asked.length; };
+C.decorationsOld();
+check("asking all of them again and again: once a second", [asks(0), (C.decorationsOld(), asks(900)), asks(100)], [3, 0, 3]);
+run(1000);
 check("two soon after each other: the second a second later", [
     after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[24], [], [24]]);
 turn("Status", false);

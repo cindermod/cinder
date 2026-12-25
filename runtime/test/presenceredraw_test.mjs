@@ -12,7 +12,7 @@ await bundle({ ts: `
     definePlugin({ name: "Members", renderMemberListDecorator: () => "x" });
     definePlugin({ name: "Messages", renderMessageDecoration: () => "x" });
     definePlugin({ name: "Names", messageAuthorName: () => "x" });
-    definePlugin({ name: "Other", onMessageClick() { } });
+    definePlugin({ name: "Other", onMessageClick() { }, get messageAuthorName() { globalThis.reads++; return undefined; } });
 ` });
 let heard = 0;
 PresenceStore.addChangeListener(() => { heard++; });
@@ -25,6 +25,9 @@ const after = fn => { redraws = heard = 0; fn(); clock += 1000; C.tick(); return
 check("nobody shows anything: no drawing, but the listeners hear it", after(() => presence("5", "online")), [0, 1]);
 on.add("Other"); C.sync();
 check("nor for a plugin that shows nothing there", after(() => presence("5", "idle")), [0, 1]);
+globalThis.reads = 0;
+after(() => { for (let i = 0; i < 100; i++) presence(String(1000 + i), "online"); });
+check("a presence looks at no plugin: a login brings thousands of them", globalThis.reads, 0);
 for (const name of ["Members", "Messages", "Names"]) {
     on.add(name); C.sync();
     check(`${name} is on: drawn again`, after(() => presence("5", name)), [1, 1]);
