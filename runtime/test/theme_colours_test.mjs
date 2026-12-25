@@ -84,6 +84,9 @@ for (const [i, name] of ["light", "dark"].entries()) {
     await change(Object.fromEntries(Object.entries(T).map(([k, v]) => [k, v[i]])));
     const bad = contrasts(describe(tree(), [], name + "@1:"), rgb(theme["modal-background"]), theme["text-default"]).filter(([, c]) => c < 3.5);
     check(`${name}: every text of Cinder's components can be read`, bad, []);
+    const off = C.h("div", null, ["primary", "secondary", "dangerPrimary", "dangerSecondary", "overlayPrimary", "positive"].map(v => C.h(Button, { variant: v, disabled: true }, v)));
+    const faint = contrasts(describe(off, [], name + "@2:"), rgb(theme["modal-background"]), theme["text-default"]).filter(([, c]) => c < 2.4);
+    check(`${name}: and those of disabled buttons`, faint, []);
 }
 theme = null; C.themeChanged();
 const plain = nodes(describe(tree(), [], "none@1:"));
