@@ -11,6 +11,7 @@ import contextlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 
@@ -82,7 +83,7 @@ def keep(src, folder, name):
                 return path
             continue
         if os.path.lexists(part):   # a run that was cut short
-            os.remove(part)
+            _drop(part)
         try:
             _write_new(part, want)
             if want[0] == "file":
@@ -90,12 +91,12 @@ def keep(src, folder, name):
             if not _same(part, want):
                 raise OSError(f"the backup {path} does not read back as it was written")
             if os.path.lexists(path):   # another one was quicker: never over it
-                os.remove(part)
+                _drop(part)
                 continue
             os.rename(part, path)
         except OSError:
             try:
-                os.remove(part)
+                _drop(part)
             except OSError:
                 pass
             raise
@@ -113,6 +114,12 @@ def _content(path):
         return "link", os.readlink(path)
     with open(path, "rb") as f:
         return "file", f.read()
+
+
+def _drop(part):
+    if os.name == "nt" and not os.path.islink(part):
+        os.chmod(part, stat.S_IREAD | stat.S_IWRITE)    # (it got the source's mode: Windows doesn't delete a read-only file)
+    os.remove(part)
 
 
 def _same(path, want):
