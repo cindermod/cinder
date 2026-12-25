@@ -42,7 +42,7 @@ def forbid(*args, **kwargs):
 
 def no_actions(monkeypatch):
     for name in ("update", "install", "uninstall", "choose_phoenix", "doctor", "status",
-                 "prepare", "refresh_map", "print_health", "phoenix_expired", "phoenix_sha256",
+                 "prepare", "print_health", "phoenix_expired", "phoenix_sha256",
                  "phoenix_release", "runtime_load_problem", "discord_running"):
         monkeypatch.setattr(linux, name, forbid)
     monkeypatch.setattr(linux.subprocess, "Popen", forbid)
