@@ -406,6 +406,7 @@ void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
 bool modal_redraw_pane();
+bool modal_redraw_rail();                       // the server list
 void modal_redraw_front();
 void modal_redraw_front_from_event();
 void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel);   // ui/click_actions.cpp
@@ -816,6 +817,7 @@ static void redraw_slot(const std::string& name, bool from_event) {
     if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+    if (name == "serverlist-above" && modal_redraw_rail()) return;
 #endif
     native_page_request_redraw();
 }

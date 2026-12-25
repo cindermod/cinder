@@ -1,7 +1,10 @@
 import { SiteText } from '../../components/Site';
 import content from '../../generated/content.json';
 
+import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
+import { comesLater, out, outFor } from '../../components/systems';
+
 export const metadata = pageMetadata('/guide');
 
 export default function Guide() {
@@ -12,8 +15,10 @@ export default function Guide() {
           <SiteText field="">Desktop guide</SiteText>
         </h1>
         <p className="lead">
-          Cinder runs inside Discord Phoenix, the native desktop client. It’s currently in testing.
-          Public installers are still to come.
+          Cinder runs inside Discord Phoenix, the native desktop client.{' '}
+          {release.released
+            ? `Version ${release.version} is out for ${outFor}. ${comesLater || ''}`
+            : 'It’s currently in testing. Public installers are still to come.'}
         </p>
         <h2>Check your computer</h2>
         <p>
@@ -25,29 +30,34 @@ export default function Guide() {
           is exploratory. The browser version of Discord can’t run Cinder.
         </p>
         <a className="textlink" href="/install">
-          See installers for each platform
+          Install Cinder
         </a>
         <h2>Choose how Discord opens</h2>
         <p>
-          <strong>Install alongside</strong> gives Cinder its own launcher. Pick this if you want to keep
-          opening regular Discord from the same shortcut.
+          <strong>Replace</strong> looks like the real Discord: your usual Discord icon opens Discord with
+          Cinder. Uninstalling puts everything back.
         </p>
         <p>
-          <strong>Replace Discord</strong> makes your usual Discord shortcut open Cinder. The installer
-          can restore the original launch behaviour when you uninstall.
+          <strong>Alongside</strong> gives Cinder its own icon, and Discord’s shortcuts stay as they are. Pick
+          this if you want to use both.
         </p>
         <p>
-          Both modes leave your original Discord files in place. The Windows graphical installer
-          uses Alongside. PowerShell offers both modes for Stable. On Mac, clear{' '}
-          <strong>Open Cinder when Discord opens</strong> for Alongside. On Linux, check the
-          installer’s summary to see which icon to use.
+          Both modes leave your original Discord files in place. On Windows, a first Stable install
+          uses Replace. For Alongside, choose it in the installer window or add <code>-Mode Alongside</code>{' '}
+          to the PowerShell command.
         </p>
+        {out('mac') && (
+          <p>
+            On Mac, clear <strong>Open Cinder when Discord opens</strong> for Alongside.
+          </p>
+        )}
+        {out('linux') && <p>On Linux, check the installer’s summary to see which icon to use.</p>}
         <h2>Bring your settings</h2>
         <p>
           Open User Settings and look for Cinder. In Backup &amp; Restore, import a settings file from
           Cinder or Vencord. Save a local backup before changing machines. Cloud sync isn’t available.
         </p>
-        <p>
+        <p id="themes">
           On Windows and Linux, Phoenix theme files can change colours. Only colour variables carry over
           from CSS themes. Layout rules and selectors have no effect.
         </p>

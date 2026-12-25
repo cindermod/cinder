@@ -11,7 +11,7 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import PreviewCheck, check_ids, check_names
+from check_export import PreviewCheck, check_ids, check_names, check_release, check_systems
 
 
 class SiteTests(unittest.TestCase):
@@ -21,6 +21,56 @@ class SiteTests(unittest.TestCase):
         page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
         with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
             page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
+    def test_nothing_offered_before_the_release(self):
+        plan = {'released': False, 'systems': ['windows'], 'installer': 'https://example.org/setup.exe',
+                'powershell': 'irm https://example.org/i.ps1 | iex', 'shell': 'curl https://example.org/i.sh | sh'}
+        both = '<a href="https://example.org/setup.exe">x</a><code>irm https://example.org/i.ps1 | iex</code>'
+        check_release('index.html', '<p>Coming soon</p>', plan)
+        for early in (both, '<code>curl https://example.org/i.sh | sh</code>'):
+            with self.assertRaisesRegex(ValueError, 'before the release'):
+                check_release('install.html', early, plan)
+        plan['released'] = True
+        command = '<code>irm https://example.org/i.ps1 | iex</code>'
+        check_release('index.html', command, plan)
+        check_release('install.html', both, plan)
+        with self.assertRaisesRegex(ValueError, 'offers'):   # the .exe alone isn't enough for most people
+            check_release('index.html', both, plan)
+        check_release('guide.html', '<p>Steps</p>', plan)
+        with self.assertRaisesRegex(ValueError, 'after the release'):
+            check_release('guide.html', '<p>It’s currently in testing.</p>', plan)
+        with self.assertRaisesRegex(ValueError, 'offers'):
+            check_release('install.html', '<p>Steps</p>', plan)
+        for wrong in ('<p>Coming soon</p>', command + plan['shell']):
+            with self.assertRaisesRegex(ValueError, 'offers'):
+                check_release('index.html', wrong, plan)
+        plan['systems'].append('linux')
+        check_release('index.html', command + plan['shell'], plan)
+
+    def test_no_steps_for_a_system_that_is_not_out(self):
+        plan = {'released': True, 'systems': ['windows']}
+        both = ['<h3>Shell install</h3><code>--repair</code>', '<code>install.sh</code>', 'curl https://example.org/install.sh | sh']
+        only = {'mac': ['<input id="mac-primary">', '<h2>Install on macOS</h2>', '<h3>Uninstall on macOS</h3>',
+                        '<code>CinderInstaller.dmg</code>', '<strong>Open Cinder when Discord opens</strong>'],
+                'linux': ['<input id="linux-other">', '<h2>Install on Linux</h2>', '<code>cinder --uninstall</code>',
+                          '<code>uname -m</code>', '<code>cinder-setup_&lt;version&gt;_all.deb</code>']}
+        for page in ('install.html', 'guide.html', 'index.html', 'security.html'):
+            for text in both + only['mac'] + only['linux']:
+                with self.assertRaisesRegex(ValueError, 'not out', msg=text):
+                    check_systems(page, text, plan)
+            check_systems(page, '<h3>Cinder for <!-- -->Linux</h3><p>After Windows</p><code>-Uninstall</code>', plan)
+        check_systems('dev-platforms.html', ''.join(both), plan)   # building it from source
+        for system in only:
+            plan['systems'] = ['windows', system]
+            check_systems('install.html', ''.join(both + only[system]), plan)
+            other = only['linux' if system == 'mac' else 'mac'][0]
+            with self.assertRaisesRegex(ValueError, 'not out'):
+                check_systems('install.html', other, plan)
+
+    def test_unfinished_parts_are_counted(self):
+        page = PreviewCheck()
+        page.feed('<p data-placeholder="">Later</p><p>Now</p>')
+        self.assertEqual(page.placeholders, 1)
 
     def test_author_ids(self):
         # Saved settings refer to these. Another rule would drop every hidden or renamed author.
@@ -80,6 +130,10 @@ class SiteTests(unittest.TestCase):
             self.assertEqual(set(ratings), set(coverage.PORTS))
             for versions in ratings.values():
                 self.assertTrue(set(versions.values()) <= {'ok', 'partial'})
+
+    def test_plugins_that_always_run(self):
+        # The home page, the plugin list and the privacy page name these three.
+        self.assertEqual(build.always_on(), {'settings', 'updater', 'notrack'})
 
     def test_plugin_catalog(self):
         plugins = build.catalog()

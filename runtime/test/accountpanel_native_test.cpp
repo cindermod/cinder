@@ -75,6 +75,7 @@ short cinder_key_state(int) { return 0; }   // no key is held
 bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
 void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }
+bool modal_redraw_rail() { return false; }
 void modal_redraw_front() {}
 void modal_redraw_front_from_event() {}
 void modal_redraw_note_pane(void*) {}
