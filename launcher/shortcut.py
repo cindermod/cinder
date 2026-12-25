@@ -62,8 +62,10 @@ def read(path):
 
 def change(path, target, workdir, description, icon):
     """The shortcut at path opens target, without arguments. What else it has stays (a key, Discord's id for the taskbar)."""
-    file, number = re.fullmatch(r"(.*?)(?:,\s*(-?\d+))?\s*", icon, re.S).groups()
+    file, comma, number = icon.rpartition(",")
+    if not comma or not re.fullmatch(r"\s*-?\d+\s*", number):     # (no number, and a comma can be in the file's name)
+        file, number = icon, "0"
     with _opened(path, 2) as call:          # STGM_READWRITE
         for name, *what in (("SetPath", target), ("SetArguments", ""), ("SetWorkingDirectory", workdir), ("SetDescription", description),
-                            ("SetIconLocation", file, int(number or 0)), ("Save", path, 1)):
+                            ("SetIconLocation", file, int(number)), ("Save", path, 1)):
             call(name, *what)
