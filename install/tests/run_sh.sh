@@ -64,7 +64,9 @@ run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: a dry run, which leaves the
 }
 
 run linux-no-phoenix      linux x86_64  home-linux-empty      0 --yes
-run linux-alongside       linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose
+# (the user's own app: named, as one that was only found is not used without a question)
+own_phx=$fix/home-linux-phoenix/Applications/discord-phoenix
+run linux-alongside       linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose --phoenix "$own_phx"
 run linux-update          linux x86_64  home-linux-installed  0 --update
 run linux-repair-mode     linux x86_64  home-linux-installed  0 --repair --mode alongside
 run linux-check-update    linux x86_64  home-linux-installed  0 --check-update
@@ -78,7 +80,7 @@ run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --ye
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
 # a patch map named in CINDER_MAP_URL: the plan says the map is used if it verifies, else the scan
-with_env CINDER_MAP_URL="$fix/fixtures/patch-map.json" run linux-map linux x86_64 home-linux-phoenix 0 --yes --mode alongside --verbose
+with_env CINDER_MAP_URL="$fix/fixtures/patch-map.json" run linux-map linux x86_64 home-linux-phoenix 0 --yes --mode alongside --verbose --phoenix "$own_phx"
 
 # The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
 has() {   # NAME TEXT: the transcript of run NAME has TEXT
@@ -120,9 +122,25 @@ run linux-stock-discord   linux x86_64  home-linux-stock      0 --yes
 has linux-stock-discord "be its own app in your menu; your regular Discord stays as it is"
 has linux-stock-discord "Open Cinder from your app menu."
 # Discord's new app already installed by the user: the gate note still shows, Discord opens with Cinder.
-run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
+run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes --phoenix "$own_phx"
+lacks linux-has-phoenix "download Discord's new desktop app"
 has linux-has-phoenix "Discord shows \"No Access\" after you log in"
 has linux-has-phoenix "open whenever you open Discord"
+# Found by searching, and nobody to ask: Cinder's own copy instead, and the way to use the other one. An update or a
+# repair changes nothing then. $CINDER_PHOENIX names it like --phoenix. (install/tests/test_found_discord.py: in a terminal)
+run linux-found-yes       linux x86_64  home-linux-phoenix    0 --yes
+has linux-found-yes "found Discord's new app in ~/Applications/discord-phoenix and doesn't use it without asking"
+has linux-found-yes "--phoenix ~/'Applications/discord-phoenix'"
+has linux-found-yes "download Discord's new desktop app"
+for fu in update repair; do
+   run "linux-found-$fu"  linux x86_64  home-linux-phoenix    1 --$fu --yes
+   has "linux-found-$fu" "can't ask here whether to use it. Nothing was changed. To use it, run"
+done
+run linux-found-check     linux x86_64  home-linux-moved      0 --check-update --gui
+has linux-found-check "Discord is not where it was. Found one in ~/Downloads/phoenix-y"
+lacks linux-found-check "Updating Cinder"
+with_env CINDER_PHOENIX="$own_phx" run linux-found-env linux x86_64 home-linux-phoenix 0 --yes
+lacks linux-found-env "download Discord's new desktop app"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
 has linux-verbose "Looking for $total Discord functions: $first3"
 has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
@@ -449,7 +467,7 @@ exit 0
 TEOF
 } >"$out/nxtarbin/tar"
 chmod +x "$out/nxtarbin/tar"
-with_env PATH="$(cd "$out/nxtarbin" && pwd):$PATH" run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside
+with_env PATH="$(cd "$out/nxtarbin" && pwd):$PATH" run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside --phoenix "$own_phx"
 lacks linux-scan-no-x-bit "bundle is incomplete"
 
 # The same for real (Linux, with a C compiler): install.sh's linux_unpack and linux_install (sourced)
@@ -836,6 +854,7 @@ fi
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
 # would say into the transcript (after the run's own output), and answers like a user.
 #   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
+#   ZENITY_ANSWER=copy    not the Discord that was found: a download
 mkdir -p "$out/zbin"
 cat >"$out/zbin/zenity" <<'ZEOF'
 #!/bin/sh
@@ -850,6 +869,7 @@ case "$*" in
          n=$((n + 1)); [ "${ZENITY_PROGRESS:-}" = quit ] && [ $n -ge 3 ] && exit 1
       done; exit 0 ;;
    *"is ready"*) exit 1 ;;
+   *"Use it?"*) [ "${ZENITY_ANSWER:-}" = copy ] && exit 1; exit 0 ;;
    *--question*) [ "${ZENITY_ANSWER:-}" = cancel ] && exit 1; exit 0 ;;
 esac
 exit 0
@@ -888,6 +908,14 @@ has linux-window-cancel " cancelled"
 lacks linux-window-cancel "ZENITY --error"
 lacks linux-window-cancel "privacy notes"
 lacks linux-window-cancel "ZENITY --progress --title=Cinder --width=520"
+# One that was found by searching: a window of its own names it, and the plan does again after a yes.
+wrun linux-window-found   linux x86_64  home-linux-phoenix    0
+has linux-window-found "Cinder found Discord's new app in ~/Applications/discord-phoenix. Use it?"
+has linux-window-found "use the Discord in ~/Applications/discord-phoenix"
+lacks linux-window-found "download Discord's new desktop app"
+with_env ZENITY_ANSWER=copy wrun linux-window-copy linux x86_64 home-linux-phoenix 0
+has linux-window-copy "download Discord's new desktop app"
+lacks linux-window-copy "use the Discord in"
 wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
 has linux-window-aarch64 "has no build for linux-aarch64 yet"

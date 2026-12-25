@@ -1045,6 +1045,8 @@ def ran(root, lx, rc, secs, now=None, say=None):
             t, folder = st.get("trial"), lx.install_conf(root).get("phoenix_owned")
             if st.get("state") != TRIAL or not t or not folder or lx.exit_kind(rc) == "killed":
                 return False
+            if not own_folder(root, lx, lx.load_conf(root).get("phoenix")):   # (`cinder --phoenix`: another one ran)
+                return False
             have = marker(folder)
             if not have or have[0] != t.get("version") or secs >= lx.CRASH_SECS:
                 settle(root, st, folder, say or tell)

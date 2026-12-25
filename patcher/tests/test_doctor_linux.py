@@ -168,7 +168,7 @@ def test_after_separator_args_belong_to_discord(home, monkeypatch):
     runtime = home / "runtime"
     runtime.touch()
     monkeypatch.setattr(sys, "argv", ["linux.py", "--runtime", str(runtime), "--", "--share", "--update"])
-    monkeypatch.setattr(linux, "choose_phoenix", lambda *args: ("fake-app", "search"))
+    monkeypatch.setattr(linux, "choose_phoenix", lambda *args: ("fake-app", "last install"))
     monkeypatch.setattr(linux, "prepare", lambda *args: str(runtime))
     monkeypatch.setattr(linux, "update", forbid)
     monkeypatch.setattr(linux, "share_report", forbid)

@@ -68,6 +68,9 @@ if [ ! -f runtime/third_party/quickjs/quickjs.c ]; then
     fi
 fi
 
+# (a Discord that has to be named with --phoenix: linux.py says so, before the build and not after it)
+python3 patcher/linux.py --check-phoenix "$@"
+
 say "Building Cinder, which lets you use plugins in Discord"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)} sh runtime/build.sh
 

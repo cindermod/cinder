@@ -480,6 +480,10 @@ runs isn't touched. A restart from inside Discord, also one that goes to the new
 launcher, is meant to come back through Cinder's launcher (`runtime/platform/linux/relaunch.cpp`; tested with
 stand-ins, not seen with a real update yet).
 
+When Discord is gone and only the search finds another one, `linux.py --scan-only` writes nothing and exits with 8: a
+notification names the folder and `cinder --phoenix <folder>`, and nothing of it is started
+([which Phoenix](install.md#what-each-system-gets-today)).
+
 Crash detection and the failed-scan memo (work plan 2) are in the launcher script
 (`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
 (signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a

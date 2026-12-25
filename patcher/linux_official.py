@@ -81,10 +81,12 @@ def whole(path):
 
 
 def binary(root, version):
-    """The Phoenix of that build, or None while its folder is not complete."""
-    folder = os.path.join(root, "phoenix-" + version)
-    exe = os.path.join(folder, BINARY)
-    return os.path.realpath(exe) if os.path.isfile(os.path.join(folder, "discord-packaging.json")) and whole(exe) else None
+    """The Phoenix of that build, or None while its folder is not complete. (A program that is somewhere else, through a
+    link, is not that build's: linux.phoenix_binary.)"""
+    folder = os.path.realpath(os.path.join(root, "phoenix-" + version))
+    exe = os.path.realpath(os.path.join(folder, BINARY))
+    ours = exe.startswith(os.path.join(folder, "")) and os.path.isfile(os.path.join(folder, "discord-packaging.json"))
+    return exe if ours and whole(exe) else None
 
 
 def current(root):
