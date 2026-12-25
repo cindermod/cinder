@@ -37,7 +37,7 @@ add_again() { again add "$@"; }
 known() {
    case $pm in
       apt-get) apt-get install -s -q "$1" ;;
-      dnf) [ -n "$(dnf -q repoquery --whatprovides "$1" 2>/dev/null)" ] ;;
+      dnf) dnf -q repoquery --whatprovides "$1" | grep . || { echo "no package has this name"; false; } ;;   # (it ends with 0 then too)
       zypper) zypper --non-interactive install --dry-run "$1" ;;
       pacman) pacman -Sp "$1" ;;
       apk) apk add -s "$1" ;;
