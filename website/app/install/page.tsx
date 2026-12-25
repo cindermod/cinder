@@ -130,6 +130,10 @@ export default function Install() {
                       Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Cinder</strong> in the
                       Start menu. If Discord’s new app is new to you, log in there once.
                     </p>
+                    <p className="note">
+                      <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
+                      Cinder. Click its icon, and Cinder asks to switch.
+                    </p>
                   </li>
                 </ol>
                 <details>
@@ -203,6 +207,10 @@ export default function Install() {
                     <p>
                       Select <strong>Install</strong> and wait for Cinder to prepare its own copy of Discord. Then open
                       Discord as usual. If you chose Alongside or have no Discord icon, open <strong>Cinder</strong> in the Start menu instead.
+                    </p>
+                    <p className="note">
+                      <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
+                      Cinder. If you chose Replace, click its icon, and Cinder asks to switch.
                     </p>
                     <p className="note">
                       <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
@@ -492,8 +500,8 @@ export default function Install() {
                   version you had before.
                 </p>
                 <p>
-                  If you shut Windows down while Discord is open, a waiting update doesn’t go in yet. It goes in the
-                  next time you close Discord yourself.
+                  If you shut Windows down while Discord is open, a waiting update goes in the next time you open
+                  Discord. A small window says so, and Discord opens when it is done.
                 </p>
               </details>
             </div>
