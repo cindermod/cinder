@@ -22,6 +22,7 @@
 #include <windows.h>
 #include <cstdint>
 #include "MinHook.h"
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -64,7 +65,7 @@ void start() {
     hook(exe, "msg_image_link_reply", "the reply quote's image link check", (void*)&reply_hook, (void**)&g_orig_reply);
 }
 #else
-void start() { vp_log("ImageLink: Windows only for now, off on this platform"); }
+void start() { cinder_feature_none(); vp_log("ImageLink: Windows only for now, off on this platform"); }
 #endif
 
 }  // namespace
