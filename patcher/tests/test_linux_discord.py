@@ -337,7 +337,7 @@ def test_without_a_choice_it_renews_by_itself():
             if left > 0:                                 # what happened, why, when it goes in, and how to be asked instead
                 assert len(h.said) == 1 and title == "A new Discord is ready" and not window
                 assert NEW in body and f"stops connecting on {LD.day(h.built + LD.LIFE)}" in body
-                assert "the next time Discord starts" in body and "--updates notify` makes Cinder ask first" in body
+                assert "the next time Discord starts" in body and "To be asked before the next download, run" in body and "--updates notify`" in body
             else:                                        # (it can't be used: that a new one is on its way, then to open it again)
                 assert [s[0] for s in h.said] == ["This Discord no longer connects", "A new Discord is ready"] and window
                 assert "Cinder downloads a new one now" in h.said[0][1] and "open it again" in body
@@ -432,12 +432,33 @@ def listed(entry, built: object = NOW - DAY, **kw):
 
 
 def test_a_tested_build_is_taken_early_and_before_a_newer_one():
-    for left in (10, 1, -1):
+    for left in (6.5, 1, -1):
         with home(mode="auto", left=left) as h:
             h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW), latest=False))})
             h.server.offer(NEWER, fresh(NEWER))
             h.look()
             assert h.state["ready"]["version"] == NEW, left
+
+
+def test_a_download_nobody_asked_for_waits_for_the_second_week():
+    """Releases can come every few days, each with another tested Discord: that is no reason for 340 MB each time."""
+    for mode in (None, "auto", "notify"):
+        with home(mode=mode, left=10) as h:
+            h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW), latest=False))})
+            h.look()
+            assert (h.state.get("state") == LD.READY) == (mode == "notify") and downloads(h) == len(h.questions), mode
+    with home(mode="notify", left=10) as h:              # (a yes from before counts)
+        h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW), latest=False))})
+        h.server.stop_after = 4000
+        h.look()
+        h.server.stop_after = None
+        h.mode("auto")
+        h.look()
+        assert h.state["state"] == LD.READY and len(h.questions) == 1
+    with home(mode=None, left=10) as h:                  # (nor does one that doesn't work with Cinder wait)
+        h.compat({OLD: {"status": "bad"}, NEW: listed(h.server.offer(NEW, fresh(NEW), latest=False))})
+        h.look()
+        assert h.state["state"] == LD.READY
 
 
 def test_a_tested_build_that_ends_soon_or_needs_a_newer_cinder_is_not():
@@ -635,6 +656,7 @@ def test_a_try_that_loads_nothing_costs_no_pause():
                         h.look()
                 h.now += LD.RETRY_EVERY
                 assert h.beside() == [] and not h.state.get("state") and not h.state.get("whole"), what
+                assert not any("downloads a new one now" in body for _, body, *_ in h.said)      # (also once it has ended)
             h.look()
             assert h.state["state"] == LD.READY, (what, h.state)
 
@@ -750,7 +772,7 @@ def test_an_uninstall_during_the_download_leaves_nothing():
 
 def test_a_full_disk():
     small = shutil._ntuple_diskusage(10**6, 10**6 - 1000, 1000)
-    with home(mode="auto", left=10) as h:
+    with home(mode="auto", left=6) as h:
         h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW)))})
         with mock.patch.object(shutil, "disk_usage", return_value=small):
             h.look()

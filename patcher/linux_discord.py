@@ -11,7 +11,7 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
    hours, also while Discord runs, and at every start once the build has ended): picks a build,
    downloads it next to the app, checks its SHA-256, unpacks it there and scans it. The installed app
    isn't touched. A build a Cinder release was tested with (the signed manifest's compat list) is
-   taken as soon as there is one; the newest one Discord offers only when the installed one has WARN
+   taken as soon as there is one, or, when nobody is asked, once the installed one has EARLY seconds or less left; the newest one Discord offers only when the installed one has WARN
    seconds or less left, and only when the scan finds everything Cinder needs. The package is about 340 MB,
    so there is a pause before a build is downloaded whole again (AGAIN).
 2. start(), before Discord starts (linux.py --discord-start): two renames, only while no program runs
@@ -33,6 +33,7 @@ from linux_update import U
 
 LIFE = 14 * 86400            # seconds from a build's own date until Discord refuses it
 WARN = 3 * 86400             # before the end: warn, and take a build no Cinder release was tested with
+EARLY = 7 * 86400            # before the end: from here on a tested build is downloaded without a question (each is about 340 MB)
 CHECK_EVERY = LU.CHECK_EVERY
 RETRY_EVERY = 1800           # after a failed look or download
 SAY_EVERY = 20 * 3600        # the same warning or question again
@@ -491,9 +492,9 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def fetch(folder, offer, opener, whole=lambda: None):
-    """Discord's package next to the app, whole and checked. One that was cut short goes on where it stopped. whole()
-    before the first byte is loaded: a try that gets no answer or finds no room doesn't count."""
+def fetch(folder, offer, opener, begins=lambda whole: None):
+    """Discord's package next to the app, whole and checked. One that was cut short goes on where it stopped. begins(whole)
+    before the first byte of it, or of its rest, is loaded: a try that gets no answer or finds no room doesn't count."""
     path = package_path(folder, offer)
     have = os.path.getsize(path) if os.path.isfile(path) and not os.path.islink(path) else 0
     if have and _sha256(path) == offer["sha256"]:   # (from a look that failed after the download)
@@ -516,8 +517,7 @@ def fetch(folder, offer, opener, whole=lambda: None):
             if not have < size <= MAX_PACKAGE:
                 raise ValueError("Discord's server doesn't say how big the package is")
             need_room(folder, size, have)
-            if not have:
-                whole()
+            begins(not have)
             try:
                 with open(path, "ab" if have else "wb") as out:
                     while chunk := r.read(1 << 20):
@@ -537,7 +537,7 @@ def fetch(folder, offer, opener, whole=lambda: None):
     if _sha256(path) != offer["sha256"]:
         os.remove(path)
         if resumed:   # (the half that was here can be what is wrong, after a power cut)
-            return fetch(folder, offer, opener, whole)
+            return fetch(folder, offer, opener, begins)
         raise BadPackage("the package Discord's server sent has the wrong SHA-256")
     return path
 
@@ -668,14 +668,14 @@ def scan_problem(root, lx, binary, old=None):
     return None
 
 
-def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, whole=lambda: None):
+def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, begins=lambda whole: None):
     """The build of offer, ready next to the app, whose marker says there. ("", end) or (why it is refused, None). Raises
     when a try later may help: the package stays for it, unless it is at fault itself or the disk is full."""
     drop(folder, keep=offer)
     part = beside(folder, ".part")
     try:
         decode = decoder(folder)   # (first: without one the download is for nothing)
-        package = fetch(folder, offer, opener, whole)
+        package = fetch(folder, offer, opener, begins)
         unpack(package, decode, part)
         new = lx.phoenix_binary(part)
         if not new or not new.startswith(os.path.realpath(part) + os.sep) or not os.access(new, os.X_OK):
@@ -841,7 +841,11 @@ def _refresh(root, lx, opener, now, say, question):
                                next(iter(skip.values()), NO_NEWER + ("" if left > 0 else CLOCK)), every=CHECK_EVERY)
             save(root, st)
             return 0
-        if mode == "notify" and st.get("wanted") != offer["version"]:
+        agreed = st.get("wanted") == offer["version"]
+        if mode == "auto" and not agreed and not bad and left > EARLY:
+            save(root, st)
+            return 0
+        if mode == "notify" and not agreed:
             asked = st.get("asked") or {}
             if asked.get("version") == offer["version"] and (not due or _lately(asked.get("at"), now, SAY_EVERY if left > 0 else SAY_ENDED)):
                 save(root, st)
@@ -851,9 +855,6 @@ def _refresh(root, lx, opener, now, say, question):
         else:
             question = None
             if mode == "auto":
-                if end and left <= 0 and not _lately(st.get("told_at"), now, SAY_ENDED):   # (the person sees a Discord that can't connect)
-                    st["told_at"] = now
-                    say(_warning(end, now)[0], "Cinder downloads a new one now, which takes a few minutes. It tells you when it is ready.")
                 save(root, st)
     if question:
         if not _wanted(root, lx, offer, end, now, bad, say, question):
@@ -871,12 +872,16 @@ def _refresh(root, lx, opener, now, say, question):
             st["wanted"] = offer["version"]
         save(root, st)
 
-        def whole():
+        def begins(whole):
             if marker(folder) != (current, channel):   # (uninstalled meanwhile: the state isn't written again)
                 raise Gone
-            note_whole(root, st, offer["version"], now)
+            if whole:
+                note_whole(root, st, offer["version"], now)
+            if mode == "auto" and end and left <= 0 and not _lately(st.get("told_at"), now, SAY_ENDED):
+                st["told_at"] = now    # (the person sees a Discord that can't connect)
+                say(_warning(end, now)[0], "Cinder downloads a new one now, which takes a few minutes. It tells you when it is ready.")
         try:
-            why, new_end = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), whole)
+            why, new_end = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), begins)
         except Exception as e:   # (the network, the answer, the disk)
             if isinstance(e, Gone) or marker(folder) != (current, channel):   # uninstalled: nothing of ours may come back
                 drop(folder)
@@ -927,7 +932,7 @@ def _say_ready(st, say, window=False, how=None):
     """how: Cinder did it by itself, and yours still connects: (Cinder's command, why it did)."""
     version = st["ready"]["version"]
     say("A new Discord is ready", f"Cinder downloaded Discord {version}, because {how[1]}. It goes in the next time Discord starts. "
-        f"`{how[0]} --updates notify` makes Cinder ask first." if how and not window else
+        f"To be asked before the next download, run `{how[0]} --updates notify`." if how and not window else
         f"Quit Discord and open it again to get Discord {version}.", window)
 
 
