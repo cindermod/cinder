@@ -37,6 +37,7 @@
 #include <algorithm>
 #include "plugins/messageLogger/logger.h"
 #include "plugins/messageLogger/render.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/settings_ui.h"
 #ifdef CINDER_PROBES
@@ -107,6 +108,10 @@ void vp_log(const char* fmt, ...) {
     fwrite(line, 1, len, g_log);
     fputc('\n', g_log); fflush(g_log);
 }
+
+#ifndef _WIN32
+int cinder_log_fd() { return g_log ? fileno(g_log) : -1; }   // for platform/linux/crash_trace.cpp, which can't use stdio
+#endif
 
 #ifdef _WIN32
 static std::wstring module_dir(HMODULE m) {
@@ -612,8 +617,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #else
         cinder_broken_apply(dir);   // (the constructor loaded the map)
 #ifndef __APPLE__
-        // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
-        if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
+        // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
+        // filtered) and what it receives. Every plugin is compiled below, and a READY that came before the hook
+        // would be lost to them until the next session. (The conditions are those for every hook, below.)
+        if (g_map_early && g_crash_off) {
+            const MH_STATUS st = MH_Initialize();   // (something hooked even earlier can have done it)
+            g_mh_ready = st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED;
+            if (g_mh_ready) gateway_hooks(exe);
+        }
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
@@ -664,7 +675,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_js_start();
     return 0;
 #endif
-    gateway_hooks(exe);   // first (Windows: in early_hooks already)
+    gateway_hooks(exe);   // first (normally in already: above, and in early_hooks on Windows)
     // Everything else in one batch (core/hook_batch.h), written before the plugins start.
     const uint64_t t_rest = plat::now_ms();
     cinder_hooks_begin("Cinder");
@@ -687,6 +698,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         }).detach();
     }
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
+#ifdef __linux__
+    { extern void autostart_install(); autostart_install(); }   // and Discord's start at login
+#endif
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
@@ -873,6 +887,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
+    cinder_safe_mode_begin();
     bool second = false;
     if (const std::filesystem::path& dir = linux_data_dir(); !dir.empty()) {
         // Single instance, as on Windows. Without the lock nobody knows whether this one is alone: Cinder runs, but the log

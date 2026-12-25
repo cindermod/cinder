@@ -361,8 +361,8 @@ update themselves and never change the official install). Cinder follows Discord
 
 - The launcher patches the newest installed build (the one `install-state` points at) on every
   start, so an update can never leave Cinder running an old build or drop the user into stock.
-- The installer registers `Cinder.exe --watch` at sign-in (HKCU Run, value "Cinder"; removed on
-  uninstall). The watcher looks at the Discord folder every two minutes and patches a new build
+- `Cinder.exe --watch` starts when Discord opens and ends about two minutes after it is closed. Nothing
+  starts at sign-in. The watcher looks at the Discord folder every two minutes and patches a new build
   as soon as Discord installs it, in a child launcher at below normal priority, so the next start
   of Cinder is instant. A build that failed is retried only when the Discord build, the runtime or
   the patcher changes.
@@ -516,3 +516,11 @@ fn 0x18c61fa0 (0x2824 bytes)
    learning), then let that subsystem start on the new build.
 6. Check the runtime log after a start: `... off: its struct offsets are checked on ...`,
    `field ...: not found`, `bytes ... do not match this build` name what is still off.
+7. Linux: make the build the pin, so that new installs download it. A build stops connecting 14 days
+   after it was made, so this cannot wait for the next Cinder feature.
+   - `install/compat.json`, "linux-x86_64": an entry with the package's `url`, `size` and `sha256`,
+     a status and a note for users, then `pin`. `python3 patcher/linux_discord.py <discord-phoenix>`
+     prints when the binary was made (`built`) and its `release`. Keep the older builds while
+     Discord still lets them in: for people who have one, it then still counts as tested.
+   - `scanner/tests/golden/`: the build's map and its row in the README.
+   - The docs that name the build. `python3 install/tests/test_linux_pin.py` says what is left.

@@ -16,8 +16,10 @@ import support_report  # noqa: E402
 def home(tmp_path, monkeypatch):
     root = tmp_path / "private-home"
     root.mkdir(mode=0o700)
+    user = tmp_path / "private-user"   # (the home folder itself is refused as a data folder)
+    user.mkdir(mode=0o700)
     monkeypatch.setenv("CINDER_DATA_DIR", str(root))
-    monkeypatch.setenv("HOME", str(tmp_path / "private-user"))
+    monkeypatch.setenv("HOME", str(user))
     monkeypatch.setenv("WAYLAND_DISPLAY", "private-display")
     monkeypatch.setattr(linux, "scanner_runnable", lambda: False)
     monkeypatch.setattr(linux.shutil, "which",
@@ -39,7 +41,7 @@ def forbid(*args, **kwargs):
 
 def no_actions(monkeypatch):
     for name in ("update", "install", "uninstall", "choose_phoenix", "doctor", "status",
-                 "prepare", "refresh_map", "print_health", "phoenix_expired", "phoenix_sha256",
+                 "prepare", "print_health", "phoenix_expired", "phoenix_sha256",
                  "phoenix_release", "runtime_load_problem", "discord_running"):
         monkeypatch.setattr(linux, name, forbid)
     monkeypatch.setattr(linux.subprocess, "Popen", forbid)

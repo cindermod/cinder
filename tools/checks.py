@@ -45,28 +45,33 @@ WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PA
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
+START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
 # What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
 INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
-ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_install linux_steps url_handler linux_scan mapapply".split()} | \
+ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_install linux_replace linux_steps linux_discord linux_official url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
+             "scanner/tests/check_golden.rs": DISCORDS + ": a step before a release (docs/maintaining.md)",
+             "scanner/tests/rust_only.rs": DISCORDS + ": golden.sh compares the same symbols, in the same step",
              "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
              "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person",
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
-SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching".split()},
+SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
-          "patcher/tests/test_linux_launcher_recovery.py": "unix", "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in "linux_desktop linux_needs linux_start_lock sanitize_preload".split()},
+          "tools/test_own_cinder.py": "unix",
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_desktop linux_install linux_launcher_recovery linux_needs linux_official linux_replace linux_start_lock "
+                                                                  "linux_steps sanitize_preload url_handler").split()},
+          "patcher/tests/test_linux_stale_map.py": "unix",
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
 RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
 # The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
-JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
+JOBS = {"linux": ("linux", "js,py,sh", False), "scanner": ("linux", "cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
         "website": ("linux", "website", False)}
 WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
@@ -141,7 +146,7 @@ def tests():
 
 def base_ok(path):
     # test_https_only.ps1 is started by test_https_only.py; test_uninstall_names.ps1 by settings_test.cmd, with its folders
-    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1", "scanner/tests/check_golden.rs")
+    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1")
 
 
 @functools.lru_cache(None)
@@ -267,6 +272,9 @@ def pick(now, gone):
         for t, k in every.items():
             if k == "website":
                 out.setdefault(t, made_of)
+    built = next((f for f in now if goes_into_build(f, "linux")), None)
+    if built and START in every:
+        out.setdefault(START, built)
     # what puts the plugins together counts for every JS test, whether or not a test names it
     if any(f.startswith("runtime/tools/") and not PROSE.search(f) and not kind_of(f) for f in now):
         for t, k in every.items():
@@ -330,10 +338,15 @@ def nobody_runs(picked):
             not any(wanted(t, only.split(","), windows_py) and not why_not(t, tests()[t], on) for on, only, windows_py in JOBS.values())]
 
 
+def goes_into_build(f, on):
+    """Whether a system's runtime is built from this file."""
+    other = NOT_FOR.get(on)
+    return bool(BUILT_FROM.match(f)) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f))
+
+
 def needs_build(picked, files):
-    """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
-    other = NOT_FOR.get(system())
-    return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
+    """Whether this system's runtime has to be built: something it is built from has changed, or a test uses what was built."""
+    return any(goes_into_build(f, system()) for f in files) or \
         any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\](qjs\b|libcinder\.so)", text(t)) for t in picked)
 
 
@@ -426,7 +439,9 @@ def main(argv=None):
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
     a = ap.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(line_buffering=True)     # a log that is watched shows each line at once
+        # A log that is watched shows each line at once. A sign that Windows' code page lacks is a "?" there: what a test
+        # said must not stop the others, nor the list of what failed.
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:

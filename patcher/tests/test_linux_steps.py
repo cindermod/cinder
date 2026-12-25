@@ -4,7 +4,9 @@ After each failure all of the user's own files still exist whole, at their place
 "uninstalled" is only said when that is so; and the next uninstall finishes. Temp folders only.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, os, re, stat, subprocess, sys
+import harmless  # noqa: E402
+harmless.linux_code_only()     # before anything else of this file
+import contextlib, io, json, os, re, stat, subprocess, sys
 from unittest import mock
 
 import pytest
@@ -39,7 +41,8 @@ def install(h):
     # app.prev has its own list, with lines nobody may follow; app has none (as before there was one)
     t.write(os.path.join(h.root, "app.prev", "cinder-modules.txt"), "linux.py\nnet_probe.py\n../../settings.py\n/etc/x.py\n")
     t.write(os.path.join(h.root, "settings.json"), "{}")
-    conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s",
+    conf = {"python": "p", "cli": os.path.join(h.root, "app", "patcher", "linux.py"), "phoenix": "x",
+            "runtime": os.path.join(h.root, "app", "libcinder.so"), "version": "1", "source": "s",
             "icon": linux.linux_desktop.put_icon(linux.put_file)}
     linux.save_conf(h.root, conf)
     linux.write_desktop(h.root, linux.write_launcher(conf, h.root), conf)
@@ -151,6 +154,29 @@ def test_every_step_of_an_uninstall():
         assert rc == 0, (where, said)
         check(h, where + ", afterwards", done=True, clean=True)
     every_step(before, lambda h: uninstall(h), lambda h, where, got: after(h, where, got))
+
+
+def test_every_step_of_an_uninstall_that_keeps_the_settings():
+    """A later --purge finishes it. Only when the proof could not be written does it ask first."""
+    def before(h):
+        users_files(h)
+        with contextlib.redirect_stderr(io.StringIO()):
+            install(h)
+
+    def after(h, where, got):
+        check(h, where)
+        settings = os.path.join(h.root, "settings.json")
+        assert os.path.isfile(settings), where
+        for _ in range(2):
+            rc, said = uninstall(h)
+        if rc:
+            assert "touch -- " in said and os.path.isfile(settings), (where, rc, said)
+            linux.mark(h.root)
+            for _ in range(2):
+                rc, said = uninstall(h)
+        assert rc == 0, (where, said)
+        check(h, where + ", purged", done=True, clean=True)
+    every_step(before, lambda h: uninstall(h, purge=False), after)
 
 
 THEIRS = ("app/patcher/my_notes.py", "app/patcher/__pycache__/my_notes.cpython-312.pyc", "app.prev/patcher/fields.py",
@@ -322,19 +348,20 @@ def test_the_marks_of_a_first_start_that_failed_go_too():
             for installed in (True, False):
                 with t.temp_home() as h:
                     if installed:
-                        linux.save_conf(h.root, {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"})
+                        linux.save_conf(h.root, {**json.loads(t.record(h.root)), "version": "1", "source": "s"})
                     for n in (*marks, *theirs):
                         t.write(os.path.join(h.root, "runtime", n), "x")
                     rc, said = uninstall(h, purge=False)
                     d = os.path.join(h.root, "runtime")
                     left = sorted(os.listdir(d)) if os.path.isdir(d) else None
                     want = sorted(theirs) or None if installed else sorted((*marks, *theirs))
-                    assert rc == 0 and left == want, (marks, theirs, installed, left, said)
+                    assert rc == (0 if installed else 1) and left == want, (marks, theirs, installed, left, said)
 
 
 @needs_proc
 def test_a_file_of_the_users_in_app_or_runtime_stays():
-    """In its place, under the folder's own name, whatever step fails; and the log names it."""
+    """In its place, under the folder's own name, whatever step fails; and the log names it. However often it is repeated, the
+    uninstall finishes: the folder stays known as Cinder's as long as a file is left in it."""
     def before(h):
         users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
@@ -355,7 +382,7 @@ def test_a_file_of_the_users_in_app_or_runtime_stays():
         assert sum(os.path.join(*n.split("/")) in said for n in named) >= min(10, len(named)), (where, said)
         left = sorted(os.path.relpath(os.path.join(d, n), h.root).replace(os.sep, "/") for d, dirs, files in os.walk(h.root)
                       for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
-        assert left == sorted([*THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
+        assert left == sorted([linux.MARKER, *THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
     every_step(before, lambda h: uninstall(h), after)
 
 

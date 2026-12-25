@@ -133,7 +133,8 @@ It copies `libcinder.so`, `cinder-scan` and the Python launcher files into
 `~/.local/share/cinder/app`. The installed copy can run without the checkout.
 Use `--dev` for development to load `runtime/out/libcinder.so` directly from the checkout.
 
-The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then common
+The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then
+[Discord's own package](install.md#discords-own-linux-package), then common
 locations under your home folder and `/opt`. These include `~/Applications`,
 `~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
 containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
@@ -159,6 +160,7 @@ if Phoenix changes it.
 | `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
+| `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
 
 ### Startup and recovery
 
@@ -166,17 +168,17 @@ Cinder loads its shared library with `LD_PRELOAD` in the main process only. The 
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
 
-A scan failure or a two-minute timeout starts regular Discord. Two failed scans of the
-same build, or two crashes within 90 seconds of startup, can keep Cinder off until
-an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
-reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
-update Phoenix first. The next launch checks the new build.
+A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
+seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the
+same build fail, Cinder stays off until an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. A Phoenix build outside
+Discord's own install stops connecting 14 days after it was made. `cinder --status` shows when, and
+Cinder renews a copy its installer downloaded ([details](updater.md#a-new-discord)). Update any other copy yourself.
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
-before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
+before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).
 
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
-Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
+Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, clipboard, dialog, URL and network support.
 

@@ -22,7 +22,7 @@ On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import functools, hashlib, io, json, os, shutil, struct, subprocess, sys, tarfile, tempfile, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -82,6 +82,64 @@ def tar_bytes(files):
 
 
 ELF_X64 = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + b"\x02\x00\x3e\x00" + b"\0" * 200
+
+
+def elf_sections(data, contents):
+    """Adds a section table to an ELF64 fixture: contents is [(name, type, link, bytes)], numbered from 1."""
+    names = b"\0" + b"".join(name.encode() + b"\0" for name, *_ in contents) + b".shstrtab\0"
+    heads = bytes(64)
+    for name, kind, link, body in [*contents, (".shstrtab", 3, 0, names)]:
+        heads += struct.pack("<IIQQQQIIQQ", names.index(name.encode() + b"\0"), kind, 0, 0, len(data), len(body), link, 0, 1, 0)
+        data += body
+    struct.pack_into("<Q", data, 40, len(data))
+    struct.pack_into("<HHH", data, 58, 64, len(contents) + 2, len(contents) + 1)
+    data += heads
+
+
+def linux_elf(template=ELF_X64, *, library=False, machine=62, interp=False, needed=None, stack=6, build=b"one build", debug=False,
+              versions=b"GLIBC_2.35\0GLIBCXX_3.4.30\0CXXABI_1.3.13", exports=("execvp", "posix_spawnp", "sigaction", "signal", "vp_init")):
+    """An ELF64 that nothing can run, with what the release checks read: runtime/tools/check_linux_abi.py. What the
+    template has after ELF_X64 (a build marker) stays at the end. build makes the build id; debug: its debug data inside.
+    needed: the libraries it asks for. stack: the flags of its stack (1 = code can run on it)."""
+    data = bytearray(template[:64])
+    dynamic = library or bool(needed)
+    needed = ("libstdc++.so.6", "libc.so.6") if needed is None else needed
+    count = 1 + dynamic + interp + library
+    struct.pack_into("<HHI", data, 16, 3 if dynamic else 2, machine, 1)
+    struct.pack_into("<Q", data, 32, 64)
+    struct.pack_into("<HHH", data, 52, 64, 56, count)
+    data += bytes(56)  # executable PT_LOAD, filled after the final size is known
+    base, table, strings = 0x400000, b"", b""
+    if dynamic:
+        offset = 64 + count * 56
+        strings = b"\0" + versions + b"\0" + b"".join(n.encode() + b"\0" for n in needed)
+        table = b"".join(struct.pack("<QQ", 1, strings.index(b"\0" + n.encode() + b"\0") + 1) for n in needed)
+        table += struct.pack("<QQQQQQ", 5, base + offset + len(table) + 48, 10, len(strings), 0, 0)
+        data += struct.pack("<IIQQQQQQ", 2, 4, offset, base + offset, 0, len(table), len(table), 8)
+    if interp:
+        data += struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 1, 1, 1)
+    if library:
+        data += struct.pack("<IIQQQQQQ", 0x6474E551, stack, 0, 0, 0, 0, 0, 16)
+    data += table + strings
+    if library:
+        note = struct.pack("<III", 4, 20, 3) + b"GNU\0" + hashlib.sha1(build).digest()
+        names = b"\0" + b"".join(n.encode() + b"\0" for n in ("malloc", "_ZWeak", *exports))
+        # (name, info: weak or global function, other, section: 0 is a library's below): malloc is wanted, _ZWeak a C++ template
+        symbols = bytes(24) + b"".join(struct.pack("<IBBHQQ", names.index(b"\0" + n.encode() + b"\0") + 1, 0x22 if n == "_ZWeak" else 0x12, 0, n != "malloc", 0, 0)
+                                       for n in ("malloc", "_ZWeak", *exports))
+        elf_sections(data, [(".note.gnu.build-id", 7, 0, note), (".dynsym", 11, 3, symbols), (".dynstr", 3, 0, names)]
+                     + [(".debug_info", 1, 0, b"debug data")] * debug)
+    data += template[len(ELF_X64):]
+    struct.pack_into("<IIQQQQQQ", data, 64, 1, 5, 0, base, 0, len(data), len(data), 4096)
+    return bytes(data)
+
+
+def version_js(built):
+    """What libcinder.so has inside to say which build it is (runtime/tools/embed_js.py): built is "1.2.3+1a2b3c4"."""
+    version, _, commit = built.partition("+")
+    return f'\0export const version = "{version}";\nexport const gitHash = "{commit}";\n\0'.encode()
+
+
 PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.hnc.Discord</string>
 <key>CFBundleShortVersionString</key><string>{v}</string></dict></plist>
@@ -142,7 +200,8 @@ def main(out=None):
         url, sha, size = pins[PINNED]
         compat[osarch] = {"pin": PINNED, "builds": {
             PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
-                     "gate": False, "url": url, "sha256": sha, "size": size}}}
+                     "gate": False, "url": url, "sha256": sha, "size": size,
+                     **({"built": int(time.time()) - 86400} if osarch.startswith("linux") else {})}}}   # (Discord stops a build after 14 days)
         if osarch.startswith("windows"):
             del compat[osarch]["builds"][PINNED]["gate"]   # not known, as in install/compat.json
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}
@@ -205,6 +264,11 @@ def main(out=None):
     for name, how in (("home-linux-several", None), ("home-linux-several-owned", "owned"),
                       ("home-linux-several-last", "last")):
         several_phoenix(os.path.join(out, name), how)
+    for how in OFFICIAL:
+        official_phoenix(os.path.join(out, "home-linux-official-" + how), how)
+    # Discord's own package, with nothing else there: Phoenix is there, or only half of it
+    official_discord(os.path.join(out, "home-linux-package"))
+    official_discord(os.path.join(out, "home-linux-package-half"), versions=(), half=(OFFICIAL_NEW,))
     scan_records(out)
     # installed some other way: by the GUI installer (macOS) or install-linux.sh (no install.conf)
     write(os.path.join(out, "home-macos-gui", "Applications", "Cinder.app", "Contents", "Info.plist"),
@@ -316,6 +380,78 @@ def several_phoenix(h, how=None):
             ("phoenix", os.path.join(h, ".local/share/phoenix-z/bin/discord-phoenix")))))
         return "Applications/discord-phoenix/bin/discord-phoenix"
     return newest
+
+
+# Builds of Discord's own package (official_discord). As text 2.0.99999 sorts after 2.0.101989, as a version before it.
+OFFICIAL_OLD, OFFICIAL_NEW = "2.0.99999", "2.0.101989"
+OFFICIAL = ("found", "last", "deleted", "garbled", "half", "electron", "table", "channels", "canary")
+
+
+def elf(version, whole=True):
+    """A stand-in Phoenix with its section table at the end, as in a real one, or a copy that was cut off."""
+    body = bytearray(ELF_X64 + b"fake phoenix " + version.encode() + b"\0discord-desktop-phoenix@2.0.20261217224052.105+gc0d8104\0")
+    body[40:48] = len(body).to_bytes(8, "little")
+    body[58:62] = (64).to_bytes(2, "little") + (2).to_bytes(2, "little")
+    data = bytes(body) + b"\0" * 128
+    return data if whole else data[:-100]
+
+
+def official_discord(h, versions=(OFFICIAL_OLD, OFFICIAL_NEW), nxt: "str | bytes | None" = OFFICIAL_NEW,
+                     distribution: "str | None" = "phoenix", half=(), folder="discord"):
+    """What Discord's own package keeps in ~/.config: the layout of package 1:1.0.174 (launcher 0.1.3, December 2026),
+    with stand-in programs. nxt: the build phoenix.toml names (None: no such file; bytes: the whole file). half: builds
+    whose copy is not complete. Returns {version: the binary}."""
+    cfg = os.path.join(h, ".config", folder)
+    out = {}
+    for v in (*versions, *half):
+        d = os.path.join(cfg, f"phoenix-{v}")
+        out[v] = write(os.path.join(d, "bin", "discord-phoenix"), elf(v, v not in half), 0o755)
+        write(os.path.join(d, "Discord"), '#!/bin/sh\nexec "$(dirname "$0")/bin/discord-phoenix" "$@"\n', 0o755)
+        write(os.path.join(d, "discord-packaging.json"),
+              json.dumps({"channel": "stable", "platform": "linux", "runtime_executable": "Discord", "version": 2}))
+        write(os.path.join(d, "lib", "discord-phoenix", "integrity.json"), "{}")
+    if nxt is not None:
+        write(os.path.join(cfg, "install-state", "phoenix.toml"), nxt if isinstance(nxt, bytes) else f'next = "{nxt}"\n')
+    write(os.path.join(cfg, "install-state", "app.toml"), 'next = "1.0.176"\n')
+    write(os.path.join(cfg, "installer.db"), b"SQLite format 3\0" + bytes(84))
+    if distribution:   # (no such file before Discord has written one)
+        write(os.path.join(cfg, "launcher_settings.toml"), f'distribution = "{distribution}"\n')
+    write(os.path.join(cfg, "phoenix", "app.lock"), "")                                # the data all builds share
+    write(os.path.join(cfg, "app-1.0.176", "Discord"), ELF_X64 + b"fake regular app", 0o755)
+    return out
+
+
+def official_phoenix(h, how):
+    """A home with Discord's own package beside newer Phoenix folders (several_phoenix), for how install.sh and linux.py
+    find it. Returns the binary, relative to h, that both must pick:
+      "found"     no install yet: the build phoenix.toml names. The package's copy goes before the others, as only that one
+                  is kept up to date.
+      "last"      linux.json names the old build, which an update keeps for a while: the new one.
+      "deleted"   linux.json names a build that Discord has deleted: the new one.
+      "garbled"   a phoenix.toml that names nothing: the newest build by version.
+      "half"      phoenix.toml names a build whose copy is not complete: the newest complete one.
+      "electron"  Discord's launcher runs the regular app: not found by itself.
+      "table"     the same: the package's launcher doesn't read that line in a [table].
+      "channels"  stable runs the regular app and PTB has no complete build: Canary's.
+      "canary"    linux.json names Canary's old build, and stable has one too: Canary's new one."""
+    h = h.replace("\\", "/")
+    other = several_phoenix(h)
+    canary = {}
+    if how in ("channels", "canary"):
+        canary = official_discord(h, folder="discordcanary")
+    if how == "channels":
+        official_discord(h, versions=(), half=(OFFICIAL_NEW,), folder="discordptb")
+    bins = official_discord(h, nxt=b'\xff\xfenext = "2.0.\xff"\n[[' if how == "garbled" else "2.0.102170" if how == "half" else OFFICIAL_NEW,
+                            half=("2.0.102170",) if how == "half" else (),
+                            distribution=None if how in ("electron", "table", "channels") else "phoenix")
+    if how == "table":
+        write(os.path.join(h, ".config", "discord", "launcher_settings.toml"), 'channel = "stable"\n[x]\ndistribution = "phoenix"\n')
+    last = {"last": bins[OFFICIAL_OLD], "garbled": bins[OFFICIAL_OLD], "canary": canary.get(OFFICIAL_OLD),
+            "deleted": bins[OFFICIAL_OLD].replace(OFFICIAL_OLD, "2.0.90000")}.get(how)
+    if last:
+        write(os.path.join(h, ".local", "share", "cinder", "linux.json"), json.dumps({"phoenix": last}, indent=2))
+    want = other if how in ("electron", "table") else os.path.relpath((canary or bins)[OFFICIAL_NEW], h)
+    return want.replace("\\", "/")
 
 
 def installed_homes(out):

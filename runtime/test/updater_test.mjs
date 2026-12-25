@@ -65,6 +65,17 @@ const view0 = (i, now) => { const v = U.describe(i, now); return [v.status, v.ac
 
 check("no natives", view(null), ["The updater is not available in this Cinder build.", null, false]);
 check("not Windows", view(mk({}, { supported: false }))[1], null);
+{
+    // Linux takes a release back that crashes Discord at its first starts (patcher/linux_update.py take_back).
+    const last = { version: "0.5.0", result: "rolled-back", crashed: true, at: new Date().toISOString(), why: "Discord closed 2 times right after starting with it" };
+    const info = last => mk({ state: "idle", latest: "0.5.0", checked_at: 1797645600, error: "x", last }, { platform: "linux" });
+    const text = "Cinder 0.5.0 was taken back: Discord crashed right after it was installed. Your previous version of Cinder was restored, and 0.5.0 isn’t installed again.";
+    check("a release that crashed and was taken back", view(info(last)), ["Cinder 0.5.0 was taken back.", "check", false]);
+    check("... and why, on the page and in a toast", [U.lastLine(U.describe(info(last)).last), U.tell(info(last), {}).toast], [text, { text, ok: false }]);
+    const failed = { ...last, crashed: undefined }, old = "Cinder 0.5.0 couldn’t prepare Discord. Your previous version of Cinder was restored.";
+    check("a release that couldn't prepare Discord: as before", [view(info(failed))[0], U.lastLine(failed), U.tell(info(failed), {}).toast],
+        ["Cinder 0.5.0 could not be installed.", old, { text: old, ok: false }]);
+}
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
 check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
 check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);
@@ -94,7 +105,7 @@ check("available but not for this Discord: no Update button",
 check("downloading", view(mk({ state: "downloading", latest: "0.5.0" })), ["Downloading Cinder 0.5.0...", null, true]);
 check("staged: Restart", view(mk({ state: "staged", latest: "0.5.0" })), ["Cinder 0.5.0 is ready.", "restart", false]);
 check("failed: try again", view(mk({ state: "failed", error: "could not read the release manifest" })), ["The last update check failed.", "check", false]);
-// Linux (a one-line installer install): no sign-in watcher; the release goes in when Discord starts
+// Linux (a one-line installer install): no watcher; the release goes in when Discord starts
 const lx = { platform: "linux" };
 check("linux: staged in auto mode installs at the next start", U.describe(mk({ state: "staged", latest: "0.5.0" }, lx)).detail,
     "It installs the next time Discord starts, or now with Restart.");
@@ -131,7 +142,13 @@ check("staged: a Restart notice", [t.notice?.button, t.notice?.action], ["Restar
 check("staged, windows: says when it installs", t.notice?.text, "Cinder 0.5.0 is ready. It installs when you close Discord.");
 check("staged, linux: says when it installs there", U.tell(mk({ state: "staged", latest: "0.5.0" }, lx), {}).notice?.text,
     "Cinder 0.5.0 is ready. It installs the next time Discord starts.");
-check("staged: only once", U.tell(mk({ state: "staged", latest: "0.5.0" }), t.seen).notice, undefined);
+const again = (state, mode = "notify") => !!U.tell(mk({ state: "staged", latest: "0.5.0", ...state }, { mode }), { notice: "staged|0.5.0" }).notice;
+check("staged, not agreed to: only once", again({}), false);
+check("staged and agreed to, linux: only once", !!U.tell(mk({ state: "staged", latest: "0.5.0", wanted: true }, lx), { notice: "staged|0.5.0" }).notice, false);
+check("staged and agreed to: again with each start", [again({}, "auto"), again({ wanted: true })], [true, true]);
+const later = Date.now() / 1000 + 600;
+check("... but not while it is held off", [again({ wanted: true, retry_after: later, retry_for: "0.5.0" }), again({ retry_after: later }, "auto")], [false, false]);
+check("... only this release, and only for so long", [again({ wanted: true, retry_after: later, retry_for: "0.4.0" }), again({ wanted: true, retry_after: 1, retry_for: "0.5.0" })], [true, true]);
 check("available, auto mode: no notice (it downloads)", U.tell(mk({ state: "available", latest: "0.5.0" }), {}).notice, undefined);
 t = U.tell(mk({ state: "available", latest: "0.5.0" }, { mode: "notify" }), {});
 check("available, notify mode: Update now notice", [t.notice?.button, t.notice?.action], ["Update now", "install"]);
@@ -285,6 +302,14 @@ await new Promise(setImmediate);
 check("it is downloaded meanwhile: the old notice goes, the new one comes", [cleared, shown.at(-1)], [[older], "Cinder 0.7.5 is ready. It installs when you close Discord."]);
 C.noticeEvent(noticeIds.at(-1), "close");
 check("closed by the user: seen", told(), "staged|0.7.5");
+shown.length = 0;
+U.tellNow();
+info = mk({ state: "idle" }, { mode: "notify" });
+U.tellNow();
+info = mk({ state: "staged", latest: "0.7.5", wanted: true }, { mode: "notify" });
+U.tellNow();
+await new Promise(setImmediate);
+check("agreed to and closed: not again before the next start", shown, []);
 
 // The notice's button sends the release the notice showed, also after a check changed update.json.
 U.stopSoon();

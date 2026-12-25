@@ -126,7 +126,7 @@ int main() {
         std::map<std::string, std::vector<std::string>> defines{{"a.js", {"A"}}, {"b.js", {"B"}}, {"two.js", {"T1", "T2"}}};
         std::string record;
         bool has_record = false, listed = true, ask = true, dead = false;
-        bool record_full = false, settings_full = false, settings_linked = false;
+        bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
         std::vector<std::string> log;                // what ran and what was written, in order
@@ -144,9 +144,11 @@ int main() {
                 return !cut.count(p.key);
             };
             l.host.loaded = [](const std::string&) {};
-            l.host.blocked = [this](const std::string& n) { return broken.count(n) > 0; };
+            l.host.blocked = [this](const std::string& n) { return safe || broken.count(n) > 0; };
+            l.host.safe = safe;
+            l.host.saved_on = [this](const std::string& n) { return now.count(n) && now[n]; };
             l.host.why = [this](const std::string& n) { return broken[n]; };
-            l.host.on = [this](const std::string& n) { return !broken.count(n) && now.count(n) && now[n]; };
+            l.host.on = [this](const std::string& n) { return !safe && !broken.count(n) && now.count(n) && now[n]; };
             l.host.has_switch = [this](const std::string& n) { return now.count(n) > 0; };
             l.host.set_switch = [this](const std::string& n, bool v) { if (settings_linked) return false; now[n] = v; return true; };   // (settings.cpp notices a full disk later)
             l.host.flush = [this] { if (settings_full) return false; if (!settings_linked) disk = now; log.push_back("settings"); return true; };
@@ -325,6 +327,32 @@ int main() {
     m = Machine(); m.ask = false; m.start();
     check("working on Cinder: runs, and leaves no trace", m.ran("a.js") && !m.has_record);
 
+    // ---- a start with every plugin off (core/safe_mode.h)
+    m = Machine();
+    m.start(); m.say("a.js", true); m.end(); m.start(); m.end();   // allowed, has run, is on
+    m.files["/u/b.js"] = "definePlugin({ name: \"B\" })";
+    std::string kept = m.record;
+    m.safe = true;
+    m.start();
+    check("plugins off: nothing runs or is asked, and nothing is written", !m.ran("a.js") && !m.asks("b.js") && m.log.empty() && m.record == kept && m.changed == 1);
+    check("... a switch and no 'broken by Discord' on the page", !m.stub("A").is_null() && !m.stub("A").contains("off") && !m.stub("b.js").contains("off"));
+    m.l.sync("A");
+    m.safe = false; m.end(); m.start();
+    check("... untouched, it runs again at the next start, and the new one is asked about", m.ran("a.js") && m.asks("b.js"));
+    m.end(); m.safe = true; m.start(); m.flip("A", false);
+    m.safe = false; m.end(); m.start();
+    check("... switched off there, it stays off", !m.ran("a.js") && !m.asks("a.js"));
+    // one that crashes Discord in its very first run: the record still says that it is to be run
+    m = Machine();
+    m.start(); m.say("a.js", true); m.end();
+    m.safe = true; m.start();
+    json cards = m.l.page(json::array(), json::array());
+    check("allowed, not run yet: the page shows it as on", cards.size() == 1 && cards[0]["name"] == "a.js" && cards[0]["enabledByDefault"] == true && cards[0]["fileName"] == true);
+    m.flip("a.js", false);
+    m.safe = false; m.end(); m.start();
+    check("... switched off, it doesn't run at the next start", !m.ran("a.js"));
+    m.flip("a.js", true);
+    check("... and is asked about when it is switched on", m.asks("a.js"));
     // ---- the list for the page (Loader::page)
     {
         using List = std::vector<std::string>;
@@ -453,6 +481,9 @@ int main() {
         const json twice = {{"security", {"Mine.", kUnchecked, kUnchecked}}, {"privacy", json::array()}};
         check("... and only once", plugin_notes::read(twice, true).security == List{"Mine."});
         check("an empty list says that there is nothing to say", plugin_notes::read(twice, true).privacy.empty());
+        const json unseen = {{"privacy", {"\xe2\xa0\x80", "\xe2\x80\x8b\n"}}, {"security", {"\xe2\x80\x8b" + std::string(kUnchecked), " Mine.\n"}}};
+        check("a note of invisible signs is none, and doesn't hide that the plugin says nothing", plugin_notes::read(unseen, true).privacy == List{kSilent} && plugin_notes::read(unseen, false).privacy.empty());
+        check("... nor does one make Cinder's own line another", plugin_notes::read(unseen, true).security == List{"Mine."});
         check("no list, or no text in it, says nothing", plugin_notes::read(json::object(), true).privacy == List{kSilent} &&
               plugin_notes::read(json::parse(R"({"privacy": [5]})"), true).privacy == List{kSilent} && plugin_notes::read(json::parse(R"({"privacy": "x"})"), true).privacy == List{kSilent});
         check("one of Cinder's own gets neither", !plugin_notes::read(json::object(), false).unchecked && plugin_notes::read(json::object(), false).privacy.empty());
