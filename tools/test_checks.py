@@ -117,7 +117,7 @@ def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
               *(f"patcher/tests/test_linux_{n}.py" for n in linux)):
         kind = checks.tests()[t]
         assert [checks.why_not(t, kind, on) for on in ("linux", "windows", "mac")] == [None, "for Linux", "for Linux"], t
-        assert checks.wanted(t, checks.JOBS["linux-python"][1].split(","), False), t
+        assert checks.wanted(t, checks.JOBS["linux-python" if kind == "py" else "linux"][1].split(","), False), t
     unix, windows = "install/tests/test_no_terminal.py", "launcher/tests/test_app_swap.py"
     assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
     assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
