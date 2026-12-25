@@ -20,7 +20,7 @@ async function pass(ms) {   // lets this much time go by, a quarter of a second 
 }
 
 const asked = [];
-let answer = url => [200, { id: url.split("/")[2], username: "alice" }], open = 0, mostOpen = 0, held = false, saved = "{}";
+let slow = 0, answer = url => [200, { id: url.split("/")[2], username: "alice" }], open = 0, mostOpen = 0, held = false, saved = "{}";
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true,
     changesHeld: () => held,
@@ -28,11 +28,14 @@ const C = bootCinder({
     rest: (id, method, url) => {
         if (!url.includes("settings-proto")) asked.push({ url, at: now });   // (Cinder's stores ask for settings of their own)
         mostOpen = Math.max(mostOpen, ++open);
-        setImmediate(() => {
+        const reply = answer(url), at = now + slow;
+        const send = () => {
+            if (now < at) return void setImmediate(send);
             open--;
-            const [status, body] = answer(url);
+            const [status, body] = reply;
             globalThis.__cinderRestDone(id, String(status), body === undefined ? "" : JSON.stringify(body), status >= 200 && status < 300 ? "" : status ? `HTTP ${status}` : "request failed");
-        });
+        };
+        setImmediate(send);
         return true;
     },
 });
@@ -113,6 +116,22 @@ check("the shortest pause again", [await late, /for 60 s$/.test(warned[0])], [40
 await pass(60_000);
 count();
 
+// ---- a profile that this account may not see is about that person only
+answer = url => url === "/users/70/profile" ? [403, { code: 50001, message: "Missing Access" }] : [200, { id: "71", username: "alice" }];
+const theirs = got(get("70", "/profile")), next = got(get("71", "/profile")), after = got(UserUtils.getUser("70"));
+await pass(2000);
+check("Missing Access to one profile: the next ones are asked for", [await theirs, await next, await after, count()], [403, 200, "alice", ["/users/70/profile", "/users/71/profile", "/users/70"]]);
+check("... and it is remembered", [await got(get("70", "/profile")), count()], [403, []]);
+console.warn = () => { };
+for (const [what, url, body] of [["another code", "72/profile", { code: 40001 }], ["no code", "73/profile", undefined], ["the same code without a profile", "74", { code: 50001 }]]) {
+    answer = () => [403, body];
+    const first = got(get(url)), second = got(get("75", "/profile"));
+    await pass(2000);
+    check(`${what}: a pause for all`, [await first, await second, count()], [403, "paused", [`/users/${url}`]]);
+    await pass(2 * 3_600_000 + 60_000);
+}
+console.warn = warn;
+
 // ---- no answer (offline, or a rate limit)
 answer = () => [0];
 const quiet = ["60", "61"].map(id => got(UserUtils.getUser(id)));
@@ -138,9 +157,102 @@ await pass(11_000);
 check("two accounts: an error after 10 seconds, nothing hangs", [await unsure, count()], [0, []]);
 held = false;
 
+// ---- the 10 seconds count from when somebody asks, not from their turn
+signIn("2");
+await pass(1000);
+held = true;
+const five = ["80", "81", "82", "83", "84"].map(id => got(UserUtils.getUser(id)));
+let rejected = 0;
+for (const p of five) p.then(() => rejected++);
+await pass(9000);
+const early9 = rejected;
+await pass(2000);
+check("five while it isn't sure who is signed in: all rejected after 10 seconds", [early9, rejected, count()], [0, 5, []]);
+held = false;
+await pass(1000);
+slow = 15_000;
+const first = got(UserUtils.getUser("85")), behind = got(UserUtils.getUser("86"));
+await pass(500);
+slow = 0;
+await pass(20_000);
+check("behind a slow answer, but it is sure who is signed in: asked for", [await first, await behind, count()], ["alice", "alice", ["/users/85", "/users/86"]]);
+slow = 15_000;
+const first2 = got(UserUtils.getUser("87")), behind2 = got(UserUtils.getUser("88"));
+await pass(500);
+slow = 0;
+held = true;
+await pass(16_000);
+check("... and if it isn't: rejected when the line gets there", [await behind2, count()], [0, ["/users/87"]]);
+held = false;
+await first2;
+await pass(1000);
+
+// ---- everybody gets a copy
+answer = url => [200, { id: url.split("/")[2], username: "alice", tags: ["a"] }];
+const pair = [get("90"), get("90")];
+await pass(1000);
+const [one, two] = await Promise.all(pair);
+one.body.username = "changed";
+one.body.tags.push("b");
+two.status = 1;
+const three3 = await get("90");
+check("what one caller changes, the others don't get", [two.body, three3.body, three3.status, three3.ok, JSON.parse(three3.text).username, count()],
+    [{ id: "90", username: "alice", tags: ["a"] }, { id: "90", username: "alice", tags: ["a"] }, 200, true, "alice", ["/users/90"]]);
+answer = () => [404, { code: 10013, message: "Unknown User" }];
+const error = p => p.then(() => null, e => e);
+const failed = error(get("91"));
+await pass(1000);
+const bad = await failed;
+bad.body.code = 0;
+bad.status = 1;
+const bad2 = await error(get("91"));
+check("... nor in an error", [bad2 instanceof Error, bad2.ok, bad2.status, bad2.body, bad2.message === bad.message, count()], [true, false, 404, { code: 10013, message: "Unknown User" }, true, ["/users/91"]]);
+
+// ---- another account signs in while an answer is on its way
+let account = 2;
+const during = async (id, reply) => {
+    answer = () => reply;
+    slow = 3000;
+    const p = error(get(id, "/profile"));
+    await pass(1000);
+    signIn(String(++account));
+    await pass(3000);
+    slow = 0;
+    const e = await p;
+    answer = url => [200, { id: url.split("/")[2], username: "alice" }];
+    const next = got(get("99"));
+    await pass(1500);
+    return [e?.status, e?.body, /another account/.test(e?.message ?? ""), await next];
+};
+check("its profile isn't given out", await during("92", [200, { mutual_guilds: [{ id: "5" }] }]), [0, undefined, true, 200]);
+console.warn = () => { };
+check("the old account was signed out: no pause for the new one", await during("93", [401, { code: 0, message: "401" }]), [0, undefined, true, 200]);
+check("refused: a pause all the same", await during("94", [403, { code: 40001 }]), [0, undefined, true, "paused"]);
+await pass(3 * 3_600_000);
+check("too many requests: the same", await during("95", [429, { retry_after: 1 }]), [0, undefined, true, "paused"]);
+console.warn = warn;
+await pass(3 * 3_600_000);
+count();
+answer = url => [200, { id: url.split("/")[2], username: "alice" }];
+
 // ---- too many
 const lots = Array.from({ length: 105 }, (_, i) => got(get(String(1000 + i))));
 await pass(120_000);
 const all = await Promise.all(lots);
 check("at most 100 wait", [all.filter(x => x === 200).length, all.filter(x => x === "paused").length], [100, 5]);
+
+// ---- the kept pause can't be read: a few seconds, then without it (a new start, so this is last)
+const { lookup } = await bundle({ ts: `export { lookup } from "cinder/lookups";` }, { plugins: [{
+    name: "a store that never answers",
+    setup(b) {
+        b.onResolve({ filter: /^@api\/DataStore$/ }, () => ({ path: "store", namespace: "never" }));
+        b.onLoad({ filter: /.*/, namespace: "never" }, () => ({ contents: "export const get = () => new Promise(() => { }), set = async () => { };" }));
+    },
+}] });
+let sent = 0;
+const unread = lookup("/users/96", async () => { sent++; return { ok: true, status: 200, text: "{}" }; }).then(r => r.status);
+await pass(2000);
+const before = sent;
+await pass(3000);
+check("a pause that can't be read holds nobody for more than a few seconds", [before, sent, await Promise.race([unread, settle().then(() => "hangs")])], [0, 1, 200]);
 done();

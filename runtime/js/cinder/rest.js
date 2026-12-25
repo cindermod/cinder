@@ -11,7 +11,7 @@
 // Cinder says so once per plugin; `refused` in the options: what it says instead.
 // Looking somebody up by id (GET /users/:id, /users/:id/profile) goes through a brake: cinder/lookups.js.
 import { tellRefused } from "cinder/accounts";
-import { isLookup, lookup } from "cinder/lookups";
+import { isLookup, lookup, parsed } from "cinder/lookups";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
@@ -33,14 +33,12 @@ globalThis.__cinderRestDone = (id, status, body, error) => {
     if (!p) return;
     pending.delete(id);
     const st = Number(status) || 0;
-    let parsed = body;
-    try { parsed = body ? JSON.parse(body) : undefined; } catch { }
     if (error || !st) {
         const twoAccounts = !st && error === TWO_ACCOUNTS;
         if (twoAccounts) tellRefused(p.owner, p.refused);
-        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${why(st, error)}`), { ok: false, status: st, body: parsed, text: body, ...(twoAccounts && { twoAccounts }) }));
+        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${why(st, error)}`), { ok: false, status: st, body: parsed(body), text: body, ...(twoAccounts && { twoAccounts }) }));
     }
-    p.resolve({ ok: true, status: st, body: parsed, text: body, headers: {} });
+    p.resolve({ ok: true, status: st, body: parsed(body), text: body, headers: {} });
 };
 
 // The multipart form for a request, or undefined for a JSON one.

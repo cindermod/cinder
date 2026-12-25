@@ -383,7 +383,8 @@ variable `CINDER_REST_GET_ONLY=1` (testing), Cinder's own requests other than GE
 
 Looking somebody up by id (`UserUtils.getUser`, `GET /users/:id`, `GET /users/:id/profile`) is slowed down for all plugins together:
 one request at a time, an answer is remembered for 10 minutes, and after a refusal nobody is looked up for a minute or longer. During
-that time it rejects at once with `paused: true`. Don't try again by yourself, show what you have.
+that time it rejects at once with `paused: true`. So an answer can come from memory and be up to 10 minutes old; the object is yours
+to change. Don't try again by yourself, show what you have.
 
 While Cinder isn't sure which account a change would be for, only `GET` is sent. That is so while two
 accounts are connected, after one of them left until Discord's next own request (which is very likely for the

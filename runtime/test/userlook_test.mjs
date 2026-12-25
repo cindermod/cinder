@@ -83,11 +83,13 @@ const refused = await fetchUserLook(STRANGER, { profile: true });
 await fetchUserLook(STRANGER, { profile: true });
 check("a stranger's profile is refused: the look is there, and it was asked for once", [refused.displayName, refused.profile, await fetchUserProfile(STRANGER), questions()], ["Carol", undefined, undefined, [`GET /users/${STRANGER}/profile`]]);
 
-check("after a refusal nobody is asked for", [await fetchUserLook(GONE), questions()], [undefined, []]);
+check("a refused profile stops nobody else", [await fetchUserLook(GONE), questions()], [undefined, [`GET /users/${GONE}`]]);
+now += 601_000;
 for (const [who, id] of [["nobody has the id", GONE], ["everything refused", REFUSED]]) {
     now += 301_000;
     check(`${who}: nothing, asked once`, [await fetchUserLook(id), await fetchUserLook(id), questions()], [undefined, undefined, [`GET /users/${id}`]]);
 }
+check("after any other refusal nobody is asked for", [await fetchUserLook(DELETED), questions()], [undefined, []]);
 now += 301_000;
 const offline = [await fetchUserLook(OFFLINE), await fetchUserLook(OFFLINE), questions().length];
 now += 11_000;
