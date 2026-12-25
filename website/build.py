@@ -54,6 +54,12 @@ def plugin_key(folder):
     return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
 
 
+def always_on():
+    """The plugins that nobody can turn off."""
+    return {plugin_key(file.parent) for file in SOURCE.glob('*/index.*')
+            if re.search(r'^ {4}required: true,', file.read_text(encoding='utf-8'), re.M)}
+
+
 def catalog():
     rows = {r[0].lower(): r for r in table('Plugins')}
     records = []
@@ -79,7 +85,7 @@ def systems():
     details = [
         ('Windows (x64)', 'The reference build for plugin ratings. Theme files and settings backups work here.'),
         ('macOS (arm64)', 'Apple silicon. Settings and message menus work. Themes and editing a draft through a plugin are still missing.'),
-        ('Linux (x86-64)', 'Settings and themes work. Plugin context menus, slash commands and message decorations are still missing.')
+        ('Linux (x86-64)', 'Settings, themes and plugin items in right-click menus work. Slash commands and message decorations are still missing.')
     ]
     labels = {'✅': 'Primary', '⚠️': 'Partial', '➖': 'Planned'}
     return ''.join(f'<li><h3>{name}</h3><span>{labels[platforms[name]]}</span><p>{desc}</p></li>'
@@ -247,8 +253,9 @@ def build():
     plugins = catalog()
     dest = HERE / 'generated'
     dest.mkdir(exist_ok=True)
+    always = always_on()
     data = {
-        'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
+        'date': UPDATED, 'names': [p[0] for p in plugins if p[0].lower() not in always], 'team': team(), 'platforms': systems(),
         'milestones': milestones.milestones(REPO),
         'chapters': handbook.index(), 'wave': handbook.source('plugins/wave/index.ts'),
     }

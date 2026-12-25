@@ -50,7 +50,7 @@ START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library
 # What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
 INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
-ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_install linux_replace linux_steps linux_discord linux_official url_handler linux_scan mapapply".split()} | \
+ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_found linux_install linux_replace linux_steps linux_discord linux_official linux_data_folder linux_launcher_starts url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
     {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
@@ -64,9 +64,9 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
 SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
-          **{"install/tests/test_" + n + ".py": "unix" for n in "distros no_terminal ready_message real_wget update_channel".split()},
+          **{"install/tests/test_" + n + ".py": "unix" for n in "distros found_discord no_terminal ready_message real_wget update_channel".split()},
           "tools/test_own_cinder.py": "unix",
-          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_desktop linux_discord linux_install linux_launcher_recovery linux_needs linux_official linux_replace "
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
                                                                   "linux_start_lock linux_steps sanitize_preload url_handler").split()},
           "patcher/tests/test_linux_stale_map.py": "unix",
           "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers

@@ -40,6 +40,12 @@ discord_starts() {
    [ $rc = 0 ] || logged "$data/launcher.log" "$data/vpcore.log" "$data/cindercore.log"
    is "$(cat "$HOME/discord-was-started" 2>/dev/null)" "$1 Cinder" "Discord started"
 }
+# without NAME...: $t/bin has every program of this system but these
+without() {
+   rm -rf $t/bin; mkdir $t/bin
+   for f in /usr/bin/* /usr/sbin/* /bin/* /sbin/*; do [ -x "$f" ] && [ ! -e "$t/bin/${f##*/}" ] && ln -s "$f" "$t/bin/${f##*/}"; done
+   for f in "$@"; do rm -f "$t/bin/$f"; done
+}
 everything() { (cd "$HOME" && LC_ALL=C ls -AR .); }
 # the user's own files that Cinder takes the place of: a command and a menu entry
 own_command='#!/bin/sh
@@ -73,6 +79,8 @@ asks)      # a downloader is there, Python isn't: every missing package in one m
    ends 1 "without Python the installer stops"
    says "Cinder needs:"
    says "Install it with: sudo "
+   if command -v brotli >/dev/null; then want=python; else want='python.* brotli'; fi      # (which unpacks Discord)
+   ok "$(grep -q "Install it with: sudo .*$want" $t/said; echo $?)" "it names $want"
    sed -n 's/.*Install it with: sudo //p' $t/said ;;
 
 served)    # waits for the server, once there is a Python to run it
@@ -92,6 +100,7 @@ first)     # what the first install made
    ok "$(grep -q cinder-install "$HOME/.local/bin/discord"; echo $?)" "the command discord opens Cinder"
    ok "$(grep -q X-Cinder "$HOME/.local/share/applications/com.discord.libdiscord.desktop"; echo $?)" "Discord's menu entry opens Cinder"
    ok "$([ ! -e "$HOME/.local/opt/.cinder-phoenix.cinder-download" ] && ! ls -d "$HOME"/.local/opt/.cinder-brotli.* >/dev/null 2>&1; echo $?)" "nothing of the download is left"
+   is "$(sed -n 's/^py=//p' "$cinder")" /usr/bin/python3 "the launcher's Python"
    grep -E 'brotli' "$data/install.log" | sed 's/^/note  /' | sort -u | head -n 5 ;;
 
 libraries) # what the release ships loads on this system
@@ -113,7 +122,8 @@ status)
    try "$cinder" --status; ends 0 "cinder --status"
    says "Cinder $(installed)"; says "$app/bin/discord-phoenix"; says "Discord build 2.0."; says " scanned "
    silent 'CANNOT LOAD|missing|EXPIRED|WITHOUT' "it names no trouble"
-   try "$cinder" --doctor --share; ends 0 "cinder --doctor --share" ;;
+   try "$cinder" --doctor --share; ends 0 "cinder --doctor --share"
+   try sudo "$cinder"; ends 1 "sudo cinder"; says "run this as yourself, without sudo. Nothing was changed." ;;
 
 helpers)   # the packages that cinder --doctor suggests, on X11 and on Wayland
    for w in "" wayland-0; do
@@ -131,7 +141,7 @@ doctor)    # with them, nothing is missing
 
 names)     # every package name the installer, cinder --doctor and install-linux.sh can say here
    sed '$d' /t/www/dl/one/install.sh >$t/install-functions.sh
-   sh -c '. "$1"; os=linux; pm=$(pkg_mgr); for f in python venv tar dialog brotli curl awk find gzip; do pkg_names "$pm" $f; echo; done' sh $t/install-functions.sh >$t/names
+   sh -c '. "$1"; os=linux; pm=$(pkg_mgr); for f in python tar dialog brotli curl awk find gzip; do pkg_names "$pm" $f; echo; done' sh $t/install-functions.sh >$t/names
    python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -192,9 +202,7 @@ expired)   # Discord says this build has expired; a newer one that Cinder knows 
    discord_starts with ;;
 
 wget)      # without curl: the distribution's own wget. And the other mode, which leaves the user's Discord alone
-   mkdir -p $t/bin
-   for f in /usr/bin/* /usr/sbin/* /bin/* /sbin/*; do [ -x "$f" ] && [ ! -e "$t/bin/${f##*/}" ] && ln -s "$f" "$t/bin/${f##*/}"; done
-   rm -f $t/bin/curl
+   without curl
    echo "note  $(wget --version 2>&1 | head -n 1)"
    try env PATH=$t/bin sh "$data/install.sh" --repair --mode alongside; ends 0 "a repair with wget"
    own_files
@@ -203,8 +211,12 @@ wget)      # without curl: the distribution's own wget. And the other mode, whic
    ok "$(grep -q cinder-install "$HOME/.local/bin/discord"; echo $?)" "the command discord opens Cinder"
    discord_starts with ;;
 
-again)     # an install over nothing, after the uninstall
-   try sh /t/www/dl/four/install.sh --yes; ends 0 "a new install"
+again)     # an install over nothing, after the uninstall, in the terminal of an app from Snap
+   snap="$HOME/snap/editor/1/.local/share"
+   try env XDG_DATA_HOME="$snap" sh /t/www/dl/four/install.sh --yes; ends 1 "Discord's app is still there and no record names it: --yes doesn't take it"
+   says " --phoenix ~/'.local/opt/cinder-phoenix'"
+   try env XDG_DATA_HOME="$snap" sh /t/www/dl/four/install.sh --yes --phoenix "$app"; ends 0 "a new install"
+   ok "$([ ! -e "$HOME/snap" ]; echo $?)" "nothing went into that app's folder"
    is "$(installed)" 9.3.0+4444444 "Cinder"
    discord_starts with ;;
 
@@ -226,6 +238,42 @@ purge)
    own_files
    ok "$([ ! -e "$data" ]; echo $?)" "Cinder's folder is gone$([ ! -e "$data" ] || echo ": $(ls -A "$data" | tr '\n' ' ')")"
    ok "$([ -x "$app/bin/discord-phoenix" ]; echo $?)" "the downloaded Discord stays, as it said" ;;
+
+unpack)    # Python is there, brotli isn't, and nothing is installed or downloaded any more
+   rm -rf "$app"
+   without brotli node
+   if python3 -c 'import venv, ensurepip' 2>/dev/null; then echo "note  Python can make a venv here: brotli comes from PyPI"
+   else
+      try env PATH=$t/bin sh /t/www/dl/four/install.sh --yes
+      ends 1 "without brotli the installer stops"
+      says "Cinder needs: brotli. Install it with: sudo apt install"
+      silent venv "it asks for nothing else"
+   fi ;;
+
+elsewhere) # started in a virtual environment, for a folder with a space in its path, when Discord opened at login already
+   default=$data data="$HOME/my disk/cinder" login=$HOME/.config/autostart/com.discord.libdiscord.desktop
+   at_login() { rm -f "$HOME/discord-was-started"; try timeout 180 sh -c "$(sed -n 's/^Exec=//p' "$login")"; is "$(cat "$HOME/discord-was-started" 2>/dev/null)" "$1 Cinder" "Discord opened at login"; }
+   rm -rf "$default"       # (the log of the step before)
+   mkdir -p "${login%/*}"
+   printf '[Desktop Entry]\nType=Application\nName=Discord\nExec=%s\n' "$app/bin/discord-phoenix" >"$login"; cp "$login" $t/login
+   try python3 -m venv --without-pip $t/venv; ends 0 "a virtual environment"
+   try env CINDER_DATA_DIR="$data" PATH="$t/venv/bin:$t/bin" sh /t/www/dl/four/install.sh --yes; ends 0 "an install in it, without brotli"
+   ok "$(grep -q 'setting up a Python venv in .* for brotli' "$data/install.log"; echo $?)" "brotli came from PyPI"
+   ok "$(! ls -d "$HOME"/.local/opt/.cinder-brotli.* >&2 2>/dev/null; echo $?)" "it is gone again"
+   is "$(sed -n 's/^py=//p' "$cinder")" /usr/bin/python3 "the launcher's Python"
+   rm -rf $t/venv
+   try "$cinder" --status; ends 0 "cinder --status when the environment is gone"
+   discord_starts with
+   at_login with
+   mv "$cinder" $t/cinder; at_login without; mv $t/cinder "$cinder"
+   # another terminal, which knows nothing of that folder
+   try sh /t/www/dl/four/install.sh --repair; ends 0 "a repair in another terminal"
+   ok "$([ ! -e "$default" ]; echo $?)" "it made no second Cinder$([ ! -e "$default" ] || echo ": $(ls -A "$default" | tr '\n' ' ')")"
+   try sh /t/www/dl/four/install.sh --uninstall --purge; ends 0 "an uninstall in another terminal"
+   ok "$([ ! -e "$data" ] && [ ! -e "$cinder" ] && [ ! -e "$default" ]; echo $?)" "Cinder is gone"
+   ok "$([ "$(cat "$login")" = "$(cat $t/login)" ]; echo $?)" "Discord opens at login as before"
+   ok "$(! ls -d /tmp/cinder-*-"$(id -u)" >&2 2>/dev/null; echo $?)" "the link to the folder with the space is gone"
+   own_files ;;
 
 no-glibc)  # Alpine: Discord's app can't run there, and the installer says so before it changes anything
    try local_release --yes; ends 1 "the installer stops"

@@ -211,8 +211,9 @@ two others. Those run with `--vm`, in a virtual machine for tests only (`install
 
 `install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
 in containers of Ubuntu, Debian, Fedora, Arch and openSUSE, as a normal user, and removes it again: missing packages, status and
-doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, and what an uninstall leaves. On
-Alpine, where Discord can't run, it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
+doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, Python's `brotli` from PyPI, a
+data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
+it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
 a made-up key. Real are the distribution's packages, its shell, `curl`, `ssh-keygen` and Python, and Cinder's own files. So it doesn't
 show that Discord's window opens. Give one or more names instead of `all` for some of them, `DOCKER=podman` for podman, and
 `--discord FILE` to also scan a real Discord (its `bin/discord-phoenix`). It removes its containers and the images it had to download.
