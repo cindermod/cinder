@@ -175,11 +175,9 @@ size_t kStyleBox = 0x410;   // Div: StyleRefinement* at *(interactivity + kStyle
 struct alignas(16) DivBuf { uint8_t b[0x100]; };
 struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
-#ifdef __linux__
-struct alignas(16) ButtonBuf { uint8_t b[0x400]; };   // 0x378 on canary 2.0.102218
-#else
-struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
-#endif
+// Room for a Button larger than any so far (0x378 on canary 2.0.102218 and 2.0.102219). How much of it is used is the
+// map's ui_button_size; a map with a larger one than fits turns the widgets off.
+struct alignas(16) ButtonBuf { uint8_t b[0x400]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
 // Phoenix writes a whole TextInput into this buffer (0x310 bytes on every build compared so far). Only
 // Phoenix's own functions touch what is in it, so a larger one is fine as long as it fits: the room is

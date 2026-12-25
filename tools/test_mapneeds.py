@@ -133,14 +133,16 @@ def test_what_the_patcher_requires_is_asked_again_at_signing():
 
 
 def test_the_values_are_the_runtimes_own():
-    """win_dims() in ui/native_page.cpp and inline_icons_init(): a buffer that changes there has to change here."""
+    """win_dims() and lx_dims() in ui/native_page.cpp and inline_icons_init(): a buffer that changes there has to change here."""
     with open(os.path.join(RUNTIME, "ui", "native_page.cpp"), encoding="utf-8") as src:
         text = src.read()
     takes = mn.TAKES["win", "x64"]
     buffers = {n: int(size, 16) for n, size in re.findall(r"struct alignas\(16\) (\w+Buf) \{ uint8_t b\[(0x\w+)\]", text)}
-    dims = re.findall(r'\{"(ui_\w+)", &\w+, (?:sizeof\((\w+)\)|(0x\w+))\}', text.split("bool win_dims()")[1].split("for (const Dim& d : dims)")[0])
-    assert len(dims) == 8 and {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims} == \
-        {n: r for n, r in takes.items() if n.startswith("ui_") and n not in ("ui_style_box", "ui_text_input_size")}
+    for system, dims_of in (("win", "bool win_dims()"), ("linux", "bool lx_dims()")):
+        dims = re.findall(r'\{"(ui_\w+)", &\w+, (?:sizeof\((\w+)\)|(0x\w+))\}', text.split(dims_of)[1].split("for (const Dim& d : dims)")[0])
+        sizes = {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims if n != "ui_style_box"}
+        assert len(sizes) == 8 and sizes == {n: r for n, r in mn.TAKES[system, "x64"].items()
+                                             if n.startswith("ui_") and n not in ("ui_style_box", "ui_text_input_size")}
     assert "if (box < 0x100 || box >= 0x1000 || box % 8)" in text and takes["ui_style_box"] == range(0x100, 0x1000, 8)
     assert "if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton)" in text
     assert "if (kSelectSlot + 16 > kSelect) no_dropdowns(" in text      # (without it the pages stay, but a map should have all of it)
@@ -148,14 +150,13 @@ def test_the_values_are_the_runtimes_own():
         assert "if (rs < 0x20 || rs > 0x80 || rs % 8)" in src.read() and takes["text_run_size"] == range(0x20, 0x81, 8)
 
 
-def test_linux_has_room_for_the_buttons_it_takes():
-    with open(os.path.join(RUNTIME, "ui", "native_page.cpp"), encoding="utf-8") as src:
-        text = src.read()
-    room = re.search(r"#ifdef __linux__\nstruct alignas\(16\) ButtonBuf \{ uint8_t b\[(0x\w+)\]", text)
-    assert room and '{"ui_button_size", &kButton, sizeof(ButtonBuf)}' in text.split("bool lx_dims()")[1].split("for (const Dim& d : dims)")[0]
-    takes = mn.TAKES["linux", "x64"]
-    assert takes["ui_button_size"] == range(1, int(room[1], 16) + 1) and 0x378 in takes["ui_button_size"]      # 2.0.102218's
-    assert takes["ui_text_input_size"] == mn.TAKES["win", "x64"]["ui_text_input_size"]
+def test_the_text_inputs_linux_takes(allow):
+    m = a_map(("linux", "x64"))
+    for size in (0x310, 0x328):                                                  # 0x328 since 2.0.102218
+        m["fields"]["ui_text_input_size"] = size
+        assert mn.missing(m) == {}
+    m["fields"]["ui_text_input_size"] = 0x320
+    assert set(mn.missing(m)) == {"plugins"}
 
 
 def test_the_list_is_in_order():
@@ -247,18 +248,15 @@ def test_one_of_two_ways_is_enough(allow):
     assert mn.missing(m) == {}
 
 
-def test_a_linux_build_without_the_switchs_row(allow, monkeypatch):
+def test_a_linux_build_without_the_switchs_row(allow):
     # 2.0.102218: the runtime makes the row itself, with ui_child_switch
-    system, new = ("linux", "x64"), "ui_child_switch"
-    m = a_map(system)
-    assert "ui_switch_row" in m["symbols"] and new not in m["symbols"] and mn.missing(m) == {}
-    m["symbols"][new] = m["symbols"].pop("ui_switch_row")
-    m["cinder_min"] = "0.98.0"
-    monkeypatch.setitem(mn.SINCE_SYMBOL, system, {new: None})
-    assert set(mn.missing(m)) == {"pages", "plugins"} and "no released Cinder takes it yet" in (mn.why_not(m) or "")
-    monkeypatch.setitem(mn.SINCE_SYMBOL, system, {new: "0.98.0"})
+    m = a_map(("linux", "x64"))
+    m["symbols"].pop("ui_switch_row", None)
+    m["symbols"]["ui_child_switch"] = {"rva": "0x1000", "head": "00" * 16}
     assert mn.missing(m) == {}
-    del m["symbols"][new]
+    m["symbols"]["ui_switch_row"] = m["symbols"].pop("ui_child_switch")
+    assert mn.missing(m) == {}
+    del m["symbols"]["ui_switch_row"]
     assert set(mn.missing(m)) == {"pages", "plugins"}
 
 
@@ -312,6 +310,22 @@ def test_the_first_cinder_with_canarys_text_input(allow):
     assert mn.missing(m) == {} and mn.why_not(m) is None
 
 
+def test_the_bigger_button_of_canary(allow, monkeypatch):
+    # Windows 2.0.102219, Linux 2.0.102218. A released Cinder for Windows has room for 0x360 bytes; Linux has no release yet
+    m = a_map(("linux", "x64"), channel="canary")
+    m["fields"]["ui_button_size"] = 0x378
+    assert mn.missing(m) == {}
+    m = a_map(channel="canary")
+    for size in (0x361, 0x378, 0x400):
+        m["fields"]["ui_button_size"] = size
+        assert mn.missing(m)["pages"].names == [f"ui_button_size (a field: no released Cinder takes {size:#x} yet)"]
+    monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("ui_button_size", 0x378): "1.2.0"})
+    m["fields"]["ui_button_size"], m["cinder_min"] = 0x378, "1.1.9"
+    assert set(mn.missing(m)) == {"pages", "plugins"} and "only Cinder 1.2.0 and later take 0x378" in (mn.why_not(m) or "")
+    m["cinder_min"] = "1.2.0"
+    assert mn.missing(m) == {} and mn.why_not(m) is None
+
+
 def test_each_new_value_is_one_the_runtime_takes():
     for system, values in mn.SINCE.items():
         for (field, value), since in values.items():
@@ -352,7 +366,7 @@ def test_the_new_design_of_the_notice_bar(allow):
 
 
 @pytest.mark.parametrize("field, value, said", [
-    ("ui_button_size", 0x368, "0x368 is more than the 0x360 the runtime has room for, so the runtime has to change"), ("ui_switch_size", 0x281, "more than the 0x280"),
+    ("ui_button_size", 0x408, "0x408 is more than the 0x400 the runtime has room for, so the runtime has to change"), ("ui_switch_size", 0x281, "more than the 0x280"),
     ("ui_select_size", 0x4a8, "more than the 0x4a0"), ("ui_switch_inner", 0x201, "more than the 0x200"), ("ui_select_option_size", 0x1008, "more than the 0x1000"),
     ("ui_style_box", 0x1000, "more than the 0xff8"), ("ui_style_box", 0x44c, "doesn't take 0x44c"), ("ui_style_box", 0xf8, "doesn't take 0xf8"),
     ("text_run_size", 0x18, "doesn't take 0x18"), ("text_run_size", 0x44, "doesn't take 0x44"), ("text_run_size", 0x88, "more than the 0x80"),
@@ -364,6 +378,10 @@ def test_a_value_the_runtime_refuses_is_missing(allow, field, value, said):
     m["fields"][field] = value
     assert set(mn.missing(m)) == ({"text"} if field == "text_run_size" else {"pages", "version"} if field == "ui_style_box" else {"pages", "plugins"})
     assert said in mn.why_not(m)
+    if field in mn.WIDGET_SIZES:                                                 # Linux checks them the same way
+        m = a_map(("linux", "x64"))
+        m["fields"][field] = value
+        assert "pages" in mn.missing(m) and said in mn.why_not(m)
 
 
 @pytest.mark.parametrize("value", [0, 0x320, 0x340])

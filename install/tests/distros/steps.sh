@@ -212,7 +212,10 @@ wget)      # without curl: the distribution's own wget. And the other mode, whic
    discord_starts with ;;
 
 again)     # an install over nothing, after the uninstall, in the terminal of an app from Snap
-   try env XDG_DATA_HOME="$HOME/snap/editor/1/.local/share" sh /t/www/dl/four/install.sh --yes; ends 0 "a new install"
+   snap="$HOME/snap/editor/1/.local/share"
+   try env XDG_DATA_HOME="$snap" sh /t/www/dl/four/install.sh --yes; ends 1 "Discord's app is still there and no record names it: --yes doesn't take it"
+   says " --phoenix ~/'.local/opt/cinder-phoenix'"
+   try env XDG_DATA_HOME="$snap" sh /t/www/dl/four/install.sh --yes --phoenix "$app"; ends 0 "a new install"
    ok "$([ ! -e "$HOME/snap" ]; echo $?)" "nothing went into that app's folder"
    is "$(installed)" 9.3.0+4444444 "Cinder"
    discord_starts with ;;
