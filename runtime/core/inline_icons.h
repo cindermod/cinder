@@ -25,6 +25,8 @@ bool inline_image_ready(const std::string& url, float w, float h, float radius);
 bool inline_icons_spoken(std::string& text);
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
+// Whether pictures (avatars, previews) are drawn; without them their place stays blank.
+bool inline_pictures_on();
 #ifdef __linux__
 // Whether the paint_line hook recolours text (render_line_runs), message bodies included.
 bool inline_line_colours();

@@ -130,7 +130,7 @@ int main() {
         b.hook("flaky", t + 0, nullptr, nullptr);
         b.hook("fine", t + 1, nullptr, nullptr);
         hook_batch::Result r = b.apply();
-        CHECK(r.in == 2 && r.failed == 0 && r.alone == 2);
+        CHECK(r.in == 2 && r.failed == 0 && r.alone == 2 && r.not_in.empty());
         CHECK(lib.on.size() == 2);
     }
     // A caller takes its hook out again before the batch is applied (a later step of its install
@@ -143,7 +143,7 @@ int main() {
         b.hook("dropped", t + 1, nullptr, nullptr);
         lib.remove(t + 1);
         hook_batch::Result r = b.apply();
-        CHECK(r.queued == 2 && r.in == 1 && r.removed == 1 && r.failed == 0);
+        CHECK(r.queued == 2 && r.in == 1 && r.removed == 1 && r.failed == 0 && r.not_in == std::vector<void*>{t + 1});
         CHECK(!lib.on.count(t + 1));
     }
     // A create that fails is returned at once and never queued; enable() of a hook made elsewhere
@@ -190,7 +190,7 @@ int main() {
         b.end_unit();
         b.hook("single", t + 4, nullptr, nullptr);
         hook_batch::Result r = b.apply();
-        CHECK(r.failed == 1 && r.partners_off == 1);
+        CHECK(r.failed == 1 && r.partners_off == 1 && r.not_in.size() == 2);
         CHECK(!lib.on.count(t + 0) && !lib.on.count(t + 1));   // both or neither
         CHECK(lib.on.count(t + 2) && lib.on.count(t + 3) && lib.on.count(t + 4));
         CHECK(r.in == 3);

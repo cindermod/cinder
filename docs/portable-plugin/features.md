@@ -15,8 +15,9 @@ and check `hostState("files.pick") === "yes"` before offering a file picker.
 Windows, macOS and Linux share the desktop fallback when the host supplies no feature list.
 **Functions** means the runtime checks for every function assigned to the feature.
 **Assumed** means the contract assigns no functions, so the fallback returns yes without a check.
-For example, the fallback reports `yes` for `menu.message` on [Linux](../../README.md#get-cinder),
-where the client does not display plugin menu items. Offer the same control in plugin settings.
+On [Linux](../../README.md#get-cinder) the state then says what Cinder's hooks came to on the running Discord:
+what it has no hook for yet is **no** ([the plugins it stops](../linux-plugins.md)). On Windows a hook that didn't
+go in changes no state and stops no plugin: only the plugin's card and page say so. Offer the same control in plugin settings.
 
 For iOS and Android, **Excluded** means the current contract marks the feature unavailable on phones.
 **Check host** means the contract leaves availability to the host. These entries describe the
@@ -76,10 +77,12 @@ design. Verify behavior on each client and Discord build you support.
 | `text.channelRow` | text in the channel list | Functions | Check host |
 | `text.typing` | the typing text | Assumed | Check host |
 | `color.user` | the colour of names | Assumed | Check host |
+| `color.voice` | the colour of names in a voice channel | Assumed | Check host |
 | `message.authorColor` | the colour of message authors | Assumed | Excluded |
 | `redraw` | updating what is on screen | Functions | Check host |
 | `spoilers.reveal` | showing the spoilers in a message’s text as opened | Functions | Excluded |
 | `image.inline` | small pictures in text | Functions | Check host |
+| `image.paint` | avatars, icons and previews | Assumed | Check host |
 | `image.decode` | working with pictures | Functions | Check host |
 | `files.pick` | choosing files | Functions | Check host |
 | `speech` | speaking text aloud | Assumed | Check host |

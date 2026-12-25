@@ -60,6 +60,9 @@ struct PluginDef {
     void (*start)() = nullptr;
     // Set: the plugin is off in this version of Discord whatever its switch says, and this is why (core/broken.h).
     const char* off = nullptr;
+    // What of it doesn't work here though the rest does: a line for its card, and one line each for its page. Null: nothing.
+    const char* part = nullptr;
+    const char* note = nullptr;
     std::vector<uint64_t> author_ids;   // the authors' Discord ids, in the order of authors, 0 for none (core/plugin_authors.h)
     size_t more_authors = 0;   // a user plugin's that authors leaves out
     bool file_name = false;   // a user plugin that has not run yet, or that names none: its name is its file's, which the log must not have
@@ -88,11 +91,16 @@ PluginOption plugin_bool(const char* key, const char* description, bool def);
 // Cinder supports, so install() also runs on builds whose struct offsets are not checked; the
 // others wait for the checked build. It runs on every platform whose build compiles the plugin:
 // a symbol the platform's patcher does not find (cinder_symbol_opt null) must turn it off.
+// Whether it works on this Discord is the feature "hook.<plugin>" (core/features.h), which the plugin's page and
+// `cinder --status` read: yes when install() put a hook in. One that makes no hook at start says so with
+// cinder_feature_says, one that this platform has no code for with cinder_feature_none.
+// feature: another feature that this patch alone provides ("text.replyName").
 struct NativePatch {
     const char* plugin;
     void (*install)();
     bool portable;
-    NativePatch(const char* plugin, void (*install)(), bool portable = false);
+    const char* feature;
+    NativePatch(const char* plugin, void (*install)(), bool portable = false, const char* feature = nullptr);
 };
 // Runs every registered NativePatch's install() (only the portable ones when portable_only). Returns the
 // plugins whose native side waits for the checked build ("A, B"), "" when none does.
@@ -131,5 +139,8 @@ std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
 const std::vector<PluginDef>& cinder_plugins();
 // Adds a plugin defined at runtime (JS plugins). Only before the settings window starts.
 void cinder_register_plugin(const PluginDef& def);
+// What the hooks that went in mean for a registered plugin (js/cinder.js hostReady): its off, or its part and note.
+// Before the settings can be open. The texts must stay.
+void cinder_plugin_lacks(const std::string& name, const char* off, const char* part, const char* note);
 // { "plugins": { "<name>": { "enabled": ..., "<key>": <default>, ... } } }
 nlohmann::json cinder_default_settings();

@@ -9,7 +9,9 @@
 // limit rejects with status 0.
 // While Cinder isn't sure which account it would be for (two are connected, one signs in or just left), only GET is sent (cinder/accounts.js). Anything else rejects with twoAccounts: true, and
 // Cinder says so once per plugin; `refused` in the options: what it says instead.
+// Looking somebody up by id (GET /users/:id, /users/:id/profile) goes through a brake: cinder/lookups.js.
 import { tellRefused } from "cinder/accounts";
+import { isLookup, lookup, parsed } from "cinder/lookups";
 
 const C = globalThis.__cinder;
 const N = globalThis.__native;
@@ -31,14 +33,12 @@ globalThis.__cinderRestDone = (id, status, body, error) => {
     if (!p) return;
     pending.delete(id);
     const st = Number(status) || 0;
-    let parsed = body;
-    try { parsed = body ? JSON.parse(body) : undefined; } catch { }
     if (error || !st) {
         const twoAccounts = !st && error === TWO_ACCOUNTS;
         if (twoAccounts) tellRefused(p.owner, p.refused);
-        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${why(st, error)}`), { ok: false, status: st, body: parsed, text: body, ...(twoAccounts && { twoAccounts }) }));
+        return p.reject(Object.assign(new Error(`${p.method} ${routeOf(p.url)}: ${why(st, error)}`), { ok: false, status: st, body: parsed(body), text: body, ...(twoAccounts && { twoAccounts }) }));
     }
-    p.resolve({ ok: true, status: st, body: parsed, text: body, headers: {} });
+    p.resolve({ ok: true, status: st, body: parsed(body), text: body, headers: {} });
 };
 
 // The multipart form for a request, or undefined for a JSON one.
@@ -72,9 +72,14 @@ function send(method, opts) {
     const form = formOf(opts);
     if (form) ({ bytes: body, contentType } = globalThis.__cinderEncodeForm(form));
     else body ??= JSON.stringify(opts.body);
+    const owner = C.currentOwner(), go = () => request(method, url, body, contentType, owner, opts.refused);
+    return isLookup(method, url) ? lookup(url, go) : go();
+}
+
+function request(method, url, body, contentType, owner, refused) {
     return new Promise((resolve, reject) => {
         const id = String(++seq);
-        pending.set(id, { resolve, reject, method, url, owner: C.currentOwner(), refused: opts.refused });
+        pending.set(id, { resolve, reject, method, url, owner, refused });
         if (!N.rest(id, method, url, body, contentType)) {
             pending.delete(id);
             reject(new Error(`${method} ${routeOf(url)}: not supported`));

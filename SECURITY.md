@@ -190,13 +190,16 @@ If anything below is not true, that is a vulnerability: please report it.
   exempt. Nothing installed goes to a lower version, because an old release keeps its good signature. The
   first install with the one-line command isn't protected by this: the script comes from the same server as
   the release. docs/updater.md, "What a signature proves", has the details.
-- **Updates ask first.** In notify mode, even a signed release needs the user's approval through
+- **Updates on Windows go in by themselves**, when Discord with Cinder is closed, unless the user chose otherwise. That needs no
+  question, but every check stays: the signature with the pinned key, the SHA-256 sums, a higher version and a Discord build that the
+  release supports. Without a good signature nothing is downloaded. `"updates": "notify"` in launcher.json, or the switch in the Updater plugin's
+  settings, makes Cinder ask first. A value nobody knows and a damaged launcher.json do so too.
+- **Notify mode asks first**, on Linux by default. Even a signed release needs the user's approval through
   Update now on the Updater page, the launcher's window while Cinder is
   paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release
   and exact build it was given for: one the download server changes meanwhile (a newer release,
-  the same version published again) is not installed until the user says yes to it. The exceptions are
-  "Automatically update" (launcher.json `"updates": "auto"`, off by default), which the user turns
-  on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
+  the same version published again) is not installed until the user says yes to it. While Cinder is paused for a Discord build, it
+  also asks first on Windows, unless the user wrote or switched on `"updates": "auto"`. The exception is running the installer's update by hand (`--update`, `-Update`, `install.sh
   --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).
 
 ### What Cinder contacts

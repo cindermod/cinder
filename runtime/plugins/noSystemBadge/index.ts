@@ -26,6 +26,7 @@ export default definePlugin({
     description: IS_MOBILE ? "Removes the number on Discord's app icon. A notification can bring it back until you open Discord." : "Disables the taskbar and system tray unread count badge.",
     tags: ["Notifications", "Appearance"],
     authors: [Devs.rushii],
+    requires: ["hook.NoSystemBadge"],   // its native.cpp does the work
     privacy: [],
     security: [],
 

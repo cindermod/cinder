@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest safeMode stores timers ui url userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys lookups markdown offNotice rest safeMode stores timers ui url userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -159,10 +159,12 @@
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
         ["text.typing", "", "The text of the typing indicator"],
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["color.voice", "", "The colour of names in a voice channel’s list"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
         ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
+        ["image.paint", "", "Pictures in what Cinder shows: avatars, icons and previews"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
         ["files.pick", "openFile", "Let the user choose a file"],
         ["speech", "", "Speak a text aloud"],
@@ -178,11 +180,11 @@
     const STATES = new Set(["yes", "starting", "no", "missing"]);
     const PLATFORMS = new Set(["windows", "macos", "linux", "ios", "android"]);
     // The words before the feature on a settings page and in the log, per state.
-    const STATE_WORDS = { no: "Not available on this platform", missing: "Doesn't work with this version of Discord" };
-    // A hook of a plugin's own ("hook.linkTrust": AlwaysTrust's) is a feature without functions.
+    const stateWords = state => state !== "no" ? "Doesn't work with this version of Discord" : hostPlatform() === "linux" ? "Not available on Linux yet" : "Not available on this platform";
+    // A hook of a plugin's own ("hook.PinDMs") is a feature without functions.
     const featureWords = f => {
-        if (f.startsWith("hook.")) return `its own change inside Discord (${f.slice(5)})`;
-        const w = FEATURES[f]?.what ?? f;
+        if (f.startsWith("hook.")) return `its own change inside Discord (${shownName(f.slice(5))})`;
+        const w = FEATURES[f]?.what ?? shownName(f);   // (what a user's plugin wrote in requires)
         return w[0].toLowerCase() + w.slice(1);
     };
 
@@ -203,12 +205,18 @@
     // - without hostInfo, or a hostInfo without "features" (the desktop core, core/js.cpp): "yes"
     //   when all of the feature's functions are there, else "no". A feature without functions of its
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
-    //   and has every plugin's C++.
+    //   and has every plugin's C++;
+    // - then hostInfo().states ({ feature: state }, core/features.h): what the desktop core's installs
+    //   really came to on this Discord, once they ran (hostReady). "hook.<Plugin>": that plugin's
+    //   native.cpp, "no" when it isn't in it, but not in a start without plugins ("safe"), which leaves
+    //   their native sides out whatever they could do. Another feature not in it stays as above.
+    //   Only Linux goes by it (byStates). On another desktop a plugin keeps its switch and starts
+    //   whatever it says, and so does hostState: there it only makes the words on the card and the page.
     // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
     // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
     // hookStates: a desktop core whose hooks into Phoenix come one part at a time (Windows ARM64,
     // core/js.cpp n_host_info "hookFeatures") says which features that need one run here.
-    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map(), hookStates = false;
+    let hostInfo = null, listedStates = null, installed = null, byStates = false, featureState = {}, saidState = {}, offPlugins = new Map(), offFeatures = new Map(), hookStates = false;
     const whyMap = v => new Map(v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v).filter(([, why]) => typeof why === "string") : []);
     function deepFreeze(v) {
         if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
@@ -235,14 +243,24 @@
             try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
             featureState["message.cancel"] = on ? "yes" : "no";
         }
+        installed = !listedStates && info?.states && typeof info.states === "object" && !Array.isArray(info.states) ? info.states : null;
+        byStates = !!installed && info.platform === "linux";
         const hooks = !listedStates && info?.hookFeatures;
         hookStates = !!hooks && typeof hooks === "object" && !Array.isArray(hooks);
         if (hookStates) for (const [f, on] of Object.entries(hooks)) if (f in featureState && on !== true) featureState[f] = "no";
+        saidState = { ...featureState };
+        for (const [f, s] of Object.entries(installed ?? {}))   // (message.cancel: "no" above only means that the hook isn't in)
+            if (STATES.has(s) && (saidState[f] !== "no" || f === "message.cancel" && s !== "yes")) saidState[f] = s;
     }
     readHost();
-    const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
+    const stateIn = (f, seen) => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no")
+        : (seen ? saidState : featureState)[f] ?? (seen && installed && !hostInfo.safe && f.startsWith("hook.") ? "no" : "yes");
+    const hostState = f => stateIn(f, byStates);
+    // What to say about it: what the installs came to, on every desktop.
+    const hostSays = f => stateIn(f, true);
     // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
-    const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
+    const there = s => s === "yes" || s === "starting";
+    const hostHas = f => there(hostState(f));
     // A host that lists its features has the whole contract, the answers to __cinder.http
     // included: CANCEL, and {"pending": n} with __native.httpDone. The desktop core waits for async
     // answers inside a request instead (runJobs, waitIO: waitHere) and can't stop a request
@@ -269,7 +287,7 @@
             const key = `${who}|${feature}`;
             if (!missingTold.has(key)) {
                 missingTold.add(key);
-                console.warn(`[${who ?? "Cinder"}] ${STATE_WORDS[hostState(feature) === "missing" ? "missing" : "no"]}: ${featureWords(feature)} (__native.${name})`);
+                console.warn(`[${who ?? "Cinder"}] ${stateWords(hostState(feature) === "missing" ? "missing" : "no")}: ${featureWords(feature)} (__native.${name})`);
             }
             return name in NOTHING ? NOTHING[name] : false;
         };
@@ -289,7 +307,8 @@
     // What a plugin's fields need: each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
     // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
-    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    // plugin can name more in requires: ["speech", "hook.PinDMs"]; a list in it, ["speech", ["text.dmRow",
+    // "text.memberRow"]], needs one of its features. uses: ["image.paint"] names what only a part of it needs.
     const MENU_FEATURES = {
         "message": "menu.message", "message-actions": "menu.message", "search-result": "menu.message",
         "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
@@ -310,25 +329,34 @@
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
         choices: "choices",
     };
-    function entryFeatures(p) {
+    // A plugin's native.cpp, on the desktop core: a feature of its own, and one of the things that make the plugin work.
+    const ownHook = p => `hook.${p.name}`;
+    const nativeSide = p => !!installed && Object.hasOwn(installed, ownHook(p));
+    function entryFeatures(p, native = byStates && nativeSide(p)) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
             const v = p[field];
+            if (field === "choices" && native) continue;   // for phones: here the plugin's native side does it
             // a field with several features (userColor: lists, and message authors) needs one of them
             if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        if (native) out.add(ownHook(p));
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
-    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start));
-    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start).slice(-80));
+    // (its own native.cpp in requires counts for the desktop core: a phone has its own ways, see choices)
+    const requiredList = p => (Array.isArray(p.requires) ? p.requires : []).map(f => [f].flat().filter(x => typeof x === "string" && !(hostFull() && x === ownHook(p)))).filter(l => l.length);
+    const requiredFeatures = p => requiredList(p).flat();
+    // What it requires and the host lacks: of a list in requires, one is enough.
+    const requiredGone = p => requiredList(p).filter(l => !l.some(hostHas)).flat();
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
     function hostUsable(p) {
         if (offPlugins.has(p.name) && !requiredOf(p)) return false;
-        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        if (requiredGone(p).length) return false;
         // A plugin that protects something (definePlugin({ protects })) must not look as if it did
         // where one of its ways in is missing (a core whose hooks come part by part): off, with why.
         if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f))) return false;
@@ -344,22 +372,50 @@
         if (why === undefined) return undefined;
         return `Off in this version of Discord${why ? `: ${why.replace(/[.\s]+$/, "")}` : ""}. It comes back by itself.`;
     }
+    const list = words => words.join("; ");
+    // Why the plugin can't do anything on this desktop, as its page says it in place of the switch; undefined when it can.
+    function absentLine(p) {
+        if (!byStates || requiredOf(p) || hostUsable(p)) return undefined;
+        const gone = requiredGone(p), all = gone.length ? gone : [...entryFeatures(p)], parts = all.filter(f => !f.startsWith("hook."));
+        const no = all.some(f => hostState(f) === "no");   // else: nothing on this platform is to blame
+        const where = !no ? "this version of Discord" : hostPlatform() === "linux" ? "Linux yet" : "this platform";
+        return `Does nothing on ${where}` + (parts.length ? `. Missing: ${list(parts.slice(0, 8).map(featureWords))}`
+            : no ? ": Cinder can't make its change inside Discord there" : ": Cinder can't find what it changes there")
+            + (savedOn(p) ? ". It starts by itself once this works" : "");
+    }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
-    const offWanted = () => plugins.filter(p => says(() => offLine(p) !== undefined) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    const wanted = line => plugins.filter(p => says(() => line(p) !== undefined) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    const offWanted = () => wanted(offLine);
+    // ... and those that can't do anything here for another reason. yet: Linux lacks it, not this version of Discord.
+    const absentWanted = () => wanted(p => offLine(p) === undefined ? absentLine(p) : undefined)
+        .map(p => ({ ...p, yet: absentLine(byName.get(p.name)).startsWith("Does nothing on Linux yet") }));
     function savedOn(p) {
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && onByDefault(p));
     }
     // In a start without plugins (core/safe_mode.h): those the user has on that would protect something.
     const savedProtectors = () => plugins.filter(p => !requiredOf(p) && protects(p.name) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    // One line for each feature the plugin uses that isn't there, "no" first.
+    function lackLines(p) {
+        // (uses is for a host that says it: a phone that doesn't list one of them has its own way)
+        const uses = (Array.isArray(p.uses) ? p.uses : []).filter(f => typeof f === "string" && (!hostFull() || Object.hasOwn(listedStates, f)));
+        const all = [...new Set([...requiredFeatures(p), ...entryFeatures(p, nativeSide(p)), ...uses, ...(p.cinderMissing ?? [])])].slice(0, 20);
+        return ["no", "missing"].flatMap(state => all.filter(f => hostSays(f) === state)
+            .map(f => `${stateWords(state)}: ${f === ownHook(p) ? "what it changes inside Discord" : featureWords(f)}`));
+    }
+    // The line on the card of a plugin that has lackLines and keeps its switch. Off Linux that can be one that lost all it
+    // needs: it runs all the same, because a hook that is wrongly called missing must not take it away.
+    function partLine(p, lines) {
+        if (!hostUsable(p)) return "";   // (the page says why)
+        const has = f => there(hostSays(f)), entries = [...entryFeatures(p, nativeSide(p))];
+        const all = requiredList(p).some(l => !l.some(has)) || !startsItself(p) && entries.length && !entries.some(has);
+        const where = hostPlatform() === "linux" && lines.some(l => l.startsWith(stateWords("no"))) ? "Linux so far" : "this version of Discord";
+        return `${all && !requiredOf(p) ? "May do nothing" : "Works in part"} on ${where}: see its page`;
+    }
     // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
-    // nothing is missing (always on a desktop core).
+    // nothing is missing.
     function hostNotes(p) {
-        const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
-        const lines = [];
-        for (const state of ["no", "missing"]) {
-            for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
-        }
+        const lines = lackLines(p);
         if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
             lines.push(`Off here: it protects ${protects(p.name)}, and not all of what it needs for that is in on this platform yet`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
@@ -371,7 +427,7 @@
     const host = {
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
-        usable: hostUsable, notes: hostNotes, offWanted, savedProtectors,
+        usable: hostUsable, notes: hostNotes, offWanted, absentWanted, savedProtectors,
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -2682,6 +2738,20 @@
             addStandIns();
             globalThis.__cinder.sync();
         },
+        // The desktop core's hooks went in (or not), before the first sync: what the Plugins page says about each plugin
+        // that lacks something, [{ name, on, user, off, part, note }]. off: it can't do anything here, so it has no
+        // switch (on Linux, or in core/broken.h's list). Else note: a line for each part that doesn't work, and part: one for them all, for its card.
+        hostReady() {
+            readHost();
+            const out = [];
+            if (installed) for (const p of plugins) try {
+                const off = requiredOf(p) || hostUsable(p) ? undefined : offLine(p) ?? absentLine(p), lines = off ? [] : lackLines(p);
+                if (!off && !lines.length) continue;
+                out.push({ name: p.name, on: !!savedOn(p) || requiredOf(p), user: fromUser.has(p.name), off: off ?? "", part: lines.length ? partLine(p, lines) : "", note: lines.join("\n") });
+            } catch (e) { report(`${p.name}: what it lacks here`, e); }
+            return JSON.stringify(out);
+        },
+
         // The same without starting or stopping anything: for a core that reads hostInfo again
         // just before it starts the plugins itself (Windows ARM64, once its hooks are in).
         hostReread() {
@@ -2702,7 +2772,8 @@
         // Metadata for the native plugin registry and settings page. Where the host lacks something
         // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
         // run here at all, unusable: true (its switch is off and can't be used). Neither is there
-        // when nothing is missing. off: why this version of Discord has the plugin off (core/broken.h).
+        // when nothing is missing. off: why this version of Discord has the plugin off (core/broken.h), or
+        // that it can do nothing here (absentLine).
         // The types are the ones core/js.cpp reads, whatever the plugin has there. One plugin can't spoil
         // the list for the others: each becomes text by itself. One that can't be described at all is still
         // listed, so it can be switched off, but not started: its hooks aren't known.
@@ -2747,7 +2818,7 @@
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
-                ...(offLine(p) ? { off: offLine(p) } : {}),
+                ...(offLine(p) ?? absentLine(p) ? { off: offLine(p) ?? absentLine(p) } : {}),
                 // Only for a host that draws the settings itself: which of Discord's rows it can hide.
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,

@@ -321,6 +321,7 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
     for (const [what, text] of [["card", part("void plugin_card(", "\n}\n")], ["open plugin", part("void plugin_head(", "\n}\n")]])
         ok(`${what}: the line stands above the description`, text.indexOf("p.unchecked") > 0 && text.indexOf("p.unchecked") < text.indexOf("p.description"));
     ok("the old window as well", /if \(p\.unchecked\) says \+=[^]*widen\(says \+ p\.description\)/.test(src("ui/settings_ui.cpp")));
+    ok("a text that goes to Discord stays there: Discord keeps the pointer, not a copy", ![...page.matchAll(/add_(?:label|text)\(\w+, ([^;]*)/g)].some(m => /\bc_str\(\)/.test(m[1]) && !/^(?:pooled|intern)\(/.test(m[1])));
     ok("a long description is cut", /d\.description = keep\(plugin_notes::short_text\(/.test(registers));
 }
 const body = start => { const from = core.indexOf(start); return from < 0 ? "" : core.slice(from, core.indexOf("\n}\n", from)); };

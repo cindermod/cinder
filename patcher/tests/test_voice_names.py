@@ -114,6 +114,17 @@ def test_the_shape_role_colors_cpp_relies_on():
     refused("does not read a user's id", changed(ROW, "[rbp + 0xb0]", "[rbp + 0xa8]"))
 
 
+def test_other_calls_before_the_colour():
+    # canary 2.0.102220: it copies the Div and asks for the theme first
+    more = f"call {OTHER:#x}\nmov rcx, r14\ncall {BG:#x}\n{LOAD}\nmov rdx, rbx"
+    funcs = changed(LEAF, LOAD, more)
+    funcs[LEAF] = 0xc5, funcs[LEAF][1]
+    assert names(funcs) == {"row": ROW, "leaf": LEAF, "text_color": TEXT_COLOR}
+    refused("expected 1, found 0", changed(LEAF, LOAD, f"{LOAD}\ncall {OTHER:#x}"))      # a call between the colour and its use
+    refused("expected 1, found 0", changed(LEAF, LOAD, f"{LOAD}\nmov r8d, ecx"))         # another colour in the end
+    refused("expected 1, found 0", changed(LEAF, "je 0x30030", f"je 0x30030\ncall {OTHER:#x}"))
+
+
 def test_a_theme_without_the_colour():
     refused("no channels-default", build(), colours=["a", "b"])
 

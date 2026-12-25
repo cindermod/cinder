@@ -12,8 +12,9 @@ let affinityAnswer = null;   // what GET /users/@me/affinities/v2/users answers:
 let dmId = "dm6";            // what POST /users/@me/channels answers with
 const hold = new Set();      // URLs whose answers wait in `held` until the test releases them
 const held = [];             // [url, send]
+let now = 1000;
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true,
+    now: () => now, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
@@ -56,7 +57,8 @@ const aff = (id, rank, extra = {}) => ({ other_user_id: id, user_segment: "HFU_M
 const bodyA = { user_affinities: [aff("2", 1), aff("3", 7), aff("4", 8), aff("5", 3), aff("6", 2), aff("7", 4), aff("8", 5), aff("1", 6), aff("9", 9)] };
 const bodyB = { user_affinities: [aff("30", 1), aff("31", 2)] };
 
-const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); renderAll(); };
+// Time goes by meanwhile: people are looked up half a second apart (cinder/lookups.js).
+const settle = async () => { for (let i = 0; i < 10; i++) { await new Promise(r => setImmediate(r)); now += 100; C.tick(); } renderAll(); };
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => !t ? "" : t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
 const panel = () => JSON.parse(uiSlots.get("setting:ImplicitRelationships:list") || "null");

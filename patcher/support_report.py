@@ -15,6 +15,20 @@ _CHECKS = (
     "Discord found", "Runtime found", "Launcher active", "Build ready", "Launcher config readable",
     "Prepared copy present", "Launcher", "Scanner", "Notifications", "Dialogs", "Open links",
 )
+# js/cinder.js FEATURES (tests/test_support_report.py compares): the parts of Discord that Cinder can report by name.
+_FEATURES = (
+    "core", "settings.backup", "wait", "settings.open", "settings.pages", "settings.component", "fetch",
+    "gateway.events", "gateway.rewrite", "gateway.send", "gateway.inject", "rest", "http.request",
+    "http.response", "http.block", "http.url", "message.send", "message.cancel", "clipboard", "links",
+    "navigate", "links.hook", "toast", "notice", "notify", "menu.message", "menu.user", "menu.channel",
+    "menu.guild", "menu.role", "menu.expression", "menu.element", "modal", "commands", "composer.text",
+    "composer.refuse", "composer.stickerToDraft", "slot.chatbar", "slot.message", "slot.serverList",
+    "slot.account", "slot.settingsFooter", "message.click", "channel.click", "text.messageHeader",
+    "text.authorName", "text.replyName", "text.memberRow", "text.dmRow", "text.channelRow", "text.typing",
+    "color.user", "color.voice", "message.authorColor", "redraw", "spoilers.reveal", "image.inline",
+    "image.paint", "image.decode", "files.pick", "speech", "theme", "assets", "loading.quotes", "keys",
+    "voice.elapsed", "choices", "native.lists", "updater",
+)
 _ARCH = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64",
          "i386": "x86", "i686": "x86", "x86": "x86", "armv7l": "armv7"}
 _VERSION = re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8}(?:\+[0-9a-f]{7,40}(?:-dirty)?)?")
@@ -45,6 +59,26 @@ def read_record(root, filename, *, default=None):
 def _discord(value):
     match = _DISCORD.fullmatch(value) if isinstance(value, str) else None
     return match[1] if match else "unknown"
+
+
+def _parts(health):
+    """What the last start found of Discord's parts, by the names above. Of the plugins (health.json names them, and
+    whether they are on) only how many can't do all of their work here, on or not."""
+    lines = []
+    features, plugins = health.get("features"), health.get("plugins")
+    if isinstance(features, dict):
+        state = {n: f.get("state") for n, f in features.items() if isinstance(f, dict)}
+        for word, what in (("yes", "working"), ("missing", "not in this version of Discord"), ("no", "not on this system yet")):
+            found = [n for n, s in state.items() if s == word]
+            named = ", ".join(n for n in _FEATURES if n in found) if word != "yes" else ""
+            if found:
+                lines.append(f"Runtime parts {what}: {len(found)}" + (f" ({named})" if named else ""))
+    if isinstance(plugins, list):
+        found = [p for p in plugins if isinstance(p, dict)]
+        off = sum(isinstance(p.get("off"), str) and p["off"] != "" for p in found)
+        part = sum(isinstance(p.get("lacks"), str) and p["lacks"] != "" for p in found)
+        lines.append(f"Cinder's plugins here: {off} can do nothing, {part} work in part")
+    return lines
 
 
 def _update_failure(error):
@@ -91,7 +125,8 @@ def render(root, system, *, checks, version=None, build=None, runtime_root=None)
     health = read_record(runtime_root, "health.json")
     entries = health.get("entries")
     if isinstance(entries, list):
-        lines.append("Last runtime build: " + _discord(health.get("build")))
+        release = _discord(health.get("release"))   # Linux, where "build" is made from the program's hash
+        lines.append("Last runtime build: " + (release if release != "unknown" else _discord(health.get("build"))))
         for kind in ("hook", "field", "symbol", "offsets"):
             group = [e for e in entries if isinstance(e, dict) and e.get("kind") == kind]
             good = sum(e.get("ok") is True for e in group)
@@ -109,6 +144,8 @@ def render(root, system, *, checks, version=None, build=None, runtime_root=None)
                 counts.append(f"{unverified} unverified")
             if counts:
                 lines.append(f"Runtime {kind}: " + ", ".join(counts))
+
+    lines += _parts(health)
 
     update = read_record(root, "update.json")
     if update.get("state") == "failed":

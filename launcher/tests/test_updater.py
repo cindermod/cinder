@@ -67,7 +67,7 @@ class Web:
 
 
 class Home:
-    def __init__(self, version="0.14.0+abc", mode="auto", record=True):
+    def __init__(self, version="0.14.0+abc", mode=None, record=True):   # (no mode: the user chose none, so it is automatic)
         self.dir = tempfile.mkdtemp()
         self.paths = updater.Paths(self.dir)
         os.makedirs(self.paths.app)
@@ -75,7 +75,7 @@ class Home:
             f.write(b"MZ Cinder old")
         with open(os.path.join(self.paths.app, "version.txt"), "w") as f:
             f.write(version)
-        self.cfg = {"updates": mode, "update_base": BASE}
+        self.cfg = {"update_base": BASE, **({"updates": mode} if mode else {})}
         self.record = {"version": version, "mode": "Replace"} if record else {}
         if record:
             updater.write_json(self.paths.record, self.record)
@@ -808,6 +808,36 @@ def test_a_paused_build_with_auto_updates_is_not_asked():
     assert asked == []
 
 
+def test_a_paused_build_asks_also_when_updates_are_automatic_by_default():
+    # Nobody chose "auto" there, so a pause ends only with the user's yes, as in notify mode.
+    h, asked = Home(), []
+    h.cfg["paused"] = "phoenix-2.0.7"
+    regular = {42: r"C:\Users\x\AppData\Local\Discord\phoenix-2.0.7\Discord.exe"}
+    for i in range(3):
+        assert h.tick(Web(), procs=regular, now=time.time() + i * updater.CHECK_EVERY * 2, ask=asked.append) is None
+    assert asked == [APPROVAL] and h.started == [] and not os.path.exists(h.paths.updates)
+    h.request("install", **APPROVAL)
+    assert h.tick(Web(), procs=regular, ask=asked.append) == "exit"
+    assert "--restart" not in h.started[0][1]
+
+
+def test_a_pause_that_comes_after_the_download_holds_it_too():
+    h, w = _staged_home()
+    h.cfg["paused"] = "2.0.7"
+    asked = []
+    assert h.tick(w, now=time.time() + 60, ask=asked.append) is None and h.started == [] and asked == [APPROVAL]
+    assert updater.waiting(h.paths, h.cfg, h.state(), "2.0.7") is None
+    assert not updater.before_start(h.paths, h.cfg, "2.0.7", start=h.start, my_pid=1, procs={}) and h.started == []
+    # a yes for another Discord build isn't one, also for the applier, whatever mode the last check noted
+    st = h.state()
+    st.update(mode="notify", wanted=True, wanted_for=dict(APPROVAL, discord="2.0.6"))
+    updater.save_state(h.paths, st)
+    assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, discord_build="2.0.7") == 1
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+    h.request("install", **APPROVAL)
+    assert h.tick(w, now=time.time() + 60) == "exit" and h.state()["mode"] == "notify"
+
+
 def test_a_paused_build_drops_a_legacy_unscoped_wish():
     # An older Cinder left wanted=true (no scope) with the release staged: paused in notify mode
     # that is not a yes for this release, so it is dropped and the user is asked.
@@ -951,8 +981,61 @@ def test_a_paused_build_is_unpaused_by_a_release_that_supports_it():
     assert updater.read_json(h.paths.config) == {"source": "x", "allowed": {"2.0.7": "list"}}
 
 
-def test_updates_ask_first_unless_told_otherwise():
-    assert updater.mode_of({}) == "notify" and updater.mode_of({"updates": "bogus"}) == "notify"
+def test_updates_are_automatic_unless_told_otherwise():
+    def mode(cfg):
+        return updater.mode_now(cfg, "2.0.7")
+    assert mode({}) == "auto" and mode({"paused": "2.0.6"}) == "auto" and mode({"paused": "phoenix-2.0.7"}) == "notify"
+    for chosen in updater.MODES:
+        assert mode({"updates": chosen}) == chosen == mode({"updates": chosen, "paused": "2.0.7"}) == updater.mode_of({"updates": chosen})
+    # what nobody knows is never more automatic than notify, and neither are settings that are damaged
+    for odd in ("bogus", "", "AUTO", None, True, 1, ["auto"], {"mode": "auto"}):
+        assert mode({"updates": odd}) == "notify"
+    assert mode(updater.Damaged()) == "notify"
+    assert updater.mode_of({}) == "notify"                            # Linux (patcher/linux_update.py) asks first
+
+
+def test_a_downloaded_release_waits_when_the_mode_changes():
+    for cfg in ({"updates": "notify"}, {"updates": "off"}, {"updates": "bogus"}, None):
+        h, w = _staged_home()
+        h.cfg = {"update_base": BASE, **cfg} if cfg else updater.Damaged(update_base=BASE)
+        assert h.tick(w, now=time.time() + 60) is None and h.started == []
+        assert updater.waiting(h.paths, h.cfg, h.state(), "2.0.7") is None
+
+
+def test_an_automatic_update_leaves_regular_discord_alone():
+    # Discord is open without Cinder: it isn't closed, and none is opened after the install.
+    h, w = _staged_home()
+    regular = {42: r"C:\Users\x\AppData\Local\Discord\phoenix-2.0.7\Discord.exe"}
+    assert h.tick(w, procs=regular, now=time.time() + 60) == "exit"
+    assert len(h.started) == 1 and "--restart" not in h.started[0][1]
+    h.started.clear()
+    assert updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs=regular, discord_build="2.0.7") == 0
+    assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
+
+
+def test_an_automatic_update_waits_after_a_failed_try_and_ends_after_three():
+    h, w = _staged_home()
+    now = time.time()
+    st = h.state()
+    updater.hold_off(st, "0.15.0", now)
+    updater.save_state(h.paths, st)
+    assert h.tick(w, now=now + 60) is None and h.started == []
+    st = h.state()
+    st["attempts"] = {"version": "0.15.0", "count": updater.APPLY_TRIES}
+    updater.save_state(h.paths, st)
+    later = now + updater.RETRY_EVERY + 60
+    assert h.tick(w, now=later) is None and h.started == [] and h.state()["last"]["result"] == "not-installed"
+    assert h.tick(w, now=later + updater.CHECK_EVERY + 60) is None and h.started == []       # not offered again
+
+
+def test_an_automatic_update_needs_a_good_signature_and_a_discord_that_works():
+    h, w = Home(), Web()
+    with mock.patch.object(updater, "verify_manifest", side_effect=ValueError("made with another key")):
+        assert updater.tick(h.paths, h.cfg, h.record, "2.0.7", start=h.start, my_pid=1, opener=w.open, procs={}) is None
+    assert h.state()["state"] == "failed" and h.started == [] and not os.path.exists(h.paths.updates)
+    h, w = Home(), Web(discord=["2.0.7"], unlisted="try")
+    w.manifest["discord"]["windows-x86_64"]["builds"]["2.0.7"] = {"status": "bad"}
+    assert h.tick(w) is None and h.state()["state"] == "available" and h.started == [] and not os.path.exists(h.paths.updates)
 
 
 def test_a_redirect_chain_keeps_the_url_that_names_the_manifest():

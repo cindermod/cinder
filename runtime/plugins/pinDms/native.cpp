@@ -141,5 +141,5 @@ void start() {
 
 }  // namespace
 
-static NativePatch reg{"PinDMs", start, true};
+static NativePatch reg{"PinDMs", start, true, "hook.dmOrder"};
 static NativeHelper h1{"PinDMs", "setPins", set_pins, true};   // Cinder's own state

@@ -1928,7 +1928,7 @@ def test_set_app_access_and_files_it_cannot_read(tmp_path):
     with mock.patch.object(cinder, "CONFIG_PATH", e.config), \
          mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")):
         cinder.save_app_access(False)
-        assert json.load(open(e.config)) == {"app_access": False}
+        assert json.load(open(e.config)) == {"updates": "notify", "app_access": False}   # (it may have said that, or "off")
         assert open(e.config + ".broken").read() == '{"source": "X:'
         assert open(tmp_path / "install.json").read() == "{broken"
         # there, but it can't be opened: never written over
@@ -1939,7 +1939,7 @@ def test_set_app_access_and_files_it_cannot_read(tmp_path):
             pass
         else:
             raise AssertionError("no error for a file it could not open")
-        assert json.load(open(e.config)) == {"app_access": False}
+        assert json.load(open(e.config)) == {"updates": "notify", "app_access": False}
 
 
 def test_set_app_access_counts_for_the_same_run(tmp_path):

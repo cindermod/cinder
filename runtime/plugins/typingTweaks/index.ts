@@ -92,6 +92,7 @@ export default definePlugin({
     description: "Show avatars and role colours in the typing indicator",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.zt, Devs.sadan],
+    uses: ["image.paint"],
     privacy: [],
     security: [],
     settings,
