@@ -254,15 +254,25 @@ class World:
         return [r for r in rows if not kinds or r[0] in kinds]
 
     def settled(self, n=1):
-        """At least n Discords were started, and every one has said what it is."""
+        """At least n Discords were started, and every one has said what it is. A start that has ended opens none anymore: then
+        it's enough that no Discord runs that has not said it yet. One that goes on still could, so it gets a moment."""
         self.until("discord", n)
-        time.sleep(1.5)
+        if any(p.poll() is None for p in self.kids):
+            time.sleep(1.5)
+        end = time.monotonic() + SLOW
+        while self.running() - {int(x.rpartition("-")[2][:-4]) for x in os.listdir(os.path.join(self.dir, "seen")) if x.endswith(".txt")}:
+            assert time.monotonic() < end, "a Discord never said what it is"
+            time.sleep(0.02)
         return self.discord()
+
+    def running(self):
+        """The process ids of the made-up Discords."""
+        return {pid for pid, path in cinder.updater.process_paths().items() if path.lower().startswith(self.dir.lower())}
 
     def quit(self):
         self.go("quit")
         end = time.monotonic() + 20
-        while [p for p in cinder.updater.process_paths().values() if p.lower().startswith(self.dir.lower())]:
+        while self.running():
             assert time.monotonic() < end
             time.sleep(0.05)
         os.remove(os.path.join(self.dir, "quit"))
