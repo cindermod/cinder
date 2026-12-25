@@ -77,7 +77,12 @@ JOBS = {"linux": ("linux", "js,sh", False), "linux-python": ("linux", "py", Fals
         "website": ("linux", "website", False)}
 # Minutes for a file that needs more than the others on Windows on ARM. What it waits for itself stays as short as elsewhere.
 LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
+# What windows-python runs of the Python tests: those that name something of Windows, all of the launcher's (its updater and the way
+# it puts files in place are above all for Windows), and these, whose code reads and writes files or starts servers there. The rest
+# looks for bytes in memory, or is about Linux and the Mac: it counts as the same on every system, and the log names it.
 WINDOWS_WORDS = re.compile(r"win32|sys\.platform|os\.name|winreg|powershell|only_vm")
+WINDOWS_TOO = {"install/tests/test_make_manifest.py"} | {"patcher/tests/test_" + n + ".py" for n in (
+    "app_access_arm64 app_exe arm_discord check hosted_maps pe_arm64 progress_text runtime_dll stale_maps support_report update_failure winarm64_patch").split()}
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -330,10 +335,24 @@ def why_not(test, kind, on=None):
     return None
 
 
+def differs_on_windows(test):
+    """Whether a Python test can say something else there than on Linux."""
+    return test.startswith("launcher/tests/") or test in WINDOWS_TOO or SYSTEM.get(test) == "windows" or bool(WINDOWS_WORDS.search(text(test))) or test in UNREAD
+
+
 def wanted(test, only, windows_py):
     kind = tests()[test]
-    differs = kind != "py" or WINDOWS_WORDS.search(text(test)) or test in UNREAD or SYSTEM.get(test) == "windows"
-    return kind in only and (not windows_py or bool(differs))
+    return kind in only and (not windows_py or kind != "py" or differs_on_windows(test))
+
+
+def the_same(picked):
+    """Lines for the log: the picked Python tests that a run with --windows-py doesn't take."""
+    by_folder = collections.defaultdict(list)
+    for t in sorted(t for t in picked if tests()[t] == "py" and not differs_on_windows(t)):
+        by_folder[os.path.dirname(t)].append(os.path.basename(t))
+    count = sum(map(len, by_folder.values()))
+    return [f"{count} picked Python test files are not for this run: they count as the same on every system (differs_on_windows)."] + \
+        [f"  the same everywhere, {folder}: {', '.join(names)}" for folder, names in by_folder.items()] if count else []
 
 
 def nobody_runs(picked):
@@ -486,6 +505,8 @@ def main(argv=None):
     count = collections.Counter(tests()[t] for t in picked)
     print(f"{len(now)} changed files. Picked {len(picked)} of {len(tests())} test files: "
           + (", ".join(f"{count[k]} {k}" for k in KINDS if count[k]) or "none") + f". Left out: {len(left)}.")
+    for line in the_same(picked) if a.windows_py and "py" in only else ():
+        print(line)
     if a.list:
         for t in left:
             print("left out:", t)

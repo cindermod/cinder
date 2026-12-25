@@ -145,6 +145,33 @@ def test_a_file_for_one_system_is_listed():
     assert checks.wanted("patcher/tests/test_linux_discord.py", {"py"}, True)   # it asks sys.platform: the checks on Windows read it
 
 
+def test_every_launcher_test_runs_on_windows():
+    """The launcher and its updater are above all for Windows. Which words its tests use decides nothing."""
+    on, only, windows_py = checks.JOBS["windows-python"]
+    ours = [t for t, kind in checks.tests().items() if kind == "py" and t.startswith("launcher/tests/")]
+    assert len(ours) > 20 and "launcher/tests/test_updater_stage.py" in ours
+    assert [t for t in ours if not checks.wanted(t, only.split(","), windows_py)] == []
+    assert [t for t in ours if checks.why_not(t, "py", on) and checks.SYSTEM.get(t) in (None, "windows")] == []
+    assert checks.WINDOWS_TOO <= set(checks.tests())            # no entry outlives its test
+    assert [t for t in sorted(checks.WINDOWS_TOO) if not checks.wanted(t, ["py"], True) or checks.why_not(t, "py", on)] == []
+
+
+def test_the_log_names_what_counts_as_the_same_everywhere(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+
+    def said(*args):
+        assert checks.main(["pick", "--files", "tools/checks.py", "--only", "py", *args]) == 0
+        return capsys.readouterr().out
+    log = said("--windows-py")
+    ran = set(re.findall(r"^  (\S+\.py)   \(", log, flags=re.M))
+    named = {f"{folder}/{n}" for folder, names in re.findall(r"^  the same everywhere, (\S+): (.*)$", log, flags=re.M) for n in names.split(", ")}
+    assert "patcher/tests/test_set_click.py" in named and not ran & named
+    assert ran | named == {t for t, kind in checks.tests().items() if kind == "py"}
+    assert f"\n{len(named)} picked Python test files are not for this run" in log
+    assert "the same everywhere" not in said() and "the same everywhere" not in said("--windows-py", "--only", "js")
+    assert checks.the_same(["launcher/tests/test_updater.py"]) == []
+
+
 def test_a_test_that_no_job_runs_is_red(monkeypatch, capsys):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.setitem(checks.JOBS, "website", ("linux", "js", False))
