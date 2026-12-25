@@ -36,6 +36,14 @@ int main() {
     check("half way", scroll_thumb(204, 408, 408).top == 104);
     check("a very long box: still 32 px", scroll_thumb(0, 408, 100000).length == 32);
     check("further than the end: at the end", scroll_thumb(900, 408, 408).top == 204);
+    // The ids of scrolling boxes fit in place (less than 0x18 bytes), or gpui doesn't scroll the box at all.
+    check("a short one stays as it is", scroll_id("cinder-modal-", "credit:3") == "cinder-modal-credit:3");
+    const std::string logs = scroll_id("cinder-modal-", "cinder-logs"), notifs = scroll_id("cinder-modal-", "notification-log");
+    check("Cinder Logs: 24 bytes as it was, fits now", logs.size() < 0x18 && logs.rfind("cinder-modal-", 0) == 0);
+    check("the Notification Log too", notifs.size() < 0x18 && notifs.rfind("cinder-modal-", 0) == 0);
+    check("and they aren't the same", logs != notifs);
+    check("the same key, the same id", scroll_id("cinder-modal-", "cinder-logs") == logs);
+    check("a very long prefix is cut", scroll_id("a-prefix-that-is-much-too-long-", "k").size() < 0x18);
     printf("%d failed\n", fails);
     return fails != 0;
 }

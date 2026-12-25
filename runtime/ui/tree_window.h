@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 // The most a plugin's window may be high: what Discord's window leaves with room above and below, as Cinder's own windows
@@ -27,6 +28,20 @@ inline ScrollThumb scroll_thumb(float offset, float height, float most) {
     const float length = (std::max)(32.0f, track * height / (height + most));
     if (length >= track) return {};
     return {inset + (track - length) * std::clamp(offset / most, 0.0f, 1.0f), length};
+}
+
+// The id of a scrolling box: gpui scrolls a box only with an id, and Cinder gives one only when it fits in place (less than
+// 0x18 bytes, ui/native_page.cpp st_scroll). A longer one would leave the box without the wheel ("cinder-modal-" and the
+// key of Cinder Logs are 24), so it becomes the prefix and a hash of the rest.
+inline std::string scroll_id(std::string_view prefix, std::string_view key) {
+    std::string id = std::string(prefix) + std::string(key);
+    if (id.size() < 0x18) return id;
+    uint32_t h = 2166136261u;   // FNV-1a
+    for (unsigned char c : key) h = (h ^ c) * 16777619u;
+    char hex[9];
+    for (int i = 0; i < 8; i++) hex[i] = "0123456789abcdef"[h >> (28 - 4 * i) & 0xf];
+    hex[8] = 0;
+    return std::string(prefix.substr(0, 0x18 - 1 - 8)) + hex;
 }
 
 // theme: what Discord's own windows have in the current theme, 0xRRGGBBAA. The text and the cards that plugins put into

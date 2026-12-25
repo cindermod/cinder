@@ -1457,6 +1457,9 @@ void st_scroll(DivBuf& d, const char* sid) {
         memcpy(inter + kElementId + 9, sid, n);
         S[kOverflowY] = 3;
     } else {
+        // Without an id gpui doesn't scroll it: only clipped, and the wheel does nothing (scroll_id makes ids that fit)
+        static std::atomic<bool> told{false};
+        if (n >= 0x18 && !told.exchange(true)) vp_log("ui: a scrolling box's id is %zu bytes, too long to scroll it", n);
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
     }
@@ -2231,7 +2234,7 @@ void cinder_modal(DivBuf& root, const std::string& key, const char* title, uint6
     st_box(b, 0, 0, 16, 24);
     if (scroll) {
         ScrollState& s = g_scrolls[key];
-        st_scroll_tracked(b, pooled("cinder-modal-" + key), s);
+        st_scroll_tracked(b, pooled(scroll_id("cinder-modal-", key)), s);
         body(b);
         scroll_area(area, b, s, themes_token(g_app, "scrollbar-thin-thumb", 0x1a1a1eff));
         st_grow(area);
