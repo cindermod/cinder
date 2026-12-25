@@ -162,18 +162,21 @@ page, install guide, styles, script and map index before accepting a release.
 
 ## A new Cinder release
 
-`components/release.json` says what the site offers. Change `version` and the
-version in `installer` together with every release: the file is at
+`components/release.json` says what the site offers. Linux has releases of its
+own ([why](../docs/maintaining.md#two-addresses)). For one of those, change only
+`linuxVersion`. With every other release, change `version` and the version in
+`installer` together: the file is at
 `/dl/<version>/CinderInstaller-windows-x86_64.exe`. `released` switches every
 sentence about Cinder not being out yet, on all pages. `systems` lists the
 systems people can install it on; the steps for a system show up on /install by
 themselves then. For the others, `components/NotOut.tsx` has the words for both
 the home page and /install, and `check_export.py` refuses steps or commands.
 The Linux steps are written already. To see them, add `"linux"` to `systems` in
-your copy. `test_site.py` checks that their commands and options exist in
-`install.sh` and `cinder`. They also link the package next to `install.sh`,
-`/dl/cinder-setup_<version>_all.deb`.
-Upload the `/dl` tree first, then merge the change and publish the site.
+your copy, and a number as `linuxVersion`. `test_site.py` checks that their
+commands and options exist in `install.sh` and `cinder`. They also link the
+package next to `install.sh`, `/dl/linux/cinder-setup_<linuxVersion>_all.deb`.
+Upload the `/dl` or `/dl/linux` tree first, then merge the change and publish
+the site.
 `check_export.py` refuses a version that doesn't match, a download before the
 release and an old "in testing" sentence after it.
 

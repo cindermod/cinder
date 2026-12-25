@@ -96,6 +96,9 @@ class SiteTests(unittest.TestCase):
             self.assertIn(f'"{question}"', script)
         self.assertIn(re.findall(r'^PHOENIX_GLIBC=(.+)$', script, re.M)[0] + ' or higher', page)
         self.assertTrue(release['shell'].startswith('curl -fsSL '))   # the page makes the command for wget from it
+        address = re.findall(r'^CINDER_DEFAULT_BASE=(.+)$', script, re.M)[0]
+        self.assertEqual(release['shell'], f'curl -fsSL {address}/install.sh | sh')
+        self.assertIn(f"'{address}/' + deb", page)
 
     def test_links_of_the_plugin_reference(self):
         blob = 'https://github.com/cindermod/cinder/blob/main/'

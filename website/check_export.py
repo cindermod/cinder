@@ -16,7 +16,7 @@ OUTPUT = HERE / 'out'
 RELEASE = json.loads((HERE / 'components/release.json').read_text(encoding='utf-8'))
 DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
 # The Linux package lies next to install.sh, not in the version's folder (install/dl_page.py).
-DEB = f"https://cinder.inimi.dev/dl/cinder-setup_{RELEASE['version']}_all.deb"
+DEB = f"https://cinder.inimi.dev/dl/linux/cinder-setup_{RELEASE['linuxVersion']}_all.deb"
 
 
 LEARN_LINKS = {'https://github.com/cindermod/cinder', 'https://github.com/cindermod/cinder/tree/main/runtime/plugins'}
@@ -156,6 +156,8 @@ def is_docs_link(link):
 def check_preview(preview=False):
     if f"/{RELEASE['version']}/" not in RELEASE['installer']:
         raise ValueError('release.json: the installer has another version')
+    if 'linux' in RELEASE['systems'] and not re.fullmatch(r'\d+\.\d+\.\d+', RELEASE['linuxVersion']):
+        raise ValueError('release.json: Linux is out, and linuxVersion has no number')
     check_authors()
     check_discord_ids()
     pages = {}
