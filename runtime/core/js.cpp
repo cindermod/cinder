@@ -484,10 +484,11 @@ JSValue n_context_menu_open(JSContext* ctx, JSValueConst, int argc, JSValueConst
     if (argc < 1 || !click_actions_last_press(&x, &y)) return JS_FALSE;
     return JS_NewBool(ctx, nav_menu_open(arg_str(ctx, argv[0]), x, y));
 }
-// Whether the pointer is over a window of this process (hover: see js/cinder/ui.js watchLeave).
+// Whether the pointer is over a window of this process: true, false, undefined (not known this time) or null (it can
+// never be told here). For a hover: js/cinder/ui.js watchLeave.
 JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     int in = plat::pointer_inside();
-    return in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
+    return in == -2 ? JS_NULL : in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
 #ifndef __APPLE__
 // hoverEnd(): the pointer left the window with no move event: no plugin element is hovered.
@@ -827,10 +828,22 @@ JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     gateway_inject(std::move(frame));
     return JS_TRUE;
 }
+// copy(text, id): whether text is on the clipboard now, or null where that takes a moment (Linux):
+// then __cinder.copyDone(id, "1" or "", why) follows on the JS thread.
 JSValue n_copy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
-    bool ok = plat::clipboard_set(arg_str(ctx, argv[0]));
-    return JS_NewBool(ctx, ok);
+    std::string id = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    struct Copy { std::mutex mu; bool returned = false, answered = false, ok = false; };
+    auto c = std::make_shared<Copy>();
+    plat::clipboard_copy(arg_str(ctx, argv[0]), [c, id](bool ok, std::string why) {
+        std::lock_guard<std::mutex> lk(c->mu);
+        c->ok = ok;
+        c->answered = true;
+        if (c->returned) post([id, ok, why = std::move(why)] { call_cinder("copyDone", {id, ok ? "1" : "", why}); });
+    });
+    std::lock_guard<std::mutex> lk(c->mu);
+    c->returned = true;
+    return c->answered ? JS_NewBool(ctx, c->ok) : JS_NULL;
 }
 // DataStore: one JSON file, read once at startup and rewritten (atomically) on change.
 JSValue n_data_load(JSContext* ctx, JSValueConst, int, JSValueConst*) {
@@ -894,12 +907,15 @@ JSValue n_data_save(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     bool ok = plat::write_file_atomic(g_user_dir.parent_path() / "datastore.json", s);
     return JS_NewBool(ctx, ok);
 }
-// notify(title, body, id): a Windows notification; clicking it calls __cinder.notificationClick(id).
+// notify(title, body, id): a system notification; clicking it calls __cinder.notificationClick(id). An
+// empty id: a click does nothing.
 JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
     std::string title = arg_str(ctx, argv[0]), body = arg_str(ctx, argv[1]);
     std::string id = arg_str(ctx, argv[2]);
-    cinder_notify(title, body, [id] { post([id] { call_cinder("notificationClick", {id}); }); });
+    std::function<void()> on_click;
+    if (!id.empty()) on_click = [id] { post([id] { call_cinder("notificationClick", {id}); }); };
+    cinder_notify(title, body, std::move(on_click));
     return JS_TRUE;
 }
 
@@ -1700,7 +1716,7 @@ void say_js_stopped() {
                                : " Until then Cinder's commands don't work.";
     if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, NoticeStay::each_account);
     static std::atomic<bool> said{false};
-    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, [] {});
+    if (!said.exchange(true) && !notice_was_notified()) cinder_notify("Cinder", text, nullptr);
 }
 
 void look_at_memory() {

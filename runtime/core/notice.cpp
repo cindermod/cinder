@@ -299,7 +299,7 @@ void say_waiting(const Slot& s, bool discords) {
 
 // JavaScript has stopped when there is an each_account notice, so nobody else can say it.
 void notify_instead(const std::string& text) {
-    if (!g_said_instead.exchange(true)) cinder_notify("Cinder", text, [] {});
+    if (!g_said_instead.exchange(true)) cinder_notify("Cinder", text, nullptr);
 }
 
 // The bar isn't one that Cinder can use: its notices leave it and become notifications, now and from here on.

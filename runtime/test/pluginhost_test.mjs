@@ -45,7 +45,7 @@ export const Menus = definePlugin({
 
 const stored = new Map();
 const logs = [], wants = new Map(), uiSets = new Map(), notices = [];
-let now = 1000, gen = 1, settingGets = 0, pointerInside = true;
+let now = 1000, gen = 1, settingGets = 0, pointerInside = true, pointerAsked = 0;
 let dataFile = "{}", dataSaves = [], keepBad = () => "datastore.json.bad-1";
 const restQueue = [];   // [{ id, method, url }]: answered by the test
 const want = (k, d) => wants.set(k, (wants.get(k) ?? 0) + d);
@@ -60,7 +60,7 @@ const nativeBase = {
     fluxWant: k => want("flux:" + k, 1), fluxUnwant: k => want("flux:" + k, -1),
     dataLoad: () => dataFile, dataSave: v => { dataSaves.push(v); return true; },
     dataKeepBad: () => keepBad(),
-    uiSet: (slot, json) => uiSets.set(slot, json), pointerInside: () => pointerInside,
+    uiSet: (slot, json) => uiSets.set(slot, json), pointerInside: () => { pointerAsked++; return pointerInside; },
     noticeShow: (id, text) => { notices.push(text); return true; },
     rest: (id, method, url) => { restQueue.push({ id, method, url }); return true; },
 };
@@ -200,6 +200,38 @@ pointerInside = false;
 await after(250); await after(250);
 check("hovered, then its slot removed: no leave from a gone element later", [enters, leaves], [1, 0]);
 pointerInside = true;
+
+// ---- the pointer left the window in one jump ---------------------------------------------------
+M.addSlotRenderer("test-slot", render);
+await after(300);
+const hoverId = JSON.parse(uiSets.get("test-slot")).click;
+enters = leaves = 0;
+C.uiClick(hoverId, 3);
+await after(250);
+pointerInside = false;
+await after(250);
+check("a host that knows where the pointer is: the hover ends", [enters, leaves], [1, 1]);
+pointerInside = undefined;   // not known this time (the Mac after a pause, Windows under a lock screen)
+C.uiClick(hoverId, 3);
+await after(250);
+pointerInside = true;
+await after(250);
+check("an unknown answer doesn't end the hover", [enters, leaves], [2, 1]);
+pointerInside = false;
+await after(250); await after(250);
+check("... nor the asking: the hover ends once the pointer is gone", [enters, leaves], [2, 2]);
+pointerInside = null;        // it can never be told
+pointerAsked = 0;
+for (let i = 0; i < 2; i++) {
+    C.uiClick(hoverId, 3);
+    for (let j = 0; j < 3; j++) await after(250);
+    check("a host that can never tell: the hover stays", [enters, leaves], [3 + i, 2 + i]);
+    C.uiClick(hoverId, 4);
+    check("... until the next move in the window", [enters, leaves], [3 + i, 3 + i]);
+}
+check("... and it is asked once for all, not five times a second", pointerAsked, 1);
+pointerInside = true;
+M.removeSlotRenderer("test-slot", render);
 
 // ---- favourite emoji ----------------------------------------------------------------------------
 const favProto = (...ids) => {

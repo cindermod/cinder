@@ -29,6 +29,43 @@ def _made_up_maps(request, monkeypatch):
         monkeypatch.setattr(mapneeds, "NEEDS", {})
 
 
+def pytest_addoption(parser):
+    parser.addoption("--failures-at-once", action="store_true",
+                     help="print each failure when it happens: a run that is stopped halfway has said them (tools/checks.py)")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    if config.getoption("failures_at_once"):
+        config.pluginmanager.register(_AtOnce(config.pluginmanager.getplugin("terminalreporter")))
+
+
+class _AtOnce:
+    """pytest itself prints them all at the end: then only their names, or they would be there twice."""
+
+    def __init__(self, out):
+        self.out = out
+
+    def pytest_sessionfinish(self, session):
+        session.config.option.tbstyle = "no"
+
+    def pytest_runtest_logreport(self, report):
+        if report.failed:
+            self.out.ensure_newline()
+            self.out.section(f"{report.nodeid} ({report.when}, {report.duration:.1f} s)", "_")
+            self.out.write_line(report.longreprtext)
+            for name, text in report.sections:
+                self.out.section(name, "-")
+                self.out.write_line(text)
+            self.out.flush()
+
+    def pytest_collectreport(self, report):
+        if report.failed:
+            self.out.section(f"{report.nodeid} (could not be read)", "_")
+            self.out.write_line(report.longreprtext)
+            self.out.flush()
+
+
 # What was refused outside of any test, mostly while a test file was imported. The code there may have caught the error.
 
 def pytest_sessionfinish(session, exitstatus):

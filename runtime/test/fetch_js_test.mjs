@@ -30,6 +30,12 @@ check("other values: follow", calls.at(-1)[5], "follow");
 p = fetch("https://s.team/x", { method: "HEAD", redirect: "manual" });
 answer(0, "redirect: manual not supported on macOS", "", "");
 check("native error: rejects with it", await p.then(() => "resolved", e => e.message), "fetch https://s.team: redirect: manual not supported on macOS");
+for (const [error, said] of [["timed out", "timed out"], ["libcurl not available", "libcurl not available"], ["response too large", "response too large"],
+    ["request failed (Could not resolve host: s.team/SECRET)", "failed"], ["timed out: https://s.team/SECRET", "failed"]]) {
+    const q = fetch("https://s.team/SECRET");
+    answer(0, error, "", "");
+    check(`native error "${error}": said as "${said}"`, await q.then(() => "resolved", e => e.message), `fetch https://s.team: ${said}`);
+}
 
 // CR, LF or NUL in a header name or value: rejected before N.fetch (core/js.cpp refuses it too)
 const before = calls.length;

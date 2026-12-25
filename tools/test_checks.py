@@ -1,6 +1,7 @@
 """Tests for tools/checks.py and tools/lint.py: python -m pytest tools/test_checks.py"""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
+import ast
 import io
 import json
 import os
@@ -112,7 +113,7 @@ def test_a_job_runs_every_test():
 
 
 def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
-    linux = "install launcher_recovery replace start_lock steps".split()      # (a Mac has no /proc, and its stat and sh are others)
+    linux = "discord install launcher_recovery replace start_lock steps".split()      # (a Mac has no /proc, and its stat and sh are others)
     for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_sanitize_preload.py", "patcher/tests/test_url_handler.py",
               *(f"patcher/tests/test_linux_{n}.py" for n in linux)):
         kind = checks.tests()[t]
@@ -121,6 +122,27 @@ def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
     unix, windows = "install/tests/test_no_terminal.py", "launcher/tests/test_app_swap.py"
     assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
     assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
+
+
+def for_one_system(source):
+    """Whether the file skips itself as a whole where the system is another one: by its pytestmark, or while it is read."""
+    system = re.compile(r"sys\.platform|os\.name|only_vm")
+    for s in ast.parse(source).body:
+        said = ast.get_source_segment(source, s) or ""
+        if isinstance(s, ast.Assign) and said.startswith("pytestmark") and system.search(said):
+            return True
+        if isinstance(s, ast.If) and system.search(ast.unparse(s.test)) and re.search(r"SkipTest|pytest\.skip\(", said):
+            return True
+    return False
+
+
+def test_a_file_for_one_system_is_listed():
+    """Else it is red on the others, and only the nightly run has all of them."""
+    files = [t for t, kind in checks.tests().items() if kind == "py" and for_one_system(checks.text(t))]
+    assert len(files) > 10 and [t for t in files if t not in checks.SYSTEM] == []
+    assert for_one_system('import os\nif os.name == "nt":\n    raise unittest.SkipTest("x")\n')
+    assert not for_one_system('import os\nif os.name == "nt":\n    import winreg\n\ndef test_a():\n    raise unittest.SkipTest("x")\n')
+    assert checks.wanted("patcher/tests/test_linux_discord.py", {"py"}, True)   # it asks sys.platform: the checks on Windows read it
 
 
 def test_a_test_that_no_job_runs_is_red(monkeypatch, capsys):
@@ -299,6 +321,42 @@ def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
     assert time.monotonic() - began < 15
     assert len(bad) == 2 and "stopped after" in bad[0] and "not started" in bad[1]
     assert "so far" in capsys.readouterr().out
+
+
+def test_a_failure_is_said_when_it_happens(monkeypatch, capsys, tmp_path):
+    """Of a file that is stopped halfway too: the first failure, with its reason and what it printed."""
+    test = tmp_path / "test_x.py"
+    test.write_text("import time\ndef test_a():\n    print('what it printed')\n    assert 'the first reason' == ''\n"
+                    "def test_b():\n    time.sleep(60)\n")
+    real = checks.commands
+    monkeypatch.setattr(checks, "commands", lambda kind, tests: [("x", [*real("py", [str(test)])[0][1], "-p", "conftest"], checks.REPO)])   # (it is not below ours)
+    bad, _ = checks.run(["tools/test_version.py"], 20 / 60)
+    said = capsys.readouterr().out
+    assert len(bad) == 1 and "stopped after" in bad[0]
+    assert "the first reason" in said and "what it printed" in said
+    test.write_text("def test_a():\n    assert 'only once' == ''\n")
+    assert checks.run(["tools/test_version.py"], 1)[0] == ["x"]
+    said = capsys.readouterr().out
+    assert said.count("def test_a():") == 1 and "1 failed" in said
+    test.write_text("import a_module_that_is_not_there\n")
+    assert checks.run(["tools/test_version.py"], 1)[0] == ["x"]
+    assert "No module named 'a_module_that_is_not_there'" in capsys.readouterr().out
+
+
+def test_a_long_output_keeps_the_first_failure():
+    said = "first" + "x" * 100000 + "last"
+    assert checks.shortened(said).startswith("first") and checks.shortened(said).endswith("last") and len(checks.shortened(said)) < 41000
+    assert checks.shortened("short") == "short"
+
+
+def test_more_time_only_on_arm(monkeypatch):
+    monkeypatch.setattr(checks, "system", lambda: "windows")
+    for machine, minutes in (("ARM64", 40), ("AMD64", 15)):
+        monkeypatch.setattr(checks.platform, "machine", lambda m=machine: m)
+        assert checks.limit("launcher/tests/test_uninstall_last.py", 15) == minutes and checks.limit("tools/test_version.py", 15) == 15
+    assert set(checks.LONGER_ON_ARM) <= set(checks.tests())
+    for within, limit in re.findall(r"within: (\d+), limit: (\d+)", checks.text(".github/workflows/nightly.yml")):
+        assert int(within) + 30 <= int(limit)    # time for the builds before it and the programs after it
 
 
 def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
