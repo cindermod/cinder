@@ -509,7 +509,7 @@ static void gateway_hooks(uint8_t* exe) {
 // Set when early_hooks (Windows) already loaded the map / started MinHook.
 [[maybe_unused]] static bool g_map_loaded = false;
 static bool g_mh_ready = false;
-[[maybe_unused]] static bool g_text_colours = false;   // a hook that gives a name in a text its colour is in
+[[maybe_unused]] static std::vector<void*> g_text_colours;   // the hooks that give a name in a text its colour
 #ifdef _WIN32
 
 static bool read_map(const std::wstring& path, std::string* json) {
@@ -554,12 +554,13 @@ static const std::filesystem::path& linux_data_dir() {
 #endif
 
 // The features whose installers put in several, once the hooks are written (core/features.h; the others say so where they
-// are installed). needs: the functions they stand on, for the reason when one is off.
-static void feature_is(std::initializer_list<const char*> ids, bool on, std::initializer_list<const char*> needs) {
+// are installed). needs: the functions they stand on, for the reason when one is off. all: without any one of them the
+// feature is off; else `on` has looked at them.
+static void feature_is(std::initializer_list<const char*> ids, bool on, std::initializer_list<const char*> needs, bool all = true) {
     cinder_feature_try(ids, [&] {
         for (const char* n : needs) {
             uint8_t* at = cinder_symbol_unchecked(n);
-            if (at && cinder_hook_not_in(at)) on = false;
+            if (all && at && cinder_hook_not_in(at)) on = false;
         }
         return on;
     });
@@ -589,10 +590,12 @@ static void record_features() {
 #ifdef __linux__
     feature_is({"color.user"}, inline_line_colours(), {"paint_line"});
 #else
-    feature_is({"color.user"}, g_text_colours, {"wrapped_line_paint"});
+    // (one of the hooks is enough: each paints another kind of text)
+    feature_is({"color.user"}, cinder_features::states()["color.voice"].state == "yes" ||
+               std::any_of(g_text_colours.begin(), g_text_colours.end(), [](void* at) { return !cinder_hook_not_in(at); }), {"wrapped_line_paint"}, false);
 #endif
     cinder_feature_try("image.paint", inline_pictures_on);
-    feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_send"});
+    feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_send"}, false);
     feature_is({"slot.serverList"}, ui_inject_site_on("rail_item"), {"ui_site_rail_item"});
     feature_is({"slot.account"}, ui_inject_site_on("account_panel"), {"user_panels_child_call"});
     feature_is({"composer.text"}, ui_inject_can_write_draft(), {"entity_read_rich_text", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
@@ -785,7 +788,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool member_row_install(); cinder_feature_try("text.memberRow", member_row_install); }
     // Voice name colours: the voice user row still takes 9 arguments with the user id at
     // *(a5 + 0x48), and its name leaf is still (out, in, env) styling a 0x88-byte Div.
-    { extern bool role_colors_install(); g_text_colours |= cinder_feature_try("color.voice", role_colors_install); }
+    { extern bool role_colors_install(); cinder_feature_try("color.voice", role_colors_install); }
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); cinder_feature_try("text.channelRow", channel_list_install); }
@@ -811,17 +814,16 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // other two cover plain text blocks and single shaped lines.
         const char* names[5] = {"text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs",
                                 "rich_text_glyph_runs"};
-        bool any = false, body = false;
+        bool body = false;
         for (int k = 0; k < 5; k++) {
             uint8_t* at = cinder_symbol(names[k]);
             if (!at) continue;
             bool ok = render_install(k, names[k], at);
-            any |= ok;
+            if (ok) g_text_colours.push_back(at);
             if (k == 1) body = ok;
         }
         if (body) msglog_set_styled(true);   // Vencord look from here on
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
-        g_text_colours |= any;
     }
 #endif
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
