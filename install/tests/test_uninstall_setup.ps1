@@ -13,7 +13,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (
 $is = [System.Management.Automation.Language.FunctionDefinitionAst]
 foreach ($f in $ast.FindAll({ param($n) $n -is $is }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
 $is = [System.Management.Automation.Language.AssignmentStatementAst]
-foreach ($l in $ast.FindAll({ param($n) $n -is $is -and $n.Left.Extent.Text -cmatch '^\$Cinder(Dirs|Files|Data|Left|App[a-zA-Z]*)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
+foreach ($l in $ast.FindAll({ param($n) $n -is $is -and $n.Left.Extent.Text -cmatch '^\$(Cinder(Dirs|Files|Data|Left|App[a-zA-Z]*)|DiscordLnks)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 $fail = 0
 function Check([string]$Name, [bool]$Ok) { if ($Ok) { "PASS: $Name" } else { "FAIL: $Name"; $script:fail++ } }
@@ -23,7 +23,7 @@ $id = [Guid]::NewGuid().ToString('N')
 $top = Join-Path ([IO.Path]::GetTempPath()) "cinder-uninstall-test-$id"
 $DryRun = $false; $script:Side = 'stable'; $script:LnkName = 'Cinder test'; $script:Record = @{}; $script:PhxOwned = $script:Phx = $null
 $script:RunKey = $script:RunOnceKey = "HKCU:\Software\cinder-uninstall-test-$id"; $script:UninstallKey = "$($script:RunKey)\Uninstall"   # never made
-$script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'
+$script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'; $script:TaskbarDir = Join-Path $top 'taskbar'
 $program = 'app', 'app.setup', 'app.old', 'app.prev', 'app.new', 'app.failed', 'builds', 'updates'
 
 # cut off while it unpacked over a Cinder, between its two renames, and in a first install
