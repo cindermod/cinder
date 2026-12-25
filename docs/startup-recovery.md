@@ -121,6 +121,7 @@ This is the same on both systems.
 - **`settings.json` is there but can't be opened** (no permission, or another program holds it): nothing is wrong with the file, so no copy is made and nothing is written. Cinder uses its defaults for now, and its page says that saving is paused. Repair the permissions or close the other program: your settings are back within a few seconds, or at the next start.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
 - **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.
+- **Another file of Cinder's can't be written** (`datastore.json` with the plugins' data, `notification-log.json`): what is new stays in memory and is written as soon as it works again. Closing Discord before that loses it. `cindercore.log` says when it starts and when it works again.
 - **`settings.json` is a link** to a file somewhere else: it is read, but Cinder never writes to it. Changes aren't saved then, and the page says so.
 
 ## Where to look
@@ -130,6 +131,7 @@ This is the same on both systems.
 | Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it. If you set `CINDER_DATA_DIR`, the settings and `cindercore.log` are there instead, `launcher.log` stays | the one chosen when you installed Cinder: `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder`. Changing the variable later doesn't move it: install again |
 | Why a start went wrong | `launcher.log` | `launcher.log` |
 | What Cinder did inside Discord | `cindercore.log` | `cindercore.log`, `health.json` |
+| Which plugins can't work, and why | `health.json` | `cinder --status` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
 
 On Linux the summary also says if Discord starts with Cinder, and if not, why: crashes, a failed scan, a pause for this Discord, or that

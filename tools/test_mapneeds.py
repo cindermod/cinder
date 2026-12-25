@@ -625,6 +625,13 @@ def test_startcheck_a_good_start(platform):
     assert {k: v[0] for k, v in found.items()} == dict.fromkeys(startcheck.LINES[platform], "ready")
 
 
+def test_startcheck_names_a_part_that_discord_lost():
+    whole, lost = "features: every part that Cinder has for this platform is in", "features: not in this version of Discord: text.typing"
+    gone, silent = (startcheck.check(log, "linux") for log in (a_log("linux", {whole}, (lost,)), a_log("linux", {whole})))
+    assert gone and gone["parts"] == ("off", lost)
+    assert silent and silent["parts"][0] == "no word"
+
+
 def test_startcheck_says_what_is_off(tmp_path, capsys):
     off = "native page: flex not found on this build, native pages off"
     log = a_log("osx", {"native page: ready", "hook settings_page_dispatch", "inline icons: ready"},
@@ -661,7 +668,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)
