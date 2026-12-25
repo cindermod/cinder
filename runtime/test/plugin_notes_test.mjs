@@ -46,6 +46,10 @@ const DISCORD_ONLY = {
 const { transform } = createRequire(path.join(R, "tools", "package.json"))("esbuild");
 const C = bootCinder({ now: () => 1000, pluginEnabled: () => false, nativeHelpers: plugin => JSON.stringify(NATIVE_HELPERS[plugin] ?? []) });
 
+// The parts of Discord that a NativePatch names (core/features.h) look like hosts.
+const PARTS = new Set(C.host.features().map(f => f.toLowerCase()));
+const isPart = h => PARTS.has(h) || h.startsWith("hook.");
+
 // A plugin's own code without its comments, and without its notes (they name the hosts themselves).
 async function codeOf(dir) {
     const js = [], native = [];
@@ -55,7 +59,7 @@ async function codeOf(dir) {
         if (loader) js.push((await transform(text().replace(/^ +contacts: \[[^\]]*\]/gm, ""), { loader, target: "esnext", minifyWhitespace: true, legalComments: "none", charset: "utf8" })).code);
         else if (/\.(cpp|h|mm|c)$/.test(f)) native.push(text().replace(/\/\*[^]*?\*\/|(?<=^|\s)\/\/.*$/gm, ""));
     }
-    return { all: [...js, ...native].join("\n"), hosts: [...new Set([...hostsIn(js.join("\n")), ...hostsIn(native.join("\n"), true)])] };
+    return { all: [...js, ...native].join("\n"), hosts: [...new Set([...hostsIn(js.join("\n")), ...hostsIn(native.join("\n"), true).filter(h => !isPart(h))])] };
 }
 
 const wrong = [], silent = [], mute = [], idle = [], used = new Set();
