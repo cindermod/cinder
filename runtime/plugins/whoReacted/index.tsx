@@ -86,7 +86,7 @@ function fetchReactions(msg: any, emoji: ReactionEmoji, type: number, entry: Rea
 }
 
 function getReactionsWithQueue(msg: any, e: ReactionEmoji, type: number) {
-    const cache = reactions[reactionKey(msg.id, e, type)] ??= { fetched: false, users: new Map() };
+    const cache: ReactionCacheEntry = reactions[reactionKey(msg.id, e, type)] ??= { fetched: false, users: new Map() };
     if (!cache.fetched) {
         cache.fetched = true;
         cache.done = new Promise(resolve => queue.unshift(() => fetchReactions(msg, e, type, cache).then(resolve, resolve)));
