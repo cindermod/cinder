@@ -3229,7 +3229,7 @@ def doctor(root):
     where = [("Cinder's folder", root)] + ([("Discord's folder", os.path.dirname(ph))] if here else [])
     print(" Discord's app needs:")
     for state, text in [*linux_needs.system(), *linux_needs.folders(where), *rows]:
-        print(f"  {state:<4}  {text}")
+        print(f"  {state:<4}  {shown(text)}")
     print(" Cinder uses:")
     for _, feature, what, progs in doctor_helpers():
         have = next((p for p in progs if shutil.which(p)), None) if progs else "the desktop's own"

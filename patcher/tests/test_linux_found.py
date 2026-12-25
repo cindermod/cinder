@@ -15,6 +15,7 @@ for p in (os.path.dirname(HERE), HERE, os.path.join(os.path.dirname(os.path.dirn
 import buildinfo  # noqa: E402
 import linux  # noqa: E402
 import linux_discord  # noqa: E402
+import linux_needs  # noqa: E402
 import linux_official as lo  # noqa: E402
 from make_fixtures import OFFICIAL_NEW as NEW, OFFICIAL_OLD as OLD, elf  # noqa: E402
 from test_linux_install import ELF, run_main, temp_home, write  # noqa: E402
@@ -230,6 +231,7 @@ def test_control_characters_in_a_folders_name(monkeypatch, notices):
             def execv(*args):
                 raise StopIteration
             monkeypatch.setattr(os, "execv", execv)
+            monkeypatch.setattr(linux_needs, "runs_programs", lambda folder: False)   # (it names the folder then)
             installed(h, other)
             with contextlib.redirect_stderr(io.StringIO()) as err:
                 run_main("--phoenix", folder)
