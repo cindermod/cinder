@@ -134,7 +134,7 @@ ok("lock: a link-local or IPv6 address counts too", whyNotSealed({ ...box, inter
 check("lock: the test VM without a network is fine", whyNotSealed({ ...vm, interfaces: { lo: loop } }), "");
 ok("lock: ... with its cable in it is not", whyNotSealed({ ...vm, interfaces: { lo: loop, Ethernet: lan } }).includes("Ethernet"));
 check("lock: the VM's file on another machine, or another file, is worth nothing", [{ machine: "OTHER-PC" }, { marker: null }, { marker: {} }, { marker: { purpose: PURPOSE } }, { marker: { purpose: "x", machine: "cinder-test" } },
-    { machine: "", marker: { purpose: PURPOSE, machine: "" } }, { platform: "linux" }].map(x => whyNotSealed({ ...vm, interfaces: { lo: loop }, ...x }) !== ""), Array(7).fill(true));
+    { machine: "", marker: { purpose: PURPOSE, machine: "" } }, { platform: "linux", devices: ["lo"] }].map(x => whyNotSealed({ ...vm, interfaces: { lo: loop }, ...x }) !== ""), Array(7).fill(true));
 {
     const users = tempDir();
     fs.mkdirSync(path.join(users, "tester", "AppData", "Local", "Discord", "phoenix-1"), { recursive: true });
