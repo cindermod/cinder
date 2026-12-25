@@ -1,5 +1,6 @@
 // Runs every node test in this folder (*_test.mjs), each in its own process, a few at a time, and
-// prints one line per test and a summary. A failing test's output is printed after the summary.
+// prints one line per test and a summary. A failing test's output is printed after the summary. A test
+// that can check nothing on this computer ends with "0/0 passed": it is SKIP, and named in the summary.
 // They can change files in a temporary folder of this run only (test_folder.mjs).
 // Exits 1 if any test fails. Each test runs with quickjs_env.mjs loaded first (no Intl, as in Cinder).
 //   node runtime/test/run_all.mjs               all tests
@@ -39,7 +40,7 @@ function run(file) {
         child.stderr.on("data", d => { out += d; });
         child.on("close", code => {
             const last = out.trim().split("\n").pop() ?? "";
-            resolve({ file, ok: code === 0, out, last, secs: (Date.now() - started) / 1000 });
+            resolve({ file, ok: code === 0, skipped: code === 0 && last === "0/0 passed", out, last, secs: (Date.now() - started) / 1000 });
         });
     });
 }
@@ -50,14 +51,15 @@ const workers = Array.from({ length: Math.min(4, os.availableParallelism?.() ?? 
     while (queue.length) {
         const r = await run(queue.shift());
         results.push(r);
-        process.stdout.write(`${r.ok ? "PASS" : "FAIL"}  ${r.file.padEnd(28)} ${r.secs.toFixed(1).padStart(6)} s  ${r.last}\n`);
+        process.stdout.write(`${r.skipped ? "SKIP" : r.ok ? "PASS" : "FAIL"}  ${r.file.padEnd(28)} ${r.secs.toFixed(1).padStart(6)} s  ${r.last}\n`);
         if (verbose) process.stdout.write(r.out.replace(/^/gm, "    ") + "\n");
     }
 });
 await Promise.all(workers);
 folder.remove();
 
-const failed = results.filter(r => !r.ok);
+const failed = results.filter(r => !r.ok), skipped = results.filter(r => r.skipped);
 if (failed.length && !verbose) for (const r of failed) process.stdout.write(`\n---- ${r.file} ----\n${r.out}`);
-process.stdout.write(`\n${results.length - failed.length}/${results.length} test files passed\n`);
+process.stdout.write(`\n${results.length - failed.length - skipped.length}/${results.length} test files passed`
+    + (skipped.length ? `, ${skipped.length} skipped: ${skipped.map(r => `${r.file} (${/^SKIP (.*)/m.exec(r.out)?.[1] ?? "nothing to check"})`).join(", ")}` : "") + "\n");
 process.exit(failed.length ? 1 : 0);

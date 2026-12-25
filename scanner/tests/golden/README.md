@@ -4,7 +4,8 @@ For each Linux build listed, the `vp-symbols.json` that patcher/linux.py's Pytho
 byte for byte, followed by the symbols and fields only `cinder-scan` looks for
 (patcher/cinder_symbols.py `LINUX_RUST_ONLY`, `LINUX_RUST_ONLY_FIELDS`: last in "symbols" and in
 "fields"). Those were added from a reviewed `cinder-scan` run, each entry Python wrote kept as it
-was; `cargo test --test rust_only` with `CINDER_TEST_PHOENIX` set checks them one by one.
+was; `CINDER_GOLDEN_BINS="<phoenix binary>..." cargo test --release --test rust_only -- --include-ignored`
+checks them one by one.
 `cinder-scan` has to write exactly these files. Each is named by its `version` (the
 first 12 hex digits of the binary's sha256).
 
@@ -34,9 +35,10 @@ count also depends on timing (threads share one budget), so the unit tests (`car
 every split that can occur against one thread. Check the release binary too
 (`scanner/build_release.sh`, then `scanner/out/cinder-scan`): only it uses mimalloc. While the
 Python Linux finders still exist, `tests/oracle.py` also compares against a live Python run.
-`CINDER_GOLDEN_BINS="<phoenix binary>..." cargo test --release --test check_golden` runs
-`cinder-scan check` on them: exit 0, the `--out` map equal to the reference here, nothing moved
-against it; and a copy with the gateway's anchor string broken exits 1 naming the miss.
+`CINDER_GOLDEN_BINS="<phoenix binary>..." cargo test --release --test check_golden -- --include-ignored`
+runs `cinder-scan check` on them (a plain `cargo test` lists these tests as ignored): exit 0, the
+`--out` map equal to the reference here, nothing moved against it; and a copy with the gateway's
+anchor string broken exits 1 naming the miss.
 
 To add a build:
 1. Make sure the Python scan (or, once it is gone, a reviewed Rust scan) finds every symbol that
