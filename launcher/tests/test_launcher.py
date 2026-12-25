@@ -515,7 +515,7 @@ def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
     src_dir, runtime, build = _setup(tmp_path)
     rounds, wakes, full = [], ["restart"], []
 
-    def fake_idle(_):
+    def fake_idle(_, closes=None):
         if not wakes:
             raise _Stop
         return wakes.pop(0)
@@ -1283,7 +1283,7 @@ def _watch(tmp_path, rcs, rounds, cfg=None, bad: Union[OSError, set, list] = OSE
             raise type(bad)(*bad.args)     # a new one: a kept traceback would keep the watcher's lock too
         return bad
 
-    def fake_sleep(_):
+    def fake_sleep(_, closes=None):
         left[0] -= 1
         passed[0] += passes
         if left[0] <= 0:

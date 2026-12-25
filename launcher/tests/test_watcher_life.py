@@ -33,7 +33,7 @@ def pc(tmp_path, monkeypatch):
         yield
         p.did.append("free")
 
-    def idle(seconds, step=5):
+    def idle(seconds, step=5, closes=None):
         p.waits += 1
         assert p.waits < 20, "the watcher doesn't end"
     for name, value in {"CINDER_HOME": str(tmp_path), "CONFIG_PATH": str(tmp_path / "launcher.json"), "STATE_PATH": str(tmp_path / "launcher-state.json"),
@@ -159,42 +159,63 @@ def test_only_a_discord_with_cinder_finishes_an_install(tmp_path, monkeypatch, g
     assert did == ([] if gate_only else ["finished"])
 
 
-@pytest.mark.parametrize("how, waits, back", [("cinder", 0, 1), ("stock", cinder.CONFIRM_SECS, 1), ("none", 0, 0)])
-def test_a_start_takes_the_links_back_once_and_starts_the_watcher(tmp_path, monkeypatch, how, waits, back):
+START = {"cinder": ["launch", "in", "watcher", "confirm", "watcher", "links"],
+         "crashed": ["launch", "in", "watcher", "confirm", "watcher", "ended", "links"],
+         "stock": ["launch", "watcher", "ended", "links"], "none": ["launch", "watcher"], "check": ["check", "watcher", "ended", "links"]}
+
+
+@pytest.mark.parametrize("how", START)
+def test_a_start_takes_the_links_back_once_and_starts_the_watcher(tmp_path, monkeypatch, how):
+    """crashed: Discord without Cinder was opened after it. check: the button in the window of the check. And only a Discord
+    with Cinder shows that an install which was cut short works ("in")."""
     did = []
 
+    def stock(a):
+        a.stock_opened, a.stock_proc = True, SimpleNamespace(wait=lambda timeout: did.append("ended"))
+        return True
+
     def launch(a):
-        a.started = ("proc", "key", "src", str(tmp_path / "builds/phoenix-2.0.7/Discord.exe")) if how == "cinder" else None
-        if how == "stock":
-            a.stock_opened = True
+        a.started = ("proc", "key", "src", str(tmp_path / "builds/phoenix-2.0.7/Discord.exe")) if how in ("cinder", "crashed") else None
         did.append("launch")
+        if how == "stock":
+            stock(a)
         return 0
+
+    def confirm(started, a):
+        did.append("confirm")
+        if how == "crashed":
+            stock(a)
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
+    monkeypatch.setattr(updater, "finish_cut_short", lambda paths: did.append("in"))
+    monkeypatch.setattr(cinder, "leave_prev", lambda a, argv: False)
+    monkeypatch.setattr(cinder, "update_waits", lambda a, st=None: False)
+    monkeypatch.setattr(cinder, "watched_discord", lambda a: True)
     for name, value in {"CINDER_HOME": str(tmp_path), "CONFIG_PATH": str(tmp_path / "launcher.json"), "STATE_PATH": str(tmp_path / "launcher-state.json"),
-                        "installing_now": lambda a: False, "check_before_start": lambda a: False, "launch": launch, "message_box": lambda *a, **k: did.append("box"),
+                        "installing_now": lambda a: False, "check_before_start": lambda a: how == "check" and (did.append("check"), stock(a))[1], "launch": launch, "message_box": lambda *a, **k: did.append("box"),
                         "single_instance": lambda path, timeout=900: contextlib.nullcontext(), "setup_logging": lambda: None, "discord_exe": lambda a: None,
-                        "pass_on_links": lambda a: None, "start_watcher": lambda a: did.append("watcher"), "confirm_start": lambda started, a: did.append("confirm"),
+                        "pass_on_links": lambda a: None, "start_watcher": lambda a: did.append("watcher"), "confirm_start": confirm,
                         "refresh_map": lambda a, name: None, "take_links_back": lambda a, cfg: did.append("links")}.items():
         monkeypatch.setattr(cinder, name, value)
-    monkeypatch.setattr(cinder.time, "sleep", lambda s: did.append(s))
     assert cinder.main(["--source", str(tmp_path / "Discord"), "--out", str(tmp_path / "builds")]) == 0
-    assert did == ["launch", "watcher", *(["confirm"] if how == "cinder" else []), *([waits] if waits else []), *["links"] * back]
+    assert did == START[how]
 
 
 @pytest.mark.parametrize("ours, late, watcher, looks", [(True, True, False, True), (True, False, False, False), (False, True, False, False), (True, True, True, False)])
 def test_an_expired_discord_is_replaced_before_it_opens(tmp_path, monkeypatch, ours, late, watcher, looks):
     """Discord would only say that it is too old. Only one that Cinder downloaded, and not when the watcher does it."""
     a = SimpleNamespace(stock=False, gate_only=False, build_only=False, force=False, source=str(tmp_path / "Discord"), out=str(tmp_path / "builds"))
-    checks, said = [], []
+    checks, said, buttons = [], [], []
     for name, value in {"CINDER_HOME": str(tmp_path), "load_config": lambda path=None: {"check_update": "install.ps1"}, "may_build": lambda *a: True, "is_paused": lambda *a: False,
                         "pick_build": lambda source, cfg: "phoenix-2.0.7", "opened_meanwhile": lambda a: False, "discord_looked": lambda look, rc: checks.append((look, rc)),
                         "discord_age": lambda a, cfg: cinder.Aged("phoenix-2.0.7", (2, 0, 7), "stable", ours, {}, late, late),
                         "look_for_discord": lambda a, cfg, up: "late", "check_update": lambda path, **k: checks.append((path, k)) or 0,
                         "single_instance": lambda path, timeout=900: contextlib.nullcontext()}.items():
         monkeypatch.setattr(cinder, name, value)
-    monkeypatch.setattr(cinder, "with_progress", lambda title, text, fn, **k: said.append(text) or fn())
+    monkeypatch.setattr(cinder, "with_progress", lambda title, text, fn, **k: said.append(text) or buttons.append(k["stock"]) or fn())
     monkeypatch.setattr(updater, "lock_held", lambda path: watcher)
     assert cinder.check_before_start(a) is False      # (and the start goes on, with the new one)
     assert said == ([cinder.LATE_TEXT] if looks else [])
+    assert buttons == ([None] if looks else [])       # (the button would only open the one that is too old)
     assert checks == ([("install.ps1", {"opens": True, "look": "late"}), ("late", 0)] if looks else [])
 
 
@@ -273,3 +294,211 @@ def test_nothing_is_tried_again_within_half_an_hour(cut, monkeypatch):
     updater.rolled_back(cut, st, "2.0.0", st["applying"])
     st = updater.load_state(cut)
     assert st["state"] == "staged" and st.get("wanted") and 1700 < float(st["retry_after"]) - now <= 1810, st
+
+
+# ---- an update that waits for Discord to close
+
+DISCORD = "phoenix-2.0.7"
+
+
+@pytest.fixture
+def new(tmp_path, monkeypatch):
+    """1.0.0 is installed, and 2.0.0 downloaded and agreed to. applier: what the copy that installs it does."""
+    paths = updater.Paths(str(tmp_path / "Cinder"))
+    for folder, version in ((paths.app, "1.0.0"), (os.path.join(paths.stage("2.0.0"), "app"), "2.0.0")):
+        os.makedirs(folder)
+        Path(folder, "version.txt").write_text(version)
+        Path(folder, "Cinder.exe").write_text(version)
+    n = SimpleNamespace(paths=paths, a=SimpleNamespace(source=str(tmp_path / "Discord"), out=paths.builds, was_open=False, discord_args=[]),
+                        cfg={}, started=[], procs={}, dies=False, closing=False,
+                        exe=os.path.join(paths.stage("2.0.0"), "app", "Cinder.exe"), app=os.path.join(paths.app, "Cinder.exe"))
+    n.state = lambda: updater.load_state(paths)
+    updater.write_json(paths.state, {"schema": 1, "state": "staged", "mode": "notify", "latest": "2.0.0", "wanted": True,
+                                     "wanted_for": {"version": "2.0.0", "build": "2.0.0", "discord": "2.0.7"}})
+
+    def start(exe, args=()):
+        n.started.append((exe, list(args)))
+        return SimpleNamespace(poll=lambda: 1 if n.dies else None)
+    for name, value in {"CINDER_HOME": paths.home, "STATE_PATH": str(tmp_path / "launcher-state.json"), "load_config": lambda path=None: n.cfg,
+                        "pick_build": lambda source, cfg: DISCORD, "updater_paths": lambda a, name: paths, "start_detached": start,
+                        "shutting_down": lambda: n.closing}.items():
+        monkeypatch.setattr(cinder, name, value)
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
+    stage = lambda *a, **k: {"version": "2.0.0", "build": "2.0.0", "payload": {"install.ps1": "the script"}}   # noqa: E731
+    for name, value in {"staged_latest": stage, "_verified_stage": stage, "staged_supports": lambda *a: True, "process_paths": lambda: n.procs}.items():
+        monkeypatch.setattr(updater, name, value)
+    return n
+
+
+def goes_in(n):
+    return [args[:2] for exe, args in n.started if exe == n.exe] == [["--apply-update", "2.0.0"]]
+
+
+def test_shut_down_with_discord_open_sign_in_click(new):
+    """Nothing went in at the shutdown, and no watcher runs now: the click puts it in, and Discord opens after it."""
+    new.closing = True
+    assert cinder.update_round(new.a, {}, DISCORD) is None and not cinder.install_before_start(new.a, []) and not new.started
+    new.closing, new.a.discord_args = False, ["discord://-/channels/1"]
+    assert cinder.install_before_start(new.a, ["--", *new.a.discord_args])
+    assert new.started == [(new.exe, ["--apply-update", "2.0.0", "--wait-pid", str(os.getpid()), "--restart", "--discord-build", "2.0.7"])]
+    assert cinder.take_links() == [["discord://-/channels/1"]]        # (for the Discord that opens then)
+
+
+@pytest.mark.parametrize("why", ["not agreed", "for another Discord", "held off", "3 tries", "updates are off", "paused", "Discord is open",
+                                 "Discord with Cinder is open", "a watcher runs", "another start is busy", "another install runs", "--gate-only"])
+def test_what_does_not_go_in_before_a_start(new, monkeypatch, why):
+    st = new.state()
+    change = {"not agreed": {"wanted": False}, "for another Discord": {"wanted_for": {"version": "2.0.0", "build": "2.0.0", "discord": "2.0.6"}},
+              "held off": {"retry_after": time.time() + 60, "retry_for": "2.0.0"}, "3 tries": {"attempts": {"version": "2.0.0", "count": 3}}}
+    updater.write_json(new.paths.state, {**st, **change.get(why, {})})
+    new.cfg = {"updates are off": {"updates": "off"}, "paused": {"paused": DISCORD}}.get(why, {})
+    new.a.was_open = why == "Discord is open"
+    if why == "Discord with Cinder is open":
+        new.procs = {7: os.path.join(new.paths.builds, DISCORD, "Discord.exe")}
+    lock = {"a watcher runs": "watch.lock", "another start is busy": "launcher.lock"}.get(why)
+    held = cinder.single_instance(os.path.join(new.paths.home, lock), timeout=0) if lock else \
+        updater.file_lock(new.paths.lock) if why == "another install runs" else contextlib.nullcontext()
+    monkeypatch.setattr(updater, "mode_of", lambda cfg: cfg.get("updates", "notify"))
+    with held:
+        assert not cinder.install_before_start(new.a, ["--gate-only"] if why == "--gate-only" else [])
+    assert not new.started
+
+
+def test_with_automatic_updates_nobody_is_asked(new, monkeypatch):
+    updater.write_json(new.paths.state, {**new.state(), "wanted": False, "wanted_for": None})
+    monkeypatch.setattr(updater, "mode_of", lambda cfg: "auto")
+    assert cinder.install_before_start(new.a, []) and goes_in(new)
+
+
+def test_one_that_dies_at_once_lets_this_start_open_discord(new):
+    new.dies = True
+    assert not cinder.install_before_start(new.a, []) and goes_in(new)       # (and starts nothing else)
+    st = new.state()
+    assert st["attempts"]["count"] == 1 and st["retry_after"] > time.time() and "restart" not in st
+    assert not cinder.install_before_start(new.a, []) and len(new.started) == 1
+
+
+def test_never_a_loop(new):
+    """Not even when nothing of the first try was written down in update.json."""
+    before = Path(new.paths.state).read_text()
+    assert cinder.install_before_start(new.a, [])
+    Path(new.paths.state).write_text(before)
+    assert not cinder.install_before_start(new.a, []) and len(new.started) == 1
+
+
+def test_without_a_record_of_the_try_there_is_none(new, monkeypatch):
+    monkeypatch.setattr(cinder, "save_state", lambda st, path=None: None)
+    assert not cinder.install_before_start(new.a, []) and not new.started
+
+
+def test_a_second_click_shows_the_window_and_starts_nothing(new, monkeypatch):
+    shown = []
+    monkeypatch.setattr(cinder, "show_window", lambda title, exe=None: shown.append((title, exe)))
+    monkeypatch.setattr(cinder, "message_box", lambda *a, **k: pytest.fail("a message"))
+    assert not cinder.installing_now(new.a)
+    assert cinder.install_before_start(new.a, [])
+    new.procs = {5: new.exe}
+    with updater.file_lock(new.paths.lock):
+        assert cinder.installing_now(new.a)
+    assert shown == [(cinder.UPDATE_TITLE, new.exe)] and len(new.started) == 1
+    new.procs = {}                                   # (it has ended: the start it made opens Discord)
+    assert not cinder.installing_now(new.a)
+
+
+@pytest.mark.parametrize("secs, window", [(0, False), (0.5, True)])
+def test_the_window_is_only_for_an_install_that_takes_a_while(monkeypatch, secs, window):
+    said = []
+    monkeypatch.setattr(cinder, "with_progress", lambda title, text, fn, **k: said.append(text) or fn())
+    assert cinder.with_window(lambda: time.sleep(secs) or 7, "title", "text", 0.1) == 7
+    assert said == (["text"] if window else [])
+
+
+def test_an_install_ends_as_it_does_without_its_window(monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("no window")
+
+    def fails():
+        time.sleep(0.3)
+        raise KeyError("why")
+    monkeypatch.setattr(cinder, "with_progress", broken)
+    assert cinder.with_window(lambda: time.sleep(0.3) or 7, "title", "text", 0.05) == 7
+    with pytest.raises(KeyError):
+        cinder.with_window(fails, "title", "text", 0.05)
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+def test_discord_opens_after_it_also_when_it_fails(new, monkeypatch, rc):
+    monkeypatch.setattr(updater, "_apply", lambda *a: (rc, False))
+    assert updater.apply_update(new.paths, "2.0.0", run=None, start=lambda *a: new.started.append(a), restart=True) == rc
+    assert new.started == [(new.app, ["--watch"]), (new.app, [])]
+
+
+@pytest.mark.parametrize("which, opens", [("Cinder", True), ("Discord", False)])
+def test_a_program_in_the_way_leaves_no_wish_to_open_discord(new, which, opens):
+    """Later it goes in when Discord is closed, and Discord must not open again then."""
+    updater.write_json(new.paths.state, {**new.state(), "restart": True})
+    procs = {7: new.app if which == "Cinder" else os.path.join(new.paths.builds, DISCORD, "Discord.exe")}
+    rc = updater.apply_update(new.paths, "2.0.0", run=None, start=lambda *a: new.started.append(a), restart=True, procs=procs, discord_build="2.0.7")
+    assert rc == 1 and "restart" not in new.state() and new.state()["state"] == "staged"
+    assert new.started == [(new.app, ["--watch"]), *([(new.app, [])] if opens else [])]
+
+
+def test_a_second_cinder_that_is_about_to_end_is_waited_for(new, monkeypatch):
+    seen = []
+    monkeypatch.setattr(updater, "busy", lambda paths, procs=None, ignore=(): seen.append(1) or ([new.app] if len(seen) < 3 else []))
+    monkeypatch.setattr(updater, "record_saved", lambda paths, st: False)       # (this test ends right before the first change)
+    assert updater._apply(new.paths, "2.0.0", None, None, "2.0.7") == (1, False) and len(seen) == 3
+
+
+def test_the_watcher_notices_that_discord_closed(new, monkeypatch):
+    monkeypatch.setattr(updater, "clean_stages", lambda paths: None)
+    monkeypatch.setattr(updater, "clear_way_back", lambda paths: None)
+    ours, naps = os.path.join(new.paths.builds, DISCORD, "Discord.exe"), []
+    new.procs = {7: ours, os.getpid(): new.app}
+
+    def nap(secs):
+        naps.append(secs)
+        assert len(naps) < 200
+        if len(naps) == 3:
+            del new.procs[7]
+    monkeypatch.setattr(cinder.time, "sleep", nap)
+    closes = lambda st: cinder.update_waits(new.a, st) and not updater.busy(new.paths, ignore={os.getpid()})   # noqa: E731
+    assert cinder.idle(3600, closes=closes) == "closed" and len(naps) == 3
+    updater.write_json(new.paths.state, {**new.state(), "wanted": False})
+    assert not closes(new.state())
+
+
+def test_a_closed_discord_gets_an_update_round_once_and_then_a_whole_one(pc, monkeypatch):
+    wakes, given = ["closed", None], []
+
+    def idle(seconds, step=5, closes=None):
+        given.append(closes is not None)
+        return wakes.pop(0)
+    monkeypatch.setattr(cinder, "idle", idle)
+    pc.discord = [True, False]
+    assert cinder.watch(pc.a) == 0
+    assert pc.did == ["lock", "round", "round", "round", "free"] and given == [True, False]
+
+
+@pytest.mark.parametrize("waits, runs, least", [(True, True, 15), (False, True, 90), (False, False, 0)])
+def test_how_long_a_start_stays_for_a_discord_without_cinder(monkeypatch, waits, runs, least):
+    clock, back = [1000.0], []
+
+    def wait(timeout):
+        clock[0] += timeout
+        if runs:
+            raise cinder.subprocess.TimeoutExpired("Discord", timeout)
+    for name, value in {"update_waits": lambda a, st=None: waits, "take_links_back": lambda a, cfg: back.append(1), "load_config": dict}.items():
+        monkeypatch.setattr(cinder, name, value)
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
+    monkeypatch.setattr(cinder.time, "monotonic", lambda: clock[0])
+    cinder.after_stock(SimpleNamespace(stock_proc=SimpleNamespace(wait=wait)))
+    assert back == [1] and least <= clock[0] - 1000 <= least + 3
+
+
+def test_a_rolled_back_install_does_not_open_discord_later(cut, monkeypatch):
+    monkeypatch.setattr(updater, "staged", lambda paths, version: True)
+    updater.write_json(cut.state, {**updater.load_state(cut), "restart": True})
+    st = updater.load_state(cut)
+    updater.rolled_back(cut, st, "2.0.0", st["applying"])
+    assert "restart" not in updater.load_state(cut)

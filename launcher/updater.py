@@ -46,6 +46,7 @@ RETRY_EVERY = 1800   # after a failed check or download, or a failed install (tr
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
 IN_USE_TRIES = 5     # EXIT_IN_USE this often in a row without an open Discord: from then on only every IN_USE_EVERY
 IN_USE_EVERY = 6 * 3600
+LAUNCHER_ENDS = 10     # seconds an install waits for a Cinder.exe that is about to end
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
 EXIT_IN_USE = 8      # --build-only (buildinfo.IN_USE): Discord ran from the old build, so the new one could not take its place; try again
@@ -724,6 +725,39 @@ def staged_latest(paths, st):
     return staged(paths, v, st.get("latest_build") or v) if v else None
 
 
+def agreed(st, discord_build, paused_here):
+    """In notify mode a wish counts only while it is for the release update.json names: exactly its
+    version and build, and the Discord build when it names one (a yes to ask(), which while
+    paused must name it)."""
+    wf = st.get("wanted_for")
+    if not st.get("wanted") or not isinstance(wf, dict):
+        return False
+    a = approval_of(st, discord_build)
+    if paused_here:
+        return wf == a
+    return wf.get("version") == a["version"] and wf.get("build") == a["build"] \
+        and wf.get("discord", a["discord"]) == a["discord"]
+
+
+def paused_for(cfg, discord_build):
+    """Whether Cinder is paused for this Discord build."""
+    paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
+    return bool(paused) and paused == discord_build
+
+
+def waiting(paths, cfg, st, discord_build, now=None):
+    """The version of a complete download that only waits until Discord is closed: agreed to (or the mode is auto), and not
+    held off after a try that failed. Else None."""
+    mode, version = mode_of(cfg), st.get("latest")
+    if mode == "off" or st.get("state") != "staged" or not version or not staged_latest(paths, st):
+        return None
+    if mode != "auto" and not agreed(st, discord_build, paused_for(cfg, discord_build)):
+        return None
+    if held_off(st, version, time.time() if now is None else now) or attempts(st, version) >= APPLY_TRIES:
+        return None
+    return version
+
+
 def _directory(path):
     import stat
     info = os.lstat(path)
@@ -1102,6 +1136,12 @@ def busy(paths, procs=None, ignore=()):
                   if pid not in ignore and any(os.path.normcase(os.path.abspath(p)).startswith(d) for d in dirs))
 
 
+def _discord_among(paths, used):
+    """Whether one of the programs of busy() is Discord, and not only a Cinder.exe."""
+    root = os.path.normcase(os.path.abspath(paths.builds)) + os.sep
+    return any(os.path.normcase(os.path.abspath(p)).startswith(root) for p in used)
+
+
 # ---------------------------------------------------------------- the watcher's round
 
 def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, procs=None, now=None,
@@ -1203,22 +1243,12 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
             req = "check"
     # While paused there is no Updater page. In notify mode a yes to ask() covers only
     # the displayed release and Discord build, even with a valid signature.
-    paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
-    paused_here = bool(paused) and paused == discord_build and mode != "auto"
+    paused_here = paused_for(cfg, discord_build) and mode != "auto"
 
-    # In notify mode a wish counts only while it is for the release update.json names: exactly its
-    # version and build, and the Discord build when it names one (a yes to ask(), which while
-    # paused must name it). One without its release (left by an older Cinder) or for another
-    # release or build is dropped; the page then shows the new offer (ask() asks again).
+    # A wish without its release (left by an older Cinder) or for another release or build is
+    # dropped; the page then shows the new offer (ask() asks again).
     def approved(st):
-        wf = st.get("wanted_for")
-        if not st.get("wanted") or not isinstance(wf, dict):
-            return False
-        a = approval_of(st, discord_build)
-        if paused_here:
-            return wf == a
-        return wf.get("version") == a["version"] and wf.get("build") == a["build"] \
-            and wf.get("discord", a["discord"]) == a["discord"]
+        return agreed(st, discord_build, paused_here)
 
     def drop_unapproved(st):
         if mode != "auto" and (st.get("wanted") or st.get("wanted_for")) and not approved(st):
@@ -1264,12 +1294,39 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None   # Discord with Cinder is open: it goes in once it closes
     if not _ready_to_install(paths, st, version, installed_build(paths), discord_build):
         return None
+    return hand_over(paths, st, version, discord_build, start=start, my_pid=my_pid, now=now, handoff_wait=handoff_wait)
+
+
+def before_start(paths, cfg, discord_build, *, start, my_pid, procs=None, now=None, handoff_wait=1):
+    """For a start of Cinder without an open Discord: a release that waits (waiting) goes in first, as with "Restart now".
+    True when the applier runs: it opens Discord once this process has ended. The watcher alone would never get to it when
+    Windows is always shut down with Discord open, as Discord is there again before the watcher is."""
+    now = time.time() if now is None else now
+    st = load_state(paths)
+    version = waiting(paths, cfg, st, discord_build, now)
+    if not version or lock_held(paths.lock) or busy(paths, procs, ignore={my_pid}):
+        return False
+    st["restart"] = True
+    if not _ready_to_install(paths, st, version, installed_build(paths), discord_build):
+        return False
+    try:
+        return hand_over(paths, st, version, discord_build, start=start, my_pid=my_pid, now=now,
+                         handoff_wait=handoff_wait, reopen=False) == "exit"
+    except OSError as e:   # (the applier could not be started: Discord opens with the Cinder there is)
+        _warn("the update to Cinder %s could not be started: %s", version, e)
+        update_state(paths, lambda st: st.pop("restart", None))
+        return False
+
+
+def hand_over(paths, st, version, discord_build, *, start, my_pid, now, handoff_wait, reopen=True):
+    """Counts the try and starts the applier from the staged copy: "exit", this process must end for it. reopen: when that
+    fails and the user closed Discord for it, open Discord again."""
     n = attempts(st, version)
     if n >= APPLY_TRIES:
         restart = st.get("restart")
         give_up(paths, st, version, discord_build, f"Cinder {version} could not be installed after {n} tries; see launcher.log",
                 "not-installed")
-        if restart:   # the user closed Discord for this: start it again, with the Cinder there is
+        if restart and reopen:   # the user closed Discord for this: start it again, with the Cinder there is
             start(os.path.join(paths.app, "Cinder.exe"), [])
         return None
     st["attempts"] = {"version": version, "count": n + 1}
@@ -1287,7 +1344,8 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         # The user closed Discord for this: start it again now and try the install after retry_after
         # (a copy that dies at once must not be retried every few seconds and given up in seconds).
         update_state(paths, lambda st: st.pop("restart", None))   # (Discord starts also when this can't be saved)
-        start(os.path.join(paths.app, "Cinder.exe"), [])
+        if reopen:
+            start(os.path.join(paths.app, "Cinder.exe"), [])
     return None
 
 
@@ -1357,6 +1415,7 @@ def handoff_rollback(paths, start, my_pid, wait=10, now=None, procs=None, restar
         return False
     if busy(paths, procs, ignore={my_pid}):
         return False
+    st.pop("restart", None)   # (that install's: whether Discord opens after this is only up to restart)
     try:
         exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
     except ValueError:
@@ -1880,7 +1939,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
         except (TimeoutError, StateUnreadable) as e:   # (update.json is read before anything is changed)
             _warn("%s; Cinder %s waits", e if isinstance(e, StateUnreadable) else "another installer holds update.lock", version)
 
-            update_state(paths, lambda st: not_a_try(st, version))
+            update_state(paths, lambda st: (not_a_try(st, version), st.pop("restart", None)))
             return 1
     finally:
         if not os.path.isdir(paths.app):
@@ -1918,11 +1977,16 @@ def _apply(paths, version, run, procs, discord_build):
     if not s:
         return 1, False
     app_exe = os.path.join(paths.app, "Cinder.exe")
-    if busy(paths, procs):
+    used, end = busy(paths, procs), time.monotonic() + LAUNCHER_ENDS
+    while used and procs is None and not _discord_among(paths, used) and time.monotonic() < end:
+        time.sleep(0.2)   # (a second click: that Cinder.exe sees the update and ends)
+        used = busy(paths)
+    if used:
         _log("Discord with Cinder is open again: Cinder %s waits for the next time it closes", version)
         not_a_try(st, version)   # it goes in as soon as Discord closes again
+        st.pop("restart", None)  # (nobody waits for Discord then)
         save_state(paths, st)
-        return 1, True
+        return 1, _discord_among(paths, used)
     st.update(state="applying", applying={"version": version, "from": old, "at": now_iso(), "swapped": False})
     st.pop("confirm", None)   # an older install's: app.prev is about to be this one's way back
     if not record_saved(paths, st):   # without the record nobody could put it back
@@ -2120,7 +2184,7 @@ def rolled_back(paths, st, version, a):
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
               last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why, **_told(st)})
     hold_off(st, version)
-    for k in ("applying", "rollback_tries", "rollback_after"):
+    for k in ("applying", "rollback_tries", "rollback_after", "restart"):
         st.pop(k, None)
     save_state(paths, st)
     _warn("%s", why)
