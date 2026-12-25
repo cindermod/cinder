@@ -196,6 +196,7 @@ export default definePlugin({
 });
 JS
 ulimit -c 0
+lib_dir=lib limit=
 run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken, when its files are, or pipes
     at=$dir/$2
     mkdir -m 700 "$at" "$at/data" "$at/home"   # (Cinder takes no folder that others can look into)
@@ -204,7 +205,8 @@ run() {   # $1: ready, older, flood or alone, $2: a name for the run, $3: broken
     [ "$1" != alone ] || echo '{"plugins":{}}' >"$at/data/settings.json"   # (its backup is made on a thread)
     log=$at/data/cindercore.log
     r=0   # (nothing between env and the program: the first program that has Cinder loaded takes it out of the environment)
-    said=$(cd "$dir" && timeout 120 ${limit:-} env -i PATH=/usr/bin:/bin HOME="$at/home" ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD="$SAN_PRELOAD$dir/${lib_dir:-lib}/libcinder.so" \
+    # shellcheck disable=SC2086
+    said=$(cd "$dir" && timeout 120 $limit env -i PATH=/usr/bin:/bin HOME="$at/home" ASAN_OPTIONS=detect_leaks=0 LD_PRELOAD="$SAN_PRELOAD$dir/$lib_dir/libcinder.so" \
       CINDER_TARGET="$dir/first" CINDER_DATA_DIR="$at/data" CINDER_JS_DIR="$dir/js" "$dir/first" "$1" "$log" 2>"$at/err") || r=$?
     got=$(sed -n 's/.*first events: //p' "$log" 2>/dev/null || true)
     ok $r "$2: the program ends by itself (exit $r) $(tail -c 300 "$at/err")"
@@ -255,7 +257,9 @@ in_log "gateway event(s) after those had no room" "the log says what is missing"
 mkdir "$dir/part"
 ln -s "$lib" "$dir/part/libcinder.so"
 sed 's/"ws_buffer_frame_b"/"none"/' "$dir/lib/vp-symbols.json" >"$dir/part/vp-symbols.json"
-lib_dir=part run ready "with a function that isn't found"
+lib_dir=part
+run ready "with a function that isn't found"
+lib_dir=lib
 says "hooked in: 1 0 0" "what isn't sent through both hooks passes none"
 says "INITIAL_GUILD waited for the plugins to start: 1" "the first event waits all the same"
 in_log "session is NOT hooked as it should be (what it gets: yes, what it sends: no" "the log says what is hooked"
@@ -266,7 +270,8 @@ ok $r "and not that all of it is"
 # A computer that gives no more threads (root always gets them): the hooks go in, Discord runs on without Cinder's plugins.
 if [ "$(id -u)" != 0 ] && command -v prlimit >/dev/null; then
     began=$(date +%s)
-    limit="prlimit --nproc=1" run alone "without a thread"
+    limit="prlimit --nproc=1"
+    run alone "without a thread"
     [ $(($(date +%s) - began)) -lt 8 ] && r=0 || r=1
     ok $r "nothing waits for plugins that never come"
     says "hooked in: 1 1 1" "a step that fails doesn't keep the hooks out"
