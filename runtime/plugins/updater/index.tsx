@@ -77,7 +77,7 @@ export interface View {
     build?: string;          // the exact build of latest (update.json latest_build)
     notes?: string;
     notesUrl?: string;
-    last?: { version: string; result: string; at?: string; why?: string; kept?: string; left?: string; };
+    last?: { version: string; result: string; at?: string; why?: string; kept?: string; left?: string; crashed?: boolean; };
 }
 
 // A "checking" or "downloading" this old means the launcher stopped (killed, signed out) midway.
@@ -164,7 +164,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             // the newest release was taken back (its line below says why).
             if (error && !last?.why) return { ...base, status: "Cinder cannot check for updates yet.", detail: error, action: check, busy: false };
             if (latest && last?.version === latest && (last.result === "rolled-back" || last.result === "not-installed"))
-                return { ...base, status: `${name} could not be installed.`, detail: "You still have the previous version. Cinder offers the next release, or this one again after a Discord update.", action: check, busy: false };
+                return { ...base, status: last.crashed ? `${name} was taken back.` : `${name} could not be installed.`, detail: "You still have the previous version. Cinder offers the next release, or this one again after a Discord update.", action: check, busy: false };
             return { ...base, status: checkedAt ? "Cinder is up to date." : "Cinder has not checked for updates yet.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }
 }
@@ -325,8 +325,9 @@ export function filesLine(last: NonNullable<View["last"]>) {
     return (last.kept ? ` The files in Cinder’s app folder that aren’t Cinder’s are now in ${last.kept}.` : "") +
         (last.left ? ` Some files of yours are still in ${last.left}. Cinder tries to move them again with the next update.` : "");
 }
-function lastLine(last: NonNullable<View["last"]>) {
+export function lastLine(last: NonNullable<View["last"]>) {
     if (last.result === "ok") return `Last update: Cinder ${last.version} installed.`;
+    if (last.crashed) return `Cinder ${last.version} was taken back: Discord crashed right after it was installed. Your previous version of Cinder was restored, and ${last.version} isn’t installed again.`;
     if (last.result === "rolled-back") return `Cinder ${last.version} couldn’t prepare Discord. Your previous version of Cinder was restored.`;
     if (last.result === "retry") return `Cinder ${last.version} couldn’t be installed. The launcher will try again later.`;
     if (last.result === "not-installed") return `Cinder ${last.version} could not be installed: ${last.why ?? "see launcher.log"}.`;
@@ -374,7 +375,7 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
                     ? { text: `Cinder updated to ${last.version}`, ok: true }
                     : last.result === "not-installed"
                     ? { text: `Cinder ${last.version} could not be installed. Your previous version is still in place. See launcher.log for details.`, ok: false }
-                    : { text: `Cinder ${last.version} couldn’t prepare Discord. Your previous version of Cinder was restored.`, ok: false };
+                    : { text: lastLine(last as NonNullable<View["last"]>), ok: false };
         }
     }
     const view = describe(info);
