@@ -55,24 +55,20 @@ function InstallerWindow() {
             <span>{release.version}</span>
           </dd>
         </dl>
+        <div className="modes">
+          <p>
+            <i></i>
+            <span>Replace (suggested): Your usual Discord icon opens Discord with Cinder.</span>
+          </p>
+          <p>
+            <i></i>
+            <span>Alongside: Cinder gets its own icon, and Discord's shortcuts stay as they are.</span>
+          </p>
+        </div>
         <div className="installer-buttons">
           <span>Install</span>
           <span>Uninstall</span>
           <span>Start Cinder</span>
-        </div>
-        <div className="modes">
-          <p>
-            <i></i>
-            <span>
-              <b>Replace (suggested):</b> Your usual Discord icon opens Discord with Cinder.
-            </span>
-          </p>
-          <p>
-            <i></i>
-            <span>
-              <b>Alongside:</b> Cinder gets its own icon, and Discord's shortcuts stay as they are.
-            </span>
-          </p>
         </div>
         <p className="tick">
           <svg viewBox="0 0 16 16">
@@ -86,7 +82,7 @@ function InstallerWindow() {
             <span className="track">
               <i></i>
             </span>
-            Getting Cinder ready for your Discord…
+            Setting up Cinder for Discord…
           </p>
           <p>Cinder is ready. Open Discord as usual.</p>
         </div>

@@ -28,7 +28,9 @@ $runs = [ordered]@{
     'win-alongside'    = @('-Yes', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-no-phoenix'   = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-empty-answer' = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))   # Discord names no PTB or canary build
+    'win-desktop'      = @('-Yes', '-Desktop', '-TestHome', (Join-Path $Fixtures 'home-windows'))
     'win-update'       = @('-Update', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
+    'win-shortcuts'    = @('-OnlyShortcuts', '-Mode', 'Replace', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))   # (CinderInstaller.exe runs this)
     'win-repair-mode'  = @('-Repair', '-Mode', 'Alongside', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-check-update' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
     'win-uninstall'    = @('-Uninstall', '-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows-installed'))
@@ -258,11 +260,15 @@ Lacks 'win-replace' @('can get past', "can't change that")   # not known on this
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
 Has 'win-no-phoenix' @($noAccess, "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
     "Download Discord's new app from Discord", "Set up Discord's new app", "Log in once in Discord's new app",
-    'be in your Start Menu as "Cinder", and open Discord links', 'Open "Cinder" from the Start Menu.')
+    'be in your Start Menu as "Discord", and open Discord links', 'Add Discord with Cinder to the Start Menu', 'Open Discord from the Start Menu.')
 Lacks 'win-no-phoenix' @('regular Discord', 'open whenever you open Discord', 'as always', 'gives it', 'Make Discord open with Cinder')
 Has 'win-alongside' @('Your regular Discord keeps working either way.', 'be its own app in your Start Menu', 'Add Cinder to the Start Menu',
     'Open "Cinder" from the Start Menu.')
 Lacks 'win-alongside' @('Discord links')
+Has 'win-desktop' @('-Desktop has no effect with -Mode Replace', 'Open Discord from the Start Menu or the desktop, as always.')
+Has 'win-shortcuts' @('Make Discord open with Cinder')
+Has 'win-shortcuts' @('would: set HKCU:\Software\Classes\discord\shell\open\command', '"url_handler":') 'log'
+Lacks 'win-shortcuts' @('--build-only', 'Apps & Features entry', 'GET https://') 'log'
 # A build with compat gate: false: it says so
 Has 'win-gate-no' @($noAccess, $cant)
 Lacks 'win-gate-no' @('should Cinder let you in')
@@ -297,14 +303,14 @@ Has 'win-dir-own' @("in Cinder's own folder, where Cinder replaces and deletes f
 Has 'win-dir-own' @('\AppData\Local\Cinder\phoenix and move the unpacked Phoenix to') 'log'
 Lacks 'win-dir-else' @("Cinder's own folder", "can't tell")
 Has 'win-dir-else' @('\my discord and move the unpacked Phoenix to') 'log'
-Has 'win-bad-pwsh' @("Set up Discord's new app", 'Open "Cinder" from the Start Menu.')
+Has 'win-bad-pwsh' @("Set up Discord's new app", 'Open Discord from the Start Menu.')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {
     Lacks $name @('SHA-256', 'Phoenix', 'gate', 'Gate', 'DiscordPhoenixPatcher', 'optional missing', 'at 0x', 'This system', 'Plan')
 }
 Has 'win-update' @($works); Lacks 'win-update' @('Good to know', 'Cinder will', 'optional missing')
-# its recorded Discord shortcut is gone: the step and the box both say "Cinder" in the Start Menu
+# its recorded Discord shortcut is gone, and an update doesn't make it again: the step and the box both say "Cinder" in the Start Menu
 Has 'win-update' @('Add Cinder to the Start Menu', 'Open "Cinder" from the Start Menu.')
 Lacks 'win-update' @('Make Discord open with Cinder', 'as always')
 
@@ -314,7 +320,7 @@ Lacks 'win-required' @('optional missing', 'Cinder works with')
 # environment that is not saved), the plan, the scan's ids, the long box; the live list stays.
 Has 'win-detailed' @('This system', 'CINDER_BASE_URL, for this run only (not saved)', 'Which Phoenix build?',
     "found $($total - 2) of $total Discord functions", 'optional missing: spotify_auto_pause_poll, rtc_status_label', 'SHA-256 ok', 'Mode: Replace',
-    'Start: "Cinder" in the Start Menu, or discord:// links', 'Uninstall: Settings > Apps > Installed apps > Cinder')
+    'Start: Discord (the Start Menu, discord:// links)', 'Uninstall: Settings > Apps > Installed apps > Cinder')
 Lacks 'win-detailed' @('Gate', 'access gate')
 Has 'win-gui' @('0.8.0 (not installed by this script)')
 # The live scan: the headline, the line naming the function being looked for, found ones under it.
@@ -329,7 +335,7 @@ foreach ($want in 'GET https://discord.com', 'GET https://stable.dl2.discordapp.
 Lacks 'win-web' @('/api/updates/', '/distro/') 'log'
 # discord:// goes back to the handler from before Cinder wherever it points into Cinder's folder:
 # also after Cinder's own build (a Discord.exe) registered itself there. Replace keeps it in
-# launcher.json for the watcher to put back.
+# launcher.json, for each start of Cinder to put back.
 $stock = '"C:\stock\Discord.exe" --url -- "%1"'
 $logWant = [ordered]@{
     'win-gate'        = @('gate: Open; gate patch for 2.0.101321: True')
@@ -372,6 +378,14 @@ foreach ($name in 'win-replace', 'win-update') {
     if ($rec -ge 0 -and $t.Substring($rec, $set - $rec).Contains('"protocol"')) { Write-Right ("{0,-18} log records discord:// before setting it" -f $name) }
     else { "{0,-18} log LACKS install.json with discord:// before setting it" -f $name; $fail++ }
 }
+# Cinder gets ready before anything that opens it is changed (what a failure there does: test_entry_points_last.ps1).
+foreach ($name in 'win-replace', 'win-update') {
+    $f = Join-Path $Out "$name.$shellName.log"
+    $t = if (Test-Path -LiteralPath $f) { Get-Content -LiteralPath $f -Raw } else { '' }
+    $at = @('Cinder.exe" --build-only', 'would: shortcut ', 'would: set HKCU:', 'would: Apps & Features entry' | ForEach-Object { $t.IndexOf($_) })
+    if ($at -notcontains -1 -and "$at" -eq "$($at | Sort-Object)") { Write-Right ("{0,-18} log has the first build before the shortcuts and entries" -f $name) }
+    else { "{0,-18} log has another order: {1}" -f $name, "$at"; $fail++ }
+}
 # The same for each Discord shortcut taken over: install.json names it before it is rewritten.
 foreach ($name in 'win-replace', 'win-gate') {
     $f = Join-Path $Out "$name.$shellName.log"
@@ -387,12 +401,10 @@ foreach ($name in 'win-replace', 'win-gate') {
     if ($n -eq 0) { "{0,-18} log has no Discord shortcut taken over" -f $name; $fail++ }
 }
 
-# The shortcuts a real run writes: Cinder's own, the gate-only one with its argument, and the
-# Discord shortcuts taken over (Cinder.exe, keeping Discord's icon).
+# The shortcuts a real run writes: the Discord shortcuts taken over (Cinder.exe, keeping Discord's icon), and none of Cinder's own.
 $exe = Join-Path $lnkHome 'AppData\Local\Cinder\app\Cinder.exe'
 $want = [ordered]@{
-    'Cinder.lnk'                    = @($exe, '', "$exe,0")
-    'Cinder (access gate only).lnk' = @($exe, '--gate-only', "$exe,0")
+    'Cinder.lnk'                    = @('(missing)', '', '')
     'Discord.lnk'                   = @($exe, '', "$stockExe,0")
     'Discord Inc\Discord.lnk'       = @($exe, '', "$stockExe,0")
 }
@@ -402,5 +414,6 @@ foreach ($n in $want.Keys) {
     if (($got -join '|') -eq ($want[$n] -join '|')) { Write-Right ("{0,-18} {1}: ok" -f 'win-lnk', $n) }
     else { "{0,-18} {1}: got '{2}', want '{3}'" -f 'win-lnk', $n, ($got -join '|'), ($want[$n] -join '|'); $fail++ }
 }
+if (Test-Path -LiteralPath (Join-Path $progs 'Cinder (access gate only).lnk')) { "{0,-18} makes a shortcut for the access gate only" -f 'win-lnk'; $fail++ }
 if ($Quiet) { "{0}: {1} runs, {2} checks right, {3} wrong" -f $shellName, $runs.Count, $right, $fail }
 exit $fail

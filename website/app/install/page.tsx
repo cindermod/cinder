@@ -205,8 +205,8 @@ export default function Install() {
                   <li>
                     <h3>Install and open Discord</h3>
                     <p>
-                      Select <strong>Install</strong> and wait for Cinder to prepare its own copy of Discord. Then open
-                      Discord as usual.
+                      Select <strong>Install</strong> and leave the window open until it says that Cinder is ready.
+                      Then open Discord as usual.
                     </p>
                     <p className="note">
                       <strong>No icon there?</strong> Open <strong>Discord</strong> in the Start menu. If you chose

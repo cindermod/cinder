@@ -894,9 +894,8 @@ nav .install-link:hover { background:#ffd094 }
 .installer-buttons span:nth-child(3) { background:#4e5058 }
 .modes { display:grid; gap:.5em }
 .modes p { display:flex; gap:.65em; line-height:1.35 }
-.modes b { color:#f2f3f5; font-weight:650 }
-.modes i { flex:none; width:1.25em; height:1.25em; border:.14em solid #949ba4; border-radius:50% }
-.modes p:first-child i { border:.38em solid #f26b2a; background:#fff }
+.modes i { flex:none; width:1.25em; height:1.25em; border-radius:50%; background:#1e1f22 }
+.modes p:first-child i { border:.36em solid #f26b2a; background:#fff }
 .installer .tick { display:flex; align-items:center; gap:.65em; line-height:1.35 }
 .installer .tick svg { flex:none; width:1.25em; height:1.25em; border-radius:.25em; background:#f26b2a }
 /* One text at a time, all in the same place, so the window keeps its size. The bar belongs to the text while it works. */
