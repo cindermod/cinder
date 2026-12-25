@@ -2164,20 +2164,49 @@ void remove_link(std::wstring key) {
     if (reg_left(kLink, {L"", L"URL Protocol"}) == 0) RegDeleteKeyW(HKEY_CURRENT_USER, kLink.c_str());
 }
 
+// This file or folder has no entry in a folder that is there. Not seeing it isn't enough: a drive can be away for now.
+bool no_entry(const std::wstring& path) { return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND; }
+
+// A folder that is no link, and that Windows can look into; names: what in it is called like that.
+bool plain_folder(const std::wstring& path, const wchar_t* like = L"*", std::vector<std::wstring>* names = nullptr) {
+    DWORD a = GetFileAttributesW(path.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    WIN32_FIND_DATAW d;
+    HANDLE f = FindFirstFileW((path + L"\\" + like).c_str(), &d);
+    if (f == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    do { if (names) names->push_back(d.cFileName); } while (FindNextFileW(f, &d));
+    bool all = GetLastError() == ERROR_NO_MORE_FILES;
+    FindClose(f);
+    return all;
+}
+
+// Discord is gone from the computer for sure, as install.ps1 Discord-Gone.
+bool discord_gone() {
+    std::wstring dir = local_app() + L"\\" + kDiscordDir[S.channel];
+    if (no_entry(dir)) return true;
+    std::vector<std::wstring> builds;
+    if (!plain_folder(dir, L"phoenix-*", &builds) || !no_entry(dir + L"\\" + kDiscordExe[S.channel]) || !no_entry(dir + L"\\Update.exe")) return false;
+    std::vector<std::wstring> programs;     // (any: which one is Discord's can be unknown)
+    return std::all_of(builds.begin(), builds.end(), [&](const std::wstring& b) { return plain_folder(dir + L"\\" + b, L"*.exe", &programs) && programs.empty(); });
+}
+
 // Gives Discord whatever still opens Cinder: its shortcuts start its own exe again, and so does
 // discord:// (without Discord Cinder's part of it goes). Returns what could not be done, one line each.
 std::wstring give_back() {
     std::wstring left;
     Own own = discord_own();
+    const bool gone = discord_gone();
     for (const std::wstring& lnk : taken_shortcuts()) {
-        if (own.target.empty()) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
+        if (own.target.empty() && !gone) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
         // (install.ps1 makes the one in the Start menu read-only, and a copy of it is that too: Set-ReadOnly)
         DWORD is = GetFileAttributesW(lnk.c_str());
         bool open = is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_READONLY) && !(is & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
                     SetFileAttributesW(lnk.c_str(), is & ~FILE_ATTRIBUTE_READONLY);
-        if (!make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon) && open) SetFileAttributesW(lnk.c_str(), is);
+        // (without Discord it goes: it would open nothing)
+        bool done = gone ? DeleteFileW(lnk.c_str()) != 0 : make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
+        if (!done && open) SetFileAttributesW(lnk.c_str(), is);
     }
-    if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
+    if (gone || !own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
     for (const std::wstring& key : {kLinkCommand, kLinkIcon}) {
         if (!link_taken(key)) continue;
         if (own.target.empty() || !own.args.empty()) remove_link(key);   // Discord registers it again when it starts
