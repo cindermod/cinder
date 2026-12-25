@@ -13,7 +13,7 @@ never a dead shortcut.
 See [Startup recovery on Windows and Linux](startup-recovery.md) for what happens when the log,
 network or settings file is unavailable, including what the user sees and how to recover.
 
-## Where things stand (22 December 2026)
+## Where things stand (25 December 2026)
 
 What works on main:
 
@@ -44,18 +44,16 @@ What works on main:
   now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
   it leaves a newer release to the updater, with a request when the new Discord build needs it.
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
-  Windows only.
+  on Windows and Linux.
+- Linux: Cinder's own updates with the way back, and a new Discord in place of the downloaded one: see [Linux](#linux).
 - Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
   built by `tools/release.py`.
 - The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
   `notes_url` in the manifest, and `install.ps1` putting back an app swap cut short between its
   two renames.
 
-What is still missing (see "Work plan"):
-
-1. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows).
-   Branch `feat/linux-updater-page` (#207). The self-update itself is in: see [Linux](#linux).
-2. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
+What is still missing (see "Work plan"): on **macOS** there is no crash-loop fallback, self-update or Updater page yet
+(paused; `updater_native.cpp` says `supported: false` there).
 
 ## The release manifest and channels
 
@@ -655,9 +653,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 7. Runtime: `updateInfo` / `updateRequest` and the Updater plugin (page where settings pages
    work, notice and toast elsewhere).
 
-Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). Linux and macOS
-follow 2, 6 and 7 with the same files and states: on Linux 2 is done (#205), 6 is #206 and 7 is
-#207 (on top of the self-update); macOS paused.
+Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). On Linux 2, 6 and 7 are done too, with the
+same files and states. macOS is paused.
 
 ## Testing
 
