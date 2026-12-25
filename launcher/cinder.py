@@ -1614,7 +1614,7 @@ def open_discord(a, exe, first=None):
             log.info("Windows takes its time to start Discord: a window says so")
     if slow:
         try:
-            with_progress(OPENING_TITLE, SLOW_TEXT, shown, quiet=0, calm=True)
+            with_progress("Cinder", SLOW_TEXT, shown, quiet=0, calm=True)
         except Exception as e:
             log.warning("no window for the slow start: %s: %s", type(e).__name__, e)
     t.join()
