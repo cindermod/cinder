@@ -152,7 +152,7 @@ def is_docs_link(link):
 
 def check_menu(page, text):
     """The plugin reference belongs to Developers: that entry is marked on its pages, and the footer leads there."""
-    menu, footer = (re.search(rf'(?s)<{tag}\b.*?</{tag}>', text)[0] for tag in ('nav', 'footer'))
+    menu, footer = (''.join(re.findall(rf'(?s)<{tag}\b.*?</{tag}>', text)[:1]) for tag in ('nav', 'footer'))
     entry = re.search(r'<a\b[^>]*href="/developers"[^>]*>', menu)
     if 'href="/docs"' in menu or not entry:
         raise ValueError(f'{page}: the menu needs Developers and no entry for the docs')
