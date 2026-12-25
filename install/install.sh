@@ -1432,16 +1432,28 @@ conf_set() {
    if [ -n "$dry_run" ]; then vlog "would set in $conf: $(visible "$*")"; return 0; fi
    (umask 077 && mkdir -p "$state_dir")
    # (without the `paused=` line older scripts kept: the pause is the paused file, see read_paused)
-   grep -v '^paused=' "$conf" >"$conf.new" 2>/dev/null || : >"$conf.new"
+   cs_keys=paused cs_new=
    while [ $# -ge 2 ]; do
-      grep -v "^$1=" "$conf.new" >"$conf.tmp" || :
       # (one line for each: a path with a line break in it is only in linux.json)
       case $2 in *"
-"*) printf '%s=\n' "$1" ;; *) printf '%s=%s\n' "$1" "$2" ;; esac >>"$conf.tmp"
-      mv "$conf.tmp" "$conf.new"
+"*) cs_value= ;; *) cs_value=$2 ;; esac
+      cs_keys="$cs_keys|$1" cs_new="$cs_new$1=$cs_value
+"
       shift 2
    done
-   mv "$conf.new" "$conf"
+   cs_old=   # (one that can't be read is not an empty one: it stays)
+   if [ -f "$conf" ]; then cs_old=$(LC_ALL=C grep -Ev "^($cs_keys)=" "$conf") || [ $? = 1 ] || return 1; fi
+   printf '%s%s' "${cs_old:+$cs_old
+}" "$cs_new" | put_whole "$conf"
+}
+
+# put_whole FILE: stdin becomes this file, or it stays as it is: also when another process (the launcher, the
+# self-update) writes it too, or the disk is full. As whole() in patcher/keep.py.
+put_whole() {
+   pw_new=$(mktemp "$(dirname "$1")/.$(basename "$1").XXXXXX" 2>/dev/null) || return 1
+   if cat >"$pw_new" 2>/dev/null && [ ! -d "$1" ] && mv -f "$pw_new" "$1"; then return 0; fi
+   rm -f "$pw_new"
+   return 1
 }
 
 sha256() { $sha_cmd "$1" | cut -d' ' -f1; }
@@ -2317,6 +2329,13 @@ phoenix_leftovers() {
    fi
    remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
+   # (brotli_venv's folder: every run makes one with another name, so nothing else would ever delete it. A Python venv, or
+   # one that was cut short before there was a file in it)
+   for pl_v in "$(dirname "$pl_t")"/.cinder-brotli.??????; do
+      if [ -d "$pl_v" ] && [ ! -L "$pl_v" ] && { [ -f "$pl_v/pyvenv.cfg" ] || [ -z "$(find "$pl_v" ! -type d 2>&1 | head -n 1)" ]; }; then
+         remove_tree "$pl_v"
+      fi
+   done
 }
 
 # How much bigger the app is than Discord's package (2.0.101989: 336 MB unpacks to 1.0 GB).
@@ -3782,12 +3801,12 @@ save_record() {
    if [ -n "$dry_run" ]; then vlog "would save $work/install.sh.new as $state_dir/install.sh"
    else
       (umask 077 && mkdir -p "$state_dir")
-      cp "$work/install.sh.new" "$state_dir/install.sh.tmp" && mv "$state_dir/install.sh.tmp" "$state_dir/install.sh"
+      put_whole "$state_dir/install.sh" <"$work/install.sh.new" || { echo "could not write $state_dir/install.sh: is the disk full, or a folder there?"; fail_step; return 1; }
    fi
    b=$(discord_build_now)
    conf_set version "$release_build" mode "$mode" phoenix "$phx" phoenix_owned "${phx_owned:-${kept_owned:-}}" \
       channel "${phx_channel:-}" base_url "$(saved_base)" discord_build "$b" installed "$(date +%Y-%m-%dT%H:%M:%S)" \
-      skipped ""
+      skipped "" || { echo "could not write $conf: is the disk full, or a folder there?"; fail_step; return 1; }
    unpause
 }
 
@@ -4090,6 +4109,11 @@ remove_installer_files() {
       case $f in install.sh|install.conf) [ -f "$work/undo.failed" ] && continue ;; esac
       # (a folder of that name is not the installer's)
       if [ -f "$state_dir/$f" ] || [ -L "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi
+   done
+   # (put_whole, cut short)
+   for f in "$state_dir"/.install.conf.?????? "$state_dir"/.install.sh.??????; do
+      case ${f##*.} in *[!0-9A-Za-z]*) continue ;; esac
+      if [ -f "$f" ] && [ ! -L "$f" ]; then act rm -f "$f" || { fail_step; return 1; }; fi
    done
    # (keep_once, cut short: never a backup)
    if own_backup && { [ -f "$state_dir/backup/bin/discord.part" ] || [ -L "$state_dir/backup/bin/discord.part" ]; }; then act rm -f "$state_dir/backup/bin/discord.part"; fi
