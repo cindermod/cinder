@@ -531,7 +531,7 @@ static void gateway_hooks(uint8_t* exe) {
 // Set when early_hooks (Windows) already loaded the map / started MinHook.
 [[maybe_unused]] static bool g_map_loaded = false;
 static bool g_mh_ready = false;
-[[maybe_unused]] static std::vector<void*> g_text_colours;   // the hooks that give a name in a text its colour
+[[maybe_unused]] static void* g_text_colours[kRenderKinds] = {};   // the hooks that give a name in a text its colour, by kind
 #ifdef _WIN32
 
 static bool read_map(const std::wstring& path, std::string* json) {
@@ -610,11 +610,10 @@ static void record_features() {
         return on;
     });
 #ifdef __linux__
-    feature_is({"color.user"}, inline_line_colours(), {"paint_line"});
+    feature_is({"color.user"}, inline_line_colours(), {"paint_line", "rich_text_glyph_runs"});   // (it needs both, core/inline_icons.cpp)
 #else
-    // (one of the hooks is enough: each paints another kind of text)
-    feature_is({"color.user"}, cinder_features::states()["color.voice"].state == "yes" ||
-               std::any_of(g_text_colours.begin(), g_text_colours.end(), [](void* at) { return !cinder_hook_not_in(at); }), {"wrapped_line_paint"}, false);
+    feature_is({"color.user"}, cinder_features::states()["color.voice"].state == "yes" || render_colours_on(g_text_colours),
+               {"text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs"}, false);
 #endif
     cinder_feature_try("image.paint", inline_pictures_on);
     feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_gift"});
@@ -844,7 +843,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
             uint8_t* at = cinder_symbol(names[k]);
             if (!at) continue;
             bool ok = render_install(k, names[k], at);
-            if (ok) g_text_colours.push_back(at);
+            if (ok) g_text_colours[k] = at;
             if (k == 1) body = ok;
         }
         if (body) msglog_set_styled(true);   // Vencord look from here on

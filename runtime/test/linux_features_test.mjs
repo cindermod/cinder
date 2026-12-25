@@ -33,6 +33,8 @@ check("every NativePatch was read", natives.filter(d => /\bNativePatch \w+\{/.te
     ok("... and the functions they stand on were read", needs.length > 12, needs.length);
     check("... and it asks for each function that this names for them, to say which one isn't there",
         [...new Set(needs.flatMap(([ids]) => ids))].filter(f => !needs.some(([ids, fns]) => ids.includes(f) && FEATURE_SYMBOLS[f].every(s => fns.includes(s)))), []);
+    ok("... with the hook on a formatted text's parts, without which core/inline_icons.cpp says no colours",
+        /g_line_colours = ss == MH_OK;/.test(read("core/inline_icons.cpp")) && FEATURE_SYMBOLS["color.user"].includes("rich_text_glyph_runs"));
     check("... and so does js/cinder.js", [...recorded].filter(f => !C.host.features().includes(f) && !f.startsWith("hook.")), []);
 }
 

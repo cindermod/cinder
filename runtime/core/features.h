@@ -134,3 +134,7 @@ inline bool cinder_hook_not_in(void* target) {
     std::lock_guard<std::mutex> lk(s.mu);
     return s.not_in.count(target) > 0;
 }
+// Whether every one of these hooks is in, for hooks that only do something together (null: one that wasn't made).
+inline bool cinder_hooks_all_in(std::initializer_list<void*> targets) {
+    return std::all_of(targets.begin(), targets.end(), [](void* at) { return at && !cinder_hook_not_in(at); });
+}
