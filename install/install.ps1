@@ -2787,7 +2787,8 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
                 }
                 $saved = $ours -and (Test-Path -LiteralPath $t.backup)
                 $there = Test-Path -LiteralPath $t.path
-                if ($noDiscord -and (-not $there -or ($now -and (Is-OurExe $now.target))) -and (-not $saved -or (Gone-Discord ([string](Prop (Read-Shortcut $t.backup) 'target')) $CopyToo))) {
+                $from = if ($saved) { $t.backup } elseif ($discords -and $there) { $menuSaved } else { '' }
+                if ($noDiscord -and (-not $there -or ($now -and (Is-OurExe $now.target))) -and (-not $from -or (Gone-Discord ([string](Prop (Read-Shortcut $from) 'target')) $CopyToo))) {
                     if ($there) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
                     if ($saved) { try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" } }
                     continue
@@ -2830,7 +2831,11 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
                     if ($to -and [IO.File]::Exists($to)) { Act "restore $($t.path) from $menuSaved" { Copy-Whole $menuSaved $t.path }; continue }
                 }
                 $own = Discord-Own
-                if (-not $own -and $discords) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path; continue }
+                if (-not $own -and $discords) {     # (as it was, unless Discord is gone for sure: Discord-Gone)
+                    $gone = Discord-Gone
+                    if ($to -and -not ($gone -and (Gone-Discord $to $CopyToo))) { Act "restore $($t.path) from $menuSaved" { Copy-Whole $menuSaved $t.path }; continue }
+                    if ($gone) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path; continue }
+                }
                 if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
                 "$($t.path): $(if ($discords) { 'Discord made it' } else { 'its backup is gone' }), so it starts $($own.target)"
                 New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon

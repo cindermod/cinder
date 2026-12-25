@@ -233,6 +233,23 @@ try {
         Menu @('Discord.exe') $created $true; [IO.File]::WriteAllText($menuSaved, 'hi'); $null = Restore-EntryPoints
         Check "it is no shortcut: $created" (MenuNow) 'Discord\Discord.exe | kept 0 | 0 not back | 0 saved'
     }
+    # and in an uninstall after Discord's own
+    foreach ($created in $true, $false) {
+        Menu @() $created $true; $null = Restore-EntryPoints -Leaving
+        Check "an uninstall, and Discord is gone: $created" (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
+        Menu @() $created $true; New-Shortcut $menuSaved 'C:\Windows\notepad.exe' '' $top 'x' $null; $null = Restore-EntryPoints -Leaving
+        Check "it opened something else: $created" (MenuNow) 'C:\Windows\notepad.exe | kept 0 | 0 not back | 0 saved'
+        Menu @() $created $true; [IO.File]::WriteAllText($menuSaved, 'hi'); $null = Restore-EntryPoints -Leaving
+        Check "Discord is gone, and it is no shortcut: $created" (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
+        Menu @() $created $true; New-Item -ItemType Directory -Path "$top\far" | Out-Null; New-Item -ItemType Junction -Path $script:DiscordDir -Value "$top\far" | Out-Null; [IO.Directory]::Move("$top\far", "$top\away")
+        try { $null = Restore-EntryPoints -Leaving } finally { [IO.Directory]::Delete($script:DiscordDir) }
+        Check "Discord can't be seen: $created" (MenuNow) 'Discord\Discord.exe | kept 0 | 0 not back | 0 saved'
+        foreach ($copyToo in $true, $false) {
+            Menu @() $created $true; $phx = "$top\Cinder\phoenix"; $script:Record['phoenix_owned'] = $phx; Put "$phx\phoenix-2.0.9\Discord.exe"; Put "$phx\.cinder-phoenix"
+            New-Shortcut $menuSaved "$phx\phoenix-2.0.9\Discord.exe" '' $top 'x' $null; $null = Restore-EntryPoints -Leaving $copyToo
+            Check "it opened the downloaded copy, which goes too: $copyToo, $created" (MenuNow) "$(if ($copyToo) { 'none' } else { 'Cinder\phoenix\phoenix-2.0.9\Discord.exe' }) | kept 0 | 0 not back | 0 saved"
+        }
+    }
     Menu @('Discord.exe') $true $false; $null = Restore-EntryPoints
     Check 'only Cinder made it: it goes' (MenuNow) 'none | kept 0 | 0 not back | 0 saved'
     Menu @('Discord.exe') $true $true; $held = [IO.File]::Open($menu, 'Open', 'Read', 'None')
