@@ -3,3 +3,5 @@ install/tests/*.sh text eol=lf
 install/install.ps1 text eol=crlf
 install/linux-pkg/* text eol=lf
 scanner/src/decls.rs text eol=lf
+scanner/tests/*.sh text eol=lf
+scanner/tests/golden/*.json text eol=lf
