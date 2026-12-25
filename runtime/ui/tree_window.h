@@ -2,6 +2,7 @@
 // it has. Pure logic, so test/tree_window_test.cpp can run it. The rest is in ui/native_page.cpp (tree_style).
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -42,6 +43,33 @@ inline std::string scroll_id(std::string_view prefix, std::string_view key) {
     for (int i = 0; i < 8; i++) hex[i] = "0123456789abcdef"[h >> (28 - 4 * i) & 0xf];
     hex[8] = 0;
     return std::string(prefix.substr(0, 0x18 - 1 - 8)) + hex;
+}
+
+// Cinder Logs opens at its end, and Refresh goes there again (ui/native_page.cpp, logs_modal). Each build of it asks
+// end_step with where the box is and how far it can go, as the last layout left them. It is put at the end until the list
+// has been laid out and is there, and never once somebody has moved it. How many builds there are doesn't count: Windows
+// builds a window only when it has to be drawn again (a scroll, a refresh), Linux at every redraw asked for.
+struct ScrollToEnd {
+    bool on = false;      // from opening or Refresh until it is there, or was moved
+    bool put = false;     // it was put somewhere: where, and how far it could go then
+    float from = -1, at = 0, most = 0;
+};
+inline void end_arm(ScrollToEnd& t) { t = {}; t.on = true; }
+// offset: where the box is, most: how far it can be (0: not laid out yet, or everything fits). The offset to set, or -1.
+inline float end_step(ScrollToEnd& t, float offset, float most) {
+    if (!t.on) return -1;
+    const bool there = most > 0 && offset >= most - 0.5f;
+    if (!t.put) {
+        if (t.from < 0) t.from = offset;
+        else if (std::fabs(offset - t.from) > 0.5f) { t.on = false; return -1; }   // moved before it was put there
+    } else {
+        if (!there && std::fabs(offset - t.at) > 0.5f) { t.on = false; return -1; }   // moved since
+        if (there && std::fabs(most - t.most) <= 0.5f) { t.on = false; return -1; }   // laid out, and at its end
+    }
+    if (!(most > 0)) return -1;   // wait for the layout
+    t.put = true;
+    t.at = t.most = most;
+    return most;
 }
 
 // theme: what Discord's own windows have in the current theme, 0xRRGGBBAA. The text and the cards that plugins put into

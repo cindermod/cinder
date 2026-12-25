@@ -44,6 +44,49 @@ int main() {
     check("and they aren't the same", logs != notifs);
     check("the same key, the same id", scroll_id("cinder-modal-", "cinder-logs") == logs);
     check("a very long prefix is cut", scroll_id("a-prefix-that-is-much-too-long-", "k").size() < 0x18);
+
+    // Cinder Logs at its end (end_step): each line is one build, with the offset and the most the last layout left.
+    {
+        ScrollToEnd t;
+        check("not asked: nothing", end_step(t, 0, 500) < 0);
+        end_arm(t);
+        check("opened, not laid out yet: waits", end_step(t, 0, 0) < 0 && t.on);
+        check("... still not", end_step(t, 0, 0) < 0 && t.on);
+        check("laid out: to the end", end_step(t, 0, 500) == 500);
+        check("more lines laid out late: further", end_step(t, 500, 800) == 800);
+        check("there, and laid out the same: done", end_step(t, 800, 800) < 0 && !t.on);
+        check("a wheel afterwards stays, however many builds", end_step(t, 650, 800) < 0 && end_step(t, 650, 800) < 0);
+    }
+    {
+        ScrollToEnd t;
+        end_arm(t);
+        end_step(t, 0, 0);
+        check("a wheel between the layout and the next build: it wins", end_step(t, 120, 500) < 0 && !t.on);
+    }
+    {
+        ScrollToEnd t;
+        end_arm(t);
+        check("put there", end_step(t, 0, 500) == 500);
+        check("a wheel before it was seen there: it wins", end_step(t, 380, 500) < 0 && !t.on);
+        check("... also a build later", end_step(t, 380, 500) < 0);
+        end_arm(t);
+        check("Refresh: to the end again, from where it was", end_step(t, 380, 520) == 520);
+        check("and done there", end_step(t, 520, 520) < 0 && !t.on);
+    }
+    {
+        ScrollToEnd t;
+        end_arm(t);
+        check("a shorter list after opening", end_step(t, 0, 900) == 900);
+        check("gpui made the offset shorter: still at its end, put there again", end_step(t, 300, 300) == 300);
+        check("then done", end_step(t, 300, 300) < 0 && !t.on);
+    }
+    {
+        ScrollToEnd t;
+        end_arm(t);
+        bool waits = true;
+        for (int i = 0; i < 50; i++) waits = waits && end_step(t, 0, 0) < 0;
+        check("everything fits: never moved, however many builds", waits);
+    }
     printf("%d failed\n", fails);
     return fails != 0;
 }
