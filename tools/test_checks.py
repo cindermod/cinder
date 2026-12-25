@@ -110,11 +110,13 @@ def test_a_job_runs_every_test():
 
 
 def test_a_test_for_one_system_runs_there_and_is_named_elsewhere():
-    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_linux_start_lock.py", "patcher/tests/test_sanitize_preload.py"):
+    linux = "install launcher_recovery replace start_lock steps".split()      # (a Mac has no /proc, and its stat and sh are others)
+    for t in ("runtime/test/sehlint_test.mjs", "patcher/tests/test_sanitize_preload.py", "patcher/tests/test_url_handler.py",
+              *(f"patcher/tests/test_linux_{n}.py" for n in linux)):
         kind = checks.tests()[t]
         assert [checks.why_not(t, kind, on) for on in ("linux", "windows", "mac")] == [None, "for Linux", "for Linux"], t
         assert checks.wanted(t, checks.JOBS["linux"][1].split(","), False), t
-    unix, windows = "patcher/tests/test_linux_launcher_recovery.py", "launcher/tests/test_app_swap.py"
+    unix, windows = "install/tests/test_no_terminal.py", "launcher/tests/test_app_swap.py"
     assert [checks.why_not(unix, "py", on) for on in ("linux", "windows", "mac")] == [None, "for Linux and the Mac", None]
     assert [checks.why_not(windows, "py", on) for on in ("linux", "windows", "mac")] == ["for Windows", None, "for Windows"]
 
@@ -156,9 +158,22 @@ def test_only_a_new_description_tests_nothing_and_stops_nothing():
     assert ["        if: ${{ " + only + " }}\n" in s for s in steps] == [False, True, True]
     assert "$RESULTS" in steps[0] and steps[2].endswith("        run: python3 tools/checks_answer.py\n") and "continue-on-error" not in whole
     assert not re.search(r"^    name:", jobs[-1], flags=re.M)       # the rules ask for "checks", in every run
-    assert "  group: checks-${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}\n" in whole
     assert "\nrun-name: \"${{ github.event.pull_request && format((" + only + ") && '#{0}, only the description: {2}' || '#{0} into {1}: {2}', " \
         "github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || '' }}\" " in whole
+
+
+def test_a_stopped_run_does_not_hold_the_new_one_back():
+    """Each job stops its own older one. "checks" is in no group and is never skipped: in a stopped run it is red, whenever it gets a machine."""
+    whole = checks.text(".github/workflows/checks.yml")
+    only = "github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base"
+    key = "${{ " + only + " && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}"
+    head, rest = whole.split("\njobs:\n")
+    assert "\nconcurrency:" not in head
+    jobs = re.split(r"^  ([\w-]+):[^\n]*\n", rest, flags=re.M)
+    for name, body in zip(jobs[1::2], jobs[2::2]):
+        own = f"    concurrency:\n      group: checks-{key}-{name}\n      cancel-in-progress: true\n"
+        assert body.count("concurrency:") == (name != "checks") and (name == "checks" or own in body), name
+    assert jobs[-2] == "checks" and jobs[-1].startswith("    if: always()\n") and "cancelled()" not in rest
 
 
 def full(n, name="#5 into develop: fix: x", status="completed", conclusion: Optional[str] = "success", head="c1", event="pull_request"):

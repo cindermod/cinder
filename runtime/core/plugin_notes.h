@@ -23,6 +23,7 @@ enum class CharKind {
     Gone,     // can't be seen, or changes the direction of the text around it
     Joiner,   // can't be seen either, but emojis and some scripts need it between two characters: one after such a character
     Mark,     // drawn over or under the character before it, and piled up over other lines: a few on each
+    Burmese,  // a mark too, but there more than three on a letter are ordinary writing
 };
 constexpr CharKind char_kind(uint32_t c) {
     auto in = [c](uint32_t from, uint32_t to) { return c >= from && c <= to; };
@@ -35,6 +36,8 @@ constexpr CharKind char_kind(uint32_t c) {
         in(0x6ea, 0x6ed) || c == 0xe31 || in(0xe34, 0xe3a) || in(0xe47, 0xe4e) || c == 0xeb1 || in(0xeb4, 0xebc) || in(0xec8, 0xece) || in(0xf71, 0xf84) || in(0xf8d, 0xf97) || in(0xf99, 0xfbc) || in(0x1ab0, 0x1aff) || in(0x1cd0, 0x1cd2) || in(0x1cd4, 0x1ce0) || in(0x1ce2, 0x1ce8) ||
         c == 0x1ced || c == 0x1cf4 || in(0x1cf8, 0x1cf9) || in(0x1dc0, 0x1dff) || in(0x20d0, 0x20ff) || in(0x2cef, 0x2cf1) || in(0x2de0, 0x2dff) || in(0x302a, 0x302f) || in(0x3099, 0x309a) || c == 0xa66f || in(0xa674, 0xa67d) ||
         in(0xa69e, 0xa69f) || in(0xa8e0, 0xa8f1) || in(0xfe20, 0xfe2f)) return CharKind::Mark;
+    if (in(0x102b, 0x103e) || in(0x1056, 0x1059) || in(0x105e, 0x1060) || in(0x1062, 0x1064) || in(0x1067, 0x106d) || in(0x1071, 0x1074) || in(0x1082, 0x108d) || c == 0x108f ||
+        in(0x109a, 0x109d) || c == 0xa9e5 || in(0xaa7b, 0xaa7d)) return CharKind::Burmese;
     return CharKind::Plain;
 }
 
@@ -43,7 +46,7 @@ constexpr CharKind char_kind(uint32_t c) {
 inline std::string visible_text(const std::string& text, bool one_line) {
     const std::string s = utf8_repair(text);
     std::string out;
-    size_t marks = 0;
+    size_t accents = 0, marks = 0;   // on the character before: at most 3, and 8 with the Burmese signs
     enum { No, Any, ZeroWidth, Selector } joins = No;   // which joiner may follow the character before
     for (size_t i = 0; i < s.size();) {
         const unsigned char b = (unsigned char)s[i];
@@ -54,8 +57,9 @@ inline std::string visible_text(const std::string& text, bool one_line) {
         const CharKind kind = char_kind(c);
         if (kind == CharKind::Gone) continue;
         if (kind == CharKind::Joiner && (joins == No || (joins == ZeroWidth && c == 0xfe0f) || (joins == Selector && c != 0xfe0f))) continue;
-        if (kind == CharKind::Mark && ++marks > 3) continue;
-        if (kind == CharKind::Plain) marks = 0;
+        if (kind == CharKind::Mark && ++accents > 3) continue;
+        if ((kind == CharKind::Mark || kind == CharKind::Burmese) && ++marks > 8) continue;
+        if (kind == CharKind::Plain) accents = marks = 0;
         // (Latin, Greek, Cyrillic and Hebrew letters need no joiner; an emoji can have its selector and then one)
         // The signs for copyright and registered, and what a keycap begins with, are only an emoji with the selector.
         const bool sign = (c >= '0' && c <= '9') || c == '#' || c == '*' || c == 0xa9 || c == 0xae;

@@ -18,15 +18,15 @@ on:
 permissions:
   contents: read
 
-# When only the description of a pull request changed, nothing is tested again. That run must not stop one that is going on (so it has
-# a group of its own). GitHub asks the newest run for "checks" though, and a run without it blocks the merge: so its last job waits for
+# When only the description of a pull request changed, nothing is tested again. That run must not stop one that is going on (so its
+# groups are its own). GitHub asks the newest run for "checks" though, and a run without it blocks the merge: so its last job waits for
 # the full run on the same commit and gives that one's answer (tools/checks_answer.py). test_checks.py wants the same condition everywhere.
 # A new push stops the run before it, on a pull request and on develop: only the newest state is tested to the end. After a push to
 # develop the tests are picked for what that push changed, not for what a stopped run had left: a change was tested in its pull request,
 # with its commit titles and private details (never here), and every night all tests run there. On main every push is tested to the end.
-concurrency:
-  group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: true
+# Each job stops its own older one (concurrency, with a group for every job), and not the run the older run. "checks" has no group: in a
+# stopped run it still waits for a machine, to say that this run is red, and a group for the whole run would hold the new one back until
+# then. It must not be skipped there (if: "!cancelled()"): GitHub counts a skipped job as passed, and with a new title the commit is the same.
 
 env:
   # The branch this change goes to. Only ever used as "$BASE": a branch can have any name.
@@ -36,6 +36,9 @@ env:
 jobs:
   lint:
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-lint
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -67,6 +70,9 @@ jobs:
 
   linux:
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-linux
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -105,6 +111,9 @@ jobs:
 
   windows-python:      # side by side with windows-native: together they take longer than one job should
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-python
+      cancel-in-progress: true
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -133,6 +142,9 @@ jobs:
 
   windows-native:
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-native
+      cancel-in-progress: true
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -168,6 +180,9 @@ jobs:
 
   windows-install:
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-install
+      cancel-in-progress: true
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     defaults:
@@ -202,6 +217,9 @@ jobs:
 
   website:
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-website
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
