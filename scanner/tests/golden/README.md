@@ -13,6 +13,7 @@ first 12 hex digits of the binary's sha256).
 |---|---|---|---|
 | linux-3eca16cabb13.json | stable 2.0.101686 (DiscordPhoenixPatcher build) | 3eca16cabb136b755d6d1ccbb3e312e0aa5070b6d3418a464cc1ac312970fa6e | 0.16.0+8c0e837 |
 | linux-e2779f8468c8.json | stable 2.0.101989 (DiscordPhoenixPatcher build) | e2779f8468c803d68079e3d3eab37e5bf5f9c99a1d798cc6db587c1039d63a91 | 0.16.0+8c0e837 |
+| linux-7d70c30ec215.json | stable 2.0.102204 | 7d70c30ec215a367b9d26ff42e056910eb0b14a915b7a792a805abf2cc7bd14f | see below |
 | osx-x64-5514f334428d.json | stable 2.0.101989 (Discord's Intel Mac build) | 5514f334428d9c0abd88d1f89b5b00f452cf4ad736265136fe54f6bf6079f9df | see below |
 
 The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one from #247's
@@ -20,12 +21,17 @@ The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one 
 function main's corrected finder picks: the same code as on Linux. It has 22 of the Linux map's 87 symbols: the finders know
 the Linux build's code, and the Mac build is compiled differently.
 
+The map of 2.0.102204 is `cinder-scan`'s own too. It has the same symbols and fields as the one of
+2.0.101989, and the same offsets: only addresses differ. No function a symbol points at changed between
+the two builds. The row is of the binary in Discord's own package; the two above are of patched
+copies, so Discord's own 2.0.101989 has another sha256.
+
 One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
 picked the constructor's twin that takes the label as a SharedString, because it is called most often
 on that build; the runtime calls the one that takes text (its head is the same as in
 linux-3eca16cabb13.json, where the right one was picked).
 
-`theme_def_id` (0xc24) was added by hand to both, when the finder came. The scan gives it on both builds.
+`theme_def_id` (0xc24) was added by hand to the first two, when the finder came. The scan gives it on both builds.
 
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
