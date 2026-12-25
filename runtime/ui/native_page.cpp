@@ -68,9 +68,11 @@ extern char** environ;
 #include "core/safe_mode.h"
 #include "core/settings.h"
 #include "ui/native_page.h"
+#include "ui/card_colors.h"
 #include "ui/page_parts.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/text_pool.h"
 #include "ui/tree_window.h"
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
@@ -78,6 +80,8 @@ extern char** environ;
 #include "core/notify.h"
 #include "core/picked_file.h"
 #include "core/platform.h"
+#include "core/file_writer.h"
+#include "core/json_get.h"
 #include "core/utf8_text.h"
 
 bool modal_ready();                                   // ui/modal.cpp
@@ -95,6 +99,12 @@ extern std::wstring native_page_cinder_dir();   // %LOCALAPPDATA%\Cinder (core/v
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+#ifdef __APPLE__
+static bool takes_presses() { return true; }   // platform/mac/ui_inject_mac.cpp
+#else
+bool click_actions_takes_presses();                                               // ui/click_actions.cpp
+static bool takes_presses() { return click_actions_takes_presses(); }
+#endif
 bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
@@ -468,7 +478,7 @@ DWORD WINAPI backup_thread(LPVOID param) {
         if (!file.empty()) {
             std::string text;
             const std::string wrong = read_picked_file(wpath(file), kBackupFileMax, text);
-            nlohmann::json d = nlohmann::json::parse(text, nullptr, false);
+            nlohmann::json d = json_file(text);
             if (!wrong.empty()) set_backup_status(wrong + " Nothing was changed.");
             else if (!d.is_object()) set_backup_status("That file is not a settings backup.");
             else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1)
@@ -526,17 +536,21 @@ std::deque<NotifEntry> g_notifs;
 bool g_notifs_loaded = false;
 uint32_t g_notif_next = 1;
 
-std::filesystem::path notif_path() {
-    std::filesystem::path d = plat::data_dir();
-    return d.empty() ? d : d / "notification-log.json";
+const std::filesystem::path& notif_path() {   // (asked for once: it looks at the folder)
+    static const std::filesystem::path p = [] {
+        const std::filesystem::path d = plat::data_dir();
+        return d.empty() ? d : d / "notification-log.json";
+    }();
+    return p;
 }
-void notif_load_locked() {
+std::string notif_read() {
+    std::string text;
+    return !notif_path().empty() && plat::read_file(notif_path(), text) ? text : std::string();
+}
+void notif_parse_locked(const std::string& text) {
     if (g_notifs_loaded) return;
     g_notifs_loaded = true;
-    std::string text;
-    std::filesystem::path p = notif_path();
-    if (p.empty() || !plat::read_file(p, text)) return;
-    nlohmann::json a = nlohmann::json::parse(text, nullptr, false);
+    nlohmann::json a = json_file(text);
     if (!a.is_array()) return;
     for (const auto& e : a) {
         if (!e.is_object()) continue;
@@ -548,14 +562,20 @@ void notif_load_locked() {
         g_notifs.push_back(std::move(n));
     }
 }
+// At the start, on a thread of its own, so that neither Discord's UI thread nor the plugins' wait for the disk later.
+void notif_preload() {
+    const std::string text = notif_read();
+    std::lock_guard<std::mutex> lk(g_notif_mu);
+    notif_parse_locked(text);
+}
+void notif_load_locked() { if (!g_notifs_loaded) notif_parse_locked(notif_read()); }
 nlohmann::json notif_json_locked() {
     nlohmann::json a = nlohmann::json::array();
     for (const auto& n : g_notifs) a.push_back({{"title", n.title}, {"body", n.body}, {"timestamp", n.ts}, {"id", std::to_string(n.ts)}});
     return a;
 }
 void notif_save_locked() {
-    std::filesystem::path p = notif_path();
-    if (!p.empty()) plat::write_file_atomic(p, notif_json_locked().dump());
+    if (!notif_path().empty()) cinder_file_put(notif_path(), notif_json_locked().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 void notif_delete(uint32_t id) {
     std::lock_guard<std::mutex> lk(g_notif_mu);
@@ -678,6 +698,7 @@ void logv_load() {
     std::filesystem::path p = log_path();
 #ifndef __APPLE__
     // Something else is there, so nothing of it is shown (core/log_file.h).
+    cinder_log_flush();
     if (cinder_log_refused()) { p.clear(); lines.push_back("cindercore.log in Cinder's folder isn't a plain file, or can't be written, so there is no log. Move away what is there and restart Discord."); }
 #endif
     std::ifstream f(p, std::ios::binary);
@@ -702,6 +723,16 @@ void logv_load() {
     std::lock_guard<std::mutex> lk(g_logv_mu);
     g_logv = std::move(lines);
     g_logv_bottom = 4;
+}
+// Up to 512 KB of a file: read on a thread of its own, and shown when it is there.
+void logv_load_soon() {
+    plat::start_thread(256 << 10, [] {
+        logv_load();
+#ifdef _WIN32
+        modal_refresh_soon();
+#endif
+        native_page_request_redraw();
+    });
 }
 std::vector<std::string> logv_snapshot() {
     std::lock_guard<std::mutex> lk(g_logv_mu);
@@ -812,6 +843,8 @@ void relaunch_now() {
     CloseHandle(pi.hProcess);
     vp_log("settings: relaunch via the patched Discord.exe, pid %lu waits for %lu", pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
+    cinder_files_flush();
+    cinder_log_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)
     std::string app = relaunch_app();
@@ -825,6 +858,8 @@ void relaunch_now() {
     }
     vp_log("settings: relaunch via open -n");
     cinder_settings_flush();
+    cinder_files_flush();
+    cinder_log_flush();
     _exit(0);
 #else
     const char* launcher = getenv("CINDER_LAUNCHER");
@@ -834,6 +869,8 @@ void relaunch_now() {
     }
     vp_log("settings: relaunch via the launcher");
     cinder_settings_flush();
+    cinder_files_flush();
+    cinder_log_flush();
     _exit(0);
 #endif
 }
@@ -868,7 +905,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         return;
     case K_MODAL:   // opt: ModalId; plugin: the credit for M_CREDIT
         if (opt_of(a) == M_CREDIT) { open_credit(plugin_of(a)); return; }
-        if (opt_of(a) == M_LOGS) logv_load();
+        if (opt_of(a) == M_LOGS) logv_load_soon();
         modal_request_open(opt_of(a) == M_NOTIFS ? std::string(kNotifModal) : std::string(kLogsModal));
         return;
     case K_MODAL_CLOSE:
@@ -884,8 +921,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         redraw_after_change(app);
         return;
     case K_LOG_REFRESH:
-        logv_load();
-        redraw_after_change(app);
+        logv_load_soon();
         return;
     case K_LOG_COPY: {
         std::string all;
@@ -945,8 +981,6 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     }
     if (kind_of(a) == K_THEME_RELOAD) {
         themes_reload();
-        themes_apply(app);
-        native_page_request_redraw();
         return;
     }
     size_t pi = plugin_of(a);
@@ -957,25 +991,22 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
         if (opt_of(a) == 2) dir = themes_dir();
-        if (opt_of(a) == 3) dir = log_path().wstring();
-        else CreateDirectoryW(dir.c_str(), nullptr);
-        // Off the UI thread: Explorer can take a moment to answer.
-        wchar_t* copy = _wcsdup(dir.c_str());
-        HANDLE t = CreateThread(nullptr, 0, [](LPVOID d) -> DWORD {
+        const bool folder = opt_of(a) != 3;
+        if (!folder) dir = log_path().wstring();
+        // Off the UI thread: the disk and Explorer can take a moment to answer.
+        plat::start_thread(256 << 10, [dir, folder] {
+            if (folder) CreateDirectoryW(dir.c_str(), nullptr);
 #ifdef _WIN32
-            ShellExecuteW(nullptr, L"open", (wchar_t*)d, nullptr, nullptr, SW_SHOWNORMAL);
+            ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
             std::string why;
             std::error_code ec;
-            if (!os_open_path((wchar_t*)d, why)) {
+            if (!os_open_path(dir, why)) {
                 vp_log("settings: a folder could not be opened: %s", why.c_str());
-                tell_user((std::filesystem::is_directory(wpath((wchar_t*)d), ec) ? "Couldn't open the folder: " : "Couldn't open the file: ") + why);
+                tell_user((std::filesystem::is_directory(wpath(dir), ec) ? "Couldn't open the folder: " : "Couldn't open the file: ") + why);
             }
 #endif
-            free(d);
-            return 0;
-        }, copy, 0, nullptr);
-        if (t) CloseHandle(t); else free(copy);
+        });
         return;
     }
 #elif defined(__APPLE__)
@@ -1058,6 +1089,10 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void* app) {
 constexpr size_t kTextColor = 0x88, kFontWeight = 0x30, kFontSize = 0x38, kPadding = 0x198, kMargin = 0x218,
                  kWidth = 0x1e8, kHeight = 0x1f0, kBackground = 0x150, kRadius = 0x130, kJustify = 0x27c,
                  kAlignItems = 0x279, kCursor = 0x27d, kOverflowX = 0x270, kOverflowY = 0x271, kMaxHeight = 0x210;
+// text_align: Option<TextAlign> (Left 0, Center 1, Right 2; 0xff = None). A box that centres its children centres a text as a
+// whole; the lines of one that wraps start at its left edge without this. Discord's own setter writes the same byte. Read in
+// four Linux builds, not yet on Windows and macOS: only written on Linux.
+[[maybe_unused]] constexpr size_t kTextAlign = 0xce;
 // position: Option<Position> (taffy: Relative 0, Absolute 1; 2 = None); inset: Edges<Option<Length>>
 // top, right, bottom, left (unset sides keep their None). Found by native_page_wrap_bottom's test:
 // an absolute box with right/bottom/left 0 spans its parent's width at the bottom.
@@ -2164,31 +2199,38 @@ std::string path_text(const std::filesystem::path& p) {
 #endif
 }
 
+enum : uint8_t { AR_LINK = 5, AR_BUTTON = 18 };   // accesskit's roles
+void spoken_as(DivBuf& d, uint8_t role, const std::string& eid, const std::string& label);   // (below: for screen readers)
+
+// A name that is clicked, inside a line of text: a link in the text's own size. Where text takes no press listener (Windows
+// ARM64, and builds whose listeners weren't found) it is one of Phoenix's grey buttons, which bring their own background:
+// the ghost ones have the theme's colour for text, which on a dark theme is pale on Cinder's orange card.
+void text_link(DivBuf& row, uint64_t link, const char* text, float weight, uint32_t color, uint32_t hover, const std::string& id, uint64_t act) {
+    if (!takes_presses()) {
+        add_button(row, pooled(id), text, act, {BV_SECONDARY, BS_SMALL, -1});
+        return;
+    }
+    DivBuf d;
+    column(d, 0);
+    add_text(d, text);
+    st_text(d, 14, weight, g_link_hover.load() == (int64_t)link ? hover : color);
+    ui_inject_add_press(d.b, kPressTag | link);
+    ui_inject_add_hover(d.b, kPressTag | link);
+    if (uint8_t* S = style_of(d)) S[kCursor] = 5;   // pointer
+    spoken_as(d, AR_LINK, id, text);
+    add_div(row, d);
+}
+
 // "Made with ♥ by Inimi, nathan, Ray and SoulThread": each name opens that person's card.
 void credits_line(DivBuf& parent, uint32_t text) {
     DivBuf row;
     hrow(row, 0);
     add_label(row, "Made with \xe2\x99\xa5 by ", 14, 0, text);
-    int64_t hover = g_link_hover.load();
     for (size_t i = 0; i < kCreditCount; i++) {
         if (i) add_label(row, i + 1 == kCreditCount ? " and " : ", ", 14, 0, text);
-#if defined(__linux__) || defined(_M_ARM64)
-        // Phoenix's ghost button instead: plain text gets no press listener on Linux (none was
-        // checked there) or on Windows ARM64 (click_actions isn't installed there yet).
-        add_button(row, pooled(std::string("cinder-credit-") + kCredits[i].name), kCredits[i].name,
-                   action(K_MODAL, i, M_CREDIT), {BV_GHOST, BS_SMALL, -1});
-#else
-        DivBuf link;
-        column(link, 0);
-        add_text(link, kCredits[i].name);
-        st_text(link, 14, 700, hover == (int64_t)i ? 0x05254fff : 0x0b4fa8ff);   // link blue, darker under the mouse
-        ui_inject_add_press(link.b, kPressTag | i);
-        ui_inject_add_hover(link.b, kPressTag | i);
-        if (uint8_t* S = style_of(link)) S[kCursor] = 5;   // pointer
-        add_div(row, link);
-#endif
+        text_link(row, i, kCredits[i].name, 700, card::kLink, card::kLinkHover,
+                  "cinder-credit-" + std::to_string(i), action(K_MODAL, i, M_CREDIT));
     }
-    (void)hover;   // (Linux and Windows ARM64: the button shows it)
     add_div(parent, row);
 }
 
@@ -2341,8 +2383,8 @@ void credit_modal(DivBuf& root, size_t i) {
         st_no_shrink(disc);
         st_width(disc, 56, false);
         if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); S[kJustify] = 4; }
-        st_box(disc, 0xf6a874ff, 28, -1, -1);
-        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, 0x1b0d05ff);
+        st_box(disc, card::kBack, 28, -1, -1);
+        add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
         add_div(row, disc);
         stack(who, 2);
         st_grow(who);
@@ -2356,14 +2398,14 @@ void credit_modal(DivBuf& root, size_t i) {
 void cinder_banner(DivBuf& root) {
     DivBuf box, main;
     hrow(box, 16);
-    st_box(box, 0xf6a874ff, 8, 16, 24);
+    st_box(box, card::kBack, 8, 16, 24);
     stack(main, 8);
     st_grow(main);
-    add_label(main, "Thanks for using Cinder!", 17, 700, 0x1b0d05ff);
+    add_label(main, "Thanks for using Cinder!", 17, 700, card::kTitle);
     add_label(main, "Cinder brings Vencord's plugins to Discord's new desktop app. It's free and open source: if something breaks or you have an idea, the code and the issues are on GitHub (View Source Code below).",
-              14, 0, 0x2a1609ff);
+              14, 0, card::kText);
     space(main, 4);
-    credits_line(main, 0x2a1609ff);
+    credits_line(main, card::kText);
     add_div(box, main);
     cinder_mark(box);
     add_div(root, box);
@@ -2510,33 +2552,18 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
         for (const char* n : p.authors) names += (names.empty() ? "" : ", ") + std::string(n);
         add_label(parent, pooled(plugin_notes::short_text(names, 200, 1)), 14, 0, g_look.muted);
     }
-    const int64_t hover = g_link_hover.load();
     for (size_t at = 0, n; links && (n = authors_on_line(p.authors, at, 60)); at += n) {
         DivBuf row;
         hrow(row, 0);
         for (size_t k = at; k < at + n; k++) {
             const uint64_t link = p.author_ids[k] ? author_link(i, k) : 0;
             if (!link) add_label(row, p.authors[k], 14, 0, g_look.muted);
-            else {
-#if defined(__linux__) || defined(_M_ARM64)
-                // (as credits_line: a button where plain text gets no press listener)
-                add_button(row, pooled("cinder-author-" + std::to_string(i) + "-" + std::to_string(k)), p.authors[k], action(K_AUTHOR, i, k), {BV_GHOST, BS_SMALL, -1});
-#else
-                DivBuf name;
-                column(name, 0);
-                add_text(name, p.authors[k]);
-                st_text(name, 14, 600, hover == (int64_t)link ? g_look.text : themes_token(g_app, "text-link", 0x76aff6ff));
-                ui_inject_add_press(name.b, kPressTag | link);
-                ui_inject_add_hover(name.b, kPressTag | link);
-                if (uint8_t* S = style_of(name)) S[kCursor] = 5;   // pointer
-                add_div(row, name);
-#endif
-            }
+            else text_link(row, link, p.authors[k], 600, themes_token(g_app, "text-link", 0x76aff6ff), g_look.text,
+                           "cinder-author-" + std::to_string(i) + "-" + std::to_string(k), action(K_AUTHOR, i, k));
             if (k + 1 < p.authors.size()) add_label(row, ", ", 14, 0, g_look.muted);
         }
         add_div(parent, row);
     }
-    (void)hover;   // (Linux and Windows ARM64: the button shows it)
     if (p.more_authors) add_label(parent, pooled("and " + std::to_string(p.more_authors) + " more"), 14, 0, g_look.muted);
     if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
@@ -3163,6 +3190,7 @@ bool native_page_init(uint8_t* exe) {
 #else
     vp_log("native page: ready");   // Linux redraws through modal_redraw_request
 #endif
+    plat::start_thread(512 << 10, notif_preload);
     g_ready = true;
     return true;
 }
@@ -3230,6 +3258,7 @@ bool native_page_init(uint8_t* exe) {
     read_button_styles();
     if (!button_styles()) vp_log("native page: button style fields not in the map, text buttons");
     vp_log("native page: ready (redraw %s)", mac_redraw_init() ? "through App::notify" : "off: ui_app_notify not found");
+    plat::start_thread(512 << 10, notif_preload);
     g_ready = true;
     return true;
 }
@@ -3467,7 +3496,7 @@ void cinder_notif_log_add(const std::string& json, int limit) {
 std::string cinder_notif_log_json() {
     std::lock_guard<std::mutex> lk(g_notif_mu);
     notif_load_locked();
-    return notif_json_locked().dump();
+    return notif_json_locked().dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 // A press or hover on one of the settings pages' own text links (ui/ui_inject.cpp, macOS
@@ -3596,18 +3625,14 @@ void native_page_request_page_redraw() {
 // built from the same Div functions as the pages.
 namespace {
 
-size_t g_tree_strings = 0;
+TextPool g_tree_texts{16 << 20};
 const char* tree_text(const std::string& s) {
-    // Every distinct text is kept for the session (Phoenix holds &'static str); a plugin that
-    // renders ever-changing text stops getting new text past the cap instead of growing forever.
-    if (g_tree_strings > 20000) return "";
-    size_t before = g_pool_keys.size();
-    const char* p = pooled(s);
-    if (g_pool_keys.size() != before) g_tree_strings++;
-    return p;
+    if (const char* p = g_tree_texts.get(s)) return p;
+    static bool said = false;
+    if (!said) vp_log("native page: plugins have shown so many different texts that new ones stay empty until Discord is restarted");
+    said = true;
+    return "";
 }
-
-enum : uint8_t { AR_LINK = 5, AR_BUTTON = 18 };   // accesskit's roles
 
 // What a screen reader is told about an element that is clicked: its role (above) and its name; without a name the text in
 // it counts. Phoenix makes an accessibility node only of an element with an id, which has to be this
@@ -3799,7 +3824,13 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
         put_hsla(S + kBackground + 8, bg);
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
-    if (st.value("center", 0)) { S[kJustify] = 4; S[kAlignItems] = 4; }
+    if (st.value("center", 0)) {
+        S[kJustify] = 4;
+        S[kAlignItems] = 4;
+#ifdef __linux__
+        if (S[kTextAlign] == 0xff) S[kTextAlign] = 1;   // only over the "none" a new Div has there
+#endif
+    }
     // taffy's enums: JustifyContent start 0, end 1, flex-start 2, flex-end 3, center 4, stretch 5,
     // space-between 6, space-evenly 7, space-around 8; AlignItems ... center 4, baseline 5, stretch 6.
     float jv, av;

@@ -16,6 +16,8 @@ void vp_log(const char* fmt, ...) {
     g_log += line;
     g_log += '\n';
 }
+static size_t g_on_disk = 0;   // how much of it was flushed
+void cinder_log_flush() { g_on_disk = g_log.size(); }
 static int g_checks = 0, g_fail = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("line %d: %s\n%s", __LINE__, #c, g_log.c_str()); } } while (0)
 static bool has(const std::string& s) { return g_log.find(s) != std::string::npos; }
@@ -81,6 +83,7 @@ int main() {
         for (uint64_t how : {0, 1, 8}) {
             report(code, data[24], how, data[25], c);
             CHECK(has("crash? exception") && has("not readable"));
+            CHECK(g_on_disk == g_log.size());   // Discord may be gone right after
             bool any = false;
             for (uint64_t v : data) any |= leaks(v);
             CHECK(!any);
