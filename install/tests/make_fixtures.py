@@ -22,7 +22,7 @@ On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -142,7 +142,8 @@ def main(out=None):
         url, sha, size = pins[PINNED]
         compat[osarch] = {"pin": PINNED, "builds": {
             PINNED: {"status": "partial" if osarch.startswith("windows") else "ok", "cinder": "0.8.0",
-                     "gate": False, "url": url, "sha256": sha, "size": size}}}
+                     "gate": False, "url": url, "sha256": sha, "size": size,
+                     **({"built": int(time.time()) - 86400} if osarch.startswith("linux") else {})}}}   # (Discord stops a build after 14 days)
         if osarch.startswith("windows"):
             del compat[osarch]["builds"][PINNED]["gate"]   # not known, as in install/compat.json
             compat[osarch]["builds"]["2.0.101321"] = {"status": "ok", "cinder": "0.1.0", "gate": True}

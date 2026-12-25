@@ -1,5 +1,5 @@
 """Which addresses a Discord package may come from: install.ps1, install.sh, install/make_manifest.py,
-tools/discord_manifests.py and tools/fetch_phoenix.py have to agree. The two scripts' own functions are cut out and
+tools/discord_manifests.py, tools/fetch_phoenix.py and patcher/linux_discord.py have to agree. The two scripts' own functions are cut out and
 run with addresses as text; nothing is asked or downloaded.  python -m pytest tools/test_package_address.py"""
 import hashlib
 import json
@@ -13,9 +13,10 @@ import sys
 import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [os.path.join(REPO, "install"), os.path.join(REPO, "tools")]
+sys.path[:0] = [os.path.join(REPO, "install"), os.path.join(REPO, "tools"), os.path.join(REPO, "patcher")]
 import discord_manifests as dm  # noqa: E402
 import fetch_phoenix  # noqa: E402
+import linux_discord  # noqa: E402
 import make_manifest  # noqa: E402
 from test_discord_manifests import Web  # noqa: E402
 
@@ -84,7 +85,8 @@ def run_sh(script):
 
 
 def test_python():
-    for rule in (lambda u: dm.allowed(u, dm.PACKAGE_URL), fetch_phoenix.allowed, lambda u: bool(make_manifest.DISCORD_URL_RE.fullmatch(u))):
+    for rule in (lambda u: dm.allowed(u, dm.PACKAGE_URL), fetch_phoenix.allowed, lambda u: bool(make_manifest.DISCORD_URL_RE.fullmatch(u)),
+                 lambda u: bool(linux_discord.PACKAGE.fullmatch(u))):
         assert not wrong([rule(u) for u in GOOD + BAD])
 
 

@@ -30,9 +30,7 @@ CinderFaultGuard::~CinderFaultGuard() { t_guard = prev; }
 // Handlers others install for the fault signals (Rust's stack-overflow handler, the crash
 // reporter) are kept here and run when a fault is not inside a __try: sigaction() below is the
 // one every library in the process calls, since the runtime is preloaded.
-// SIGABRT is no fault that a __try could catch: it is here for what has to be done before the process ends (an exception
-// that nothing caught, a Rust panic that may not unwind, a damaged heap).
-static const int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+static const int kFaults[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE};
 static struct sigaction g_chained[NSIG];
 static bool g_chained_set[NSIG];
 static std::atomic<bool> g_installed{false};
@@ -41,37 +39,51 @@ static sigaction_fn real_sigaction() {
     static sigaction_fn f = (sigaction_fn)dlsym(RTLD_NEXT, "sigaction");
     return f;
 }
+static bool is_fault(int sig) { for (int s : kFaults) if (s == sig) return true; return false; }
+static bool is_ours(int sig) { return is_fault(sig) || sig == SIGABRT; }
+
+void (*cinder_unguarded_fault)(int, const siginfo_t*, const void*) = nullptr;   // platform/linux/crash_trace.cpp
+
 static void (*g_before_crash)() = nullptr;
 static std::atomic_flag g_crashing = ATOMIC_FLAG_INIT;   // a fault in fn itself must not call it again
 void cinder_before_crash(void (*fn)()) { g_before_crash = fn; }
-static bool is_fault(int sig) { for (int s : kFaults) if (s == sig) return true; return false; }
 
-static void on_fault(int sig, siginfo_t* info, void* ctx) {
-    if (CinderFaultGuard* g = t_guard; g && sig != SIGABRT) {
-        t_fault_code = sig == SIGSEGV || sig == SIGBUS ? EXCEPTION_ACCESS_VIOLATION : (DWORD)sig;
-        t_guard = g->prev;   // the frames between here and the guard are left without unwinding
-        siglongjmp(g->env, 1);
-    }
+// Not a guard's: written to the log (after the lines that still waited for it), then to whoever handled it before.
+static void pass_on(int sig, siginfo_t* info, void* ctx) {
     if (g_before_crash && !g_crashing.test_and_set()) {
         g_before_crash();
         g_crashing.clear();
     }
+    if (auto* trace = __atomic_load_n(&cinder_unguarded_fault, __ATOMIC_ACQUIRE)) trace(sig, info, ctx);
     const struct sigaction& c = g_chained[sig];
     if (g_chained_set[sig] && (c.sa_flags & SA_SIGINFO) && c.sa_sigaction) { c.sa_sigaction(sig, info, ctx); return; }
     if (g_chained_set[sig] && c.sa_handler != SIG_DFL && c.sa_handler != SIG_IGN) { c.sa_handler(sig); return; }
     // Nobody else handles it: default action. Returning re-runs the faulting instruction, which
-    // now kills the process the normal way (core dump, crash handler process sees it).
+    // now kills the process the normal way (core dump, crash handler process sees it). There is none
+    // to run again for one that was sent (si_code <= 0), an abort among them.
     struct sigaction d = {};
     d.sa_handler = SIG_DFL;
     real_sigaction()(sig, &d, nullptr);
-    if (sig == SIGFPE || sig == SIGILL || sig == SIGABRT) raise(sig);
+    if (sig == SIGFPE || sig == SIGILL || info->si_code <= 0) raise(sig);
+}
+
+// A Rust panic that can't go on, std::terminate, glibc's word on a broken heap. Never a guard's: nothing goes on after it.
+static void on_abort(int sig, siginfo_t* info, void* ctx) { pass_on(sig, info, ctx); }
+
+static void on_fault(int sig, siginfo_t* info, void* ctx) {
+    if (CinderFaultGuard* g = t_guard) {
+        t_fault_code = sig == SIGSEGV || sig == SIGBUS ? EXCEPTION_ACCESS_VIOLATION : (DWORD)sig;
+        t_guard = g->prev;   // the frames between here and the guard are left without unwinding
+        siglongjmp(g->env, 1);
+    }
+    pass_on(sig, info, ctx);
 }
 
 void cinder_fault_handler_install() {
     if (g_installed.exchange(true)) return;
-    for (int s : kFaults) {
+    for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) {
         struct sigaction a = {}, old = {};
-        a.sa_sigaction = on_fault;
+        a.sa_sigaction = s == SIGABRT ? on_abort : on_fault;
         a.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
         sigemptyset(&a.sa_mask);
         if (real_sigaction()(s, &a, &old) == 0 && old.sa_handler != SIG_DFL) {
@@ -84,7 +96,7 @@ void cinder_fault_handler_install() {
 // Interposed: a library installing a fault handler after us is chained behind ours instead of
 // replacing it. Asked for the current one, it sees its own (or the default), never ours.
 extern "C" __attribute__((visibility("default"))) int sigaction(int sig, const struct sigaction* act, struct sigaction* old) {
-    if (!g_installed || sig <= 0 || sig >= NSIG || !is_fault(sig)) return real_sigaction()(sig, act, old);
+    if (!g_installed || sig <= 0 || sig >= NSIG || !is_ours(sig)) return real_sigaction()(sig, act, old);
     if (old) {
         if (g_chained_set[sig]) *old = g_chained[sig];
         else { memset(old, 0, sizeof *old); old->sa_handler = SIG_DFL; }
@@ -97,7 +109,7 @@ extern "C" __attribute__((visibility("default"))) int sigaction(int sig, const s
 }
 
 extern "C" __attribute__((visibility("default"))) sighandler_t signal(int sig, sighandler_t h) {
-    if (!g_installed || sig <= 0 || sig >= NSIG || !is_fault(sig)) {
+    if (!g_installed || sig <= 0 || sig >= NSIG || !is_ours(sig)) {
         struct sigaction a = {}, old = {};
         a.sa_handler = h;
         sigemptyset(&a.sa_mask);

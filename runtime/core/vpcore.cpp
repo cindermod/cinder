@@ -105,8 +105,12 @@ static void open_log(const std::wstring& dir, CinderLogUse use) {
         cinder_before_crash(cinder_log_flush);
 #endif
         log_q().open(log_write);
+        // The process ends the normal way. Not a destructor: on Linux none runs then (platform/linux/exit.cpp).
 #ifdef _WIN32
+        atexit([] { log_q().finish(0); });   // the log's thread is gone by then: nothing to wait for
         log_q().start();   // (Linux: cinder_linux_start_main)
+#else
+        atexit([] { log_q().finish(); });
 #endif
     }
     log_start();
@@ -126,16 +130,9 @@ void vp_log(const char* fmt, ...) {
     log_q().add(at, strlen(at), line, len);
 }
 void cinder_log_flush() { if (g_log) log_q().flush(); }
-// The process ends the normal way. On Windows the log's thread is gone by now, so nothing is waited for.
-static struct LogEnd {
-    ~LogEnd() {
-#ifdef _WIN32
-        log_q().finish(0);
-#else
-        log_q().finish();
+#ifndef _WIN32
+int cinder_log_fd() { return g_log_fd; }   // for platform/linux/crash_trace.cpp, which can't use stdio
 #endif
-    }
-} g_log_end;
 
 #ifdef _WIN32
 static std::wstring module_dir(HMODULE m) {
@@ -641,8 +638,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #else
         cinder_broken_apply(dir);   // (the constructor loaded the map)
 #ifndef __APPLE__
-        // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
-        if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
+        // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
+        // filtered) and what it receives. Every plugin is compiled below, and a READY that came before the hook
+        // would be lost to them until the next session. (The conditions are those for every hook, below.)
+        if (g_map_early && g_crash_off) {
+            const MH_STATUS st = MH_Initialize();   // (something hooked even earlier can have done it)
+            g_mh_ready = st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED;
+            if (g_mh_ready) gateway_hooks(exe);
+        }
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
@@ -693,7 +696,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_js_start();
     return 0;
 #endif
-    gateway_hooks(exe);   // first (Windows: in early_hooks already)
+    gateway_hooks(exe);   // first (normally in already: above, and in early_hooks on Windows)
     // Everything else in one batch (core/hook_batch.h), written before the plugins start.
     const uint64_t t_rest = plat::now_ms();
     cinder_hooks_begin("Cinder");

@@ -81,6 +81,7 @@ def child(c):
     cinder.log.setLevel(logging.INFO)
     cinder.setup_logging = lambda: None
     cinder.SETTLE_SECS = c.get("settle", cinder.SETTLE_SECS)
+    cinder.CONFIRM_SECS = 0         # (how long a start waits for a Discord without Cinder)
     cinder.SHOW_SECS = 2            # (the made-up Discord has no window)
     if c.get("slow_start"):         # Windows checks the new file
         start = cinder.start_detached
