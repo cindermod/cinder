@@ -1,0 +1,350 @@
+"""Replace: the user's usual Discord icon opens Cinder again after the regular Discord wrote it anew, and what is not Cinder's to
+change stays. The shortcuts are small text files that hold their target; only the last test writes a real one, in its own folder."""
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "launcher"), str(ROOT / "patcher"), str(ROOT / "patcher/tests")]
+import cinder  # noqa: E402
+import faults  # noqa: E402
+
+DISCORD = r"C:\Users\u\AppData\Local\Discord"
+ICON = DISCORD + r"\app.ico,0"
+
+
+class Pc:
+    """A Replace install that took over n icons, all of which open Cinder."""
+    def __init__(self, home, n=1):
+        self.home, self.reads, self.writes, self.meanwhile = home, [], [], lambda: None
+        self.exe = str(home / "Cinder/app/Cinder.exe")
+        os.makedirs(os.path.dirname(self.exe))
+        self.icons = [home / f"menu{i}/Discord.lnk" for i in range(n)]
+        self.backups = [home / f"Cinder/takeover/shortcut-{i + 1}.lnk" for i in range(n)]
+        self.record = {"mode": "Replace", "takeover": [{"kind": "protocol"}] + [
+            {"kind": "shortcut", "path": str(p), "backup": str(b)} for p, b in zip(self.icons, self.backups)]}
+        for p in self.icons:
+            p.parent.mkdir()
+            p.write_text(self.exe)
+        cinder._LNK_RETRY.clear()
+
+    def read(self, path):
+        self.reads.append(path)
+        target = Path(path).read_text()
+        self.meanwhile()
+        return {"target": target, "args": "", "icon": ICON}
+
+    def write(self, path, target, workdir, icon):
+        self.writes.append((path, target, workdir, icon))
+        Path(path).write_text(target)
+
+    def look(self, **how):
+        how = {"read": self.read, "write": self.write, "state_path": str(self.home / "launcher-state.json"), **how}
+        return cinder.retake_shortcuts(lambda: self.record, self.exe, [DISCORD], **how)
+
+    def saved(self):
+        folder = self.home / "Cinder/takeover"
+        return {p.name: p.read_text() for p in folder.iterdir()} if folder.exists() else {}
+
+
+@pytest.fixture
+def pc(tmp_path):
+    return Pc(tmp_path)
+
+
+@pytest.mark.parametrize("target", [r"\Discord.exe", r"\Update.exe", r"\app-1.0.9\Discord.exe"])
+def test_the_usual_icon_opens_cinder_again(tmp_path, target):
+    pc = Pc(tmp_path, 2)
+    assert pc.look() == []                      # (first look: both open Cinder)
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + target)
+    assert pc.look() == [str(icon)] and icon.read_text() == pc.exe
+    assert pc.writes == [(str(icon), pc.exe, os.path.dirname(pc.exe), ICON)]      # Discord's icon stays
+    assert pc.saved() == {"shortcut-1.lnk": DISCORD + target}
+    pc.reads.clear()
+    assert pc.look() == [] and pc.reads == [str(icon)]      # what Cinder wrote is read once and noted
+    pc.reads.clear()
+    assert pc.look() == [] and pc.reads == []               # then only a changed file is
+
+
+def test_the_users_original_is_never_replaced(pc):
+    pc.backups[0].parent.mkdir()
+    pc.backups[0].write_text("the user's own")
+    for version in ("one", "two", "one"):
+        pc.icons[0].write_text(DISCORD + rf"\{version}\Discord.exe")
+        assert pc.look() and pc.icons[0].read_text() == pc.exe
+    assert pc.saved() == {"shortcut-1.lnk": "the user's own", "shortcut-1.lnk.kept-1": DISCORD + r"\one\Discord.exe",
+                          "shortcut-1.lnk.kept-2": DISCORD + r"\two\Discord.exe"}
+
+
+@pytest.mark.parametrize("target", [r"C:\Games\Other.exe", DISCORD + r"PTB\Update.exe"])
+def test_an_icon_that_points_somewhere_else_stays(pc, target):
+    pc.icons[0].write_text(target)
+    assert pc.look() == [] and pc.icons[0].read_text() == target and not pc.writes and not pc.saved()
+
+
+def test_with_alongside_and_without_an_icon_nothing_is_written(pc):
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    replace, pc.record = pc.record, dict(pc.record, mode="Alongside")
+    assert pc.look() == [] and not pc.reads
+    pc.record = replace
+    pc.icons[0].unlink()
+    assert pc.look() == [] and not pc.writes and not pc.icons[0].exists()
+
+
+@pytest.mark.parametrize("record", [{}, {"mode": "Replace"}, {"mode": "Replace", "takeover": None}, {"mode": "Replace", "takeover": 3},
+                                    {"mode": "Replace", "takeover": [None, 3, {"kind": "shortcut"}, {"kind": "shortcut", "path": "x", "backup": ""}]}])
+def test_an_odd_record_names_no_icon(pc, record):
+    pc.record = record
+    assert pc.look() == [] and not pc.reads
+
+
+@pytest.mark.parametrize("change", ["uninstalled", "alongside", "not named any more", "an install began", "the user changed it", "it is gone"])
+@pytest.mark.parametrize("when", ["while it is read", "while it is saved"])
+def test_what_changed_meanwhile_counts(pc, monkeypatch, change, when):
+    """Right before it writes, Cinder looks again: an uninstall, the installer or the user can have been quicker."""
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + r"\Discord.exe")
+
+    def happens():
+        if change == "uninstalled":
+            pc.record = {}
+        elif change == "alongside":
+            pc.record = dict(pc.record, mode="Alongside")
+        elif change == "not named any more":
+            pc.record = dict(pc.record, takeover=[])
+        elif change == "an install began":
+            Path(pc.exe).with_name("install-unfinished").write_text("")
+        elif change == "the user changed it":
+            icon.write_text(r"C:\Games\Other.exe")
+        else:
+            icon.unlink()
+    keep = cinder.keep.keep
+    if when == "while it is read":
+        pc.meanwhile = happens
+    else:
+        monkeypatch.setattr(cinder.keep, "keep", lambda *a: (keep(*a), happens())[0])
+    assert pc.look() == [] and not pc.writes
+    assert (icon.read_text() if icon.exists() else None) == {
+        "the user changed it": r"C:\Games\Other.exe", "it is gone": None}.get(change, DISCORD + r"\Discord.exe")
+    if when == "while it is read":
+        assert not pc.saved()
+
+
+def test_while_an_install_is_unfinished_the_icon_waits_for_it(pc):
+    mark = Path(pc.exe).with_name("install-unfinished")
+    mark.write_text("")
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    assert pc.look() == [] and not pc.writes and not pc.saved()
+    mark.rename(mark.with_name("done"))
+    assert pc.look() == [str(pc.icons[0])]
+
+
+def test_two_cinders_at_once_leave_one_good_icon(pc):
+    """The second one read the icon before the first one wrote it: it doesn't take Cinder's icon for Discord's."""
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    first = []
+
+    def other():
+        pc.meanwhile = lambda: None
+        first.extend(pc.look())
+    pc.meanwhile = other
+    assert pc.look() == [] and first == [str(pc.icons[0])]
+    assert len(pc.writes) == 1 and pc.icons[0].read_text() == pc.exe and pc.saved() == {"shortcut-1.lnk": DISCORD + r"\Discord.exe"}
+
+
+def test_two_cinders_side_by_side(pc):
+    """Both have read Discord's icon before either writes. One of them can fail; the icon still opens Cinder, and Discord's is saved whole."""
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    both, went_wrong = threading.Barrier(2, timeout=20), []
+    pc.meanwhile = both.wait
+
+    def one():
+        try:
+            pc.look()
+        except Exception as e:
+            went_wrong.append(e)
+    threads = [threading.Thread(target=one) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    pc.meanwhile = lambda: None
+    cinder._LNK_RETRY.clear()
+    pc.look()
+    assert not went_wrong and pc.icons[0].read_text() == pc.exe
+    assert pc.saved()["shortcut-1.lnk"] == DISCORD + r"\Discord.exe"
+
+
+def test_one_that_cannot_be_saved_is_left_alone(pc, monkeypatch):
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    with monkeypatch.context() as m:
+        m.setattr(cinder.keep, "keep", full)
+        assert pc.look() == [] and pc.icons[0].read_text() == DISCORD + r"\Discord.exe"
+    cinder._LNK_RETRY.clear()
+    assert pc.look() == [str(pc.icons[0])]
+
+
+@pytest.mark.parametrize("info", [None, {"target": "", "args": "", "icon": ""}])
+def test_one_that_cannot_be_read_is_looked_at_again_later(pc, info):
+    pc.icons[0].write_text(DISCORD + r"\Update.exe")
+    reads = []
+
+    def read(path):
+        reads.append(path)
+        return info
+    for t in (1000, 1060, 1300, 1400):
+        assert pc.look(read=read, now=t) == []
+    assert len(reads) == 2                      # at 1000 and 1300, then not before 1540
+    assert pc.look(now=1600) == [str(pc.icons[0])]
+
+
+def test_a_changed_file_is_tried_at_once(pc):
+    pc.icons[0].write_text("half")
+    assert pc.look(read=lambda path: None, now=1000) == []
+    pc.icons[0].write_text(DISCORD + r"\Update.exe")
+    assert pc.look(now=1001) == [str(pc.icons[0])]
+
+
+def test_one_that_cannot_be_written_is_not_tried_every_round(pc):
+    def locked(*a):
+        raise subprocess.CalledProcessError(1, "powershell")
+    pc.icons[0].write_text(DISCORD + r"\Update.exe")
+    for t in (1000, 1060, 1100, 1300, 1400):
+        assert pc.look(write=locked, now=t) == []
+    assert len(pc.reads) == 2 and str(pc.icons[0]) not in cinder.load_state(str(pc.home / "launcher-state.json")).get("shortcuts", {})
+
+
+def test_without_a_change_nothing_is_saved(pc, monkeypatch):
+    pc.look()
+    monkeypatch.setattr(cinder, "update_state", lambda *a: pytest.fail("the state was written"))
+    assert pc.look() == []
+
+
+def test_whatever_step_fails_once(tmp_path):
+    """The user's original stays as it is, Discord's file is there whole or saved, and a later look finishes."""
+    for mode in faults.MODES:
+        for n in range(1, 200):
+            home = tmp_path / f"{mode}-{n}"
+            home.mkdir()
+            pc = Pc(home)
+            pc.backups[0].parent.mkdir()
+            pc.backups[0].write_text("the user's own")
+            pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+            done = []
+            with faults.Faults(str(home), n, mode) as f:
+                try:
+                    done = pc.look()
+                except OSError:
+                    pass
+            if len(f.steps) < n:
+                break
+            where = f"{mode}, step {n}: {f.steps[n - 1]}"
+            saved = [text for name, text in pc.saved().items() if not name.endswith(cinder.keep.PART)]
+            assert pc.backups[0].read_text() == "the user's own", where
+            assert DISCORD + r"\Discord.exe" in [pc.icons[0].read_text(), *saved], where
+            assert not done or pc.icons[0].read_text() == pc.exe, where
+            cinder._LNK_RETRY.clear()
+            if pc.icons[0].read_text() == DISCORD + r"\Discord.exe":
+                assert pc.look() == [str(pc.icons[0])], where
+        assert 5 < n < 199, n
+
+
+# ---- when it looks
+
+@pytest.fixture
+def start(tmp_path, monkeypatch):
+    """main() with the regular Discord open. did: what happened, in order."""
+    p = SimpleNamespace(did=[], open=True)
+
+    def regular_open(a):
+        p.did.append("the click is answered")
+        return p.open
+    for name, value in {"use_channel": lambda ch: None, "setup_logging": lambda: None, "CINDER_HOME": str(tmp_path), "RECORD_PATH": str(tmp_path / "install.json"),
+                        "CONFIG_PATH": str(tmp_path / "launcher.json"), "STATE_PATH": str(tmp_path / "launcher-state.json"), "regular_open": regular_open,
+                        "discord_exe": lambda a: None, "message_box": lambda *a, **k: p.did.append("a message"), "installing_now": lambda a: p.did.append("a start goes on") or True}.items():
+        monkeypatch.setattr(cinder, name, value)
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
+    monkeypatch.setattr(cinder, "retake_shortcuts", lambda record, exe, dirs: p.did.append("the icons"))
+    p.run = lambda: cinder.main(["--source", str(tmp_path / "Discord"), "--out", str(tmp_path / "builds"), "--runtime", str(tmp_path / "r.dll")])
+    return p
+
+
+def test_the_click_is_answered_first(start):
+    assert start.run() == 0 and start.did == ["the click is answered", "the icons"]
+
+
+def test_a_start_of_discord_does_not_wait_for_the_icons(start):
+    """The watcher that comes with Discord looks at them."""
+    start.open = False
+    assert start.run() == 0 and start.did == ["the click is answered", "a start goes on"]
+
+
+def test_an_icon_that_goes_wrong_stops_nothing(start, monkeypatch):
+    def broken(*a):
+        raise RuntimeError("broken")
+    monkeypatch.setattr(cinder, "retake_shortcuts", broken)
+    assert start.run() == 0 and start.did == ["the click is answered"]
+
+
+def test_from_a_checkout_no_icon_is_touched(start, monkeypatch):
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", False)
+    assert start.run() == 0 and start.did == ["the click is answered"]
+
+
+def test_the_watcher_looks_in_each_whole_round_also_the_last(tmp_path, monkeypatch):
+    did, open_ = [], [True, False, False]
+    for name, value in {"CINDER_HOME": str(tmp_path), "RECORD_PATH": str(tmp_path / "install.json"), "CONFIG_PATH": str(tmp_path / "launcher.json"),
+                        "STATE_PATH": str(tmp_path / "launcher-state.json"), "watched_discord": lambda a: open_.pop(0) if len(open_) > 1 else open_[0],
+                        "idle": lambda *a, **k: did.append("waits"), "update_round": lambda a, cfg, name: did.append("round"),
+                        "retake_shortcuts": lambda record, exe, dirs: did.append((record(), exe, dirs))}.items():
+        monkeypatch.setattr(cinder, name, value)
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
+    monkeypatch.setattr(cinder.updater, "clean_stages", lambda paths: None)
+    monkeypatch.setattr(cinder.updater, "clear_way_back", lambda paths: None)
+    (tmp_path / "install.json").write_text('{"mode": "Replace"}')
+    source = str(tmp_path / "Discord")
+    a = SimpleNamespace(interval=120, source=source, out=str(tmp_path / "builds"), runtime="")
+    assert cinder.watch_rounds(a) == "over"
+    look = ({"mode": "Replace"}, sys.executable, [source, cinder.DISCORD_SOURCE])
+    assert did == [look, "round", "waits", look, "round"]
+
+
+# ---- Windows' own shortcuts
+
+def test_what_powershell_says_about_an_icon(tmp_path, monkeypatch):
+    said = SimpleNamespace(text="", rc=0)
+
+    def run(cmd, **how):
+        assert how["encoding"] == "utf-8" and cmd[-1].startswith("[Console]::OutputEncoding")
+        return subprocess.CompletedProcess(cmd, said.rc, said.text, "")
+    monkeypatch.setattr(cinder.subprocess, "run", run)
+    good = json.dumps({"target": "C:\\Björk\\x.exe", "args": "", "icon": ""})
+    for said.text, said.rc, target in ((good, 0, "C:\\Björk\\x.exe"), (good, 1, None), ('{"target":"","args":"","icon":""}', 0, None),
+                                       ("", 0, None), ("garbage", 0, None), ("[]", 0, None)):
+        info = cinder._read_lnk(str(tmp_path / "x.lnk"))
+        assert (info and info["target"]) == target, said.text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real shortcuts are Windows'")
+def test_a_real_icon(tmp_path):
+    """Discord's, in a folder with letters that aren't English, opens Cinder afterwards."""
+    pc = Pc(tmp_path)
+    own = tmp_path / "Jöran Åström" / "Discord"
+    icon = str(pc.icons[0])
+    pc.icons[0].unlink()
+    cinder._write_lnk(icon, str(own / "Discord.exe"), str(own), "")
+    info = cinder._read_lnk(icon)
+    assert info and info["target"] == str(own / "Discord.exe")
+    assert cinder.retake_shortcuts(lambda: pc.record, pc.exe, [str(own)], state_path=str(tmp_path / "launcher-state.json")) == [icon]
+    info = cinder._read_lnk(icon)
+    assert info and info["target"] == pc.exe and info["icon"] == str(own / "Discord.exe") + ",0"

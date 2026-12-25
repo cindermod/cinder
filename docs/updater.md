@@ -416,8 +416,10 @@ Discord the user starts keeps the handler.
   (`starting_at` in `launcher-state.json`) holds nobody up any more: the next click has the waiting window with its button.
 - **Watcher** (`Cinder.exe --watch`, starts with Discord, ends about 2 minutes after it closed): every 2 minutes (new Discord
   builds), plus updates: a check every 6 hours (and on request), stage, apply when no Cinder Discord runs (a few seconds after it closed).
-  The launcher and the runtime start it. When Discord's updater has rewritten a `Discord.lnk` that Cinder took over, the
-  installer's Repair takes it over again.
+  The launcher and the runtime start it. In Replace mode it also looks at each `Discord.lnk` that Cinder took over
+  (`install.json` `takeover`). When its file changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
+  opens Cinder again and keeps its icon; Discord's file is saved beside the original in `takeover\`. One that points anywhere else
+  stays. A click that finds the regular Discord open does the same, once Discord is in front.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
   `updates\<version>\app\`, starts that copy as `Cinder.exe --apply-update <version>`, and exits
@@ -629,7 +631,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 2. Launcher: crash-loop fallback, failed-build memo, `discord://` taken back from stock Cinder
    started (Windows).
 3. Patcher: a failed rebuild keeps the last good build.
-4. (Replaced: the installer's Repair takes back `Discord.lnk` files that Discord's updater rewrote.)
+4. Watcher: take back `Discord.lnk` files that the regular Discord rewrote (Replace mode).
 5. Release layout for GitHub (`make_manifest.py --flat`, `notes`, `notes_url`) and the
    interrupted-swap recovery in `install.ps1`.
 6. Self-update: check, stage, applier with rollback, modes, requests (Windows launcher).

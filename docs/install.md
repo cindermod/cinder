@@ -888,6 +888,7 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
 5. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
    Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. Each
    start through Cinder also takes discord:// back, from a Cinder build and from stock Discord that Cinder
-   started itself (paused or falling back), not from one the user started. Shortcuts wait for a Repair. On Linux Phoenix rewrites its
+   started itself (paused or falling back), not from one the user started. The watcher takes the shortcuts
+   back while Discord with Cinder is open, and so does a click that finds the regular Discord open. On Linux Phoenix rewrites its
    handler entry at every start too: the runtime puts Cinder's back while it runs, and
    `linux.py --relink` for 2 minutes after a start without Cinder.

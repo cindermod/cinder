@@ -57,7 +57,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
-import argparse, calendar, contextlib, gc, io, json, logging, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
+import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 from typing import NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -65,6 +65,7 @@ REPO = os.path.dirname(HERE)
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
+import keep  # noqa: E402  (backups: written once, never over another)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
@@ -2548,6 +2549,7 @@ def watch_rounds(a):
                     return "update"
                 woke = idle(a.interval, closes=closes if again else None)   # (once: the next one is a whole round)
                 continue
+            icons_again(a)
             name = pick_build(a.source, cfg)
             waits = time.monotonic() < next_at.get(name, 0)
             if name and name not in asked and not waits and cfg.get("check_update") and \
@@ -2774,6 +2776,122 @@ def reassert_url_handler(cfg, read=_url_read, write=_url_write, home=None, stock
     if done:
         log.info("discord:// pointed at a Cinder build again: set back to %s", cfg.get("url_handler"))
     return done
+
+
+def taken_shortcuts(record):
+    """[(Discord.lnk path, backup path)] a Replace install took over (install.json "takeover")."""
+    if record.get("mode") != "Replace" or not isinstance(record.get("takeover"), list):
+        return []
+    return [(t["path"], t["backup"]) for t in record["takeover"] if isinstance(t, dict) and t.get("kind") == "shortcut"
+            and isinstance(t.get("path"), str) and isinstance(t.get("backup"), str) and t["backup"]]
+
+
+def _file_sha(path):
+    try:
+        return buildinfo.sha256_file(path)
+    except OSError:
+        return None
+
+
+_PS = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]
+
+
+def _read_lnk(path):
+    """{"target", "args", "icon"} of a .lnk, or None (PowerShell failed, or no target: a missing,
+    broken or half-written file). PowerShell writes UTF-8 here, so a target with letters like ö
+    comes back as it is (its default is the OEM code page)."""
+    ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
+          "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
+          "@{target = $s.TargetPath; args = $s.Arguments; icon = $s.IconLocation} | ConvertTo-Json -Compress")
+    try:
+        r = subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, encoding="utf-8", errors="strict", timeout=60, creationflags=0x08000000)
+        info = json.loads(r.stdout or "null") if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return info if isinstance(info, dict) and isinstance(info.get("target"), str) and info["target"] else None
+
+
+def _write_lnk(path, target, workdir, icon):
+    ps = ("$ErrorActionPreference = 'Stop';"
+          "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
+          "$s.TargetPath = $env:CINDER_TARGET; $s.Arguments = ''; $s.WorkingDirectory = $env:CINDER_WORKDIR;"
+          "$s.Description = 'Discord with Cinder'; $s.IconLocation = $env:CINDER_ICON; $s.Save()")
+    subprocess.run(_PS + [ps], env=dict(os.environ, CINDER_LNK=path, CINDER_TARGET=target, CINDER_WORKDIR=workdir,
+                                        CINDER_ICON=icon), check=True, timeout=60, creationflags=0x08000000,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+_LNK_RETRY = {}   # path -> (file SHA-256, failed tries, next try): a shortcut that cannot be read or written
+
+
+def _lnk_failed(path, digest, now):
+    """Back off: 2 minutes, doubling up to 6 hours, for this file (a changed file is tried at once)."""
+    r = _LNK_RETRY.get(path)
+    n = r[1] + 1 if r and r[0] == digest else 1
+    _LNK_RETRY[path] = (digest, n, now + min(120 * 2 ** (n - 1), 6 * 3600))
+
+
+def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, sha=_file_sha, state_path=None, now=None):
+    """Replace: the regular Discord writes its Discord.lnk again when it starts, and the user's usual icon then opens Discord
+    without Cinder. Each one the install took over (record(): install.json now) is looked at when its file changed since
+    Cinder last saw it. One that starts Discord itself (a target in stock_dirs) opens Cinder again and keeps its icon. Discord's
+    file is saved first, beside the original that the uninstall puts back; without that nothing is changed. One that points
+    anywhere else is the user's and stays. Returns the paths taken back. The paths are Windows' (ntpath) whatever runs this."""
+    entries = taken_shortcuts(record())
+    if not entries:
+        return []
+    dirs = tuple(ntpath.normcase(ntpath.abspath(d)).rstrip("\\/") + "\\" for d in stock_dirs if d)
+    seen = load_state(state_path).get("shortcuts")
+    seen = dict(seen) if isinstance(seen, dict) else {}
+    done, before = [], dict(seen)
+    now = time.time() if now is None else now
+    for path, backup in entries:
+        digest = sha(path)
+        failed = _LNK_RETRY.get(path)
+        if digest is None or seen.get(path) == digest or failed and failed[0] == digest and now < failed[2]:
+            continue
+        info = read(path)
+        if not info or not info.get("target"):      # (locked or half-written: not seen, so it is looked at again)
+            _lnk_failed(path, digest, now)
+            continue
+        _LNK_RETRY.pop(path, None)
+        if not ntpath.normcase(ntpath.abspath(info["target"])).startswith(dirs):
+            seen[path] = digest
+            continue
+
+        def ours():
+            """Reading took a while: an installer or uninstaller, another Cinder or the user can have been there since."""
+            return sha(path) == digest and not os.path.exists(os.path.join(os.path.dirname(exe), "install-unfinished")) and \
+                (path, backup) in taken_shortcuts(record())
+        seen.pop(path, None)    # (the next look reads the file that is there then, and notes that)
+        try:
+            if not ours():
+                continue
+            keep.keep(path, os.path.dirname(backup), os.path.basename(backup))
+            icon = info.get("icon") or ""
+            if not ours():
+                continue
+            write(path, exe, os.path.dirname(exe), f"{info['target']},0" if not icon or icon.startswith(",") else icon)
+        except (OSError, subprocess.SubprocessError) as e:      # (read-only, say: not every round, with a PowerShell each time)
+            _lnk_failed(path, digest, now)
+            log.warning("could not take %s back: %s", path, e)
+            continue
+        log.info("%s opened Discord without Cinder: it opens Cinder again", path)
+        done.append(path)
+    if seen != before:
+        update_state(lambda st: st.__setitem__("shortcuts", seen), state_path)
+    return done
+
+
+def icons_again(a):
+    """retake_shortcuts for the installed Cinder. Whatever goes wrong with an icon stops nothing else."""
+    if not buildinfo.FROZEN:
+        return
+    try:
+        retake_shortcuts(lambda: load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
+    except Exception:
+        log.warning("Discord's shortcuts: %s", traceback.format_exc())
 
 
 def installing_now(a):
@@ -3340,6 +3458,7 @@ def main(argv=None):
         if a.watch:
             return watch(a)
         if regular_open(a):
+            icons_again(a)      # (Discord is there: this click has had its answer)
             return 0
         a.was_open, a.began = discord_exe(a) is not None, time.time()
         if not a.build_only and installing_now(a):
