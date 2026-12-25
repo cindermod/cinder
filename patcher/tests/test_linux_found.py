@@ -14,6 +14,7 @@ for p in (os.path.dirname(HERE), HERE, os.path.join(os.path.dirname(os.path.dirn
     sys.path.insert(0, p)
 import buildinfo  # noqa: E402
 import linux  # noqa: E402
+import linux_discord  # noqa: E402
 import linux_official as lo  # noqa: E402
 from make_fixtures import OFFICIAL_NEW as NEW, OFFICIAL_OLD as OLD, elf  # noqa: E402
 from test_linux_install import ELF, run_main, temp_home, write  # noqa: E402
@@ -166,6 +167,17 @@ def test_the_build_that_is_named_is_the_one_that_is_taken(notices):
         rc, _, said = scan_only(h)
         assert rc == linux.EXIT_FOUND and said.endswith(f" --phoenix ~/Downloads/copy/phoenix-{OLD}\n") and len(notices) == 1, said
         assert linux.choose_phoenix(folder, h.root)[0] == os.path.realpath(os.path.join(folder, lo.BINARY))
+
+
+def test_a_notifications_text(monkeypatch):
+    """Many desktops read it as markup."""
+    said = []
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    monkeypatch.setattr(subprocess, "call", lambda args, **k: said.append(args[-1]) or 0)
+    linux.notify("Title", linux.found_text("/opt/a <b>b</b> & c", {}, "cinder"))
+    linux_discord.tell("Title", "a <b>b</b> & c")
+    assert said == ["Found one in /opt/a &lt;b&gt;b&lt;/b&gt; &amp; c. To use it: cinder --phoenix '/opt/a &lt;b&gt;b&lt;/b&gt; &amp; c'",
+                    "a &lt;b&gt;b&lt;/b&gt; &amp; c"]
 
 
 def test_a_build_of_discords_package_is_in_its_folder(notices):

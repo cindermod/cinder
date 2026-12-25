@@ -3850,7 +3850,7 @@ gui_note() {
    if [ "$os" = macos ] && need osascript && [ -z "$dry_run" ]; then
       osascript -e "display notification \"$1\" with title \"Cinder\"" >/dev/null 2>&1
    elif need notify-send && [ -z "$dry_run" ]; then
-      notify-send -a Cinder "Cinder" "$1" >/dev/null 2>&1
+      notify-send -a Cinder "Cinder" "$(printf '%s' "$1" | win_esc)" >/dev/null 2>&1   # (many desktops read markup in it)
    fi
    return 0
 }
@@ -3868,7 +3868,7 @@ win_zenity() {
    if [ -n "$unicode" ]; then zenity "$@"; else LC_ALL=C.UTF-8 zenity "$@"; fi
 }
 
-# zenity's dialog texts are Pango markup; colour codes (a terminal run) are dropped too.
+# zenity's dialog texts are Pango markup, and so is a notification's on many desktops; colour codes (a terminal run) are dropped too.
 win_esc() { sed "s/$(printf '\033')\[[0-9;]*m//g; s/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g"; }
 # A progress window's "# " lines are plain text that zenity runs through g_strcompress: a backslash
 # is doubled, and "\n" (backslash, n) is how a line breaks.

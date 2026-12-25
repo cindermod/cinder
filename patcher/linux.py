@@ -64,7 +64,7 @@ When the chosen install is gone, the launcher goes by itself only to the copy in
 or to Discord's own package, and rewrites itself. It does the same when Discord has updated that
 package's Phoenix, which is a new folder each time.
 """
-import argparse, contextlib, errno, filecmp, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+import argparse, contextlib, errno, filecmp, fnmatch, glob, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -167,7 +167,8 @@ def log(msg):
 
 def notify(title, body):
     if shutil.which("notify-send"):
-        subprocess.call(["notify-send", "-a", "Cinder", title, body], stderr=subprocess.DEVNULL)
+        # (many desktops read the text as markup)
+        subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL)
 
 
 def load_conf(root):
@@ -1435,6 +1436,8 @@ package={package}   # and that package's command
 cinder={command}   # how the user starts this script, for the texts below
 rt="$data/runtime"
 export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
+# tell TITLE TEXT: a notification (many desktops read its text as markup).
+tell() {{ notify-send -a Cinder "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g')" 2>/dev/null; }}
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
 note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
@@ -1465,7 +1468,7 @@ if [ -n "$advice" ]; then
       --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
       --safe) shift ;;
    esac
-   notify-send -a Cinder "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder." 2>/dev/null
+   tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
    [ -x "$bin" ] || [ -z "$package" ] || bin=$package   # Discord has deleted that build, and this script stays as it is
    exec "$bin" "$@" 9>&-   # (the lock below, when this script is here again)
 fi
@@ -1484,7 +1487,7 @@ case "${{1:-}}" in
       shift
       if CINDER_DATA_DIR="$data" "$py" "$cli" --running </dev/null 2>/dev/null; then
          echo "cinder: Discord is still running. Quit it completely, then try again." >&2
-         notify-send -a Cinder "Discord is still running" "Quit it completely, then start it with plugins off again." 2>/dev/null
+         tell "Discord is still running" "Quit it completely, then start it with plugins off again."
          exit 1
       fi
       rm -f "$rt/stock" "$rt/told"
@@ -1570,7 +1573,7 @@ if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.s
       said=$(note)
       echo "cinder: another start is still getting Cinder ready after {start_wait} s: Discord starts without it" >"$said"
       say "$said"
-      notify-send -a Cinder "Cinder is still getting ready" "Discord opens without it this time." 2>/dev/null
+      tell "Cinder is still getting ready" "Discord opens without it this time."
       stock "$@"
    fi
    export CINDERLAUNCH_LOCK=$$
@@ -1610,7 +1613,7 @@ fi
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
-      notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: right-click its icon in the app menu, or run $cinder --retry" 2>/dev/null
+      tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: right-click its icon in the app menu, or run $cinder --retry"
       : >"$rt/told"
    fi
    stock "$@"
@@ -1626,7 +1629,7 @@ if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! 
             {{ printf '%s' "$want" >"$rt/start.ready"; }} 2>/dev/null ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
       {found}) stock "$@" ;;   # another one was found, and linux.py has said how to use it
-      *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: $cinder --status" 2>/dev/null
+      *) tell "Cinder could not start" "Starting Discord without it. Details: $cinder --status"
          stock "$@" ;;
    esac
 fi

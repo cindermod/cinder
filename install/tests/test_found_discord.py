@@ -145,6 +145,16 @@ def test_the_build_that_is_named_is_the_one_that_is_taken(tmp_path):
     assert sh(tmp_path, 'linux_official "$1"', str(copy / f"phoenix-{old}")) == (0, f"{copy}/phoenix-{new}/bin/discord-phoenix")
 
 
+def test_a_notifications_text(tmp_path):
+    """Many desktops read it as markup."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "notify-send").write_text('#!/bin/sh\nprintf "%s\\n" "$4" >"$HOME/said"\n')
+    (tools / "notify-send").chmod(0o755)
+    assert sh(tmp_path, 'dry_run=; gui_note "a <b>b</b> & c"', PATH=f"{tools}:{os.environ['PATH']}")[0] == 0
+    assert (tmp_path / "said").read_text() == "a &lt;b&gt;b&lt;/b&gt; &amp; c\n"
+
+
 def test_named_is_a_yes(tmp_path):
     named = tmp_path / "Downloads" / "phx"
     exe = discord(named)

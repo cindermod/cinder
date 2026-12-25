@@ -21,7 +21,7 @@ notify asks before it downloads, auto doesn't ask, off downloads nothing and onl
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
 "swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
 is in, the old one still there)."""
-import calendar, contextlib, errno, glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, time
+import calendar, contextlib, errno, glob, hashlib, html, json, os, re, shutil, subprocess, sys, tarfile, time
 import urllib.error
 import urllib.request
 
@@ -689,7 +689,7 @@ def tell(title, body, window=False):
     """A notification. window, or no notify-send that works: a window that nobody has to answer."""
     said = False
     if shutil.which("notify-send"):
-        said = subprocess.call(["notify-send", "-a", "Cinder", title, body], stderr=subprocess.DEVNULL) == 0
+        said = subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL) == 0
     if (said and not window) or not _screen():
         return
     for cmd in (["zenity", "--info", "--title=Cinder", "--width=420", "--no-markup", f"--timeout={ASK_SECS}", f"--text={title}\n\n{body}"],
