@@ -193,6 +193,8 @@ def click(tmp_path, monkeypatch):
     for on, name, value in ((cinder, "CINDER_HOME", str(home)), (cinder, "STATE_PATH", str(home / "launcher-state.json")), (cinder.buildinfo, "FROZEN", True),
                             (cinder.sys, "executable", exe), (updater, "process_paths", lambda: procs)):
         monkeypatch.setattr(on, name, value)
+    if os.name != "nt":     # (launcher-state.json's lock is Windows' own. Nobody else has that file here)
+        monkeypatch.setattr(cinder, "single_instance", lambda *a, **k: contextlib.nullcontext())
     return SimpleNamespace(procs=procs, a=SimpleNamespace(build_only=False, watch=False))
 
 
