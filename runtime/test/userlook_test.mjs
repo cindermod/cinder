@@ -1,0 +1,131 @@
+// How a person looks, by id (js/cinder/userLook.js), and the parts drawn from it (@components/UserLook).
+// Everybody in here is made up.
+// Run: node runtime/test/userlook_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+const FRIEND = "100000000000000001", SHARED = "100000000000000002", STRANGER = "100000000000000003", GONE = "100000000000000004",
+    PLAIN = "100000000000000005", REFUSED = "100000000000000006", DELETED = "100000000000000007", OFFLINE = "100000000000000008", BLACK = "100000000000000009";
+const five = [0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0xff00ff];
+const everything = (id, name) => ({
+    id, username: name.toLowerCase(), global_name: name, discriminator: "0", avatar: "a_1111", public_flags: 0,
+    avatar_decoration_data: { asset: "a_2222", sku_id: "200000000000000001", expires_at: null },
+    collectibles: { nameplate: { asset: "nameplates/nameplates/leaves/", label: "Leaves", palette: "forest", sku_id: "200000000000000002" } },
+    display_name_styles: { font_id: 16, effect_id: 7, colors: five }, banner: "3333", banner_color: "#102030", accent_color: 0x102030,
+    primary_guild: { tag: "ABCD", badge: "4444", identity_enabled: true, identity_guild_id: "300000000000000001" },
+});
+const nothing = { avatar: null, avatar_decoration_data: null, collectibles: null, display_name_styles: null, banner: null, accent_color: null, primary_guild: null };
+const people = {
+    [FRIEND]: everything(FRIEND, "Alice"), [SHARED]: everything(SHARED, "Bob"), [STRANGER]: everything(STRANGER, "Carol"),
+    [PLAIN]: { id: PLAIN, username: "dave", global_name: null, discriminator: "0", ...nothing },
+    [DELETED]: { id: DELETED, username: "deleted_user_0a1b2c", global_name: null, discriminator: "0", ...nothing },
+    [BLACK]: { id: BLACK, username: "erin", global_name: "Erin 🙂", discriminator: "0", ...nothing, display_name_styles: { font_id: 11, effect_id: 1, colors: [0] } },
+};
+const profile = { user_profile: { pronouns: "they/them", bio: "Hi", theme_colors: [1, 2], accent_color: 5, profile_effect: { id: "400000000000000001", expires_at: null } }, badges: [{ id: "b", description: "Badge", icon: "5555" }], premium_type: 2, premium_since: "2026-01-02T03:04:05.000Z" };
+
+const asked = [], slots = new Map(), loaded = new Set(), wanted = new Set(), logged = [];
+let online = true, now = 1_800_000_000_000;
+Date.now = () => now;
+const picture = (url, w, h, r) => `${url} ${w}x${h} r${r}`;
+const C = bootCinder({
+    pluginEnabled: () => true, log: (_level, text) => logged.push(text),
+    uiSet: (slot, json) => json ? slots.set(slot, JSON.parse(json)) : slots.delete(slot),
+    imageMarker: (...a) => { wanted.add(picture(...a)); return `[${picture(...a)}]`; },
+    imageReady: (...a) => loaded.has(picture(...a)),
+    rest: (id, method, url) => {
+        asked.push(`${method} ${url.split("?")[0]}`);
+        const [, , who, sub] = url.split("?")[0].split("/");
+        const [status, body] = !online || who === OFFLINE ? [0, ""]
+            : who === REFUSED ? [403, { code: 50001, message: "Missing Access" }]
+            : !people[who] ? [404, { code: 10013, message: "Unknown User" }]
+            : !sub ? [200, people[who]]
+            : who === FRIEND || who === SHARED ? [200, { user: people[who], ...profile }] : [403, { code: 50001, message: "Missing Access" }];
+        setImmediate(() => globalThis.__cinderRestDone(id, String(status), body && JSON.stringify(body), status === 200 ? "" : `HTTP ${status}`));
+        return true;
+    },
+});
+const { fetchUserLook, fetchUserProfile, UserUtils, UserStore, UserProfileStore, UserAvatar, StyledName, nameColors, renderAll, describe } = await bundle({ ts: `
+    export { fetchUserLook, UserUtils, UserStore, UserProfileStore } from "@webpack/common";
+    export { fetchUserProfile } from "@utils/discord";
+    export { UserAvatar, StyledName, nameColors } from "@components/UserLook";
+    export { renderAll, describe } from "cinder/ui";
+` }, { imports: BOOT_IMPORTS });
+const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(setImmediate); };
+const questions = () => asked.splice(0);
+
+// ---- what there is to know ----
+for (const [who, id, name] of [["a friend", FRIEND, "Alice"], ["only a shared server", SHARED, "Bob"], ["a stranger", STRANGER, "Carol"]]) {
+    const look = await fetchUserLook(id);
+    check(`${who}: all of the look`, [look.displayName, look.username, look.avatarURL, look.animatedAvatarURL, look.avatarDecorationData.skuId, look.displayNameStyles.colors, look.nameplate.skuId, look.nameplateURL, look.primaryGuild, look.bannerURL, look.accentColor], [
+        name, name.toLowerCase(), `https://cdn.discordapp.com/avatars/${id}/a_1111.webp?size=128`, `https://cdn.discordapp.com/avatars/${id}/a_1111.webp?size=128&animated=true`,
+        "200000000000000001", five, "200000000000000002", "https://cdn.discordapp.com/assets/collectibles/nameplates/nameplates/leaves/static.png",
+        { tag: "ABCD", badge: "4444", identityEnabled: true, identityGuildId: "300000000000000001" }, `https://cdn.discordapp.com/banners/${id}/3333.webp?size=480`, 0x102030]);
+    check(`${who}: from one request, without the profile`, [questions(), look.profile], [[`GET /users/${id}`], undefined]);
+}
+await fetchUserLook(FRIEND);
+const [a, b] = await Promise.all([fetchUserLook(PLAIN), fetchUserLook(PLAIN)]);
+check("asked once, also by two at the same time", questions(), [`GET /users/${PLAIN}`]);
+check("somebody with nothing", [a.displayName, a.avatarURL, a.animatedAvatarURL, a.avatarDecorationData, a.avatarDecorationURL, a.displayNameStyles, a.nameplate, a.primaryGuild, a.bannerURL, a.accentColor, a.id === b.id],
+    ["dave", `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(PLAIN) >> 22n) % 6n)}.png`, null, null, null, null, null, null, null, null, true]);
+
+check("the profile, with its look", (({ profile: p }) => [p.pronouns, p.bio, p.themeColors, p.accentColor, p.profileEffectId, p.badges.length, p.premiumType, p.premiumSince.getUTCFullYear()])(await fetchUserLook(FRIEND, { profile: true })),
+    ["they/them", "Hi", [1, 2], 5, "400000000000000001", 1, 2, 2026]);
+check("... and then from memory", [UserProfileStore.getUserProfile(FRIEND).pronouns, (await fetchUserProfile(FRIEND)).bio, questions()], ["they/them", "Hi", [`GET /users/${FRIEND}/profile`]]);
+const refused = await fetchUserLook(STRANGER, { profile: true });
+await fetchUserLook(STRANGER, { profile: true });
+check("a stranger's profile is refused: the look is there, and it was asked for once", [refused.displayName, refused.profile, await fetchUserProfile(STRANGER), questions()], ["Carol", undefined, undefined, [`GET /users/${STRANGER}/profile`]]);
+
+for (const [who, id] of [["nobody has the id", GONE], ["everything refused", REFUSED]])
+    check(`${who}: nothing, asked once`, [await fetchUserLook(id), await fetchUserLook(id), questions()], [undefined, undefined, [`GET /users/${id}`]]);
+check("no connection: nothing, and not remembered", [await fetchUserLook(OFFLINE), await fetchUserLook(OFFLINE), questions().length], [undefined, undefined, 2]);
+check("no id: nobody is asked", [await fetchUserLook("me"), await fetchUserLook("1/../2"), await fetchUserLook(undefined), questions()], [undefined, undefined, undefined, []]);
+now += 601_000;
+await fetchUserLook(STRANGER);
+check("after 10 minutes again", questions(), [`GET /users/${STRANGER}`]);
+check("nobody of them is in the store", Object.keys(people).filter(id => UserStore.getUser(id)), []);
+
+// Known from a message: with all of it there is no request, and what changes shows.
+const says = author => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "901", channel_id: "700", author, content: "hi", mentions: [] } }));
+now += 601_000;
+says({ id: SHARED, username: "bob", global_name: "Bobby" });
+check("known in part: Discord is asked", [(await fetchUserLook(SHARED)).displayName, questions()], ["Bob", [`GET /users/${SHARED}`]]);
+says({ ...people[SHARED], global_name: "Robert" });
+check("known in full: from the store", [(await fetchUserLook(SHARED)).displayName, questions()], ["Robert", []]);
+const known = UserStore.getUser(SHARED), copy = { ...known };
+check("a copy of a user keeps it all", [copy.displayNameStyles.colors.length, copy.nameplate.label, copy.primaryGuild.tag, copy.getAvatarURL !== undefined], [5, "Leaves", "ABCD", true]);
+says({ ...people[SHARED], ...nothing });
+check("taken off again", [known.avatarDecorationData, known.displayNameStyles, known.nameplate, known.primaryGuild], [null, null, null, null]);
+now += 601_000;
+online = false;
+says({ id: FRIEND, username: "alice", global_name: "Alice" });
+check("no connection, but the store knows the name", (await fetchUserLook(FRIEND)).displayName, "Alice");
+online = true;
+questions();
+
+// ---- what is drawn ----
+const texts = n => !n ? [] : n.t === "text" ? [n.s] : (n.c ?? []).flatMap(texts);
+const colors = n => !n ? [] : [...n.st?.color !== undefined ? [(n.st.color >>> 8).toString(16).padStart(6, "0")] : [], ...(n.c ?? []).flatMap(colors)];
+const user = await UserUtils.getUser(STRANGER);
+const h = C.h, name = (u, props) => describe(h(StyledName, { user: u, ...props }));
+check("a name in five colours, letter by letter, from the first to the last", [texts(name(user)).join(""), colors(name(user))], ["Carol", ["ff0000", "ffff00", "00ff00", "00ffff", "ff00ff"]]);
+check("... spaces stay", texts(name(user, { name: "A B" })), ["A", "\u00a0", "B"]);
+check("an emoji isn't taken apart: the first colour", (n => [texts(n).join(""), colors(n)])(name(user, { name: "Carol 👩‍🚀" })), ["Carol 👩‍🚀", ["ff0000"]]);
+check("neither is a long name, which has to wrap", texts(name(user, { name: "Carol of the many long names" })).length, 1);
+check("without a style: plain text", (n => [texts(n), colors(n)])(name(await UserUtils.getUser(PLAIN))), [["dave"], []]);
+ok("black on a dark window can still be read", parseInt(colors(name(await UserUtils.getUser(BLACK)))[0].slice(0, 2), 16) > 100);
+check("colours that aren't any", [nameColors(null), nameColors({ colors: "red" }), nameColors({ colors: [1.5, -1, 0x1000000, "x", null, 7] }), nameColors({ colors: Array(500).fill(1) }).length], [[], [], [7], 16]);
+
+const avatar = props => describe(h(UserAvatar, { user, size: 40, ...props }));
+wanted.clear();
+check("no picture yet: the letter, and it is on its way", [texts(avatar()), [...wanted]], [["C"], [`https://cdn.discordapp.com/avatars/${STRANGER}/a_1111.webp?size=80 40x40 r20`]]);
+check("... or what is asked for instead", [avatar({ fallback: null }), texts(avatar({ fallback: "..." }))], [null, ["..."]]);
+for (const w of wanted) loaded.add(w);
+const deco = "https://cdn.discordapp.com/avatar-decoration-presets/a_2222.png?size=96&passthrough=false 48x48 r0";
+wanted.clear();
+check("the picture; the decoration is on its way", [texts(avatar()).length, wanted.has(deco)], [1, true]);
+loaded.add(deco);
+check("the decoration lies over it and takes no room", (n => [n.st.w, n.c.length, n.c[1].st.pos, n.c[1].st.inset.slice(0, 1), n.c[1].st.w])(avatar()), [40, 2, 1, [-4], 48]);
+check("... unless it isn't wanted", avatar({ decoration: false }).c.length, 1);
+ok("pictures only from Discord's CDN", [...wanted, ...loaded].every(w => w.startsWith("https://cdn.discordapp.com/")));
+
+ok("nothing about them in the log", !logged.some(t => /10000000000000000\d|alice|bob|carol|dave|erin/i.test(t)), logged.join("\n"));
+done();

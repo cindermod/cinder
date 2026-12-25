@@ -33,7 +33,7 @@ export const insertTextIntoChatInputBox = text => {
     if (globalThis.__native.appendDraftText?.(String(text))) return;
     copyThenToast(text, "Copied to clipboard (paste it into the message box)");
 };
-export const fetchUserProfile = async () => undefined;
+export { fetchUserProfile } from "cinder/userLook";
 // Vencord: confirmAction. Asks in a window and resolves to the answer; closing the window is a no,
 // but not once onConfirm runs: what it does can't be called back, so the answer is how it ends.
 // Where Cinder can't open a window (macOS for now) the answer is no as well: what a plugin asks
