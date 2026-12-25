@@ -7,8 +7,9 @@ import path from "node:path";
 import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const on = new Set();
-let told = [], waits, clock = 100000;
+let told = [], waits, clock = 100000, cut = false;
 const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), decorationsChanged: () => { }, namesUsed: (bits, canWait) => { told.push(bits); waits = canWait; },
+    log() { if (cut) { cut = false; throw new Error("cut off"); } },
     hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64" }) }, { allowErrors: /Broken/ });
 const { PresenceStore } = await bundle("cinder/stores");
 globalThis.statusOf = id => PresenceStore.getStatus(id);
@@ -19,6 +20,7 @@ const [Messages] = await bundle(["@api/MessageDecorations", { ts: `
     definePlugin({ name: "Colours", userColor: () => null });
     definePlugin({ name: "Both", renderMessageDecoration: () => "x", messageAuthorName: () => "x" });
     definePlugin({ name: "Broken", messageAuthorName: () => "x", start() { throw new Error("no"); } });
+    definePlugin({ name: "BrokenStop", messageAuthorName: () => "x", stop() { throw new Error("no"); } });
     definePlugin({ name: "Other", onMessageClick() { } });
 ` }]);
 const after = fn => { told = []; fn(); return told; };
@@ -39,6 +41,9 @@ check("each one off again", [...turn("Times", false), ...turn("Both", false), ..
 check("nothing is left", turn("Colours", false), [0]);
 check("one that could not start", turn("Broken", true), []);
 turn("Broken", false);
+// A stop that runs out of its time ends in the middle (here: where its failure is logged). What it showed goes all the same.
+turn("BrokenStop", true);
+check("a stop that is cut off", [after(() => { on.delete("BrokenStop"); cut = true; try { C.sync(); } catch { } }), cut, after(() => C.afterInterrupt())], [[], false, [0]]);
 check("a decoration added by hand", after(() => { Messages.addMessageDecoration("a", () => "x"); Messages.removeMessageDecoration("a"); }), [1, 0]);
 
 const user = id => ({ id, username: "user" + id });
@@ -70,5 +75,15 @@ check("a plugin says that something changed: all are asked, nothing is drawn for
 check("two soon after each other: the second a second later", [
     after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[1], [], [1]]);
 turn("Device", false);
+// An author's name as well: another one can be given on a plugin's own page.
+await bundle({ ts: `
+    import definePlugin from "@utils/types";
+    definePlugin({ name: "Rename", messageAuthorName: (m, name) => (globalThis.asked.push(m.id), globalThis.newName ?? name) });
+` });
+turn("Rename", true);
+check("an author's name", C.messageAuthorName(JSON.stringify({ id: "92", channel_id: "50", author: user("5") }), "Alice"), "");
+check("a plugin's setting changed, the name didn't: nothing", news(() => C.rowsChanged()), [[], ["92"]]);
+check("it did: drawn again", news(() => { globalThis.newName = "Bob"; C.rowsChanged(); }), [[2], ["92"]]);
+turn("Rename", false);
 check("nobody shows anything: nothing is asked", news(() => presence("2", "idle")), [[], []]);
 done();

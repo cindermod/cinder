@@ -1662,8 +1662,8 @@
     // On Linux a redraw is worth it only when a plugin says something else than what is there (a presence comes all
     // the time). So what the last message headers got is remembered, and when that isn't what a plugin says now,
     // everything is drawn again, at most once a second.
-    const MAX_ROWS = 200;
-    const rows = new Map();   // "message <id>" -> { user, ask, text }, the last built one last
+    const MAX_ROWS = 300;
+    const rows = new Map();   // "<message or author> <message id>" -> { user, ask, text }, the last built one last
     let rowsTimer = 0, rowsAt = -Infinity, staleUsers = new Set(), staleAll = false;
     function rowText(key, user, ask) {
         const text = ask();
@@ -1698,7 +1698,7 @@
     function tellNames(canWait = false) {
         let used = decorationsFactories.size ? 1 : 0;
         for (const bits of nameUses.values()) used |= bits;
-        if (!(used & 1)) rows.clear();
+        if (!(used & 3)) rows.clear();
         globalThis.__native.namesUsed?.(used, canWait);
     }
     function namesOf(p) {
@@ -1706,6 +1706,17 @@
         for (const field in NAME_FIELDS) if (can(p, field)) bits |= NAME_FIELDS[field];
         if (bits) nameUses.set(p.name, bits); else if (!nameUses.delete(p.name)) return;
         tellNames();
+    }
+    // The first plugin's name for the author of a message ("": none has another one).
+    function authorName(raw, name) {
+        for (const p of plugins) {
+            if (!can(p, "messageAuthorName")) continue;
+            try {
+                const r = runAs(p.name, p.messageAuthorName, p, raw, name);
+                if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+            } catch (e) { report(`${p.name} messageAuthorName`, e); }
+        }
+        return "";
     }
     // Every decoration after the time of a message, as text joined by " · ".
     function headerText(raw) {
@@ -3254,14 +3265,7 @@
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
-            for (const p of plugins) {
-                if (!can(p, "messageAuthorName")) continue;
-                try {
-                    const r = runAs(p.name, p.messageAuthorName, p, raw, name);
-                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
-                } catch (e) { report(`${p.name} messageAuthorName`, e); }
-            }
-            return "";
+            return rowText("author " + raw.id, raw.author.id, () => authorName(raw, name));
         },
 
         // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
@@ -3401,6 +3405,7 @@
             for (const name of [...busy]) {
                 const p = byName.get(name);
                 if (p?.cinderStarting && !timers.has(p.cinderRedo) && protects(name)) cutStart(p);
+                if (p) namesOf(p);   // (the cut start or stop didn't get there)
                 busy.delete(name);
             }
         },
