@@ -1520,7 +1520,8 @@ tell() {{ notify-send -a Cinder "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
 note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
-say() {{ [ "$1" = /dev/null ] || {{ "$py" "$clean" "$data" <"$1" 2>/dev/null; rm -f "$1"; }}; }}
+# (It can be gone: with an uninstall chosen in the update window, or a clock that jumped by a day, drop_cut_short.)
+say() {{ [ ! -f "$1" ] || {{ "$py" "$clean" "$data" <"$1"; rm -f "$1"; }} 2>/dev/null; }}
 # Handle sharing before any update, scan or launch. Arguments after -- belong to Discord.
 for arg in "$@"; do
    case "$arg" in

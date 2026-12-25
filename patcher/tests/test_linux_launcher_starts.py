@@ -76,6 +76,15 @@ def test_discord_does_not_get_the_launchers_own_marks():
         assert "HOME=" in said(h) and "LD_PRELOAD=" not in said(h) and "CINDERLAUNCH_" not in said(h), said(h)
 
 
+def test_a_message_file_that_is_gone_is_no_error():
+    """What install.sh said waits in runtime/say.XXXXXX. The question that it asks can end with an uninstall, which deletes that."""
+    with home() as h:
+        os.remove(os.path.join(h.root, "runtime", "stamp"))
+        write(os.path.join(h.root, "install.sh"), f"echo a word\nls '{h.root}/runtime' >'{h.home}/there'\nrm -r '{h.root}/runtime' '{h.launcher}'\n")
+        rc, out = start(h)
+        assert rc == 0 and "say." in said(h, "there") and "HOME=" in said(h) and out == "", (rc, out)
+
+
 def test_sudo_does_not_start_discord():
     with home() as h:
         write(os.path.join(h.home, "tools", "id"), "#!/bin/sh\necho 0\n", 0o755)      # root, as far as the script can see
