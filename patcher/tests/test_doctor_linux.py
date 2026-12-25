@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 import pytest
 
@@ -66,7 +67,8 @@ def test_reports_are_identical_and_read_only(home, monkeypatch, capsys):
 
     def records_only(path, *args, **kwargs):
         if Path(path).parent == home:
-            assert Path(path).name in {"linux.json", "install.conf", "health.json", "update.json"}
+            assert Path(path).name in {"linux.json", "install.conf", "health.json", "update.json", "launcher-state.json",
+                                       "discord.json", "paused"}
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", records_only)
@@ -140,6 +142,161 @@ def test_bad_combinations_are_inert(home, monkeypatch, capsys, args):
     code, text, err = invoke(monkeypatch, capsys, *args)
     assert code == 2 and not text and "--doctor --share" in err
     assert not list(home.iterdir())
+
+
+@pytest.fixture
+def ready(home, tmp_path, monkeypatch):
+    """An install whose next start is with Cinder. (runtime is the folder here, so the library lies beside the data folder.)"""
+    if os.name != "posix":
+        pytest.skip("the launcher's stamp")
+    no_actions(monkeypatch)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "private-config"))
+    for name in ("cinder", "discord-phoenix", "libcinder.so"):
+        (tmp_path / name).write_text("private file content")
+    conf = {"launcher": str(tmp_path / "cinder"), "phoenix": str(tmp_path / "discord-phoenix"), "runtime": str(tmp_path / "libcinder.so")}
+    (home / "linux.json").write_text(json.dumps(conf))
+    (home / "runtime").mkdir()
+    (home / "runtime" / "libcinder.so").write_text("private")
+    key = linux.stamp(conf["phoenix"], conf["runtime"])
+    (home / "runtime" / "stamp").write_text(key)
+    return home, conf, key
+
+
+def share(monkeypatch, capsys):
+    """The report as {name: answer}."""
+    code, text, err = invoke(monkeypatch, capsys, "--doctor", "--share")
+    assert code == 0 and not err
+    return dict(line.split(": ", 1) for line in text.splitlines()[1:])
+
+
+def test_it_says_if_discord_starts_with_cinder_and_why_not(ready, monkeypatch, capsys):
+    """Everything is there and every check passes, and Cinder can be off all the same."""
+    home, conf, key = ready
+
+    def said():
+        capsys.readouterr()   # (what the helpers wrote into the log)
+        report = share(monkeypatch, capsys)
+        assert all(report[name] == "pass" for name in ("Launcher", "Discord found", "Runtime found"))
+        return report["Starts with Cinder"], report["Crashes in a row"]
+    assert said() == ("yes", "0")
+    linux.save_state(str(home), {"crashes": {key: {"count": 1, "at": 5}, "an older one": {"count": 7}}})
+    assert said() == ("yes", "1")
+    # as the launcher's own helpers leave it behind
+    root, tell = str(home), lambda *_: None
+    assert linux.exited(root, key, 139, 3, tell) == linux.EXIT_SAFE and said() == ("yes", "2")
+    assert linux.exited(root, key, 139, 3, tell, safe=True) == linux.EXIT_STOCK and said() == ("no (crashes)", "3")
+    linux.save_state(root, {})
+    os.remove(home / "runtime" / linux.STOCK)
+    linux.scan_failed(root, key, "private reason")
+    assert said() == ("yes", "0")
+    linux.scan_failed(root, key, "private reason")
+    assert said() == ("no (failed scan)", "0")
+    (home / "paused").write_text(f"private build\n{key.split('|')[0]}\n")
+    assert said()[0] == "no (paused for this Discord)"
+    # all three were about another Discord or Cinder: the launcher passes over them
+    (home / "paused").write_text("2.0.1\n1 2 3\n")
+    linux.write_stock(root, "1 2 3|4 5 6", "Discord closed 3 times")
+    assert said()[0] == "yes"
+    (home / "runtime" / "stamp").write_text("1 2 3|4 5 6")
+    assert said()[0] == "no (not ready for this Discord yet)"
+    (home / "runtime" / "stamp.retry").write_text(key)   # (it scans once more, and starts with Cinder)
+    assert said()[0] == "yes"
+    os.remove(home / "runtime" / "libcinder.so")
+    assert said()[0] == "no (not ready for this Discord yet)"
+    home.chmod(0o755)
+    assert said()[0] == "no (its data folder can't be used)"
+    home.chmod(0o700)
+    linux.save_state(root, {"crashes": {key: {"count": 2}}})
+    os.remove(conf["runtime"])
+    report = share(monkeypatch, capsys)
+    assert (report["Starts with Cinder"], report["Crashes in a row"]) == ("no (files are missing)", "unknown")
+    (home / "linux.json").write_text("{private")
+    report = share(monkeypatch, capsys)
+    assert (report["Starts with Cinder"], report["Crashes in a row"]) == ("unknown", "unknown")   # (never 0 for what it can't tell)
+
+
+def test_it_says_where_the_symbols_come_from(ready, monkeypatch, capsys):
+    source = ready[0] / "runtime" / "patch-source.txt"
+    assert "Symbols" not in share(monkeypatch, capsys)
+    stale = {"not_looked_for": ["private"], "scan_failed": {"why": "private reason"}}
+    for line, want in ((linux.map_line({}, True, "validated"), "signed map"), (linux.map_line({}, True, "saved earlier"), "signed map, cached"),
+                       (linux.map_line(stale, True, "validated"), "signed map, older than this Cinder"),
+                       (linux.map_line(stale, True, "saved earlier"), "signed map, cached, older than this Cinder"),
+                       (f"{linux.FROM_SCAN} ({linux.NO_MAP})", "own scan"), (f"{linux.FROM_SCAN} ({linux.NO_MAP}; saved earlier)", "own scan, cached"),
+                       ("private text", "unknown")):
+        source.write_text(line + "\n")
+        assert share(monkeypatch, capsys)["Symbols"] == want, line
+
+
+def test_it_says_when_this_discord_ends_only_if_that_is_known(ready, monkeypatch, capsys):
+    import linux_discord
+    home, conf, _ = ready
+    monkeypatch.setattr(linux_discord, "build_time", forbid)   # (it would read all of Discord)
+    assert "This Discord ends" not in share(monkeypatch, capsys)
+    record = {"stat": linux_discord._stat_key(conf["phoenix"])}
+    now = int(time.time())
+    for built, want in ((now - 5 * 86400, "in 9 days"), (now - 20 * 86400, "it has ended"), (0, None), ("private", None)):
+        (home / "discord.json").write_text(json.dumps({"binary": {**record, "built": built}}))
+        assert share(monkeypatch, capsys).get("This Discord ends") == want, built
+    (home / "discord.json").write_text(json.dumps({"binary": {"stat": ["/private", 1, 2, 3], "built": now}}))   # another Discord's
+    assert "This Discord ends" not in share(monkeypatch, capsys)
+    own = home.parent / "discord" / "phoenix-2.0.1" / "bin" / "discord-phoenix"
+    own.parent.mkdir(parents=True)
+    own.write_text("private")
+    (home / "linux.json").write_text(json.dumps({**conf, "phoenix": str(own)}))
+    assert share(monkeypatch, capsys)["This Discord ends"] == "never"
+
+
+HOSTILE = ["private", "private\nCinder: private", "GNOME\nprivate", "x11 private", "../private", "\udcff private", "$(private)", "ubuntu private"]
+
+
+@pytest.mark.parametrize("value", HOSTILE)
+def test_the_system_is_only_named_from_a_list(home, tmp_path, monkeypatch, capsys, value):
+    import linux_report
+    no_actions(monkeypatch)
+    release = tmp_path / "os-release"
+    monkeypatch.setattr(linux_report, "OS_RELEASE", (str(release),))
+    monkeypatch.setattr(os, "confstr", lambda name: "glibc " + value, raising=False)
+    for name in ("XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "DISPLAY", "HOSTNAME", "USER", "DESKTOP_SESSION"):
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("WAYLAND_DISPLAY")
+    release.write_bytes(f'NAME="{value}"\nPRETTY_NAME="{value}"\nID="{value}"\nHOME_URL="{value}"\n'.encode(errors="surrogateescape"))
+    report = share(monkeypatch, capsys)
+    assert (report["Session"], report["glibc"], report["Distribution"], report["Desktop"]) == ("x11", "unknown", "other", "other")
+    assert report["Cinder"] == "unknown"
+    release.unlink()
+    monkeypatch.delenv("DISPLAY")
+    report = share(monkeypatch, capsys)
+    assert (report["Session"], report["Distribution"]) == ("other", "other")
+
+
+def test_the_system_as_it_is_usually_written(home, tmp_path, monkeypatch, capsys):
+    import linux_report
+    no_actions(monkeypatch)
+    release = tmp_path / "os-release"
+    monkeypatch.setattr(linux_report, "OS_RELEASE", (str(tmp_path / "none"), str(release)))
+    for session, wayland, version, line, names, want in (
+            ("wayland", "wayland-0", "glibc 2.42", "ID=arch", "KDE", ("wayland", "2.42", "Arch Linux", "KDE Plasma")),
+            ("x11", "", "glibc 2.35", 'ID="ubuntu"\nID_LIKE=debian', "ubuntu:GNOME", ("x11", "2.35", "Ubuntu", "GNOME")),
+            ("tty", "wayland-1", "", "ID='opensuse-tumbleweed'", "Hyprland", ("wayland", "unknown", "openSUSE Tumbleweed", "Hyprland"))):
+        monkeypatch.setenv("XDG_SESSION_TYPE", session)
+        monkeypatch.setenv("WAYLAND_DISPLAY", wayland)
+        monkeypatch.setenv("XDG_CURRENT_DESKTOP", names)
+        monkeypatch.setattr(os, "confstr", lambda name, version=version: version, raising=False)
+        release.write_text(f"NAME=x\n{line}\n")
+        report = share(monkeypatch, capsys)
+        assert tuple(report[name] for name in ("Session", "glibc", "Distribution", "Desktop")) == want
+
+
+def test_one_answer_that_fails_leaves_the_others(home, monkeypatch, capsys):
+    import linux_report
+
+    def broken(*_):
+        raise RuntimeError("private")
+    monkeypatch.setattr(linux_report, "starts", broken)
+    monkeypatch.setattr(linux_report, "glibc", broken)
+    report = share(monkeypatch, capsys)
+    assert report["Starts with Cinder"] == report["glibc"] == "unknown" and report["Session"] == "wayland"
 
 
 def test_share_never_prints_exception_text(home, monkeypatch, capsys):

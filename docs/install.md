@@ -242,12 +242,17 @@ Once your Discord is too old, it tries every hour.
 Cinder does this while Discord is open and until about two minutes after you close it. Nothing of it starts with Windows.
 Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
 every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
-about to stop working, it asks you what to do. If you have Discord's own app and only ever open it with Cinder,
-that app may stay behind. Cinder then shows a note once a day: open Discord once without Cinder, and it should
-update itself.
+about to stop working, it asks you what to do.
 
-If you haven't opened Cinder for a few weeks, the Discord that Cinder downloaded can be too old to work. Cinder then
-gets the new one before it opens Discord. A window says so, and it can take a few minutes.
+If you have Discord's own app, that one only updates itself while it is open without Cinder. So from 5 days before your version stops
+working, Cinder gets the new one from Discord's server into its own folder (`%LOCALAPPDATA%\Cinder\phoenix`) and uses it from the next start
+on. A notice in Discord tells you the day, and **Update now** does it at once. If you skipped that version before, or kept an older one,
+you still get the new one then, as yours is about to end. Your Discord app stays as it is, and Cinder uses it again as soon as it is as
+new. The Updater page shows until when your version works.
+
+If you haven't opened Cinder for a few weeks, your Discord can be too old to work. Cinder then gets the new one before it opens Discord. A
+window says so, and it can take a few minutes. If Cinder doesn't support the new version yet, it offers to open Discord's own app
+without Cinder until it does.
 
 On Linux the launcher makes this check when the Discord on your computer has changed. A copy the installer
 downloaded changes when Cinder [renews it](#update-and-remove), with `cinder --update`, or when you run
@@ -655,7 +660,8 @@ half done:
   doesn't update or remove it until `--dir` names it. A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
 - The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
-  (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.
+  (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete. The same goes for
+  `.cinder-brotli.<6 characters>` beside them, the folder with Python's `brotli` module.
 - A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
 
 #### An open Discord (Linux)

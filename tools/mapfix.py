@@ -30,13 +30,13 @@ if HERE not in sys.path:
 
 import hostinfo  # noqa: E402
 
-FINDERS = re.compile(r"patcher/(phxpatch|fields|native_fields|native_patterns|native_anchors|anchor_rules|"
+FINDERS = re.compile(r"patcher/(phxpatch|fields|native_fields|native_patterns|native_anchors|anchor_rules|look_elements|"
                      r"mac_symbols|mac_ui_symbols|winarm64_symbols)\.py|scanner/src/finders/[a-z_]+\.rs")
 MAX_EDITS, MAX_TEXT = 30, 60000
 MAX_ANSWER = 8 << 20             # bytes of what a patched finder gives back
 MAX_ERROR = 4000                 # characters of a finder's reason in try_finder: an AI prints what it needs there
 IMPORTS = {"re", "struct", "collections", "bisect", "itertools", "functools", "math", "numpy", "capstone",
-           "phxpatch", "fields", "native_fields", "native_patterns", "native_anchors", "anchor_rules", "mac_symbols",
+           "phxpatch", "fields", "native_fields", "native_patterns", "native_anchors", "anchor_rules", "look_elements", "mac_symbols",
            "mac_ui_symbols", "macho", "elf_arm64", "pe_arm64", "cinder_symbols"}
 NAMES = {"open", "exec", "eval", "compile", "input", "breakpoint", "getattr", "setattr", "delattr", "vars", "globals",
          "locals", "os", "sys", "subprocess", "shutil", "socket", "ctypes", "urllib", "http", "importlib", "builtins",

@@ -57,6 +57,7 @@ def sh(home, tail, *args, keys=None, **given):
     assert re.match(r"main\b", lines[-1])       # the call that starts it
     os.makedirs(home / "work", exist_ok=True)
     (home / "work" / "man").write_text("")
+    (home / "work" / "install.sh.new").write_text("")   # (a real run has downloaded it by the time save_record keeps it)
     (home / "work" / "run.sh").write_text("\n".join(lines[:-1]) + STUBS + "".join(f"{k}='{v}'\n" for k, v in given.items()) +
                                           "ui_setup\ndetect_system\n" + tail + "\n", newline="\n")
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "TERM": "dumb", "CINDER_TEST_HOME": str(home), "CINDER_TEST_OS": "linux", "CINDER_TEST_ARCH": "x86_64"}

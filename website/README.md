@@ -5,6 +5,7 @@ Python 3.11 or later. Run these commands from `website/`.
 
 ```sh
 npm ci --ignore-scripts
+npm ci --prefix ../runtime/tools
 npm test
 npm run build
 python3 check_export.py
@@ -66,6 +67,23 @@ offline build validates local links and repository file targets. Check platform
 support against PROGRESS.md, the native build scripts and docs/writing-plugins.md
 before publishing. Confirm OS-specific changes on the target OS. The Node tests
 use stand-ins for native functions, and the C++ test only exercises the registry.
+
+## Maintaining the course
+
+`/learn` is the interactive course. Its steps are in `course/steps/`, one file each. A step has a text, code and a
+check for each level that has it, and `course/course.mjs` puts them in order. `course/words.mjs` explains the words
+that a text marks as `[[word]]`. `tests/course.test.mjs` runs every step: its starting code has to work and must not
+pass the check, its answer has to pass, and every line needs an explanation.
+
+A step goes on with the reader's own code. One with `aside` has a plugin of its own, and the reader's comes back after
+it. `course/steps/lines.mjs` explains the lines of earlier steps. The checks can send, receive, change settings, open
+the message menu and use the switch, as the reader can. `tests/course-plugins.test.mjs` runs the finished plugins in
+`check-plugin` and in Cinder's test harness.
+
+The reader's code runs against Cinder's own JavaScript. `course/build.mjs` bundles `runtime/js` with the made-up
+Discord of `course/engine.mjs`, using the esbuild from `runtime/tools`. The code runs in a worker inside a frame
+that has no origin and may not connect to anything (`course/frame.mjs`). An answer that takes over two seconds ends
+the worker. `tests/course-sandbox.test.mjs` tries to break out of it in Chrome or Edge, and is skipped without one.
 
 ## Live build coverage
 
@@ -151,6 +169,10 @@ sentence about Cinder not being out yet, on all pages. `systems` lists the
 systems people can install it on; the steps for a system show up on /install by
 themselves then. For the others, `components/NotOut.tsx` has the words for both
 the home page and /install, and `check_export.py` refuses steps or commands.
+The Linux steps are written already. To see them, add `"linux"` to `systems` in
+your copy. `test_site.py` checks that their commands and options exist in
+`install.sh` and `cinder`. They also link the package next to `install.sh`,
+`/dl/cinder-setup_<version>_all.deb`.
 Upload the `/dl` tree first, then merge the change and publish the site.
 `check_export.py` refuses a version that doesn't match, a download before the
 release and an old "in testing" sentence after it.

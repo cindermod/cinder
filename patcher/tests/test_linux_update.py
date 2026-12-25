@@ -920,6 +920,29 @@ def test_an_update_stops_at_a_folder_that_is_not_cinders():
     assert st["state"] != "applying" and "in the way" in st["last"]["why"], st
 
 
+def test_the_record_to_go_back_to_is_on_the_disk_before_the_app_moves():
+    """Else a power cut can leave app.prev beside an empty linux.json.prev, and then nothing knows this install."""
+    from unittest import mock
+    h, done, real_sync, real_replace = staged_home(), [], os.fsync, os.replace
+
+    def fsync(fd):
+        done.append(("on the disk", os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))))
+        return real_sync(fd)
+
+    def replace(a, b):
+        done.append(("named", os.path.basename(b)))
+        return real_replace(a, b)
+    if not os.path.isdir("/proc/self/fd"):
+        return
+    with mock.patch.object(os, "fsync", fsync), mock.patch.object(os, "replace", replace), contextlib.redirect_stderr(io.StringIO()):
+        assert h.apply(now=3000) == LU.EXIT_RELAUNCH
+    first = next(i for i, (what, name) in enumerate(done) if what == "on the disk" and name.startswith(".linux.json.prev."))
+    assert done[first + 1] == ("named", "linux.json.prev") and first < done.index(("named", "app.prev")), done
+    for name in ("install.sh", "install.conf"):   # (what the next update starts from)
+        n = done.index(("named", name))
+        assert done[n - 1][0] == "on the disk" and name in done[n - 1][1], (name, done)
+
+
 def test_an_install_cut_short_is_put_back():
     h = staged_home()
     # killed after app went aside and before the new one was in
@@ -938,6 +961,55 @@ def test_an_install_cut_short_is_put_back():
     assert LU.finish_interrupted(h.root, h.lx(), now=3000) and h.read("app", "VERSION").strip() == OLD
     # nothing under way: nothing done
     assert not LU.finish_interrupted(h.root, h.lx(), now=3001)
+
+
+def test_an_app_that_failed_goes_when_the_way_back_was_cut_short():
+    """The old one is in again, and the power went before the failed one was deleted. No later update would delete it."""
+    for crashed in ({}, {"crashed": WHY, "was": "idle"}):
+        h = staged_home()
+        shutil.copytree(os.path.join(h.paths.stage("0.15.0"), "bundle"), os.path.join(h.root, "app.failed"))
+        U.update_state(h.paths, lambda st: st.update(state="applying", attempts={"version": "0.15.0", "count": 1},
+                                                     applying={"version": "0.15.0", "from": OLD, "swapped": True, **crashed}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert LU.finish_interrupted(h.root, h.lx(), now=3000)
+        assert h.read("app", "VERSION").strip() == OLD and not os.path.exists(os.path.join(h.root, "app.failed")), crashed
+
+
+def test_an_app_that_failed_goes_when_the_installer_ran_first():
+    """Somebody installs a newer release after the power cut, before the next start: that one stays, and the failed app still goes."""
+    h = staged_home()
+    shutil.copytree(os.path.join(h.paths.stage("0.15.0"), "bundle"), os.path.join(h.root, "app.failed"))
+    write(os.path.join(h.app, "VERSION"), "0.16.0+bbbbbbb\n")
+    U.update_state(h.paths, lambda st: st.update(state="applying", applying={"version": "0.15.0", "from": OLD, "swapped": True}))
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert LU.finish_interrupted(h.root, h.lx(), now=3000)
+    assert h.read("app", "VERSION").strip() == "0.16.0+bbbbbbb" and not os.path.exists(os.path.join(h.root, "app.failed"))
+
+
+def test_the_way_back_goes_on_where_the_power_went():
+    """The old app is in again, its linux.json and launcher are not yet: they come back too."""
+    from unittest import mock
+    h = staged_home()
+    h.install_rc = 1
+    before = h.read("linux.json")
+    real, inside = os.replace, []
+
+    class PowerCut(BaseException):
+        pass
+
+    def replace(a, b):
+        real(a, b)
+        if os.path.basename(a) == "app.prev":
+            inside.append(b)
+            raise PowerCut
+    with contextlib.redirect_stderr(io.StringIO()):
+        with mock.patch.object(os, "replace", replace), contextlib.suppress(PowerCut):
+            h.apply(now=3000)
+        assert inside == [h.app] and h.state()["state"] == "applying" and os.path.exists(os.path.join(h.root, "app.failed"))
+        assert LU.finish_interrupted(h.root, h.lx(), now=4000)
+    assert h.read("app", "VERSION").strip() == OLD and h.read("linux.json") == before
+    assert "linux.py --install" in open(h.conf["launcher"]).read()
+    assert not [n for n in os.listdir(h.root) if n in ("app.failed", "app.prev", "linux.json.prev")]
 
 
 # ---------------------------------------------------------------- a release that crashes at its first starts
