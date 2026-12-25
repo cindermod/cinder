@@ -602,6 +602,13 @@ def test_the_window_asks_what_opens_cinder():
     assert "set_icons(f.wants, true)" in body(CPP, "DWORD WINAPI finisher(LPVOID p) {")
 
 
+def test_powershell_starts_without_the_modules_of_another_one():
+    """PowerShell 7 puts its modules in PSModulePath, and Windows PowerShell can't use those. The user's own variable stays."""
+    starts = body(CPP, "bool start_powershell(std::wstring cmd, const wchar_t* folder, PROCESS_INFORMATION* pi) {")
+    assert starts.index('SetEnvironmentVariableW(L"PSModulePath", nullptr)') < starts.index("CreateProcessW(") < starts.index('SetEnvironmentVariableW(L"PSModulePath", modules.c_str())')
+    assert CPP.count("WindowsPowerShell") == CPP.count("start_powershell(cmd, ") == 2   # (each one goes through it)
+
+
 def test_what_the_window_says_at_the_end():
     says = body(CPP, "std::wstring setup_said(DWORD code, bool watcher, bool awake, bool asks, const Icons& icons = {}) {")
     assert 'L"+Cinder is ready. "' in says
