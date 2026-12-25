@@ -40,9 +40,13 @@ static void check(const char* name, bool ok) {
     printf("%s %s\n", ok ? "PASS" : "FAIL", name);
     fflush(stdout);
 }
-static bool wait_for(const std::function<bool()>& done, int ms = 5000) {
-    for (int i = 0; i < ms / 20 && !done(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    return done();
+static bool wait_for(const std::function<bool()>& done, int ms = 30000) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (!done()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return true;
 }
 static void a_moment() { std::this_thread::sleep_for(std::chrono::milliseconds(200)); }
 

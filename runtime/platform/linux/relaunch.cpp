@@ -13,9 +13,14 @@
 // executable as <app>, get Cinder's launcher (CINDER_LAUNCHER) as <app> instead, which starts
 // Phoenix with Cinder as at launch. Every other call goes to libc unchanged.
 //
+// The Phoenix of Discord's own package (~/.config/discord/phoenix-<version>/bin/discord-phoenix) is a new folder
+// after each update, and its restart may name that new build, or the package's launcher, which runs it. Both are
+// this Discord too, so they get Cinder's launcher as well, unless the launcher is to run the regular app.
+//
 // execvp runs in a forked child, where only async-signal-safe work is allowed: no allocation and no
 // dlsym there (libc's functions are looked up once, at load).
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +50,79 @@ int restart_app(char* const argv[]) {
     return strstr(argv[3], "kill -0 \"$0\"") && strstr(argv[3], "app_path=\"$1\"") ? 5 : -1;
 }
 
+// out = dir + name, or false when that is too long.
+bool join(char (&out)[4096], const char* dir, size_t len, const char* name) {
+    size_t n = strlen(name);
+    if (len + n >= sizeof out) return false;
+    memcpy(out, dir, len);
+    memcpy(out + len, name, n + 1);
+    return true;
+}
+
+// The length of Discord's folder in self when this program is one of its builds,
+// <folder>/phoenix-<version>/bin/discord-phoenix, else 0.
+size_t official_root(const char* self) {
+    const char* build = nullptr;
+    for (const char* p = strstr(self, "/phoenix-"); p; p = strstr(p + 1, "/phoenix-")) build = p;
+    char state[4096];
+    if (!build || build[9] < '0' || build[9] > '9' || !join(state, self, (size_t)(build - self), "/install-state")) return 0;
+    return access(state, F_OK) == 0 ? (size_t)(build - self) : 0;
+}
+
+// Whether the package's launcher runs Phoenix: distribution = "phoenix" in Discord's launcher_settings.toml.
+bool phoenix_selected(const char* self, size_t root) {
+    char buf[4096];
+    if (!join(buf, self, root, "/launcher_settings.toml")) return false;
+    int fd = open(buf, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    size_t n = 0;
+    for (ssize_t got; n < sizeof buf - 1 && (got = read(fd, buf + n, sizeof buf - 1 - n)) > 0;) n += (size_t)got;
+    close(fd);
+    buf[n] = 0;
+    for (const char* line = buf; line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : nullptr) {
+        const char* p = line + strspn(line, " \t");
+        if (strncmp(p, "distribution", 12) != 0) continue;
+        p += 12 + strspn(p + 12, " \t");
+        if (*p != '=') continue;
+        p += 1 + strspn(p + 1, " \t");
+        return strncmp(p, "\"phoenix\"", 9) == 0 || strncmp(p, "'phoenix'", 9) == 0;
+    }
+    return false;
+}
+
+// Whether path is the launcher of Discord's package: launcher.conf is beside it (/usr/bin/discord is a link to it).
+bool package_launcher(const char* path) {
+    int fd = open(path, O_PATH | O_CLOEXEC);
+    if (fd < 0) return false;
+    char link[64], real[4096];   // (no realpath: it may allocate)
+    char* d = link + sizeof link - 1;
+    *d = 0;
+    for (int v = fd; v || !*d; v /= 10) *--d = (char)('0' + v % 10);
+    const char dir[] = "/proc/self/fd/";
+    d -= sizeof dir - 1;
+    memcpy(d, dir, sizeof dir - 1);
+    ssize_t n = readlink(d, real, sizeof real - 1);
+    close(fd);
+    if (n <= 0) return false;
+    real[n] = 0;
+    char conf[4096];
+    const char* slash = strrchr(real, '/');
+    return slash && join(conf, real, (size_t)(slash - real), "/launcher.conf") && access(conf, F_OK) == 0;
+}
+
+// Whether <app> is this same Discord although it is another file: a newer build in its folder, or its package's launcher.
+bool official_app(char* const argv[], int app, const char* self) {
+    size_t root = official_root(self);
+    if (!root) return false;
+    const char* path = argv[app];
+    if (strncmp(path, self, root) == 0 && strncmp(path + root, "/phoenix-", 9) == 0 && path[root + 9] >= '0' &&
+        path[root + 9] <= '9')
+        return true;
+    for (int i = app + 1; argv[i]; i++)
+        if (strncmp(argv[i], "--distribution=", 15) == 0 && strcmp(argv[i] + 15, "phoenix") != 0) return false;
+    return package_launcher(path) && phoenix_selected(self, root);
+}
+
 // The launcher in place of <app> when <app> is this program; out has room for kMaxArgs + 1.
 bool relaunch_args(char* const argv[], char** out) {
     int app = restart_app(argv);
@@ -55,7 +133,7 @@ bool relaunch_args(char* const argv[], char** out) {
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (n <= 0) return false;
     self[n] = 0;
-    if (strcmp(argv[app], self) != 0) return false;   // both pass current_exe(): the resolved path
+    if (strcmp(argv[app], self) != 0 && !official_app(argv, app, self)) return false;   // both pass current_exe(): the resolved path
     int i = 0;
     for (; argv[i]; i++) {
         if (i >= kMaxArgs) return false;
