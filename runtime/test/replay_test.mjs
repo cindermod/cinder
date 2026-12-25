@@ -17,6 +17,7 @@ import { Checks, LogTail, cinderLog, wait } from "../../sandbox/replay/check.mjs
 import { picture, sizeOf } from "../../sandbox/replay/pictures.mjs";
 import { makeSettings, merge, split } from "../../sandbox/replay/proto.mjs";
 import { makeKit } from "../../sandbox/replay/make_kit.mjs";
+import { fillFolder } from "../../sandbox/replay/guest/linux/folder.mjs";
 import { allowAll } from "../../sandbox/replay/guest/userplugins.mjs";
 import * as build5 from "../../sandbox/replay/build5.mjs";
 
@@ -182,7 +183,7 @@ check("it listens on loopback only", [...source("discord.mjs").matchAll(/\.liste
     // What is built, installed or released takes nothing from here.
     const repo = path.join(R, ".."), makers = ["runtime/build.sh", "runtime/build.cmd", "tools/release.py", ...["install", "installer", "launcher", "patcher"].flatMap(d => fs.readdirSync(path.join(repo, d)).map(f => `${d}/${f}`))].filter(f => fs.statSync(path.join(repo, f)).isFile());
     check("no build, installer or release takes files from sandbox/", makers.filter(f => /\bsandbox[\\/]/.test(fs.readFileSync(path.join(repo, f), "utf8"))), []);
-    ok("both runs allow their user plugins, after they are copied", [run, linux].every(s => /cpSync\([^\n]*userplugins[^]*"user-plugins\.json"\), allowAll\(/.test(s)));
+    ok("both runs allow their user plugins, after they are copied", [run, source("guest/linux/folder.mjs")].every(s => /cpSync\([^]*"user-plugins\.json"\), allowAll\(/.test(s)));
     ok("a run that ends stops Cinder's launcher before Discord, so that it starts none afterwards", /\["Cinder\.exe", "Discord\.exe"\]\) try \{ execFileSync\("taskkill/.test(run)
         && /if \(first\) send\(first\);\s*for \(const \{ pid \} of await this\.discords\(\)\)/.test(source("guest/linux/desk.mjs")));
     ok("desk.ps1 knows Cinder's DLL by its name and by the old one", /ModuleName -in 'cindercore\.dll', 'vpcore\.dll'/.test(source("guest/desk.ps1")));
@@ -282,6 +283,17 @@ check("pictures: a PNG of the size asked for, the same for the same name", [size
     const { format, plugins } = JSON.parse(allowAll(dir));
     check("user plugins: a file, and a folder with what it imports", [format, Object.fromEntries(Object.entries(plugins).map(([k, p]) => [k, p.allowed && p.sha256]))],
         [1, { "one.js": sha(`6:one.js${one.length}:${one}`), "two/index.js": sha(`12:two/index.js${two.length}:${two}12:two/lib/b.js${lib.length}:${lib}`) }]);
+}
+
+// ---- Cinder's installer takes the folder that a Linux run fills first, plugins and all
+if (process.platform === "linux") {
+    const dir = tempDir(), folder = path.join(dir, "cinder"), own = path.join(dir, "Mine.js");
+    fs.writeFileSync(own, "export default 1;\n");
+    fillFolder(folder, path.join(HERE, "probe.js"), [own]);
+    const asks = () => { const p = spawnSync("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); import linux; linux.refuse_foreign(sys.argv[2])", path.join(R, "../patcher"), folder], { encoding: "utf8" }); return [p.status, /holds other files/.test(p.stderr)]; };
+    check("the installer takes the folder of a Linux run", [asks(), fs.readdirSync(path.join(folder, "userplugins"))], [[0, false], ["Mine.js", "ReplayProbe.js"]]);
+    fs.rmSync(path.join(folder, ".cinder-folder"));
+    check("... and only because the run says whose it is", asks(), [1, true]);
 }
 
 // ---- a check script, against a client that does right and one that does wrong

@@ -13,8 +13,8 @@ import { PretendDiscord } from "../../discord.mjs";
 import { Checks, cinderLog, wait } from "../../check.mjs";
 import { makeWorld } from "../../world.mjs";
 import { Desk } from "./desk.mjs";
+import { fillFolder } from "./folder.mjs";
 import { tools } from "./tools.mjs";
-import { allowAll } from "../userplugins.mjs";
 
 assertSealed();
 assertFresh();
@@ -86,10 +86,7 @@ fs.mkdirSync(path.join(cinder, "userplugins"), { recursive: true });
 fs.chmodSync(cinder, 0o700);
 if (config.stock) print("without Cinder");
 else {
-    fs.writeFileSync(path.join(cinder, "log-ids.txt"), "");   // all ids here are made up: the log may show them
-    fs.copyFileSync(path.join(HERE, "../../probe.js"), path.join(cinder, "userplugins/ReplayProbe.js"));
-    for (const f of glob(path.join(OUT, "userplugins"))) fs.cpSync(f, path.join(cinder, "userplugins", path.basename(f)), { recursive: true });
-    fs.writeFileSync(path.join(cinder, "user-plugins.json"), allowAll(path.join(cinder, "userplugins")));
+    fillFolder(cinder, path.join(HERE, "../../probe.js"), glob(path.join(OUT, "userplugins")));
     // The scan of this Discord by this checkout, from the run before (linux.py looks whether it still fits).
     // Kept per scanner, as two checkouts take turns here.
     const from = Date.now(), scans = `/cache/${crypto.createHash("sha256").update(fs.readFileSync(process.env.CINDER_SCAN)).digest("hex").slice(0, 16)}`, kept = ["symbols-cache.json", "phoenix-hash.json"];
