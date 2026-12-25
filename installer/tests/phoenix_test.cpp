@@ -514,6 +514,26 @@ int wmain() {
     url(L"shell\\open\\command", nullptr, &got);
     check("Cinder does not handle the links: left alone", got, build);
 
+    // copies of an icon beside it, from a Cinder that was ended meanwhile; and names that somebody else gave
+    {
+        const std::wstring half = L".0123456789abcdef0123456789abcdef.cinder-new";
+        std::wstring programs = known_folder(FOLDERID_Programs), desk = known_folder(FOLDERID_Desktop), found;
+        std::vector<std::wstring> ours = {programs + L"\\Discord.lnk" + half, desk + L"\\Discord.lnk" + half, programs + L"\\Cinder.lnk" + half, desk + L"\\Cinder (try again).lnk" + half};
+        std::vector<std::wstring> all = ours;
+        for (const wchar_t* n : {L"\\Discord.lnk.cinder-new", L"\\Discord.lnk.0123.cinder-new", L"\\Other.lnk.0123456789abcdef0123456789abcdef.cinder-new", L"\\Cinder PTB.lnk.0123456789abcdef0123456789abcdef.cinder-new"})
+            all.push_back(desk + n);
+        for (const std::wstring& l : all) {
+            make_dirs(l.substr(0, l.find_last_of(L'\\')));
+            CloseHandle(CreateFileW(l.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+        }
+        for (const std::wstring& l : ours) found += std::to_wstring(std::count_if(all.begin(), all.end(), exists)) + L" ", DeleteFileW(l.c_str());
+        check("the files are there", found, L"8 7 6 5 ");
+        for (const std::wstring& l : ours) CloseHandle(CreateFileW(l.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+        std::vector<std::wstring> half_made = half_icons();
+        check("half made icons, and nobody else's", std::to_wstring(half_made.size()) + (std::is_permutation(half_made.begin(), half_made.end(), ours.begin(), ours.end()) ? L" ours" : L" others"), L"4 ours");
+        for (const std::wstring& l : all) DeleteFileW(l.c_str());
+    }
+
     {
         OpenFolder in(g_base.substr(0, g_base.find_last_of(L'\\')));
         remove_tree(in, in.find(path_leaf(g_base)));

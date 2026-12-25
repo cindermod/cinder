@@ -2861,14 +2861,14 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
                 write(new, exe, os.path.dirname(exe), "Discord with Cinder", f"{info['target']},0" if not icon or icon.startswith(",") else icon)
                 if not ours():
                     continue
-                shortcut.put(new, path)
+                shortcut.put(new, path, ours)
                 if path in locked:
                     with contextlib.suppress(OSError):
                         os.chmod(path, stat.S_IREAD)
             finally:
                 if os.path.lexists(new):
                     os.remove(new)
-        except OSError as e:      # (read-only, say, or on another drive than Cinder: not every round)
+        except OSError as e:      # (no right to write there, say: not every round)
             _lnk_failed(path, digest, now)
             log.warning("could not take %s back: %s", path, e)
             continue

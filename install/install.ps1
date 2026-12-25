@@ -3740,6 +3740,19 @@ function Remove-Named([string]$In) {
     }
     Remove-EmptyFolder $dir
 }
+# A copy of an icon beside it, from a Cinder or an install that was ended before it took the icon's place (Copy-Whole here, put in launcher/shortcut.py).
+function Remove-HalfIcons {
+    $n = $script:LnkName
+    $lnks = @(foreach ($d in $script:ProgramsDir, $script:DesktopDir) { foreach ($l in "$n.lnk", "$n (try again).lnk") { Join-Path $d $l } })
+    if ($script:Side -eq 'stable') { $lnks += @(& $DiscordLnks) }   # (the others take over nothing)
+    foreach ($of in $lnks) {
+        foreach ($e in @(Get-ChildItem -LiteralPath (Split-Path $of) -Force -File -ErrorAction SilentlyContinue)) {
+            if (-not (Is-CinderName $e.Name "$(Split-Path -Leaf $of).<guid>.cinder-new")) { continue }
+            $l = $e.FullName
+            try { Act "remove $l" { Remove-Item -LiteralPath $l -Force } } catch { "$l could not be removed: $($_.Exception.Message)" }
+        }
+    }
+}
 function Remove-Cinder {
     # A program's current folder can't be deleted. The question about a new Discord is started by Cinder.exe, whose folder is app
     if (-not $DryRun) { [Environment]::CurrentDirectory = [Environment]::SystemDirectory }
@@ -3754,6 +3767,7 @@ function Remove-Cinder {
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
+    Remove-HalfIcons
     $script:StayedInApp = ''
     foreach ($d in $CinderApps) {
         $p = Join-Path $script:CinderHome $d
