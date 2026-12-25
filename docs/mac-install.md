@@ -24,6 +24,25 @@ If macOS asks for your OK (Discord's folder is protected on macOS 27), click **O
 Settings**, then turn on Discord under Cinder. The install goes on by itself. See
 [macOS privacy permission](#macos-privacy-permission) below.
 
+### "Discord wants to use your confidential information"
+
+macOS can show a window that says Discord wants to use your confidential information stored in "Discord sign-in", and ask for
+the password of your login keychain (usually the one you log in to your Mac with). It comes from macOS, not from Cinder.
+Discord keeps its sign-in in the macOS keychain, and macOS asks before a program that it doesn't know yet may read it.
+Cinder's copy of Discord can't carry Discord's own signature, so macOS knows each copy only by its exact content.
+
+- **Always Allow** (with your password): macOS doesn't ask again for this copy.
+- **Allow** (with your password): only this once. macOS asks again the next time, and can ask twice in a row.
+- **Deny**: Discord can't read its saved sign-in, so you may have to log in again. Nothing is deleted.
+
+**It comes back after a Discord update,** because the updated copy is a new program for macOS. A Cinder update or a repair
+doesn't change the copy, so macOS shouldn't ask again. It can, if you moved or renamed your home folder, or after an update of macOS.
+
+Type that password only into this window of macOS. Cinder doesn't see it, and nobody needs it anywhere else: not Cinder's
+installer, not a website, and nobody who writes to you. Cinder itself never reads or changes that keychain entry.
+
+### Logging in
+
 The first time, you may have to log in to Discord inside Cinder: the patched copy keeps its own
 login and data (`~/Library/Application Support/libdiscord`), separate from stock Discord's.
 Stock Discord keeps working as before. Running stock and Cinder at the same time should work
@@ -59,7 +78,9 @@ Electron host. The Phoenix app itself is installed per user, like on Windows:
    - `xattr -dr com.apple.quarantine`;
    - `codesign --force --deep --sign -`. This is an ad-hoc signature with no hardened runtime and
      no entitlements, so dyld honours `DYLD_INSERT_LIBRARIES`. The official build's restricted
-     entitlements (team id, keychain groups) cannot be kept without Discord's certificate;
+     entitlements (team id, keychain groups) cannot be kept without Discord's certificate. macOS knows
+     such a program by its hash, so for the same Discord the signed bytes stay the same with every
+     Cinder: what changes with Cinder lies beside the app (tests in `launcher/tests/test_cinder_mac.py`);
    - `vp-symbols.json` from a signed patch map when one fits this exact program and Cinder's finders
      ([patch-maps.md](patch-maps.md#installing-from-a-map)); else from a scan with
      `patcher/mac_symbols.py` and `patcher/mac_ui_symbols.py`, about 15 s. `launcher.log` says which;

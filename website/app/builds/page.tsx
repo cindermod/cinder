@@ -1,6 +1,8 @@
 import { SiteText } from '../../components/Site';
 import Coverage from '../../components/Coverage';
+import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
+
 export const metadata = pageMetadata('/builds');
 
 export default function Builds() {
@@ -11,8 +13,8 @@ export default function Builds() {
           <SiteText field="">Discord builds</SiteText>
         </h1>
         <p className="lead">
-          Match your device and Discord channel to Cinder’s latest checks. Installers are still in
-          testing.
+          Match your device and Discord channel to Cinder’s latest checks.
+          {!release.released && ' Installers are still in testing.'}
         </p>
         <Coverage />
         <section className="phones">

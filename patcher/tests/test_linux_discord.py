@@ -811,6 +811,17 @@ def test_a_new_discord_that_crashes_gives_way_to_the_old_one():
         assert [p for p, _ in h.server.asked[n:]] == ["/latest"] and h.beside() == []       # not that one again
 
 
+def test_the_trial_is_not_about_another_discord():
+    """`cinder --phoenix` took another one in the meantime: how that one ends changes neither the choice nor Cinder's copy."""
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        other = h.put("Downloads/phx/bin/discord-phoenix", program(NEWER, NOW), 0o755)
+        linux.save_conf(h.root, dict(linux.load_conf(h.root), phoenix=other))
+        for rc, secs in ((139, 2), (139, 2), (0, linux.CRASH_SECS)):
+            linux.exited(h.root, "k", rc, secs)
+        assert linux.load_conf(h.root)["phoenix"] == other and h.here() == NEW and h.beside() == [".cinder-phoenix.cinder-old"]
+
+
 def test_but_not_to_one_that_no_longer_connects():
     with home(mode="auto", left=-1) as h, mock.patch.object(LD.time, "time", lambda: NOW):
         swapped(h)
@@ -1012,6 +1023,7 @@ def test_what_to_do_without_an_install():
 
 SPY = """#!/bin/sh
 case "$1" in *buildinfo.py) cat >/dev/null; exit 0 ;; esac
+[ "$2" = --handed-over ] && exit 0   # (after each Discord that ended at once)
 echo "$2 $3 $4" >>"$T/calls"
 [ "$2" = --discord-start ] && { echo '{"state": "trial"}' >"$T/data/discord.json"; exit 6; }
 [ "$2" = --exited ] && [ -f "$T/back" ] && { rm "$T/back"; exit 6; }

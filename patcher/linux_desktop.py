@@ -52,8 +52,17 @@ Exec="{launcher}" --retry
 PACKAGE_LINKS = LINKS_ENTRY.replace("Name=Cinder", "Name=Discord")
 
 
+def unusable_data_home():
+    """XDG_DATA_HOME when it must not count: it isn't a full path (then the XDG rules say so), or it is the own folder of a
+    Snap or Flatpak app, whose terminal this is. The desktop doesn't look there, and an update of that app can delete it.
+    install.sh's detect_system agrees."""
+    xdg = os.environ.get("XDG_DATA_HOME") or ""
+    own = tuple(os.path.expanduser(p) for p in ("~/snap/", "~/.var/app/"))
+    return xdg if xdg and (not os.path.isabs(xdg) or xdg.startswith(own)) else ""
+
+
 def data_home():
-    return os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return ("" if unusable_data_home() else os.environ.get("XDG_DATA_HOME")) or os.path.expanduser("~/.local/share")
 
 
 def config_dir():
@@ -62,12 +71,13 @@ def config_dir():
 
 # ------------------------------------------------------------------ the icon
 
-def theme():
-    return os.path.join(data_home(), "icons", "hicolor")
+def theme(share=None):
+    """share: the folder that has the menu entries (applications) too."""
+    return os.path.join(share or data_home(), "icons", "hicolor")
 
 
-def icon_path():
-    return os.path.join(theme(), "scalable", "apps", NAME + ".svg")
+def icon_path(share=None):
+    return os.path.join(theme(share), "scalable", "apps", NAME + ".svg")
 
 
 def ours(path):
@@ -94,32 +104,33 @@ def entry_icon(desktop_id):
     return desktop_id if desktop_id and has_icon(desktop_id) else NAME
 
 
-def refresh():
+def refresh(icon):
     """Desktops look at the theme folder's time to see new icons. A cache is only written anew where there is
     one: a first one would hide the icons other programs add later without refreshing it."""
+    folder = os.path.dirname(os.path.dirname(os.path.dirname(icon)))
     try:
-        os.utime(theme())
+        os.utime(folder)
     except OSError:
         return
-    if os.path.isfile(os.path.join(theme(), "icon-theme.cache")) and shutil.which("gtk-update-icon-cache"):
-        subprocess.call(["gtk-update-icon-cache", "-q", "-f", "-t", theme()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.path.isfile(os.path.join(folder, "icon-theme.cache")) and shutil.which("gtk-update-icon-cache"):
+        subprocess.call(["gtk-update-icon-cache", "-q", "-f", "-t", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def put_icon(put_file):
+def put_icon(put_file, share=None):
     """Writes the icon with put_file(path, text); its path, or None when somebody's own is there."""
-    path = icon_path()
+    path = icon_path(share)
     if os.path.lexists(path) and not ours(path):
         return None
     os.makedirs(os.path.dirname(path), exist_ok=True)
     put_file(path, ICON)
-    refresh()
+    refresh(path)
     return path
 
 
-def renew_entry(put_file):
+def renew_entry(put_file, apps):
     """The menu entry that install.sh wrote for alongside mode before Cinder had an icon named one that isn't
     there, and not the window it belongs to, and had no actions. An update (which doesn't run install.sh) puts that right."""
-    path = os.path.join(data_home(), "applications", NAME + ".desktop")
+    path = os.path.join(apps, NAME + ".desktop")
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -140,7 +151,7 @@ def remove_icon(conf):
     for path in {conf.get("icon") or icon_path(), icon_path()}:
         if isinstance(path, str) and os.path.basename(path) == NAME + ".svg" and ours(path):
             os.remove(path)
-            refresh()
+            refresh(path)
 
 
 # ------------------------------------------------------------------ discord:// links
