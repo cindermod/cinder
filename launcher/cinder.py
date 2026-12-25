@@ -1013,13 +1013,13 @@ def regular_procs(a):
 
 
 def ask_window(title, text, yes, no):
-    """A question with these two buttons. True only for a click on yes, or Enter on it; False for no, Esc, the X and a window
-    that went wrong."""
+    """A question with these two buttons. True only for a click on yes, or Enter or Space on it; False for no, Esc, the X and a
+    window that went wrong. The keyboard starts on no: the window comes up by itself, and somebody may be typing."""
     try:
         import tkinter as tk
         root = tk.Tk()
     except Exception:
-        return message_box(f"{text}\n\nYes: {yes}\nNo: {no}", MB_YESNO | MB_ICONINFORMATION) == IDYES
+        return message_box(f"{text}\n\nYes: {yes}\nNo: {no}", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES
     said = []
 
     def end(what):
@@ -1038,11 +1038,9 @@ def ask_window(title, text, yes, no):
             b = tk.Button(row, text=label, padx=8, command=lambda what=what: end(what), default="active" if what else "normal")
             b.bind("<Return>", lambda _, what=what: end(what))
             b.pack(side="left", padx=(8, 0))
-            if what:
-                b.focus_set()
         root.update_idletasks()
         root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}+{(root.winfo_screenheight() - root.winfo_reqheight()) // 2}")
-        root.focus_force()
+        b.focus_force()   # (no)
         root.mainloop()
     except Exception as e:
         log.warning("the question's window: %s: %s", type(e).__name__, e)

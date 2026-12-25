@@ -251,16 +251,25 @@ class Tk:
     def __getattr__(self, name):
         if name.startswith("winfo"):
             return lambda: 100
-        return lambda *a, **k: Tk.focus.append(self.kw["text"]) if name == "focus_set" else None
+        return lambda *a, **k: Tk.focus.append(self.kw["text"]) if name == "focus_force" else None
 
 
 @pytest.mark.parametrize("does, answer", [(lambda b, root: b["Yes"].kw["command"](), True), (lambda b, root: b["No"].kw["command"](), False),
                                           (lambda b, root: b["Yes"].binds["<Return>"](None), True), (lambda b, root: b["No"].binds["<Return>"](None), False),
+                                          (lambda b, root: b[Tk.focus[-1]].binds["<Return>"](None), False),   # Enter, and nothing chosen before
+                                          (lambda b, root: b[Tk.focus[-1]].kw["command"](), False),           # Space, the same
                                           (lambda b, root: root.binds["X"](), False), (lambda b, root: root.binds["<Escape>"](None), False)])
 def test_the_question(monkeypatch, does, answer):
     Tk.made, Tk.focus, Tk.does = [], [], staticmethod(does)
     monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(Tk=Tk, Label=Tk, Frame=Tk, Button=Tk))
-    assert cinder.ask_window("title", "text", "Yes", "No") is answer and Tk.focus == ["Yes"]
+    assert cinder.ask_window("title", "text", "Yes", "No") is answer and Tk.focus == ["No"]
+
+
+def test_without_a_window_of_its_own_enter_is_no_too(monkeypatch):
+    boxes = []
+    monkeypatch.setitem(sys.modules, "tkinter", None)
+    monkeypatch.setattr(cinder, "message_box", lambda text, flags: boxes.append(flags) or 7)
+    assert cinder.ask_window("title", "text", "Yes", "No") is False and boxes[0] & cinder.MB_DEFBUTTON2
 
 
 def test_a_windows_remains_are_freed_on_the_thread_that_had_it(pc, monkeypatch):
