@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import phxpatch as P  # noqa: E402
 
 Ins = collections.namedtuple("Ins", "address size mnemonic op_str")
-OPEN, COPY, READ = 0x1000, 0x2000, 0x3000
-TABLES = {COPY: 0x8000, READ: 0x8100}
+OPEN, COPY, READ, COPY_2 = 0x1000, 0x2000, 0x3000, 0x4000
+TABLES = {COPY: 0x8000, READ: 0x8100, COPY_2: 0x8200}
 # as on 2.0.101989, shortened; one instruction every 4 bytes
 CODE = {OPEN: """mov qword ptr [rbp + 0x10], rdx
 mov ecx, 0xd
@@ -87,7 +87,7 @@ def check(monkeypatch, code):
         disasm = staticmethod(lambda b, e: ins.get(b, []))
         rva_to_off = staticmethod(lambda a: a)
     Img.data = bytes(data)
-    monkeypatch.setattr(P, "_call_sites", lambda img, f: [COPY + 0x50] if COPY in code else [])
+    monkeypatch.setattr(P, "_call_sites", lambda img, f: [c + 0x50 for c in (COPY, COPY_2) if c in code])
     monkeypatch.setattr(P, "_text_bytes", lambda img: bytes(text))
     P._check_profile_request(Img, OPEN)
 
@@ -114,6 +114,12 @@ def test_anything_else_is_refused(monkeypatch, f, old, new):
     assert old in CODE[f]
     with pytest.raises(P.Refused):
         check(monkeypatch, {**CODE, f: CODE[f].replace(old, new)})
+
+
+def test_two_that_copy_have_to_copy_the_same(monkeypatch):                    # canary 2.0.102219
+    check(monkeypatch, {**CODE, COPY_2: CODE[COPY]})
+    with pytest.raises(P.Refused):
+        check(monkeypatch, {**CODE, COPY_2: CODE[COPY].replace("[r14 + 0x38]", "[r14 + 0x48]")})
 
 
 @pytest.mark.parametrize("gone", [COPY, READ])
