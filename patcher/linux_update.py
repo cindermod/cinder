@@ -974,15 +974,19 @@ def _recover(paths, root, lx, now):
     if conf.get("source") or conf.get("dev") or not os.path.isfile(os.path.join(root, "install.sh")):
         return False
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
+    # The app that failed, when the power went after _put_back had moved it aside: nothing goes back to that one.
+    lx.tidy_up(root, "app.failed")
     if _superseded(paths, a.get("version"), recovering=True):
         return True
-    # The app that failed, when the power went after _put_back had moved it aside. (With app.prev there, _put_back does this.)
-    lx.tidy_up(root, "app.failed")
     if a.get("crashed") and a.get("from"):   # (take_back, cut short)
         _previous_back(root, lx, a["from"])
         _taken_back(paths, a.get("version"), discord_build(root, lx), a["from"], a["crashed"], time.time() if now is None else now)
         return True
-    if os.path.isdir(prev) and (not os.path.isdir(app) or installed_build(root) != a.get("from")):
+    if os.path.isdir(prev):
+        cut = not os.path.isdir(app) or installed_build(root) != a.get("from")
+    else:   # (_put_back, cut short: the app is back, and its linux.json, launcher and menu entries are not yet)
+        cut = os.path.isfile(_backup(root)) and installed_build(root) == a.get("from")
+    if cut:
         _log("an install of Cinder was cut short: putting the previous release back")
         _put_back(root, lx)
     with contextlib.suppress(OSError):

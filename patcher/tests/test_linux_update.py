@@ -975,6 +975,43 @@ def test_an_app_that_failed_goes_when_the_way_back_was_cut_short():
         assert h.read("app", "VERSION").strip() == OLD and not os.path.exists(os.path.join(h.root, "app.failed")), crashed
 
 
+def test_an_app_that_failed_goes_when_the_installer_ran_first():
+    """Somebody installs a newer release after the power cut, before the next start: that one stays, and the failed app still goes."""
+    h = staged_home()
+    shutil.copytree(os.path.join(h.paths.stage("0.15.0"), "bundle"), os.path.join(h.root, "app.failed"))
+    write(os.path.join(h.app, "VERSION"), "0.16.0+bbbbbbb\n")
+    U.update_state(h.paths, lambda st: st.update(state="applying", applying={"version": "0.15.0", "from": OLD, "swapped": True}))
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert LU.finish_interrupted(h.root, h.lx(), now=3000)
+    assert h.read("app", "VERSION").strip() == "0.16.0+bbbbbbb" and not os.path.exists(os.path.join(h.root, "app.failed"))
+
+
+def test_the_way_back_goes_on_where_the_power_went():
+    """The old app is in again, its linux.json and launcher are not yet: they come back too."""
+    from unittest import mock
+    h = staged_home()
+    h.install_rc = 1
+    before = h.read("linux.json")
+    real, inside = os.replace, []
+
+    class PowerCut(BaseException):
+        pass
+
+    def replace(a, b):
+        real(a, b)
+        if os.path.basename(a) == "app.prev":
+            inside.append(b)
+            raise PowerCut
+    with contextlib.redirect_stderr(io.StringIO()):
+        with mock.patch.object(os, "replace", replace), contextlib.suppress(PowerCut):
+            h.apply(now=3000)
+        assert inside == [h.app] and h.state()["state"] == "applying" and os.path.exists(os.path.join(h.root, "app.failed"))
+        assert LU.finish_interrupted(h.root, h.lx(), now=4000)
+    assert h.read("app", "VERSION").strip() == OLD and h.read("linux.json") == before
+    assert "linux.py --install" in open(h.conf["launcher"]).read()
+    assert not [n for n in os.listdir(h.root) if n in ("app.failed", "app.prev", "linux.json.prev")]
+
+
 # ---------------------------------------------------------------- a release that crashes at its first starts
 
 WHY = "Discord closed 2 times right after starting with it"
