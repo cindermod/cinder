@@ -12,19 +12,24 @@ set D=
 for /f %%g in ('powershell -NoProfile -Command "[Guid]::NewGuid().ToString()"') do set D=out\settings-test-%%g
 if not defined D exit /b 1
 mkdir "%D%" || exit /b 1
-for %%s in (snapshot broken notice restored) do out\settings_test.exe "%D%\persistent" %%s || exit /b 1
-for %%s in (snapshot broken dismissed) do out\settings_test.exe "%D%\dismissed" %%s || exit /b 1
-for %%s in (snapshot gone "gone again") do out\settings_test.exe "%D%\gone" %%s || exit /b 1
-for %%s in ("no room" "no room again") do out\settings_test.exe "%D%\room" %%s || exit /b 1
-out\settings_test.exe "%D%\held" held || exit /b 1
-out\settings_test.exe "%D%\held-flush" "held flush" || exit /b 1
-out\settings_test.exe "%D%\held-import" "held import" || exit /b 1
-for %%s in (unsaved unsaved) do out\settings_test.exe "%D%\unsaved" %%s || exit /b 1
-for %%s in (mixed missing linked hardlink collision stays unsafe guard odd) do out\settings_test.exe "%D%\%%s" %%s || exit /b 1
-for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || exit /b 1
-for %%s in (truncated again) do out\settings_test.exe "%D%\recovery" %%s || exit /b 1
-for %%s in (backups restart) do out\settings_test.exe "%D%\backups" %%s || exit /b 1
-out\settings_test.exe "%D%\basic" || exit /b 1
+for %%s in (snapshot broken notice restored) do out\settings_test.exe "%D%\persistent" %%s || goto failed
+for %%s in (snapshot broken dismissed) do out\settings_test.exe "%D%\dismissed" %%s || goto failed
+for %%s in (snapshot gone "gone again") do out\settings_test.exe "%D%\gone" %%s || goto failed
+for %%s in ("no room" "no room again") do out\settings_test.exe "%D%\room" %%s || goto failed
+out\settings_test.exe "%D%\held" held || goto failed
+out\settings_test.exe "%D%\held-flush" "held flush" || goto failed
+out\settings_test.exe "%D%\held-import" "held import" || goto failed
+for %%s in (unsaved unsaved) do out\settings_test.exe "%D%\unsaved" %%s || goto failed
+for %%s in (mixed missing linked hardlink collision stays unsafe guard odd) do out\settings_test.exe "%D%\%%s" %%s || goto failed
+for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || goto failed
+for %%s in (truncated again) do out\settings_test.exe "%D%\recovery" %%s || goto failed
+for %%s in (backups restart) do out\settings_test.exe "%D%\backups" %%s || goto failed
+out\settings_test.exe "%D%\basic" || goto failed
 rem "Delete all data" goes by exact names: install.ps1 has to know every one that was really written here.
 powershell -NoProfile -ExecutionPolicy Bypass -File ..\install\tests\test_uninstall_names.ps1 "%D%\recovery" "%D%\persistent" || exit /b 1
 echo The names it wrote are in %D%
+exit /b 0
+
+:failed
+echo settings_test.exe ended with exit code %errorlevel%
+exit /b 1
