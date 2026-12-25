@@ -5,6 +5,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from typing import Optional
@@ -296,6 +298,18 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
 
 
+def test_the_finished_linux_library_is_started_after_every_change_to_it(monkeypatch):
+    for f in ("runtime/js/@api/Http.js", "runtime/plugins/petpet/index.ts", "runtime/platform/linux/fetch.cpp", "runtime/build.sh"):
+        assert checks.START in picked(f), f
+        assert checks.goes_into_build(f, "linux"), f
+    for f in ("runtime/plugins/petpet/README.md", "patcher/phxpatch.py", "docs/building.md"):
+        assert checks.START not in picked(f), f
+    for f in ("runtime/platform/win_arm64/include/MinHook.h", "runtime/build.cmd", "runtime/test/linux_start_test.cpp"):
+        assert not checks.goes_into_build(f, "linux"), f
+    monkeypatch.setattr(checks, "system", lambda: "linux")
+    assert checks.needs_build([checks.START], [])
+
+
 def test_every_test_file_has_a_kind():
     """A new test in a shape that kind_of doesn't know would never run."""
     looks = [f for f in checks.files() if not f.startswith("docs/") and re.search(r"(^|/)(test_\w+\.(py|ps1|sh)|\w+_test\.(mjs|cmd|sh|ps1))$", f)]
@@ -318,7 +332,18 @@ def test_away_from_github_nothing_that_deletes(monkeypatch):
     assert checks.ONLY_THERE <= set(checks.tests())
 
 
+@pytest.mark.skipif(not shutil.which("node") or not os.path.isdir(os.path.join(checks.REPO, "runtime/tools/node_modules/esbuild")), reason="no node, or no npm ci in runtime/tools")
+def test_a_js_test_without_a_check_is_not_passed():
+    env = {k: v for k, v in os.environ.items() if k != "CI"} | {"PATH": "/nothing"}   # no clang++ there
+    r = subprocess.run([shutil.which("node") or "node", "runtime/test/run_all.mjs", "sehlint"], cwd=checks.REPO, env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.startswith("SKIP  sehlint_test.mjs"), r.stdout + r.stderr
+    why = "clang++ not found" if sys.platform.startswith("linux") else "it needs Linux's headers"
+    assert f"0/1 test files passed, 1 skipped: sehlint_test.mjs (sehlint: {why})" in r.stdout
+
+
 def test_what_cannot_run_is_said():
+    for name in ("check_golden", "rust_only"):
+        assert "Discord" in (checks.why_not(f"scanner/tests/{name}.rs", "cargo") or "")
     assert "Discord" in (checks.why_not("patcher/tests/test_build_scans.py", "py") or "")
 
 

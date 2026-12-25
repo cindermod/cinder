@@ -14,7 +14,8 @@ if [ "$1" = "--help" ]; then
     [ -n "$FAKE_OLD" ] && echo "  -u, --urgency=LEVEL" || echo "  -A, --action=[NAME=]Text..."
     exit 0
 fi
-case "$*" in *--action*) sleep "${FAKE_DELAY:-0}"; [ -n "$FAKE_CLICK" ] && echo default ;; esac
+# shown until somebody closes it: FAKE_HOLD is a file that is there as long
+case "$*" in *--action*) while [ -n "$FAKE_HOLD" ] && [ -e "$FAKE_HOLD" ]; do sleep 0.05; done; [ -n "$FAKE_CLICK" ] && echo default ;; esac
 echo "$*" >> "$FAKE_LOG"
 FAKE
 chmod +x "$fake/notify-send"
