@@ -1,0 +1,113 @@
+#!/bin/sh
+# Starts a finished libcinder.so in a stand-in for Phoenix (test/linux_start_test.cpp), as the launcher starts it in the
+# real one: the constructor, the JS engine with every bundled plugin, and with a symbol map in which only the crash
+# report gate is found, also the rest of the start and the start of every plugin. What needs Phoenix's functions (hooks,
+# pages, themes) isn't tested here: each part has to see that they aren't there, and stay off. Run from runtime/, after build.sh:
+#   sh test/linux_start_test.sh [out/libcinder.so]
+set -e
+cd "$(dirname "$0")/.."
+lib=${1:-out/libcinder.so}
+[ -f "$lib" ] || { echo "$lib is missing: run build.sh first" >&2; exit 1; }
+lib=$(readlink -f "$lib")
+# the stand-in finds the library by this name among what is loaded in it
+case $lib in */libcinder.so) ;; *) echo "$lib: the file has to be called libcinder.so" >&2; exit 1 ;; esac
+dir=$(mktemp -d "${TMPDIR:-/tmp}/cinder-start-test.XXXXXX")
+dir=$(cd "$dir" && pwd -P)   # as /proc/self/exe names it
+trap 'rm -rf "$dir"' EXIT
+# The library may be a sanitizer build (out/sanitize). The stand-in is a plain program, as Phoenix is.
+san=""
+case $(readelf -d "$lib" 2>/dev/null || true) in *libasan*) san="$(${CXX:-g++} -print-file-name=libasan.so):" ;; esac
+${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -rdynamic -pthread test/linux_start_test.cpp -o "$dir/phoenix" -ldl
+echo "int cinder_start_test_other;" | ${CC:-cc} -xc -shared -fPIC - -o "$dir/other.so"
+failed=0
+fail() { echo "FAIL $1"; failed=1; [ -z "${at:-}" ] || : > "$at/failed"; }
+
+# prepare NAME: the folder of one start, with the library where the launcher puts it. Nothing of this computer is in it.
+prepare() {
+  at=$dir/$1
+  echo "== $1"
+  mkdir -p "$at/lib" "$at/home" "$at/run"
+  ln -s "$lib" "$at/lib/libcinder.so"
+}
+# start on|off TEXT [second]: starts the stand-in there, up to TEXT in Cinder's log. on|off: crash reports afterwards.
+start() {
+  preload="$san$at/lib/libcinder.so:$dir/other.so"
+  if env -i HOME="$at/home" XDG_RUNTIME_DIR="$at/run" PATH="$at/none" ASAN_OPTIONS=detect_leaks=0 CINDER_DATA_DIR="$at/data" \
+    CINDER_TARGET="$dir/phoenix" LD_PRELOAD="$preload" "$dir/phoenix" run "$1" "${3:+$preload}" "$at/data/cindercore.log" "$2"
+  then :; else fail "ended with $?"; fi
+  log=$at/data/cindercore.log
+  [ -f "$log" ] || { fail "no log"; return; }
+  [ "$(grep -c 'start: Cinder ' "$log")" = 1 ] || fail "not one start in the log"
+}
+# expect TEXT: a line of the log has it
+expect() { if grep -qF -- "$1" "$log"; then echo "PASS log: $1"; else fail "log without: $1"; fi; }
+
+# names: every bundled plugin's name, one per line, from its definePlugin({ name: "..." }).
+names() {
+  awk 'FNR == 1 { in_it = 0 } /definePlugin\(/ { in_it = 1 }
+    in_it && match($0, /^ *name: *"[^"]+"/) { gsub(/^ *name: *"|".*$/, ""); print; in_it = 0 }' $(ls plugins/*/index.ts plugins/*/index.tsx 2>/dev/null)
+}
+plugins=$(names | wc -l | tr -d ' ')
+[ "$plugins" = "$(ls -d plugins/*/ | wc -l | tr -d ' ')" ] || fail "$plugins names found in the folders of plugins/"
+
+# platform/linux/exit.cpp is in it: nothing is freed under Cinder's threads when the program ends
+asks=$(nm -D "$lib")
+case $asks in *__cxa_atexit*) fail "the library's globals are destroyed when Discord quits" ;; *vp_init*) echo "PASS the library keeps its globals when Discord quits" ;; *) fail "nm shows no functions" ;; esac
+
+prepare no-map
+start on "no symbol map beside libcinder.so" second
+expect "js: runtime set up and plugins loaded"
+expect "js: $plugins plugin(s) loaded, 0 failed"
+expect "vpcore loaded: pid="
+
+# core/user_plugins.h collect(): what a file is allowed with
+allowed() {
+  printf '"%s": {"sha256": "%s", "allowed": true, "fresh": true}' "$1" "$( (printf '%s:%s%s:' ${#1} "$1" \
+    "$(wc -c < "$at/data/userplugins/$1" | tr -d ' ')"; cat "$at/data/userplugins/$1") | sha256sum | cut -d' ' -f1)"
+}
+# all_on NAME [LINE]: every plugin on, one of the user's own that is allowed (with LINE in it), and one that isn't JavaScript.
+all_on() {
+  prepare "$1"
+  "$dir/phoenix" map > "$at/lib/vp-symbols.json"
+  mkdir -m 700 "$at/data" "$at/data/userplugins"
+  names | awk 'BEGIN { printf "{\"plugins\": {" } { printf "%s\"%s\": {\"enabled\": true}", (NR > 1 ? ", " : ""), $0 } END { print "}}" }' > "$at/data/settings.json"
+  printf '%s\n' 'import definePlugin from "@utils/types";' "${2:-}" \
+    'export default definePlugin({ name: "UserPluginOfTheTest", description: "", authors: [], start() {} });' > "$at/data/userplugins/own.js"
+  echo '{ "plugins": 7,' > "$at/data/userplugins/broken.js"
+  echo "{\"format\": 1, \"plugins\": {$(allowed own.js), $(allowed broken.js)}}" > "$at/data/user-plugins.json"
+  start off "js: plugins started in "
+  expect "js: $((plugins + 1)) plugin(s) loaded, 1 failed"
+}
+
+# The file takes away what the core's installs came to: without it every one of the plugins starts.
+all_on every-plugin 'const n = globalThis.__native, was = n.hostInfo; n.hostInfo = () => { const i = JSON.parse(was()); delete i.states; return JSON.stringify(i); };'
+expect "cinder: crash reports off (gate patched)"
+missing=""
+for name in $(names) UserPluginOfTheTest; do
+  grep -qF "plugin $name started" "$log" || missing="$missing $name"
+done
+[ -z "$missing" ] && echo "PASS log: every plugin started" || fail "log without the start of:$missing"
+
+# As it is: one that can do nothing without what this stand-in lacks stays off, and Cinder counts it (core/js.cpp plugins_lack).
+all_on without-hooks
+on=$(grep -c "js info: plugin .* started" "$log" || true)
+off=$(sed -n 's/.*features: \([0-9]*\) plugin(s) can do nothing here.*/\1/p' "$log")
+if [ "${off:-0}" -gt 0 ] && [ $((on + off)) = $((plugins + 1)) ]; then echo "PASS log: $on plugins started, $off can do nothing here"
+else fail "log: $on plugins started and ${off:-no word of any} can do nothing here, of $((plugins + 1))"; fi
+
+# Settings that can't be read
+prepare broken-settings
+"$dir/phoenix" map > "$at/lib/vp-symbols.json"
+mkdir -m 700 "$at/data"
+echo '{"plugins": {"MessageLogger": {"enabled": tr' > "$at/data/settings.json"
+start off "js: plugins started in "
+expect "js: $plugins plugin(s) loaded, 0 failed"
+
+[ "$failed" = 0 ] && { echo "ok"; exit 0; }
+for f in "$dir"/*/failed; do
+  [ -f "$f" ] || continue
+  at=${f%/failed}
+  echo "== the log of ${at##*/}"
+  cat "$at/data/cindercore.log" 2>/dev/null || echo "(none)"
+done
+exit 1

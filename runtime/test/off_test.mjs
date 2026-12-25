@@ -6,20 +6,22 @@ import path from "node:path";
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.mjs";
 
 const saved = new Map();
-async function session(off, { bar = true } = {}) {
-    const ids = [], notices = [], notifications = [], started = [];
+async function session(off, { bar = true, useNative, states, platform = states ? "linux" : "windows", safe } = {}) {
+    const toasts = [], ids = [], notices = [], notifications = [], started = [];
     globalThis.startedHere = started;
     const C = bootCinder({
         now: () => 1000,
-        hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64", ...(off ? { off } : {}) }),
+        hostInfo: () => JSON.stringify({ contract: 1, platform, client: "phoenix", arch: "x64", ...(off ? { off } : {}), ...(states ? { states } : {}), ...(safe ? { safe } : {}) }),
         // core/settings.cpp: a blocked plugin is not enabled, whatever is saved
         pluginEnabled: (p, def) => typeof off?.plugins?.[p] === "string" ? false : saved.has(p + ".enabled") ? saved.get(p + ".enabled") === "true" : def,
         settingGet: (p, k) => saved.get(p + "." + k),
         settingSet: (p, k, v) => { saved.set(p + "." + k, v); return true; },
         noticeShow: (id, text) => { if (bar) { notices.push(text); ids.push(id); } return bar; },
+        toast: text => { toasts.push(text); return true; },
         notify: (title, body, id) => { notifications.push(body); ids.push(id); },
     });
-    await bundle({ ts: `
+    const { Settings } = await bundle({ ts: `
+        export { Settings } from "@api/Settings";
         import definePlugin from "@utils/types";
         const start = name => () => { globalThis.startedHere.push(name); };
         definePlugin({ name: "Pins", description: "d", authors: [], start: start("Pins") });
@@ -29,10 +31,12 @@ async function session(off, { bar = true } = {}) {
         definePlugin({ name: "Fine", description: "d", authors: [], start: start("Fine") });
         definePlugin({ name: "NoTrack", description: "d", authors: [], required: true, start: start("NoTrack") });
     ` }, { imports: BOOT_IMPORTS });
+    if (useNative) Settings.notifications.useNative = useNative;
+    if (states) C.hostReady();
     C.sync();
     const page = Object.fromEntries(JSON.parse(C.describe()).map(p => [p.name, p]));
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "100000000000000001", username: "alice" } } }));
-    return { C, ids, notices, notifications, started, page, ready };
+    return { C, toasts, ids, notices, notifications, started, page, ready };
 }
 const fresh = (more = {}) => {
     saved.clear();
@@ -93,6 +97,55 @@ s.ready();
 ok("no notice bar: a notification", s.notifications.length === 1 && s.notifications[0].includes("Pins"));
 check("... told when it was clicked", [saved.get("Cinder.offTold"), (s.C.notificationClick(s.ids[0]), saved.get("Cinder.offTold"))], [undefined, '["Pins"]']);
 
+fresh();
+s = await session({ plugins: { Pins: "" } }, { bar: false, useNative: "never" });
+s.ready();
+check("only a toast is possible: told with it", [s.toasts.length, s.notifications.length, saved.get("Cinder.offTold")], [1, 0, '["Pins"]']);
+
+// Plugins that can't do anything on this platform (hostInfo().states): the same, in a notice of their own.
+fresh({ "Unused.enabled": "false" });
+const states = { "text.typing": "no", "toast": "yes" };
+s = await session(undefined, { states });
+check("on Linux, a plugin that has nothing to work with: its page says so", [s.page.Dots.off, s.page.Dots.unusable, "off" in s.page.Fine],
+    ["Does nothing on Linux yet. Missing: the text of the typing indicator. It starts by itself once this works", true, false]);
+s.ready();
+check("... one notice", s.notices, ["Dots can't do anything on Linux yet. The Plugins page says why. You chose it, so it starts by itself once Cinder can do it."]);
+s.C.noticeEvent(s.ids[0], "close");
+check("... told once it is closed, and its switch stays as saved", [saved.get("Cinder.absentTold"), saved.get("Cinder.offTold"), saved.get("Dots.enabled")], ['["Dots"]', undefined, "true"]);
+s = await session({ plugins: { Dots: "" } }, { states });
+s.ready();
+check("... both reasons: only the broken one is said", [s.notices.length, s.notices[0].startsWith("This version of Discord broke Dots,")], [1, true]);
+saved.set("Cinder.absentTold", '["Dots"]');
+s = await session(undefined, { states });
+s.ready();
+check("... not at the next start", s.notices, []);
+s = await session(undefined, { states: { "toast": "yes" }, safe: "asked" });
+s.ready();
+check("... and a start without plugins, which knows less, doesn't make it come back", [s.notices.filter(n => n.includes("Dots")), saved.get("Cinder.absentTold")], [[], '["Dots"]']);
+s = await session(undefined, { states: { ...states, "text.typing": "yes" } });
+s.ready();
+check("... and nothing is off once it is there", ["off" in s.page.Dots, s.notices, saved.get("Cinder.absentTold")], [false, [], "[]"]);
+s = await session(undefined, { states: { ...states, "text.typing": "missing" } });
+s.ready();
+check("... only lost in this version of Discord: not said of Linux", s.notices, ["Dots can't do anything here. The Plugins page says why. You chose it, so it starts by itself once Cinder can do it."]);
+// Windows: what the installs say makes words only (host_test.mjs has the page's). Nobody is told that a plugin can't do anything.
+s = await session(undefined, { platform: "windows", states: { ...states, "text.typing": "missing" } });
+s.ready();
+check("on Windows the same plugin keeps its switch, and there is no notice", ["off" in s.page.Dots, "unusable" in s.page.Dots, s.notices], [false, false, []]);
+// Linux has no notice bar yet, and what goes on for months must not come as a notification at every start.
+fresh({ "Unused.enabled": "false" });
+s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
+s.ready();
+check("no bar: a notification, told with it", [s.notifications.length, saved.get("Cinder.absentTold")], [1, '["Dots"]']);
+s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
+s.ready();
+check("... and not again", s.notifications, []);
+{
+    const { absentText } = await bundle("cinder/offNotice");
+    check("several, one of them protects something", absentText([{ name: "A", protects: "", yet: true }, { name: "B", protects: "file names", yet: true }]),
+        "A and B can't do anything on Linux yet. The Plugins page says why. You chose them, so they start by themselves once Cinder can do it. Not protected until then: file names (B).");
+}
+
 for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins: 1 } }, null]) {
     fresh();
     s = await session(off);
@@ -104,6 +157,23 @@ for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins
     const many = Array.from({ length: 7 }, (_, i) => ({ name: `P${i}`, protects: i === 6 ? "file names" : "" }));
     check("many: shortened, but what isn't protected is always named", offText(many),
         "This version of Discord broke P0, P1, P2, P3 and 3 more plugins, so they are off for now and come back by themselves. Not protected until then: file names (P6).");
+    check("a user plugin's name can't push the rest away", offText([{ name: `A\u202e${"\u200b".repeat(9)}${"\u0301".repeat(50)}${"x".repeat(500)}`, protects: "" }]),
+        `This version of Discord broke A${"\u0301".repeat(3)}${"x".repeat(56)}..., so it is off for now and comes back by itself.`);
+    const { shownName, protects } = globalThis.__cinder;
+    const accents = [...shownName(`A${"\u0301\u200d".repeat(50)}b`)].filter(c => c === "\u0301");
+    check("... nor can accents with joiners between them", accents.length, 3);
+    const burmese = "\u1019\u103c\u103d\u103e\u1031\u1037 \u1000\u103b\u103d\u1014\u103a";
+    check("... Burmese keeps all its signs", shownName(burmese), burmese);
+    check("... but it is no tower either", shownName(`\u1019${"\u102d".repeat(57)}`), `\u1019${"\u102d".repeat(8)}`);
+    check("... nor with accents between them", shownName(`\u1019${"\u102d\u0301".repeat(50)}\u1000\u102d`), `\u1019${"\u102d\u0301".repeat(3)}\u102d\u102d\u1000\u102d`);
+    await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        definePlugin({ name: "Known", description: "d", authors: [], protects: ["file names", "message text", "typing", "tracking", "activities"] });
+        definePlugin({ name: "Endless", description: "d", authors: [], protects: Array(1000).fill("typing") });
+    ` });
+    check("a long list of what a plugin protects is cut", protects("Endless"), `${Array(5).fill("that you are typing").join(", ")} and 995 more`);
+    check("... one with everything Cinder knows isn't", protects("Known"), "file names, message text, that you are typing, your activity from Discord's analytics, what you play or listen to");
+    check("... an ordinary one stays", ["ShowMe #1", "\u5f20\u4f1f", "\u{1f469}\u200d\u{1f4bb} 1\ufe0f\u20e3", "\u2800"].map(shownName), ["ShowMe #1", "\u5f20\u4f1f", "\u{1f469}\u200d\u{1f4bb} 1\ufe0f\u20e3", "?"]);
 }
 
 // core/broken.cpp refuses the symbols that Settings, Updater and NoTrack work with: every symbol of those groups in

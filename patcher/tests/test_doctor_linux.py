@@ -16,12 +16,15 @@ import support_report  # noqa: E402
 def home(tmp_path, monkeypatch):
     root = tmp_path / "private-home"
     root.mkdir(mode=0o700)
+    user = tmp_path / "private-user"   # (the home folder itself is refused as a data folder)
+    user.mkdir(mode=0o700)
     monkeypatch.setenv("CINDER_DATA_DIR", str(root))
-    monkeypatch.setenv("HOME", str(tmp_path / "private-user"))
+    monkeypatch.setenv("HOME", str(user))
     monkeypatch.setenv("WAYLAND_DISPLAY", "private-display")
+    monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "private-share"))
     monkeypatch.setattr(linux, "scanner_runnable", lambda: False)
     monkeypatch.setattr(linux.shutil, "which",
-                        lambda p: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
+                        lambda p, path=None: "/private/bin/" + p if p in ("wl-copy", "kdialog", "xdg-open") else None)
     return root
 
 
@@ -39,7 +42,7 @@ def forbid(*args, **kwargs):
 
 def no_actions(monkeypatch):
     for name in ("update", "install", "uninstall", "choose_phoenix", "doctor", "status",
-                 "prepare", "refresh_map", "print_health", "phoenix_expired", "phoenix_sha256",
+                 "prepare", "print_health", "phoenix_expired", "phoenix_sha256",
                  "phoenix_release", "runtime_load_problem", "discord_running"):
         monkeypatch.setattr(linux, name, forbid)
     monkeypatch.setattr(linux.subprocess, "Popen", forbid)
@@ -74,8 +77,9 @@ def test_reports_are_identical_and_read_only(home, monkeypatch, capsys):
     assert invoke(monkeypatch, capsys, "--share", "--doctor") == (0, text, "")
     assert "System: Linux" in text
     assert {"Cinder: 0.60.3+1291f79", "Discord: 2.0.101989", "Launcher: pass", "Discord found: pass",
-            "Runtime found: pass", "Scanner: fail", "Notifications: fail", "Clipboard: pass",
+            "Runtime found: pass", "Scanner: fail", "Notifications: fail",
             "Dialogs: pass", "Open links: pass"} <= set(text.splitlines())
+    assert "Clipboard" not in text   # copying needs no program: it is Phoenix's own
     assert {p: p.read_bytes() for p in home.iterdir()} == before
 
 
@@ -105,13 +109,25 @@ def test_only_regular_bounded_installer_records(home, monkeypatch, capsys):
     assert "Discord: unknown" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="XDG_DATA_DIRS is split at every colon, and a path on Windows has one")
+def test_dialogs_of_the_desktop_portal(home, tmp_path, monkeypatch, capsys):
+    """With a portal that has file dialogs no program is missing; one without them doesn't count."""
+    no_actions(monkeypatch)
+    monkeypatch.setattr(linux.shutil, "which", lambda p: None)
+    portals = tmp_path / "private-share" / "xdg-desktop-portal" / "portals"
+    portals.mkdir(parents=True)
+    (portals / "wlr.portal").write_text("[portal]\nInterfaces=org.freedesktop.impl.portal.Screenshot;\n")
+    assert "Dialogs: fail" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
+    (portals / "gtk.portal").write_text("[portal]\nInterfaces=org.freedesktop.impl.portal.FileChooser;\n")
+    assert "Dialogs: pass" in invoke(monkeypatch, capsys, "--doctor", "--share")[1]
+
+
 def test_checkout_ignores_stale_installer_record(home, monkeypatch, capsys):
     (home / "linux.json").write_text('{"source":"/private/src","version":"0.60.3+1291f79 (dev)"}')
     (home / "install.conf").write_text("discord_build=2.0.101989\n")
-    monkeypatch.delenv("WAYLAND_DISPLAY")
     code, text, err = invoke(monkeypatch, capsys, "--doctor", "--share")
     assert code == 0 and not err
-    assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Clipboard: fail"} <= set(text.splitlines())
+    assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Dialogs: pass"} <= set(text.splitlines())
 
 
 @pytest.mark.parametrize("args", [("--share",), ("--share=private",), ("--update", "--share"),
@@ -153,8 +169,9 @@ def test_after_separator_args_belong_to_discord(home, monkeypatch):
     runtime = home / "runtime"
     runtime.touch()
     monkeypatch.setattr(sys, "argv", ["linux.py", "--runtime", str(runtime), "--", "--share", "--update"])
-    monkeypatch.setattr(linux, "choose_phoenix", lambda *args: ("fake-app", "search"))
+    monkeypatch.setattr(linux, "choose_phoenix", lambda *args: ("fake-app", "last install"))
     monkeypatch.setattr(linux, "prepare", lambda *args: str(runtime))
+    monkeypatch.setattr(linux.linux_start, "preload_path", lambda so: so)   # (this test runs on Windows too, where every path has a colon)
     monkeypatch.setattr(linux, "update", forbid)
     monkeypatch.setattr(linux, "share_report", forbid)
     calls = []

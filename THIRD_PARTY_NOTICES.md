@@ -32,6 +32,9 @@ the full text is in [LICENSE](LICENSE). The Equicord files these plugins follow 
 header ("Vendicated and contributors"), and the same plugins are also in Vencord, so the Cinder
 files carry that header.
 
+BlockKeywords, InRole, KeywordNotify, ToneIndicators and UnitConverter come from Equicord only. Their files
+keep the header and the authors of the Equicord files, and name the commit they follow.
+
 CopyUserMention (by Cortex and castdrian) was adapted from Equicord too. It isn't in Vencord; its file carries
 the same header and names the Equicord file it follows.
 
@@ -41,6 +44,22 @@ https://github.com/egreidanus/vencord-upsidedowntext
 
 By smokeygigabit, released under the GNU General Public License, version 3 or later (GPL-3.0-or-later);
 the full text is in [LICENSE](LICENSE). Adapted for Cinder.
+
+## oneko.js (runtime/plugins/oneko)
+
+https://github.com/adryd325/oneko.js
+
+The cat's pictures (`oneko.gif`) and its rules, released under the MIT license. Adapted for Cinder.
+
+```
+Copyright © 2022 adryd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## DiscordPhoenixPatcher (patcher/phxpatch.py, the app-access patch)
 
@@ -1006,8 +1025,8 @@ obstacle to adoption, that text has been removed.
 ### The Rust standard library
 
 https://github.com/rust-lang/rust, MIT OR Apache-2.0, used under MIT. The release binary is built
-with the Rust in `scanner/build_release.sh`'s `rust:1-alpine` image (1.100.1 when this was written;
-the image is not pinned to a version, and neither then is the musl it ships). Its unwinder is LLVM's
+with the Rust in `scanner/build_release.sh`'s `rust:1-alpine` image, which is pinned by its digest:
+Rust 1.100.1, with the musl it ships. Its unwinder is LLVM's
 libunwind (Apache-2.0 WITH LLVM-exception), whose exception lifts the notice requirements for code
 embedded in a binary. The standard library also builds in crates of its own (among them `gimli`,
 `rustc-demangle`, `hashbrown`, `libc` and `cfg-if`, all under permissive licenses) and `core`'s

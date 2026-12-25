@@ -3,9 +3,9 @@
 // Run: node runtime/test/presenceredraw_test.mjs
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-let clock = 1000, redraws = 0;
+let clock = 1000, redraws = 0, waits;
 const on = new Set();
-const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), decorationsChanged: () => { redraws++; } });
+const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), decorationsChanged: canWait => { redraws++; waits = canWait; } });
 const { PresenceStore } = await bundle("cinder/stores");
 await bundle({ ts: `
     import definePlugin from "@utils/types";
@@ -37,6 +37,7 @@ check("a decorator added by hand", after(() => presence("5", "dnd")), [1, 1]);
 C.memberListDecorators.clear();
 C.decorationsFactories.set("own", () => "x");
 check("a message decoration added by hand", after(() => presence("5", "online")), [1, 1]);
+check("an idle Discord isn't woken for each of them", waits, true);
 check("only the activity changed", after(() => presence("5", "online", { activities: [{ name: "a game", type: 0 }] })), [1, 1]);
 check("only the device changed", after(() => presence("5", "online", { activities: [{ name: "a game", type: 0 }], client_status: { mobile: "online" } })), [1, 1]);
 check("many at once: drawn once", after(() => { for (let i = 0; i < 50; i++) presence(String(100 + i), "online"); }), [1, 1]);

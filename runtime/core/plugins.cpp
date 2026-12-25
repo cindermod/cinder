@@ -1,6 +1,9 @@
 #include "core/plugins.h"
+#include <algorithm>
+#include <cstring>
 #include <string>
 
+#include "core/features.h"
 #include "core/log.h"
 
 using json = nlohmann::json;
@@ -23,8 +26,13 @@ static std::vector<const NativePatch*>& native_patches() {
     static std::vector<const NativePatch*> list;   // filled by static constructors, before vp_main
     return list;
 }
-NativePatch::NativePatch(const char* p, void (*i)(), bool portable) : plugin(p), install(i), portable(portable) {
+NativePatch::NativePatch(const char* p, void (*i)(), bool portable, const char* feature)
+    : plugin(p), install(i), portable(portable), feature(feature) {
     native_patches().push_back(this);
+}
+static std::vector<const NativeHelper*>& native_helpers() {
+    static std::vector<const NativeHelper*> list;   // filled by static constructors, before vp_main
+    return list;
 }
 static bool g_native_installed = false;
 static bool (*g_skip)(const char*) = nullptr;
@@ -33,8 +41,16 @@ std::string cinder_install_native_patches(bool portable_only) {
     std::string waiting;
     for (const NativePatch* n : native_patches()) {
         if (g_skip && g_skip(n->plugin)) continue;
-        if (n->install && (n->portable || !portable_only)) n->install();
-        else if (n->install) waiting += std::string(waiting.empty() ? "" : ", ") + n->plugin;
+        if (!n->install) continue;
+        const bool runs = n->portable || !portable_only;
+        const std::string hook = std::string("hook.") + n->plugin;
+        cinder_feature_try({hook.c_str(), n->feature}, [&] { if (runs) n->install(); });
+        if (!runs) waiting += std::string(waiting.empty() ? "" : ", ") + n->plugin;
+    }
+    // A plugin whose native side is all helpers (oneko) needs nothing of Discord's at start.
+    for (const NativeHelper* h : native_helpers()) {
+        const bool patched = std::any_of(native_patches().begin(), native_patches().end(), [&](const NativePatch* n) { return !strcmp(n->plugin, h->plugin); });
+        if (!patched) cinder_feature_try((std::string("hook.") + h->plugin).c_str(), [&] { return h->portable || !portable_only; });
     }
     if (!waiting.empty()) vp_log("native plugin hooks waiting for a checked build: %s", waiting.c_str());
     if (!portable_only) g_native_installed = true;
@@ -44,10 +60,6 @@ std::string cinder_install_native_patches(bool portable_only) {
 // run where the native patches were installed (the checked build).
 bool cinder_native_helpers_ready() { return g_native_installed; }
 
-static std::vector<const NativeHelper*>& native_helpers() {
-    static std::vector<const NativeHelper*> list;   // filled by static constructors, before vp_main
-    return list;
-}
 NativeHelper::NativeHelper(const char* p, const char* n, NativeHelperFn f, bool portable)
     : plugin(p), name(n), fn(f), portable(portable) {
     native_helpers().push_back(this);
@@ -75,6 +87,10 @@ void cinder_log_native_patches_skipped(const char* why) {
     vp_log("native plugin code off (%s): patches of %s; helpers of %s", why, names.empty() ? "none" : names.c_str(),
            helpers.empty() ? "none" : helpers.c_str());
 }
+void cinder_plugin_set_arm64_off(const std::string& plugin, const char* why) {
+    for (PluginDef& d : registry())
+        if (plugin == d.name) d.arm64_off = why;
+}
 bool cinder_plugin_has_native(const std::string& plugin) {
     for (const NativePatch* n : native_patches())
         if (n->install && plugin == n->plugin) return true;
@@ -84,6 +100,9 @@ bool cinder_plugin_has_native(const std::string& plugin) {
 }
 #endif
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
+void cinder_plugin_lacks(const std::string& name, const char* off, const char* part, const char* note) {
+    for (PluginDef& p : registry()) if (name == p.name) p.off = off ? off : p.off, p.part = part, p.note = note;
+}
 
 json cinder_default_settings() {
     json plugins = json::object();

@@ -11,7 +11,7 @@
  * mentions users Cinder does not know (not in the message's mentions and never seen, e.g. a bot
  * message whose pings were suppressed, or a mention in an embed) gets a "Fix Unknown Mentions"
  * menu item. Clicking it loads those users (GET /users/:id, one at a time with a short pause, as
- * Vencord's queue does), shows who they are in a notification, and hands Phoenix the message again
+ * Vencord's queue does: cinder/lookups.js), shows who they are in a notification, and hands Phoenix the message again
  * with the loaded users in its mentions (a local MESSAGE_UPDATE, as Discord sends mentioned users),
  * so Phoenix can show their names. Vencord puts the users into Discord's user store instead; the
  * gateway's USER_UPDATE event is only for your own account, so Cinder does not send that.
@@ -20,7 +20,6 @@
 import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
-import { sleep } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { ChannelStore, FluxDispatcher, Menu, MessageStore, UserStore, UserUtils } from "@webpack/common";
 
@@ -53,24 +52,15 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
     try {
         const found: any[] = [], missing: string[] = [], failed: string[] = [];
         for (const id of ids) {
-            // Like Vencord: a rate-limited request is tried again after a wait (Cinder's REST reports
-            // a rate limit or network failure as status 0, without retry_after, so 1s as in Vencord).
-            for (let attempt = 0; ; attempt++) {
-                try {
-                    const user = await UserUtils.getUser(id);
-                    if (user?.id) found.push(user);
-                    else missing.push(id);
-                } catch (error: any) {
-                    if ((error?.status === 0 || error?.status === 429) && attempt < 2) {
-                        await sleep((error.body?.retry_after ?? 1) * 1000);
-                        continue;
-                    }
-                    logger.warn("Could not load a user:", error);
-                    (error?.status === 404 ? missing : failed).push(id);
-                }
-                break;
+            // Not tried again after a rate limit, as Vencord does: Cinder waits between them and stops for a while after a refusal.
+            try {
+                const user = await UserUtils.getUser(id);
+                if (user?.id) found.push(user);
+                else missing.push(id);
+            } catch (error: any) {
+                logger.warn("Could not load a user:", error);
+                (error?.status === 404 ? missing : failed).push(id);
             }
-            await sleep(300);
         }
 
         // Hand Phoenix the message again with the loaded users in its mentions.
@@ -91,7 +81,7 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
 
         const lines = found.map(u => `@${u.username} (${u.global_name ?? u.globalName ?? u.username}) · ${u.id}`);
         if (missing.length) lines.push(`Unknown user: ${missing.join(", ")}`);
-        if (failed.length) lines.push(`Could not load (try again): ${failed.join(", ")}`);
+        if (failed.length) lines.push(`Could not load (try again later): ${failed.join(", ")}`);
         showNotification({ title: "Mentioned users", body: lines.join("\n") || "No users found" });
     } finally {
         inFlight.delete(key);
@@ -103,6 +93,8 @@ export default definePlugin({
     description: "Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it)",
     tags: ["Chat", "Utility"],
     authors: [Devs.Ven, Devs.Dolfies],
+    privacy: [],
+    security: [],
     requires: ["gateway.inject"],
     searchTerms: ["MentionCacheFix"],
 

@@ -113,7 +113,7 @@ def systems():
     details = [
         ('Windows (x64)', 'The reference build for plugin ratings. Theme files and settings backups work here.'),
         ('macOS (arm64)', 'Apple silicon. Settings and message menus work. Themes and editing a draft through a plugin are still missing.'),
-        ('Linux (x86-64)', 'Settings and themes work. Plugin context menus, slash commands and message decorations are still missing.')
+        ('Linux (x86-64)', 'Settings, themes and plugin items in right-click menus work. Slash commands and message decorations are still missing.')
     ]
     labels = {'✅': 'Primary', '⚠️': 'Partial', '➖': 'Planned'}
     return ''.join(f'<li><h3>{name}</h3><span>{labels[platforms[name]]}</span><p>{desc}</p></li>'
@@ -194,7 +194,8 @@ def plugin_authors(records):
         if not match:
             raise ValueError(f'No author list in {path.name} for {plugin}')
         items = match[1].strip().rstrip(',')
-        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)",\s*id:\s*\d+n\s*\}'
+        # An author's Discord id is optional and stays out of everything made here: only the name goes on.
+        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)"(?:,\s*id:\s*(?:\d+n|"\d*"))?\s*,?\s*\}'
         credits = re.findall(pattern, items)
         if not credits or re.sub(pattern, '', items).replace(',', '').strip():
             raise ValueError(f'Check plugin authors for {plugin}')
@@ -208,6 +209,16 @@ def plugin_authors(records):
     if seen != set(names.values()):
         raise ValueError('Some plugins are missing credits')
     return authors, credited
+
+
+def discord_ids():
+    # The ids that authors gave with their names. check_export.py makes sure that no page has them.
+    files = [*SOURCE.glob('*/index.*'), SOURCE.parent / 'js/@utils/constants.js']
+    ids = set()
+    for path in files:
+        for authors in re.findall(r'^\s*authors:\s*\[(.*?)\]|^const known = \{(.*?)^\};', path.read_text(encoding='utf-8'), re.M | re.S):
+            ids.update(re.findall(r'\bid:\s*"?(\d{17,20})[n"]', ''.join(authors)))
+    return ids
 
 
 RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
@@ -236,6 +247,28 @@ def for_agents(output):
     (output / 'llms.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
 
 
+def plugin_notes(records):
+    # What each plugin says about privacy and security (docs/writing-plugins.md), in its own words. Only the texts: the
+    # hosts in `contacts` are for the tests. Fail on anything unfamiliar instead of leaving a note out.
+    names = {name.lower(): name for name, _, _ in records}
+    pattern = r'\{\s*text:\s*("(?:[^"\\\n]|\\.)*")\s*(?:,\s*contacts:\s*\[[^\]]*\]\s*)?,?\s*\}'
+    said = {}
+    for path in (file for folder in folders() for file in sorted(folder.glob('index.*'))):
+        if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
+            continue
+        plugin = names[plugin_key(path.parent)]
+        source = path.read_text(encoding='utf-8')
+        said[plugin] = {}
+        for field in ('privacy', 'security'):
+            lists = re.findall(rf'^ {{4}}{field}: \[(.*?)\],?$', source, re.M | re.S)
+            if len(lists) != 1 or re.sub(pattern, '', lists[0]).replace(',', '').strip():
+                raise ValueError(f'Check the {field} notes of {plugin}')
+            said[plugin][field] = [json.loads(text) for text in re.findall(pattern, lists[0])]
+    if set(said) != set(names.values()):
+        raise ValueError('Some plugins are missing their notes')
+    return said
+
+
 def build():
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
@@ -262,7 +295,8 @@ def build():
     authors, credited = plugin_authors(plugins)
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
-    for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors), ('missing', missing()),
+    for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors),
+                     ('notes', plugin_notes(plugins)), ('missing', missing()),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     subprocess.run(['node', HERE / 'docs/build.mjs', dest], check=True)   # the plugin reference, /docs

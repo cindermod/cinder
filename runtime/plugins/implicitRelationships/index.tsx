@@ -165,5 +165,8 @@ export default definePlugin({
     description: "Shows your implicit relationships (people you talk to who aren't friends) in this plugin's settings.",
     tags: ["Friends", "Servers"],
     authors: [Devs.Dolfies],
+    uses: ["image.paint"],
+    privacy: [],
+    security: [],
     settings,
 });

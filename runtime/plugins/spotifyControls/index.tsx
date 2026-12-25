@@ -49,7 +49,13 @@ export default definePlugin({
     description: "Adds a Spotify player above the account panel",
     tags: ["Media", "Activity"],
     authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev],
-    requires: ["signin"],
+    requires: ["signin", "slot.account"],
+    uses: ["image.paint", "menu.element"],
+    privacy: [
+        { text: "Uses your Spotify connection in Discord to ask Spotify what you play and to control it.",
+          contacts: ["api.spotify.com"] },
+    ],
+    security: [],
     settings,
 
     start() {
@@ -59,5 +65,9 @@ export default definePlugin({
     stop() {
         removeSlotRenderer("accountpanel-above", render);
         SpotifyStore.stop();
+    },
+
+    flux: {
+        READY() { SpotifyStore.accountChanged(); },
     },
 });

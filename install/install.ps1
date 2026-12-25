@@ -31,8 +31,8 @@
 #   -Detailed      also show what was found, the plan, a menu of Phoenix builds and the mode, and the
 #                  scan's missing functions (the live step list stays; -Verbose includes this)
 #
-# By default it says what matters in plain words and asks one question ("Install Cinder?"); the
-# detail is always written to install.log.
+# By default it says what matters in plain words and asks "Install Cinder?", the first time also whether
+# plugins should show privacy notes; the detail is always written to install.log.
 #
 # Everything comes from CINDER_BASE_URL over HTTPS and is checked against the manifest's SHA-256;
 # Phoenix only from https://*.dl2.discordapp.net/distro/phoenix/ and https://dl.discordapp.net/distro/phoenix/,
@@ -59,6 +59,13 @@ $CinderInstallArgs = [hashtable]::new([Collections.IDictionary]$PSBoundParameter
 $CinderInstallArgs['ScriptRoot'] = $PSScriptRoot   # %LOCALAPPDATA%\Cinder\ptb: a PTB install's own copy
 $CinderInstallRc = New-Module -Name CinderInstall -ReturnResult -ArgumentList $CinderInstallArgs -ScriptBlock {
 param($Bound)
+# For the first command that is in a module, PowerShell looks through all modules that are installed, which can take most of a
+# minute. The two that this script needs are PowerShell's own, so they are loaded from its folder first. If that fails, it looks for them.
+# After irm | iex this is the user's own session: nothing they defined under one of those names is replaced (-NoClobber).
+foreach ($m in 'Management', 'Utility') {
+    if (Get-Module "Microsoft.PowerShell.$m") { continue }
+    try { Import-Module "$PSHOME\Modules\Microsoft.PowerShell.$m\Microsoft.PowerShell.$m.psd1" -Global -NoClobber -Verbose:$false -ErrorAction Stop } catch { }
+}
 foreach ($n in 'Update', 'Uninstall', 'Repair', 'CheckUpdate', 'Desktop', 'Yes', 'Verbose', 'DryRun', 'Purge', 'KeepPhoenix', 'Gui', 'NoColor', 'Detailed', 'OnlyShortcuts') {
     Set-Variable -Name $n -Value ([switch][bool]$Bound[$n])
 }
@@ -125,7 +132,7 @@ if ($script:Uni) {
 $script:Steps = New-Object System.Collections.ArrayList
 # Set-StrictMode: every script-wide value exists from the start.
 $script:Man = $null; $script:Release = $null; $script:ReleaseBuild = $null; $script:PickPhx = $null
-$script:WantPhoenix = $false; $script:Takeover = @(); $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
+$script:WantPhoenix = $false; $script:SignIn = ''; $script:Takeover = @(); $script:NotesOff = $false; $script:ModeNow = $null; $script:GateNow = $null; $script:GateMaybe = $false
 $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 $script:Away = $null; $script:OwnDir = $null   # Linked-Elsewhere's answer; -Dir as a full path
 $script:OsArch = $null; $script:Arch = $null; $script:ArchHow = $null; $script:TickWatch = $null; $script:TickIndex = 0
@@ -935,6 +942,8 @@ function Detect-System {
         if ($script:Away -or $f[1].Count -or -not (Test-Path -LiteralPath $f[0]) -or (Read-Json $f[0])) { continue }
         $leaf = Split-Path -Leaf $f[0]
         Act "keep the unreadable $($f[0]) as $leaf.broken" { [void](Keep-Once $f[0] $script:CinderHome { param($n) "$leaf.broken" + $(if ($n) { "-$n" }) }) }
+        # (what it said about updates is lost: Cinder then asks first, launcher/updater.py mode_of)
+        if ($f[0] -eq $script:LauncherCfg) { $script:LCfg['updates'] = 'notify' }
     }
     if ($script:Away) { $script:Record = @{}; $script:LCfg = @{}; $script:InstalledVersion = $null; return }   # (Main: somebody else's folder)
     # (written by an install.ps1 that took a -Dir as it was typed)
@@ -1007,6 +1016,13 @@ function Current-Build([string]$Source) {
     return $b[-1].Version
 }
 
+# Whether the Discord in Cinder's folder only stands in for Discord's own app (launcher/cinder.py renewed_source), which is here too.
+# An uninstall forgets launcher.json, but the launcher's mark stays with the folder.
+function Stands-In {
+    if ($script:LCfg['source'] -or -not (Current-Build $script:DiscordDir)) { return $false }
+    return [bool]($script:LCfg['own_app'] -or (Test-Path -LiteralPath (Join-Path $script:OwnedDefault '.cinder-renewed') -PathType Leaf))
+}
+
 function Find-Phoenix {
     $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
     $cands = @()
@@ -1016,7 +1032,8 @@ function Find-Phoenix {
         $cands += , @($p, '-Phoenix')
     }
     if ($script:LCfg['source']) { $cands += , @($script:LCfg['source'], 'launcher.json') }
-    $cands += , @($script:OwnedDefault, 'installed by Cinder')
+    # (one that only stands in for Discord's own app is the launcher's to use, while there is that app: launcher/cinder.py renewed_source)
+    if (-not (Stands-In)) { $cands += , @($script:OwnedDefault, 'installed by Cinder') }
     $cands += , @($script:DiscordDir, "Discord's own install")
     foreach ($c in $cands) {
         $v = Current-Build $c[0]
@@ -1037,6 +1054,16 @@ function Find-Phoenix {
         if ($pa) { if ($pa -ne $script:Arch) { Log "Phoenix is $pa, Windows says $($script:Arch): following Phoenix" }; $script:Arch = $pa; $script:ArchHow = 'the Phoenix binary' }
     }
     $script:OsArch = "windows-$($script:Arch)"
+}
+
+# The PTB or canary app Cinder downloaded is gone, and Find-Phoenix found Discord's own (stable) app instead: not used unasked,
+# so Choose-Phoenix says what to do. Who changed to Discord's own app has no "source" in launcher.json any more.
+function Forget-OtherApp {
+    $owned = $script:Record['phoenix_owned']
+    if ($Phoenix -or $Channel -or $script:PhxHow -ne "Discord's own install" -or $script:Record['channel'] -notin 'ptb', 'canary') { return }
+    if (-not $owned -or $script:LCfg['source'] -ne $owned -or @(Phoenix-Builds $owned).Count) { return }
+    Log "the $($script:Record['channel']) app in $owned is gone: not changing to $($script:Phx)"
+    $script:Phx = $null; $script:PhxVersion = $null; $script:PhxOwned = $null; $script:PhxHow = $null; $script:PhxChannel = $null
 }
 
 # ===================================================================== downloads
@@ -1444,6 +1471,31 @@ function Reload-Settings {
     return $false
 }
 
+# Shortly before Cinder's copy of Discord's own app stops working: gets the new version into Cinder's folder, unless Discord's
+# own app has it by now ($Here). Discord's own folder is never changed, and "source" stays as it is: the launcher uses the new
+# one once all of it is here (launcher/cinder.py mark_renewed).
+function Renew-Discord([string]$Build, [string]$By, [bool]$Here) {
+    if (-not $Here) {
+        # First: whatever is in that folder doesn't count as the Discord of this PC (Find-Phoenix)
+        if (-not (Reload-Settings)) { Fail "Cinder's settings can't be read now. Cinder tries again later." }
+        $script:LCfg['own_app'] = $true
+        Save-Json $script:LauncherCfg $script:LCfg
+        $marked = Test-Path -LiteralPath (Join-Path $script:OwnedDefault '.cinder-phoenix') -PathType Leaf
+        # (it can be here already: the PC went off after the download)
+        if ($marked -and @(Phoenix-Builds $script:OwnedDefault | Where-Object { $_.Version -eq $Build }).Count) { $script:Phx = $script:OwnedDefault }
+        else { Update-OwnedPhoenix }
+        if (-not @(Phoenix-Builds $script:Phx | Where-Object { $_.Version -eq $Build }).Count) { Fail "Discord $Build isn't there after its download." }
+        # (now its files are here: a map for this version that doesn't fit them is none. They stay, so that they aren't downloaded again)
+        if ($By -eq 'map' -and -not (Map-Fits $Build)) { Say "Discord ${Build}: its patch map doesn't fit it, so Cinder doesn't use it yet."; return }
+    }
+    if (-not (Reload-Settings)) { Fail "Cinder's settings can't be read now. Cinder tries again later." }
+    $script:LCfg.Remove('pin')
+    Allow $Build $By
+    Save-Json $script:LauncherCfg $script:LCfg
+    $script:Record['discord_build'] = $Build; Save-Json $script:RecordPath $script:Record
+    Say "Discord ${Build}: Cinder uses it from the next start on."
+}
+
 # Downloads the Discord $Build that Cinder installs itself. The pause and the pin are for the one that runs now, so
 # they go only once $Build is there. $Pause: the build that Cinder is paused for then.
 function Get-NewDiscord([string]$Build, [string]$Pause) {
@@ -1476,6 +1528,22 @@ function Map-Fits([string]$Build) {
 }
 
 # ===================================================================== Phoenix downloads
+
+# The channel this run may take Discord builds from: the one named with -Channel (a PTB/canary Cinder's
+# own), else the one Cinder's downloaded app is from (install.json's when that app is gone). "pinned" is
+# a tested build of stable.
+function Own-Channel {
+    if ($Channel) { return $Channel }
+    $c = if ($script:Phx) { $script:PhxChannel } else { $script:Record['channel'] }
+    if ($c -eq 'ptb' -or $c -eq 'canary') { return $c }
+    return 'stable'
+}
+
+# Is the release's tested build one that -Update moves Cinder's own Phoenix to? The tested builds are
+# stable's, so a PTB or canary app never moves to one.
+function Pinned-Newer([string]$Pinned) {
+    return [bool]($script:PhxOwned -and $Pinned -and (Own-Channel) -eq 'stable' -and ([version]$Pinned -gt [version]$script:PhxVersion))
+}
 
 function Phoenix-Offers {
     $offers = @()
@@ -1521,8 +1589,11 @@ function Choose-Phoenix {
     }
     if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
-    if ($Channel -and $script:WrongAnswers -contains $Channel -and -not ($Channel -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
-        Fail "Discord's answer for its $Channel channel names a package of another channel. Nothing was changed. Try again later."
+    # The PTB or canary app Cinder downloaded is gone: only that channel again, never another one unasked.
+    $own = Own-Channel
+    $gone = -not $script:Phx -and -not $Channel -and $own -ne 'stable'
+    if (($Channel -or $gone) -and $script:WrongAnswers -contains $own -and -not ($own -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
+        Fail "Discord's answer for its $own channel names a package of another channel. Nothing was changed. Try again later."
     }
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
@@ -1533,18 +1604,34 @@ function Choose-Phoenix {
     $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
     $latest = $offers | Where-Object { $Channel -and $_.Latest -eq $Channel } | Select-Object -First 1
     $ok = if ($latest) { $latest }
+        elseif ($gone) { $offers | Where-Object { $_.Latest -eq $own -and $_.Supported } | Select-Object -First 1 }
         elseif ($Channel) { if ($Channel -eq 'stable' -and -not $script:Phx) { $pinOk } }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
-    # A repair or an update never goes back to an older build of the same channel by itself: the app that is there stays.
+    # Never back to an older build of the same channel by itself: a repair or an update keeps the app that is there, and so
+    # does an install over Cinder's own app.
     $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
-    if (($Repair -or $Update) -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+    if (($Repair -or $Update -or $script:PhxOwned) -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
         $ok = $null
         if (-not (Supported $script:PhxVersion)) {
             Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
         }
     }
-    if ($Update -and -not $Channel) {
+    # (-Update never asks which channel; -Repair and an install do with -Detailed)
+    if ($gone -and ($Update -or -not ($script:Detailed -and $script:Interactive))) {
+        if (-not $ok) {
+            $n = @{ ptb = 'PTB'; canary = 'Canary' }[$own]
+            Say ''
+            if (-not ($offers | Where-Object { $_.Latest -eq $own })) {
+                Say-Para "Discord gave no $n build. Try again later. To use the stable app instead, run this installer with -Channel stable."
+                Fail "The Discord $n app that Cinder downloaded is gone, and Discord gave no new one. Nothing was changed."
+            }
+            Say-Para ("Cinder $($script:Release) does not support a current $n build yet. To install $n again anyway, run this installer with -Channel $own " +
+                "(Cinder $n is then its own app). To use the stable app instead, run it with -Channel stable.")
+            Fail "The Discord $n app that Cinder downloaded is gone. Nothing was changed."
+        }
+        $pick = [array]::IndexOf($offers, $ok) + 1
+    } elseif ($Update -and -not $Channel) {
         # -Update moves Cinder's own Phoenix to the pinned build when that is newer (Do-Install
         # calls this only then); never to an untested build.
         $pick = if ($pinOk -and (-not $script:PhxVersion -or [version]$pinOk.Version -gt [version]$script:PhxVersion)) {
@@ -1590,8 +1677,10 @@ function Find-Decoder {
 # A pwsh from the Store can be there and still be refused ("Access is denied"), or never get ready.
 function Pwsh-Starts([string]$Exe, [int]$Wait = 30000) {
     try {
-        $p = Start-Process $Exe -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '"exit 7"' -NoNewWindow -PassThru -ErrorAction Stop
-        $null = $p.Handle   # (see Wait-Process-Ticking)
+        # not Start-Process: Windows PowerShell opens the process again after that, and has no exit code when it has already ended
+        $how = New-Object Diagnostics.ProcessStartInfo $Exe, '-NoProfile -NonInteractive -Command "exit 7"'
+        $how.UseShellExecute = $false
+        $p = [Diagnostics.Process]::Start($how)
         if (-not $p.WaitForExit($Wait)) {
             try { $p.Kill() } catch { }
             $why = "no answer in $($Wait / 1000) seconds"
@@ -1847,6 +1936,7 @@ function Do-Install {
         Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings, plugins and themes stay), then install it."
     }
     Find-Phoenix
+    Forget-OtherApp
     Assert-NotInBuilds
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
@@ -1863,18 +1953,22 @@ function Do-Install {
     $pinned = $null
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $d.Value.pin) { $pinned = $d.Value.pin }
-    $pinnedNewer = $script:PhxOwned -and $pinned -and ([version]$pinned -gt [version]$script:PhxVersion)
-    if ($Update -and $script:Record['version'] -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer -and -not (Is-Unfinished $script:AppDir)) {
+    $pinnedNewer = Pinned-Newer $pinned
+    # the build Do-CheckUpdate found on the app's own channel
+    $offeredNewer = $script:PhxOwned -and $script:PickPhx -and ([version]$script:PickPhx.Version -gt [version]$script:PhxVersion)
+    # (with no Discord app there, there is something to do: Choose-Phoenix)
+    if ($Update -and $script:Phx -and $script:Record['version'] -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer -and -not $offeredNewer -and -not (Is-Unfinished $script:AppDir)) {
         Section 'Up to date'; Say "  Cinder $($script:ReleaseBuild) is installed."; return
     }
 
     # ---- questions first: none by default (the one is "Install Cinder?" below)
     $script:WantPhoenix = $false
-    # A Phoenix that is there stays: only -Update (to the pinned build, when it is newer than Cinder's
-    # own) or -Channel downloads another one. -Repair and plain re-runs never replace it.
+    # A Phoenix that is there stays: only -Update (to the pinned build, when Cinder's own is an older one
+    # of stable), -CheckUpdate (to the build it found) or -Channel downloads another one. -Repair and
+    # plain re-runs never replace it.
 
     # (A PTB/canary Cinder's -Channel names its channel: it downloads only without Discord's own.)
-    if (-not $script:Phx -or ($Channel -and $script:Side -eq 'stable') -or ($Update -and $pinnedNewer)) { Choose-Phoenix }
+    if (-not $script:Phx -or ($Channel -and $script:Side -eq 'stable') -or ($Update -and ($pinnedNewer -or $offeredNewer))) { Choose-Phoenix }
 
     $mode = $Mode
     if ($script:Side -ne 'stable') { $mode = 'Alongside' }   # Discord's shortcuts and discord:// stay stable's
@@ -1918,6 +2012,8 @@ function Do-Install {
         (Test-Path -LiteralPath (Join-Path $script:DiscordDir $script:AppExe))
     if ($fresh) {
         Gate-Note $mode $takes $regular $gateWorks
+        $script:SignIn = SignIn-Note ([bool]$script:InstalledVersion) (Copy-Used) (@('Update.exe', $script:AppExe | Where-Object { Test-Path -LiteralPath (Join-Path $script:DiscordDir $_) }).Count -gt 0)
+        if ($script:SignIn) { Say-Para $script:SignIn }
         # not asked where the answer changes nothing on this version of Discord
         if ($gateWorks -ne $false -and -not $named -and -not $Yes) {
             if ($null -eq $gateWorks) { Say-Para "Cinder can't tell yet if it can change that on this version of Discord. It says so when it's done." }
@@ -1929,6 +2025,7 @@ function Do-Install {
     $script:GateNow = $gate
     $script:GateMaybe = $gateWorks -ne $false
     Log "mode: $mode; gate: $gate; gate patch for $v`: $(if ($null -eq $gateWorks) { 'unknown' } else { $gateWorks })"
+    $script:NotesOff = $fresh -and (Ask-NotesOff)
 
     # ---- the plan
     $script:Steps.Clear()
@@ -1971,7 +2068,7 @@ function Do-Install {
     Download-Step $sRt (Join-Url $rt.url) $dll $rt.size $rt.sha256
     $ps1 = Join-Path $script:Work 'install.ps1'
     Download-Step $sSelf (Join-Url $self.url) $ps1 $self.size $self.sha256
-    Complete-Install @{ put = $sPut; build = $sBuild; links = $sLnk; finish = $sReg } { Put-App $zip $dll $ps1 } $mode $gate $desk
+    Complete-Install @{ put = $sPut; build = $sBuild; links = $sLnk; finish = $sReg } { Put-App $zip $dll $ps1; Save-NotesOff } $mode $gate $desk
     End-Plan
     $how = if ($script:MapGone -or $script:InUse) { $null } else { Patch-Source }
     foreach ($line in $how) { Say $line }
@@ -2013,7 +2110,7 @@ function Do-Install {
     elseif ($script:LCfg['paused']) { $lines += "Discord $($script:LCfg['paused']) does not work with Cinder yet. Until it does, Discord opens without Cinder." }
 
     $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or ')$(if (@($took | Where-Object { -not (Prop $_ 'created') }).Count) { ', as always' })." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
-    if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app to finish setup." }
+    if ($fresh -and $script:SignIn) { $lines += 'Sign in once in Discord to finish setup.' }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
     $lines += "(Windows 10: Settings > Apps > Apps & features > $($script:LnkName))"
@@ -2032,6 +2129,19 @@ function Shortcut-Places([string[]]$Paths) {
 # Discord's access gate, said before anything is installed: Discord opens its new desktop app
 # (Phoenix) to some accounts only. Shown for every new install, also with a Phoenix the user
 # already has: an official build that was never logged in to is just as gated.
+# Said before the first install when it is true: Cinder's copy of Discord has a login of its own. The same words and the same
+# rule are in installer/sign_in.h (sign_in::note). Used: that copy has data already, so most likely somebody is signed in there.
+$SignInOnce = "Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can't see your login."
+$SignInRegular = ' Your regular Discord stays signed in.'
+function SignIn-Note([bool]$Installed, [bool]$Used, [bool]$Regular) {
+    if ($Installed -or $Used) { return '' }
+    return $SignInOnce + $(if ($Regular) { $SignInRegular } else { '' })
+}
+# Only whether these folders are there: nothing in them is looked at.
+function Copy-Used {
+    $name = @{ stable = 'DiscordPhoenix'; ptb = 'DiscordPhoenixPTB'; canary = 'DiscordPhoenixCanary' }[$script:Side]
+    return (Is-There (Join-Path $script:LocalAppData $name)) -or (Is-There (Join-Path $script:RoamingAppData $name))
+}
 function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
@@ -2048,6 +2158,34 @@ function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, $GateWorks) {
     }
     Say-Para $t
     Say-Para "Client mods are against Discord's Terms of Service and can put your account at risk."
+}
+
+# The question about privacy notes: only at the first install, and only with a person there. A settings.json, or the runtime's
+# copy of the last good one, means that Cinder was here before: what is in there counts, and nothing is asked. $true: no notes.
+# The same words are in install.sh, installer.cpp and CinderInstaller.swift (tools/test_notes_question.py).
+$NotesQuestion = 'Do you want to see privacy notes on plugins?'
+$NotesText = "Each plugin then says if it contacts another service, sends something about you or keeps data on this computer. You can change this later in Cinder's settings."
+function Notes-File { return Join-Path (Join-Path $script:LocalAppData 'Cinder') 'settings.json' }   # (PTB and Canary use it too)
+function Ask-NotesOff {
+    if (-not $script:Interactive -or $script:InstalledVersion -or $env:CINDER_DATA_DIR) { return $false }
+    if ((Is-There (Notes-File)) -or (Is-There ((Notes-File) + '.last-good.json'))) { return $false }
+    Section $NotesQuestion
+    Say-Para $NotesText
+    return (Menu 'Show privacy notes?' 1 @('Yes (recommended)', 'No')) -eq 2
+}
+# Only a "no" is written: without a setting Cinder shows them. Never over a file that is there by now.
+function Save-NotesOff {
+    if (-not $script:NotesOff) { return }
+    $file = Notes-File
+    Act "write $file (privacy notes on plugins: off)" {
+        $text = [Text.Encoding]::ASCII.GetBytes('{"plugins":{"Cinder":{"privacyNotes":false}}}' + "`n")
+        try { $f = New-Object IO.FileStream $file, ([IO.FileMode]::CreateNew) }
+        catch { Log "the answer about privacy notes was not saved, so they show: $_"; return }
+        $ok = $false
+        try { $f.Write($text, 0, $text.Length); $f.Flush($true); $ok = $true }
+        catch { Log "the answer about privacy notes was not saved, so they show: $_" }
+        finally { $f.Dispose(); if (-not $ok) { try { [IO.File]::Delete($file) } catch { } } }
+    }
 }
 
 # TEXT as lines of at most 92 characters, indented by two spaces.
@@ -2084,7 +2222,6 @@ function Plain-Plan([string]$Mode, [bool]$Takes, [bool]$Makes) {
     elseif ($Mode -eq 'Replace') { Say "  $($G.dot) be in your Start Menu as `"$(if ($Makes) { 'Discord' } else { 'Cinder' })`", and open Discord links" }
     else { Say "  $($G.dot) be its own app in your Start Menu and leave Discord unchanged" }
     Say "  $($G.dot) look after Discord updates while Discord is open"
-    if ($script:WantPhoenix) { Say "  $($G.dot) ask you to log in to Discord once, in the new app" }
 }
 
 # Discord processes started from Cinder\builds, and the watcher (Cinder\app\Cinder.exe).
@@ -2397,9 +2534,13 @@ function Read-Shortcut([string]$Lnk) {
     catch { return $null }
 }
 
+# Whether that is this Cinder's own program. app.prev has the one from before an update: Windows writes that into a shortcut
+# somebody clicks while the update renames the folders.
+function Is-OurExe([string]$Target) { return @('', '.prev' | ForEach-Object { "$($script:AppDir)$_\Cinder.exe" }) -contains $Target }
+
 # Whether this shortcut is there and opens this Cinder: somebody else's can have the same name.
 function Opens-Cinder([string]$Lnk) {
-    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and $s.target -ieq (Join-Path $script:AppDir 'Cinder.exe')
+    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
 }
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
@@ -2482,7 +2623,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
     }
     # Something always opens Cinder: with no Discord shortcut at all it makes one, and where it can't, Cinder has its own icon.
     $own = [bool]($Was -and $Was.links)
-    if (-not $n -and -not @(Taken-Shortcuts).Count) {
+    if (-not $n -and -not @(Taken-Shortcuts | Where-Object { (Read-Shortcut $_).target -ieq $exe }).Count) {   # (one that opens app.prev opens nothing soon)
         $l = New-DiscordPlace
         if ($Was -and $Was.taken -notcontains $l) { $l = $null }
         if ($l) {
@@ -2544,6 +2685,51 @@ function Discord-Own {
     return @{ target = (Join-Path $dir (App-Exe $dir)); args = ''; dir = $dir; icon = $icon }
 }
 
+# A folder that is no link, and that Windows can look into.
+function Plain-Folder([string]$At) {
+    try {
+        $a = [IO.File]::GetAttributes($At)
+        if ($a -band [IO.FileAttributes]::ReparsePoint -or -not ($a -band [IO.FileAttributes]::Directory)) { return $false }
+        [void][IO.Directory]::GetFileSystemEntries($At); return $true
+    } catch { return $false }
+}
+
+# REST, a path in FOLDER, is gone for sure: it, or a folder on the way to it, has no entry in a folder that can be looked into. Not
+# seeing it isn't enough: behind a link there can be a drive that is away for now, and a folder can be locked.
+function Surely-Gone([string]$Folder, [string]$Rest) {
+    $at = $Folder.TrimEnd('\')
+    foreach ($part in @('') + @($Rest.Split('\') | Where-Object { $_ })) {
+        if ($part) { if (-not (Plain-Folder $at)) { return $false }; $at = "$at\$part" }
+        try { [void][IO.File]::GetAttributes($at) } catch { return $_.Exception.GetBaseException() -is [IO.FileNotFoundException] }   # (no such folder on the way is another error)
+    }
+    return $false
+}
+
+# Discord is gone from the computer for sure: its folder is, or there is no Discord in it (nor any program in a build of it: which one
+# is Discord's can be unknown).
+function Discord-Gone {
+    if (Surely-Gone $script:DiscordDir '') { return $true }
+    foreach ($f in $script:AppExe, 'Update.exe') { if (-not (Surely-Gone $script:DiscordDir $f)) { return $false } }
+    try {
+        foreach ($b in [IO.Directory]::GetFileSystemEntries($script:DiscordDir, 'phoenix-*')) {
+            if (-not (Plain-Folder $b) -or [IO.Directory]::GetFileSystemEntries($b, '*.exe').Length) { return $false }
+        }
+    } catch { return $false }
+    return $true
+}
+
+# This program was in Discord's own folder or in the copy that Cinder downloaded, and is gone for sure. COPYTOO: that copy goes with
+# this uninstall (only with Cinder's marker in it: Do-Uninstall).
+function Gone-Discord([string]$Exe, [bool]$CopyToo) {
+    $copy = ([string]$script:Record['phoenix_owned']).TrimEnd('\')
+    foreach ($folder in @($script:DiscordDir, $copy | Where-Object { $_ })) {
+        if (-not $Exe.StartsWith("$folder\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($CopyToo -and $folder -eq $copy -and (Plain-Folder $copy) -and [IO.File]::Exists("$copy\.cinder-phoenix")) { return $true }
+        return Surely-Gone $folder $Exe.Substring($folder.Length + 1)
+    }
+    return $false
+}
+
 # Puts back what install.json says was taken over, each only while it still points at Cinder
 # (Discord may have rewritten it since; then Discord's version stays). A shortcut whose backup is gone
 # starts Discord itself. One that cannot be put back, or cannot be read (then it is not known to be
@@ -2551,10 +2737,15 @@ function Discord-Own {
 # The record can be broken, incomplete or missing: Discord's shortcuts that open Cinder count too.
 # A backup is used only when it is a shortcut that can be read, and deleted only when it is in Cinder's own
 # takeover folder.
+# A backup that opened a Discord which an update of Discord has removed since: the shortcut starts Discord itself then.
 # One that is gone from its place comes back from its backup, if the Discord it opens is still there, and never over something
 # that is in that place by then. When that doesn't work, nothing opens Cinder there, so an uninstall goes on: it is in
 # $script:Gone, for Gone-Lines. Gone and without a backup: the user deleted it, as the message above says.
-# One that Cinder made (created) is deleted instead: there was none before it.
+# One that Cinder made (created) is deleted instead: there was none before it. But Discord makes the one in the Start menu too, when
+# it starts and there is none, or writes over Cinder's. Cinder.exe then saved Discord's as takeover\start-menu.lnk before it pointed
+# that one at Cinder (launcher/cinder.py, taken_shortcuts): that comes back, or it starts Discord itself, and without Discord it goes.
+# -Leaving (an uninstall; -CopyToo: the copy of Discord that Cinder downloaded goes with it): when Discord is gone from the computer for
+# sure, one that opens Cinder goes too, and Discord's doesn't come back: it would open nothing.
 $script:NotBack = @()
 $script:Gone = @()        # @{ path; backup; why; left }; left: it is in a place Cinder doesn't know
 $script:LeaveGone = @()   # paths that stay gone in this run (Entries-Before)
@@ -2563,7 +2754,7 @@ function Check-ShortcutBackup([string]$Path) {
     $f = Get-Item -LiteralPath $Path -Force
     if (-not $f.PSIsContainer -and $f.Length -gt 0 -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         $s = Read-Shortcut $Path
-        if ($s -and $s.target -and ($DryRun -or $s.target -ine (Join-Path $script:AppDir 'Cinder.exe'))) { return }
+        if ($s -and $s.target -and ($DryRun -or -not (Is-OurExe $s.target))) { return }
     }
     throw "its backup $Path cannot be read: put a working copy there, or move it away"
 }
@@ -2573,10 +2764,18 @@ function Remove-Backup([string]$Path) {
         $f.DirectoryName -ine [IO.Path]::GetFullPath((Join-Path $script:CinderHome 'takeover'))) { return }
     Remove-Item -LiteralPath $Path -Force
 }
+# What Cinder.exe saved beside a backup (launcher/cinder.py, retake_shortcuts): Discord's own later versions of that shortcut,
+# and what an ended Cinder left unfinished.
+function Remove-Later([string]$Backup) {
+    if (-not $Backup -or -not (Is-OurBackup $Backup)) { return }
+    $names = '^' + [regex]::Escape((Split-Path -Leaf $Backup)) + '\.(kept-\d+|new-\d+|part)$'
+    foreach ($later in @(Get-ChildItem -LiteralPath (Split-Path $Backup) -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $names })) {
+        try { Act "remove $($later.FullName)" { Remove-Backup $later.FullName } } catch { "$($later.FullName) could not be removed: $($_.Exception.Message)" }
+    }
+}
 function Taken-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
-    return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
+    return @(& $DiscordLnks | Where-Object { Opens-Cinder $_ })
 }
 # Src over To, whole or not at all: written beside it first, under a name nobody has yet. When that fails, only
 # the file this call made is removed. IfFree: only where nothing is.
@@ -2601,18 +2800,20 @@ function Is-OurBackup([string]$Path) {
     } catch { return $false }
 }
 
-function Restore-EntryPoints {
-    Restore-Protocol
+function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
+    $noDiscord = $Leaving -and (Discord-Gone)
+    Restore-Protocol $noDiscord $CopyToo
     $script:NotBack = @(); $script:Gone = @()
     $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
         ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created')
             locked = [bool](Prop $_ 'locked'); readonly = [bool](Prop $_ 'readonly') } })
     foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false; locked = $false; readonly = $false } } }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    $menu = Menu-Icon; $menuSaved = Join-Path $script:CinderHome 'takeover\start-menu.lnk'
     $kept = @()
     foreach ($t in $list) {
         if ($t.kind -eq 'shortcut') {
             # (only in the places Cinder knows, and only from its own folder)
+            $discords = $t.path -ieq $menu -and (Is-OurBackup $menuSaved) -and (Test-Path -LiteralPath $menuSaved -PathType Leaf)
             $known = @(& $DiscordLnks) -contains $t.path; $ours = $t.backup -and (Is-OurBackup $t.backup)
             if (-not $known -or ($t.backup -and -not $ours -and -not (Test-Path -LiteralPath $t.path))) {
                 $kept += $t
@@ -2629,11 +2830,18 @@ function Restore-EntryPoints {
                 }
                 if ($t.created) {
                     if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
-                    elseif ($now -and $now.target -ieq $exe) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
-                    else { if ($t.locked) { [void](Set-ReadOnly $t.path $false) }; "left $($t.path): it no longer points at Cinder" }
-                    continue
+                    elseif (-not $now -or -not (Is-OurExe $now.target)) { if ($t.locked) { [void](Set-ReadOnly $t.path $false) }; "left $($t.path): it no longer points at Cinder" }
+                    elseif (-not $discords) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
+                    if (-not $discords -or -not $now -or -not (Is-OurExe $now.target)) { continue }
                 }
                 $saved = $ours -and (Test-Path -LiteralPath $t.backup)
+                $there = Test-Path -LiteralPath $t.path
+                $from = if ($saved) { $t.backup } elseif ($discords -and $there) { $menuSaved } else { '' }
+                if ($noDiscord -and (-not $there -or ($now -and (Is-OurExe $now.target))) -and (-not $from -or (Gone-Discord ([string](Prop (Read-Shortcut $from) 'target')) $CopyToo))) {
+                    if ($there) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
+                    if ($saved) { try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" } }
+                    continue
+                }
                 if ($saved -and -not $DryRun -and -not (Test-Path -LiteralPath $t.path)) {
                     if ($script:LeaveGone -contains $t.path) { $kept += $t; "left $($t.path): it is gone; the original stays in $($t.backup)"; continue }
                     try {
@@ -2648,25 +2856,48 @@ function Restore-EntryPoints {
                     try { Remove-Backup $t.backup } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
-                if ($now -and $now.target -ine $exe -and -not $DryRun) {
+                if ($now -and -not (Is-OurExe $now.target) -and -not $DryRun) {
                     if ($t.locked) { [void](Set-ReadOnly $t.path $false) }
                     "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
                     continue
                 }
                 if ($saved) {
                     Check-ShortcutBackup $t.backup
+                    $to = [string](Read-Shortcut $t.backup).target; $own = $null
+                    if ($to.StartsWith("$($script:DiscordDir)\", [StringComparison]::OrdinalIgnoreCase) -and -not [IO.File]::Exists($to)) { $own = Discord-Own }
                     # whole or not at all; and the backup goes only once the original is back
-                    Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path }
+                    if ($own) {
+                        "$($t.path): what it opened is not there any more ($to), so it starts $($own.target)"
+                        New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
+                    } else { Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path } }
                     if ($t.readonly) { [void](Set-ReadOnly $t.path $true) }
                     try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
+                if ($discords) {
+                    $to = $null
+                    try { Check-ShortcutBackup $menuSaved; $to = [string](Read-Shortcut $menuSaved).target } catch { "$($_.Exception.Message)" }
+                    if ($to -and [IO.File]::Exists($to)) { Act "restore $($t.path) from $menuSaved" { Copy-Whole $menuSaved $t.path }; continue }
+                }
                 $own = Discord-Own
+                if (-not $own -and $discords) {     # (as it was, unless Discord is gone for sure: Discord-Gone)
+                    $gone = Discord-Gone
+                    if ($to -and -not ($gone -and (Gone-Discord $to $CopyToo))) { Act "restore $($t.path) from $menuSaved" { Copy-Whole $menuSaved $t.path }; continue }
+                    if ($gone) { Act "remove $($t.path) (Discord is gone)" { Remove-Item -LiteralPath $t.path -Force } $t.path; continue }
+                }
                 if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
-                "$($t.path): its backup is gone, so it starts $($own.target)"
+                "$($t.path): $(if ($discords) { 'Discord made it' } else { 'its backup is gone' }), so it starts $($own.target)"
                 New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
                 if ($t.readonly) { [void](Set-ReadOnly $t.path $true) }
             } catch { $kept += $t; $script:NotBack += "$($t.path): $($_.Exception.Message)"; "could not put back $($t.path): $($_.Exception.Message)" }
+        }
+    }
+    $still = @($kept | ForEach-Object { $_.backup })
+    foreach ($t in $list) { if ($still -notcontains $t.backup) { Remove-Later $t.backup } }
+    if (@($kept | ForEach-Object { $_.path }) -notcontains $menu -and (Is-OurBackup $menuSaved)) {
+        Remove-Later $menuSaved
+        if (Test-Path -LiteralPath $menuSaved -PathType Leaf) {
+            try { Act "remove $menuSaved" { Remove-Backup $menuSaved } } catch { "$menuSaved could not be removed: $($_.Exception.Message)" }
         }
     }
     $script:Record['takeover'] = $kept
@@ -2730,11 +2961,12 @@ function Remove-ProtoValue([string]$Key) {
 # handler a Replace install set, or the one Discord's exe registered from Cinder\builds. A value
 # anything else wrote since (Discord's own install) stays: the command and the icon are looked at one by
 # one, and without anything to put back only the one that points here goes.
-function Restore-Protocol {
+function Restore-Protocol([bool]$NoDiscord, [bool]$CopyToo) {
     $n = Proto-Now
     $cmdOurs = Into-Cinder $n.command; $iconOurs = Into-Cinder $n.icon
     if (-not $cmdOurs -and -not $iconOurs) { return }
     $b = Proto-Before
+    if ($NoDiscord -and $b -and [string]$b.command -match '^\s*"?([^"]+?\.exe)' -and (Gone-Discord $matches[1] $CopyToo)) { $b = $null }   # (it would open nothing)
     if (-not $b) {   # not recorded (or the record is lost): what Discord registers for itself
         $own = Discord-Own
         if ($own -and -not $own.args) { $b = @{ command = "`"$($own.target)`" --url -- `"%1`""; icon = "`"$($own.target)`",0"; existed = $true } }
@@ -2766,7 +2998,7 @@ function Restore-Protocol {
 function Save-Settings([string]$Gate) {
     $cfg = $script:LCfg
     # the launcher's Phoenix: Discord's own folder is its default; anything else is written down
-    if ($script:Phx -and $script:Phx -ine $script:DiscordDir) { $cfg['source'] = $script:Phx } else { $cfg.Remove('source') }
+    if ($script:Phx -and $script:Phx -ine $script:DiscordDir) { $cfg['source'] = $script:Phx; $cfg.Remove('own_app') } else { $cfg.Remove('source') }
     $cfg['app_access'] = ($Gate -eq 'Open')
     $cfg['check_update'] = Join-Path $script:CinderHome 'install.ps1'
     $cfg.Remove('paused'); $cfg.Remove('pin')
@@ -2936,7 +3168,9 @@ function Do-Uninstall {
     if (-not $script:Record.Count -and $script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }   # (by its marker)
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
-    if ($owned -and -not $KeepPhoenix) {
+    if (-not $owned -and -not $KeepPhoenix -and (Stands-In) -and (Test-Path -LiteralPath (Join-Path $script:OwnedDefault '.cinder-phoenix') -PathType Leaf)) {
+        $owned = $script:OwnedDefault; $removeOwned = $true     # (it only stands in for Discord's own app, which stays)
+    } elseif ($owned -and -not $KeepPhoenix) {
         # nobody to ask: keep it, as install.sh does (removing it can't be undone)
         $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" $(if ($script:Interactive) { 1 } else { 2 }) @('Remove this copy too (keep your Discord login and data)', 'Keep it')
         $removeOwned = ($c -eq 1)
@@ -2951,7 +3185,7 @@ function Do-Uninstall {
     Draw-Plan 'Uninstalling'
     Run-Step $sClose { Close-Cinder }
     Run-Step $sEntry {
-        Restore-EntryPoints
+        Restore-EntryPoints -Leaving $removeOwned
         # before anything is removed: the record and this script are what a second try needs
         if ($script:NotBack.Count) { throw ($script:NotBack -join '; ') + '. Then uninstall again; nothing was deleted' }
     }
@@ -3035,10 +3269,10 @@ function Remove-OwnedPhoenix([string]$Folder) {
     if (Is-Link $Folder) { $script:StayedInPhoenix = "$Folder (it is a link)"; return }
     # (the marker last, and only when nothing else is left: a second try, and the uninstall of CinderInstaller.exe that goes on
     # after this one, know by it that this isn't a folder of Cinder's to delete as a whole)
-    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { $_.Name -eq '.cinder-phoenix' })) {
+    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { [array]::IndexOf(@('.cinder-renewed', '.cinder-phoenix'), $_.Name) })) {
         if ($e.Name -eq '.cinder-phoenix' -and -not $DryRun -and @(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 1) { continue }
-        if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
-        if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -eq '.cinder-phoenix')) { continue }
+        if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix', '.cinder-renewed') { continue }
+        if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -in '.cinder-phoenix', '.cinder-renewed')) { continue }
         Act "remove $($e.FullName)" { Remove-Ours "$Folder\$($e.Name)" $Folder }
     }
     Remove-EmptyFolder $Folder
@@ -3486,7 +3720,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
-    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
+    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'shortcut.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
     'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     '.log-<guid>',
@@ -3499,8 +3733,10 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 $CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', 'app.setup'
 $CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
     'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
-    'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
-    'user-plugins.json', 'user-plugins.json.tmp', 'import-vencord.json', 'import-vencord.imported.json', 'cindercore.log', 'cindercore.log.1', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
+    'msglog.jsonl', 'msglog.jsonl.old', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
+    'user-plugins.json', 'user-plugins.json.tmp', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',
+    'cinder-settings-before-import-<seconds>.json', 'cinder-settings-before-import-<seconds>-<nn>.json',
+    'cinder-settings-before-import-<seconds>.json.tmp', 'cinder-settings-before-import-<seconds>-<nn>.json.tmp', 'cindercore.log', 'cindercore.log.1', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
     'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 # Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
@@ -3669,6 +3905,19 @@ function Remove-Named([string]$In) {
     }
     Remove-EmptyFolder $dir
 }
+# A copy of an icon beside it, from a Cinder or an install that was ended before it took the icon's place (Copy-Whole here, put in launcher/shortcut.py).
+function Remove-HalfIcons {
+    $n = $script:LnkName
+    $lnks = @(foreach ($d in $script:ProgramsDir, $script:DesktopDir) { foreach ($l in "$n.lnk", "$n (try again).lnk") { Join-Path $d $l } })
+    if ($script:Side -eq 'stable') { $lnks += @(& $DiscordLnks) }   # (the others take over nothing)
+    foreach ($of in $lnks) {
+        foreach ($e in @(Get-ChildItem -LiteralPath (Split-Path $of) -Force -File -ErrorAction SilentlyContinue)) {
+            if (-not (Is-CinderName $e.Name "$(Split-Path -Leaf $of).<guid>.cinder-new")) { continue }
+            $l = $e.FullName
+            try { Act "remove $l" { Remove-Item -LiteralPath $l -Force } } catch { "$l could not be removed: $($_.Exception.Message)" }
+        }
+    }
+}
 function Remove-Cinder {
     # A program's current folder can't be deleted. The question about a new Discord is started by Cinder.exe, whose folder is app
     if (-not $DryRun) { [Environment]::CurrentDirectory = [Environment]::SystemDirectory }
@@ -3683,6 +3932,7 @@ function Remove-Cinder {
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
+    Remove-HalfIcons
     $script:StayedInApp = ''
     foreach ($d in $CinderApps) {
         $p = Join-Path $script:CinderHome $d
@@ -3770,7 +4020,18 @@ function Do-CheckUpdate {
     Find-Phoenix
     $current = $script:PhxVersion
     $offered = $null
-    if ($script:PhxOwned) {
+    # The watcher only wants to know about a newer Discord. quiet or ask: the one here works; late: perhaps not any more;
+    # now: the user asked for it (launcher/cinder.py check_update)
+    $look = if ($Gui) { [string]$env:CINDER_NEWER_DISCORD } else { '' }
+    # Discord's own app is here. It gets a new version only while it is open without Cinder, so shortly before this one ends Cinder
+    # gets the new one into its own folder. Discord's folder stays as it is.
+    $renew = $look -and $script:Phx -ieq $script:DiscordDir
+    if ($renew) {
+        $offered = @(Phoenix-Builds $script:DiscordDir)[-1].Version
+        Set-Variable -Name Channel -Value $script:Side -Scope Script
+        $o = @(Phoenix-Offers) | Where-Object { $_.Latest -eq $script:Side } | Select-Object -First 1
+        if ($o -and [version]$o.Version -gt [version]$offered) { $offered = $o.Version; $script:PickPhx = $o }   # (else its own app has it)
+    } elseif ($script:PhxOwned) {
         $ch = if ($script:PhxChannel -and $script:PhxChannel -ne 'pinned') { $script:PhxChannel } else { 'stable' }
         $script:ChannelNow = $ch
         Set-Variable -Name Channel -Value $ch -Scope Script
@@ -3784,11 +4045,9 @@ function Do-CheckUpdate {
     $target = if ($offered) { $offered } else { $current }
     if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     # Whether $target is the Discord that runs: Cinder's own is downloaded only below, and looked at again once it is there
-    $here = -not $script:PhxOwned -or -not $current -or $target -eq $current
-    # The watcher only wants to know about a newer Discord. quiet or ask: the one here works; late: perhaps not any more (launcher/cinder.py check_update)
-    $look = if ($Gui) { [string]$env:CINDER_NEWER_DISCORD } else { '' }
-    if ($look -and ($here -or [version]$target -lt [version]$current)) { Say "Discord ${current}: there is no newer one."; return }
-    if (-not $here) {
+    $here = if ($renew) { -not $script:PickPhx } else { -not $script:PhxOwned -or -not $current -or $target -eq $current }
+    if ($look -and -not $renew -and ($here -or [version]$target -lt [version]$current)) { Say "Discord ${current}: there is no newer one."; return }
+    if (-not $here -and -not $renew) {
         $by = Allowed-By $current
         if ($by -and -not ($by -eq 'list' -and (Needs-NewCinder $script:InstalledVersion (Compat $current).cinder))) {
             Allow $current $by
@@ -3797,11 +4056,18 @@ function Do-CheckUpdate {
         }
     }
     # A skipped version stays skipped only while another one runs instead of it
-    if ($target -eq $script:Record['skipped'] -and $look -ne 'late' -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
+    if ($target -eq $script:Record['skipped'] -and -not $renew -and $look -notin 'late', 'now' -and (-not $here -or (Pin-Works $target))) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
     $by = Allowed-By $target
     # Cinder can't use it yet, or only after an update of its own, which is offered anyway: no window and no pause while
     # the one here still works. A copy of Discord in the way is said only when it matters, too.
     $later = $by -and $by -ne 'try' -and (Needs-NewCinder $script:InstalledVersion (Compat $target).cinder)
+    # (whoever has Discord's own app is told on the page in Discord, or at the next start: no window of this script. A version that
+    # Cinder is paused for stays paused)
+    if ($renew -and (-not $by -or $later -or $target -eq $script:LCfg['paused'] -or (Discord-InApp))) {
+        if ($later) { Save-Json (Join-Path $script:CinderHome 'update-request.json') @{ action = 'check'; at = (Get-Date).ToUniversalTime().ToString('s') + 'Z' } }
+        Say "Discord $target is out, but Cinder can't use it yet. Discord $current stays for now."; return
+    }
+    if ($renew) { Renew-Discord $target $by $here; return }
     if (($look -eq 'quiet' -and (-not $by -or $later -or (Discord-InApp))) -or ($look -eq 'ask' -and $later)) {
         Say "Discord $target is out. Discord $current stays for now."; return
     }
@@ -3851,7 +4117,7 @@ function Do-CheckUpdate {
                         if (Needs-NewCinder $script:InstalledVersion $c.cinder) { Say $t; Gui-Note $t }
                         else { Say "Cinder $($script:Release) is out; updates are off (launcher.json `"updates`"), so it is not installed." }
                     }
-                    else { Say "Cinder $($script:Release) is out; the launcher's updater offers it (it installs by itself only with `"updates`": `"auto`" in launcher.json)." }
+                    else { Say "Cinder $($script:Release) is out; the launcher's updater sees to it (it asks first with `"updates`": `"notify`" in launcher.json)." }
                 }
                 return
             }

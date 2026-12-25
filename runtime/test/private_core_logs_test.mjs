@@ -18,23 +18,34 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 // a theme, or that somebody typed or received: log how many or how long instead.
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
-    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
+    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
     // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)
     "core/crashlog.cpp": ["g.name", "place((uint64_t)e->ExceptionRecord->ExceptionAddress, at, sizeof at)",
         "place(e->ExceptionRecord->ExceptionInformation[1], at, sizeof at)", "place(g.v, at, sizeof at)", "place(v, at, sizeof at)"],
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     // what: maybe_recover() is only called with the literals "missed" and "partial"
     // ask_text(ask): returns one of its fixed string literals (or ""), nothing from the frame
+    "core/file_writer.cpp": ["name.c_str()"],   // of one of Cinder's own files
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()", "after", "what", "ask_text(ask)"],
     "core/http.cpp": ["why"],
+    // problem: one of two words, "big" or "unreadable"
+    "core/import_vencord.cpp": ['*problem ? problem : "Cinder\'s plugins are off"'],
     "core/js.cpp": ["where", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()", "why", "line.c_str()",
         "error.c_str()", 'p.loaded ? p.name.c_str() : "(a user plugin)"', "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()",
+        // names of features ("text.dmRow", "hook.PinDMs"), from the code
+        'no.empty() ? "none" : no.c_str()', "missing.c_str()",
         // what core/log_clean.h made of a request's route
-        "route.c_str()"],
+        "route.c_str()",
+        // storeSizes() of cinder/stores.js: how many users, members, messages there are
+        "counts.c_str()"],
     "core/links.cpp": ["name"],
+    "core/no_throw.h": ["what"],   // its callers' fixed names for a piece of Cinder's work (checked below)
+    // why: give_up() is only called with fixed string literals
+    "core/notice.cpp": ["why"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
-    "core/rest.cpp": ["error.c_str()"],
+    // detail: a fixed text and a number, Discord's error code or the kind of error (never the message)
+    "core/rest.cpp": ["error.c_str()", "detail.c_str()"],
     "core/settings.cpp": ["using_now"],
     "core/settings_entry.cpp": ["s"],
     // a hook batch's fixed name, and the names (or addresses) of Cinder's hooks that didn't go in with it
@@ -42,20 +53,29 @@ const KNOWN = {
     "core/symbols.cpp": ["name", "what", "r.batch.c_str()", "alone.c_str()", "failed.c_str()", "partners.c_str()"],
     "core/updater_native.cpp": ["action.c_str()", 'req.contains("build") ? build.c_str() : ""', "mode.c_str()", "state.c_str()",
         'str_of(st, "latest", "?").c_str()'],
-    "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date"],
+    "core/vpcore.cpp": ["name.c_str()", 'version.empty() ? "(unknown version)" : version.c_str()', "hash.c_str()", "date", "cinder_release()"],   // (Discord's version number)
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
     "ui/message_top.cpp": ["why", "f.sym"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
-    "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "err.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
+    "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
+        // why: os_open_path()'s, one of a few fixed texts and an exit status
+        "why.c_str()",
         "missing"],   // a part of a dropdown by its fixed name in the code (no_dropdowns)
     "ui/nav_menus.cpp": ["plugin.c_str()", "id.c_str()", "type.c_str()", "what", "c.nav", "nav.c_str()", "target.id.c_str()", "target.plugin.c_str()",
-        "c.id.c_str()", "c.plugin.c_str()",
+        "c.id.c_str()", "c.plugin.c_str()", 'f == RC_ALLOC ? "menu_chain_alloc" : kDef[f]',
         '!lacks.empty() ? ("not found: " + lacks).c_str() : records ? "a hook failed" : "the size of its items is not known"'],
     "ui/role_colors.cpp": ["sym"],
-    "ui/themes.cpp": ["plugin.c_str()"],
+    // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
+    "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
     "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
+    // argv[0]: wl-copy, xclip or xsel. why: fixed texts
+    "platform/linux/clipboard.cpp": ["argv[0]", "why.c_str()"],
+    // the kind of an error: one of dbus.cpp's fixed texts or a D-Bus error's name, never what a service says
+    "platform/linux/filedialog.cpp": ["p.kind.c_str()"],
+    "platform/linux/notify.cpp": ["bus.error_kind().c_str()"],
+    "platform/linux/open.cpp": ["why.c_str()"],
     "platform/linux/os.cpp": ["strerror(rc)", "n", "launcher.c_str()"],
     "platform/mac/backup_mac.mm": ["s.c_str()", "p.c_str()"],
     "platform/mac/decor_mac.cpp": ["name"],
@@ -67,13 +87,24 @@ const KNOWN = {
     "platform/mac/native_page_mac.cpp": ["f.name"],
     "platform/mac/notify_mac.mm": ["what", 'err.localizedDescription.UTF8String ?: "?"', 'err ? (err.localizedDescription.UTF8String ?: "?") : ""'],
     // at: an offset in Discord's program, or one fixed text
-    "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()"],
+    "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()", "detail.c_str()"],
     "platform/mac/settings_entry_mac.cpp": ["s"],
     "platform/mac/ui_inject_mac.cpp": ["name"],
+    // Windows ARM64: name, names[i], s: symbol names fixed in Cinder's code; detail: note()'s fixed formats with numbers
+    // and a letter; which, what: fixed names of Cinder's own counters and steps; why: read_req's fixed reasons;
+    // list_error_text(): one of its fixed texts; error.c_str(): rest_arm64.cpp's fixed errors and an HTTP status
+    "platform/win_arm64/abi_arm64.cpp": ["name"],
+    "platform/win_arm64/gateway_arm64.cpp": ["detail", "which", "what", "names[i]"],
+    "platform/win_arm64/http_arm64.cpp": ["what", "why"],
+    "platform/win_arm64/minhook_detours.cpp": ["list_error_text(ListError::spent)",
+        'why != ListError::none ? list_error_text(why) : inside ? "a thread stayed inside the bytes to patch" : "failed"'],
+    "platform/win_arm64/rest_arm64.cpp": ["error.c_str()", "detail.c_str()"],
+    "platform/win_arm64/settings_entry_arm64.cpp": ["what", "s"],
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],
     "plugins/messageLogger/logger.cpp": ["method.c_str()", "ignore_setting"],   // key: the name of one of its settings
-    "plugins/messageLogger/render.cpp": ["name"],
+    // tokens: themes_header_color(), the same names of colours or one of its fixed texts
+    "plugins/messageLogger/render.cpp": ["name", "tokens.c_str()"],
     "plugins/noSystemBadge/native.cpp": ["base"],
     "plugins/noUnblockToJump/native.cpp": ["text"],
     "plugins/showAllMessageButtons/native.cpp": ["r.c_str()"],
@@ -129,11 +160,14 @@ check("no log line of the core puts a text in that isn't known to be harmless", 
 const used = new Set(files.flatMap(f => calls(source(f)).flatMap(([, args]) => texts(args)).map(v => `${f} ${v}`)));
 check("and nothing on the list is out of date", Object.entries(KNOWN).flatMap(([f, vs]) => vs.map(v => `${f} ${v}`)).filter(v => !used.has(v)), []);
 
+check("cinder_no_throw's name for the work is a fixed text", files.flatMap(f => [...source(f).matchAll(/\bcinder_no_throw\((?!const char\*)(?!"[^"]*",)[^\n]*/g)].map(m => `${f} ${m[0]}`)), []);
+
 // Nothing goes into the log past core/log_clean.h.
 for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     const s = source(f), body = s.slice(s.indexOf("void vp_log(const char* fmt, ...) {"));
     ok(`${f}: every line is cleaned`, /cinder_log_clean\(line/.test(body.slice(0, body.indexOf("\n}\n"))) && !/vfprintf/.test(s));
-    check(`${f}: only the time and the cleaned line are written`, [...s.matchAll(/(?:fprintf\(g_log, |fwrite\()([^,]+)/g)].map(m => m[1]).sort(), ['"%02d:%02d:%02d.%03d "', "line"]);
+    check(`${f}: only the time and the cleaned line are written`, [[...s.matchAll(/log_q\(\)\.add\((.*)\);/g)].map(m => m[1]), [...s.matchAll(/cinder_log_put\((.*)\);/g)].map(m => m[1]), /f(?:printf|write|puts?|putc)\((?!stdout|stderr)[^;]*g_log/.test(s)],
+        [["at, strlen(at), line, len"], ["g_log_fd, text, n"], false]);
 }
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
 for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(dir.wstring()"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {

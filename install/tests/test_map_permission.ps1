@@ -12,14 +12,14 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Older-Release', 'Compat', 'Supported', 'To-Hash', 'Allowed-By', 'Allow', 'Reload-Settings', 'Get-NewDiscord', 'Pin-Works', 'Do-CheckUpdate') {
+foreach ($name in 'Version-Ge', 'Needs-NewCinder', 'Older-Release', 'Compat', 'Supported', 'To-Hash', 'Allowed-By', 'Allow', 'Reload-Settings', 'Get-NewDiscord', 'Pin-Works', 'Renew-Discord', 'Do-CheckUpdate') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
 }
 function Load-Manifest { }
 function Find-Phoenix { }
-function Phoenix-Builds($Dir) { foreach ($v in $script:There) { [pscustomobject]@{ Name = "phoenix-$v"; Version = $v } } }
+function Phoenix-Builds($Dir) { foreach ($v in $(if ($Dir -eq 'S') { $script:InStandIn } else { $script:There })) { [pscustomobject]@{ Name = "phoenix-$v"; Version = $v } } }
 function Test-Path { return $true }   # (what Phoenix-Builds says is there)
 function Say($Text) { $script:Said += $Text }
 # launcher.json ('L') is kept as text, so what is compared below is what was saved. $script:Meanwhile: what somebody else
@@ -39,15 +39,15 @@ function Do-Install { $script:Did += 'install' }
 function Discord-InTheWay { if ($script:InWay) { $script:Did += 'in the way' }; return $script:InWay }   # (itself: test_download_folder.ps1)
 function Discord-InApp { return $(if ($script:InWay) { 'X\app' } else { '' }) }
 function Phoenix-Offers { [pscustomobject]@{ Channel = 'stable'; Latest = 'stable'; Version = $script:Newest } }
-function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { $script:There += '2.0.8' } }
-function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map }
+function Update-OwnedPhoenix { $script:Did += 'download'; Meanwhile 'download'; if ($script:Comes) { if ($script:DiscordDir -eq 'X') { $script:InStandIn += '2.0.8'; $script:Phx = 'S' } else { $script:There += '2.0.8' } } }
+function Map-Fits($Build) { $script:Did += 'map-check'; return $script:Map -and -not ($script:Phx -eq 'S' -and $script:Misfit) }
 function Send-News { }
 function Gui-Choice($Text, $Try, $Skip) { $script:Asked1 = $Text; $script:Skip1 = $Skip; $script:Did += "asked$(if ($Try) { ' with try' })"; Meanwhile 'question'; return $script:Answer }
 
 $Gui = $true
 $script:OsArch = 'windows-x86_64'; $script:Release = '1.0.0'; $script:ReleaseBuild = '1.0.0+a'; $script:InstalledVersion = '1.0.0+a'
 $script:PhxVersion = '2.0.8'; $script:PhxOwned = $false; $script:Phx = 'X'; $script:BuildsDir = 'X'
-$script:CinderHome = 'X'; $script:LauncherCfg = 'L'; $script:RecordPath = 'X'
+$script:CinderHome = 'X'; $script:DiscordDir = 'other'; $script:OwnedDefault = 'S'; $script:InStandIn = @(); $script:Misfit = $false; $script:LauncherCfg = 'L'; $script:RecordPath = 'X'
 $script:PhxChannel = 'stable'; $script:ChannelNow = 'stable'; $script:PickPhx = $null; $Channel = 'stable'
 $script:Fails = 0
 
@@ -75,6 +75,9 @@ function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
     $script:Release = $(if ($With['offers']) { $With['offers'] } else { '1.0.0' })
     $script:Newest = $(if ($With['newest']) { $With['newest'] } else { '2.0.8' }); $env:CINDER_NEWER_DISCORD = $With['look']; $script:Asked1 = ''
     if ($With['needs']) { $script:Man.discord.'windows-x86_64'.builds.'2.0.8'.cinder = $With['needs'] }
+    $script:Phx = 'X'; $script:PickPhx = $null; $script:DiscordDir = $(if ($by -eq 'app') { 'X' } else { 'other' })
+    $script:InStandIn = @(if ($With['stand-in']) { $With['stand-in'] }); $script:Misfit = [bool]$With['misfit']
+    if ($by -eq 'app') { $script:PhxVersion = $script:There[-1] }
     $script:Meanwhile = $With['meanwhile']; $script:Held = $false; Save-Json 'L' $script:LCfg
     try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
     if ($With['twice']) {
@@ -82,7 +85,7 @@ function Check($What, $Status, $Map, $Answer, $Want, $With = @{}) {
         try { Do-CheckUpdate | Out-Null } catch { $script:Said += "$_" }
     }
     $saved = To-Hash ($script:File | ConvertFrom-Json); $a = To-Hash $saved['allowed']
-    $got = @($script:Did -join ', ') + @(foreach ($k in 'paused', 'pin', 'updates') { if ($saved[$k]) { "$k $($saved[$k])" } }) +
+    $got = @($script:Did -join ', ') + @(foreach ($k in 'paused', 'pin', 'updates', 'own_app', 'source') { if ($saved[$k]) { "$k $($saved[$k])" } }) +
         @(foreach ($k in @($a.Keys) | Sort-Object) { "$k by $($a[$k])" }) + @(foreach ($k in 'tried', 'skipped') { if ($script:Record[$k]) { "$k $($script:Record[$k])" } }) -join '; '
     if ($got -eq $Want) { "PASS: $What" } else { "FAIL: $What`n  got  $got`n  want $Want`n  said $($script:Said -join ' | ')"; $script:Fails++ }
 }
@@ -176,6 +179,26 @@ if ($script:Skip1 -ne 'Skip: keep this Discord with Cinder. It may not work any 
 Check 'without a look: asked as before'           ''    $false 1 'map-check, asked with try; paused 2.0.8'
 if ($script:Skip1 -ne 'Skip: Cinder stays on. Discord can still update itself.') { "FAIL: skip says $script:Skip1"; $script:Fails++ }
 Check 'too old, skipped, a map fits: it comes'    ''    $true  1 'map-check, download; 2.0.7 by list; skipped 2.0.8' ($late + $skip)
+
+# by 'app': Discord's own app is here (2.0.7), and Cinder's copy of it stops working soon. The new version goes into Cinder's own
+# folder, without a window, and "source" stays unset. stand-in: what is in that folder already. misfit: the map doesn't fit the files.
+$app = @{ by = 'app'; look = 'quiet'; there = '2.0.7' }; $end = $app + @{ record = @{ skipped = '2.0.8' } }; $end['look'] = 'late'
+Check 'own app: a map fits, it comes'             ''    $true  1 'map-check, download, map-check; own_app True; 2.0.8 by map' $app
+Check 'own app: listed, it comes'                 'ok'  $false 1 'download; own_app True; 2.0.8 by list' $app
+Check 'own app: it is asked for'                  'ok'  $false 1 'download; own_app True; 2.0.8 by list; skipped 2.0.8' @{ by = 'app'; look = 'now'; there = '2.0.7'; record = @{ skipped = '2.0.8' } }
+Check 'own app: no map: nothing, no window'       ''    $false 1 'map-check' $app
+Check 'own app, too old, no map: no window'       ''    $false 1 'map-check; skipped 2.0.8' $end
+Check 'own app: known bad: nothing, no window'    'bad' $true  1 '' $app
+Check 'own app: for a newer Cinder: it waits'     'ok'  $false 1 '' ($app + $new)
+Check 'own app: a copy in the way: no window'     ''    $true  1 'map-check' ($app + @{ 'in the way' = $true })
+Check 'own app: the download fails'               ''    $true  1 'map-check, download, failed; own_app True' ($app + @{ fails = $true })
+Check 'own app: it is here already'               ''    $true  1 'map-check, map-check; own_app True; 2.0.8 by map' ($app + @{ 'stand-in' = '2.0.8' })
+Check 'own app: the map does not fit the files'   ''    $true  1 'map-check, download, map-check; own_app True' ($app + @{ misfit = $true })
+Check 'own app: paused for the new one: stays'    ''    $true  1 'map-check; paused 2.0.8' ($app + @{ cfg = @{ paused = '2.0.8' } })
+Check 'own app has it by now: nothing to get'     ''    $true  1 'map-check; 2.0.8 by map' @{ by = 'app'; look = 'quiet'; there = '2.0.8' }
+Check 'own app: updates off meanwhile stay off'   'ok'  $false 1 'download; updates off; own_app True; 2.0.8 by list' ($app + @{ meanwhile = 'download, updates off' })
+Check 'own app: unreadable after the download'    'ok'  $false 1 'download, failed; own_app True' ($app + @{ meanwhile = 'download, unreadable' })
+$script:DiscordDir = 'other'; $script:Phx = 'X'
 
 # The real Phoenix-Offers: Discord's newest version is taken whether the release's list has it or not, with its address or
 # without, and never the pin when that is older. Only the answers of Discord's server are made up.

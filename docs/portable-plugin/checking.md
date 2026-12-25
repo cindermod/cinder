@@ -24,7 +24,7 @@ Replace the last argument with a path to a single `.js`, `.jsx`, `.ts` or `.tsx`
 
 **Stays off** means a required feature or every usable entry point is absent. If the feature is optional, check `hostHas` before using it and offer a fallback. **Error** means a check failed. Start with the suggested fix under the table.
 
-The desktop profiles use the runtime's function-based fallback with simulated functions on Windows x64, Linux x64 and macOS ARM64. On builds with `hasServerMenus()` from `@api/ContextMenu`, the checker returns true on Windows and false on Linux and macOS. Check that result when choosing where to put a menu item. The desktop feature `menu.guild` only checks whether the function exists.
+The desktop profiles use the runtime's function-based fallback with simulated functions on Windows x64, Linux x64 and macOS ARM64. The Linux profile also has the features Cinder can't provide there yet, so a plugin that needs one of them stays off or starts with less, as in the real client. On builds with `hasServerMenus()` from `@api/ContextMenu`, the checker returns true on Windows and false on Linux and macOS. Check that result when choosing where to put a menu item. The desktop feature `menu.guild` only checks whether the function exists.
 
 Both iOS ARM64 profiles assume core and message sending. The React Native profile adds message menus, HTTP requests and toasts. These small profiles exercise fallback behavior. An omitted feature says nothing definite about a particular phone or build.
 
@@ -32,11 +32,12 @@ Both iOS ARM64 profiles assume core and message sending. The React Native profil
 
 - The checker loads Cinder's JavaScript core, its startup modules and the plugin. It requests activation with default settings, then checks the result and host notes.
 - If the plugin has an `onBeforeMessageSend` hook and the host can send, it calls that hook with an invented text draft. If it can't call it, that is an error and never a pass. It waits for startup and this callback, advancing short timers for up to five simulated seconds or 64 turns. It reports promises that remain pending. A real network reply, user click or client event cannot arrive in this simulation.
-- An unknown feature such as `requires: ["message.sent"]` fails with `invalid-requires`. Use `message.send` for the outgoing message hook. A [known requirement](features.md) such as `keys` can legitimately leave the plugin off on both iOS profiles.
+- An unknown feature such as `requires: ["message.sent"]` fails with `invalid-requires`. Use `message.send` for the outgoing message hook. A [known requirement](features.md) such as `keys` can legitimately leave the plugin off on Linux and on both iOS profiles.
 - For `OptionType.SELECT`, supply a nonempty `options` list with a label and value for every item. For example, `options: [{ label: "Quiet", value: 0, default: true }, { label: "Loud", value: 1 }]` is valid. Using `choices` instead produces `invalid-select`. See the [complete setting in DraftPrefix](index.ts).
 - If startup needs `fetch`, the checker refuses the request. **Starts with less** and `offline-fetch` mean the network-dependent behavior still needs a separate test. If the plugin catches that refusal and then throws a different error, startup fails.
 - A profile can report **Starts with less** when a plugin uses a source patch or a webpack lookup returns a placeholder. For example, `findByPropsLazy("startTyping")` can return a stand-in that does nothing. Look for `webpack-placeholder` in the profile and replace the lookup with a supported hook or store.
 - Static checks flag common webpack code searches and source patches, unguarded feature calls in `start()` without matching `requires`, and settings with no visible reader. These hints alone leave the exit code at 0. For an unused setting, check whether a native component reads it.
+- `missing-notes` asks for the `privacy` and `security` lists. A plugin that comes with Cinder needs both. Your own runs without them, but its page then says that it doesn't tell what it does with data. See [Privacy and security notes](../writing-plugins.md#privacy-and-security-notes).
 - A pass leaves rendering, live event delivery, other callbacks, dynamically registered listeners, and behavior with different settings for separate tests. For example, DraftPrefix starts with its prefix switched off. Run `node runtime/test/run_all.mjs portable_plugin` to check the switch, menu and changed text.
 
 ## Use it in CI

@@ -6,11 +6,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import typing
 
 import pytest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install.sh")
 pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="needs a Unix sh")
+# Only on Linux does the script look when a Discord ends, with GNU's date. A Mac has another one.
+gnu_date = pytest.mark.skipif(sys.platform == "darwin", reason="the script does this on Linux, with GNU's date")
 
 STUBS = r"""
 work=$(pwd) log=$(pwd)/log man=$(pwd)/man conf=$(pwd)/none state_dir=$(pwd)/none home=$(pwd)/none data_home=$(pwd)/none
@@ -18,7 +22,7 @@ mode= phoenix_arg= channel= dir_arg= yes=1 verbose= dry_run= purge= keep_phoenix
 prev_mode=replace prev_phoenix= prev_owned= prev_channel= other_install= paused_build= skipped_build= seen_build=
 c_bold= c_dim= c_reset= c_warn= c_ok= c_bad= g_ok= g_bad= release=0.9.0 release_build=0.9.0+new installed_version=0.8.0+old
 arch=x86_64 bindir=$(pwd)/none phx=/x/discord phx_owned=/x phx_foreign= phx_how=found
-for f in banner load_manifest phoenix_leftovers arch_from_phoenix show_facts dsection vlog; do eval "$f() { :; }"; done
+for f in banner load_manifest discord_can_run phoenix_leftovers arch_from_phoenix show_facts dsection vlog; do eval "$f() { :; }"; done
 find_phoenix() { :; }
 section() { echo "$1"; }
 say() { :; }
@@ -66,6 +70,95 @@ NEWER = {"stable": "2.0.150", "ptb": "2.0.300", "canary": "2.0.400"}
 @pytest.mark.parametrize("had", ["stable", "pinned", ""])
 def test_a_stable_user_gets_the_tested_build_not_a_newer_ptb_or_canary(tmp_path, os_, had):
     assert build(tmp_path, os_=os_, latest=NEWER, phx_channel=had) == ("2.0.200 pinned", ["stable"])
+
+
+MADE = 1_800_000_000          # when Discord made the build that is there, and a day in seconds
+DAY = 86400
+
+
+def dated(tmp_path, days, made=MADE, late="", built: object = "", **given):
+    """build() with a Discord made on MADE, on that day plus days."""
+    commit = "c0d81041bf775f11344619a0a49b349730ca8673"
+    text = f"\0discord-desktop-phoenix@2.0.20270115080000.105+g{commit[:7]}{made}000{commit}" + (f"{made}07e1" if not late else late)
+    (tmp_path / "discord").write_bytes(b"\x7fELF" + text.encode() + b"\0")
+    if built:
+        given["tail"] = 'sed -i "/^phoenix/s/\\$/\t' + str(built) + '/" man\n' + given.get("tail", "do_install")
+    values: typing.Dict[str, typing.Any] = {"phx": str(tmp_path / "discord"), "dry_run": "1", "CINDER_TEST_NOW": int(MADE + days * DAY),
+                                            "phx_version": "2.0.200", "installed_version": "0.9.0+new", **given}
+    return build(tmp_path, **values)
+
+
+def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
+    new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}}
+    assert dated(tmp_path, 10, **new) == ("Up to date", [])
+    for days in (11.5, 14.5):
+        assert dated(tmp_path, days, **new)[0] == "2.0.250 stable", days
+    assert dated(tmp_path, 11.5, latest={"stable": "2.0.200"})[0] == "Up to date"
+    # on a Mac Discord isn't asked, and an app of the user's own is left alone
+    (tmp_path / "asked").unlink()
+    assert dated(tmp_path, 14.5, os_="macos", **new) == ("Up to date", [])
+    assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("Up to date", [])
+
+
+@gnu_date
+def test_the_date_can_also_be_there_only_as_text(tmp_path):
+    new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}, "late": " -dev.20270115080000.gc0d8104"}
+    assert dated(tmp_path, 11.5, **new)[0] == "2.0.250 stable" and dated(tmp_path, 10, **new)[0] == "Up to date"
+
+
+def test_an_install_over_an_app_that_is_about_to_end_gets_a_new_one(tmp_path):
+    def again(days, action="install", latest="2.0.250", **kw):
+        return dated(tmp_path, days, action=action, latest={"stable": latest, "ptb": "2.0.300"}, **kw)[0]
+    assert "2.0.250 stable" in again(14.5) and "2.0.250 stable" in again(11.5)
+    assert "2.0.300 ptb" in again(14.5, phx_channel="ptb")
+    for kept in (again(10), again(14.5, latest="2.0.200"), again(14.5, latest="2.0.150"), again(14.5, action="repair"),
+                 again(14.5, phx_owned="", phx_channel="")):
+        assert "2.0." not in kept, kept
+
+
+@gnu_date
+def test_it_says_until_when_the_app_works(tmp_path):
+    out = dated(tmp_path, 1, tail='say() { echo "$1"; }\ndo_install')[0]
+    assert "is a tested build. This Discord works until 29 January 2027." in out or "until 28 January 2027." in out, out
+    out = dated(tmp_path, 15, phx_owned="", phx_channel="", tail='say() { echo "$1"; }\ndo_install')[0]
+    assert "no longer connects" in out and "where you got this one" in out
+
+
+@gnu_date
+@pytest.mark.parametrize("folder,ends", [("discord/phoenix-2.0.200", False), ("DiscordCanary/phoenix-2.0.200", False), ("discordptb/app-2.0.200", False),
+                                         ("opt/cinder-phoenix", True), ("discord/phoenix", True), ("mydiscord/phoenix-2.0.200", True)])
+def test_a_discord_in_discords_own_install_never_ends(tmp_path, folder, ends):
+    there = tmp_path / "config" / folder / "bin"
+    there.mkdir(parents=True)
+    tail = f'mv "$phx" "{there}/x"; phx="{there}/x"; say() {{ echo "$1"; }}\ndo_install'
+    out = dated(tmp_path, 15, phx_owned="", phx_channel="", tail=tail)[0]
+    assert "is installed" in out and ("no longer connects" in out) == ends, out
+
+
+@gnu_date      # (and dated(built=...) needs GNU's sed)
+def test_a_new_install_never_gets_a_build_that_is_about_to_end(tmp_path):
+    first: typing.Dict[str, typing.Any] = {"action": "install", "phx_owned": "", "phx_version": "", "phx_channel": "",
+                                           "latest": {"stable": "2.0.250", "ptb": "2.0.300"}, "tail": "phx=; do_install"}
+    for days, want in ((1, "2.0.200 pinned"), (11.5, "2.0.250 stable"), (15, "2.0.250 stable")):
+        assert dated(tmp_path, days, built=MADE, **first)[0] == want, days
+    (tmp_path / "latest-of-stable").unlink()                      # Discord doesn't answer for stable: the pin while it works
+    first["latest"] = {"ptb": "2.0.300"}
+    assert dated(tmp_path, 11.5, built=MADE, **first)[0] == "2.0.200 pinned"
+    assert "named no stable build" in dated(tmp_path, 15, built=MADE, stopped=True, **first)[0]      # not PTB instead
+
+
+RID = "2.0.20270115080000.105"
+
+
+@pytest.mark.parametrize("name", ["2.0.200", RID])
+def test_a_bad_build_is_not_supported_by_whichever_name(tmp_path, name):
+    ask = ('printf "unlisted\tlinux-x86_64\ttry\ncompat\tlinux-x86_64\t2.0.200\t%s\t%s\t0\t' + RID + '\n" $status $min >man\n'
+           f'supported "{name}" && echo yes || echo no')
+    for status, min_, want in (("bad", "-", "no"), ("ok", "0.9.0", "yes"), ("ok", "0.9.1", "no")):
+        assert build(tmp_path, status=status, min=min_, tail=ask)[0] == want, (status, min_)
+    # other builds aren't it, and an older manifest has no such field
+    assert build(tmp_path, status="bad", min="-", tail=ask.replace(f'"{name}"', '"2.0.1"'))[0] == "yes"
+    assert build(tmp_path, status="bad", min="-", tail=ask.replace("\t0\t" + RID, "\t0").replace(f'"{name}"', f'"{RID}"'))[0] == "yes"
 
 
 def test_an_untested_build_of_the_own_channel_stays_allowed(tmp_path):

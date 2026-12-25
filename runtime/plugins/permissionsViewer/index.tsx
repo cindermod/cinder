@@ -92,10 +92,10 @@ async function viewPermissions(guildId: string, type: MenuItemParentType, id?: s
 
     let permissions: any[], header: string;
     if (type === MenuItemParentType.User) {
-        let member: any;
-        try { member = await getMember(guildId, id!); } catch { }
+        let member: any, asked = true;
+        try { member = await getMember(guildId, id!); } catch (e: any) { asked = e?.status === 404; }
         if (!member) {
-            showNotification({ title: "PermissionsViewer", body: "This user is not a member of this server" });
+            showNotification({ title: "PermissionsViewer", body: asked ? "This user is not a member of this server" : "Couldn't ask Discord about this user, try again later" });
             return;
         }
         permissions = getSortedRolesForMember(guildId, member)
@@ -133,6 +133,9 @@ export default definePlugin({
     description: "View the permissions a user or channel has, and the roles of a server",
     tags: ["Servers", "Roles", "Utility"],
     authors: [Devs.Nuckyz, Devs.Ven],
+    uses: ["image.paint", "menu.element"],
+    privacy: [],
+    security: [],
     settings,
 
     contextMenus: {

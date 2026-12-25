@@ -71,10 +71,10 @@ Shows a picture in a window, with a link to open it in the browser. It takes an 
 - `openUserProfile(id)`: opens a profile. On a computer it opens in the browser.
 - `openPrivateChannel(userId)`: does the same as `openUserProfile`.
 - `openInviteModal(code)`: opens an invite in the browser.
+- `fetchUserProfile(id)` {since: 1.0.1}: asks Discord for somebody's profile, with pronouns, bio and badges. Discord refuses that for many people you share nothing with, and then you get `undefined`. The [limits for looking people up](#webpack-common-fetchuserlook) count here too.
 - `Theme`: the names `Dark` and `Light`.
 - `getTheme` {stub}: always says dark.
 - `getIntlMessage` {stub}: gives you the key back, because Discord's texts can't be read.
-- `fetchUserProfile` {stub}: always gives `undefined`.
 
 ## `@utils/misc`
 
@@ -182,6 +182,7 @@ const channel = ChannelStore.getChannel("100000000000000001");
 - `MessageStore`: messages that were loaded.
 - `SelectedChannelStore`: the channel that is open, and the voice channel you are in.
 - `SelectedGuildStore`: the server that is open.
+- `UserProfileStore` {since: 1.0.1}: the profiles that `fetchUserProfile` got in the last 10 minutes, and no others. It never asks Discord, and it doesn't tell you about changes.
 - `RelationshipStore`: friends, blocked and ignored people.
 - `PresenceStore`: who is online, and what they are doing.
 - `PermissionStore`: what somebody may do in a server or channel.
@@ -202,9 +203,27 @@ const channel = ChannelStore.getChannel("100000000000000001");
 - `EditMessageStore` {stub}: always says that nothing is being edited.
 - `WindowStore` {stub}: always says that the window is in front.
 
+### `fetchUserLook(id, { profile, size })` {since: 1.0.1; guide: How a person looks}
+
+Gives you what everybody can see of a person: names, avatar, decoration, name colours, banner and server tag. They don't have to be a friend or on one of your servers. What somebody doesn't have is `null`.
+
+```ts
+import { fetchUserLook } from "@webpack/common";
+
+const look = await fetchUserLook("100000000000000001");
+if (look) console.log(look.displayName, look.avatarURL);
+```
+
+- **It can send a request.** It asks Discord only for what isn't known yet, and remembers an answer for 10 minutes. With `profile: true` it asks for the profile too, which is in `look.profile` or stays `undefined`.
+- **It can take a moment.** People are looked up one after the other, for all plugins together. After a refusal, nobody is looked up for a minute or longer.
+- **It can give `undefined`.** Then Discord doesn't know the ID, or can't be asked now. It never throws.
+
+To show the person, use [@components/UserLook](/docs-interface#components-userlook).
+
 ### Helpers for the stores
 
-- `UserUtils`: `getUser(id)` gives you a person, and asks Discord if they aren't known yet.
+- `UserUtils`: `getUser(id)` gives you a person, and asks Discord if they aren't known yet. It throws if Discord doesn't know them or can't be asked now.
+- `IconUtils` {since: 1.0.1}: makes the addresses of pictures, such as avatars, banners and server icons. It sends no request.
 - `UsernameUtils`: the names of a person, as Discord shows them.
 - `SnowflakeUtils`: turns an ID into the time it was made, and back.
 - `PermissionsBits`: the names of all permissions, for `PermissionStore.can`.
@@ -409,6 +428,10 @@ These modules can be imported as well, but they are Cinder's own. They can chang
 - `cinder/stores`: the stores themselves. Import them from `@webpack/common`.
 - `cinder/ui`: draws the elements. For a menu on the account panel, it has `addElementContextMenu("account-panel", fn)` and `removeElementContextMenu`.
 - `cinder/rest`: `RestAPI` itself. Import it from `@webpack/common`.
+- `cinder/lookups` {since: 1.0.1}: slows down looking people up. `RestAPI` uses it by itself.
+- `cinder/userLook` {since: 1.0.1}: `fetchUserLook` and `UserProfileStore` themselves. Import them from `@webpack/common`.
+- `cinder/credits` {since: 1.0.1}: the people in the window that opens from a name on Cinder's page. It has nothing to import.
+- `cinder/iconUtils` {since: 1.0.1}: `IconUtils` itself. Import it from `@webpack/common`.
 - `cinder/markdown`: `Parser` itself. Import it from `@webpack/common`.
 - `cinder/timers`: timers that don't belong to a plugin. Use the normal `setTimeout`.
 - `cinder/url`: `URL` and `URLSearchParams`, which are there without an import.

@@ -11,9 +11,11 @@
 // Both calls update the Workspace, so they must not run inside a render (the chat bar hook is one):
 // requests are queued and run between frames on the UI thread. Windows: a Cinder message-only
 // window, made on the UI thread, whose messages the UI thread's pump delivers between frames.
-// Linux: a detour on GPUI's per-frame closure (symbol window_request_frame), which runs at every
-// vsync of a visible window before anything renders. Both also poll for modals Phoenix closed
-// itself (a click on the backdrop): their backing entity is released.
+// Linux: a detour on GPUI's per-frame closure (symbol window_request_frame), which runs before
+// anything renders, in each frame Phoenix draws. At rest it draws none for up to a minute, so a request
+// also wakes the UI thread (ui/frame_wake.h, platform/linux/ui_task.cpp), which then does the same.
+// Both also poll for modals Phoenix closed itself (a click on the backdrop): their backing entity is
+// released.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -32,13 +34,21 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/modal_queue.h"
+#include "ui/redraw_plan.h"
 #include "ui/refresh_gate.h"
+#include "ui/themes.h"
+#ifndef _WIN32
+#include "platform/linux/ui_task.h"
+#include "ui/entity_slot.h"
+#include "ui/frame_wake.h"
+#endif
 
 #include "core/log.h"
 #include "core/hook_batch.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                             // ui/ui_inject.cpp
 bool native_page_new_entity(void* out, void* app, void* window);                 // ui/native_page.cpp
+void native_page_read_entity(const void* entity, void* app);                      // ui/native_page.cpp
 bool native_page_build_modal(const std::string& key, void* out, void* window, void* app);   // ui/native_page.cpp
 void native_page_modal_closed(const std::string& key);                           // ui/native_page.cpp
 bool native_page_modal_scroll_stale();                                            // ui/native_page.cpp
@@ -68,12 +78,14 @@ const void* g_opts_vt = nullptr;
 std::atomic<void*> g_window{nullptr}, g_app{nullptr};
 HWND g_msg_hwnd = nullptr;
 void (*g_closed_listener)(const std::string& key) = nullptr;
+void (*g_drawn_listener)(const std::string& key) = nullptr;
 
 std::mutex g_mu;
 struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; };
 std::deque<Request> g_requests;
-struct Open { std::string key; uint8_t entity[0x20]; };
+struct Open { std::string key; uint8_t entity[0x20]; bool drawn = false; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
+RedrawViews g_views;   // the same ids, for redraws (UI thread only: no g_mu inside Phoenix's updates)
 std::unordered_set<std::string> g_broken;           // keys whose modal could not be drawn: closed, not opened again (UI thread)
 bool request(bool open, const std::string& key);
 
@@ -103,7 +115,7 @@ std::atomic<bool> g_ws_ok{false};
 // Found by matching a captured handle against App; checked live (a menu on the Friends page right
 // after start, before any navigation). The same on Linux 2.0.101686 (the scan gave the handle
 // Phoenix's lookup later resolved); should a build differ, lookup_hook logs it and takes Phoenix's.
-// Liveness comes from the ref-count slot, not the entity slot. The handle made here is borrowed
+// Liveness comes from the ref-count slot, not the entity slot (on Linux from both, ui/entity_slot.h). The handle made here is borrowed
 // like a captured one: it is never dropped, so it takes no weak count.
 constexpr size_t kAppEntities = 0x30, kAppEntitiesLen = 0x38, kAppRefCounts = 0x68, kSlot = 24;
 uint8_t g_ws_type[16];
@@ -141,6 +153,9 @@ bool find_workspace(uint8_t (&out)[0x20]) {
         uint64_t rlen = *(const uint64_t*)(refs + 0x28);
         for (uint64_t i = 0; i < len && i < rlen; i++) {
             const uint8_t* slot = ents + i * kSlot;
+#ifndef _WIN32
+            if (!entity_slot_taken(slot, rslots + i * 16)) continue;   // it keeps what it held, a closed Workspace too
+#endif
             const void* data = *(const void* const*)(slot + 8);
             void* const* vt = *(void* const* const*)(slot + 16);
             if (!data || (uint8_t*)vt < exe || (uint8_t*)vt >= end) continue;
@@ -169,8 +184,26 @@ bool find_workspace(uint8_t (&out)[0x20]) {
     return false;
 }
 
-// Makes sure g_ws is set (UI thread only).
+bool entity_alive(const uint8_t* h);   // below
+
+// Makes sure g_ws is set (UI thread only). On Linux also that its window is still there: requests run
+// between frames too, so with no window at all, when Discord lives on in the tray. The Window seen last
+// is gone with that window, and what needs one waits for the next that is drawn.
 bool ensure_ws() {
+#ifndef _WIN32
+    if (g_ws_ok) {
+        uint8_t ws[0x20];
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            memcpy(ws, g_ws, sizeof ws);
+        }
+        if (entity_alive(ws)) return true;
+        g_window = nullptr;
+        g_ws_id.store(0, std::memory_order_relaxed);
+        g_ws_ok = false;
+        vp_log("modal: the workspace's window was closed");
+    }
+#endif
     if (g_ws_ok) return true;
     uint8_t h[0x20];
     if (!find_workspace(h)) return false;
@@ -246,7 +279,22 @@ void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
     g_built_this_frame = true;
     return r;
 }
+// The first time its content is in a frame.
+void say_drawn(uint64_t id) {
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_open_modals.find(id);
+        if (it == g_open_modals.end() || it->second.drawn) return;
+        it->second.drawn = true;
+        key = it->second.key;
+    }
+    if (g_drawn_listener) g_drawn_listener(key);
+}
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
+#ifndef _WIN32
+    native_page_read_entity(h->entity, app);   // so that notify_views reaches this view
+#endif
     uint64_t id = 0;
     memcpy(&id, h->entity, 8);
     std::string key;
@@ -261,9 +309,11 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     // A tree that faulted is not built again in the frames until its modal is closed.
     if (!key.empty() && !g_broken.count(key)) tree = ui_inject_slot("modal:" + key);
     native_tree_set_context(app, window);   // text inputs in the modal
+    native_tree_set_window(tree ? &key : nullptr);
     int built = tree ? build_tree_guarded(tree.get(), out) : 0;
+    native_tree_set_window(nullptr);
     native_tree_set_context(nullptr, nullptr);
-    if (built == 1) return out;
+    if (built == 1) { say_drawn(id); return out; }
     // An empty box over Discord helps nobody: this modal is closed, and the plugin hears of it as of
     // any other close. The others go on, unless the fault turned the native pages off.
     if (!key.empty() && (built < 0 || !native_page_ready()) && g_broken.insert(key).second) {
@@ -306,9 +356,10 @@ bool open_now(const std::string& key) {
         std::lock_guard<std::mutex> lk(g_mu);
         g_open_modals[id] = o;
     }
+    g_views.opened(id);
     g_open(ws, &rk, &h, 1, g_opts_vt, app);
     start_poll();
-    native_page_request_redraw();
+    native_page_request_page_redraw();
     return true;
 }
 
@@ -319,8 +370,20 @@ void close_now(const std::string& key) {
     alignas(8) uint8_t ws[0x20];
     workspace(ws);
     g_close(ws, k.data(), k.size(), app);
-    native_page_request_redraw();
+    native_page_request_page_redraw();
     // The poll reports it closed once Phoenix has released the modal.
+}
+
+// Tells the native pages and JS that the modal of key is closed, unless another one of that key is open
+// or about to be: a modal's close is noticed up to 250 ms late (poll), after the next one's open. UI
+// thread, g_mu not held.
+void report_closed(const std::string& key) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (modal_key_in_use(g_open_modals, g_requests, key)) return;
+    }
+    native_page_modal_closed(key);
+    if (g_closed_listener) g_closed_listener(key);
 }
 
 // Modals whose backing entity is gone were closed (by Cinder or by Phoenix): report them.
@@ -331,22 +394,17 @@ void poll() {
         for (auto it = g_open_modals.begin(); it != g_open_modals.end();) {
             if (entity_alive(it->second.entity)) { ++it; continue; }
             closed.push_back(it->second.key);
+            g_views.closed(it->first);
             it = g_open_modals.erase(it);
         }
         if (g_open_modals.empty()) stop_poll();
     }
-    for (auto& k : closed) {
-        native_page_modal_closed(k);
-        if (g_closed_listener) g_closed_listener(k);
-    }
+    for (auto& k : closed) report_closed(k);
 }
 
 // An open request that could not be carried out: reported as a modal that closed, so the plugin
 // card that asked for it (native_page) and JS do not think it is open. UI thread, g_mu not held.
-void closed_unopened(const std::string& key) {
-    native_page_modal_closed(key);
-    if (g_closed_listener) g_closed_listener(key);
-}
+void closed_unopened(const std::string& key) { report_closed(key); }
 
 // Runs the queued requests (UI thread, between frames).
 void drain() {
@@ -359,9 +417,10 @@ void drain() {
         size_t requeued = 0;   // waiting opens put back in front this pass (modal_queue.h)
         for (auto& r : todo) {
             if (r.fn || r.open) {
+                const bool ws_ok = ensure_ws();   // first: it forgets a Window that was closed
                 void* w = g_window.load();
                 void* app = g_app.load();
-                if (!w || !app || !ensure_ws()) {
+                if (!w || !app || !ws_ok) {
                     // The Workspace handle comes with Phoenix's next workspace action: wait for it a bit.
                     if (GetTickCount64() < r.until) {
                         static bool told = false;
@@ -373,7 +432,8 @@ void drain() {
                         else modal_requeue_open(g_requests, requeued, std::move(r));
                         retry_soon();
                     } else {
-                        vp_log("modal: UI request dropped (no workspace handle yet)");
+                        static bool said = false;
+                        if (!said) { said = true; vp_log("modal: UI request dropped (no workspace handle yet)"); }
                         if (!r.fn) closed_unopened(r.key);
                     }
                     continue;
@@ -404,8 +464,8 @@ void drain() {
 #ifdef _WIN32
 // A wheel over an open modal moves its body's scroll offset, but Phoenix's settings views are
 // cached and nothing repaints them, so the body looks stuck until something else redraws. (Linux
-// sees the offset change from its frame hook, native_page_modal_scroll_stale; Windows has no
-// scroll handle symbols.) Typing into a text field in a modal has the same problem: the field's
+// sees the offset change from its frame hook, native_page_modal_scroll_stale; on Windows the poll timer
+// asks that, for a scrollbar the last build couldn't place yet: the first layout's sizes.) Typing into a text field in a modal has the same problem: the field's
 // text changes, but the cached view isn't redrawn until the next mouse move. So while a modal is
 // open, each wheel or key message on Phoenix's UI thread asks for one redraw, coalesced: it is
 // posted after the message, so gpui has applied the scroll or the keystroke by then.
@@ -453,7 +513,11 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
         if (GetTickCount64() >= g_click_until || !g_modal_open.load(std::memory_order_relaxed)) KillTimer(hwnd, kClickTimer);
         return 0;
     }
-    if (m == WM_TIMER && wp == kPollTimer) { poll(); return 0; }
+    if (m == WM_TIMER && wp == kPollTimer) {
+        poll();
+        if (g_modal_open.load(std::memory_order_relaxed) && native_page_modal_scroll_stale()) refresh_open_modal(hwnd);
+        return 0;
+    }
     if (m == WM_TIMER && wp == kRetryTimer) { KillTimer(hwnd, kRetryTimer); PostMessageW(hwnd, kMsgWork, 0, 0); return 0; }
     return DefWindowProcW(hwnd, m, wp, lp);
 }
@@ -473,7 +537,7 @@ void stop_poll() {
 // something notified it. A setting changed in one of Cinder's callbacks (a switch, a select, the +/-
 // of a number) notifies nothing, so the modal kept its old drawing (the switch flipped in
 // settings.json, not on screen) until the next mouse move changed a hover. Linux notifies the
-// Workspace (notify_drawer); Windows has no App::notify symbol, so App::refresh_windows, as the theme
+// modal's view (notify_drawer); Windows has no App::notify symbol, so App::refresh_windows, as the theme
 // switches use from the same callbacks: every view renders again in the next frame.
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh_win = nullptr;
@@ -503,57 +567,68 @@ void retry_soon() { SetTimer(g_msg_hwnd, kRetryTimer, 100, nullptr); }
 using FrameFn = void (*)(void* self, void* opts);
 FrameFn g_frame_orig = nullptr;
 std::atomic<bool> g_frame_hooked{false}, g_work{false}, g_polling{false};
+std::atomic<bool> g_poll_owed{false};   // a frame came too soon after the last poll()
 std::atomic<uint64_t> g_retry_at{0};
 uint64_t g_next_poll = 0;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;   // gpui App::refresh_windows
-// gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity. A scrolled
-// modal redraws through the Workspace (its modal layer draws the modal), so Phoenix's other
-// cached views are reused; refresh_windows re-renders everything (~115 ms a frame vs ~10).
+// gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity, and the views
+// they are in (notify_front: which ones). Such a frame can still take longer than 16 ms
+// (docs/modal-research.md §10), so it is asked for once per change.
 using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
 NotifyFn g_notify = nullptr;
-void redraw_modal(void* app) {
-    uint32_t id[2] = {0, 0};
-    if (g_notify && g_ws_ok) {
-        std::lock_guard<std::mutex> lk(g_mu);
-        memcpy(id, g_ws, sizeof id);
-    }
-    if (id[0] | id[1]) g_notify(app, id[0], id[1]);
-    else g_refresh(app);
-}
 
-// Redraws on request and while typing (Linux), as on macOS (platform/mac/frame_mac.mm,
-// native_page_mac.cpp). A request (native_page_request_redraw, from any thread) forces the next
-// frames (RequestFrameOptions' force_render, field request_frame_force), so Cinder's drains run in a
-// draw, and notifies the view Cinder draws in: a Cinder modal's Workspace, else the settings view.
+// Redraws on request and while typing (Linux). ui/redraw_plan.h says what each frame redraws:
+// - Cinder's own page or modal (native_page_request_page_redraw): App::notify on the view it is
+//   drawn in: a Cinder modal's own view and the Workspace around it, else the settings view.
+//   Phoenix's other views are reused.
+// - The chat bar's plugin elements (modal_redraw_pane): the chat pane; the server list's (modal_redraw_rail): its view.
+// - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
+// - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
+//   field request_frame_force), as on macOS (platform/mac/frame_mac.mm).
+// A request also asks g_wake for a frame, as an idle Phoenix draws none.
 // Typing: Phoenix's text input notifies the field's entity on each key, but the views that draw
 // Cinder's fields never observe those entities (Phoenix's own views do), so typed text showed only
 // at the next redraw for some other reason. App::notify is hooked: a notify of one of Cinder's
-// fields also notifies the view that draws it. The hook costs a load when Cinder has no fields.
+// fields also asks for the view that draws it, in the next frame. Not at once: gpui draws a window
+// that is out of date before it handles the next key, so each key of quick typing cost a whole draw
+// that no frame ever showed (18 draws for 2 frames in one log). The hook costs a load when Cinder has
+// no fields.
 int64_t g_force_off = -1;
-constexpr int kForceFrames = 3;   // the first runs the drains; the next ones show what they made
-std::atomic<int> g_force{0};
-std::atomic<bool> g_redraw_wanted{false};
+RedrawPlan g_redraw;
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
-std::atomic<bool> g_pane_wanted{false};
+std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
+std::atomic<bool> g_rail_due{false};
 constexpr int kMaxFields = 64;
 uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
 int g_nfields = 0;
-uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0;   // CINDER_DIAG
+uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0, g_woken = 0;   // CINDER_DIAG
 
+// What waits for a frame or for the UI thread, and the wake for it. Never destroyed (its thread).
+bool waits_for_frame() { return g_redraw.waiting() || g_work.load() || g_poll_owed.load(); }
+void wake_ui() { ui_task_post(); }
+FrameWake& g_wake = *new FrameWake(&wake_ui, &waits_for_frame);
+
+void notify_id(void* app, uint64_t id) {
+    if (id && app && g_notify) g_notify(app, (uint32_t)id, (uint32_t)(id >> 32));
+}
 // UI thread, App not borrowed by Cinder: notifies the view Cinder's content is drawn in. No locks:
 // App::notify runs inside Phoenix's updates. lookup_hook rewrites g_ws (under g_mu) whenever
 // Phoenix resolves a Workspace handle, so the id is read from g_ws_id, never torn.
-void notify_drawer(void* app) {
-    if (!g_notify || !app) return;
-    if (g_polling.load(std::memory_order_relaxed)) {   // a Cinder modal is open: its Workspace
-        uint64_t id = g_ws_id.load(std::memory_order_relaxed);
-        if (id) g_notify(app, (uint32_t)id, (uint32_t)(id >> 32));
-        return;
-    }
-    uint64_t v = g_view.load(std::memory_order_relaxed);
-    if (v) g_notify(app, (uint32_t)v, (uint32_t)(v >> 32));
+void notify_views(void* app, bool front_only) {
+    g_views.each(front_only, g_polling.load(std::memory_order_relaxed), g_ws_id.load(std::memory_order_relaxed),
+                 g_view.load(std::memory_order_relaxed), [app](uint64_t id) { notify_id(app, id); });
+}
+// An open Cinder modal and the settings page under it too (a plugin's settings open over the
+// Plugins page).
+void notify_drawer(void* app) { notify_views(app, false); }
+// The same for a change in the front one only: typing, or a modal's own content.
+void notify_front(void* app) { notify_views(app, true); }
+// A scrolled modal's scrollbar.
+void redraw_modal(void* app) {
+    if (g_notify && g_ws_ok) notify_front(app);
+    else g_refresh(app);
 }
 
 // The detour on App::notify (g_notify is the original once hooked).
@@ -566,15 +641,25 @@ void notify_hook(void* app, uint32_t lo, uint32_t hi) {
     for (int i = 0; i < n; i++) {
         if (g_fields[i] != id) continue;
         if (g_frame_diag) g_field_notifies++;
-        notify_drawer(app);
+        if (g_frame_hooked) { g_redraw.want_front(); g_wake.ask(GetTickCount64()); }
+        else notify_drawer(app);
         return;
     }
 }
 
-// CINDER_DIAG: the time of every frame that draws (> 1 ms), in three kinds: no Cinder modal open,
-// a modal open, and a modal's scroll redraw; with render_modal's own time. Logged every 2 s that drew.
-struct FrameDiag { uint32_t n[3] = {}, slow[3] = {}, split_n = 0; double ms[3] = {}, max[3] = {}, before = 0, after = 0; uint64_t since = 0; } g_fd;
-void frame_diag(int k, double ms) {
+// CINDER_DIAG: the time of every frame that draws (> 1 ms), in four kinds: Phoenix's own with no
+// Cinder modal open and with one, those Cinder asked for one view (a page, a modal, its scroll), and
+// those it asked for the whole window; with render_modal's own time. Logged every 2 s that drew.
+// A view notified from the frame hook is drawn by the next frame, so that frame is the one counted.
+struct FrameDiag { uint32_t n[4] = {}, slow[4] = {}, split_n = 0; double ms[4] = {}, cpu[4] = {}, max[4] = {}, before = 0, after = 0; uint64_t since = 0; } g_fd;
+// cpu: the UI thread's own time in the frame. Much less than the frame's: the machine was busy, or
+// the frame waited (for the GPU, a lock).
+double thread_cpu_ms() {
+    timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+void frame_diag(int k, double ms, double cpu) {
     if (g_built_this_frame) {   // where a frame that built the modal spent its time
         auto end = std::chrono::steady_clock::now();
         g_fd.before += std::chrono::duration<double, std::milli>(g_build_t0 - g_frame_t0).count();
@@ -583,90 +668,125 @@ void frame_diag(int k, double ms) {
         g_built_this_frame = false;
     }
     if (ms > 1.0) {
-        g_fd.n[k]++; g_fd.ms[k] += ms;
+        g_fd.n[k]++; g_fd.ms[k] += ms; g_fd.cpu[k] += cpu;
         if (ms > g_fd.max[k]) g_fd.max[k] = ms;
         if (ms > 16.0) g_fd.slow[k]++;
     }
     uint64_t now = GetTickCount64();
     if (!g_fd.since) g_fd.since = now;
     if (now - g_fd.since < 2000) return;
-    static const char* const kind[3] = {"no modal", "modal open", "modal scroll redraw"};
-    for (int i = 0; i < 3; i++)
+    static const char* const kind[4] = {"no modal", "modal open", "one view for Cinder", "whole window for Cinder"};
+    for (int i = 0; i < 4; i++)
         if (g_fd.n[i])
-            vp_log("diag: frames (%s): %u drawn, avg %.2f ms, max %.2f, %u over 16 ms", kind[i], g_fd.n[i],
-                   g_fd.ms[i] / g_fd.n[i], g_fd.max[i], g_fd.slow[i]);
+            vp_log("diag: frames (%s): %u drawn, avg %.2f ms (cpu %.2f), max %.2f, %u over 16 ms", kind[i], g_fd.n[i],
+                   g_fd.ms[i] / g_fd.n[i], g_fd.cpu[i] / g_fd.n[i], g_fd.max[i], g_fd.slow[i]);
     if (g_build_n)
         vp_log("diag: modal builds: %u (avg %.2f ms, max %.2f); frames with a build: %.2f ms before it, %.2f after",
                g_build_n, g_build_ms / g_build_n, g_build_max, g_fd.split_n ? g_fd.before / g_fd.split_n : 0.0,
                g_fd.split_n ? g_fd.after / g_fd.split_n : 0.0);
-    vp_log("diag: frame hook: %u calls; App::notify %u (of Cinder's text fields %u); forced %u",
-           g_ticks, g_notifies, g_field_notifies, g_forced);
-    g_ticks = g_notifies = g_field_notifies = g_forced = 0;
+    vp_log("diag: frame hook: %u calls; App::notify %u (of Cinder's text fields %u); forced %u; woken %u",
+           g_ticks, g_notifies, g_field_notifies, g_forced, g_woken);
+    g_ticks = g_notifies = g_field_notifies = g_forced = g_woken = 0;
     g_build_ms = g_build_max = 0; g_build_n = 0;
     g_fd = FrameDiag{};
     g_fd.since = now;
 }
 
-bool g_redraw_asked = false;   // the previous frame asked for a modal redraw (frame_diag's kind 2)
-void frame_hook(void* self, void* opts) {
-    int kind = 0;
-    if (g_frame_diag) g_ticks++;
-    if (g_force.load(std::memory_order_relaxed) > 0) {
-        g_force.fetch_sub(1, std::memory_order_relaxed);
-        if (g_force_off >= 0 && opts) {
-            ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call
-            if (g_frame_diag) g_forced++;
-        }
-        if (g_redraw_wanted.exchange(false)) notify_drawer(g_app.load());
-        if (g_pane_wanted.exchange(false) && g_notify) {
-            uint64_t p = g_pane.load(std::memory_order_relaxed);
-            void* app = g_app.load();
-            if (p && app) g_notify(app, (uint32_t)p, (uint32_t)(p >> 32));
-        }
-    }
-    if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
-        uint64_t now = GetTickCount64();
-        uint64_t retry = g_retry_at.load(std::memory_order_relaxed);
-        if (g_work.load(std::memory_order_relaxed) && (retry == 0 || now >= retry)) {
+// UI thread, outside Phoenix's updates: a frame soon, though nothing changed.
+void ask_frame() {
+    void* app = g_app.load();
+    if (!app || !ensure_ws()) return;
+    notify_id(app, g_ws_id.load(std::memory_order_relaxed));
+    ui_update_end(app);
+}
+
+// UI thread, between frames: the requests and the poll that are due.
+void run_waiting(uint64_t now) {
+    if (g_work.load(std::memory_order_relaxed)) {
+        const uint64_t retry = g_retry_at.load(std::memory_order_relaxed);
+        if (retry == 0 || now >= retry) {
             g_work = false;
             g_retry_at = 0;
             drain();
-        }
-        if (g_polling.load(std::memory_order_relaxed)) {
-            kind = 1;
-            if (now >= g_next_poll) {
-                g_next_poll = now + 250;
-                poll();
-            }
-        }
-        if (g_redraw_asked) kind = 2;
-        // Before the frame too: a scroll since the last frame redraws in this one (no frame of delay).
-        if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
-            if (void* app = g_app.load()) { redraw_modal(app); kind = 2; }
+        } else g_wake.look_at(retry);
     }
+    if (!g_polling.load(std::memory_order_relaxed)) g_poll_owed.store(false, std::memory_order_relaxed);
+    else if (now >= g_next_poll) {
+        g_next_poll = now + 250;
+        g_poll_owed.store(false, std::memory_order_relaxed);
+        poll();
+    } else {   // Phoenix's last frame may be the one in which it let go of a modal
+        g_poll_owed.store(true, std::memory_order_relaxed);
+        g_wake.look_at(g_next_poll);
+    }
+}
+// g_wake's task: UI thread, App not borrowed, no frame on its way. What needs none is done here, and one
+// is asked for when something waits for it.
+void on_wake() {
+    if (g_frame_diag) g_woken++;
+    if (g_work.load(std::memory_order_relaxed) || g_poll_owed.load(std::memory_order_relaxed)) run_waiting(GetTickCount64());
+    if (g_redraw.waiting()) ask_frame();
+}
+
+bool g_redraw_asked = false;   // the previous frame notified a view, which this one draws (frame_diag's kind 2)
+void frame_hook(void* self, void* opts) {
+    int kind = g_redraw_asked ? 2 : 0;
     g_redraw_asked = false;
+    if (g_frame_diag) g_ticks++;
+    g_wake.frame(GetTickCount64());
+    if (RedrawFrame f = g_redraw.next(); f.any()) {
+        if (f.window && g_force_off >= 0 && opts) {
+            ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call
+            if (g_frame_diag) g_forced++;
+        }
+        void* app = g_app.load();
+        if (f.page) notify_drawer(app);
+        if (f.front) notify_front(app);
+        if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
+        if (g_rail_due.exchange(false)) notify_id(app, g_rail.load(std::memory_order_relaxed));
+        if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
+        if (f.window) kind = 3;
+        else g_redraw_asked = true;
+    }
+    if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
+        run_waiting(GetTickCount64());
+        if (g_polling.load(std::memory_order_relaxed) && !kind) kind = 1;
+        // Before the frame too: a scroll since the last frame is drawn a frame sooner.
+        if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
+            if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
+    }
     std::chrono::steady_clock::time_point t0;
-    if (g_frame_diag) g_frame_t0 = t0 = std::chrono::steady_clock::now();
+    double cpu0 = 0;
+    if (g_frame_diag) { g_frame_t0 = t0 = std::chrono::steady_clock::now(); cpu0 = thread_cpu_ms(); }
     g_frame_orig(self, opts);
     if (g_frame_diag)
-        frame_diag(kind, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        frame_diag(kind, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
+                   thread_cpu_ms() - cpu0);
     // A modal is open: after the frame, whether its scrollbar is still out of date (see
     // native_page_modal_scroll_stale). Checked after, not before: a scroll already makes gpui redraw
     // the modal in that frame, and only what that frame left stale (the first layout's sizes, a
     // scroll after the build) needs one more, from the next frame.
     if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
-        if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
+        if (void* app = g_app.load()) { redraw_modal(app); ui_update_end(app); g_redraw_asked = true; }
+    // The second frame of a request, or one asked for meanwhile: on its own Phoenix may draw none.
+    if (g_redraw.waiting()) { ask_frame(); g_redraw_asked = true; }
 }
 
 bool handoff_ok() { return g_frame_hooked.load(); }
 bool wake() {
     if (!g_frame_hooked) return false;
     g_work = true;
+    g_wake.ask(GetTickCount64());
     return true;
 }
 void start_poll() { g_next_poll = GetTickCount64() + 250; g_polling = true; }
 void stop_poll() { g_polling = false; }
-void retry_soon() { g_retry_at = GetTickCount64() + 100; g_work = true; }
+void retry_soon() {
+    const uint64_t at = GetTickCount64() + 100;
+    g_retry_at = at;
+    g_work = true;
+    g_wake.look_at(at);
+}
 #endif
 
 bool request(bool open, const std::string& key) {
@@ -691,6 +811,7 @@ void modal_capture(void* window, void* app) {
     if (!window || !app) return;
     g_window = window;
     g_app = app;
+    struct After { void* app; ~After() { themes_first_frame(app); } } after{app};   // it needs the message window made below
     if (handoff_ok() && g_open) return;
     static bool checked = false;
     if (checked) return;
@@ -750,6 +871,7 @@ bool modal_ready() { return handoff_ok() && g_open && (g_ws_ok || g_ws_type_ok);
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
+void modal_set_drawn_listener(void (*fn)(const std::string& key)) { g_drawn_listener = fn; }
 // The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
 void* modal_key_new() { return (void*)g_key_new; }
 
@@ -784,11 +906,47 @@ bool modal_refresh_soon() {
 #endif
 
 #ifndef _WIN32
-// native_page_request_redraw on Linux: from any thread.
+// native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
 void modal_redraw_request() {
     if (!g_frame_hooked) return;
-    g_redraw_wanted = true;
-    g_force.store(kForceFrames, std::memory_order_relaxed);
+    g_redraw.want_window();
+    g_wake.ask(GetTickCount64());
+}
+// The same for what changes all the time without anybody waiting for it: with Phoenix's next frame, and
+// an idle Phoenix is woken for it every 3 s at most (what rows show of a plugin is kept as long).
+void modal_redraw_later() {
+    if (!g_frame_hooked) return;
+    g_redraw.want_window();
+    g_wake.look_at(GetTickCount64() + 3000);
+}
+// native_page_request_page_redraw: only the view Cinder draws in. With App::notify missing on a
+// build, or before a render gave Cinder the App, the whole window.
+void modal_redraw_page() {
+    if (!g_frame_hooked) return;
+    if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_page();
+    else g_redraw.want_window();
+    g_wake.ask(GetTickCount64());
+}
+// The open modal's own content changed; with no modal open, the page's.
+void modal_redraw_front() {
+    if (!g_frame_hooked) return;
+    if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_front();
+    else g_redraw.want_window();
+    g_wake.ask(GetTickCount64());
+}
+// The same from a mouse event (UI thread, inside Phoenix's own App update, as its listeners notify):
+// the next frame shows it, one sooner than a request.
+void modal_redraw_front_from_event() {
+    void* app = g_app.load(std::memory_order_relaxed);
+    if (g_frame_hooked && g_notify && app) notify_front(app);
+    else modal_redraw_front();
+}
+// Something waits for a render, any one (core/toast.cpp).
+void modal_redraw_any() {
+    if (!g_frame_hooked) return;
+    if (g_notify && g_app.load(std::memory_order_relaxed) && g_ws_id.load(std::memory_order_relaxed)) g_redraw.want_workspace();
+    else g_redraw.want_window();
+    g_wake.ask(GetTickCount64());
 }
 // From the settings body's build (UI thread): cx is the settings view's Context, whose WeakEntity
 // follows the App pointer (the entity id at +8, as on macOS; the Workspace handle's id is the first
@@ -800,11 +958,12 @@ void modal_redraw_note_view(void* cx) {
     g_view.store(id, std::memory_order_relaxed);
 }
 // The chat bar's plugin elements changed with no input Phoenix sees (a button a plugin adds once the
-// open channel is known): rebuilds the chat pane (any thread).
-void modal_redraw_pane() {
-    if (!g_frame_hooked || !g_pane.load(std::memory_order_relaxed)) return;
-    g_pane_wanted = true;
-    g_force.store(kForceFrames, std::memory_order_relaxed);
+// open channel is known): rebuilds the chat pane. False: no pane is known yet, so nothing was asked.
+bool modal_redraw_pane() {
+    if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_pane.load(std::memory_order_relaxed)) return false;
+    g_redraw.want_pane();
+    g_wake.ask(GetTickCount64());
+    return true;
 }
 // From the chat bar's build (UI thread): cx is the chat pane's Context.
 void modal_redraw_note_pane(void* cx) {
@@ -812,6 +971,18 @@ void modal_redraw_note_pane(void* cx) {
     uint64_t id;
     memcpy(&id, (const uint8_t*)cx + 8, 8);
     g_pane.store(id, std::memory_order_relaxed);
+}
+// The same two for the plugins' part of the server list, which a forced frame draws as it was (platform/linux/rail_heights.cpp).
+bool modal_redraw_rail() {
+    if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_rail.load(std::memory_order_relaxed)) return false;
+    g_rail_due = true;
+    modal_redraw_any();
+    return true;
+}
+void modal_redraw_note_rail(const void* cx) {
+    uint64_t id;
+    memcpy(&id, (const uint8_t*)cx + 8, 8);
+    g_rail.store(id, std::memory_order_relaxed);
 }
 // A text field Cinder made (UI thread): typing in it redraws the view that draws it.
 void modal_redraw_watch_field(const void* entity) {
@@ -844,6 +1015,7 @@ bool modal_install() {
     if (st == MH_OK && kn && cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig))
         g_frame_hooked = true;
     else vp_log("modal: frame hook not installed, modals off");
+    if (g_frame_hooked) ui_task_install(&on_wake);
     int64_t force = cinder_field("request_frame_force", kNoField);
     g_force_off = force >= 0x10 && force < 0x18 ? force : -1;
     void* notify_orig = nullptr;
@@ -851,6 +1023,7 @@ bool modal_install() {
     if (typing) g_notify = (NotifyFn)notify_orig;
     vp_log("redraw: %s; forced frames %s; typing redraws %s", g_frame_hooked ? "on request" : "off (no frame hook)",
            g_force_off >= 0 ? "on" : "off (request_frame_force not found)", typing ? "on" : "off (ui_app_notify not hooked)");
+    if (!g_frame_hooked) return false;
 #endif
-    return st == MH_OK;
+    return st == MH_OK && kn;
 }

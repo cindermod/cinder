@@ -29,7 +29,7 @@ import { Devs } from "@utils/constants";
 import { openImageModal } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, Guild, User } from "@vencord/discord-types";
-import { GuildMemberStore, Menu, UserStore } from "@webpack/common";
+import { GuildMemberStore, IconUtils, Menu, UserStore } from "@webpack/common";
 
 interface UserContextProps {
     channel: Channel;
@@ -73,77 +73,9 @@ const settings = definePluginSettings({
     }
 });
 
-// ---- Discord's IconUtils, as the web client builds the URLs --------------------------------------
-const CDN = "https://cdn.discordapp.com";
 // Relative asset paths resolve against Discord's web app, as in Vencord (new URL(url, location.href)).
 const WEB_APP = "https://discord.com/channels/@me";
-const SIZES = [16, 20, 22, 24, 28, 32, 40, 44, 48, 56, 60, 64, 80, 96, 100, 128, 160, 240, 256, 300, 320, 480, 512, 600, 640, 1024, 1280, 1536, 2048, 3072, 4096];
-const DEFAULT_GROUP_DM_AVATARS = ["/assets/b8c21efe7946ee22.png", "/assets/d2381e46ddd9af79.png", "/assets/f06f874912a9a404.png", "/assets/84ada88a442f014d.png", "/assets/adc958faf2495e83.png", "/assets/e8a3e602806eb4e0.png", "/assets/2ccd0ae2e8934844.png", "/assets/95fad9fee060f9ae.png"];
-const DEFAULT_AVATAR_COUNT = 6;
-
-const isAnimatedHash = (hash?: string | null) => hash != null && hash.startsWith("a_");
-const mediaSize = (size: number) => SIZES.find(s => size <= s) ?? SIZES[SIZES.length - 1];
-const query = (params: Record<string, string | number | boolean>) =>
-    Object.entries(params).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&");
-
-// The web client's CDN URL builder: a still image is JPG, sent as WebP where WebP is supported.
-function cdnURL({ path, id, hash, size, canAnimate = false, canWebP = true }: { path: string; id: string; hash?: string | null; size?: number; canAnimate?: boolean; canWebP?: boolean; }) {
-    if (id == null || hash == null) return;
-    let format = canAnimate && isAnimatedHash(hash) ? (canWebP ? "webp" : "gif") : "jpg";
-    if (format === "jpg") format = canWebP ? "webp" : "png";
-    const params: Record<string, string | number | boolean> = {};
-    if (size != null) params.size = mediaSize(size);
-    if (format === "webp" && canAnimate && isAnimatedHash(hash)) params.animated = true;
-    return `${CDN}/${path}/${id}/${hash}.${format}?${query(params)}`;
-}
-
-function defaultAvatarURL(id: string, discriminator?: string) {
-    const discrim = parseInt(discriminator ?? "", 10) || 0;
-    const index = discrim > 0 ? discrim % 5 : Number((BigInt(id) >> 22n) % BigInt(DEFAULT_AVATAR_COUNT));
-    return `${CDN}/embed/avatars/${index}.png`;
-}
-const isDefaultAvatar = (url: string) => url.startsWith(`${CDN}/embed/avatars/`);
-
-const IconUtils = {
-    getUserAvatarURL(user: User, canAnimate = false, size = 128) {
-        return cdnURL({ path: "avatars", id: user.id, hash: user.avatar, size, canAnimate }) ?? defaultAvatarURL(user.id, user.discriminator);
-    },
-    getGuildMemberAvatarURLSimple({ guildId, userId, avatar, canAnimate = false, size = 128 }: { guildId: string; userId: string; avatar: string; canAnimate?: boolean; size?: number; }) {
-        const animated = canAnimate && isAnimatedHash(avatar);
-        return `${CDN}/guilds/${guildId}/users/${userId}/avatars/${avatar}.webp?${query(animated ? { size: mediaSize(size), animated: true } : { size: mediaSize(size) })}`;
-    },
-    getAvatarDecorationURL({ avatarDecoration, size = 70, canAnimate = false }: { avatarDecoration: any; size?: number; canAnimate?: boolean; }) {
-        if (avatarDecoration == null) return null;
-        const expiresAt = avatarDecoration.expiresAt ?? avatarDecoration.expires_at;
-        if (expiresAt != null && expiresAt * 1000 < Date.now()) return null;
-        const skuId = avatarDecoration.skuId ?? avatarDecoration.sku_id;
-        if (skuId != null) return `${CDN}/media/v1/collectibles-shop/${skuId}/${canAnimate ? "animated" : "static"}`;
-        if (avatarDecoration.asset == null) return null;
-        return `${CDN}/avatar-decoration-presets/${avatarDecoration.asset}.png?${query({ size: mediaSize(size), passthrough: canAnimate })}`;
-    },
-    getGuildIconURL({ id, icon, size, canAnimate = false }: { id: string; icon?: string | null; size?: number; canAnimate?: boolean; }) {
-        return cdnURL({ path: "icons", id, hash: icon, size, canAnimate });
-    },
-    getGuildBannerURL({ id, banner }: { id: string; banner?: string | null; }, canAnimate = false) {
-        if (banner == null) return null;
-        const animated = canAnimate && isAnimatedHash(banner);
-        return `${CDN}/banners/${id}/${banner}.webp?${query(animated ? { size: mediaSize(360), animated: true } : { size: mediaSize(360) })}`;
-    },
-    getUserBannerURL({ id, banner }: { id: string; banner?: string | null; }, canAnimate = false) {
-        return cdnURL({ path: "banners", id, hash: banner, size: 480, canAnimate });
-    },
-    getGuildMemberBannerURL({ guildId, id, banner }: { guildId: string; id: string; banner?: string | null; }, canAnimate = false) {
-        return cdnURL({ path: `guilds/${guildId}/users`, id: `${id}/banners`, hash: banner, size: 480, canAnimate });
-    },
-    // Discord's builder takes the app icon when given an applicationId; Vencord passes the channel
-    // itself, whose field is application_id, so a group DM's own icon is always the one opened.
-    getChannelIconURL(channel: any) {
-        const icon = cdnURL({ path: "channel-icons", id: channel.id, hash: channel.icon, canWebP: false });
-        if (icon) return icon;
-        const timestamp = Number(BigInt(channel.id) >> 22n) + 1420070400000;
-        return DEFAULT_GROUP_DM_AVATARS[timestamp % DEFAULT_GROUP_DM_AVATARS.length];
-    },
-};
+const isDefaultAvatar = (url: string) => url.startsWith("https://cdn.discordapp.com/embed/avatars/");
 
 // ---- Vencord's ViewIcons -------------------------------------------------------------------------
 const openAvatar = (url: string, event?: MouseEvent) => openImage({ url, width: 512, height: 512, event });
@@ -255,8 +187,8 @@ const ProfileContext: NavContextMenuPatchCallback = (children, props: UserContex
     const { user, guildId } = props;
     const known = user && kept().get(user.id);
     if (!known) return;
-    const banner = IconUtils.getUserBannerURL({ id: user.id, banner: known.user }, true);
-    const serverBanner = guildId && IconUtils.getGuildMemberBannerURL({ guildId, id: user.id, banner: known.servers.get(guildId) }, true);
+    const banner = IconUtils.getUserBannerURL({ id: user.id, banner: known.user, canAnimate: true });
+    const serverBanner = guildId && IconUtils.getGuildMemberBannerURL({ guildId, id: user.id, banner: known.servers.get(guildId), canAnimate: true });
     if (banner) children.push(
         <Menu.MenuItem id="view-user-banner" label="View Banner" action={() => openUserBanner(banner)} icon="Image" />
     );
@@ -321,6 +253,8 @@ const GroupDMContext: NavContextMenuPatchCallback = (children, { channel }: Grou
 export default definePlugin({
     name: "ViewIcons",
     authors: [Devs.Ven, Devs.TheKodeToad, Devs.Nuckyz, Devs.nyx],
+    privacy: [],
+    security: [],
     description: "Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu.",
     tags: ["Media", "Servers", "Appearance"],
     searchTerms: ["ImageUtilities"],

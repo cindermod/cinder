@@ -268,7 +268,7 @@ test('what the plugin should do gives it a name, but never takes theirs', () => 
   assert.deepEqual(wish({ name: 'Mine', description: wants.button.description }, 'tool'), { want: 'tool', name: 'Mine', description: wants.tool.description });
 });
 
-test('odd names get one sentence, and the plugin still loads', async () => {
+test('odd names get one sentence, and only an empty one keeps the plugin from loading', async () => {
   assert.ok(taken.length > 50);
   for (const [name, bad, wanted] of [
     ['', true, /needs a name/],
@@ -284,7 +284,8 @@ test('odd names get one sentence, and the plugin still loads', async () => {
     assert.equal(problem.say.split(/[.!?](?=\s|$)/).filter(Boolean).length, 1);
     const code = setText(startCode('some', 0), 'name', name);
     const { error } = await runner.load(code);
-    assert.equal(error, undefined, name);
+    if (name) assert.equal(error, undefined, name);
+    else assert.match(error.text, /the name is empty/);
     const { ok } = await checkStep(levels.some.steps[0], runner, setText(code, 'author', 'Lin'), { want: 'own', taken });
     assert.equal(!!ok, !bad, name);
   }

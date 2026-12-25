@@ -8,10 +8,13 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_cr
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, json, os, shutil, signal, subprocess, sys, tempfile, time, types, unittest
+from typing import Any
+from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+import linux_crash  # noqa: E402
 
 KEY = "100 1700000000 42|200 1700000000 43"   # a stamp as the shell launcher writes it
 
@@ -33,7 +36,7 @@ def temp_root():
             os.environ.update(saved)
 
 
-def state(root):
+def state(root) -> Any:
     try:
         return json.load(open(os.path.join(root, linux.STATE)))
     except OSError:
@@ -54,17 +57,67 @@ def test_exit_kinds():
         assert linux.exit_kind(rc) == "exit", rc
 
 
-def test_two_crashes_in_a_row_start_discord_without_cinder():
+def test_what_a_start_leads_to():
+    """linux_crash.decide as a table: how the start ended, the crashes in a row before it, plugins off, a new
+    release on trial -> what to do and the count after it."""
+    keep, fine, count, safe, stock, undo = (getattr(linux_crash, n) for n in ("KEEP", "FINE", "COUNT", "SAFE", "STOCK", "UNDO"))
+    assert linux_crash.CRASH_LIMIT == 2
+    for kind, before, plugins_off, trial, want in (
+            # ended from outside: says nothing, whatever was before
+            ("killed", 0, False, False, (keep, 0)), ("killed", 1, False, True, (keep, 1)), ("killed", 2, True, False, (keep, 2)),
+            # it lasted, or ended by itself
+            ("good", 0, False, False, (fine, 0)), ("good", 1, False, True, (fine, 0)), ("exit", 1, False, False, (fine, 0)),
+            # ... with plugins off: with them on again, one crash is enough
+            ("good", 2, True, False, (fine, 1)), ("exit", 2, True, False, (fine, 1)), ("good", 0, True, False, (fine, 0)),
+            # crashes
+            ("crash", 0, False, False, (count, 1)), ("crash", 1, False, False, (safe, 2)),
+            ("crash", 2, True, False, (stock, 3)), ("crash", 0, True, False, (count, 1)), ("crash", 1, True, False, (stock, 2)),
+            ("crash", 3, False, False, (safe, 4)),   # --safe after "without Cinder", then an ordinary start
+            # ... of a release that has just gone in
+            ("crash", 0, False, True, (count, 1)), ("crash", 1, False, True, (undo, 2)), ("crash", 1, True, True, (undo, 2))):
+        got = linux_crash.decide(kind, before, safe=plugins_off, trial=trial)
+        assert got == want, (kind, before, plugins_off, trial, got)
+
+
+def test_two_crashes_turn_plugins_off_and_a_third_turns_cinder_off():
     with temp_root() as h:
         calls, tell = told()
         assert linux.exited(h.root, KEY, 139, 3, tell) == 0
         assert state(h.root)["crashes"][KEY]["count"] == 1 and linux.read_stock(h.root) is None and not calls
-        assert linux.exited(h.root, KEY, 134, 5, tell) == linux.EXIT_STOCK
+        assert linux.exited(h.root, KEY, 134, 5, tell) == linux.EXIT_SAFE
+        assert linux.read_stock(h.root) is None and len(calls) == 1 and "plugins and themes are off this time" in calls[0][0], calls
+        assert "closed 2 times right after starting with Cinder" in calls[0][1] and "turn off" in calls[0][1]
+        assert linux.exited(h.root, KEY, 134, 5, tell, safe=True) == linux.EXIT_STOCK
         key, why = linux.read_stock(h.root)
-        assert key == KEY and "closed 2 times right after starting with Cinder" in why, why
-        assert len(calls) == 1 and f"now: {linux.cinder_command()} --retry" in calls[0][1], calls
+        assert key == KEY and "closed 3 times right after starting with Cinder, also with plugins off" in why, why
+        assert len(calls) == 2 and f"To try now: right-click its icon in the app menu, or run {linux.cinder_command()} --retry" in calls[1][1], calls
         # the launcher says it once: told is fresh, so its next start does not notify again
         assert os.path.isfile(os.path.join(h.root, "runtime", "told"))
+
+
+def test_a_full_disk_still_gets_the_start_that_follows_a_crash():
+    """What is counted can't be written: the start after this one is the right one all the same."""
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    with temp_root() as h:
+        calls, tell = told()
+        linux.save_state(h.root, {"crashes": {KEY: {"count": 1}}})
+        saved = linux.save_state, linux.write_stock
+        linux.save_state = linux.write_stock = full
+        try:
+            assert linux.exited(h.root, KEY, 139, 3, tell) == linux.EXIT_SAFE
+            assert linux.exited(h.root, KEY, 139, 3, tell, safe=True) == linux.EXIT_STOCK and len(calls) == 2
+        finally:
+            linux.save_state, linux.write_stock = saved
+
+
+def test_a_first_crash_that_can_not_be_noted_counts_as_the_last_one():
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    with temp_root() as h, mock.patch.object(linux, "save_state", full), mock.patch.object(linux, "write_stock", full):
+        calls, tell = told()
+        assert linux.exited(h.root, KEY, 139, 3, tell) == linux.EXIT_SAFE
+        assert linux.exited(h.root, KEY, 139, 3, tell, safe=True) == linux.EXIT_STOCK and len(calls) == 2
 
 
 def test_a_start_that_lasts_or_ends_plainly_clears_the_count():
@@ -82,7 +135,87 @@ def test_a_kill_from_outside_leaves_the_count():
         for rc in (128 + 15, 128 + 9, 128 + 2, 128 + 1):
             assert linux.exited(h.root, KEY, rc, 4, tell) == 0
         assert state(h.root)["crashes"][KEY]["count"] == 1 and not calls
-        assert linux.exited(h.root, KEY, 139, 1, tell) == linux.EXIT_STOCK   # still in a row
+        assert linux.exited(h.root, KEY, 139, 1, tell) == linux.EXIT_SAFE   # still in a row
+
+
+def test_after_a_start_with_plugins_off_one_crash_is_enough():
+    with temp_root() as h:
+        for rc in (139, 139):
+            linux.exited(h.root, KEY, rc, 1, told()[1])
+        assert linux.exited(h.root, KEY, 0, 30, told()[1], safe=True) == 0   # looked at, then closed
+        assert state(h.root)["crashes"][KEY]["count"] == 1
+        assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_SAFE
+        linux.exited(h.root, KEY, 0, 30, told()[1], safe=True)
+        assert linux.exited(h.root, KEY, 0, 30, told()[1]) == 0 and state(h.root) is None   # the plugin is off now
+    with temp_root() as h:   # asked for (--safe) with nothing counted: nothing to remember
+        assert linux.exited(h.root, KEY, 0, 30, told()[1], safe=True) == 0 and state(h.root) is None
+
+
+TRIAL = {"key": KEY, "version": "1.1.0", "build": "1.1.0+def", "from": "1.0.0+abc"}
+
+
+def on_trial(root, **more):
+    linux.save_state(root, {"trial": {**TRIAL, **more}})
+
+
+def test_a_new_release_is_on_trial_until_a_start_has_lasted():
+    with temp_root() as h:
+        for rc, secs, safe, still in ((0, 3, False, True), (143, 500, True, True), (143, 3, False, True), (139, 3, False, True),
+                                      (0, linux.CRASH_SECS, True, True), (143, linux.CRASH_SECS, False, False)):
+            on_trial(h.root)
+            linux.exited(h.root, KEY, rc, secs, told()[1], safe=safe)
+            assert bool((state(h.root) or {}).get("trial")) == still, (rc, secs, safe)
+        on_trial(h.root)   # another Discord, or another Cinder: not its first starts any more
+        linux.exited(h.root, "101 1700000001 44|200 1700000000 43", 139, 1, told()[1])
+        assert "trial" not in state(h.root)
+        on_trial(h.root)   # a scan that fails says nothing about it
+        linux.scan_failed(h.root, KEY, "x")
+        assert state(h.root)["trial"] == TRIAL
+
+
+def test_a_release_that_cannot_be_taken_back_goes_on_with_plugins_off():
+    import linux_update
+    with temp_root() as h:
+        asked, saved = [], linux_update.take_back
+        linux_update.take_back = lambda *a, **k: asked.append(a[2:]) or None
+        try:
+            on_trial(h.root)
+            assert linux.exited(h.root, KEY, 139, 1, told()[1]) == 0 and not asked
+            assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_SAFE
+            assert asked == [(TRIAL, "Discord closed 2 times right after starting with it")]
+            assert linux.exited(h.root, KEY, 139, 1, told()[1], safe=True) == linux.EXIT_STOCK and len(asked) == 2
+            def fails(*a, **k):
+                raise PermissionError("app.prev")
+            on_trial(h.root)
+            linux.exited(h.root, KEY, 139, 1, told()[1])
+            linux_update.take_back = fails
+            assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_SAFE   # still a Discord that opens
+            linux_update.take_back = lambda *a, **k: "1.0.0+abc"
+            assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_RELAUNCH and state(h.root) is None
+        finally:
+            linux_update.take_back = saved
+
+
+def test_a_map_that_came_in_while_discord_ran_is_not_blamed_for_that_start():
+    import linux_maps
+    with temp_root() as h:
+        dropped, saved = [], linux_maps.drop
+        linux_maps.drop = lambda lx, root, which: dropped.append(which) or True
+        try:
+            now = int(time.time())
+            new = {"key": KEY, "map": "ab" * 32, "since": now}
+            linux.save_state(h.root, {"trial": new, "crashes": {KEY: {"count": 1}}})
+            assert linux.exited(h.root, KEY, 139, 30, told()[1]) == linux.EXIT_SAFE and not dropped   # began before it
+            linux.save_state(h.root, {"trial": new})
+            linux.exited(h.root, KEY, 0, 5000, told()[1])
+            assert state(h.root)["trial"] == new                              # nor does that start prove it good
+            linux.save_state(h.root, {"trial": {**new, "since": now + 10**6}})   # the clock was set back: it isn't kept for ever
+            linux.exited(h.root, KEY, 0, 5000, told()[1])
+            assert state(h.root) is None
+            linux.save_state(h.root, {"trial": {**new, "since": now - 60}, "crashes": {KEY: {"count": 1}}})
+            assert linux.exited(h.root, KEY, 139, 5, told()[1]) == linux.EXIT_RELAUNCH and dropped == ["ab" * 32]
+        finally:
+            linux_maps.drop = saved
 
 
 def test_a_new_discord_or_cinder_starts_counting_again():
@@ -96,7 +229,8 @@ def test_a_new_discord_or_cinder_starts_counting_again():
 
 def test_a_broken_state_file_reads_as_empty():
     with temp_root() as h:
-        for text in ("{", "[]", '{"crashes": [1], "failed": {"k": {"count": "x"}}}', '{"crashes": {"k": 3}}'):
+        for text in ("{", "[]", '{"crashes": [1], "failed": {"k": {"count": "x"}}}', '{"crashes": {"k": 3}}',
+                     '{"trial": 1}', '{"trial": {"key": "k", "version": "1.0.0"}}', '{"trial": {"key": "k", "map": "x", "since": "y"}}'):
             with open(os.path.join(h.root, linux.STATE), "w") as f:
                 f.write(text)
             assert linux.load_state(h.root) == {"crashes": {}, "failed": {}}, text
@@ -155,15 +289,15 @@ def test_exited_from_the_command_line():
         linux_notify = linux.notify
         linux.notify = lambda *a: sent.append(a)
         try:
-            for want in (0, linux.EXIT_STOCK):
-                sys.argv = ["linux.py", "--exited", KEY, "139", "2"]
+            for want, *how in ((0,), (linux.EXIT_SAFE,), (linux.EXIT_STOCK, "crashed")):
+                sys.argv = ["linux.py", "--exited", KEY, "139", "2", *how]
                 with contextlib.redirect_stderr(io.StringIO()):
                     assert linux.main() == want
             sys.argv = ["linux.py", "--exited", KEY, "x", "2"]   # garbage from a hand-edited launcher: ignored
             assert linux.main() == 0
         finally:
             sys.argv, linux.notify = saved, linux_notify
-        assert len(sent) == 1
+        assert len(sent) == 2
 
 
 def handler_home(h, desktop_id="com.discord.libdiscord"):
@@ -181,7 +315,13 @@ STOCK_HANDLER = "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nEx
 def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
     with temp_root() as h:
         conf, path = handler_home(h)
-        want = linux.URL_HANDLER.format(launcher=conf["launcher"], id=conf["desktop_id"])
+        # (exec_path: quotes a path such as Windows' temporary folder)
+        want = linux.URL_HANDLER.format(launcher=conf["launcher"], start=linux.linux_desktop.exec_path(conf["launcher"]), icon=conf["desktop_id"])
+
+        def text():
+            with open(path) as f:
+                return f.read()
+
         with open(path, "w") as f:
             f.write(STOCK_HANDLER)
         t = [0.0]
@@ -192,10 +332,10 @@ def test_relink_puts_cinders_handler_back_while_stock_discord_starts():
             if t[0] == 4.0:
                 with open(path, "w") as f:
                     f.write(STOCK_HANDLER)
-            writes.append(open(path).read() == want)
+            writes.append(text() == want)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             assert linux.relink(h.root, secs=10, poll=2.0, sleep=sleep, clock=lambda: t[0]) == 0
-        assert open(path).read() == want
+        assert text() == want
         assert err.getvalue().count("pointed back") == 2, err.getvalue()
         assert t[0] == 10.0 and not os.path.exists(path + ".cinder")
 
@@ -236,26 +376,49 @@ def test_launcher_text():
     with tempfile.TemporaryDirectory() as t:
         conf["launcher"] = os.path.join(t, "cinder")
         text = open(linux.write_launcher(conf, t)).read()
-    assert "--retry) shift; rm -f \"$rt/stock\" \"$rt/told\" \"$data/launcher-state.json\" ;;" in text
+    retry = " ".join(text[text.index("   --retry)"):text.index("   # Plugins and themes off for this one start")].split())
+    assert retry == ("--retry) shift rm -f \"$rt/stock\" \"$rt/told\" "
+                     "grep -q '\"trial\"' \"$data/launcher-state.json\" 2>/dev/null || rm -f \"$data/launcher-state.json\" ;;"), retry
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
+    # A signal goes on to Discord from the first moment, and the helper in the background ends with it.
+    assert text.index("pid=$!") < text.index("trap 'kill -s TERM $pid") < text.index("look=$!") < text.index("kill $look")
     # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
     exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
     assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']
     assert exited[3].strip().startswith(f'[ $told = {linux.EXIT_STOCK} ] && stock "$@"')
-    assert "--relink" in text and "[ -n com.discord.libdiscord ]" in text
+    assert exited[4].strip().startswith(f'[ $told = {linux.EXIT_SAFE} ] && [ -f "$0" ] && CINDERLAUNCH_SAFE=crashed exec "$0" "$@"')
+    assert exited[5].strip().startswith(f'[ $told = {linux.EXIT_RELAUNCH} ] && [ -f "$0" ] && exec "$0" "$@"')
+    assert "--relink" in text and "[ -n com.discord.libdiscord ] && ( { said=" in text
     assert text.count('exec "$bin" "$@"') == 4   # stock(), Cinder uninstalled from the question or while waiting, a folder others can open
+
+
+def test_the_menu_entries_have_a_way_out_without_a_terminal():
+    """Both of them: Discord's own (Replace) and the one install.sh writes beside it."""
+    import configparser
+    with open(os.path.join(PATCHER, "..", "install", "install.sh"), encoding="utf-8") as f:
+        beside = f.read()
+    beside = beside[beside.index("[Desktop Entry]\nType=Application\nName=Cinder\n"):]
+    beside = beside[:beside.index("--retry\"") + len("--retry")].replace('\\"$launcher\\"', '"/bin/cinder"').replace("$launcher", "/bin/cinder")
+    for text in (linux.entry_text("com.discord.libdiscord.desktop", "/bin/cinder", {}), beside):
+        entry = configparser.ConfigParser(interpolation=None, strict=True)
+        entry.read_string(text)
+        assert entry["Desktop Entry"]["Actions"] == "cinder-safe;cinder-retry;" and entry["Desktop Entry"]["X-Cinder"] == "true"
+        assert entry["Desktop Action cinder-safe"]["Exec"] == '"/bin/cinder" --safe' and entry["Desktop Action cinder-safe"]["Name"]
+        assert entry["Desktop Action cinder-retry"]["Exec"] == '"/bin/cinder" --retry' and entry["Desktop Action cinder-retry"]["Name"]
 
 
 # ---- the shell launcher itself (Linux)
 
 FAKE_PHOENIX = """#!/bin/sh
 # A stand-in Phoenix: says how it was started; with Cinder loaded it does what $T/mode says.
-echo "ran preload=${LD_PRELOAD:-none} args=$*" >>"$T/runs"
+echo "ran preload=${LD_PRELOAD:-none} args=$*${CINDER_SAFE_MODE:+ safe=$CINDER_SAFE_MODE}${CINDERLAUNCH_SAFE:+ LEFT}" >>"$T/runs"
 if [ -n "${LD_PRELOAD:-}" ]; then
+   grep -q abort "$CINDER_DATA_DIR/runtime/libcinder.so" && kill -s ABRT $$   # a release whose library aborts
    case "$(cat "$T/mode" 2>/dev/null)" in
       segv) kill -s SEGV $$ ;;
+      plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$ ;;   # a plugin that crashes on start
       exit3) exit 3 ;;
-      sleep) sleep 30 ;;
+      sleep) exec sleep 30 ;;   # (one process, as Discord is for the launcher: a signal ends all of it)
    esac
 fi
 exit 0
@@ -296,15 +459,35 @@ def start(s, mode, *args):
     return r.returncode, runs
 
 
+@contextlib.contextmanager
+def running(s):
+    """The launcher, started and left running. Afterwards it gets a SIGTERM, and what it started has to end too: its helper in the
+    background can still be writing the last line into launcher.log, in the folder that is deleted next."""
+    p = subprocess.Popen([s.launcher], env=s.env, start_new_session=True)   # (a process group of its own)
+    try:
+        yield p
+    finally:
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=20)
+        deadline = time.time() + 20
+        with contextlib.suppress(ProcessLookupError):   # (nobody is left in it)
+            while time.time() < deadline:
+                os.killpg(p.pid, 0)
+                time.sleep(0.02)
+            os.killpg(p.pid, signal.SIGKILL)
+            raise AssertionError("20 s after the launcher something it started still runs")
+
+
 def test_shell_crashes_then_stock_then_retry():
     with tempfile.TemporaryDirectory() as t:
         s = shell_home(t)
         rc, runs = start(s, "segv", "discord://-/channels/1")
         assert rc == 128 + signal.SIGSEGV and len(runs) == 1 and "preload=none" not in runs[0], (rc, runs)
         assert state(s.root)["crashes"][s.key]["count"] == 1
-        # the second crash in a row: Discord is started again at once, without Cinder, with the link
+        # the second crash in a row: Discord is started again at once, with plugins off, then without Cinder, with the link
         rc, runs = start(s, "segv", "discord://-/channels/1")
-        assert rc == 0 and len(runs) == 2 and runs[1] == "ran preload=none args=discord://-/channels/1", runs
+        assert rc == 0 and len(runs) == 3 and runs[2] == "ran preload=none args=discord://-/channels/1", runs
+        assert "preload=none" not in runs[1] and runs[1].endswith("args=discord://-/channels/1 safe=crashed"), runs
         assert linux.read_stock(s.root)[0] == s.key
         # and so it stays: no scan, no Cinder
         rc, runs = start(s, "segv")
@@ -313,6 +496,173 @@ def test_shell_crashes_then_stock_then_retry():
         rc, runs = start(s, "segv", "--retry")
         assert rc == 128 + signal.SIGSEGV and len(runs) == 1 and "preload=none" not in runs[0], runs
         assert state(s.root)["crashes"][s.key]["count"] == 1 and linux.read_stock(s.root) is None
+
+
+def test_shell_a_full_disk_still_leads_to_plugins_off_and_then_no_cinder():
+    """The real launcher where no file can grow, its helper's output included. Two starts: nothing is remembered."""
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        with open(os.path.join(t, "discord"), "w") as f:   # (says on the pipe how it was started)
+            f.write('#!/bin/sh\necho "preload=${LD_PRELOAD:-none} safe=$CINDER_SAFE_MODE"\n[ -z "$LD_PRELOAD" ] || kill -SEGV $$\n')
+        with open(os.path.join(s.root, "runtime", "stamp"), "w") as f:
+            f.write(linux.stamp(os.path.join(t, "discord"), os.path.join(t, "libcinder.so")))
+        for _ in range(2):
+            r = subprocess.run(["sh", "-c", 'trap "" XFSZ; ulimit -f 0; exec "$0"', s.launcher], env=s.env, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True, timeout=60)
+            runs = r.stdout.splitlines()
+            assert r.returncode == 0 and len(runs) == 3, (r, os.listdir(s.root))
+            assert "safe=crashed" not in runs[0] and runs[1].endswith("safe=crashed") and "preload=none" in runs[2], runs
+        assert not os.path.exists(os.path.join(s.root, linux.STATE)) and linux.read_stock(s.root) is None
+
+
+def test_shell_a_plugin_that_crashes_on_start_leads_to_a_start_with_plugins_off():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        assert start(s, "plugin")[0] == 128 + signal.SIGSEGV
+        rc, runs = start(s, "plugin")
+        assert rc == 0 and len(runs) == 2 and runs[1].endswith("args= safe=crashed"), runs
+        assert linux.read_stock(s.root) is None and state(s.root)["crashes"][s.key]["count"] == 1
+        # still on: one crash, and plugins are off again
+        rc, runs = start(s, "plugin")
+        assert rc == 0 and len(runs) == 2 and " safe=" not in runs[0] and runs[1].endswith("safe=crashed"), runs
+        # turned off meanwhile: an ordinary start
+        rc, runs = start(s, "ok")
+        assert rc == 0 and len(runs) == 1 and " safe=" not in runs[0] and state(s.root) is None, runs
+
+
+def test_shell_safe_is_for_one_start_and_also_after_without_cinder():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        linux.write_stock(s.root, s.key, "Discord closed 3 times right after starting with Cinder")
+        rc, runs = start(s, "plugin", "--safe", "discord://-/channels/1")
+        assert rc == 0 and len(runs) == 1 and runs[0].endswith("args=discord://-/channels/1 safe=asked"), runs
+        assert "preload=none" not in runs[0] and linux.read_stock(s.root) is None
+        rc, runs = start(s, "ok")
+        assert len(runs) == 1 and " safe=" not in runs[0] and "preload=none" not in runs[0], runs
+        # paused, or a private folder that isn't: without Cinder all the same, and --safe is no argument for Discord
+        os.chmod(s.root, 0o755)
+        rc, runs = start(s, "ok", "--safe")
+        assert runs == ["ran preload=none args="], runs
+
+
+def test_shell_safe_says_that_discord_still_runs():
+    with tempfile.TemporaryDirectory() as t:
+        s = shell_home(t)
+        sleeper = os.path.join(t, "bin", "sleep")   # (its own name: one program is all of coreutils on some systems)
+        os.mkdir(os.path.dirname(sleeper))
+        shutil.copy2(shutil.which("sleep") or "/bin/sleep", sleeper)
+        linux.save_conf(s.root, {"phoenix": sleeper})
+        p = subprocess.Popen([sleeper, "60"])
+        try:
+            r = subprocess.run([s.launcher, "--safe"], env=s.env, capture_output=True, text=True, timeout=60)
+        finally:
+            p.kill()
+            p.wait()
+        assert r.returncode == 1 and "Discord is still running" in r.stderr and not os.path.exists(os.path.join(t, "runs"))
+
+
+def test_shell_a_start_that_lasts_clears_the_count_while_discord_runs():
+    with tempfile.TemporaryDirectory() as t:
+        secs, linux.CRASH_SECS = linux.CRASH_SECS, 1
+        try:
+            s = shell_home(t)
+        finally:
+            linux.CRASH_SECS = secs
+        linux.save_state(s.root, {"crashes": {s.key: {"count": 1}}})
+        with open(os.path.join(s.t, "mode"), "w") as f:
+            f.write("sleep")
+        with running(s) as p:
+            deadline = time.time() + 20
+            while state(s.root) is not None and time.time() < deadline:
+                time.sleep(0.1)
+            assert state(s.root) is None and p.poll() is None   # a logout that ends both without a word changes nothing now
+
+
+# An installed release: its linux.py is this checkout's, but for the scan (its answer is the stamp).
+RELEASE = """import os, shutil, sys
+sys.path.insert(0, {patcher!r})
+import linux
+root, app = os.environ["CINDER_DATA_DIR"], os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(os.environ["T"], "calls"), "a") as f:
+    f.write({name!r} + " " + sys.argv[1] + "\\n")
+if sys.argv[1] == "--scan-only":
+    so = os.path.join(app, "libcinder.so")
+    shutil.copy2(so, os.path.join(root, "runtime", "libcinder.so"))
+    with open(os.path.join(root, "runtime", "stamp"), "w") as f:
+        f.write(linux.stamp(os.path.join(os.environ["T"], "discord"), so))
+    sys.exit(0)
+sys.exit(linux.main())
+"""
+
+
+def release_home(t, lib="abort"):
+    """shell_home with release 1.1.0 (its library: lib) just installed by itself over 1.0.0."""
+    s = shell_home(t)
+    for folder, version, so in (("app.prev", "1.0.0+abc", "fine"), ("app", "1.1.0+def", lib)):
+        os.makedirs(os.path.join(s.root, folder, "patcher"))
+        for name, text in (("VERSION", version + "\n"), ("libcinder.so", so),
+                           ("patcher/linux.py", RELEASE.format(patcher=PATCHER, name=version[:5])),
+                           ("patcher/buildinfo.py", "")):
+            with open(os.path.join(s.root, folder, name), "w") as f:
+                f.write(text)
+    app = os.path.join(s.root, "app")
+    conf = {"launcher": s.launcher, "python": sys.executable, "cli": os.path.join(app, "patcher", "linux.py"), "version": "1.1.0+def",
+            "phoenix": os.path.join(t, "discord"), "runtime": os.path.join(app, "libcinder.so"), "desktop_id": "none"}
+    linux.save_conf(s.root, conf)
+    linux.write_launcher(conf, s.root)
+    for name, text in (("install.sh", "exit 0\n"), ("install.conf", "version=1.1.0+def\ndiscord_build=2.0.5\n"),
+                       ("launcher.json", '{"updates": "off"}'), ("update.json", '{"schema": 1, "state": "idle", "latest": "1.1.0", "current": "1.1.0+def"}'),
+                       ("runtime/libcinder.so", lib)):
+        with open(os.path.join(s.root, name), "w") as f:
+            f.write(text)
+    s.key = linux.stamp(conf["phoenix"], conf["runtime"])
+    with open(os.path.join(s.root, "runtime", "stamp"), "w") as f:
+        f.write(s.key)
+    linux.save_state(s.root, {"trial": {**TRIAL, "key": s.key}})
+    return s
+
+
+def test_shell_a_release_whose_library_aborts_is_taken_back():
+    with tempfile.TemporaryDirectory() as t:
+        s = release_home(t)
+        rc, runs = start(s, "ok")
+        assert rc == 128 + signal.SIGABRT and len(runs) == 1, runs
+        rc, runs = start(s, "ok", "discord://-/channels/1")
+        assert rc == 0 and len(runs) == 2 and "preload=none" not in runs[1] and runs[1].endswith("args=discord://-/channels/1"), runs
+        read = lambda *p: open(os.path.join(s.root, *p)).read()   # noqa: E731
+        assert read("app", "VERSION") == "1.0.0+abc\n" and read("runtime", "libcinder.so") == "fine"
+        assert not os.path.exists(os.path.join(s.root, "app.prev")) and not os.path.exists(os.path.join(s.root, "app.failed"))
+        assert linux.load_conf(s.root)["version"] == "1.0.0+abc" and "version=1.0.0+abc" in read("install.conf")
+        assert "with Cinder 1.0.0+abc" in open(s.launcher).read()
+        upd = json.loads(read("update.json"))
+        assert upd["state"] == "idle" and "applying" not in upd and "Cinder 1.1.0 was taken back: Discord closed 2 times" in upd["error"], upd
+        assert upd["last"]["result"] == "rolled-back" and upd["last"]["version"] == "1.1.0" and upd["last"]["discord"] == "2.0.5", upd
+        calls = open(os.path.join(t, "calls")).read()
+        assert "1.0.0 --write-launcher" in calls and "1.0.0 --scan-only" in calls, calls
+        assert state(s.root) is None
+        # and from then on it is an ordinary release: two crashes don't change releases again
+        rc, runs = start(s, "segv")
+        rc, runs = start(s, "segv")
+        assert rc == 0 and len(runs) == 3 and "safe=crashed" in runs[1] and "preload=none" in runs[2], runs
+        assert read("app", "VERSION") == "1.0.0+abc\n"
+
+
+def test_shell_trying_again_does_not_end_the_trial():
+    """Discord vanishes once after an update, and the person takes "Try again with Cinder" in the app menu."""
+    with tempfile.TemporaryDirectory() as t:
+        s = release_home(t)
+        assert start(s, "ok")[0] == 128 + signal.SIGABRT
+        rc, runs = start(s, "ok", "--retry")
+        assert rc == 0 and len(runs) == 2 and "preload=none" not in runs[1], runs
+        assert open(os.path.join(s.root, "app", "VERSION")).read() == "1.0.0+abc\n"
+
+
+def test_shell_a_good_release_stays():
+    with tempfile.TemporaryDirectory() as t:
+        s = release_home(t, lib="fine")
+        for _ in range(3):
+            assert start(s, "ok")[0] == 0
+        assert open(os.path.join(s.root, "app", "VERSION")).read() == "1.1.0+def\n" and state(s.root)["trial"]["key"] == s.key
 
 
 def test_shell_passes_the_exit_status_and_clears_the_count():
@@ -332,13 +682,15 @@ def test_shell_forwards_sigterm_and_keeps_the_count():
         start(s, "segv")
         with open(os.path.join(s.t, "mode"), "w") as f:
             f.write("sleep")
-        p = subprocess.Popen([s.launcher], env=s.env)
-        deadline = time.time() + 20
-        while not os.path.exists(os.path.join(s.t, "runs")) and time.time() < deadline:
-            time.sleep(0.1)
-        time.sleep(0.5)
-        p.send_signal(signal.SIGTERM)
-        assert p.wait(timeout=20) == 128 + signal.SIGTERM
+        runs = os.path.join(s.t, "runs")
+        os.remove(runs)   # (the start before this one wrote it)
+        with running(s) as p:
+            deadline = time.time() + 20
+            while not os.path.exists(runs) and time.time() < deadline:
+                time.sleep(0.1)
+            assert os.path.exists(runs), "Discord was not started within 20 s"
+            time.sleep(0.5)   # (the launcher sets its traps right after it has started Discord)
+        assert p.returncode == 128 + signal.SIGTERM
         assert state(s.root)["crashes"][s.key]["count"] == 1   # neither a crash nor a good run
 
 

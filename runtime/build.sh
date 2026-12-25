@@ -56,10 +56,14 @@ CC=${CC:-gcc}
 JOBS=${JOBS:-$(nproc)}
 # Win32 sources the Linux build replaces (platform/linux/*.cpp has their counterparts).
 SKIP="core/platform_win.cpp ui/settings_ui.cpp core/notify.cpp core/links.cpp core/fetch.cpp core/crashlog.cpp core/prehook.cpp core/probe.cpp plugins/betterUploadButton/native.cpp"
-CXXFLAGS="-O2 -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
-  -Wall -Wextra -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"
-CFLAGS="-O2 -fPIC -std=gnu11 -w -D_GNU_SOURCE"
-LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now"
+# -fno-optimize-sibling-calls: hooks forward more stack arguments than some functions take (ARGS20),
+# and those extra slots are the caller's own locals. A tail call writes the saved copies back there,
+# which undoes a change the hook made to a local it was given (a menu's Vec, regrown: Phoenix then
+# read the freed one). A plain call only reads them. test/hook_stack_args_test.sh
+CXXFLAGS="-O2 -fno-optimize-sibling-calls -g -fPIC -std=c++20 -fvisibility=hidden -pthread -I. -Iplatform/linux/include -I$MH/include -Ithird_party/json -I$QJ \
+  -Wall -Wextra -Werror=clobbered -Wno-attributes -Wno-unknown-pragmas -Wno-multichar -Wno-invalid-offsetof -Wno-shadow"   # clobbered: core/seh.h
+CFLAGS="-O2 -fPIC -fvisibility=hidden -std=gnu11 -w -D_GNU_SOURCE"   # hidden: QuickJS is Cinder's own, not Phoenix's
+LDFLAGS="-pthread -ldl -lm -Wl,--no-undefined -Wl,-z,now -Wl,--build-id"
 SANITIZE=${CINDER_SANITIZE:-}
 case ",$SANITIZE," in
   ,,) ;;
@@ -132,7 +136,10 @@ link=""
 for o in out/obj/*.o; do
   case " $objs " in *" $o "*) link="$link $o" ;; esac
 done
-link="$link $qjs"
+# platform/linux/init_last.cpp comes last: its constructor starts Cinder's thread, and by then every other file's globals
+# have to be there. (No -flto with GCC: it runs the constructors in reverse.) test/init_last_test.sh
+last=out/obj/platform_linux_init_last.cpp.o
+link=" $(printf '%s\n' $link | grep -vxF "$last" | tr '\n' ' ')$qjs $last"
 cmd="$CXX -shared -o out/libcinder.so$link $LDFLAGS"
 relink=""
 [ -f out/libcinder.so ] && [ "$cmd" = "$(cat out/obj/link 2>/dev/null)" ] || relink=1

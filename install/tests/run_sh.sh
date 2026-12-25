@@ -16,6 +16,8 @@ done
 out=$(mktemp -d "$fix/run-XXXXXX") || exit 2
 echo "transcripts in $out"
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/own_home.sh"
+own_home "$out/own" || exit 2   # nothing below finds a Cinder that is installed here
 script=$here/../install.sh
 # No questions: a dry run started from a terminal would wait for an answer on /dev/tty.
 export CINDER_TEST_NO_TTY=1
@@ -62,7 +64,9 @@ run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: a dry run, which leaves the
 }
 
 run linux-no-phoenix      linux x86_64  home-linux-empty      0 --yes
-run linux-alongside       linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose
+# (the user's own app: named, as one that was only found is not used without a question)
+own_phx=$fix/home-linux-phoenix/Applications/discord-phoenix
+run linux-alongside       linux x86_64  home-linux-phoenix    0 --yes --mode alongside --verbose --phoenix "$own_phx"
 run linux-update          linux x86_64  home-linux-installed  0 --update
 run linux-repair-mode     linux x86_64  home-linux-installed  0 --repair --mode alongside
 run linux-check-update    linux x86_64  home-linux-installed  0 --check-update
@@ -76,7 +80,7 @@ run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --ye
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
 # a patch map named in CINDER_MAP_URL: the plan says the map is used if it verifies, else the scan
-with_env CINDER_MAP_URL="$fix/fixtures/patch-map.json" run linux-map linux x86_64 home-linux-phoenix 0 --yes --mode alongside --verbose
+with_env CINDER_MAP_URL="$fix/fixtures/patch-map.json" run linux-map linux x86_64 home-linux-phoenix 0 --yes --mode alongside --verbose --phoenix "$own_phx"
 
 # The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
 has() {   # NAME TEXT: the transcript of run NAME has TEXT
@@ -103,6 +107,7 @@ has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
 has linux-uninstall-purge "A real run would also delete settings, plugins, themes and logs."
 lacks linux-uninstall-purge "were deleted"
 has linux-no-phoenix "Cinder works with this version of Discord"
+lacks linux-no-phoenix "privacy notes"   # nobody is there to ask
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
 has linux-no-phoenix "Discord shows \"No Access\" after you log in"
@@ -117,9 +122,25 @@ run linux-stock-discord   linux x86_64  home-linux-stock      0 --yes
 has linux-stock-discord "be its own app in your menu; your regular Discord stays as it is"
 has linux-stock-discord "Open Cinder from your app menu."
 # Discord's new app already installed by the user: the gate note still shows, Discord opens with Cinder.
-run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
+run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes --phoenix "$own_phx"
+lacks linux-has-phoenix "download Discord's new desktop app"
 has linux-has-phoenix "Discord shows \"No Access\" after you log in"
 has linux-has-phoenix "open whenever you open Discord"
+# Found by searching, and nobody to ask: Cinder's own copy instead, and the way to use the other one. An update or a
+# repair changes nothing then. $CINDER_PHOENIX names it like --phoenix. (install/tests/test_found_discord.py: in a terminal)
+run linux-found-yes       linux x86_64  home-linux-phoenix    0 --yes
+has linux-found-yes "found Discord's new app in ~/Applications/discord-phoenix and doesn't use it without asking"
+has linux-found-yes " sh install.sh --yes --phoenix ~/'Applications/discord-phoenix'"
+has linux-found-yes "download Discord's new desktop app"
+for fu in update repair; do
+   run "linux-found-$fu"  linux x86_64  home-linux-phoenix    1 --$fu --yes
+   has "linux-found-$fu" "can't ask here whether to use it. Nothing was changed. To use it, run"
+done
+run linux-found-check     linux x86_64  home-linux-moved      0 --check-update --gui
+has linux-found-check "Discord is not where it was. Found one in ~/Downloads/phoenix-y"
+lacks linux-found-check "Updating Cinder"
+with_env CINDER_PHOENIX="$own_phx" run linux-found-env linux x86_64 home-linux-phoenix 0 --yes
+lacks linux-found-env "download Discord's new desktop app"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
 has linux-verbose "Looking for $total Discord functions: $first3"
 has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
@@ -137,6 +158,11 @@ has linux-alongside "2.0.20261217224052.105 (build id; not installed by this scr
 other_phx=$fix/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix
 run linux-repair-other    linux x86_64  home-linux-installed  0 --repair --yes --phoenix "$other_phx"
 has linux-repair-other "Remove the copy of Discord's app Cinder no longer uses"
+# An app with Cinder's marker in a place Cinder doesn't know is the user's copy: used, and it says so.
+rm -rf "$out/home-linux-copy"; mkdir -p "$out/home-linux-copy"; cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-copy/Discord-good"
+run linux-copy-uninstall  linux x86_64  home-linux-copy       0 --uninstall --yes --phoenix "$out/home-linux-copy/Discord-good"
+has linux-copy-uninstall "Cinder uses Discord's app in ~/Discord-good, but has no record of downloading it, so it doesn't update or remove it"
+lacks linux-uninstall "has no record of downloading it"
 run linux-repair-keep     linux x86_64  home-linux-installed  0 --repair --yes --keep-phoenix --phoenix "$other_phx"
 lacks linux-repair-keep "Remove the copy of Discord's app Cinder no longer uses"
 run linux-repair-same     linux x86_64  home-linux-installed  0 --repair --yes
@@ -176,23 +202,52 @@ lacks linux-runtime-exe "download Discord's new desktop app"
 
 # Several Phoenix installs (make_fixtures.py several_phoenix): install.sh and linux.py pick the same
 # one: --phoenix, $CINDER_PHOENIX, the last install (linux.json, then install.conf), the folder the
-# installer downloads to, then a search for the newest binary (whole seconds, ties by path).
-# patcher/tests/test_linux_install.py checks linux.py on the same layout.
+# installer downloads to, then a search for the newest binary (whole seconds, ties by path). Discord's own
+# package (make_fixtures.py official_phoenix) goes before the last two, always with the build its next start runs.
+# patcher/tests/test_linux_install.py and test_linux_official.py check linux.py on the same layouts.
+pk=.config/discord/phoenix-2.0.101989
 sed '$d' "$script" >"$out/install-lib.sh"
 # (not under Git Bash: Python names the paths with backslashes there, so they never compare equal)
 case $(uname -s) in MINGW* | MSYS* | CYGWIN*) sv_list= ;; *) sv_list=1 ;; esac
 [ -n "$sv_list" ] && for sv in home-linux-several:Downloads/phoenix-y home-linux-several-owned:.local/opt/cinder-phoenix \
-          home-linux-several-last:Applications/discord-phoenix; do
+          home-linux-several-last:Applications/discord-phoenix \
+          home-linux-official-found:$pk home-linux-official-last:$pk home-linux-official-deleted:$pk \
+          home-linux-official-garbled:$pk home-linux-official-half:$pk home-linux-official-electron:Downloads/phoenix-y \
+          home-linux-official-table:Downloads/phoenix-y \
+          home-linux-official-channels:.config/discordcanary/phoenix-2.0.101989 \
+          home-linux-official-canary:.config/discordcanary/phoenix-2.0.101989; do
    sv_h="$fix/${sv%%:*}"
    sv_want="$sv_h/${sv#*:}/bin/discord-phoenix"
-   sv_sh=$(env -u CINDER_PHOENIX -u CINDER_DATA_DIR -u XDG_DATA_HOME CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$sv_h" sh -c '
+   sv_sh=$(env -u CINDER_PHOENIX -u CINDER_DATA_DIR -u XDG_DATA_HOME -u XDG_CONFIG_HOME CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$sv_h" sh -c '
       . "$1"; dry_run=1 phoenix_arg= dir_arg= log=/dev/null verbose=; detect_system; find_phoenix; printf "%s" "$phx"' sh "$out/install-lib.sh" 2>&1)
-   sv_py=$(env -u CINDER_PHOENIX -u XDG_DATA_HOME HOME="$sv_h" CINDER_DATA_DIR="$sv_h/.local/share/cinder" python3 -c '
+   sv_py=$(env -u CINDER_PHOENIX -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$sv_h" CINDER_DATA_DIR="$sv_h/.local/share/cinder" python3 -c '
 import sys; sys.path.insert(0, sys.argv[1]); import linux
 print(linux.choose_phoenix(None, linux.data_dir())[0])' "$here/../../patcher" 2>/dev/null)
    if [ "$sv_sh" = "$sv_want" ] && [ "$sv_py" = "$sv_want" ]; then printf 'ok    %-26s both pick %s\n' "${sv%%:*}" "${sv#*:}"
    else printf 'FAIL  %-26s want %s; install.sh: %s; linux.py: %s\n' "${sv%%:*}" "$sv_want" "$sv_sh" "$sv_py"; fail=$((fail + 1)); fi
 done
+
+# Discord's own package: that copy is used and nothing else is downloaded, by the version that Discord gives it.
+run linux-package         linux x86_64  home-linux-package    0 --yes --verbose
+has linux-package "2.0.101989"
+has linux-package "from Discord's own package, which keeps it up to date"
+lacks linux-package "not installed by this script"
+lacks linux-package "download Discord's new desktop app"
+has linux-package "open whenever you open Discord"
+run linux-package-folder  linux x86_64  home-linux-package    0 --yes --verbose --phoenix "$fix/home-linux-package/.config/discord"
+has linux-package-folder "discord/phoenix-2.0.101989/bin/discord-phoenix (from Discord's own package"
+# Discord has not finished downloading it: no second copy beside it, unless a channel is named.
+run linux-package-half    linux x86_64  home-linux-package-half 1 --yes
+has linux-package-half "Discord has not finished downloading its new app"
+run linux-package-own     linux x86_64  home-linux-package-half 0 --yes --channel stable
+has linux-package-own "download Discord's new desktop app"
+
+# Discord stops a build 14 days after it was made: a release whose tested build has ended installs Discord's newest.
+CINDER_TEST_NOW=$(($(date +%s) + 20 * 86400)); export CINDER_TEST_NOW
+lrun linux-pin-ended      linux x86_64  home-linux-empty      0 --yes
+unset CINDER_TEST_NOW
+has linux-pin-ended "Phoenix 2.0.101652 has ended: not offered"
+has linux-pin-ended "Phoenix build: Latest stable: Phoenix 2.0.101700"
 
 # Paused, and a release now supports the build: the pause goes with the new release's install, not
 # before it (a failed download would leave the old Cinder running unpaused on that build).
@@ -412,7 +467,7 @@ exit 0
 TEOF
 } >"$out/nxtarbin/tar"
 chmod +x "$out/nxtarbin/tar"
-with_env PATH="$(cd "$out/nxtarbin" && pwd):$PATH" run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside
+with_env PATH="$(cd "$out/nxtarbin" && pwd):$PATH" run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside --phoenix "$own_phx"
 lacks linux-scan-no-x-bit "bundle is incomplete"
 
 # The same for real (Linux, with a C compiler): install.sh's linux_unpack and linux_install (sourced)
@@ -671,7 +726,7 @@ if [ "$(uname -s)" = Linux ]; then
          src=$3
          unpack_phoenix() { mkdir -p "$2" && cp -R "$src/." "$2"; }
          if [ "$4" = mv-fails ]; then
-            mv() { case $2 in *.old) echo "mv: cannot move: Device or resource busy" >&2; return 1 ;; esac; command mv "$@"; }
+            mv() { case $2 in *.cinder-old) echo "mv: cannot move: Device or resource busy" >&2; return 1 ;; esac; command mv "$@"; }
          fi
          os=linux dry_run= verbose= work=$2/work log=$2/log dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
          owned_default=$dir_arg pick_version=new pick_channel= c_dim= c_reset=
@@ -694,8 +749,8 @@ if [ "$(uname -s)" = Linux ]; then
    else printf 'FAIL  %-26s printed: %s\n' appimage-quiet "$sw_err"; fail=$((fail + 1)); fi
    # Stopped between the two renames: the old Phoenix is moved aside, the new one still in the
    # unpack folder. The cleanup puts the old one back before it deletes the unpack folder.
-   mid="$sw/mid/opt"; mkdir -p "$mid/cinder-phoenix.old/bin" "$mid/.cinder-phoenix.cinder-new/bin"
-   cp "$elf" "$mid/cinder-phoenix.old/bin/discord-phoenix"; printf 'old\npinned\n' >"$mid/cinder-phoenix.old/.cinder-phoenix"
+   mid="$sw/mid/opt"; mkdir -p "$mid/.cinder-phoenix.cinder-old/bin" "$mid/.cinder-phoenix.cinder-new/bin"
+   cp "$elf" "$mid/.cinder-phoenix.cinder-old/bin/discord-phoenix"; printf 'old\npinned\n' >"$mid/.cinder-phoenix.cinder-old/.cinder-phoenix"
    sh -c '. "$1"; os=linux dry_run= dir_arg=$2/cinder-phoenix phx_owned= prev_owned= owned_default=$dir_arg; phoenix_leftovers' \
       sh "$out/install-lib.sh" "$mid"
    if [ "$(ls -A "$mid")" = cinder-phoenix ] && [ "$(sed -n 1p "$mid/cinder-phoenix/.cinder-phoenix")" = old ]; then
@@ -712,13 +767,13 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 
 # Killed (kill -9) between the swap's two renames: the downloaded Phoenix is only at
-# cinder-phoenix.old. The next real run puts it back before it looks for a Phoenix, so it finds the
-# folder, not the .old one about to be moved (install and uninstall; real runs from the fixture release).
+# .cinder-phoenix.cinder-old. The next real run puts it back before it looks for a Phoenix, so it finds the
+# folder, not the one moved aside (install and uninstall; real runs from the fixture release).
 if [ "$(uname -s)" = Linux ]; then
    # kn_home NAME: a home with Cinder installed for its downloaded Phoenix, stopped mid-swap
    kn_home() {
       kh="$out/home-$1"; mkdir -p "$kh/.local/opt" "$kh/.local/share/cinder/app/patcher" "$kh/.local/bin"
-      cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$kh/.local/opt/cinder-phoenix.old"
+      cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$kh/.local/opt/.cinder-phoenix.cinder-old"
       printf 'version=0.8.1+old\nmode=replace\nphoenix=%s\nphoenix_owned=%s\nchannel=stable\n' \
          "$kh/.local/opt/cinder-phoenix/bin/discord-phoenix" "$kh/.local/opt/cinder-phoenix" >"$kh/.local/share/cinder/install.conf"
       : >"$kh/.local/share/cinder/app/patcher/linux.py"
@@ -738,14 +793,24 @@ if [ "$(uname -s)" = Linux ]; then
    if [ "$(ls -A "$out/home-killed-uninstall/.local/opt")" = cinder-phoenix ]; then
       printf 'ok    %-26s put back before the uninstall\n' killed-uninstall
    else printf 'FAIL  %-26s left: %s\n' killed-uninstall "$(ls -A "$out/home-killed-uninstall/.local/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
-   # A .old next to it that is not Cinder's (no .cinder-phoenix marker) is not moved in.
-   fo="$sw/foreign/opt"; mkdir -p "$fo/cinder-phoenix.old/bin"; cp "$elf" "$fo/cinder-phoenix.old/bin/discord-phoenix"
-   sh -c '. "$1"; os=linux dry_run= dir_arg=$2/cinder-phoenix phx_owned= prev_owned= owned_default=$dir_arg; phoenix_leftovers' \
-      sh "$out/install-lib.sh" "$fo"
-   if [ "$(ls -A "$fo")" = cinder-phoenix.old ]; then printf 'ok    %-26s a foreign .old stays\n' foreign-old
-   else printf 'FAIL  %-26s left: %s\n' foreign-old "$(ls -A "$fo" | tr '\n' ' ')"; fail=$((fail + 1)); fi
-   # A .old that cannot be deleted (rm leaves it): the step fails instead of moving the folder inside it.
-   mkdir -p "$sw/stuck/opt/cinder-phoenix.old/x"
+   # cinder-phoenix.old is the user's, also a copy of the app with Cinder's marker in it: it stays where it is, and it is
+   # not taken for the downloaded app. Only with the finished unpack folder of a killed older installer beside
+   # it is it moved back, not when an unpack was only stopped.
+   for fo_n in foreign copy killed stopped; do
+      fo="$sw/old-$fo_n/opt"; mkdir -p "$fo/cinder-phoenix.old/bin"; cp "$elf" "$fo/cinder-phoenix.old/bin/discord-phoenix"
+      echo mine >"$fo/cinder-phoenix.old/notes"
+      [ "$fo_n" = foreign ] || printf 'old\npinned\n' >"$fo/cinder-phoenix.old/.cinder-phoenix"
+      case $fo_n in killed | stopped) mkdir -p "$fo/.cinder-phoenix.cinder-new/bin" ;; esac
+      [ "$fo_n" != killed ] || printf 'new\npinned\n' >"$fo/.cinder-phoenix.cinder-new/.cinder-phoenix"
+      fo_own=$(sh -c '. "$1"; os=linux dry_run= dir_arg= phx_owned= prev_owned= prev_phoenix= owned_default=$2/cinder-phoenix home=$2/none
+         state_dir=$2/none phoenix_arg=$2/cinder-phoenix.old; [ "$3" != killed ] || { phoenix_arg= prev_owned=$owned_default; }; unset CINDER_PHOENIX
+         phoenix_leftovers; find_phoenix; printf %s "$phx_owned"' sh "$out/install-lib.sh" "$fo" "$fo_n")
+      case $fo_n in killed) fo_want=cinder-phoenix fo_wown=$fo/cinder-phoenix ;; *) fo_want=cinder-phoenix.old fo_wown= ;; esac
+      if [ "$(ls -A "$fo")" = "$fo_want" ] && [ "$fo_own" = "$fo_wown" ] && [ "$(cat "$fo/$fo_want/notes")" = mine ]; then printf 'ok    %-26s %s\n' "old-$fo_n" "$fo_want is there"
+      else printf 'FAIL  %-26s left: %s; owned: %s\n' "old-$fo_n" "$(ls -A "$fo" | tr '\n' ' ')" "$fo_own"; fail=$((fail + 1)); fi
+   done
+   # An app moved aside that cannot be deleted (rm leaves it): the step fails instead of moving the folder inside it.
+   mkdir -p "$sw/stuck/opt/.cinder-phoenix.cinder-old/x"
    sw_run_stuck() {
       mkdir -p "$sw/stuck/opt/cinder-phoenix/bin"
       cp "$elf" "$sw/stuck/opt/cinder-phoenix/bin/discord-phoenix"; printf 'old\npinned\n' >"$sw/stuck/opt/cinder-phoenix/.cinder-phoenix"
@@ -753,7 +818,7 @@ if [ "$(uname -s)" = Linux ]; then
          . "$1"
          src=$3
          unpack_phoenix() { mkdir -p "$2" && cp -R "$src/." "$2"; }
-         rm() { case "$*" in *.old) echo "rm: cannot remove: Permission denied" >&2; return 1 ;; esac; command rm "$@"; }
+         rm() { case "$*" in *.cinder-old) echo "rm: cannot remove: Permission denied" >&2; return 1 ;; esac; command rm "$@"; }
          os=linux dry_run= verbose= work=$2/work log=$2/log dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
          owned_default=$dir_arg pick_version=new pick_channel= c_dim= c_reset=
          install_phoenix "$2/pkg"' sh "$out/install-lib.sh" "$sw/stuck" "$sw/src-new" >"$out/swap-stuck.txt" 2>&1
@@ -761,9 +826,9 @@ if [ "$(uname -s)" = Linux ]; then
    }
    sw_run_stuck
    if [ "$sw_rc" != 0 ] && [ "$(sed -n 1p "$sw/stuck/opt/cinder-phoenix/.cinder-phoenix" 2>/dev/null)" = old ] &&
-      [ "$(ls -A "$sw/stuck/opt/cinder-phoenix.old")" = x ]; then
-      printf 'ok    %-26s an undeletable .old fails the step\n' swap-stuck-old
-   else printf 'FAIL  %-26s exit %s; .old holds: %s\n' swap-stuck-old "$sw_rc" "$(ls -A "$sw/stuck/opt/cinder-phoenix.old" | tr '\n' ' ')"; fail=$((fail + 1)); fi
+      [ "$(ls -A "$sw/stuck/opt/.cinder-phoenix.cinder-old")" = x ]; then
+      printf 'ok    %-26s an undeletable old app fails the step\n' swap-stuck-old
+   else printf 'FAIL  %-26s exit %s; .old holds: %s\n' swap-stuck-old "$sw_rc" "$(ls -A "$sw/stuck/opt/.cinder-phoenix.cinder-old" | tr '\n' ' ')"; fail=$((fail + 1)); fi
 fi
 
 # Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
@@ -789,6 +854,8 @@ fi
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
 # would say into the transcript (after the run's own output), and answers like a user.
 #   ZENITY_ANSWER=cancel  the question is cancelled; the result window is closed (no Discord started)
+#   ZENITY_ANSWER=copy    not the Discord that was found: a download
+#   ZENITY_ANSWER=nolinks No to the question about discord:// links
 mkdir -p "$out/zbin"
 cat >"$out/zbin/zenity" <<'ZEOF'
 #!/bin/sh
@@ -803,6 +870,8 @@ case "$*" in
          n=$((n + 1)); [ "${ZENITY_PROGRESS:-}" = quit ] && [ $n -ge 3 ] && exit 1
       done; exit 0 ;;
    *"is ready"*) exit 1 ;;
+   *"Use it?"*) [ "${ZENITY_ANSWER:-}" = copy ] && exit 1; exit 0 ;;
+   *"Open discord://"*) [ "${ZENITY_ANSWER:-}" = nolinks ] && exit 1; exit 0 ;;
    *--question*) [ "${ZENITY_ANSWER:-}" = cancel ] && exit 1; exit 0 ;;
 esac
 exit 0
@@ -820,6 +889,9 @@ has linux-window "Install Cinder 0."
 has linux-window "Cinder will:"
 has linux-window "Good to know: Cinder runs on Discord's new desktop app"
 has linux-window "--ok-label=Install"
+# the stand-in presses the OK button, which says "No" there
+has linux-window "Do you want to see privacy notes on plugins?"
+has linux-window "--ok-label=No --cancel-label=Yes --default-cancel"
 has linux-window "ZENITY --progress --pulsate --title=Cinder --width=420 --text=Checking for the newest Cinder..."
 has linux-window "download Discord's new desktop app (2.0."
 # the progress window shows the whole list: done, the current step with its detail line, and the rest
@@ -833,10 +905,37 @@ has linux-window "is ready (dry run: nothing changed)"
 has linux-window "Cinder works with this version of Discord (found"
 has linux-window "--ok-label=Open Discord"
 lacks linux-window "ZENITY --error"
+lacks linux-window "Open discord://"   # (replace: the links open in Discord, which is Cinder's then)
+wrun linux-window-links linux x86_64 home-linux-phoenix 0 --mode alongside --verbose
+has linux-window-links "ZENITY --question --title=Cinder --width=520 --text=Open discord:// links, such as invites from your browser, in Discord with Cinder?"
+has linux-window-links "--default-cancel --ok-label=Yes --cancel-label=No"
+has linux-window-links "discord:// links open in Discord with Cinder: on"
+with_env ZENITY_ANSWER=nolinks wrun linux-window-nolinks linux x86_64 home-linux-phoenix 0 --mode alongside --verbose
+has linux-window-nolinks "discord:// links open in Discord with Cinder: off"
 with_env ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
 has linux-window-cancel " cancelled"
 lacks linux-window-cancel "ZENITY --error"
+lacks linux-window-cancel "privacy notes"
 lacks linux-window-cancel "ZENITY --progress --title=Cinder --width=520"
+# One that was found by searching: a window of its own names it, and the plan does again after a yes.
+wrun linux-window-found   linux x86_64  home-linux-phoenix    0
+has linux-window-found "Cinder found Discord's new app in ~/Applications/discord-phoenix. Use it?"
+has linux-window-found "use the Discord in ~/Applications/discord-phoenix"
+lacks linux-window-found "download Discord's new desktop app"
+with_env ZENITY_ANSWER=copy wrun linux-window-copy linux x86_64 home-linux-phoenix 0
+has linux-window-copy "download Discord's new desktop app"
+lacks linux-window-copy "use the Discord in"
+# Cinder's own folder, and no record of that: a download would go there too, so the other button changes nothing.
+rm -rf "$out/home-linux-kept"; mkdir -p "$out/home-linux-kept/.local/opt"
+cp -R "$fix/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-kept/.local/opt/"
+with_env ZENITY_ANSWER=copy wrun linux-window-kept linux x86_64 home-linux-kept 1
+has linux-window-kept "Cinder found Discord's new app in ~/.local/opt/cinder-phoenix. Use it?"
+has linux-window-kept "If not, nothing is changed"
+has linux-window-kept "--ok-label=Use it --cancel-label=Cancel"
+lacks linux-window-kept "ZENITY --error"
+lacks linux-window-kept "Install Cinder"
+wrun linux-window-kept-yes linux x86_64 home-linux-kept 0
+has linux-window-kept-yes "use the Discord in ~/.local/opt/cinder-phoenix"
 wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
 has linux-window-aarch64 "has no build for linux-aarch64 yet"
@@ -868,7 +967,7 @@ sed "s|exec sh /usr/share/cinder-setup/install.sh --window|echo INSTALLER; exit 
    "$here/../linux-pkg/cinder-setup" >"$sbin/cinder-setup"
 setup_case() {   # NAME WANT (INSTALLER or LAUNCHER) SETUP...: HOME with SETUP done, then cinder-setup
    sh_home="$out/setup-$1"; mkdir -p "$sh_home/.local/bin" "$sh_home/.local/share/cinder"
-   printf '#!/bin/sh\necho LAUNCHER\n' >"$sh_home/.local/bin/cinder"; chmod +x "$sh_home/.local/bin/cinder"
+   printf "#!/bin/sh\ndata='%s'\necho LAUNCHER\n" "$sh_home/.local/share/cinder" >"$sh_home/.local/bin/cinder"; chmod +x "$sh_home/.local/bin/cinder"
    n=$1 w=$2; shift 2
    for f in "$@"; do printf '%s\n' "${f#*=}" >"$sh_home/.local/share/cinder/${f%%=*}"; done
    got=$(env -u XDG_DATA_HOME HOME="$sh_home" XDG_RUNTIME_DIR="$sh_home" sh "$sbin/cinder-setup")
@@ -901,5 +1000,34 @@ ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$fix/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
+
+# discord:// links next to another Discord: only after a yes, and nobody is asked with --yes.
+run linux-links-on linux x86_64 home-linux-phoenix 0 --yes --mode alongside --links on --verbose
+has linux-links-on "open discord:// links"
+has linux-links-on "discord:// links open in Discord with Cinder: on"
+lacks linux-alongside "open discord:// links"
+lacks linux-alongside "discord:// links open in"
+run linux-links-wrong linux x86_64 home-linux-phoenix 1 --yes --links maybe
+has linux-links-wrong "--links is on or off, not 'maybe'"
+run macos-links macos arm64 home-macos-empty 1 --yes --links on
+has macos-links "--links is for Linux"
+
+# What Discord's app can't run on is said before anything is downloaded (patcher/tests/test_linux_needs.py has
+# the single checks). A made-up system: no loader for ordinary programs, as on NixOS.
+sys="$out/nixos"; mkdir -p "$sys/etc" "$sys/proc/self"
+: >"$sys/etc/NIXOS"; echo "/dev/a / ext4 rw 0 0" >"$sys/proc/self/mounts"
+with_env CINDER_TEST_SYSTEM="$sys" run linux-nixos linux x86_64 home-linux-empty 0 --yes
+has linux-nixos "programs.nix-ld.enable = true"
+has linux-nixos "(a real run would stop here)"
+echo "/dev/a / ext4 rw,noexec 0 0" >"$sys/proc/self/mounts"; rm "$sys/etc/NIXOS"
+mkdir -p "$sys/lib64"; : >"$sys/lib64/ld-linux-x86-64.so.2"
+with_env CINDER_TEST_SYSTEM="$sys" run linux-noexec linux x86_64 home-linux-empty 0 --yes
+has linux-noexec "is on a filesystem mounted noexec, which runs no programs. Pick another folder with --dir."
+lacks linux-noexec "nix-ld"
+with_env CINDER_TEST_SYSTEM="$sys" run linux-riscv linux riscv64 home-linux-empty 1 --yes
+has linux-riscv "only runs on 64-bit Intel and AMD computers"
+lacks linux-riscv "Set up Discord"
+
 has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
+own_home_end || fail=$((fail + 1))
 exit $fail

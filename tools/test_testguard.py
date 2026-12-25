@@ -435,6 +435,41 @@ def test_a_link_that_stays_inside_may_be_followed(two, refusal):
     assert (own / "d" / "f").read_text() == "own" and not refusal() and tree(outside) == before
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' long form of a path")
+def test_a_path_in_the_long_form_is_the_same_path(tmp_path, refusal, monkeypatch):
+    def refused(change):
+        n = len(refusal())
+        with pytest.raises(PermissionError):
+            change()
+        assert len(refusal()) == n + 1
+    long = "\\\\?\\"
+    inside, outside = str(tmp_path / "f"), os.path.join(os.path.dirname(testguard.ROOT), "no-such-folder", "f")
+    with open(long + inside, "w") as f:
+        f.write("x")
+    os.chmod(long + inside, 0o600)
+    os.remove(long + inside)
+    assert testguard.refused == []
+    volume = long + "Volume{00000000-0000-0000-0000-000000000000}" + os.path.splitdrive(outside)[1]
+    monkeypatch.chdir(tmp_path)     # (where a path that is taken for a relative one would be allowed)
+    for path in long + outside, long.replace("\\", "/") + outside, long + testguard.ROOT + r"\..\no-such-folder\f", volume:
+        refused(lambda: open(path, "w"))
+        refused(lambda: os.remove(path))
+
+    real = os.path.realpath
+    with monkeypatch.context() as m:        # (what Windows answers now and then)
+        m.setattr(os.path, "realpath", lambda p, **how: p if p.startswith(long) else long + real(p, **how))
+        testguard._check("open", inside, through=True)
+        for path in outside, testguard.ROOT + r"x\f":
+            refused(lambda: testguard._check("open", path, through=True))
+    with monkeypatch.context() as m:        # (a network folder, without asking the network)
+        m.setattr(os.path, "realpath", lambda p, **how: p)
+        m.setattr(testguard, "_root", r"\\pc\share\run")
+        for form in "\\\\", long + "UNC\\", long + "unc\\":
+            testguard._check("open", form + r"PC\share\run\f", through=True)
+            for other in r"pc\share\other\f", r"pc\share\run2\f", r"pc2\share\run\f", r"pc\share\run\..\f":
+                refused(lambda: testguard._check("open", form + other, through=True))
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' registry")
 def test_the_registry_and_shortcuts_outside_are_refused(refusal):
     import winreg
@@ -506,3 +541,16 @@ def test_a_file_run_by_itself_fails_too():
     r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(testguard.__file__), capture_output=True, text=True)
     assert r.returncode == 1 and "went on" in r.stdout and "refused, outside" in r.stderr, r.stdout + r.stderr
     assert os.path.isdir(testguard.ROOT)        # it shared this run's folder, and left it alone
+
+
+@pytest.mark.parametrize("times, stays", [(3, False), (1000, True)])
+def test_its_folder_goes_although_a_file_in_it_is_held_for_a_moment(times, stays):
+    """Windows can hold a program's file for a moment after that has ended. Held for good, the folder stays and that is said once."""
+    code = ("import os, shutil, testguard as t; t.start(); real, left = shutil.rmtree, [%d]; print(t.ROOT, flush=True)\n"
+            "def held(path, **k):\n    left[0] -= 1\n    if left[0] >= 0: raise PermissionError(13, 'held')\n    real(path, **k)\n"
+            "shutil.rmtree, t.time.sleep = held, lambda s: None") % times
+    env = {k: v for k, v in os.environ.items() if k != "CINDER_TEST_DIR"}       # (else it would share this run's)
+    r = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(testguard.__file__), env=env, capture_output=True, text=True)
+    root = r.stdout.strip()
+    assert r.returncode == 0 and os.path.basename(root).startswith(testguard.PREFIX) and testguard._inside(root)
+    assert os.path.isdir(root) == stays and r.stderr.count("could not delete the tests' folder") == stays

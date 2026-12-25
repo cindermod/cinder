@@ -47,6 +47,8 @@ export default definePlugin({
     description: IS_MOBILE ? "Removes the counts of friend requests and message requests. The ways to them stay." : "Removes the ping count of incoming friend requests, and leaves message requests out of the requests total. The Message Requests row and nitro offers keep their counts.",
     tags: ["Notifications", "Appearance"],
     authors: [Devs.amia],
+    privacy: [],
+    security: [],
 
     settings,
 

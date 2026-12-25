@@ -14,7 +14,7 @@
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
-import { ChannelStore, MessageActions, RestAPI, SelectedChannelStore } from "@webpack/common";
+import { MessageActions, RestAPI } from "@webpack/common";
 
 export async function firstMessageId(channelId: string): Promise<string> {
     try {
@@ -40,8 +40,7 @@ const UpArrowIcon = ({ height = 20, width = 20 }: { height?: number; width?: num
     </svg>
 );
 
-const JumpButton: ChatBarButtonFactory = ({ isMainChat }) => {
-    const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+const JumpButton: ChatBarButtonFactory = ({ isMainChat, channel }) => {
     if (!isMainChat || !channel || channel.isForumPost?.()) return null;
     return (
         <ChatBarButton tooltip="Jump to Top" onClick={() => jumpToTop(channel.id)}>
@@ -54,6 +53,8 @@ export default definePlugin({
     name: "JumpToTop",
     description: "Adds a button to jump to the first message in a channel",
     authors: [Devs.Kaerion],
+    privacy: [],
+    security: [],
     tags: ["Chat", "Utility"],
     chatBarButton: { icon: UpArrowIcon, render: JumpButton },
 });

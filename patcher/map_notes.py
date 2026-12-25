@@ -58,9 +58,19 @@ FIELDS = {
     "composer_plus_bounds": "chat pane view: offset of the Rc cell with the '+' button's bounds",
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",
+    "a11y_label": "gpui's element: its name for screen readers (aria_label, a SharedString)",
+    "a11y_role": "gpui's element: its role for screen readers (0xff none)",
+    "a11y_node_role": "accesskit's Node: its role",
+    "rail_list": "RailView (server list): offset of its ListState",
     "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
+    "ui_task_run": "a task for the UI thread (async-task): offset of 'run' in its vtable",
+    "ui_task_location": "a task for the UI thread: offset of its source Location",
+    "ui_task_time": "a task for the UI thread: offset of the Instant it was queued at",
+    "app_pending_updates": "gpui App: offset of the count of updates under way (app_update_end takes one off it)",
+    "tokio_context": "tokio's thread-local Context: its offset from the thread pointer (negative)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",
     "settings_prev_off": "settings HostState: offset of the previous page (on_page_changed compares against it)",
+    "settings_jump_width": "settings body dispatcher: bytes per jump-table entry, 1 or 2 (a size, not an offset)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
                          "collector builds it (a flag)",
     "ui_switch_size": "Switch widget: size of a Switch",
@@ -76,9 +86,15 @@ FIELDS = {
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
+    "look_avatar_size": "mana Avatar: size of an Avatar, which stands for its whole layout (ui/user_look.cpp)",
+    "look_name_size": "Discord's DisplayName: size of one, which stands for its whole layout (ui/user_look.cpp)",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
+    "ui_scroll_handle": "gpui Interactivity: offset of its scroll handle (Option<ScrollHandle>; for Cinder's scrollbars)",
     "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
+    "picker_state": "ChatPaneView: offset of the message box's picker, u32 2: closed",
+    "picker_index": "ChatPaneView: offset of the picker's highlighted row",
+    "picker_kind": "ChatPaneView: offset of the character that opened the picker ('/': commands)",
     "ui_redraw_msg": "the window message that only draws (a value, not an offset)",
     "ui_redraw_token": "window RcBox: offset of the token the redraw handler compares first",
     "listeners_mouse_down": "gpui Window: offset of the mouse-down listener Vec",
@@ -126,6 +142,7 @@ INSTEAD = {("win", "x64"): {
     "message_menu_next": [("message_menu_collect",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
+    "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built
     "ui_flex_col": [("#ui_style_box",)],                                                # native_page.cpp, div_flex_col
     "ui_site_account_panel": [("user_panels_child_call", "ui_child_any")],              # ui_inject.cpp, user_panels_install
     "char_counter_state": [("char_counter_props",)],                                    # characterCounter/native.cpp

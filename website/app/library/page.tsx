@@ -4,6 +4,7 @@ import { PluginCount } from '../../components/Hidden';
 import Directory from '../../components/Directory';
 import release from '../../components/release.json';
 import plugins from '../../generated/plugins.json';
+import notes from '../../generated/notes.json';
 import { pageMetadata } from '../../components/metadata';
 export const metadata = pageMetadata('/library');
 
@@ -34,7 +35,7 @@ export default function Library() {
             without a progress entry is “Unrated”.
           </p>
         </details>
-        <Directory records={plugins} date={content.date} />
+        <Directory records={plugins} said={notes} date={content.date} />
         <a className="textlink" href="#content">
           Back to search
         </a>

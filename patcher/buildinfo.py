@@ -56,7 +56,7 @@ DEFAULT_RUNTIME = (runtime_in(os.path.dirname(sys.executable)) if FROZEN
 # Every patcher source a Windows build depends on: a change to any of them makes builds stale.
 # installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
 PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
-                 "anchor_rules.py", "native_anchors.py")
+                 "anchor_rules.py", "native_anchors.py", "look_elements.py")
 # What finds Discord's functions on the Mac. A signed Mac map is only taken when exactly these made it
 # (mac_finders_hash), so a change to one of them sends every Mac back to scanning until there are new maps.
 MAC_FINDERS = ("mac_symbols.py", "macho.py", "native_anchors.py", "mac_ui_symbols.py")
@@ -547,7 +547,7 @@ def sha256_file(path):
 
 def patcher_hash(root=HERE, names=PATCHER_FILES):
     """One hash over the patcher sources (these names in root): a changed patcher means builds are
-    stale. linux.py hashes every module of root with it, for its own cache."""
+    stale. linux.py hashes only the modules of its app with it (app_modules), for its own cache."""
     h = hashlib.sha256()
     for name in names:
         h.update(name.encode() + b"\0")
@@ -587,6 +587,22 @@ def is_link(path):
     except OSError:
         return True
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def mounted_in(path):
+    """Is another disk or folder mounted at path or anywhere below it? Yes too when that cannot be found out.
+    (Linux; elsewhere only at path itself)"""
+    real = os.path.realpath(path)
+    try:
+        with open("/proc/self/mountinfo", "rb") as f:   # (bytes: the locale can have another encoding than the disk)
+            # (the kernel writes a space, a tab, a newline and a backslash in a path as \\040, \\011, \\012 and \\134)
+            points = [re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8) & 255]), line.split(b" ")[4]) for line in f]
+    except (OSError, IndexError):
+        if sys.platform.startswith("linux"):
+            return True
+        points = []
+    here = os.fsencode(real.rstrip(os.sep) + os.sep)
+    return os.path.ismount(real) or any((p + b"/").startswith(here) for p in points)
 
 
 def discord_in(folder):

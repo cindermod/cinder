@@ -238,6 +238,11 @@ def _other_mac_finders(m):
     return m["discord"].get("platform") == "osx" and buildinfo.map_finders(m) != buildinfo.mac_finders_hash(mapplatforms.PATCHER)
 
 
+def _behind_linux(m):
+    """Whether m is a Linux map that this checkout's Cinder passes over: its finders never looked for some symbols."""
+    return m["discord"].get("platform") == "linux" and bool(mapapply.not_looked_for(m))
+
+
 def _patched_mac(m):
     """Whether that is because of an AI's finder patch. Making the map again would give the same, on every run."""
     said = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
@@ -274,7 +279,8 @@ def plan(targets, root, state, served=(), force=False, ai=False):
             t["finders"] = mapplatforms.adapter(*key(t)).finders()
             t["scanner"] = mapsetup.scanner(t)
         except mapplatforms.NotScannable as e:
-            t.update(result="setup" if not have or passed_over else "current", why=str(e) if not have or passed_over else PATCHED_MAC if patched else "")
+            useless = not have or passed_over or _behind_linux(have)
+            t.update(result="setup" if useless else "current", why=str(e) if useless else PATCHED_MAC if patched else "")
             continue
         before, package = state["targets"].get(name, {}), t["feed"]["package_sha256"]
         unchanged = before.get("finders") == t["finders"] and before.get("package") == package and not force
@@ -674,18 +680,18 @@ class AiLook:
     def _show(self, t, old_name):
         a, m = self.answer, self.answer.get("found")
         plat = mapplatforms.adapter(*key(t), need_scan=False)
-        rust = "rust" if hasattr(plat, "scanner") and plat.scanner()[0] == "cinder-scan" else "python"
+        language = "rust" if t["platform"] == "linux" else "python"
         reasons = {n.removeprefix("symbol:"): why for n, why in [*(a.get("missing") or {}).items(), *(a.get("reasons") or ())]}
         change = t.get("change") or {}
         self.reviewer.show({
             "map": m, "stock": a["stock"], "exe": os.path.join(a["stock"], *plat.exe(a["stock"]).split("/")), "platform": t["platform"],
-            "arch": t["arch"], "base": self.edits, "finders_in": rust, "reasons": reasons,
+            "arch": t["arch"], "base": self.edits, "finders_in": language, "reasons": reasons,
             "excerpts": _read_json(os.path.join(self.root.excerpts, old_name)) if old_name else {},
             "result": {"target": self._title(t), "what_came_of_it": RESULTS[t["result"]][0], "why": t["why"], "notes": t["notes"],
                        "can_be_approved": t["result"] == "made", "checksum": mapverify.content_sha256(m) if m else None,
                        "found": {"symbols": t.get("symbols"), "fields": t.get("fields")}, "compared_with": change.get("map"),
                        "lost": change.get("lost", []) + change.get("fields_lost", []), "gained": change.get("gained", []),
-                       "field_values": (m or {}).get("fields") or {}, "not_found": reasons, "finders_are_in": rust, "fixed_so_far": self.fix or None}})
+                       "field_values": (m or {}).get("fields") or {}, "not_found": reasons, "finders_are_in": language, "fixed_so_far": self.fix or None}})
 
     def _talk(self, t, old, old_name):
         self._show(t, old_name)
@@ -999,8 +1005,8 @@ def run(args, log=_say, poll=dm.poll, download=dm.download, run_worker=hostinfo.
         for k in ("feed", "waits"):
             t.pop(k, None)
     report |= {"headline": headline(targets), "targets": targets + on_request(poll), "unsigned": unsigned,
-               "sign": f"{unsigned} map(s) wait for the maintainer's signature: "
-                       f"python tools/mappipeline.py sign --all \"{root.maps}\"",
+               "sign": f"{unsigned} map(s) wait for a signature. Cinder's team does that (docs/maintaining.md): "
+                       "you don't have to do anything.",
                "work": _work(root), "exit": 5 if args.cmd != "check" and gone else 0 if all(RESULTS[t["result"]][1] for t in targets) else 1}
     log("\n" + report_text(report))
     if args.cmd != "check":

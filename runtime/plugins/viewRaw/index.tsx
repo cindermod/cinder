@@ -71,7 +71,7 @@ function cleanMessage(msg: any) {
     redactUser(msg.author);
     // message logger and Cinder store additions
     deleteProperties(msg, ["editHistory", "deleted", "firstEditTimestamp", "channelId", "editedTimestamp"]);
-    deleteProperties(msg.author, ["globalName", "avatarDecorationData", "tag"]);
+    deleteProperties(msg.author, ["globalName", "avatarDecorationData", "displayNameStyles", "nameplate", "primaryGuild", "tag"]);
     msg.attachments?.forEach(a => delete a.deleted);
     return msg;
 }
@@ -134,7 +134,7 @@ function MakeContextCallback(name: "Guild" | "User" | "Channel" | "Message") {
 
         const devContainer = findGroupChildrenByChildId(isMessage ? "copy-id" : `devmode-copy-id-${value.id}`, children);
         const group = devContainer ?? children;
-        const item = <Menu.MenuItem id={id} label="View Raw" action={action} icon="Code" />;
+        const item = <Menu.MenuItem id={id} label="View Raw" action={action} icon="AngleBrackets" />;
         if (group === children) group.splice(Math.max(0, group.length - 1), 0, item);
         else group.push(item);
 
@@ -152,7 +152,7 @@ const devContextCallback = (children: any[], { id }: { id: string; }) => {
     if (!role) return;
 
     children.push(
-        <Menu.MenuItem id="vc-view-role-raw" label="View Raw" icon="Code"
+        <Menu.MenuItem id="vc-view-role-raw" label="View Raw" icon="AngleBrackets"
             action={() => openViewRawModal(cloneObject(role), "Role")} />
     );
 };
@@ -161,6 +161,8 @@ export default definePlugin({
     name: "ViewRaw",
     description: "Copy and view the raw content/data of any message, channel or guild",
     authors: [Devs.KingFish, Devs.Ven, Devs.rad, Devs.ImLvna],
+    privacy: [],
+    security: [],
     tags: ["Chat", "Developers"],
     settings,
 

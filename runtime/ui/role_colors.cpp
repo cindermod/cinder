@@ -114,34 +114,34 @@ bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
 
 // Which painted texts plugins may colour, from js/cinder.js's userColorTexts, read again every second.
 // Nearly every text on screen is a short grey one, as a role header is, so without this each would
-// cost a call into JS while Phoenix draws. Under g_mu.
+// cost a call into JS while Phoenix draws.
 struct Wanted {
-    bool any = false;           // some started plugin colours names
-    bool all_headers = false;   // one of them doesn't say which role headers
+    bool all_headers = false;   // a plugin that colours names doesn't say which role headers
     std::unordered_set<std::string> headers;
-    ULONGLONG next = 0;
-} g_wanted;
+} g_wanted;   // under g_mu
+// Read for every painted text, so without a lock.
+std::atomic<bool> g_wanted_any{false};        // some started plugin colours names
+std::atomic<ULONGLONG> g_wanted_next{0};
 
 void refresh_wanted() {
     ULONGLONG now = GetTickCount64();
-    { std::lock_guard<std::mutex> lk(g_mu); if (now < g_wanted.next) return; }
+    if (now < g_wanted_next.load(std::memory_order_relaxed)) return;
     std::string s;
     if (!cinder_js_user_color_texts(s)) return;   // JS is busy: ask at the next text
-    if (s == "?") {   // names keep their colour; asked again in a second, not at every text
-        std::lock_guard<std::mutex> lk(g_mu);
-        g_wanted.next = now + 1000;
-        return;
-    }
+    g_wanted_next.store(now + 1000, std::memory_order_relaxed);
+    if (s == "?") return;   // names keep their colour; asked again in a second, not at every text
     Wanted w;
-    w.next = now + 1000;
-    if (!s.empty()) {
+    const bool any = !s.empty();
+    if (any) {
         nlohmann::json j = nlohmann::json::parse(s, nullptr, false);
-        w.any = true;
         w.all_headers = !j.is_object() || !j.contains("headers") || !j["headers"].is_array();
         if (!w.all_headers) for (const auto& n : j["headers"]) if (n.is_string()) w.headers.insert(n.get<std::string>());
     }
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_wanted = std::move(w);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_wanted = std::move(w);
+    }
+    g_wanted_any.store(any, std::memory_order_release);
 }
 
 // The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a
@@ -160,8 +160,7 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
 // Whether a started plugin colours names at all; painted texts ask this before role_colors_name.
 bool role_colors_names() {
     refresh_wanted();
-    std::lock_guard<std::mutex> lk(g_mu);
-    return g_wanted.any;
+    return g_wanted_any.load(std::memory_order_acquire);
 }
 
 bool role_colors_install() {

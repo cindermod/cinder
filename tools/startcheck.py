@@ -35,7 +35,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
-# "emojimenu" and "voicerows" are only here: a map without them can still be signed, but a test should see that they're off.
+# "emojimenu", "voicerows", "wake" and "parts" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -44,7 +44,7 @@ LINES = {
                     ("injection off", "outgoing rewrites off", "no instant delivery", "instant delivery off")),
         "modals": (("modal: ready",), ("modals off",)),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
-        "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF + ("settings pages and plugin modals off",)),
+        "pages": (("native page: ready", "hook settings_page_dispatch|hook settings_page_dispatch_closure"), PAGES_OFF + ("settings pages and plugin modals off",)),
         "plugins": (("native page: ready",), PAGES_OFF + ("settings pages and plugin modals off",) + ("no text fields", "text options read-only")),
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (hooks("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")
@@ -63,6 +63,12 @@ LINES = {
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (("inline icons: paint_line hook ",), ("icons in text are left blank",)),
         "modals": (("modal: ready",), ("modals off",)),
+        "menu": (hooks("message_menu_entry_item", "message_menu_collect"), ("plugin menu items off", "menu patches off")),
+        "toasts": (("toast: hook ",), ("toasts are logged only",)),
+        "requests": REQUESTS,
+        "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
+        # what core/features.h says of every part, also of those that no line above is about
+        "parts": (("features: every part that Cinder has for this platform is in",), ("features: not in this version of Discord: ",)),
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
@@ -81,12 +87,13 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
-         "voicerows": "Plugin names on voice channels"}
+         "voicerows": "Plugin names on voice channels", "wake": "Toasts and changes at once while Discord is idle",
+         "parts": "Everything else that plugins use"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
     "toasts": ("theme_current",),
-    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new"),
+    "notices": ("shown_notice_get", "shown_notice_dismiss_click", "message_notice_new", "global_banner_new"),
     "modals": ("workspace_lookup",),
     "version": ("ui_site_settings_footer",),
     "menu": ("message_menu_item", "message_menu_entry_item"),

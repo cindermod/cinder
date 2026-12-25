@@ -11,7 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import PreviewCheck, check_menu, check_names, check_release, check_systems, is_docs_link
+from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_release, check_systems,
+                          is_docs_link)
 
 
 class SiteTests(unittest.TestCase):
@@ -84,7 +85,7 @@ class SiteTests(unittest.TestCase):
 
     def test_links_of_the_plugin_reference(self):
         blob = 'https://github.com/cindermod/cinder/blob/main/'
-        for link in (blob + 'docs/themes.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
+        for link in (blob + 'docs/install.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
             self.assertTrue(is_docs_link(link), link)
         for link in (blob + 'docs/no-such-file.md', blob + '../x', blob + '/etc/hosts', 'https://example.org/', 'http://github.com/cindermod/cinder/issues'):
             self.assertFalse(is_docs_link(link), link)
@@ -112,6 +113,38 @@ class SiteTests(unittest.TestCase):
             check_names('project.html', '<p>Based on work by <b>x</b> and Alice.</p>', names)
         check_names('project.html', '<p aria-label="x">Malice’s</p><script>Alice.x()</script>', names)
 
+    def test_author_discord_ids(self):
+        # Optional in a plugin, in each form the runtime reads. The names go on, the ids don't.
+        forms = {
+            'one': '{ name: "Alice", id: 100000000000000001n }', 'two': '{ name: "Bob", id: "100000000000000002" }',
+            'three': '{ name: "Carol" }', 'four': 'Devs.Dave, {\n        name: "Eve",\n        id: 100000000000000005n,\n    },',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'plugins'
+            for name, authors in forms.items():
+                (source / name).mkdir(parents=True)
+                (source / name / 'index.ts').write_text(f'export default definePlugin({{\n    authors: [{authors}],\n}});\n')
+            constants = Path(tmp) / 'js/@utils/constants.js'
+            constants.parent.mkdir(parents=True)
+            constants.write_text('const known = {\n    Dave: { name: "Dave", id: 100000000000000004n },\n};\n')
+            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'in_release', return_value=None), \
+                    mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
+                authors, credited = build.plugin_authors([(name, '', {}) for name in forms])
+                ids = build.discord_ids()
+        self.assertEqual(set(authors.values()), {'Alice', 'Bob', 'Carol', 'Dave', 'Eve'})
+        self.assertEqual(ids, {f'10000000000000000{n}' for n in (1, 2, 4, 5)})
+        check_ids('authors.json', json.dumps([authors, credited]), ids)
+        for leak in ('"100000000000000001"', '<a href="https://discord.com/users/100000000000000002">Bob</a>', r'\"id\":100000000000000004'):
+            with self.assertRaisesRegex(ValueError, 'Discord id'):
+                check_ids('library.html', leak, ids)
+        check_ids('library.html', '1100000000000000001 or 10000000000000001', ids)
+
+    def test_real_data_has_no_discord_ids(self):
+        ids = build.discord_ids()
+        self.assertTrue(ids)
+        plugins = build.catalog()
+        check_ids('plugins.json', json.dumps([plugins, build.plugin_authors(plugins), build.team()]), ids)
+
     def test_public_ratings(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -136,6 +169,33 @@ class SiteTests(unittest.TestCase):
         self.assertTrue(all(credited.values()))
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
+
+    def test_plugin_notes(self):
+        plugins = build.catalog()
+        notes = build.plugin_notes(plugins)
+        self.assertEqual(set(notes), {name for name, *_ in plugins})
+        self.assertIn('Google', ' '.join(notes['Translate']['privacy']))
+        texts = [text for said in notes.values() for texts in said.values() for text in texts]
+        self.assertGreater(len(texts), 30)
+        for text in texts:
+            self.assertRegex(text, r'^.{9,139}\.$')
+            self.assertNotRegex(text, r'\d{15}')   # no Discord ids
+        # Nothing but the texts leaves the source.
+        self.assertTrue(all(set(said) == {'privacy', 'security'} for said in notes.values()))
+
+    def test_unfamiliar_notes(self):
+        good = 'definePlugin({\n    privacy: [\n        { text: "Sends it.", contacts: ["a.example"] },\n    ],\n    security: [],\n});\n'
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'SOURCE', Path(tmp)), \
+                mock.patch.object(build, 'in_release', return_value=None):
+            (Path(tmp) / 'one').mkdir()
+            file = Path(tmp) / 'one' / 'index.ts'
+            file.write_text(good, encoding='utf-8')
+            records = [('One', '', ())]
+            self.assertEqual(build.plugin_notes(records), {'One': {'privacy': ['Sends it.'], 'security': []}})
+            for old, new in (('"Sends it."', '`Sends it.`'), ('{ text', '...more, { text'), ('    security: [],\n', '')):
+                file.write_text(good.replace(old, new), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'notes of One'):
+                    build.plugin_notes(records)
 
     def test_only_released_plugins(self):
         # Without a tag this code is what comes out next. A plugin that came after the release is not in the list.

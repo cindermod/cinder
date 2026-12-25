@@ -114,7 +114,8 @@ def test_a_run_makes_what_is_missing_and_the_next_one_nothing(tmp_path, monkeypa
     assert got[LINUX] == "feed" and code == 1            # Discord ships it, so an error there is a problem
     assert w.maps() == ["stable-osx-arm64-2.0.9.json", "stable-win-x64-2.0.9.json"]
     assert all(w.read(n)["signature"] is None for n in w.maps())
-    assert r["unsigned"] == 2 and "sign --all" in r["sign"]
+    assert r["unsigned"] == 2 and r["sign"].startswith("2 map(s) wait for a signature. Cinder's team does that")
+    assert "mappipeline" not in r["sign"]                # most people who read it can't sign
     assert r["headline"].startswith("stable moved to 2.0.9, which had no map. Made now: Windows x64, Mac arm64.")
     assert json.loads((tmp_path / "root" / "report.json").read_text())["exit"] == 1
     md = (tmp_path / "root" / "report.md").read_text()
@@ -569,6 +570,19 @@ def test_a_package_that_ends_in_the_middle(tmp_path):
     (tmp_path / "x.distro").write_bytes(packed[:len(packed) // 2])
     with pytest.raises(ValueError, match="ends in the middle"):
         am.mapplatforms._Unbrotli(open(tmp_path / "x.distro", "rb"), am.mapplatforms._Limit(100000)).read(100000)
+
+
+def test_without_cinder_scan_an_old_linux_map_is_not_called_good(tmp_path, monkeypatch):
+    """The old Python finders made it and never looked for some symbols, so Cinder passes it over."""
+    w = World(tmp_path, monkeypatch, {LINUX: "2.0.9", ("ptb", "linux", "x64"): "2.0.10"}, scan=lambda t: {"found": a_map(t, missing=(
+        am.mapapply.not_looked_for(a_map(t)) if t["channel"] == "stable" else ()))})
+    only = ("--channels", "stable,ptb", "--platforms", "linux", "--arches", "x64")
+    assert w.run(*only)[0] == 0
+    linux = am.mapplatforms.PLATFORMS["linux"]
+    why = f"{am.mapplatforms.NO_SCANNER} (no cinder-scan here)"
+    monkeypatch.setattr(type(linux), "available", lambda self: (False, why))
+    code, r = w.run(*only)
+    assert [(t["result"], t["why"]) for t in r["targets"]] == [("current", ""), ("setup", why)] and code == 1
 
 
 ONLY_MAC = ("--channels", "stable", "--platforms", "osx", "--arches", "arm64")

@@ -25,6 +25,8 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { RestAPI, UserStore } from "@webpack/common";
+import { requestTracker } from "cinder/accounts";
+import { accountCertain, accountGeneration } from "cinder/stores";
 
 const settings = definePluginSettings({
     backgroundCheck: {
@@ -41,30 +43,40 @@ const settings = definePluginSettings({
     }
 });
 
-const savedSessionsCache = new Map<string, { name: string; isNew: boolean; }>();
-const getDataKey = () => `BetterSessions_savedSessions_${UserStore.getCurrentUser()?.id}`;
-let loaded = false, firstRun = false;
+type SavedSessions = Map<string, { name: string; isNew: boolean; }>;
+// One account's saved sessions. gen: which login they are for; after an account switch they are loaded anew.
+interface Saved { gen: number; key: string; sessions: SavedSessions; firstRun: boolean; }
+let saved: Saved | null = null;
+let ownSession = "";   // the session an account switch signed in with: not news
+let gen = accountGeneration();   // the last login seen (READY)
+const requests = requestTracker();
 
-async function load() {
-    if (loaded || !UserStore.getCurrentUser()) return;
-    const saved = await DataStore.get(getDataKey()) as Map<string, { name: string; isNew: boolean; }> | undefined;
-    firstRun = saved == null;
-    saved?.forEach((data, idHash) => savedSessionsCache.set(idHash, data));
-    loaded = true;
+// null: nobody is signed in, or another account signed in meanwhile.
+async function load(): Promise<Saved | null> {
+    const now = accountGeneration(), id = UserStore.getCurrentUser()?.id;
+    if (!id) return null;
+    if (saved?.gen === now) return saved;
+    const key = `BetterSessions_savedSessions_${id}`;
+    const stored = await DataStore.get(key) as SavedSessions | undefined;
+    if (now !== accountGeneration()) return null;
+    if (saved?.gen !== now) saved = { gen: now, key, sessions: new Map(stored ?? []), firstRun: stored == null };
+    return saved;
 }
 
+// sessions: the list of the account that is signed in now.
 async function checkSessions(sessions: any[]) {
-    await load();
-    if (!loaded) return;
+    const mine = await load();
+    if (!mine) return;
     // The very first list (nothing saved yet) is the baseline, not a notification per session.
-    const first = firstRun;
-    firstRun = false;
+    const first = mine.firstRun;
+    mine.firstRun = false;
     const current = new Set<string>();
     for (const session of sessions) {
         current.add(session.id_hash);
-        if (savedSessionsCache.has(session.id_hash)) continue;
-        savedSessionsCache.set(session.id_hash, { name: "", isNew: !first });
-        if (first) continue;
+        if (mine.sessions.has(session.id_hash)) continue;
+        const known = first || session.id_hash === ownSession;
+        mine.sessions.set(session.id_hash, { name: "", isNew: !known });
+        if (known) continue;
         const ci = session.client_info ?? {};
         showNotification({
             title: "BetterSessions",
@@ -72,26 +84,44 @@ async function checkSessions(sessions: any[]) {
             permanent: true,
         });
     }
-    for (const idHash of [...savedSessionsCache.keys()]) if (!current.has(idHash)) savedSessionsCache.delete(idHash);
-    await DataStore.set(getDataKey(), savedSessionsCache);
+    for (const idHash of [...mine.sessions.keys()]) if (!current.has(idHash)) mine.sessions.delete(idHash);
+    await DataStore.set(mine.key, mine.sessions);
 }
 
 export default definePlugin({
     name: "BetterSessions",
     description: "Enhances the sessions (devices) menu. Allows you to view exact timestamps, give each session a custom name, and receive notifications about new sessions.",
     authors: [Devs.amia],
+    privacy: [
+        { text: "Keeps a list of your signed-in devices on this computer." },
+    ],
+    security: [],
     requires: ["signin"],
     tags: ["Notifications", "Customisation", "Utility"],
     settings,
 
     start() {
-        const check = () => RestAPI.get({ url: "/auth/sessions" })
-            .then(r => Array.isArray(r.body?.user_sessions) && checkSessions(r.body.user_sessions))
-            .catch(() => { });
-        // Vencord checks once on start (backgroundCheck or not); here after Phoenix's own startup requests.
-        this.timeout = setTimeout(check, 30_000);
+        gen = accountGeneration();
+        this.checkSoon();
         if (settings.store.backgroundCheck)
-            this.interval = setInterval(check, Math.max(1, settings.store.checkInterval) * 60_000);
+            this.interval = setInterval(() => this.check(), Math.max(1, settings.store.checkInterval) * 60_000);
+    },
+
+    // Vencord checks once on start (backgroundCheck or not); here after Phoenix's own startup requests,
+    // and again after an account switch.
+    checkSoon() {
+        clearTimeout(this.timeout);
+        this.timeout = setTimeout(() => this.check(), 30_000);
+    },
+
+    async check() {
+        // While Cinder isn't sure whose answers Discord gives, the list could be another account's.
+        if (!accountCertain()) return this.checkSoon();
+        const asked = accountGeneration();
+        try {
+            const { body } = await RestAPI.get({ url: "/auth/sessions" });
+            if (asked === accountGeneration() && accountCertain() && Array.isArray(body?.user_sessions)) await checkSessions(body.user_sessions);
+        } catch { }
     },
 
     stop() {
@@ -99,8 +129,22 @@ export default definePlugin({
         clearInterval(this.interval);
     },
 
+    flux: {
+        READY({ authSessionIdHash }: any) {
+            if (gen === accountGeneration()) return;
+            gen = accountGeneration();
+            ownSession = authSessionIdHash ?? "";
+            this.checkSoon();
+        },
+    },
+
+    httpRequest: {
+        "GET /auth/sessions"(_body, { path }) { requests.sent(path); },
+    },
+
     httpResponse: {
-        "GET /auth/sessions"(body, { status }) {
+        "GET /auth/sessions"(body, { status, path }) {
+            if (!requests.answered(path) || !accountCertain()) return;
             if (status === 200 && Array.isArray(body?.user_sessions)) checkSessions(body.user_sessions);
         },
     },

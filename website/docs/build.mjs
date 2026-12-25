@@ -215,6 +215,7 @@ export function build({ sources, exports, core, guide, version, shape = () => ({
   // Every export has to be described, or be on the list of Cinder's inner parts ("## Inner parts {group: inner}").
   for (const [module, all] of Object.entries(exports)) {
     if (seen.has(`inner ${module}`)) continue;
+    if (!all.length) wrong.push(`${module} exports nothing, and isn't on the list of inner parts`);
     for (const name of all) if (!seen.has(`${module} ${name}`)) wrong.push(`${module} exports ${name}, and no page describes it`);
   }
   for (const [group, all] of Object.entries(names))

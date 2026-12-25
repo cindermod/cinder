@@ -22,6 +22,10 @@ There is no watcher on Linux: the launcher script does both halves at a start.
    On success install.conf "version" and the saved install.sh are the new release's (so
    install.sh --check-update does not install it once more), a pause the new release lifts goes,
    and the launcher starts again from its rewritten script (EXIT_RELAUNCH).
+3. linux.py --exited, after a start that crashed: a release that crashes CRASH_LIMIT times in a row at its
+   first starts, before one has lasted, is taken back once (take_back): app.prev goes in again and the
+   release is given up like one that could not be installed. launcher-state.json "trial" says that a release
+   is that new (linux_crash.py).
 
 update.lock serializes checks, recovery and installs; update.json "applying" says what was under way, so a
 start after a crash or a power cut puts app.prev back first (finish_interrupted).
@@ -41,7 +45,7 @@ BUNDLE = "cinder-linux-x86_64.tar.gz"
 CHECK_EVERY = U.CHECK_EVERY       # 6 hours; the launcher script gates on update.json's age the same
 RETRY_EVERY = U.RETRY_EVERY
 APPLY_TRIES = U.APPLY_TRIES
-INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (_installing_elsewhere)
+INSTALL_WAIT = 60                 # seconds a start waits for another one that is installing a release (installing_elsewhere)
 INSTALL_TIMEOUT = 600             # the new release's linux.py --install (copy and one scan: seconds)
 EXIT_RELAUNCH = 6                 # --apply-staged: a new Cinder is in, start the launcher again
 SELF_UPDATE_ENV = "CINDER_SELF_UPDATE"   # set for the new release's --install: keep app.prev and update.json
@@ -119,6 +123,13 @@ def set_mode(root, mode):
 
 # ---------------------------------------------------------------- the release
 
+def compat_version(entry, build):
+    """The version a manifest's "discord" entry has for build, which is a release id for a Discord that Cinder
+    didn't download (install.sh linux_phoenix_build)."""
+    builds = (entry or {}).get("builds") or {}
+    return next((v for v, b in builds.items() if build and (b or {}).get("release") == build), build)
+
+
 def assets(m):
     """{"bundle": the Linux bundle, "script": install.sh} of the manifest. ValueError when missing."""
     out = {}
@@ -166,6 +177,19 @@ def _check_version(bundle, version, build):
         expected = build.encode()
         if f.read(len(expected) + 3) not in (expected, expected + b"\n", expected + b"\r\n"):
             raise ValueError(f"bundle VERSION does not match {build}")
+
+
+def _intact(folder, version):
+    """A complete stage of version, with every file as its own record says (updater._intact for Linux)."""
+    try:
+        record = os.path.join(folder, "staged.json")
+        s = {} if os.path.islink(folder) or os.path.islink(record) else U.read_json(record)
+        if s.get("version") != version or _payload_hashes(folder) != s.get("payload"):
+            return False
+        _check_version(os.path.join(folder, "bundle"), version, s.get("build"))
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def staged(paths, version, build=None, st=None):
@@ -286,16 +310,20 @@ def _check(paths, root, lx, cfg, discord, opener, now):
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
     have = U.parse_version(cur)
+    listed, offered = (m.get("discord") or {}).get("-".join(OS_ARCH)), U.parse_version(latest)
+    if have and offered and offered >= have and isinstance(listed, dict):
+        st["discord"] = listed   # which Discord builds work: for linux_discord.py
     if have is None:
         st.update(state="idle", error="the installed version is unknown (no app/VERSION)")
     elif U.parse_version(latest) <= have:
         st["state"] = "idle"
     elif U.given_up(st, latest, discord):
         # (with the reason it was given up for: this check says no more than that one did)
-        why = (st.get("last") or {}).get("why")
-        st.update(state="idle", error=f"Cinder {latest} could not be installed for Discord {discord or ''} here"
+        crashed, why = map((st.get("last") or {}).get, ("crashed", "why"))
+        st.update(state="idle", error=f"Cinder {latest} was taken back: {why}; waiting for a newer release or Discord build"
+                  if crashed else f"Cinder {latest} could not be installed for Discord {discord or ''} here"
                                       f"{f' ({why})' if why else ''} and was rolled back; waiting for a newer release or Discord build")
-    elif not U.supports(m, discord, OS_ARCH):
+    elif not U.supports(m, compat_version(listed, discord), OS_ARCH):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord} yet")
     elif U.parse_version(m.get("min_updater")) and U.parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"Cinder {latest} needs the installer: {command(root, lx)} --update")
@@ -308,7 +336,8 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     if st["state"] not in ("available", "staged"):
         for k in ("restart", "wanted", "wanted_for"):
             st.pop(k, None)
-    U.save_state(paths, st)
+    if not U.save_state(paths, st):   # update.json names another release: a download now would be recorded as that one
+        return st, None, None
     return st, m, fbase
 
 
@@ -326,30 +355,35 @@ def _safe_members(t, dest):
     return out
 
 
+def _drop(lx, folder):
+    """An old download goes. One that cannot is only named."""
+    try:
+        lx.delete_tree(folder, os.path.dirname(os.path.dirname(folder)))   # (<root>/updates/<version>)
+    except OSError as e:
+        _log(f"left {folder}: {e.strerror or e}")
+
+
 def stage(paths, m, fbase, opener=U.open_url):
     """Download and check the bundle and install.sh into updates/<version>/, unpack the bundle in
-    bundle/ there. Returns the version staged; older stages go."""
+    bundle/ there. Returns the version staged; older stages go once it is in, and a failed
+    download leaves nothing (updater.new_stage). Never through a link: a folder of that name
+    in there isn't known to be Cinder's."""
     version = m["version"]
+    if os.path.islink(paths.updates):
+        raise OSError(f"{paths.updates} is a link, and Cinder does not download through it: remove the link")
     files = assets(m)
-    st = U.load_state(paths)
-    st["state"] = "downloading"
-    U.save_state(paths, st)
-    dest = paths.stage(version)
-    if os.path.isdir(paths.updates):
-        for name in os.listdir(paths.updates):
-            if name != version:
-                shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
-    shutil.rmtree(dest, ignore_errors=True)
-    receipt = _stage_files(dest, m, files, fbase, opener)
-    st = U.load_state(paths)
-    st.update(state="staged", error=None, stage_sha256=receipt)
-    U.save_state(paths, st)
+    with U.new_stage(paths, version, receipt=True, intact=_intact) as dest:
+        _stage_files(dest, m, files, fbase, opener)
     _log(f"Cinder {version} is downloaded and checked; it goes in at the next start of Discord")
     return version
 
 
+def _release_ids(d, versions):
+    return sorted(d["builds"][v]["release"] for v in versions if d["builds"][v].get("release"))
+
+
 def _stage_files(dest, m, files, fbase, opener):
-    """Download, unpack and record the checked payload. Keep the receipt digest in update.json."""
+    """Download, unpack and record the checked payload in staged.json."""
     dl = os.path.join(dest, "files")
     for role in ("bundle", "script"):
         f = files[role]
@@ -371,10 +405,10 @@ def _stage_files(dest, m, files, fbase, opener):
     if payload["install.sh"] != files["script"]["sha256"].lower():
         raise ValueError("staged install.sh: SHA-256 mismatch")
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    record = os.path.join(dest, "staged.json")
-    U.write_json(record, {"trust": U.RELEASE_KEY, "version": m["version"], "build": build, "payload": payload, "staged": U.now_iso(),
-                          "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
-    return buildinfo.sha256_file(record)
+    U.write_json(os.path.join(dest, "staged.json"), {
+        "trust": U.RELEASE_KEY, "version": m["version"], "build": build, "payload": payload, "staged": U.now_iso(),
+        "discord_builds": U.good_builds(d) + _release_ids(d, U.good_builds(d)),
+        "discord_bad": U.bad_builds(d) + _release_ids(d, U.bad_builds(d)), "unlisted": d.get("unlisted")})
 
 
 def tick(root, lx, opener=None, now=None, tell=None):
@@ -445,6 +479,18 @@ def _tick(root, lx, paths, opener, now, tell, request):
     st = U.load_state(paths)
     if st.get("state") in U.UNFINISHED:
         return 0
+    # A check interrupted after staging can still have a complete Linux bundle.
+    U.clean_stages(paths, validate=staged_latest, intact=_intact)
+    st = U.load_state(paths)
+    if st.get("state") == "downloading":
+        try:
+            with U.file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
+                st = U.load_state(paths)
+                if st.get("state") == "downloading" and staged_latest(paths, st):   # cut short: only its last record is missing
+                    st.update(state="staged", error=None)
+                    U.save_state(paths, st)
+        except (TimeoutError, OSError):   # (a download runs)
+            pass
     # Also with a signed release, in mode "notify" a yes counts only for the release
     # it was given for, exactly its build (wanted_for): the one the request names (the Updater page
     # and install.sh send the version and build they showed), or for `cinder --update-now` the one
@@ -471,7 +517,9 @@ def _tick(root, lx, paths, opener, now, tell, request):
     except (KeyError, TypeError, ValueError):
         last = None   # never checked
     # Restart acts on the exact download shown, even if a scheduled check is overdue.
+    # (without "discord" the last check was an older Cinder's: linux_discord.py needs to know which builds work)
     due = req != "restart" and (req is not None or last is None or now - last >= CHECK_EVERY
+                                or ("discord" not in st and st.get("state") != "failed")
                                 or now < last or (st.get("state") == "failed" and now - last >= RETRY_EVERY))
     if (mode == "off" and req != "check") or not due:
         st["mode"] = mode
@@ -540,17 +588,30 @@ def _backup(root):
     return os.path.join(root, "linux.json.prev")
 
 
+def _aside(root, lx):
+    """A free name for the app that failed. app.failed can be taken by something that isn't Cinder's, so
+    then another name that the next install and an uninstall clean up, and as the last one app.kept."""
+    for name in ("app.failed", "app.old", "app.new"):
+        lx.tidy_up(root, name)
+        if not os.path.lexists(os.path.join(root, name)):
+            return name
+    return os.path.basename(lx.free_kept(root))
+
+
 def _put_back(root, lx):
     """The old app (app.prev) and its linux.json back in place, its launcher and menu entries
     written again from this (the old) release's templates. app/ is never left missing."""
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
     if os.path.isdir(prev):
-        bad = os.path.join(root, "app.failed")
-        shutil.rmtree(bad, ignore_errors=True)
+        bad = _aside(root, lx)
         if os.path.isdir(app):
-            os.replace(app, bad)
+            os.replace(app, os.path.join(root, bad))
         os.replace(prev, app)
-        shutil.rmtree(bad, ignore_errors=True)
+        if bad in lx.APP_FOLDERS:
+            lx.tidy_up(root, bad)
+        else:
+            _log(f"the app that failed is in {os.path.join(root, bad)}: delete it yourself")
+    failed = lx.load_conf(root)
     if os.path.isfile(_backup(root)):
         os.replace(_backup(root), os.path.join(root, "linux.json"))
     # The failed install's scan may have left the new runtime in <data>/runtime: the next start
@@ -558,10 +619,121 @@ def _put_back(root, lx):
     with contextlib.suppress(OSError):
         os.remove(os.path.join(root, "runtime", "stamp"))
     conf = lx.load_conf(root)
+    # The failed install can have made its menu entry under another name (desktop_files). Nothing would know that one now.
+    lx.remove_desktop(root, [n for n in lx.desktop_files(failed) if n not in lx.desktop_files(conf)])
+    if failed.get("links_before") and not conf.get("links_before") and lx.takes_links(conf):   # (it has the links from that app already)
+        conf["links_before"] = failed["links_before"]
+        lx.save_conf(root, conf)
     if conf.get("python") and conf.get("cli") and conf.get("phoenix") and conf.get("runtime"):
         launcher = lx.write_launcher(conf, root)
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             lx.write_desktop(root, launcher, conf)
+
+
+def _trusted(root, lx, conf):
+    """Whether the release in app/ is worth going back to: it ran with this Discord. Not when it is paused for it,
+    nor when Discord crashed with it too or its scan failed."""
+    try:
+        key = lx.stamp(conf["phoenix"], conf["runtime"])
+    except (KeyError, OSError):
+        return False
+    return not os.path.exists(os.path.join(root, "paused")) and (lx.read_stock(root) or ("",))[0] != key \
+        and lx.load_state(root)["crashes"].get(key, {}).get("count", 0) < lx.CRASH_LIMIT
+
+
+def _on_trial(root, lx, version, build, before):
+    """The release that just went in, until a start with it has lasted (linux.py exited)."""
+    try:
+        conf, st = lx.load_conf(root), lx.load_state(root)
+        st["trial"] = {"key": lx.stamp(conf["phoenix"], conf["runtime"]), "version": version, "build": build, "from": before}
+        lx.save_state(root, st)
+    except (KeyError, OSError) as e:
+        _log(f"could not note that Cinder {build} is new ({e}): a crash at start will not bring Cinder {before} back")
+
+
+def _previous_back(root, lx, build, run=None):
+    """_put_back for a release that was installed to the end: linux.json and install.conf name the one before it
+    (build) again, and its own linux.py writes the launcher and the menu entries. Said again after an interruption.
+    The one before doesn't know which maps were revoked since: it finds them among those it may not take."""
+    import linux_maps
+    import mapapply
+    try:
+        linux_maps.refuse(root, mapapply.REVOKED_MAPS)
+    except OSError as e:
+        _log(f"could not note the revoked maps ({e})")
+    if os.path.isdir(os.path.join(root, "app.prev")):
+        _put_back(root, lx)
+    conf = lx.load_conf(root)
+    conf["version"] = build
+    lx.save_conf(root, conf)
+    set_install_conf(root, version=build)
+    # An older release can call its entries something else, and would never remove these.
+    names = lx.desktop_files(conf)
+    lx.remove_desktop(root, names)
+    env = dict(os.environ, CINDER_DATA_DIR=root, PYTHONDONTWRITEBYTECODE="1")
+    env.pop("LD_PRELOAD", None)
+    try:
+        rc = (run or _run)([sys.executable, os.path.join(root, "app", "patcher", "linux.py"), "--write-launcher"], env)
+    except Exception as e:   # (OSError, a timeout)
+        rc = e
+    if rc != 0:   # (_put_back wrote the launcher from this release's template, which starts the same files)
+        _log(f"Cinder {build} did not write its own launcher ({rc})")
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            lx.write_desktop(root, lx.launcher_path(conf), conf)
+    elif lx.links_handler(conf) and "links_before" in conf:   # (one from before `cinder --links` takes no links next to another Discord)
+        lx.give_links_back(conf, names)
+        lx.save_conf(root, conf)
+
+
+def take_back(root, lx, trial, why, now=None, tell=None, run=None):
+    """The release that went in last (trial: linux_crash.py) crashes at its first starts: the one before it goes
+    back in, and the release is not offered again until there is a newer one or another Discord build. Returns the
+    build that is back, or None when that can't be done now (nothing has changed then)."""
+    paths, prev = U.Paths(root), os.path.join(root, "app.prev")
+    now = time.time() if now is None else now
+    version, build, before = trial["version"], trial["build"], trial["from"]
+    with _update_lock(paths, timeout=10) as acquired:
+        if not acquired:
+            _log(f"Cinder {build} is not taken back now: another updater is busy")
+            return None
+        try:
+            with open(os.path.join(prev, "VERSION"), encoding="utf-8") as f:
+                there = f.read().strip() == before and os.path.isfile(os.path.join(prev, "patcher", "linux.py"))
+        except OSError:
+            there = False
+        if not there or os.path.islink(prev) or not release_install(root, lx) or installed_build(root) != build:
+            _log(f"Cinder {build} is not taken back: Cinder {before} is not there any more")
+            return None
+
+        def begin(st):
+            if st.get("state") in U.UNFINISHED:
+                return False
+            st.update(applying={"version": version, "build": build, "from": before, "at": U.now_iso(now), "swapped": True,
+                                "crashed": why, "was": st.get("state")}, state="rollback-pending")
+            return True
+        if not U.update_state(paths, begin):   # without the record nobody could finish it after an interruption
+            return None
+        _log(f"{why}: taking Cinder {build} back, Cinder {before} goes in again")
+        _previous_back(root, lx, before, run)
+        _taken_back(paths, version, discord_build(root, lx), before, why, now)
+    (tell or lx.notify)(f"Cinder {version} was taken back",
+                        f"{why}. Cinder {before.split('+')[0]} is back and waits for a newer release.")
+    return before
+
+
+def _taken_back(paths, version, discord, before, why, now):
+    """Record it: given up (U.given_up) like a release that could not be installed. A newer one stays offered."""
+    def rec(st):
+        was = (st.pop("applying", None) or {}).get("was")
+        st["current"] = before
+        st["last"] = {"version": version, "discord": discord, "result": "rolled-back", "crashed": True, "why": why, "at": U.now_iso(now)}
+        if st.get("latest") not in (None, version):
+            st["state"] = was if was in ("available", "staged") else "idle"
+            return
+        for k in ("wanted", "wanted_for", "restart", "attempts", "stage_sha256"):
+            st.pop(k, None)
+        st.update(state="idle", error=f"Cinder {version} was taken back: {why}; waiting for a newer release or Discord build")
+    U.update_state(paths, rec)
 
 
 def _unpause(root, s):
@@ -573,12 +745,12 @@ def _unpause(root, s):
             build = f.readline().strip()
     except OSError:
         return
-    if build in (s.get("discord_builds") or []) or s.get("unlisted") == "try":
+    if build in (s.get("discord_builds") or []) or (s.get("unlisted") == "try" and build not in (s.get("discord_bad") or [])):
         os.remove(path)
         _log(f"Cinder {s.get('version')} supports Discord {build}: no longer paused")
 
 
-def _installing_elsewhere(paths):
+def installing_elsewhere(paths):
     """Another start has update.lock and installs a release, or is about to: wait until it is done. app/ is moved meanwhile,
     so going on would mean Discord without Cinder. Not for a check, which has the lock too and may download for minutes:
     update.json doesn't say "staged" then for long. True when this start waited."""
@@ -607,8 +779,14 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
     tell = tell or lx.notify
     if after_pid:
         wait_exit(after_pid)
+        # Auxiliary processes outlive the main PID. Give them time to exit without
+        # holding up the check that consumes the page's restart request.
+        phoenix = lx.load_conf(root).get("phoenix")
+        end = time.monotonic() + 20
+        while phoenix and lx.discord_running(phoenix) and time.monotonic() < end:
+            time.sleep(0.25)
     # (the other start may have written the launcher anew: this one goes on with that)
-    done = EXIT_RELAUNCH if not after_pid and _installing_elsewhere(paths) else 0
+    done = EXIT_RELAUNCH if not after_pid and installing_elsewhere(paths) else 0
     # (2: a check, or another start that only looks whether it is free, has it for a moment)
     with _update_lock(paths, timeout=10 if after_pid else 2) as acquired:
         if not acquired:
@@ -689,13 +867,21 @@ def _apply(paths, root, lx, s, run, now, tell):
         st.update(state="applying", attempts={"version": version, "count": n},
                   applying={"version": version, "build": build, "from": cur, "at": U.now_iso(now), "swapped": False})
         return n
+    ran = _trusted(root, lx, conf)
     tries = U.update_state(paths, begin)
     if not tries:   # without the record nobody could put the old one back
         _log(f"could not record the install of Cinder {build}: nothing was changed; trying again at the next start")
         return 0
     _log(f"installing Cinder {build} (from {cur}), try {tries} of {APPLY_TRIES}")
     shutil.copy2(os.path.join(root, "linux.json"), _backup(root))
-    shutil.rmtree(prev, ignore_errors=True)
+    try:
+        lx.take_apart(root, "app.prev")   # (a file of the user's in it is kept)
+    except OSError as e:
+        _log(f"Cinder {build} was not installed: {e.filename} is in the way ({e.strerror})")
+        with contextlib.suppress(OSError):
+            os.remove(_backup(root))
+        rolled_back(paths, version, discord, tries, f"{e.filename} is in the way", now)
+        return 0
     os.replace(app, prev)
     U.update_state(paths, lambda st: st["applying"].__setitem__("swapped", True))
     cmd = [sys.executable, os.path.join(bundle, "patcher", "linux.py"), "--install",
@@ -732,7 +918,9 @@ def _apply(paths, root, lx, s, run, now, tell):
             return EXIT_RELAUNCH
         with contextlib.suppress(OSError):
             os.remove(_backup(root))
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(lx, paths.stage(version))
+        if ran:
+            _on_trial(root, lx, version, build, cur)
         _log(f"Cinder {build} is installed (the previous one stays in {prev} until the next update)")
         tell(f"Cinder {version} is installed", s.get("notes") or "Discord starts with it now.")
         return EXIT_RELAUNCH
@@ -789,6 +977,10 @@ def _recover(paths, root, lx, now):
         return False
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
     if _superseded(paths, a.get("version"), recovering=True):
+        return True
+    if a.get("crashed") and a.get("from"):   # (take_back, cut short)
+        _previous_back(root, lx, a["from"])
+        _taken_back(paths, a.get("version"), discord_build(root, lx), a["from"], a["crashed"], time.time() if now is None else now)
         return True
     if os.path.isdir(prev) and (not os.path.isdir(app) or installed_build(root) != a.get("from")):
         _log("an install of Cinder was cut short: putting the previous release back")

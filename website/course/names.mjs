@@ -12,6 +12,8 @@ const FIELDS = {
   name: ['The name of your plugin, as people see it.', 'name: "|",'],
   description: ['One sentence that tells people what it does.', 'description: "|",'],
   authors: ['Who made it: a list with a name and an ID for each person.', 'authors: [{ name: "|", id: 0n }],'],
+  privacy: ['What people should know about their privacy before they switch it on.', 'privacy: [{ text: "|" }],'],
+  security: ['What people should know about their security before they switch it on.', 'security: [{ text: "|" }],'],
   settings: ['The settings that you made with definePluginSettings.', 'settings,|'],
   start: ['Runs when the plugin is switched on, and each time Discord starts.', 'start() {\n    |\n},'],
   stop: ['Runs when the plugin is switched off. Take away here what start has set up.', 'stop() {\n    |\n},'],

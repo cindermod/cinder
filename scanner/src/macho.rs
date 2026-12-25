@@ -271,7 +271,7 @@ pub(super) fn open(mut map: MmapMut, threads: usize) -> Result<Elf> {
     Ok(Elf {
         system: "osx-x64", map, loads, size_of_image: h.top, sections, text, rodata, rdata: rodata, got: (0, 0),
         funcs: OnceLock::from(funcs), rip: OnceLock::new(),
-        got_calls: OnceLock::from(GotCalls { sites: Vec::new(), targets: Vec::new(), ops: Vec::new() }),
+        got_calls: OnceLock::from(GotCalls::none()), got_index: OnceLock::new(), strings: Default::default(),
         pool: Pool::new(threads),
     })
 }

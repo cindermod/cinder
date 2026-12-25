@@ -19,7 +19,12 @@ SYSTEMS = {'windows': 'Windows', 'mac': 'macOS', 'linux': 'Linux'}
 def release():
     # Comes with the new home page. Without it nothing is released.
     file = HERE / 'components/release.json'
-    return json.loads(file.read_text(encoding='utf-8')) if file.is_file() else {'released': False}
+    if not file.is_file():
+        return {'released': False}
+    state = json.loads(file.read_text(encoding='utf-8'))
+    if not isinstance(state['systems'], list) or not set(state['systems']) <= SYSTEMS.keys():
+        raise ValueError(f'release.json: systems has to be a list with some of {", ".join(SYSTEMS)}')
+    return state
 
 
 def pages(out):
@@ -63,7 +68,8 @@ def write(public, generated, systems):
     (generated / 'pages.json').write_text(json.dumps(data, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
     # One address on each line. Search engines read this too, and the web server doesn't take .xml files.
     (public / 'sitemap.txt').write_text(''.join(f'{SITE}{address}\n' for address in listed), encoding='utf-8', newline='\n')
-    (public / 'robots.txt').write_text(f'User-agent: *\nDisallow: /admin\nDisallow: /api/\n\nSitemap: {SITE}/sitemap.txt\n',
+    # /admin is not in here: a search engine has to read that page to see that it should not be listed.
+    (public / 'robots.txt').write_text(f'User-agent: *\nDisallow: /api/\n\nSitemap: {SITE}/sitemap.txt\n',
                                        encoding='utf-8', newline='\n')
 
 
@@ -186,6 +192,8 @@ def check(output):
     if wrong or len(listed) != len(set(listed)):
         raise ValueError(f'sitemap.txt and the exported pages differ: {sorted(wrong) or "an address is there twice"}')
     robots = (output / 'robots.txt').read_text(encoding='utf-8')
-    for line in ('Disallow: /admin', 'Disallow: /api/', f'Sitemap: {SITE}/sitemap.txt'):
+    if '/admin' in robots:
+        raise ValueError('robots.txt: names /admin, so nobody can read its noindex')
+    for line in ('Disallow: /api/', f'Sitemap: {SITE}/sitemap.txt'):
         if not re.search(f'^{re.escape(line)}$', robots, re.M):
             raise ValueError(f'robots.txt: missing "{line}"')

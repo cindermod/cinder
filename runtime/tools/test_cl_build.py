@@ -21,11 +21,11 @@ inc = [a[2:] for a in args if a.startswith("/I")]
 # a file each: on Windows, of two that append to one file at once, one can lose its line
 with os.fdopen(tempfile.mkstemp(dir=os.environ["FAKE_CL_LOG"])[0], "w") as f:
     f.write(src + "\n")
-oom = os.environ.get("FAKE_CL_OOM", "")   # a file that marks "the next cl runs out of memory"
+oom = os.environ.get("FAKE_CL_OOM", "")   # a file that isn't there yet: the cl that makes it runs out of memory
 if oom:
-    try:
-        os.remove(oom)                        # atomic: of jobs running at once, one wins
-    except FileNotFoundError:
+    try:   # of jobs running at once, one makes it (on Windows two can delete or rename the same file, and both hear that it worked)
+        os.close(os.open(oom, os.O_CREAT | os.O_EXCL))
+    except FileExistsError:
         pass
     else:
         print(f"{src}: fatal error C1060: compiler is out of heap space")
@@ -337,9 +337,7 @@ def test_include_dirs():
 
 
 def test_out_of_memory_is_compiled_again_alone(tree, monkeypatch):
-    marker = tree.root.parent / "oom"
-    marker.write_text("")
-    monkeypatch.setenv("FAKE_CL_OOM", str(marker))
+    monkeypatch.setenv("FAKE_CL_OOM", str(tree.root.parent / "oom"))
     code, compiled = tree(dev=False)
     assert code == 0 and len(compiled) == 4 and set(compiled) == {"a.cpp", "b.cpp", "c.cpp"}
     assert objects(tree.root) == ["a.obj", "b.obj", "c.obj"]
@@ -352,7 +350,7 @@ def test_out_of_memory_twice_fails(tree, monkeypatch):
     run = cl_build.subprocess.run
 
     def always_oom(*args, **kw):
-        marker.write_text("")
+        marker.unlink(missing_ok=True)
         return run(*args, **kw)
     monkeypatch.setattr(cl_build.subprocess, "run", always_oom)
     code, _ = tree(dev=False, jobs=1)

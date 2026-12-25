@@ -46,7 +46,7 @@ HOSTED_DEADLINE = 20.0 if sys.platform == "win32" else 5.0
 MAX_INDEX_BYTES = 1 << 20
 MAX_MAP_BYTES = 16 << 20
 MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
-REFRESH_EVERY = 6 * 3600                # seconds between looks for a newer map (Linux: stale maps only)
+REFRESH_EVERY = 6 * 3600                # seconds between looks for a newer map
 OLDER_THAN_SCAN = 7 * 86400              # how much older than Cinder's own scan a build's first map may be
 REFRESH_DEADLINE = 60.0                 # that look runs in the background: it can wait for a slow server
 OFF = ("off", "none", "0")
@@ -189,7 +189,10 @@ def _write_atomic(path, data):
 
 # Revocations ship with the trusted client, never with the unsigned hosted index.
 # Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it.
-REVOKED_MAPS = frozenset()
+REVOKED_MAPS = frozenset({     # two maps with wrong functions
+    "bcd5756abb9c987be259454a6721c217e80f2a0ce5bace1e8398462fe7868640",   # ptb-linux-x64-2.0.101966
+    "eb8ff69aa184ada5af8eee15d03f8c7c71e14117069f389bf75ab00834c8b03d",   # canary-linux-x64-2.0.102033
+})
 # What a map's edits may be for, spelled exactly like this. "app-access" and "app-access-off" are missing on
 # purpose: only the user's own setting changes who Discord lets in.
 MAP_PATCHES = ("crash-reports-off", "krisp-host-check", "entry-loader")
@@ -700,7 +703,7 @@ def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None, have=
 
 
 def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, cache_dir=None,
-             files_hint=None, deadline=None, opener=None, have=None):
+             files_hint=None, deadline=None, opener=None, have=None, unread=None):
     """(map, where, why) for a map that loads and passes check_map (and `accept(map)`, if given, which
     raises MapError to refuse it), else (None, None, why); why lists each map refused on the way.
     That is the first one when $CINDER_MAP_URL names a map or a folder, else the best local one
@@ -710,7 +713,8 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     names) within `deadline` seconds. A hosted map that passes, and supersedes the local one if there
     is one, is written to cache_dir as map_name (so the next lookup finds it locally). A server that
     is down, slow or has no map leaves the local map in use, or without one only adds a line to why. files_hint: {file name: sha256} picks the map when the build
-    isn't known (Linux). have: the SHA-256 of a map file that isn't worth downloading again."""
+    isn't known (Linux). have: the SHA-256 of a map file that isn't worth downloading again.
+    unread: a list that gets the URL of each index or map that could not be downloaded whole."""
     why, best = [], None
     kind, base = map_source(env)
     for where in candidates(expect, dirs, env):
@@ -733,6 +737,8 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     try:
         offered = hosted_maps(base, expect, files_hint, deadline, opener, _sha256(best[1]) if best else have)
     except OSError as e:
+        if unread is not None:
+            unread.append(f"{base}/index.json")
         if not best:
             why.append(f"hosted maps: {e}")
         return local
@@ -741,6 +747,8 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     for url, raw, problem in offered:
         if raw is None:
             why.append(f"{url}: {problem}")
+            if unread is not None:
+                unread.append(url)
             continue
         try:
             m = json.loads(raw.decode("utf-8"))

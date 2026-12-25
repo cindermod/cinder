@@ -1,4 +1,4 @@
-#include "core/platform.h"
+#include "core/picked_file.h"
 #undef NDEBUG
 #include <cassert>
 #include <cstdio>
@@ -36,6 +36,25 @@ int main() {
     umask(0);
     std::string text;
     assert(plat::read_file(file, text) && text == "new");
+
+    // one that can't be read to its end is no short file, and what is no file can't be read
+    assert(!plat::read_file(dir, text) && !plat::read_file("/proc/self/mem", text) && !plat::read_file(root / "none", text));
+    // a file that is a link: it stays one, and the file it leads to is replaced, unless that isn't there
+    auto kept = std::filesystem::path(dir) / "kept.json", named = root / "datastore.json";
+    assert(plat::write_file_atomic(kept, "one") && !symlink(kept.c_str(), named.c_str()));
+    assert(plat::write_file_atomic(named, "two") && std::filesystem::is_symlink(named) && plat::read_file(kept, text) && text == "two");
+    assert(!unlink(kept.c_str()) && !plat::write_file_atomic(named, "three"));
+    assert(std::filesystem::is_symlink(named) && !std::filesystem::exists(kept));
+    // a file the user picked: a plain one (or a link to one) up to a size, and never one that is waited for
+    assert(read_picked_file(file, 3, text).empty() && text == "new");
+    auto picked = root / "picked";
+    assert(!symlink(file.c_str(), picked.c_str()) && read_picked_file(picked, 3, text).empty() && text == "new");
+    assert(!truncate(file.c_str(), (2 << 20) + 1));
+    assert(read_picked_file(file, 2 << 20, text) == "That file is larger than 2 MB, so it is not a settings backup." && text.empty());
+    assert(!unlink(picked.c_str()) && !mkfifo(picked.c_str(), 0600));
+    for (const auto& odd : {picked, root, std::filesystem::path("/dev/zero")})
+        assert(read_picked_file(odd, 3, text) == "That is not a plain file." && text.empty());
+    assert(read_picked_file(root / "none", 3, text) == "That file could not be read." && text.empty());
 
     // a link of the user's: followed when it leads to a private folder, whose mode stays as it is
     auto real = std::filesystem::path(dir) / "other disk", link = std::filesystem::path(dir) / "link";

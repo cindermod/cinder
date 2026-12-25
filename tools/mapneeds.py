@@ -44,7 +44,7 @@ LOSES = {
 # One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a.
 # Elements: ui/native_page.cpp native_page_init, what turns "native pages off" everywhere
 ELEMENTS = "ui_div ui_gap ui_items_center ui_child_div ui_child_str ui_child_any ui_div_into_any"
-WIDGETS = "ui_switch_new ui_switch_row ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
+WIDGETS = "ui_switch_new ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
 SWITCH_TEXTS = "ui_switch_label|ui_switch_inner_label ui_switch_description|ui_switch_inner_description"
 SIZES = "#ui_switch_size #ui_switch_inner #ui_switch_slot #ui_button_size #ui_button_slot #ui_select_size #ui_select_slot #ui_select_option_size"
 TEXT_FIELDS = ("ui_field_state_new ui_field_state_text ui_text_input_new ui_text_input_placeholder ui_child_text_input ui_entity_map_get "
@@ -60,9 +60,9 @@ NOTICES = "shown_notice_get shown_notice_set shown_notice_clear shown_notice_ren
 WIN = f"{ELEMENTS} ui_alloc_or_oom|rust_alloc #ui_style_box"           # flex and flex_col have stand-ins there
 LINUX = f"{ELEMENTS} ui_flex ui_flex_col #ui_style_box {SIZES}"        # a missing size turns every element off
 MAC = f"{ELEMENTS} ui_flex ui_flex_col rust_alloc #ui_style_box"
-WIN_WIDGETS = f"{WIDGETS} {SWITCH_TEXTS} ui_select_option_new {SIZES}"
-LINUX_WIDGETS = f"{WIDGETS} ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
-MAC_WIDGETS = f"{WIDGETS} ui_switch_inner_label ui_switch_inner_description ui_select_option_new {SIZES}"
+WIN_WIDGETS = f"{WIDGETS} ui_switch_row|ui_child_switch {SWITCH_TEXTS} ui_select_option_new {SIZES}"
+LINUX_WIDGETS = f"{WIDGETS} ui_switch_row ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
+MAC_WIDGETS = f"{WIDGETS} ui_switch_row ui_switch_inner_label ui_switch_inner_description ui_select_option_new {SIZES}"
 
 # {(platform, arch): {feature: needs}}: the systems that have a Cinder. No map of another one is looked at.
 NEEDS = {
@@ -71,14 +71,14 @@ NEEDS = {
         "base": "gateway_peek gateway_parse_a gateway_parse_b gateway_decode gateway_on_message gateway_decode_text gateway_poll "
                 "gateway_ws_next ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone rest_request rest_encode_body rest_future_poll "
                 "rest_future_drop text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs icon_names",
-        "settings": f"{ENTRY} settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
+        "settings": f"{ENTRY}|settings_page_dispatch_closure settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
         "pages": f"{WIN} {WIN_WIDGETS}",
         "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS} #ui_text_input_size",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
         "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
         "toasts": "toast_show theme_current smolstr_new",
-        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new smolstr_new",      # the last two: its button
+        "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new|global_banner_new smolstr_new",   # the last two: its button
         "modals": MODALS,
         "requests": REQUESTS,
         "events": EVENTS,
@@ -89,7 +89,11 @@ NEEDS = {
         "plugins": f"{LINUX_WIDGETS} {TEXT_FIELDS} #ui_field_set_value_vtable #ui_text_input_size",
         "version": f"ui_site_settings_footer {LINUX}",
         "text": "paint_line paint_svg #text_run_size",
+        "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "toasts": "toast_show theme_current smol_str_new",
         "modals": f"{MODALS} window_request_frame",
+        # routes build their request themselves there, so its future's size stands for rest_request
+        "requests": "rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size #rest_opts_size",
     },
     ("osx", "arm64"): {
         "settings": f"{ENTRY} settings_set_page settings_category_table settings_page_dispatch_table #settings_page_off",
@@ -105,21 +109,23 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"menu": "message_menu_item", "toasts": "toast_show", "notices": "shown_notice_get",
-                               "requests": "rest_request", "events": "gateway_ws_next"},
+NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
-# limits of the sizes are the runtime's own buffers (win_dims in ui/native_page.cpp).
+# limits of the sizes are the runtime's own buffers (win_dims and lx_dims in ui/native_page.cpp).
+WIDGET_SIZES = {
+    "ui_switch_size": range(1, 0x281), "ui_switch_inner": range(1, 0x201), "ui_switch_slot": range(1, 0x281),
+    "ui_button_size": range(1, 0x401), "ui_button_slot": range(1, 0x401),
+    "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
+}
 REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}
 WIN_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
 TAKES = {
-    ("win", "x64"): WIN_REQUEST_SIZES | {
+    ("win", "x64"): WIN_REQUEST_SIZES | WIDGET_SIZES | {
         "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
-        "ui_switch_size": range(1, 0x281), "ui_switch_inner": range(1, 0x201), "ui_switch_slot": range(1, 0x281),
-        "ui_button_size": range(1, 0x361), "ui_button_slot": range(1, 0x361),
-        "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
         "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
+    ("linux", "x64"): REQUEST_SIZES | WIDGET_SIZES,
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
@@ -127,10 +133,19 @@ TAKES = {
 # have it. After the change landed, python tools/version.py at that commit of main has to say the number that is here.
 SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            # an older Cinder takes every TextInput for 0x310 bytes
-                           ("ui_text_input_size", 0x328): "0.96.0"}}
+                           ("ui_text_input_size", 0x328): "0.96.0"}
+         # an older Cinder has room for a Button of 0x360 bytes, and turns its pages off for a larger one
+         | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)}}
+# The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
+SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
+                                  # the only design of the notice bar there: older Cinders' notices are red and without a button
+                                  "global_banner_new": "1.0.1",
+                                  # without ui_switch_row, an older Cinder turns its settings pages off
+                                  "ui_child_switch": "1.0.1"}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
-FITS = {("win", "x64"): (("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
-                         ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size"))}
+FITS = dict.fromkeys((("win", "x64"), ("linux", "x64")), (
+    ("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
+    ("ui_button_slot", 16, "ui_button_size"), ("ui_select_slot", 16, "ui_select_size")))
 # Needed, although the runtime doesn't ask for them yet: it uses fixed values on the Mac, which are wrong since 2.0.101989.
 AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_size #ws_message_tag"}
 
@@ -139,14 +154,18 @@ NICE = {
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
+    "look_avatar_new look_avatar_into_any look_pictures #look_avatar_size": "moving avatars and decorations: they stand still",
+    "look_name_new look_name_into_any #look_name_size": "Discord's fonts and effects on names: they have their colours only",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",
-    "#ui_element_id #ui_window_viewport #ui_scroll_handle scroll_handle_new": "long parts of pages don't scroll by themselves",
+    "#ui_element_id #ui_window_viewport": "long parts of pages don't scroll by themselves",
+    "#ui_scroll_handle scroll_handle_new": "scrollbars in Cinder's and plugins' windows",
     "#ui_button_variant #ui_button_scale #ui_button_icon": "buttons have text only, or one look",
     "#style_text_white_space #style_text_font_weight #style_text_font_size #style_text_color #style_padding #style_margin #style_size "
     "#style_max_size #style_min_size #style_background #style_corner_radii #style_justify_content #style_align_items #style_mouse_cursor "
     "#style_overflow #style_position #style_inset #style_cursor_pointing_hand #style_flex_grow #style_flex_shrink #style_flex_basis "
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
+    "settings_page_subnav": "two of Discord's own entries show under Cinder's Themes page",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":
@@ -157,6 +176,9 @@ NICE = {
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",
     "#request_frame_force": "pages redraw a little late on Linux",
+    "ui_task_post #ui_task_run #ui_task_location #ui_task_time": "toasts, windows and redraws wait for Discord's next frame on Linux",
+    "app_update_end #app_pending_updates": "toasts and redraws come a little late on Wayland",
+    "#a11y_label #a11y_role": "on Linux, the names of plugins' buttons for screen readers",
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
@@ -188,11 +210,26 @@ def _hex(value):
     return hex(value) if type(value) is int else repr(value)[:40]
 
 
+def _has(m, name):
+    part = m.get("symbols")
+    return isinstance(part, dict) and part.get(name) is not None
+
+
+def _too_new(m, name, since, value=None):
+    """What is wrong when Cinders that m is for don't know this value of a field, or this symbol; else None."""
+    least, kind, it = m.get("cinder_min"), "a field: " if value else "", value or "it"
+    if since is None:
+        return f"{name} ({kind}no released Cinder takes {it} yet)"
+    if _version(least) is None or _version(least) < _version(since):
+        return f"{name} ({kind}only Cinder {since} and later take {it}, and the map's cinder_min is {str(least)[:20]})"
+    return None
+
+
 def _wrong(m, name):
     """None when m has the name, and a value the runtime takes; else how to say what is wrong with it."""
     if not name.startswith("#"):
-        part = m.get("symbols")
-        return None if isinstance(part, dict) and part.get(name) is not None else name
+        since = SINCE_SYMBOL.get(_where(m)[0], {})
+        return name if not _has(m, name) else _too_new(m, name, since[name]) if name in since else None
     name = name[1:]
     value, system = _value(m, name), _where(m)[0]
     if value is None:
@@ -204,11 +241,9 @@ def _wrong(m, name):
         return f"{name} (a field: the runtime doesn't take {_hex(value)}" + ("" if isinstance(takes, range) else
                                                                            f", it knows {' and '.join(map(hex, takes))}") + ")"
     if type(value) is int and (name, value) in SINCE.get(system, {}):
-        since, least = SINCE[system][name, value], m.get("cinder_min")
-        if since is None:
-            return f"{name} (a field: no released Cinder takes {_hex(value)} yet)"
-        if _version(least) is None or _version(least) < _version(since):
-            return f"{name} (a field: only Cinder {since} and later take {_hex(value)}, and the map's cinder_min is {str(least)[:20]})"
+        said = _too_new(m, name, SINCE[system][name, value], _hex(value))
+        if said:
+            return said
     for part, more, whole in FITS.get(system, ()):
         size = _value(m, whole)
         if part == name and type(size) is int and value + more > size:
@@ -217,14 +252,16 @@ def _wrong(m, name):
 
 
 def lacks(m, needs):
-    """The needs that m doesn't meet, as names. Of alternatives, the one the least is missing of (the first of equals)."""
+    """The needs that m doesn't meet, as names. Of alternatives, the one the least is missing of; of equals one that m
+    has and can't use, then the first."""
     out = []
     for need in needs.split():
         only_with, _, need = need.rpartition("?")
         if only_with and _wrong(m, only_with):
             continue
-        ways = [[w for w in (_wrong(m, n) for n in way.split("+")) if w] for way in need.split("|")]
-        out += [w for w in min(ways, key=len) if w not in out]
+        ways = [([w for w in (_wrong(m, n) for n in way.split("+")) if w], all(_has(m, n) for n in way.split("+")))
+                for way in need.split("|")]
+        out += [w for w in min(ways, key=lambda way: (len(way[0]), not way[1]))[0] if w not in out]
     return out
 
 

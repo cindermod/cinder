@@ -9,10 +9,12 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <algorithm>
 #include "core/flux_slices.h"
+#include "core/js_native.h"
 extern "C" {
 #include "quickjs.h"
 }
@@ -243,6 +245,16 @@ int main(int argc, char** argv) {
     expect("js_on_stack through native frames (Array.map, Reflect.apply)", js("String([1].map(() => Reflect.apply(__onStack, null, []))[0])"), "true");
     expect("js_on_stack in a module", eval_module(ctx, "plugins/smokeOnStack/index.js", "if (!__onStack()) throw new Error(\"not on the stack\");\n"), "");
     expect("js_on_stack after the calls returned", js_on_stack(ctx) ? "true" : "false", "false");
+    // core/js_native.h: a C++ exception in one of Cinder's functions is an error in JavaScript, and Discord goes on.
+    {
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSCFunction* throws = [](JSContext*, JSValueConst, int, JSValueConst*) -> JSValue { throw std::length_error("smoke"); };
+        JSCFunction* adds = [](JSContext* c, JSValueConst, int argc, JSValueConst*) -> JSValue { return JS_NewInt32(c, argc + 40); };
+        JS_SetPropertyStr(ctx, g, "__adds", js_native(ctx, adds, "adds", 0));
+        JS_SetPropertyStr(ctx, g, "__throws", js_native(ctx, throws, "throws", 0));
+        JS_FreeValue(ctx, g);
+    }
+    expect("an exception in a native is caught in JavaScript", js("(() => { try { return __throws(); } catch (e) { return e.name + ' ' + __adds(1, 2); } })()"), "Error 42");
     printf("time budget interrupt: %s\n", interrupt_failed ? "FAILED" : "owner and busy plugins reset");
     failed += interrupt_failed;
     // READY handed over in slices (core/flux_slices.h, as core/js.cpp's JS thread does it) in this
@@ -320,6 +332,41 @@ int main(int argc, char** argv) {
         if (longest * 3 > whole) { slices_failed++; printf("FAIL slices: a call took %.1f ms\n", longest); }
     }
     failed += slices_failed;
+
+    // The message menu (core/js.cpp js_message_menu) with every plugin on: one call for all of them gives what asking each
+    // one gave, and one whose patch never ends is cut off by the time budget and loses only its own items.
+    int menu_failed = 0;
+    {
+        auto menu_check = [&](const char* what, const std::string& got, const char* want) {
+            if (got != want) { menu_failed++; printf("FAIL message menu: %s: got %s, want %s\n", what, got.c_str(), want); }
+        };
+        js("__native.log = () => {}; __native.pluginEnabled = n => n !== \"SmokeLooper\"; __cinder.sync(); __cinder.tick();"
+           "globalThis.menuText = JSON.stringify({ id: \"100000000000000001\", channel_id: \"200000000000000001\", content: \"hello \".repeat(50), author: { id: \"300000000000000001\", username: \"alice\" }, embeds: [], attachments: [] });"
+           "globalThis.menuNames = __cinder.plugins.map(p => p.name);"
+           "globalThis.menuEach = () => \"[\" + menuNames.map(n => [n, __cinder.messageMenu(n, menuText)]).filter(m => m[1]).map(m => JSON.stringify({ plugin: m[0], ...JSON.parse(m[1]) })).join() + \"]\"");
+        menu_check("all at once as one by one", js("String(menuEach() === __cinder.messageMenus(menuText))"), "true");
+        auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; i++) js("menuNames.forEach(n => __cinder.messageMenu(n, menuText))");
+        auto t1 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; i++) js("__cinder.messageMenus(menuText)");
+        auto t2 = std::chrono::steady_clock::now();
+        printf("message menu: %s of %s plugins have items; asked one by one %.2f ms, in one call %.2f ms\n",
+               js("JSON.parse(__cinder.messageMenus(menuText)).length").c_str(), js("menuNames.length").c_str(),
+               std::chrono::duration<double, std::milli>(t1 - t0).count() / 20, std::chrono::duration<double, std::milli>(t2 - t1).count() / 20);
+        const std::string rest = js("menuEach()");
+        std::string err = eval_module(ctx, "plugins/smokeMenu/index.js",
+            "import definePlugin from \"@utils/types\";\n"
+            "export default definePlugin({ name: \"SmokeMenu\", description: \"\", authors: [], contextMenus: { message() { for (;;) {} } } });\n");
+        if (!err.empty()) { menu_failed++; printf("FAIL message menu: the test plugin: %s\n", err.c_str()); }
+        js("__cinder.sync()");
+        g_deadline_ms = now_ms() + 300;
+        std::string cut = js("__cinder.messageMenus(menuText)");
+        g_deadline_ms = 0;
+        menu_check("a patch that never ends is cut off", cut.rfind("!", 0) == 0 ? "cut off" : cut, "cut off");
+        js("__cinder.afterInterrupt()");
+        menu_check("the others keep their items", js("__cinder.messageMenusRest(menuText)") == rest ? "all" : "not all", "all");
+    }
+    failed += menu_failed;
 
     // cinder.js failing (core/js.cpp js_off): its context is freed, with what it made before it
     // threw, and the GC leaves the runtime nearly empty. Here the runtime is freed too: QuickJS

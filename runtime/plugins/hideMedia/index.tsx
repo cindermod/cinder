@@ -107,6 +107,10 @@ export default definePlugin({
     description: "Hide attachments and embeds for individual messages via hover button",
     tags: ["Chat", "Appearance"],
     authors: [Devs.Ven, Devs.c0nnorgg],
+    privacy: [
+        { text: "Keeps a list of the messages whose media you hid on this computer." },
+    ],
+    security: [],
     requires: ["gateway.rewrite", "http.response"],
 
     contextMenus: {

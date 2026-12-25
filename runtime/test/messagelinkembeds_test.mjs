@@ -374,11 +374,11 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     check("and the link that waited isn't asked for", asked().length, 1);
     gw("MESSAGE_DELETE_BULK", { channel_id: GEN });   // never seen, but must not break the store
 
-    // The store keeps the newest 100 messages of a chat: older ones that are still drawn can be deleted too.
+    // The store keeps the newest 500 messages of the open chat: older ones that are still drawn can be deleted too.
     const BUSY = "100000000000000013";
     gw("CHANNEL_CREATE", { id: BUSY, type: 0, name: "busy", guild_id: G });
     let newest = 440000000000000000n;
-    const evict = () => { for (let i = 0; i < 101; i++) gw("MESSAGE_CREATE", msg(String(newest++), BUSY, "newer")); };
+    const evict = () => { for (let i = 0; i < 501; i++) gw("MESSAGE_CREATE", msg(String(newest++), BUSY, "newer")); };
     let source = 410000000000000000n;
     for (const [how, gone] of [["one by one", ms => ms.forEach(remove)], ["at once", ms => gw("MESSAGE_DELETE_BULK", { channel_id: BUSY, ids: ms.map(m => m.id) })]]) {
         await again();

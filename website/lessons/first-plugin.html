@@ -16,7 +16,7 @@ node runtime/test/wave_test.mjs</code></pre>
   <li><code>runtime/test/wave_test.mjs</code> runs the plugin through the same Cinder JavaScript that the client loads.</li>
 </ul>
 <h2>3. Replace the plugin</h2>
-<p>Replace the entire contents of the first file with the code below. Keep the example author for local experiments. Use your own name and numeric Discord ID before contributing.</p>
+<p>Replace the entire contents of the first file with the code below. Keep the example author for local experiments. Use your own name before contributing. Your Discord ID is optional and public: leave <code>0n</code>, or leave <code>id</code> out.</p>
 @@file:plugins/wave/index.ts@@
 <p><code>definePluginSettings</code> defines one text field. Each time the send hook runs, it reads <code>settings.store.wave</code>, so a changed preference takes effect on the next message. The first hook argument is a channel ID. The underscore tells readers we’re ignoring it.</p>
 <p>The hook edits the existing message object. <code>replaceAll</code> matches the literal characters anywhere, including inside another word. That trade-off keeps the first example small.</p>

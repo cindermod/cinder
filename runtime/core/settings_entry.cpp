@@ -9,7 +9,8 @@
 //   - page_visible: the borrowed pages are visible,
 //   - category header and page titles: Cinder's names; icon table: Cinder's icons,
 //   - body dispatcher: the borrowed pages get an empty body (the jump-table entries point at the
-//     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself.
+//     case Phoenix uses for pages drawn elsewhere), and Cinder draws the page itself,
+//   - sub-entries (newer builds list a page's sections under it): none for the borrowed pages.
 // Accounts that already see the real pages (staff, or a build that shows them) get Cinder's pages
 // in their place too, or Cinder would have no settings UI there (one can be kept: the Cinder
 // setting keepStaffPage). Everything stays off unless every piece is found. See
@@ -55,9 +56,15 @@ Visible g_visible = nullptr;
 Title g_title = nullptr;
 Header g_header = nullptr;
 PageChanged g_changed = nullptr;
+// settings_page_subnav: (out Option<sub-entries>*, host state, page, window, cx) -> out
+using Subnav = void* (*)(void* out, void* state, uint8_t page, void* window, void* cx);
+Subnav g_subnav = nullptr;
 // host::section: (out AnyElement*, host_state, data, vtable, window, cx) -> out
 using Dispatch = void* (*)(void* out, uint8_t* state, void* data, void* vt, void* window, void* cx);
 Dispatch g_dispatch = nullptr;
+// The same as a closure (Linux, and Windows from 2.0.102180 on): (out, id, &{state, data, vtable, window, cx}) -> out
+using DispatchClosure = void* (*)(void* out, uint32_t id, void** caps);
+DispatchClosure g_dispatch_closure = nullptr;
 
 const uint8_t* g_category = nullptr;    // the borrowed category's table entry
 uint8_t g_pages[kMaxPages] = {};        // its pages, in sidebar order
@@ -67,6 +74,7 @@ int32_t* g_jump = nullptr;              // body dispatcher's jump table (rel32 e
 int32_t g_jump_old[kMaxPages] = {};
 int32_t g_jump_empty = 0;
 
+bool g_body = false;                    // the hook that draws the pages is in
 std::atomic<bool> g_active{false};      // all hooks in place; until then every hook passes through
 std::atomic<int> g_mode{0};             // 0 = not known yet, 1 = Cinder pages (decided on first use)
 std::atomic<int> g_shown{-1};           // Cinder page index on screen, -1 = none
@@ -223,6 +231,12 @@ void* hook_title(uint8_t* out, uint8_t page) {
     return out;
 }
 
+// The entries Phoenix lists under a page in the sidebar. The borrowed Developer Options page has two of its own,
+// "Overrides" and "Logging", which would stand under Cinder's Themes and lead nowhere.
+void* hook_subnav(void* out, void* state, uint8_t page, void* window, void* cx) {
+    return g_subnav(out, state, settings_subnav_page(ours() && index_of(page) >= 0, page), window, cx);
+}
+
 // out: {u32 kind, SmolStr text @ +8}; kind 2 is what Phoenix uses for this category.
 uint8_t* hook_header(uint8_t* out, const uint8_t* category) {
     if (category != g_category || !ours()) return g_header(out, category);
@@ -269,18 +283,28 @@ void* hook_dispatch(void* out, uint8_t* state, void* data, void* vt, void* windo
     }
     return g_dispatch(out, state, data, vt, window, cx);
 }
-#else
-// Linux: the dispatcher is a closure, (out, id, &{state, data, vtable, window, cx}).
-using DispatchLx = void* (*)(void* out, uint32_t id, void** caps);
-DispatchLx g_dispatch_lx = nullptr;
-void* hook_dispatch(void* out, uint32_t id, void** caps) {
+#endif
+void* hook_dispatch_closure(void* out, uint32_t id, void** caps) {
     if (ours() && native_page_widgets()) {
         int i = index_of(((uint8_t*)caps[0])[g_page_off]);
         if (i >= 0 && native_page_build(i, out, caps[3], caps[4])) return out;
     }
-    return g_dispatch_lx(out, id, caps);
+    return g_dispatch_closure(out, id, caps);
 }
+
+// The body dispatcher, and whether it is the closure. On Windows the two forms have a name each, and a map has
+// the one whose arguments the patcher has proven. So a Cinder that only knows the other form finds nothing,
+// instead of reading the page from a number.
+const uint8_t* dispatcher(bool* closure) {
+#ifdef _WIN32
+    const uint8_t* f = cinder_symbol_opt("settings_page_dispatch_closure");
+    *closure = f && !cinder_symbol_opt("settings_page_dispatch");
+    return *closure ? f : cinder_symbol("settings_page_dispatch");
+#else
+    *closure = true;
+    return cinder_symbol("settings_page_dispatch");
 #endif
+}
 
 #ifdef _WIN32
 // `mov byte ptr [rcx + disp32], dl` in set_page gives the page offset; `cmp cl, byte ptr
@@ -355,9 +379,7 @@ bool find_category(const uint8_t* table) {
 // Body dispatcher: `movzx eax, byte ptr [r + PAGE_OFF]`, `lea rcx, [rip + table]`, `movsxd`.
 // Page 1 (Account) is drawn elsewhere, so its case only returns an Empty element:
 // `mov rcx, [rbp + out]; call Empty; nop; jmp merge`. Borrowed pages are pointed at that case.
-bool find_jump_table() {
-    const uint8_t* f = cinder_symbol("settings_page_dispatch");
-    if (!f) return false;
+bool find_jump_table(const uint8_t* f) {
     for (int i = 0; i < 0x2000; i++) {
         if (f[i] != 0x0F || f[i + 1] != 0xB6) continue;
         uint32_t d;
@@ -398,7 +420,7 @@ bool find_jump_table() {
 // Linux: the patcher reads the layout with a disassembler and passes it as fields (see
 // _linux_settings in patcher/phxpatch.py). The jump table is only patched if every one of its 31
 // entries lands inside the dispatcher.
-bool layout_from_fields() {
+bool layout_from_fields(const uint8_t* lo) {
     int64_t page = cinder_field("settings_page_off", -1), prev = cinder_field("settings_prev_off", -1);
     int64_t table = cinder_field("settings_category_table", -1), jump = cinder_field("settings_jump_table", -1);
     if (page <= 0 || page > 0x10000 || prev <= 0 || prev > 0x10000 || table <= 0 || jump <= 0) return false;
@@ -407,8 +429,6 @@ bool layout_from_fields() {
     uint8_t* exe = cinder_exe_base();
     if (!find_category(exe + table)) return false;
     g_jump = (int32_t*)(exe + jump);
-    const uint8_t* lo = cinder_symbol("settings_page_dispatch");
-    if (!lo) return false;
     const uint8_t* hi = lo + 0x10000;
     for (int p = 0; p < 31; p++) {
         const uint8_t* t = (const uint8_t*)g_jump + g_jump[p];
@@ -425,17 +445,24 @@ bool layout_from_fields() {
 
 void settings_entry_install() {
     static const char* const kSyms[] = {"settings_page_changed", "settings_page_title", "settings_page_visible",
-                                        "settings_category_header", "settings_page_icons", "settings_page_dispatch"};
+                                        "settings_category_header", "settings_page_icons"};
     for (const char* s : kSyms)
         if (!cinder_symbol(s)) { vp_log("settings entry: %s missing, no Cinder category", s); return; }
+    bool closure = false;
+    const uint8_t* dispatch = dispatcher(&closure);
+    if (!dispatch) { vp_log("settings entry: settings_page_dispatch missing, no Cinder category"); return; }
 #ifdef _WIN32
-    bool layout = decode_offsets() && find_category(category_table()) && find_jump_table();
+    bool layout = decode_offsets() && find_category(category_table()) && find_jump_table(dispatch);
 #else
-    bool layout = layout_from_fields();
+    bool layout = layout_from_fields(dispatch);
 #endif
     if (!layout) {
         vp_log("settings entry: layout not recognised (page %#x, prev %#x, %d pages, table %p), no Cinder category",
                g_page_off, g_prev_off, g_npages, (void*)g_jump);
+        return;
+    }
+    if (!settings_pages_drawn(g_jump, g_pages, g_npages)) {
+        vp_log("settings entry: this Discord draws the borrowed pages somewhere else, no Cinder category");
         return;
     }
     // All or nothing: the hooks pass through until g_active is set.
@@ -447,13 +474,22 @@ void settings_entry_install() {
         vp_log("settings entry: a hook failed, no Cinder category");
         return;
     }
+    const char* name = "settings_page_dispatch";
+    void* detour = (void*)&hook_dispatch_closure;
+    void** orig = (void**)&g_dispatch_closure;
 #ifdef _WIN32
-    void** dispatch_orig = (void**)&g_dispatch;
-#else
-    void** dispatch_orig = (void**)&g_dispatch_lx;
+    if (closure) {
+        name = "settings_page_dispatch_closure";
+    } else {
+        detour = (void*)&hook_dispatch;
+        orig = (void**)&g_dispatch;
+    }
 #endif
-    if (native_page_init(cinder_exe_base()) &&
-        !cinder_hook("settings_page_dispatch", (void*)&hook_dispatch, dispatch_orig))
+    if (native_page_init(cinder_exe_base()) && !(g_body = cinder_hook(name, detour, orig)))
         vp_log("settings entry: body hook failed, Cinder pages stay empty");
+    // Older builds have no sub-entries, and no such function. Without the hook the page works all the same.
+    if (cinder_symbol_opt("settings_page_subnav") && !cinder_hook("settings_page_subnav", (void*)&hook_subnav, (void**)&g_subnav))
+        vp_log("settings entry: sub-entries hook failed, Discord's own show under Cinder's page");
     g_active = true;
 }
+bool settings_entry_on() { return g_active && g_body && native_page_widgets(); }

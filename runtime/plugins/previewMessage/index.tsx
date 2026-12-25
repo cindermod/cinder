@@ -54,7 +54,10 @@ export default definePlugin({
     description: "Lets you preview your message before sending it.",
     tags: ["Chat", "Utility"],
     authors: [Devs.Aria],
-    requires: ["gateway.inject"],
+    requires: ["gateway.inject", "composer.text"],
+    uses: ["image.paint"],
+    privacy: [],
+    security: [],
 
     chatBarButton: {
         icon: PreviewIcon,

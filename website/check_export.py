@@ -7,6 +7,7 @@ import sys
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
+import build
 import seo
 
 HERE = Path(__file__).resolve().parent
@@ -81,6 +82,22 @@ def check_names(page, text, names):
         raise ValueError(f'{page}: contains the plugin author name {found[1]}')
 
 
+def check_ids(page, text, ids):
+    # Authors may put their Discord id into a plugin, for the app. The site only names people.
+    if any(number in ids for number in re.findall(r'\d{17,20}', text)):
+        raise ValueError(f'{page}: contains the Discord id of a plugin author')
+
+
+def check_discord_ids():
+    ids = build.discord_ids()
+    if not ids:
+        raise ValueError('No author ids in the source: check build.discord_ids')
+    for folder in (OUTPUT, HERE / 'generated'):
+        for page in folder.rglob('*'):
+            if page.suffix in ('.html', '.txt', '.json', '.js', '.css', '.svg', '.xml', '.map'):
+                check_ids(page.name, page.read_text(encoding='utf-8'), ids)
+
+
 def check_authors():
     names = set(json.loads((HERE / 'generated/authors.json').read_text(encoding='utf-8')).values())
     # The team introduces itself on the About page, and the project's own name is everywhere.
@@ -110,17 +127,6 @@ def check_release(page, text, release):
         raise ValueError(f'{page}: still says "{old[0]}" after the release')
     if release['released'] and page in ('index.html', 'install.html') and offered != names:
         raise ValueError(f'{page}: offers {offered}, not {names}')
-
-
-def check_ids():
-    # The names and Discord IDs of Cinder's authors are for the plugins. No page needs one.
-    known = (REPO / 'runtime/js/@utils/constants.js').read_text(encoding='utf-8')
-    ids = re.findall(r'\bid: (\d{15,})n', known)
-    if not ids:
-        raise ValueError('No IDs found in @utils/constants.js')
-    for file in OUTPUT.rglob('*'):
-        if file.suffix in ('.html', '.js', '.txt') and any(one in file.read_text(encoding='utf-8') for one in ids):
-            raise ValueError(f'{file.name}: contains the Discord ID of an author')
 
 
 # Steps and commands that only people with that system need. The pages for developers have the ones to build it from source.
@@ -171,7 +177,7 @@ def check_preview(preview=False):
     if f"/{RELEASE['version']}/" not in RELEASE['installer']:
         raise ValueError('release.json: the installer has another version')
     check_authors()
-    check_ids()
+    check_discord_ids()
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()

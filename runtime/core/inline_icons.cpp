@@ -23,6 +23,7 @@
 //     (capacity at +0x30: < 2 = inline, length = capacity; else +0x20 ptr, +0x28 len).
 //   LineLayout (Arc + 0x10): +0x08 runs ptr, +0x10 runs len (0x20 each: +0x08 glyphs ptr, +0x10 len),
 //     +0x20 font size, +0x24 width. Glyph (0x18): +0 x f32, +8 byte index usize.
+#include "core/features.h"
 #include "core/session_marker.h"
 #include "core/image_policy.h"
 #include "core/inline_icons.h"
@@ -176,6 +177,7 @@ struct ImgSlot {
     image_policy::FetchState fetch;
     uint8_t* arc = nullptr;
     uint8_t* pixels = nullptr;
+    bool solid = false;   // nothing shows through its disc
 };
 ImgSlot g_imgs[kSlots];
 std::atomic<bool> g_have_images{false};
@@ -403,6 +405,9 @@ bool g_line_colours = false;   // every painted line, rich text spans too, passe
 
 #ifdef __linux__
 bool inline_line_colours() { return g_line_colours; }
+bool inline_pictures_on() { cinder_feature_none(); return g_paint_image != nullptr; }   // (no decoder yet: inline_icons_init)
+#else
+bool inline_pictures_on() { return g_paint_image || (cinder_symbol_opt("paint_image"), false); }   // (names it for core/features.h)
 #endif
 
 bool inline_icons_init(uint8_t* exe) {
@@ -419,7 +424,11 @@ bool inline_icons_init(uint8_t* exe) {
 #endif
     g_paint = (PaintSvg)p;
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
+#ifdef __linux__
+    uint8_t* pi = nullptr;   // the map may have paint_image (platform/linux/grey_images.cpp), but there is no decoder yet
+#else
     uint8_t* pi = cinder_symbol_opt("paint_image");
+#endif
     g_ri_shift = cinder_field_opt("render_image_shift", -1);
     if (g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8) {
         vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
@@ -501,6 +510,35 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
     if (tip_slot >= 0) selector(m, tip_slot);
     m += "\xE2\x80\x89";             // THIN SPACE
     return m;
+}
+
+bool inline_icons_spoken(std::string& text) {
+    std::string out;
+    size_t kept = 0;   // up to here the text is in out
+    const auto* t = (const uint8_t*)text.data();
+    const size_t n = text.size();
+    for (size_t i = 0; i + 7 <= n; i++) {
+        size_t len;
+        bool img, fit, room;
+        int tip;
+        uint32_t generation;
+        if (marker_at(t, n, i, &len, &img, &fit, &tip, &room, &generation) < 0) continue;
+        out.append(text, kept, i - kept);
+        if (tip >= 0 && tip < g_tip_count.load(std::memory_order_acquire)) {
+            const std::string& name = *g_tips[tip];
+            size_t fits = (std::min)(name.size(), len - 2);   // two spaces and the name in the marker's place
+            while (fits < name.size() && fits && ((uint8_t)name[fits] & 0xC0) == 0x80) fits--;   // a whole character
+            if (!out.empty() && out.back() != ' ') out += ' ';
+            out.append(name, 0, fits);
+            if (fits && i + len < n && t[i + len] != ' ') out += ' ';
+        }
+        kept = i + len;
+        i = kept - 1;
+    }
+    if (!kept) return false;
+    out.append(text, kept, n - kept);
+    text = std::move(out);
+    return true;
 }
 
 namespace {
@@ -671,8 +709,10 @@ bool span_text(const uint8_t* layout, const uint8_t** t, size_t* n) {
 const uint8_t* line_runs(const uint8_t* a) {
     const uint8_t* t = *(const uint8_t* const*)(a + 0x48);
     size_t n = *(const size_t*)(a + 0x50);
+    const float* line = *(const float* const*)(a + 0x00);
+    const float* origin = n && line && !g_span ? *(const float* const*)(a + 0x30) : nullptr;
     if (n == 0 && (!g_span || !span_text(*(const uint8_t* const*)(a + 0x08), &t, &n))) return nullptr;
-    return render_line_runs(t, n, *(const uint8_t* const*)(a + 0x10), *(const size_t*)(a + 0x18));
+    return render_line_runs(t, n, *(const uint8_t* const*)(a + 0x10), *(const size_t*)(a + 0x18), origin, line ? *line : 0);
 }
 
 bool g_line_icons = false;   // what drawing icons in a line needs was found
@@ -823,9 +863,9 @@ namespace {
 
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
 // and builds the RenderImage. Worker thread.
-uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels) {
+uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels, bool& solid) {
 #ifndef _WIN32
-    (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
+    (void)solid; (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
     return nullptr;   // no image decoder on Linux yet (Windows uses WIC)
 #else
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -890,6 +930,7 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         *(uint64_t*)(fm + 0x20) = 0x10d01;
         *(uint64_t*)(fm + 0x28) = 1ull << 32;
         pixels = px;
+        solid = image_policy::solid_disc(px, tw, th);
         arc = a;
     } while (false);
     if (cv) cv->Release();
@@ -942,13 +983,15 @@ void start_downloads() {
         const uint32_t generation = next.generation;
         cinder_fetch_no_redirect("GET", next.url, {}, "", [slot, generation, mw, mh](FetchResult r) {
             uint8_t* pixels = nullptr;
+            bool solid = false;
             uint64_t id = (1ull << 40) + generation;
             auto* arc = r.status >= 200 && r.status < 300 && !r.body.empty()
-                ? decode_image(r.body, mw, mh, id, pixels) : nullptr;
+                ? decode_image(r.body, mw, mh, id, pixels, solid) : nullptr;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 auto& m = g_imgs[slot];   // loading slots cannot be evicted
                 m.pixels = pixels;
+                m.solid = solid;
                 m.arc = arc;
                 m.fetch.finish(arc != nullptr, r.status);
                 g_downloads.done();
@@ -983,6 +1026,14 @@ bool inline_image_ready(const std::string& url, float w, float h, float radius) 
     const std::string key = image_key(url, w, h, radius);
     std::lock_guard<std::mutex> lk(g_mu);
     for (const auto& m : g_imgs) if (m.key == key) return m.arc != nullptr;
+    return false;
+}
+
+bool inline_image_solid(const std::string& url, float w, float h, float radius) {
+    if (!image_ok(url, w, h, radius)) return false;
+    const std::string key = image_key(url, w, h, radius);
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const auto& m : g_imgs) if (m.key == key) return m.arc && m.solid;
     return false;
 }
 

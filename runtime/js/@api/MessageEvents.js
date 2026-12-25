@@ -284,12 +284,12 @@ const toast = (m, kind) => { try { N.toast?.(m, kind); } catch { } };
 
 function notSent(o, why) {
     console.warn(`[MessageEvents] ${o} ${why} at Enter; not sent, as ${o} protects ${C.protects(o)}`);
-    toast(`Not sent: ${o} (protects ${C.protects(o)}) ${why}. Try again.`, "failure");
+    toast(`Not sent: ${C.shownName(o)} (protects ${C.protects(o)}) ${why}. Try again.`, "failure");
     return "CANCEL";
 }
 // (the note a cancel on the request gets: js/cinder.js httpStep)
 function cancelledAtEnter(o) {
-    if (o) toast(`Not sent: ${o} cancelled it. Try again.`, "failure");
+    if (o) toast(`Not sent: ${C.shownName(o)} cancelled it. Try again.`, "failure");
     return "CANCEL";
 }
 
@@ -540,7 +540,7 @@ function preSend(text, channelId) {
             if (gone) {
                 const o = slowest(w);
                 console.warn(`[MessageEvents] the check at Enter was cut off${o ? ` in ${o}` : ""}; checked again`);
-                toast(`${o ?? "A plugin"} took too long to check the message. Checking it again.`, "failure");
+                toast(`${o ? C.shownName(o) : "A plugin"} took too long to check the message. Checking it again.`, "failure");
             }
             // through: this Enter sends it (however long after), unless a listener that ran was
             // switched off (or off and on) since: then a fresh run below, and its note says so
@@ -573,7 +573,7 @@ C.preSendAtEnterStuck = () => {
     if (C.protects(o)) notSent(o, "took too long");
     else {
         console.warn(`[MessageEvents] ${o} took too long at Enter; not sent, as not every check may have run`);
-        toast(`Not sent: ${o} took too long. Try again.`, "failure");
+        toast(`Not sent: ${C.shownName(o)} took too long. Try again.`, "failure");
     }
     return true;
 };
