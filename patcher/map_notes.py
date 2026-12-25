@@ -58,6 +58,9 @@ FIELDS = {
     "composer_plus_bounds": "chat pane view: offset of the Rc cell with the '+' button's bounds",
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",
+    "a11y_label": "gpui's element: its name for screen readers (aria_label, a SharedString)",
+    "a11y_role": "gpui's element: its role for screen readers (0xff none)",
+    "a11y_node_role": "accesskit's Node: its role",
     "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
     "ui_task_run": "a task for the UI thread (async-task): offset of 'run' in its vtable",
     "ui_task_location": "a task for the UI thread: offset of its source Location",
