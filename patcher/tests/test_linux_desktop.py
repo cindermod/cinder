@@ -284,6 +284,22 @@ def test_who_had_the_links_gets_them_back(h, desktop_id):
     assert ld.default_handler() == OTHER and "Cinder" not in mimeapps(h) and "firefox.desktop" in mimeapps(h)
 
 
+@pytest.mark.parametrize("again", ["install", "links on"])
+@pytest.mark.parametrize("desktop_id", [DISCORD, "none"])
+def test_who_had_the_links_gets_them_back_after_discord_wrote_its_own_handler(h, desktop_id, again):
+    mimeapps(h, f"[Default Applications]\nx-scheme-handler/discord={OTHER}\n")
+    install(h, desktop_id, links="on")
+    t.write(os.path.join(linux.apps_dir(), f"{DISCORD}.url-handler.desktop"), "[Desktop Entry]\nName=Discord URL Handler\nExec=/opt/discord %u\n")
+    ld.set_default(f"{DISCORD}.url-handler.desktop")   # as Discord does at every start
+    if again == "install":
+        install(h, desktop_id, links="on")
+    else:
+        assert linux.set_links(h.root, True) == 0
+    assert linux.load_conf(h.root)["links_before"] == OTHER
+    uninstall(h)
+    assert ld.default_handler() == OTHER
+
+
 def test_an_app_whose_program_is_in_quotes_gets_them_back(h):
     """xdg-mime 1.2.1 names another one then (here the system's)."""
     quoted = os.path.join(linux.apps_dir(), "vesktop.desktop")
