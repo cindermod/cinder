@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import cinder_symbols  # noqa: E402
 import linux  # noqa: E402
+import linux_maps  # noqa: E402
 import mapapply  # noqa: E402
 from test_hosted_maps import serve, tree  # noqa: E402
 from test_linux_maps import LOOKED_FOR, MAP_SOURCE, SCAN_SOURCE, linux_map, put_map, source, start, status, world  # noqa: E402
@@ -60,7 +61,7 @@ class Discord:
 
     def refresh(self):
         with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(os, "nice", lambda n: None):
-            linux.refresh_map(self.phoenix, os.path.join(self.t, "libcinder.so"), self.root)
+            return linux_maps.look(linux, self.phoenix, os.path.join(self.t, "libcinder.so"), self.root)
 
     def rescan(self):
         with contextlib.redirect_stderr(io.StringIO()):
@@ -97,7 +98,7 @@ def test_a_scan_takes_the_place_of_a_stale_map(folder):
     assert d.start() == SCAN and runs(folder) == 1, d.err
     assert "older than this Cinder: it lacks 3 functions" in d.err and "no scan" not in d.err
     assert source(d.root) == f"{SCAN_SOURCE} ({OLDER})"
-    assert "patch_map" not in d.entry() and not os.path.exists(d.path("runtime", linux.MAP_REFRESH))
+    assert "patch_map" not in d.entry() and os.path.exists(d.path("runtime", linux.MAP_REFRESH))
     assert f"source     {source(d.root)}" in d.status() and ", scanned " in d.status()
     assert d.doctor().startswith("  ok ") and OLDER in d.doctor()
     # the same symbols from the cache, and the source still says why
@@ -179,7 +180,7 @@ def test_the_second_try_can_work(folder):
     assert d.start() == MAP
     d.scanner()
     assert d.start() == SCAN and runs(folder) == 2 and os.path.exists(d.path("runtime", "stamp"))
-    assert not os.path.exists(d.path("runtime", "stamp.retry")) and not os.path.exists(d.path("runtime", linux.MAP_REFRESH))
+    assert not os.path.exists(d.path("runtime", "stamp.retry")) and "patch_map" not in d.entry()
 
 
 def test_rescan_tries_again_after_failures(folder):
@@ -231,6 +232,66 @@ def test_what_the_map_takes_away_stays_away(folder):
     with mock.patch.object(cinder_symbols, "required", lambda platform: ["b"]):
         d.rescan()
         assert d.symbols() == SCAN
+
+
+def test_a_newer_map_takes_what_it_calls_wrong_out_of_a_saved_scan(folder):
+    """The look every few hours, with a scan in use: of a map only "removed" counts, stale or not. Everything else
+    stays the scan's, and nothing is scanned again."""
+    with tempfile.TemporaryDirectory() as srv:
+        d = Discord(folder)
+        assert d.start() == SCAN and runs(folder) == 1
+        with serve(srv) as (base, hits):
+            os.environ["CINDER_MAP_URL"] = base
+            tree(srv, [])
+            assert d.refresh() == "" and hits == ["/maps/index.json"]                       # no map for this Discord
+            tree(srv, [stale_map(d.phoenix, made=2000)])
+            assert d.refresh() == "none newer" and d.symbols() == SCAN                       # one that says nothing about scans
+            del hits[:]
+            assert d.refresh() == "none newer" and hits == ["/maps/index.json"]              # read once
+            for make, made, removed, left in ((stale_map, 3000, ["b"], {"a"}), (linux_map, 4000, ["b", "f"], {"a"})):
+                tree(srv, [make(d.phoenix, made=made, removed=removed)])
+                assert d.refresh() == "removed" and d.symbols() == left and runs(folder) == 1
+                assert d.refresh() == "none newer"
+            assert d.entry()["map"]["fields"] == {} and source(d.root) == f"{SCAN_SOURCE} ({OLDER}; saved earlier)"
+            assert linux.load_state(d.root).get("trial") is None and "[b] not found" not in d.err
+            del hits[:]
+            assert d.start() == {"a"} and hits == []                                          # nothing to do at the start
+            os.remove(d.path("runtime", "stamp"))
+            assert d.start() == {"a"} and "[b] not found, feature off: the signed patch map says" in d.err
+        with mock.patch.object(cinder_symbols, "required", lambda platform: ["a"]), serve(srv) as (base, hits):
+            os.environ["CINDER_MAP_URL"] = base
+            tree(srv, [linux_map(d.phoenix, made=5000, removed=["a", "b"])])
+            assert d.refresh() == "none newer" and d.symbols() == {"a"}                       # Cinder can't do without it
+
+
+def test_a_map_that_comes_in_stale_is_not_on_trial_when_a_scan_takes_its_place(folder):
+    """The scan is what Discord starts with then, so a crash is not that map's doing."""
+    with tempfile.TemporaryDirectory() as srv:
+        d = Discord(folder, linux_map)
+        assert d.start() == MAP
+        more = {"symbols": {n: {"rva": "0x2020", "head": "55"} for n in ("m1", "m2", "m3")}}
+        with mock.patch.object(mapapply, "supersedes", lambda *a: True), serve(srv) as (base, _):
+            os.environ["CINDER_MAP_URL"] = base
+            tree(srv, [stale_map(d.phoenix, made=2000, **more)])
+            assert d.refresh() == "new" and d.symbols() == SCAN and runs(folder) == 1
+        assert linux.load_state(d.root).get("trial") is None
+
+
+def test_a_map_discord_crashes_with_is_no_fallback(folder):
+    """Neither for the scan that is to replace it, nor from symbols-cache.json once it is refused."""
+    d = Discord(folder, fail=True)
+    assert d.start() == MAP and runs(folder) == 1
+    with contextlib.redirect_stderr(io.StringIO()):
+        linux.save_conf(d.root, {"phoenix": d.phoenix, "runtime": os.path.join(d.t, "libcinder.so")})
+        assert linux_maps.drop(linux, d.root, d.entry()["id"]) is False   # the scan fails: nothing has changed
+    assert d.entry()["patch_map"] and linux_maps.refused(d.root) == set()
+    linux_maps.refuse(d.root, [d.entry()["id"]])
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(d.path("runtime", "stamp"))
+    with pytest.raises(linux.ScanFailed):
+        d.start()
+    d.scanner()
+    assert d.start() == SCAN and linux.NO_MAP in source(d.root)
 
 
 def test_a_revoked_map_is_no_fallback(folder, monkeypatch):
@@ -302,7 +363,7 @@ def test_the_server_is_asked_once(folder):
             tree(srv, [linux_map(d.phoenix, made=2000)])
             d.refresh()
             assert d.symbols() == MAP and runs(folder) == 2 and source(d.root) == MAP_SOURCE + " (supported)"
-            assert not os.path.exists(d.path("runtime", linux.MAP_REFRESH))
+            assert linux.load_state(d.root)["trial"]["map"] == d.entry()["id"]
 
 
 def test_a_newer_map_that_is_stale_too_does_not_bring_the_failing_scan_back(folder):
@@ -315,7 +376,7 @@ def test_a_newer_map_that_is_stale_too_does_not_bring_the_failing_scan_back(fold
             os.environ["CINDER_MAP_URL"] = base
             d.refresh()
         assert d.symbols() == {"m3"} and runs(folder) == 2 and os.path.exists(d.path("runtime", "stamp"))
-        assert "exited with 3" in source(d.root) and "is to take its place" not in d.status()
+        assert d.entry()["scan_failed"]["count"] == 2 and "exited with 3" in source(d.root) and "is to take its place" not in d.status()
         d.scanner()   # another scanner does
         os.remove(d.path("runtime", "stamp"))
         assert d.start() == SCAN and runs(folder) == 3

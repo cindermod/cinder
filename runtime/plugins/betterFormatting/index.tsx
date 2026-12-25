@@ -16,8 +16,9 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
+import { copyWithToast } from "@utils/clipboard";
 import definePlugin, { OptionType } from "@utils/types";
-import { Clipboard, ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore, showToast } from "@webpack/common";
+import { ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore } from "@webpack/common";
 
 const FORMATS = [
     ["superscript", "Superscript", "^^", true],
@@ -156,8 +157,7 @@ export function applyFormat(wrapper: string, channelId = SelectedChannelStore.ge
     const next = toggleWrap(draft, wrapper);
     if (next === draft) return;
     if ((globalThis as any).__native.replaceDraftText?.(draft, next)) return;
-    Clipboard.copy(next);
-    showToast("Copied to clipboard (paste it into the message box)");
+    copyWithToast(next, "Copied to clipboard (paste it into the message box)");
 }
 
 export function FormatMenu() {

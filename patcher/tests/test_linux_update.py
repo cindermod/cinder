@@ -7,13 +7,16 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_up
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import base64, contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+from typing import Any
 from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+import linux_maps  # noqa: E402
 import linux_update as LU  # noqa: E402
+import mapapply  # noqa: E402
 U = LU.U
 sys.path.insert(0, os.path.join(REPO, "install"))
 import sign_release  # noqa: E402
@@ -107,7 +110,7 @@ class Home:
         write(os.path.join(self.root, "install.conf"),
               f"version={OLD}\nmode=replace\nbase_url={BASE}\ndiscord_build={DISCORD}\nchannel=stable\n")
         U.write_json(self.paths.config, {"updates": mode})
-        self.told, self.runs = [], []
+        self.told, self.runs, self.wrote = [], [], []   # (wrote: take_back)
         self.install_rc = 0
 
     def lx(self, running=False):
@@ -894,6 +897,157 @@ def test_an_install_cut_short_is_put_back():
     assert LU.finish_interrupted(h.root, h.lx(), now=3000) and h.read("app", "VERSION").strip() == OLD
     # nothing under way: nothing done
     assert not LU.finish_interrupted(h.root, h.lx(), now=3001)
+
+
+# ---------------------------------------------------------------- a release that crashes at its first starts
+
+WHY = "Discord closed 2 times right after starting with it"
+
+
+def updated_home(**kw):
+    """0.15.0 went in by itself over OLD."""
+    h = staged_home(**kw)
+    assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+    h.told.clear()
+    return h
+
+
+def trial_of(h) -> Any:
+    return linux.load_state(h.root).get("trial")
+
+
+def take_back(h, trial=None, rc=0):
+    def run(cmd, env):   # the old release's own linux.py --write-launcher
+        assert cmd == [sys.executable, os.path.join(h.app, "patcher", "linux.py"), "--write-launcher"], cmd
+        assert env["CINDER_DATA_DIR"] == h.root and "LD_PRELOAD" not in env
+        h.wrote.append(h.read("app", "patcher", "linux.py"))
+        return rc
+    return LU.take_back(h.root, h.lx(), trial or trial_of(h), WHY, now=3000, tell=lambda *a: h.told.append(a), run=run)
+
+
+def assert_revoked_maps_stay_away(h):
+    """The release before may not know them: they are among the maps it doesn't take, each once."""
+    lines = h.read("runtime", linux_maps.REFUSED).split()
+    assert mapapply.REVOKED_MAPS and sorted(lines) == sorted(mapapply.REVOKED_MAPS), lines
+
+
+def test_revoked_maps_are_added_to_those_refused_before():
+    h = updated_home()
+    write(os.path.join(h.root, "runtime", linux_maps.REFUSED), "f" * 64 + "\n" + min(mapapply.REVOKED_MAPS) + "\n")
+    assert take_back(h) == OLD
+    lines = h.read("runtime", linux_maps.REFUSED).split()
+    assert sorted(lines) == sorted({"f" * 64, *mapapply.REVOKED_MAPS})
+
+
+def test_an_installed_release_is_on_trial():
+    h = updated_home()
+    conf = linux.load_conf(h.root)
+    assert trial_of(h) == {"key": linux.stamp(conf["phoenix"], conf["runtime"]), "version": "0.15.0", "build": NEW, "from": OLD}
+
+
+def test_no_trial_when_the_old_release_was_no_better():
+    for case in ("stock", "crashes", "paused", "one crash"):
+        h = staged_home()
+        key = linux.stamp(h.conf["phoenix"], h.conf["runtime"])
+        if case == "stock":
+            linux.write_stock(h.root, key, "Discord closed 3 times right after starting with Cinder")
+        elif case == "paused":
+            write(os.path.join(h.root, "paused"), DISCORD + "\n1 2 3\n")
+        else:
+            linux.save_state(h.root, {"crashes": {key: {"count": 1 if case == "one crash" else 2}}})
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+        assert bool(trial_of(h)) == (case == "one crash"), case
+
+
+def test_a_release_that_crashes_is_taken_back_once_and_skipped():
+    h = updated_home()
+    linux.save_conf(h.root, dict(linux.load_conf(h.root), version=NEW))
+    assert take_back(h) == OLD
+    assert h.read("app", "VERSION").strip() == OLD and h.wrote == ["# old linux.py"]
+    assert not os.path.exists(os.path.join(h.root, "app.prev")) and not os.path.exists(os.path.join(h.root, "app.failed"))
+    assert linux.load_conf(h.root)["version"] == OLD and f"version={OLD}" in h.read("install.conf").splitlines()
+    assert linux.load_conf(h.root)["phoenix"] == h.conf["phoenix"] and "base_url=" + BASE in h.read("install.conf")
+    assert_revoked_maps_stay_away(h)
+    st = h.state()
+    assert st["state"] == "idle" and "applying" not in st and st["current"] == OLD and "0.15.0 was taken back: " + WHY in st["error"], st
+    assert h.told == [("Cinder 0.15.0 was taken back", WHY + ". Cinder 0.14.0 is back and waits for a newer release.")]
+    # not offered again, also when asked for; a newer release is
+    h.told.clear()
+    h.tick(Web(), now=10**6)
+    st = h.state()
+    assert st["state"] == "idle" and "0.15.0 was taken back: " + WHY in st["error"] and h.apply(now=10**6) == 0 and not h.told, st
+    h.tick(Web(version="0.16.0", build="0.16.0+ghi", tar=bundle_tar("0.16.0+ghi")), now=2 * 10**6)
+    assert h.state()["state"] == "staged" and h.apply(now=2 * 10**6) == LU.EXIT_RELAUNCH and trial_of(h)["from"] == OLD
+
+
+def test_a_newer_release_stays_ready_when_one_is_taken_back():
+    h = updated_home()
+    h.tick(Web(version="0.16.0", build="0.16.0+ghi", tar=bundle_tar("0.16.0+ghi")), now=2 * 10**6)
+    assert h.state()["state"] == "staged" and take_back(h) == OLD
+    st: Any = h.state()
+    assert st["state"] == "staged" and st["latest"] == "0.16.0" and st["last"]["version"] == "0.15.0"
+    assert h.apply(now=2 * 10**6) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == "0.16.0+ghi"
+
+
+def test_nothing_is_taken_back_when_the_old_release_is_not_there():
+    for case in ("gone", "another", "installed by hand", "locked", "an install under way"):
+        h = updated_home()
+        trial, lock = trial_of(h), contextlib.nullcontext()
+        if case == "gone":
+            shutil.rmtree(os.path.join(h.root, "app.prev"))
+        elif case == "another":
+            write(os.path.join(h.root, "app.prev", "VERSION"), "0.13.0+x\n")
+        elif case == "installed by hand":
+            write(os.path.join(h.app, "VERSION"), "0.17.0+x\n")
+        elif case == "locked":
+            lock = U.file_lock(h.paths.lock)
+        else:
+            U.update_state(h.paths, lambda st: st.update(state="applying"))
+        before = (h.read("app", "VERSION"), h.read("update.json"), h.read("linux.json"))
+        with lock, mock.patch.object(LU, "_update_lock", lambda p, timeout=0, real=LU._update_lock: real(p)):   # (no 10 s here)
+            assert take_back(h, trial) is None and not h.told, case
+        assert before == (h.read("app", "VERSION"), h.read("update.json"), h.read("linux.json")), case
+
+
+def test_an_undo_cut_short_is_finished_at_the_next_start():
+    for cut in ("before", "between", "after"):
+        h = updated_home()
+        prev = os.path.join(h.root, "app.prev")
+        U.update_state(h.paths, lambda st: st.update(state="rollback-pending", applying={
+            "version": "0.15.0", "build": NEW, "from": OLD, "swapped": True, "crashed": WHY, "was": "idle"}))
+        if cut != "before":
+            os.replace(h.app, os.path.join(h.root, "app.failed"))
+        if cut == "after":
+            os.replace(prev, h.app)
+        with mock.patch.object(LU, "_run", lambda cmd, env: 0):
+            assert h.apply(now=4000) == 0
+        assert h.read("app", "VERSION").strip() == OLD and linux.load_conf(h.root)["version"] == OLD, cut
+        assert_revoked_maps_stay_away(h)
+        st: Any = h.state()
+        assert st["state"] == "idle" and st["last"]["why"] == WHY and U.given_up(st, "0.15.0", DISCORD), (cut, st)
+
+
+def test_the_old_release_without_the_command_still_gets_a_launcher():
+    h = updated_home()
+    os.remove(h.conf["launcher"])
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        assert take_back(h, rc=2) == OLD
+    assert "did not write its own launcher" in err.getvalue() and "linux.py --install" in open(h.conf["launcher"]).read()
+
+
+def test_status_names_a_release_that_was_taken_back():
+    h = updated_home()
+    take_back(h)
+    saved = linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running, linux.runtime_load_problem, linux.folder_problem
+    linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired = (lambda p, r: "0" * 64), (lambda p: DISCORD), (lambda p: False)
+    linux.discord_running, linux.runtime_load_problem, linux.folder_problem = (lambda p: False), (lambda p: None), (lambda r: None)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            linux.status(h.root)
+    finally:
+        (linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running, linux.runtime_load_problem,
+         linux.folder_problem) = saved
+    assert "Cinder 0.15.0 was taken back: " + WHY in out.getvalue(), out.getvalue()
 
 
 def test_update_now_during_a_background_download_does_not_replace_the_active_stage():

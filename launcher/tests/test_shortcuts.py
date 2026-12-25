@@ -1,9 +1,13 @@
 """Replace: the user's usual Discord icon opens Cinder again after the regular Discord wrote it anew, and what is not Cinder's to
 change stays. The shortcuts are small text files that hold their target; only the last test writes a real one, in its own folder."""
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import contextlib
 import ctypes
+import errno
+import io
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -34,6 +38,12 @@ def no_real_start_menu(tmp_path, monkeypatch):
     monkeypatch.setattr(cinder, "DISCORD_SOURCE", DISCORD)
     monkeypatch.setattr(cinder, "CINDER_HOME", str(tmp_path / "Cinder"))
     monkeypatch.setattr(cinder, "CHANNEL", "stable")
+
+
+@pytest.fixture(autouse=True)
+def no_lock_off_windows(monkeypatch):
+    if os.name != "nt":     # (launcher-state.json's lock is Windows' own. Nobody else has that file here)
+        monkeypatch.setattr(cinder, "single_instance", lambda *a, **k: contextlib.nullcontext())
 
 
 class Pc:
@@ -106,6 +116,71 @@ def test_the_log_names_the_icon_before_windows_code_gets_it(pc, caplog):
     assert pc.look() == [] and not caplog.text      # (not in every round)
 
 
+def locked(path):
+    return not os.stat(path).st_mode & stat.S_IWRITE
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("noted", [True, False])
+def test_a_read_only_icon(pc, monkeypatch, before, noted):
+    """The one the installer made read-only is that again, also when Discord's new one wasn't."""
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + r"\Discord.exe")
+    if before:
+        os.chmod(icon, stat.S_IREAD)
+    pc.record["takeover"][1]["locked"] = noted
+    replace = os.replace
+
+    def windows(src, dst):
+        if str(dst) == str(icon) and locked(dst):
+            raise PermissionError(13, "Access is denied")
+        replace(src, dst)
+    monkeypatch.setattr(cinder.os, "replace", windows)
+    assert pc.look() == [str(icon)] and icon.read_text() == pc.exe and locked(icon) == (before or noted)
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+@pytest.fixture
+def other_drive(monkeypatch, tmp_path):
+    """The icons are on another drive than Cinder's folder. .beside: the names that took an icon's place from beside it."""
+    d, replace = SimpleNamespace(beside=[], fails=False, before=lambda: None), os.replace
+
+    def windows(src, dst):
+        if Path(src).parent != Path(dst).parent:
+            d.before()
+            raise OSError(errno.EXDEV, "The system cannot move the file to a different disk drive", str(src), 17, str(dst))
+        if str(dst).endswith(".lnk"):
+            if locked(dst) or d.fails:
+                raise PermissionError(13, "Access is denied")
+            assert re.fullmatch(re.escape(Path(dst).name) + r"\.[0-9a-f]{32}\.cinder-new", Path(src).name)
+            d.beside.append(Path(src).name)
+        replace(src, dst)
+    monkeypatch.setattr(cinder.os, "replace", windows)
+    d.left = lambda: [str(p) for p in tmp_path.rglob("*") if p.name.endswith((".cinder-new", ".tmp")) or ".new-" in p.name]
+    return d
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_an_icon_on_another_drive(pc, other_drive, read_only):
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + r"\Discord.exe")
+    if read_only:
+        os.chmod(icon, stat.S_IREAD)
+    assert pc.look() == [str(icon)] and icon.read_text() == pc.exe and locked(icon) == read_only
+    assert len(other_drive.beside) == 1 and other_drive.left() == []
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_one_on_another_drive_that_cannot_be_replaced_or_was_changed(pc, other_drive):
+    icon = pc.icons[0]
+    icon.write_text(DISCORD + r"\Discord.exe")
+    other_drive.fails = True
+    assert pc.look() == [] and icon.read_text() == DISCORD + r"\Discord.exe" and other_drive.left() == []
+    other_drive.fails, other_drive.before = False, lambda: icon.write_text("the user's")
+    cinder._LNK_RETRY.clear()
+    assert pc.look() == [] and icon.read_text() == "the user's" and other_drive.left() == [] and other_drive.beside == []
+
+
 def test_the_users_original_is_never_replaced(pc):
     pc.backups[0].parent.mkdir()
     pc.backups[0].write_text("the user's own")
@@ -136,6 +211,7 @@ def test_the_one_discord_makes_in_the_start_menu_later(pc, record):
     if record == "Cinder made one":
         pc.record["takeover"].append({"kind": "shortcut", "path": str(menu).upper(), "backup": "", "created": True})
     assert pc.look() == [str(menu)] and menu.read_text() == pc.exe
+    assert not menu.stat().st_mode & stat.S_IWRITE      # (Discord doesn't change it back then)
     assert pc.saved() == {"start-menu.lnk": DISCORD + r"\Discord.exe"}
     assert pc.look() == pc.look() == []
 
@@ -179,8 +255,9 @@ def test_one_in_the_start_menu_that_was_taken_over_keeps_its_backup(pc):
     menu = in_the_start_menu(pc, DISCORD + r"\Discord.exe")
     pc.record["takeover"][1]["path"] = str(menu).upper()
     assert cinder.taken_shortcuts(pc.record) == [(str(menu).upper(), str(pc.backups[0]))]      # (Windows' names have no case)
-    pc.record["takeover"][1]["path"] = str(menu)
+    pc.record["takeover"][1].update(path=str(menu), readonly=True)
     assert pc.look() == [str(menu)] and list(pc.saved()) == ["shortcut-1.lnk"]
+    assert not menu.stat().st_mode & stat.S_IWRITE
 
 
 def test_with_alongside_and_without_an_icon_nothing_is_written(pc):
@@ -397,6 +474,137 @@ def test_whatever_step_fails_once(tmp_path):
         assert 5 < n < 199, n
 
 
+# ---- an update that was cut short: Windows wrote app.prev into the shortcut somebody clicked
+
+@pytest.fixture
+def prev(tmp_path):
+    p = SimpleNamespace(home=tmp_path / "Cinder", folders={}, wrote=[])
+    p.exe, p.old = (str(p.home / f / "Cinder.exe") for f in ("app", "app.prev"))
+    for exe in p.exe, p.old:
+        os.makedirs(os.path.dirname(exe))
+        Path(exe).write_text("")
+
+    def write(path, target, workdir):
+        """Changes the copy it gets, never the icon itself."""
+        assert Path(path).parent == p.home and re.fullmatch(r"shortcut\.[0-9a-z_]{8}\.tmp", Path(path).name)
+        p.wrote.append((target, workdir))
+        Path(path).write_text(target)
+    p.icon = lambda name, target: (tmp_path / name).write_text(target) and str(tmp_path / name)
+    p.go = lambda *where, **how: cinder.shortcut.open_app_again(str(p.home), where, **{"read": lambda path: {"target": Path(path).read_text()}, "write": write, **how})
+    return p
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_one_that_opens_the_cinder_from_before_an_update(prev, read_only):
+    icon = prev.icon("Discord.lnk", prev.old.upper() if os.name == "nt" else prev.old)
+    if read_only:
+        os.chmod(icon, stat.S_IREAD)
+    assert prev.go(icon) == [] and prev.wrote == [(prev.exe, os.path.dirname(prev.exe))] and locked(icon) == read_only
+    assert prev.go(icon) == [] and len(prev.wrote) == 1
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_every_other_one_stays(prev, tmp_path):
+    others = [prev.icon(f"{n}.lnk", target) for n, target in enumerate((prev.exe, prev.old + "x", str(prev.home / "ptb/app.prev/Cinder.exe"), str(prev.home / "app.prev/other.exe"),
+                                                                       str(tmp_path / "Other/app.prev/Cinder.exe"), DISCORD + r"\Discord.exe", ""), 1) if target]
+    (tmp_path / "folder.lnk").mkdir()
+    assert prev.go(*others, str(tmp_path / "folder.lnk"), str(tmp_path / "gone.lnk")) == [] and not prev.wrote
+
+
+def test_one_that_cannot_be_put_right_is_named(prev):
+    """app.prev isn't deleted before these are right."""
+    bad, good, none = (prev.icon(f"{n}.lnk", prev.old + end) for n, end in (("bad", " "), ("good", ""), ("none", "")))
+
+    def write(path, target, workdir):
+        """The disk is full for the first: half of it is written."""
+        half = Path(path).read_text().endswith(" ")
+        Path(path).write_text(target[:5] if half else target)
+        if half:
+            raise OSError("made up")
+
+    def read(path):
+        if path == none:
+            raise OSError("no shortcut")
+        return {"target": Path(path).read_text().strip()}
+    assert prev.go(bad, none, good, read=read, write=write) == [(bad, "made up"), (none, "can't be read: no shortcut")]
+    assert Path(good).read_text() == prev.exe and Path(none).read_text() == prev.old and Path(bad).read_text() == prev.old + " "
+    assert sorted(os.listdir(prev.home)) == ["app", "app.prev"]
+    os.remove(prev.exe)
+    assert prev.go(bad, read=read) == [(bad, f"{prev.exe} is not there")] and Path(bad).read_text() == prev.old + " "
+
+
+def test_one_that_somebody_changes_meanwhile_stays(prev):
+    icon = prev.icon("Discord.lnk", prev.old)
+
+    def write(path, target, workdir):
+        Path(path).write_text(target)
+        Path(icon).write_text("the user's")
+    assert prev.go(icon, write=write) == [(icon, "it was changed meanwhile")] and Path(icon).read_text() == "the user's"
+    assert sorted(os.listdir(prev.home)) == ["app", "app.prev"]
+
+
+def test_one_on_another_drive(prev, other_drive):
+    """A desktop on D:, say."""
+    icon = prev.icon("Discord.lnk", prev.old)
+    other_drive.fails = True
+    (path, why), = prev.go(icon)
+    assert path == icon and "Access is denied" in why and Path(icon).read_text() == prev.old and other_drive.left() == []
+    other_drive.fails, other_drive.before = False, lambda: Path(icon).write_text("the user's")
+    assert prev.go(icon) == [(icon, "it was changed meanwhile")] and Path(icon).read_text() == "the user's" and other_drive.left() == []
+    Path(icon).write_text(prev.old)
+    other_drive.before = lambda: None
+    os.chmod(icon, stat.S_IREAD)
+    assert prev.go(icon) == [] and Path(icon).read_text() == prev.exe and locked(icon) and len(other_drive.beside) == 1 and other_drive.left() == []
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_the_other_drive_is_full(prev, tmp_path, other_drive, monkeypatch):
+    """Writing the copy fails, and closing it fails again."""
+    class Full(io.FileIO):
+        def write(self, data):
+            tries.append(self.name)
+            raise OSError(errno.ENOSPC, "No space left on device")
+    tries = []
+    monkeypatch.setattr(cinder.shortcut, "open", lambda path, mode: io.BufferedWriter(Full(path, "x")) if "x" in mode else open(path, mode), raising=False)
+    icon = prev.icon("Discord.lnk", prev.old)
+    (path, why), = prev.go(icon)
+    assert path == icon and "No space left" in why and Path(icon).read_text() == prev.old and other_drive.left() == []
+    assert len(tries) == 2 and tries[0] == tries[1] and tries[0].endswith(".cinder-new")
+    pc = Pc(tmp_path / "another")
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    assert pc.look() == [] and pc.icons[0].read_text() == DISCORD + r"\Discord.exe" and other_drive.left() == [] and len(tries) == 4
+
+
+def test_one_that_goes_while_it_is_read(prev):
+    icon = prev.icon("Discord.lnk", prev.old)
+
+    def read(path):
+        os.remove(path)
+        raise OSError("gone")
+    assert prev.go(icon, read=read) == []
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name == "nt", reason="a link needs a right of its own on Windows")
+def test_a_link_is_left_out(prev, tmp_path):
+    os.symlink(prev.icon("real.lnk", prev.old), tmp_path / "Discord.lnk")
+    assert prev.go(str(tmp_path / "Discord.lnk")) == [] and not prev.wrote
+
+
+def test_where_it_looks(monkeypatch):
+    """The places install.ps1 knows for Discord's icons, and Cinder's own names."""
+    monkeypatch.setattr(cinder.shortcut, "known_folder", {cinder.shortcut.PROGRAMS: "programs", cinder.shortcut.DESKTOP: "desktop"}.get)
+    monkeypatch.setenv("APPDATA", "roaming")
+    where = cinder.shortcut.places()
+    taskbar = os.path.join("roaming", "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar")
+    for folder in "programs", os.path.join("programs", "Discord Inc"), "desktop", taskbar:
+        assert os.path.join(folder, "Discord.lnk") in where
+    for name in "Cinder", "Cinder PTB", "Cinder Canary", cinder.RETRY_NAME[:-4]:
+        assert os.path.join("programs", name + ".lnk") in where and os.path.join("desktop", name + ".lnk") in where
+    monkeypatch.setattr(cinder.shortcut, "known_folder", lambda which: "")
+    monkeypatch.delenv("APPDATA")
+    assert cinder.shortcut.places() == []
+
+
 # ---- when it looks
 
 @pytest.fixture
@@ -507,6 +715,19 @@ def test_a_real_icon(tmp_path):
             call("GetHotkey", ctypes.byref(key))
     assert key.value == 0x064B                      # (what else the shortcut has stays: Ctrl+Alt+K)
     assert list(pc.backups[0].parent.iterdir()) == [pc.backups[0]]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real shortcuts are Windows'")
+def test_a_real_icon_that_opens_the_cinder_from_before_an_update(tmp_path):
+    exe, old, icon = str(tmp_path / "app/Cinder.exe"), str(tmp_path / "app.prev/Cinder.exe"), str(tmp_path / "Cinder (try again).lnk")
+    for f in exe, old:
+        os.makedirs(os.path.dirname(f))
+        Path(f).write_text("")
+    make(icon, old, f"{exe},0", "--retry")
+    os.chmod(icon, stat.S_IREAD)
+    assert cinder.shortcut.open_app_again(str(tmp_path), [icon]) == [] and locked(icon)
+    assert cinder.shortcut.read(icon) == {"target": exe, "args": "--retry", "icon": f"{exe},0"}
+    os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="real shortcuts are Windows'")

@@ -514,6 +514,46 @@ int wmain() {
     url(L"shell\\open\\command", nullptr, &got);
     check("Cinder does not handle the links: left alone", got, build);
 
+    // copies of an icon beside it, from a Cinder that was ended meanwhile; and names that somebody else gave
+    {
+        const std::wstring half = L".0123456789abcdef0123456789abcdef.cinder-new";
+        std::wstring programs = known_folder(FOLDERID_Programs), desk = known_folder(FOLDERID_Desktop), found;
+        std::vector<std::wstring> ours = {programs + L"\\Discord.lnk" + half, desk + L"\\Discord.lnk" + half, programs + L"\\Cinder.lnk" + half, desk + L"\\Cinder (try again).lnk" + half};
+        std::vector<std::wstring> all = ours;
+        for (const wchar_t* n : {L"\\Discord.lnk.cinder-new", L"\\Discord.lnk.0123.cinder-new", L"\\Other.lnk.0123456789abcdef0123456789abcdef.cinder-new", L"\\Cinder PTB.lnk.0123456789abcdef0123456789abcdef.cinder-new"})
+            all.push_back(desk + n);
+        for (const std::wstring& l : all) {
+            make_dirs(l.substr(0, l.find_last_of(L'\\')));
+            CloseHandle(CreateFileW(l.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+        }
+        for (const std::wstring& l : ours) found += std::to_wstring(std::count_if(all.begin(), all.end(), exists)) + L" ", DeleteFileW(l.c_str());
+        check("the files are there", found, L"8 7 6 5 ");
+        for (const std::wstring& l : ours) CloseHandle(CreateFileW(l.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+        std::vector<std::wstring> half_made = half_icons();
+        check("half made icons, and nobody else's", std::to_wstring(half_made.size()) + (std::is_permutation(half_made.begin(), half_made.end(), ours.begin(), ours.end()) ? L" ours" : L" others"), L"4 ours");
+        for (const std::wstring& l : all) DeleteFileW(l.c_str());
+    }
+
+    // an uninstall without install.ps1: Discord's icon in the Start menu is read-only since Replace (install.ps1 Set-ReadOnly),
+    // and so is a copy of it on the desktop. Both open Discord again all the same.
+    {
+        HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        pc("2.0.9", nullptr, nullptr);
+        put(L"Cinder\\app\\Cinder.exe");
+        std::wstring menu = known_folder(FOLDERID_Programs) + L"\\Discord.lnk", desk = known_folder(FOLDERID_Desktop) + L"\\Discord.lnk";
+        for (const std::wstring& l : {menu, desk}) {
+            make_dirs(l.substr(0, l.find_last_of(L'\\')));
+            make_shortcut(l, app_dir() + L"\\Cinder.exe", app_dir(), L"x");
+            SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_READONLY);
+        }
+        auto locked = [](const std::wstring& l) { return std::wstring(GetFileAttributesW(l.c_str()) & FILE_ATTRIBUTE_READONLY ? L"read-only" : L"writable"); };
+        check("both open Cinder", std::to_wstring(taken_shortcuts().size()), L"2");
+        std::wstring left = give_back();
+        check("read-only icons open Discord again", std::to_wstring(taken_shortcuts().size()) + L" open Cinder, " + locked(menu) + L", " + locked(desk) + left, L"0 open Cinder, writable, writable");
+        for (const std::wstring& l : {menu, desk}) { SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(l.c_str()); }
+        if (SUCCEEDED(com)) CoUninitialize();
+    }
+
     {
         OpenFolder in(g_base.substr(0, g_base.find_last_of(L'\\')));
         remove_tree(in, in.find(path_leaf(g_base)));

@@ -19,6 +19,7 @@
 #include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/json_get.h"
+#include "core/safe_mode.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "core/utf8_text.h"
@@ -497,6 +498,7 @@ void load_all() {
         for (size_t i = 0; i < themes.size(); i++)
             if (themes[i].file == f) {
                 themes[i].enabled = true;
+                if (cinder_safe_start()) continue;   // listed as on, but not drawn
                 for (int b = 0; b < kBases; b++) over[b].insert(over[b].end(), compiled[i].over[b].begin(), compiled[i].over[b].end());
             }
     std::sort(themes.begin(), themes.end(), [](const ThemeInfo& a, const ThemeInfo& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });

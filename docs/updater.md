@@ -288,6 +288,8 @@ The order is fixed, and each step can fail without leaving the user without Disc
    applier keeps a `RunOnce` entry of the current user (`CinderUpdate`, `CinderUpdate-ptb`,
    `CinderUpdate-canary`; no admin rights) that starts the downloaded copy with `--if-missing`. See
    "Cut short between the renames" below.
+   Right before the renames, here and when a release goes back, the applier waits up to 10 seconds for a
+   `Cinder.exe` that is still starting from the folder, as it reads its code from there while it starts.
 4. **Patch**: the new launcher builds the current Discord (`launcher.json` `paused` is lifted
    first when the release lists that build, and put back on a rollback). The patcher (#94, not the
    updater) builds into `phoenix-<ver>.partial` and swaps it in only when it is complete, so a
@@ -334,6 +336,9 @@ later or more, without another question. Discord is not opened, and the watcher 
   the downloaded copy, which puts `app` back and starts Discord. Where Windows does not find it
   (another file system, a `discord://` link), the shortcut or link does nothing useful until the next
   sign-in; stock Discord's own `Discord.exe` works, and so does running the installer again.
+  Windows can also write `app.prev` into the shortcut that was clicked. `shortcut.open_app_again`
+  makes such a shortcut open `app\Cinder.exe` again, and names those it can't read or change; Repair and an
+  uninstall know them as Cinder's too.
 - Why not a small starter outside `app` that everything points at: it would move every registered
   path of every install, be one more unsigned program, and need an update of its own. The entry
   exists for a moment during an update and changes nothing else.
@@ -422,7 +427,7 @@ Discord the user starts keeps the handler.
   That one only when it starts the Discord in `%LOCALAPPDATA%\Discord` and the Start menu is in `%APPDATA%`: the uninstall looks nowhere else.
   When the file of one changed (`launcher-state.json` `shortcuts` has the SHA-256) and it starts Discord itself, it
   opens Cinder again and keeps its icon; Discord's file is saved beside the original in `takeover\`, and goes when the icon is given back.
-  The new icon is made there too and then put in place whole (not when it is on another drive than Cinder). One that points anywhere else
+  The new icon is made there too and then put in place whole (when the icon is on another drive than Cinder: from a copy beside it). One that points anywhere else
   stays; one the user pointed at Discord doesn't, as nothing tells it from Discord's (Alongside is for that). A click that finds the regular Discord open does the same, once Discord is in front.
 - **Applier**: the app folder cannot be swapped by a process running from it (PyInstaller keeps
   `app\Cinder.exe` and its DLLs open). The watcher unpacks the new release into
@@ -492,9 +497,21 @@ and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of P
 runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
 and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
 the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
-remembered). At the limit (2 in a row) `linux.py` writes `runtime/stock` (the stamp and why), which
-the script reads without Python: Discord starts without Cinder, with one notification a day
-(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. There is no question
+remembered). What a start that ended leads to is one table, `decide` in `patcher/linux_crash.py`:
+
+- 2 crashes in a row: Discord starts again at once with `CINDER_SAFE_MODE=crashed`, which is safe mode: the
+  runtime loads, but no user plugin, no theme, and of the built-in plugins only those Cinder needs
+  (`cinder_broken_needed_plugin`: Settings, Updater, NoTrack). `cinder --safe` asks for the same (`CINDER_SAFE_MODE=asked`). Nothing is
+  written to the settings. A start in safe mode that lasts leaves the count one below the limit.
+- a crash in safe mode: `linux.py` writes `runtime/stock` (the stamp and why), which
+  the script reads without Python: Discord starts without Cinder, with one notification a day
+  (`runtime/told`), until the stamp changes or `cinder --retry` deletes both.
+- 2 crashes in a row while something new is on trial (`launcher-state.json` "trial"): it is undone
+  instead, once. That is a Cinder release (`linux_update.take_back`, below) or a patch map that came in
+  without an update (`linux_maps.drop`, [patch-maps.md](patch-maps.md#stale-maps)). The trial ends with the first start, plugins and
+  all, that lasts 90 seconds. If it can't be undone, the first two points apply.
+
+There is no question
 as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
@@ -544,6 +561,12 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
   that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the
   next start the same way.
+- take back: a release that goes in over one that ran is on trial. If Discord then crashes twice in a
+  row, the release before it comes back the same way (`app.prev`, `linux.json`, launcher and menu
+  entries; the saved `install.sh` stays the newer one), and Discord starts with it at once. `update.json` `last` is
+  `"rolled-back"` with `"crashed": true`, and the release is given up until a newer one or another
+  Discord build comes. `cinder --status`, a notification and the Updater page say so. An update installed by a Cinder
+  that doesn't have this yet can't be taken back: it leaves no trial.
 - the launcher's `install.sh --check-update --gui` (a new Discord build) no longer installs a
   newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,
   the release left to the updater's mode; a build that needs the newer release pauses Cinder and
@@ -600,9 +623,6 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
   that one has ended. This Cinder then doesn't take that build again.
-
-Not yet on Linux: a rollback after a release that installs and scans fine but crashes at start
-(the crash fallback starts Discord without Cinder instead).
 
 ## macOS
 

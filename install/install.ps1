@@ -2444,13 +2444,32 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
     Act "save this installer as $($script:CinderHome)\install.ps1" { Copy-Item -LiteralPath $Ps1 (Join-Path $script:CinderHome 'install.ps1') -Force }
 }
 
+# Discord's icon in the Start Menu's Programs, which Replace makes read-only: Discord writes that one anew when it starts, and
+# then it would open Discord without Cinder.
+function Menu-Icon { return Join-Path $script:ProgramsDir 'Discord.lnk' }
+
+# Makes that icon read-only, or takes that away: whether it did. A copy of it is read-only too, so that is also taken away in
+# the other places of Discord's icons, from one that opens Cinder. Never another file, a folder or a link. When it can't, that
+# is a line in the log, and everything else goes on.
+function Set-ReadOnly([string]$Lnk, [bool]$On) {
+    if ($DryRun -or -not [IO.File]::Exists($Lnk)) { return $false }
+    if ($Lnk -ine (Menu-Icon) -and ($On -or @(& $DiscordLnks) -notcontains $Lnk -or -not (Opens-Cinder $Lnk))) { return $false }
+    try {
+        $now = [IO.File]::GetAttributes($Lnk)
+        if ($now -band [IO.FileAttributes]::ReparsePoint -or [bool]($now -band [IO.FileAttributes]::ReadOnly) -eq $On) { return $false }
+        [IO.File]::SetAttributes($Lnk, $now -bxor [IO.FileAttributes]::ReadOnly)
+        return $true
+    } catch { Log "$Lnk could not be made $(if ($On) { 'read-only' } else { 'writable' }): $($_.Exception.Message)"; return $false }
+}
+
 function New-Shortcut([string]$Lnk, [string]$Target, [string]$LnkArgs, [string]$WorkDir, [string]$Desc, [string]$Icon) {
     Act "shortcut $Lnk -> $Target $LnkArgs" {
         New-Item -ItemType Directory -Force -Path (Split-Path $Lnk) | Out-Null
         $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Lnk)
         $s.TargetPath = $Target; $s.Arguments = $LnkArgs; $s.WorkingDirectory = $WorkDir; $s.Description = $Desc
         $s.IconLocation = $(if ($Icon) { $Icon } else { "$Target,0" })
-        $s.Save()
+        $open = Set-ReadOnly $Lnk $false
+        try { $s.Save() } catch { if ($open) { [void](Set-ReadOnly $Lnk $true) }; throw }
     } $Lnk
 }
 
@@ -2459,9 +2478,13 @@ function Read-Shortcut([string]$Lnk) {
     catch { return $null }
 }
 
+# Whether that is this Cinder's own program. app.prev has the one from before an update: Windows writes that into a shortcut
+# somebody clicks while the update renames the folders.
+function Is-OurExe([string]$Target) { return @('', '.prev' | ForEach-Object { "$($script:AppDir)$_\Cinder.exe" }) -contains $Target }
+
 # Whether this shortcut is there and opens this Cinder: somebody else's can have the same name.
 function Opens-Cinder([string]$Lnk) {
-    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and $s.target -ieq (Join-Path $script:AppDir 'Cinder.exe')
+    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
 }
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
@@ -2534,20 +2557,25 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
         Act "back up $($s.path) to $backup" { $script:Kept = Keep-Once $s.path $bk { param($k) "shortcut-$($k + 1).lnk" } $taken }
         if (-not $DryRun) { $backup = $script:Kept }
         $icon = if ($s.info.icon -and $s.info.icon -notmatch '^,') { $s.info.icon } else { "$($s.info.target),0" }
-        $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
+        $t = @{ kind = 'shortcut'; path = $s.path; backup = $backup }
+        # (locked: read-only since Cinder, below. readonly: it was before, and goes back like that)
+        if ($s.path -ieq (Menu-Icon)) { $t[$(if ([IO.File]::GetAttributes($s.path) -band [IO.FileAttributes]::ReadOnly) { 'readonly' } else { 'locked' })] = $true }
+        $script:Takeover += $t
         Save-Takeover
         New-Shortcut $s.path $exe '' $script:AppDir 'Discord with Cinder' $icon
+        [void](Set-ReadOnly $s.path $true)
     }
     # Something always opens Cinder: with no Discord shortcut at all it makes one, and where it can't, Cinder has its own icon.
     $own = [bool]($Was -and $Was.links)
-    if (-not $n -and -not @(Taken-Shortcuts).Count) {
+    if (-not $n -and -not @(Taken-Shortcuts | Where-Object { (Read-Shortcut $_).target -ieq $exe }).Count) {   # (one that opens app.prev opens nothing soon)
         $l = New-DiscordPlace
         if ($Was -and $Was.taken -notcontains $l) { $l = $null }
         if ($l) {
             $icon = Discord-Icon
-            $script:Takeover += @{ kind = 'shortcut'; path = $l; backup = ''; created = $true }
+            $script:Takeover += @{ kind = 'shortcut'; path = $l; backup = ''; created = $true; locked = $true }
             Save-Takeover
             New-Shortcut $l $exe '' $script:AppDir 'Discord with Cinder' $icon
+            [void](Set-ReadOnly $l $true)
         } elseif (-not $Was) { $own = $true }
     }
     if ($own) { Set-OwnIcons $true $Desk }
@@ -2623,7 +2651,7 @@ function Check-ShortcutBackup([string]$Path) {
     $f = Get-Item -LiteralPath $Path -Force
     if (-not $f.PSIsContainer -and $f.Length -gt 0 -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         $s = Read-Shortcut $Path
-        if ($s -and $s.target -and ($DryRun -or $s.target -ine (Join-Path $script:AppDir 'Cinder.exe'))) { return }
+        if ($s -and $s.target -and ($DryRun -or -not (Is-OurExe $s.target))) { return }
     }
     throw "its backup $Path cannot be read: put a working copy there, or move it away"
 }
@@ -2644,8 +2672,7 @@ function Remove-Later([string]$Backup) {
 }
 function Taken-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
-    return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
+    return @(& $DiscordLnks | Where-Object { Opens-Cinder $_ })
 }
 # Src over To, whole or not at all: written beside it first, under a name nobody has yet. When that fails, only
 # the file this call made is removed. IfFree: only where nothing is.
@@ -2653,11 +2680,13 @@ function Copy-Whole([string]$Src, [string]$To, [switch]$IfFree) {
     $b = [IO.File]::ReadAllBytes($Src)
     $new = "$To.$([Guid]::NewGuid().ToString('N')).cinder-new"
     $f = New-Object IO.FileStream $new, ([IO.FileMode]::CreateNew)   # (fails when something has the name)
+    $open = $false
     try {
         try { $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
         if ($IfFree) { [IO.File]::Move($new, $To); return }
+        $open = Set-ReadOnly $To $false
         Move-Item -LiteralPath $new $To -Force
-    } catch { $why = $_; try { [IO.File]::Delete($new) } catch { }; throw $why }
+    } catch { $why = $_; try { [IO.File]::Delete($new) } catch { }; if ($open) { [void](Set-ReadOnly $To $true) }; throw $why }
 }
 
 # Whether a saved copy is where Cinder keeps them: directly in its takeover folder, and that is no link.
@@ -2672,10 +2701,10 @@ function Restore-EntryPoints {
     Restore-Protocol
     $script:NotBack = @(); $script:Gone = @()
     $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
-        ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created') } })
-    foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false } } }
-    $exe = Join-Path $script:AppDir 'Cinder.exe'
-    $menu = Join-Path $script:ProgramsDir 'Discord.lnk'; $menuSaved = Join-Path $script:CinderHome 'takeover\start-menu.lnk'
+        ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created')
+            locked = [bool](Prop $_ 'locked'); readonly = [bool](Prop $_ 'readonly') } })
+    foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false; locked = $false; readonly = $false } } }
+    $menu = Menu-Icon; $menuSaved = Join-Path $script:CinderHome 'takeover\start-menu.lnk'
     $kept = @()
     foreach ($t in $list) {
         if ($t.kind -eq 'shortcut') {
@@ -2697,9 +2726,9 @@ function Restore-EntryPoints {
                 }
                 if ($t.created) {
                     if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
-                    elseif (-not $now -or $now.target -ine $exe) { "left $($t.path): it no longer points at Cinder" }
+                    elseif (-not $now -or -not (Is-OurExe $now.target)) { if ($t.locked) { [void](Set-ReadOnly $t.path $false) }; "left $($t.path): it no longer points at Cinder" }
                     elseif (-not $discords) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
-                    if (-not $discords -or -not $now -or $now.target -ine $exe) { continue }
+                    if (-not $discords -or -not $now -or -not (Is-OurExe $now.target)) { continue }
                 }
                 $saved = $ours -and (Test-Path -LiteralPath $t.backup)
                 if ($saved -and -not $DryRun -and -not (Test-Path -LiteralPath $t.path)) {
@@ -2710,12 +2739,14 @@ function Restore-EntryPoints {
                         if (-not [IO.File]::Exists($to)) { throw "what it opened is not there any more: $to" }
                         New-Item -ItemType Directory -Force -Path (Split-Path $t.path) | Out-Null
                         Copy-Whole $t.backup $t.path -IfFree
+                        if ($t.readonly) { [void](Set-ReadOnly $t.path $true) }
                         "$($t.path) was gone: it is back from $($t.backup)"
                     } catch { $kept += $t; $script:Gone += @{ path = $t.path; backup = $t.backup; why = $_.Exception.Message; left = $false }; "$($t.path) is gone and could not be put back: $($_.Exception.Message)"; continue }
                     try { Remove-Backup $t.backup } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
-                if ($now -and $now.target -ine $exe -and -not $DryRun) {
+                if ($now -and -not (Is-OurExe $now.target) -and -not $DryRun) {
+                    if ($t.locked) { [void](Set-ReadOnly $t.path $false) }
                     "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
                     continue
                 }
@@ -2728,6 +2759,7 @@ function Restore-EntryPoints {
                         "$($t.path): what it opened is not there any more ($to), so it starts $($own.target)"
                         New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
                     } else { Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path } }
+                    if ($t.readonly) { [void](Set-ReadOnly $t.path $true) }
                     try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
@@ -2741,6 +2773,7 @@ function Restore-EntryPoints {
                 if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
                 "$($t.path): $(if ($discords) { 'Discord made it' } else { 'its backup is gone' }), so it starts $($own.target)"
                 New-Shortcut $t.path $own.target $own.args $own.dir 'Discord' $own.icon
+                if ($t.readonly) { [void](Set-ReadOnly $t.path $true) }
             } catch { $kept += $t; $script:NotBack += "$($t.path): $($_.Exception.Message)"; "could not put back $($t.path): $($_.Exception.Message)" }
         }
     }
@@ -3569,7 +3602,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
-    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
+    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'shortcut.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
     'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     '.log-<guid>',
@@ -3754,6 +3787,19 @@ function Remove-Named([string]$In) {
     }
     Remove-EmptyFolder $dir
 }
+# A copy of an icon beside it, from a Cinder or an install that was ended before it took the icon's place (Copy-Whole here, put in launcher/shortcut.py).
+function Remove-HalfIcons {
+    $n = $script:LnkName
+    $lnks = @(foreach ($d in $script:ProgramsDir, $script:DesktopDir) { foreach ($l in "$n.lnk", "$n (try again).lnk") { Join-Path $d $l } })
+    if ($script:Side -eq 'stable') { $lnks += @(& $DiscordLnks) }   # (the others take over nothing)
+    foreach ($of in $lnks) {
+        foreach ($e in @(Get-ChildItem -LiteralPath (Split-Path $of) -Force -File -ErrorAction SilentlyContinue)) {
+            if (-not (Is-CinderName $e.Name "$(Split-Path -Leaf $of).<guid>.cinder-new")) { continue }
+            $l = $e.FullName
+            try { Act "remove $l" { Remove-Item -LiteralPath $l -Force } } catch { "$l could not be removed: $($_.Exception.Message)" }
+        }
+    }
+}
 function Remove-Cinder {
     # A program's current folder can't be deleted. The question about a new Discord is started by Cinder.exe, whose folder is app
     if (-not $DryRun) { [Environment]::CurrentDirectory = [Environment]::SystemDirectory }
@@ -3768,6 +3814,7 @@ function Remove-Cinder {
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
+    Remove-HalfIcons
     $script:StayedInApp = ''
     foreach ($d in $CinderApps) {
         $p = Join-Path $script:CinderHome $d

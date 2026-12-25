@@ -1,4 +1,4 @@
-#include "core/platform.h"
+#include "core/picked_file.h"
 #undef NDEBUG
 #include <cassert>
 #include <cstdio>
@@ -36,6 +36,17 @@ int main() {
     umask(0);
     std::string text;
     assert(plat::read_file(file, text) && text == "new");
+
+    // a file the user picked: a plain one (or a link to one) up to a size, and never one that is waited for
+    assert(read_picked_file(file, 3, text).empty() && text == "new");
+    auto picked = root / "picked";
+    assert(!symlink(file.c_str(), picked.c_str()) && read_picked_file(picked, 3, text).empty() && text == "new");
+    assert(!truncate(file.c_str(), (2 << 20) + 1));
+    assert(read_picked_file(file, 2 << 20, text) == "That file is larger than 2 MB, so it is not a settings backup." && text.empty());
+    assert(!unlink(picked.c_str()) && !mkfifo(picked.c_str(), 0600));
+    for (const auto& odd : {picked, root, std::filesystem::path("/dev/zero")})
+        assert(read_picked_file(odd, 3, text) == "That is not a plain file." && text.empty());
+    assert(read_picked_file(root / "none", 3, text) == "That file could not be read." && text.empty());
 
     // a link of the user's: followed when it leads to a private folder, whose mode stays as it is
     auto real = std::filesystem::path(dir) / "other disk", link = std::filesystem::path(dir) / "link";

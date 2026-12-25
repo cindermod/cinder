@@ -120,8 +120,8 @@ Cinder has no usage tracking of its own. Before you turn on any plugin, it conta
   `%LOCALAPPDATA%\Cinder\launcher.json` stops Cinder from looking for and installing new versions. It still reads the
   release list every 6 hours while Discord is open, to see whether your version of Discord is known not to work with Cinder. The switch in
   the Updater plugin’s settings only chooses between installing updates by itself and asking you first.
-- `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux. `CINDER_MAP_URL=off`
-  turns it off.
+- `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux: when Discord or Cinder
+  has updated, and every 6 hours for a corrected one. `CINDER_MAP_URL=off` turns it off.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix. On Windows, Cinder also asks every
   6 hours while Discord is open which version is the newest, or sooner when it got no answer or your version is too old.
 - GitHub, when you open the Windows installer window: it looks for a newer installer, and downloads it if you choose so.

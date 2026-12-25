@@ -8,7 +8,7 @@ killed, Windows can still hold the file.
 It really deletes, so it runs only where only_vm.py allows it, and not on a PC with
 files that matter.
 """
-import contextlib, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
+import contextlib, ctypes, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 
 import pytest
@@ -128,11 +128,11 @@ for ($more = 50; $failed = [Test.Hive]::RegLoadAppKeyW($env:T_HIVE, [ref]$hive, 
 if ([Test.Hive]::RegOverridePredefKey([IntPtr](-2147483647), $hive) -or (Test-Path -LiteralPath 'HKCU:\Environment')) { throw 'this is the user''s own registry' }
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
 foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($f.Extent.Text)) }
-foreach ($l in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$Cinder(Dirs|Files|Data|Left|Unfinished|App[a-zA-Z]*)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
+foreach ($l in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -cmatch '^\$(Cinder(Dirs|Files|Data|Left|Unfinished|App[a-zA-Z]*)|DiscordLnks)$' }, $true)) { . ([scriptblock]::Create($l.Extent.Text)) }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Get-RegValue([string]$Key, [string]$Name) { try { (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { $null } }
 $DryRun = $false; $Purge = $false; $script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); $script:StayedBehind = $script:StayedInPhoenix = ''
-$script:CinderHome = $PSScriptRoot; $script:RecordPath = "$PSScriptRoot\install.json"; $script:ProgramsDir = $script:DesktopDir = "$PSScriptRoot\..\none"
+$script:CinderHome = $PSScriptRoot; $script:RecordPath = "$PSScriptRoot\install.json"; $script:ProgramsDir = $script:DesktopDir = $script:TaskbarDir = "$PSScriptRoot\..\none"
 $script:RunKey = $script:RunOnceKey = "HKCU:\$env:T_REG\none"; $script:UninstallKey = "HKCU:\$env:T_REG\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
 $script:PhxOwned = $env:T_OWNED; $script:Phx = ''; $script:Record = @{ phoenix_owned = $env:T_OWNED }
 if (-not (Test-Path -LiteralPath $env:T_OWNED)) { throw 'no such download' }
@@ -148,7 +148,7 @@ $script:Side = 'stable'; $script:LnkName = 'Cinder'; $script:KeptPhoenix = @(); 
 $script:Away = $script:OwnDir = $null; $script:PhxOwned = $script:Phx = $null; $script:Record = @{}; $script:LCfg = @{}
 $script:LocalAppData = $env:LOCALAPPDATA; $script:CinderHome = "$env:LOCALAPPDATA\Cinder"; $script:AppDir = "$script:CinderHome\app"
 $script:RecordPath = "$script:CinderHome\install.json"; $script:LauncherCfg = "$script:CinderHome\launcher.json"
-$script:Work = "$PSScriptRoot\work"; $script:ProgramsDir = $script:DesktopDir = "$PSScriptRoot\none"
+$script:Work = "$PSScriptRoot\work"; $script:ProgramsDir = $script:DesktopDir = $script:TaskbarDir = "$PSScriptRoot\none"
 $script:RunKey = $script:RunOnceKey = $script:UninstallKey = "HKCU:\$env:T_REG\none"
 $script:ReleaseBuild = '9.9.9'; $script:Logged = @()
 function Log([string]$Text) { $script:Logged += $Text }
@@ -305,7 +305,7 @@ class Pc:
             if not left:
                 return
             time.sleep(0.2)
-        raise AssertionError(left)
+        raise AssertionError(why_left(*(os.path.join(self.home, n) for n in left)))
 
 
 @pytest.fixture
@@ -324,10 +324,99 @@ def pc(exe):
         try:
             shutil.rmtree(raw(p.top))
             break
-        except OSError:
+        except OSError as e:
             if not more:
-                raise
+                raise AssertionError(why_left(e.filename or p.home)) from None
             time.sleep(0.1)
+
+
+# The helper that deletes the last file, and the uninstaller itself. Only names, ages and times: a command line shows folders.
+RUNNING = r"""
+$now = Get-Date
+foreach ($p in Get-CimInstance Win32_Process) {
+    $helper = $p.Name -eq 'powershell.exe' -and $p.ProcessId -ne $PID -and "$($p.CommandLine)" -like '*Wait-Process*CinderInstaller.removing.exe*'
+    if (-not $helper -and $p.Name -notlike 'CinderInstaller*' -and $p.Name -ne 'last.exe') { continue }
+    $says = if ($helper) { 'the helper' } else { $p.Name }
+    $of = if ($helper) { if ("$($p.CommandLine)".Contains($env:T_TOP)) { ' of this test' } else { ' of an earlier test' } } else { '' }
+    '{0}{1}: started {2:0.0} s ago, {3:0.0} s of processor time' -f $says, $of, ($now - $p.CreationDate).TotalSeconds, (($p.KernelModeTime + $p.UserModeTime) / 1e7)
+}
+"""
+
+
+def running(top):
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", RUNNING], env=dict(os.environ, T_TOP=top), capture_output=True, text=True, errors="replace", timeout=120)
+    except subprocess.TimeoutExpired:
+        return ["PowerShell did not say it within 120 s"]
+    return r.stdout.splitlines() or ["neither the helper nor the uninstaller" if not r.returncode else "PowerShell could not say it"]
+
+
+class RmProcess(ctypes.Structure):
+    _fields_ = [("pid", ctypes.c_ulong), ("started", ctypes.c_ulong * 2), ("name", ctypes.c_wchar * 256), ("service", ctypes.c_wchar * 64),
+                ("kind", ctypes.c_int), ("status", ctypes.c_ulong), ("session", ctypes.c_ulong), ("restartable", ctypes.c_int)]
+
+
+def holders(path):
+    """Who has the file open, from Windows' Restart Manager: it needs no admin rights, and then leaves out what it may not see."""
+    assert sys.platform == "win32"
+    rm, session, key = ctypes.WinDLL("rstrtmgr"), ctypes.c_ulong(), ctypes.create_unicode_buffer(33)
+    code = rm.RmStartSession(ctypes.byref(session), 0, key)
+    if code:
+        return f"not known (error {code})"
+    try:
+        found, room, why, list_ = ctypes.c_uint(), ctypes.c_uint(16), ctypes.c_ulong(), (RmProcess * 16)()
+        code = rm.RmRegisterResources(session, 1, ctypes.byref(ctypes.c_wchar_p(path)), 0, None, 0, None) or \
+            rm.RmGetList(session, ctypes.byref(found), ctypes.byref(room), list_, ctypes.byref(why))
+        if code:
+            return f"not known (error {code})"
+        return ", ".join(re.split(r"[\\/]", p.service or p.name)[-1] for p in list_[:room.value]) or "nobody that Windows names"
+    finally:
+        rm.RmEndSession(session)
+
+
+def error_at(path):
+    """What Windows says when this file or folder is to be deleted now. It stays: the mark is taken back before the file is closed."""
+    assert sys.platform == "win32"
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = ctypes.c_void_p
+    file = ctypes.c_void_p(k.CreateFileW(ctypes.c_wchar_p(raw(path)), 0x10000, 7, None, 3, 0x02200000, None))   # DELETE; a folder too, and the link itself
+    if file.value == ctypes.c_void_p(-1).value:
+        return f"error {ctypes.get_last_error()} when it is opened"
+    try:
+        said = [k.SetFileInformationByHandle(file, 4, ctypes.byref(ctypes.c_ubyte(on)), 1) or f"error {ctypes.get_last_error()}" for on in (1, 0)]
+        return "yes" if said[0] == 1 else said[0]
+    finally:
+        k.CloseHandle(file)
+
+
+def why_left(*paths):
+    """What a test that waited in vain for these to go says: what is left, who holds it, and whether it goes later. Without
+    any folder of the user's: the log is public."""
+    if not paths:
+        return "gone just after the time was over"
+    at = Path(paths[0].removeprefix(raw("")))
+    top = next((str(p) for p in (at, *at.parents) if p.name.startswith("cinder-last-test-")), "")
+    if not top:
+        return "something is left"
+    names = [os.path.relpath(p.removeprefix(raw("")), top) for p in paths]
+    say = ["still there: " + ", ".join(names).replace("\\", "/")]
+    say += [f"open in, {n}: {holders(os.path.join(top, n))}" for n in names if os.path.isfile(os.path.join(top, n))]
+
+    def deletable():
+        return [f"can {n} be deleted: {error_at(os.path.normpath(os.path.join(top, n)))}" for n in left]
+
+    left, began = names, time.monotonic()
+    say += deletable()
+    say += ["running: " + line for line in running(top)]
+    while left and time.monotonic() - began < 40:   # (longer than the helper tries)
+        time.sleep(0.2)
+        for n in [n for n in left if not os.path.lexists(raw(os.path.normpath(os.path.join(top, n))))]:
+            left.remove(n)
+            say.append(f"gone by itself {time.monotonic() - began:.0f} s later: {n}")
+    if left:
+        say += [f"40 s later still running: {line}" for line in running(top)]
+        say += deletable()
+    return "\n".join(say)
 
 
 def raw(path):
@@ -1247,7 +1336,7 @@ def wait_until_gone(*paths):
         if not any(map(os.path.exists, paths)):
             return
         time.sleep(0.2)
-    raise AssertionError([p for p in paths if os.path.exists(p)])
+    raise AssertionError(why_left(*(p for p in paths if os.path.exists(p))))
 
 
 def test_the_installer_cannot_be_moved(pc):
