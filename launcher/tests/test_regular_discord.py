@@ -1,6 +1,6 @@
 """Replace, and the regular Discord is open already (Cinder.exe asks whether to close it), and an install that was cut short.
-Processes, windows and Discord are stand-ins; the only program that is closed is a small window of this test's own. So this is
-fine on any PC."""
+Processes, windows and Discord are stand-ins; the only programs that are closed or ended are small windows of this
+test's own. So this is fine on any PC."""
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib
 import gc
@@ -23,11 +23,12 @@ LINK = ["--url", "--", "discord://-/channels/1/2"]
 
 @pytest.fixture
 def pc(tmp_path, monkeypatch):
-    """Replace, with the classic app open. answer: the button; closes: whether it closes when asked."""
+    """Replace, with the classic app open. answer: the button; closes: whether it closes when asked; ends: whether it can
+    be ended."""
     own, builds = tmp_path / "Discord", tmp_path / "Cinder/builds"
     p = SimpleNamespace(home=tmp_path, classic=str(own / "app-1.0.9/Discord.exe"), stock=str(own / "phoenix-2.0.7/Discord.exe"),
-                        cinder=str(builds / "phoenix-2.0.7/Discord.exe"), procs={}, answer=True, closes=True, busy=False,
-                        asked=[], closed=[], started=[], window=False, boxes=[], shown=[], launched=[])
+                        cinder=str(builds / "phoenix-2.0.7/Discord.exe"), procs={}, answer=True, closes=True, ends=True, busy=False,
+                        asked=[], closed=[], ended=[], started=[], window=False, boxes=[], shown=[], launched=[], elsewhere=())
     p.procs = {11: p.classic, 12: p.classic}
     p.args = ["--source", str(own), "--out", str(builds)]
     (own / "phoenix-2.0.7").mkdir(parents=True)
@@ -49,12 +50,17 @@ def pc(tmp_path, monkeypatch):
         if p.closes:
             p.procs = {k: v for k, v in p.procs.items() if k not in pids}
 
+    def end(pid, exe, born):
+        p.ended.append((pid, exe, born))
+        return bool(p.ends and p.procs.pop(pid, None))
+
     def launch(a):
         p.launched.append((a.was_open, a.discord_args))
         a.started = None
         return 0
     for name, value in {"CINDER_HOME": str(tmp_path), "RECORD_PATH": str(tmp_path / "install.json"), "CONFIG_PATH": str(tmp_path / "launcher.json"),
-                        "STATE_PATH": str(tmp_path / "launcher-state.json"), "DISCORD_SOURCE": str(own), "CLOSE_SECS": 0,
+                        "STATE_PATH": str(tmp_path / "launcher-state.json"), "DISCORD_SOURCE": str(own), "CLOSE_SECS": 0, "UPDATER_SECS": 0, "end_process": end,
+                        "session_of": lambda pid: 2 if pid in p.elsewhere else 1,
                         "use_channel": lambda ch: None, "setup_logging": lambda: None, "single_instance": lock, "ask_window": ask,
                         "ask_to_close": close, "to_front": lambda pids: pids == {11, 12} and p.window, "launch": launch, "check_before_start": lambda a: False, "installing_now": lambda a: False,
                         "start_detached": lambda exe, args=(): p.started.append((exe, list(args))),
@@ -75,7 +81,7 @@ def test_yes_closes_it_and_starts_as_always(pc, which, link):
     pc.procs = {11: getattr(pc, which)}
     assert pc.run(link=link) == 0
     assert pc.asked == [(cinder.REGULAR_TITLE, cinder.REGULAR_TEXT, "Open with Cinder", "Keep it open")]
-    assert pc.closed == [{11}] and pc.launched == [(False, link)] and not pc.started and not pc.boxes
+    assert pc.closed == [{11}] and not pc.ended and pc.launched == [(False, link)] and not pc.started and not pc.boxes
 
 
 def test_all_of_its_processes_are_asked_and_nobody_elses(pc):
@@ -92,12 +98,54 @@ def test_no_brings_it_to_the_front(pc, link, window):
     """Its window, or its own exe when it has none (the tray) or there is a link."""
     pc.answer, pc.window = False, window
     assert pc.run(link=link) == 0
-    assert pc.started == ([] if window and not link else [(pc.classic, link)]) and not pc.closed and not pc.launched and not pc.boxes
+    assert not pc.ended and pc.started == ([] if window and not link else [(pc.classic, link)]) and not pc.closed and not pc.launched and not pc.boxes
 
 
 @pytest.mark.parametrize("link", [[], LINK])
-def test_one_that_does_not_close_is_left_alone(pc, link):
+def test_one_that_does_not_close_is_ended(pc, link, caplog):
+    """As with "minimize to tray". Only the processes that were open at the click."""
     pc.closes = False
+    with caplog.at_level("INFO", "cinder"):
+        assert pc.run(link=link) == 0
+    assert pc.closed == [{11, 12}] and pc.ended == [(11, pc.classic, 1), (12, pc.classic, 1)]
+    assert pc.launched == [(False, link)] and not pc.boxes and not pc.started
+    assert "Cinder ended it" in caplog.text and "chose to open it with Cinder" in caplog.text
+
+
+@pytest.mark.parametrize("which", ["app-1.0.9/updater_bootstrap.exe", "Update.exe"])
+def test_nothing_is_ended_while_its_updater_runs(pc, which):
+    pc.closes = False
+    pc.procs[14] = str(pc.home / "Discord" / which)
+    pc.run()
+    assert not pc.ended and not pc.launched and "still open" in pc.boxes[0]
+
+
+def test_it_is_ended_once_its_updater_is_done(pc, monkeypatch):
+    """Another Discord's updater doesn't matter."""
+    pc.closes = False
+    pc.procs.update({14: str(pc.home / "Discord/Update.exe"), 15: str(pc.home / "DiscordPTB/Update.exe")})
+    monkeypatch.setattr(cinder, "UPDATER_SECS", 30)
+    monkeypatch.setattr(cinder.time, "sleep", lambda secs: pc.procs.pop(14, None))
+    pc.run()
+    assert [e[0] for e in pc.ended] == [11, 12] and len(pc.launched) == 1 and set(pc.procs) == {15}
+
+
+def test_one_that_was_opened_after_the_click_is_not_ended(pc, monkeypatch):
+    pc.closes = False
+    monkeypatch.setattr(cinder, "ask_to_close", lambda pids: pc.procs.update({16: pc.classic}))
+    pc.run()
+    assert [e[0] for e in pc.ended] == [11, 12] and not pc.launched and "still open" in pc.boxes[0]
+
+
+def test_one_in_another_session_is_left_alone(pc):
+    pc.elsewhere, pc.closes = (12,), False
+    pc.run()
+    assert pc.closed == [{11}] and [e[0] for e in pc.ended] == [11] and len(pc.launched) == 1
+
+
+@pytest.mark.parametrize("link", [[], LINK])
+def test_one_that_cannot_be_ended_is_left_alone(pc, link):
+    pc.closes = pc.ends = False
     assert pc.run(link=link) == 0
     assert not pc.launched and "still open" in pc.boxes[0] and pc.started == ([(pc.classic, link)] if link else [])
 
@@ -171,6 +219,15 @@ def test_only_a_discord_that_runs_itself_finishes_an_install(pc, monkeypatch, en
     assert waited == ([] if state == "idle" else [cinder.HANDOVER_SECS if open_ else 0])
 
 
+def test_a_window_that_goes_wrong_is_no_yes(monkeypatch):
+    def broken(b, root):
+        b["Yes"].kw["command"]()
+        raise RuntimeError("boom")
+    Tk.made, Tk.focus, Tk.does = [], [], staticmethod(broken)
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(Tk=Tk, Label=Tk, Frame=Tk, Button=Tk))
+    assert cinder.ask_window("title", "text", "Yes", "No") is False
+
+
 class Tk:
     """A window without a screen. does: what the user does in it."""
     does = None
@@ -240,19 +297,46 @@ root.mainloop()
 """
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
-@pytest.mark.parametrize("how", ["closes", "stays"])
-def test_a_real_window_is_asked_and_never_ended_by_force(how):
-    p = subprocess.Popen([sys.executable, "-c", WINDOW, how], stdout=subprocess.PIPE, text=True)
-    try:
-        assert p.stdout.readline().strip() == "ready"
-        assert cinder.to_front({p.pid}) and not cinder.to_front({0})
-        cinder.ask_to_close({p.pid})
-        if how == "closes":
-            assert p.wait(timeout=30) == 0
-        else:
-            with pytest.raises(subprocess.TimeoutExpired):
-                p.wait(timeout=2)
-    finally:
+@pytest.fixture
+def child():
+    """A small window in a process of this test's own."""
+    made = []
+
+    def start(how):
+        made.append(subprocess.Popen([sys.executable, "-c", WINDOW, how], stdout=subprocess.PIPE, text=True))
+        assert made[0].stdout.readline().strip() == "ready"
+        return made[0]
+    yield start
+    for p in made:
         p.kill()
         p.communicate()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+@pytest.mark.parametrize("how", ["closes", "stays"])
+def test_a_real_window_is_asked(child, how):
+    p = child(how)
+    assert cinder.to_front({p.pid}) and not cinder.to_front({0})
+    cinder.ask_to_close({p.pid})
+    if how == "closes":
+        assert p.wait(timeout=30) == 0
+    else:
+        with pytest.raises(subprocess.TimeoutExpired):
+            p.wait(timeout=2)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_only_the_process_that_was_meant_is_ended(child, monkeypatch):
+    p = child("stays")
+    exe, born = updater.process_paths()[p.pid], updater.process_born(p.pid)
+    assert not cinder.end_process(p.pid, exe + "x", born)       # its id is another program's by now
+    assert not cinder.end_process(p.pid, exe, born - 1)         # or another run's of the same program
+    with monkeypatch.context() as m:
+        m.setattr(cinder, "same_user", lambda h: False)
+        assert not cinder.end_process(p.pid, exe, born)
+    with monkeypatch.context() as m:
+        m.setattr(cinder, "session_of", lambda pid: pid)
+        assert not cinder.end_process(p.pid, exe, born)
+    assert p.poll() is None
+    assert cinder.end_process(p.pid, exe, born) and p.wait(timeout=30) == 0
+    assert not cinder.end_process(p.pid, exe, born)
