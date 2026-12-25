@@ -252,7 +252,9 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
     ours = ("launcher.json.tmp", "launcher.json.ab_d3fgh.tmp", "update.json.ab_d3fgh.tmp", "update-request.json.tmp",
             "update-request.json.ab_d3fgh.tmp", f"update-request.json.1700000000.{hexes}.taking", "symbols-cache.json.new",
             "phoenix-hash.json.new", "launcher-state.json.new", "install.conf.tmp", "install.sh.tmp", ".log.aB3xY9", ".update-request.json.aB3xY9",
-            "linux.json.ab_d3fgh.tmp", "launcher.json.tmp.aB3xY9", "update-request.json.tmp.aB3xY9", ".symbols-cache.json.ab_d3fgh.cinder-new")
+            "linux.json.ab_d3fgh.tmp", "launcher.json.tmp.aB3xY9", "update-request.json.tmp.aB3xY9", ".symbols-cache.json.ab_d3fgh.cinder-new",
+            ".phoenix-hash.json.ab_d3fgh.cinder-new", ".launcher-state.json.ab_d3fgh.cinder-new", ".install.conf.ab_d3fgh.cinder-new",
+            ".install.sh.ab_d3fgh.cinder-new", ".linux.json.prev.ab_d3fgh.cinder-new")
     data = ("settings.json", "settings.json.tmp", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-12",
             "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "notification-log.json.tmp",
             "health.json.tmp", "settings.json.tmp.aB3xY9", "datastore.json.tmp.aB3xY9", "notification-log.json.tmp.aB3xY9",

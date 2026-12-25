@@ -14,6 +14,8 @@ PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import faults  # noqa: E402
 import linux  # noqa: E402
+import linux_maps  # noqa: E402
+import linux_update  # noqa: E402
 
 KEY = "a" * 64
 CONF = {"phoenix": "/opt/discord", "python": "python3", "cli": "/x/linux.py", "runtime": "/x/libcinder.so", "launcher": "/x/cinder",
@@ -34,6 +36,39 @@ def save_entry(root, what):
     return lambda: cached(root)["map"] == what
 
 
+def change_entry(root, what):
+    path = os.path.join(root, "symbols-cache.json")
+    if not os.path.exists(path):
+        linux.save_entry(path, {}, KEY, {"map": "old"})
+    was = cached(root)
+    assert linux_maps._change(root, KEY, was, offered=what)
+    return lambda: cached(root) == {**was, "offered": what}
+
+
+def save_state(root, what):
+    linux.save_state(root, {"failed": {what: {"count": 1}}})
+    return lambda: list(linux.load_state(root)["failed"]) == [what]
+
+
+def write_stock(root, what):
+    linux.write_stock(root, what, "why")
+    return lambda: linux.read_stock(root) == (what, "why")
+
+
+def install_conf(root, what):
+    linux_update.set_install_conf(root, version=what)
+    return lambda: linux.install_conf(root) == {"version": what}
+
+
+def sha256(root, what):
+    """The checksum of Discord's program that every command keeps."""
+    program = os.path.join(root, "program")
+    with open(program, "w") as f:
+        f.write(what)
+    sha = linux.phoenix_sha256(program, root)
+    return lambda: json.loads(read(os.path.join(root, linux.HASH_CACHE)))["sha256"] == sha
+
+
 def relink(root, what):
     linux.save_conf(root, {**CONF, "launcher": f"/{what}/cinder"})
     linux.relink(root, secs=0)
@@ -41,7 +76,20 @@ def relink(root, what):
     return lambda: read(path) == linux.entry_text(os.path.basename(path), f"/{what}/cinder", linux.load_conf(root))
 
 
-CASES = [(save_entry, "symbols-cache.json"), (relink, "com.example.app.url-handler.desktop")]
+def prepare(root, what):
+    phoenix, runtime = os.path.join(root, "discord"), os.path.join(root, "built.so")
+    for path in (phoenix, runtime):
+        with open(path, "w") as f:
+            f.write(what)
+    linux.symbol_map = lambda *a, **k: ({"symbols": {what: {}}}, [])
+    linux.prepare(phoenix, runtime, root)
+    rt = os.path.join(root, "runtime")
+    return lambda: read(os.path.join(rt, "libcinder.so")) == what and list(json.loads(read(os.path.join(rt, "vp-symbols.json")))["symbols"]) == [what]
+
+
+FILES = {save_entry: "symbols-cache.json", change_entry: "symbols-cache.json", save_state: "launcher-state.json", write_stock: "stock", install_conf: "install.conf",
+         relink: "com.example.app.url-handler.desktop", prepare: "libcinder.so"}
+CASES = [*FILES.items(), (prepare, "vp-symbols.json")]
 IDS = [f"{w.__name__}-{n}" for w, n in CASES]
 
 
@@ -51,6 +99,9 @@ def root(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
     monkeypatch.setattr(linux.shutil, "which", lambda *a, **k: None)     # no ldd, no update-desktop-database
+    monkeypatch.setattr(linux, "symbol_map", linux.symbol_map)           # (prepare above puts its own in: this puts it back)
+    monkeypatch.setattr(linux, "write_preload", lambda *a: None)
+    monkeypatch.setattr(linux_maps, "watch", lambda *a: None)
     os.makedirs(tmp_path / "share" / "applications")
     root = tmp_path / "data"
     root.mkdir()
@@ -65,12 +116,21 @@ def test_two_at_once(root, monkeypatch, write, name):
     def replace(a, b):
         if os.path.basename(b) == name and not inside:
             inside.append(1)
-            assert write(root, "second")()
+            if write is change_entry:   # (compares with what is there: the same change by both)
+                linux.save_entry(os.path.join(root, name), {}, KEY, {"map": "between"})
+            else:
+                assert write(root, "second")()
         return real(a, b)
     write(root, "before")
     monkeypatch.setattr(os, "replace", replace)
     is_whole = write(root, "first")
-    assert inside and is_whole()
+    assert inside
+    if write is prepare:   # (the second one was through with both files; this one goes on where it was)
+        rt = os.path.join(root, "runtime")
+        assert read(os.path.join(rt, "libcinder.so")) == ("first" if name == "libcinder.so" else "second")
+        assert list(json.loads(read(os.path.join(rt, "vp-symbols.json")))["symbols"]) == ["first"]
+    else:
+        assert is_whole()
 
 
 def step_of(root, folder, write, name, what):
@@ -91,7 +151,16 @@ def test_a_full_disk_leaves_the_old_file_and_no_half_one(root, tmp_path, write, 
     assert read(os.path.join(folder, name)) == old and sorted(os.listdir(folder)) == there
 
 
-@pytest.mark.parametrize("write, name", CASES, ids=IDS)
+def test_the_record_of_the_install_is_on_the_disk_before_it_gets_the_name(root, monkeypatch):
+    """Without linux.json nothing starts any more."""
+    done, real_sync, real_replace = [], os.fsync, os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: done.append("on the disk") or real_sync(fd))
+    monkeypatch.setattr(os, "replace", lambda a, b: done.append(os.path.basename(b)) or real_replace(a, b))
+    linux.save_conf(root, CONF)
+    assert done == ["on the disk", "linux.json"]
+
+
+@pytest.mark.parametrize("write, name", [*CASES, (sha256, linux.HASH_CACHE)], ids=[*IDS, "sha256"])
 def test_an_uninstall_knows_what_a_power_cut_left(root, tmp_path, write, name):
     write(root, "before")
     n = step_of(root, tmp_path, write, name, "replace " + name)
@@ -103,6 +172,8 @@ def test_an_uninstall_knows_what_a_power_cut_left(root, tmp_path, write, name):
     assert len(left) == 1, left
     if folder == root:
         assert all(any(linux.fnmatch.fnmatchcase(f, p) for p in linux.OURS_FILES) for f in left), left
+    elif os.path.basename(folder) == "runtime":
+        assert {os.path.join(folder, f) for f in left} <= set(linux.our_files(folder)), left
     else:
         linux.remove_desktop(root, [name])
         assert not os.listdir(folder)

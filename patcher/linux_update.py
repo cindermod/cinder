@@ -30,7 +30,7 @@ There is no watcher on Linux: the launcher script does both halves at a start.
 update.lock serializes checks, recovery and installs; update.json "applying" says what was under way, so a
 start after a crash or a power cut puts app.prev back first (finish_interrupted).
 """
-import contextlib, os, shutil, subprocess, sys, tarfile, time, uuid
+import contextlib, os, subprocess, sys, tarfile, time, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The installed app and the bundle carry updater.py next to this file; a checkout has it in launcher/.
@@ -38,6 +38,7 @@ for _p in (HERE, os.path.join(os.path.dirname(HERE), "launcher")):
     if _p not in sys.path:
         sys.path.append(_p)
 import buildinfo  # noqa: E402
+import keep  # noqa: E402
 import updater as U  # noqa: E402
 
 OS_ARCH = ("linux", "x86_64")
@@ -98,9 +99,7 @@ def set_install_conf(root, **kv):
     except OSError:
         lines = []
     lines += [f"{k}={v}" for k, v in kv.items()]
-    with open(path + ".new", "w") as f:
-        f.write("\n".join(lines) + "\n")
-    os.replace(path + ".new", path)
+    keep.put(path, "\n".join(lines) + "\n")
 
 
 def config(paths):
@@ -873,7 +872,7 @@ def _apply(paths, root, lx, s, run, now, tell):
         _log(f"could not record the install of Cinder {build}: nothing was changed; trying again at the next start")
         return 0
     _log(f"installing Cinder {build} (from {cur}), try {tries} of {APPLY_TRIES}")
-    shutil.copy2(os.path.join(root, "linux.json"), _backup(root))
+    keep.copy(os.path.join(root, "linux.json"), _backup(root))   # (on the disk before app is moved: _put_back trusts it)
     try:
         lx.take_apart(root, "app.prev")   # (a file of the user's in it is kept)
     except OSError as e:
@@ -901,8 +900,7 @@ def _apply(paths, root, lx, s, run, now, tell):
         rc = -1
     if rc == 0 and installed_build(root) == build:
         set_install_conf(root, version=build)   # the manifest's build, as install.sh records it (--check-update compares)
-        shutil.copyfile(os.path.join(paths.stage(version), "install.sh"), os.path.join(root, "install.sh.new"))
-        os.replace(os.path.join(root, "install.sh.new"), os.path.join(root, "install.sh"))
+        keep.copy(os.path.join(paths.stage(version), "install.sh"), os.path.join(root, "install.sh"))
         _unpause(root, s)
 
         def done(st):

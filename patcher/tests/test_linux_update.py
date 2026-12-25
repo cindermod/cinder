@@ -920,6 +920,29 @@ def test_an_update_stops_at_a_folder_that_is_not_cinders():
     assert st["state"] != "applying" and "in the way" in st["last"]["why"], st
 
 
+def test_the_record_to_go_back_to_is_on_the_disk_before_the_app_moves():
+    """Else a power cut can leave app.prev beside an empty linux.json.prev, and then nothing knows this install."""
+    from unittest import mock
+    h, done, real_sync, real_replace = staged_home(), [], os.fsync, os.replace
+
+    def fsync(fd):
+        done.append(("on the disk", os.path.basename(os.readlink(f"/proc/self/fd/{fd}"))))
+        return real_sync(fd)
+
+    def replace(a, b):
+        done.append(("named", os.path.basename(b)))
+        return real_replace(a, b)
+    if not os.path.isdir("/proc/self/fd"):
+        return
+    with mock.patch.object(os, "fsync", fsync), mock.patch.object(os, "replace", replace), contextlib.redirect_stderr(io.StringIO()):
+        assert h.apply(now=3000) == LU.EXIT_RELAUNCH
+    first = next(i for i, (what, name) in enumerate(done) if what == "on the disk" and name.startswith(".linux.json.prev."))
+    assert done[first + 1] == ("named", "linux.json.prev") and first < done.index(("named", "app.prev")), done
+    for name in ("install.sh", "install.conf"):   # (what the next update starts from)
+        n = done.index(("named", name))
+        assert done[n - 1][0] == "on the disk" and name in done[n - 1][1], (name, done)
+
+
 def test_an_install_cut_short_is_put_back():
     h = staged_home()
     # killed after app went aside and before the new one was in

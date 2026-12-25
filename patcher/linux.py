@@ -431,6 +431,8 @@ def save_conf(root, conf):
     try:
         with f:
             json.dump(conf, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())   # (as keep.whole)
         os.replace(f.name, os.path.join(root, "linux.json"))
     except BaseException:
         os.unlink(f.name)
@@ -694,9 +696,7 @@ def phoenix_sha256(path, root):
     sha = sha256_file(path)
     try:
         os.makedirs(root, exist_ok=True)
-        with open(cache + ".new", "w") as f:
-            json.dump({"stat": key, "sha256": sha}, f)
-        os.replace(cache + ".new", cache)
+        keep.put(cache, json.dumps({"stat": key, "sha256": sha}))
     except OSError:
         pass
     return sha
@@ -1109,9 +1109,7 @@ def write_preload(rt, so):
         out = ""
     m = re.search(r"^\s*libasan\.so[\w.]*\s+=>\s+(/\S+)", out, re.M)
     if m:
-        with open(path + ".new", "w") as f:
-            f.write(m.group(1) + ":\n")
-        os.replace(path + ".new", path)
+        keep.put(path, m.group(1) + ":\n")
         log(f"the runtime is built with AddressSanitizer: {m.group(1)} is preloaded first")
     elif os.path.exists(path):
         os.remove(path)
@@ -1136,14 +1134,12 @@ def prepare(phoenix, runtime, root, rescan=False, quiet=False):
         else:
             log(f"[{name}] not found, feature off: {err}")
     # Copy, don't link: rebuilding or updating the runtime while Discord runs must not swap the
-    # loaded file.
+    # loaded file. `cinder --rescan` and a start can be here at once, and Discord must never load half a file.
     so = os.path.join(rt, "libcinder.so")
-    shutil.copy2(runtime, so + ".new")
-    os.replace(so + ".new", so)
+    keep.copy(runtime, so)
     write_preload(rt, so)
-    with open(os.path.join(rt, "vp-symbols.json.new"), "w") as f:
+    with keep.whole(os.path.join(rt, "vp-symbols.json")) as f:
         json.dump(m, f, indent=2)
-    os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     import linux_maps   # (symbol_map put this folder on sys.path)
     import mapapply
     if any(err == mapapply.NOT_LOOKED_FOR for _, err in errors):
@@ -1215,10 +1211,8 @@ def save_state(root, st):
             os.remove(path)
         return
     os.makedirs(root, exist_ok=True)
-    with open(path + ".new", "w") as f:
-        json.dump({"crashes": st.get("crashes", {}), "failed": st.get("failed", {}),
-                   **({"trial": st["trial"]} if st.get("trial") else {})}, f, indent=2)
-    os.replace(path + ".new", path)
+    keep.put(path, json.dumps({"crashes": st.get("crashes", {}), "failed": st.get("failed", {}),
+                               **({"trial": st["trial"]} if st.get("trial") else {})}, indent=2))
 
 
 def carry_trial(root):
@@ -1234,9 +1228,7 @@ def write_stock(root, key, why):
     told is touched too: whoever wrote this has just said so."""
     rt = os.path.join(root, "runtime")
     os.makedirs(rt, exist_ok=True)
-    with open(os.path.join(rt, STOCK + ".new"), "w") as f:
-        f.write(f"{key}\n{' '.join(why.split())}\n")
-    os.replace(os.path.join(rt, STOCK + ".new"), os.path.join(rt, STOCK))
+    keep.put(os.path.join(rt, STOCK), f"{key}\n{' '.join(why.split())}\n")
     with open(os.path.join(rt, "told"), "w"):
         pass
 
@@ -2406,7 +2398,7 @@ OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", 
               CUT_SHORT, f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
               f"update-request.json.{EIGHT}.tmp", f"update-request.json.{SECONDS}." + "[0-9a-f]" * 32 + ".taking",
               f".log.{SIX}", f".update-request.json.{SIX}",
-              f".symbols-cache.json.{EIGHT}{keep.NEW}"}   # (keep.whole)
+              *(f".{n}.{EIGHT}{keep.NEW}" for n in ("symbols-cache.json", HASH_CACHE, STATE, "install.conf", "install.sh", "linux.json.prev"))}   # (keep.whole)
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
@@ -2530,7 +2522,8 @@ MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_a
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "map-refused", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
 START_MARKS = ("start.lock", "start.stock", "start.ready")   # all there is in runtime when the first start of all failed
-RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
+# What a helper of the launcher said (mktemp), when it was killed before it was logged, and what keep.whole left when it was cut short
+RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}|\.(?:libcinder\.so|vp-symbols\.json|preload|stock)\.[0-9a-z_]{8}\.cinder-new", re.A)
 
 
 APP_FOLDERS = ("app", "app.new", "app.old", "app.prev", "app.failed")   # copy_app; the update keeps the old one as app.prev
