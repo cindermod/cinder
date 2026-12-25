@@ -10,7 +10,8 @@ seen installed).
 
 An update puts phoenix-<new> next to the running build, writes its number into phoenix.toml, and deletes older builds at
 some point. So Cinder never holds on to one of these folders: it asks here again whenever phoenix.toml names another
-build (stamp). Discord's files are only read. install.sh's linux_official picks the same build.
+build (stamp). Only Discord's own folder (roots) is followed to a newer build: a folder with this layout anywhere else is
+a Discord like any other. Discord's files are only read. install.sh's linux_official picks the same build.
 """
 import os, re, struct
 
@@ -108,16 +109,15 @@ def current(root):
 
 
 def where(path):
-    """(Discord's folder, the build) for a path in one of its phoenix-<version> folders, else None. The folder may be gone
-    already: Discord deletes old builds."""
+    """(Discord's folder, the build) for a path in one of the phoenix-<version> folders of roots(), else None. That folder
+    may be gone already: Discord deletes old builds."""
     if not path:
         return None
     p = os.path.realpath(os.path.expanduser(path))
     while os.path.dirname(p) != p:
         up, name = os.path.split(p)
         if buildinfo.parse_version(name):
-            ours = os.path.isdir(os.path.join(up, "install-state")) or up in map(os.path.realpath, roots())
-            return (up, name[len("phoenix-"):]) if ours else None
+            return (up, name[len("phoenix-"):]) if up in map(os.path.realpath, roots()) else None
         p = up
     return None
 
@@ -172,8 +172,7 @@ def stamp(phoenix):
 def package(phoenix):
     """The package's name (discord, discord-ptb, discord-canary), or ""."""
     at = where(phoenix)
-    names = {os.path.realpath(r): p for r, (_, p) in zip(roots(), CHANNELS)}
-    return (names.get(at[0]) or dict(CHANNELS).get(os.path.basename(at[0]), "")) if at else ""
+    return {os.path.realpath(r): p for r, (_, p) in zip(roots(), CHANNELS)}[at[0]] if at else ""
 
 
 def program(phoenix):

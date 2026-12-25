@@ -1937,6 +1937,17 @@ def write_launcher(conf, root):
     return launcher
 
 
+def watches_another(conf):
+    """Whether the launcher looks into another folder of Discord's than linux_official.stamp for the next build. It was
+    written with another XDG_CONFIG_HOME than now then, and would never find its stamp."""
+    try:
+        with open(launcher_path(conf)) as f:
+            text = f.read()
+    except (OSError, ValueError):
+        return False
+    return "\nofficial=" in text and f"\nofficial={shlex.quote(linux_official.root_of(conf.get('phoenix')))} " not in text
+
+
 def put_file(path, text, mode=0o644):
     """The whole file, or what was there before. Written beside it under a name nobody has yet."""
     fd, new = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".cinder-new", dir=os.path.dirname(path))
@@ -3240,10 +3251,12 @@ def main():
     relocated = False
     # Another build in the same folder of Discord's is an update, also when $CINDER_PHOENIX names that folder.
     updated = linux_official.root_of(phoenix) and linux_official.root_of(phoenix) == linux_official.root_of(conf.get("phoenix"))
-    if conf and conf.get("phoenix") != phoenix and (updated or how not in ("--phoenix", "$CINDER_PHOENIX")) and conf.get("python"):
-        log(f"Discord updated itself: now {linux_official.version(phoenix)} ({phoenix})" if updated else f"Phoenix moved: now {phoenix}")
-        conf["phoenix"] = phoenix
-        save_conf(root, conf)
+    moved = conf.get("phoenix") != phoenix and (updated or how not in ("--phoenix", "$CINDER_PHOENIX"))
+    if conf.get("python") and (moved or watches_another(conf)):
+        if moved:
+            log(f"Discord updated itself: now {linux_official.version(phoenix)} ({phoenix})" if updated else f"Phoenix moved: now {phoenix}")
+            conf["phoenix"] = phoenix
+            save_conf(root, conf)
         write_launcher(conf, root)
         relocated = True
         if a.scan_only and not a.rescan:

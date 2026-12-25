@@ -155,18 +155,23 @@ def test_discords_own_package_is_followed(notices):
         assert scan_only(h)[:2] == (linux.EXIT_RELOCATED, []) and linux.load_conf(h.root)["phoenix"] == newer and not notices
 
 
-def test_the_build_that_is_named_is_the_one_that_is_taken(notices):
-    """A folder like Discord's own, with several builds: the one its phoenix.toml names, also when another one's file is newer."""
-    with official(nxt=OLD) as (h, b):
+def test_only_discords_own_folder_is_followed_to_a_newer_build(notices):
+    """The layout of Discord's own package in another folder: the recorded build stays, and the launcher doesn't look for
+    another one. The search names the newest one like any other (install.sh: test_found_discord.py)."""
+    with official(nxt=NEW) as (h, b):
         os.makedirs(os.path.join(h.home, "Downloads"))
         copy = shutil.move(h.cfg, os.path.join(h.home, "Downloads", "copy"))
-        for version, late in ((OLD, 0), (NEW, 9)):
-            os.utime(os.path.join(copy, "phoenix-" + version, lo.BINARY), (LATE + late, LATE + late))
+        old, new = (os.path.realpath(os.path.join(copy, "phoenix-" + v, lo.BINARY)) for v in (OLD, NEW))
+        for exe, late in ((old, 0), (new, 9)):
+            os.utime(exe, (LATE + late, LATE + late))
+        launcher = installed(h, old)
+        before = records(h)
+        assert scan_only(h)[:2] == (0, [old]) and records(h) == before and not notices
+        assert "\nofficial=''" in open(launcher).read() and lo.stamp(old) == "" and lo.notes(old) == []
+        assert linux.choose_phoenix(os.path.dirname(os.path.dirname(old)), h.root) == (old, "--phoenix")
         installed(h, "/gone/bin/discord-phoenix")
-        folder = os.path.join(copy, "phoenix-" + OLD)
         rc, _, said = scan_only(h)
-        assert rc == linux.EXIT_FOUND and said.endswith(f" --phoenix ~/Downloads/copy/phoenix-{OLD}\n") and len(notices) == 1, said
-        assert linux.choose_phoenix(folder, h.root)[0] == os.path.realpath(os.path.join(folder, lo.BINARY))
+        assert rc == linux.EXIT_FOUND and said.endswith(f" --phoenix ~/Downloads/copy/phoenix-{NEW}\n") and len(notices) == 1, said
 
 
 def test_a_notifications_text(monkeypatch):

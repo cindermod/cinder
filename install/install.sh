@@ -2050,8 +2050,8 @@ sys.stdout.buffer.write(os.fsencode(json.load(open(sys.argv[1]))["phoenix"]))' "
 }
 
 # linux_official [PATH]: the Phoenix that Discord's own package runs next, as patcher/linux_official.py finds it (the
-# layout is described there). PATH: a folder of Discord's or anything in one of its builds, also one that is deleted by
-# now. Without it, the first channel's whose launcher is set to Phoenix. 1 when there is none, 2 when one is set to
+# layout is described there). PATH: Discord's folder in the config folder or anything in one of its builds, also one that is
+# deleted by now. Without it, the first channel's whose launcher is set to Phoenix. 1 when there is none, 2 when one is set to
 # Phoenix and has no complete build.
 linux_official() (
    LC_ALL=C cfg=${XDG_CONFIG_HOME:-$home/.config} n='[0-9][0-9]*' none=1
@@ -2079,8 +2079,7 @@ linux_official() (
       want=$(readlink -m "$want" 2>/dev/null || printf '%s' "$want") up=$want
       case $want in */phoenix-[0-9]*)
          up=${want%/phoenix-[0-9]*} v=${want#"${want%/phoenix-[0-9]*}/phoenix-"} v=${v%%/*}
-         [ -z "$(printf '%s\n' "$v" | sed "s/^$n\\.$n\\.$n\$//")" ] || return 1
-         if [ -d "$up/install-state" ]; then current "$up"; return; fi ;;
+         [ -z "$(printf '%s\n' "$v" | sed "s/^$n\\.$n\\.$n\$//")" ] || return 1 ;;
       esac
    fi
    for dir in discord discordptb discordcanary; do

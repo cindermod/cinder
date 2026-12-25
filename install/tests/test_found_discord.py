@@ -126,23 +126,33 @@ def test_a_folder_like_discords_own(tmp_path):
     assert code == 0 and "phoenix-2.0.101989. Use it?" in said and f"uses=[{exe}]" in said, said
 
 
-def test_the_build_that_is_named_is_the_one_that_is_taken(tmp_path):
-    """With that layout and several builds: the one its phoenix.toml names, also when another one's file is newer. A
-    program that leads out of its build's folder is left out (linux.py: test_linux_found.py)."""
+def test_only_discords_own_folder_is_followed_to_a_newer_build(tmp_path):
+    """The layout of Discord's own package in another folder: the recorded build stays, and the search names the newest
+    one like any other (linux.py: test_linux_found.py). A program that leads out of its build's folder is left out."""
     old, new = "2.0.99999", "2.0.101989"
-    copy = tmp_path / "Downloads" / "copy"
-    for late, version in enumerate((old, new)):
-        exe = discord(copy / f"phoenix-{version}", late=late)
-        with open(exe, "wb") as f:
-            f.write(elf(version))
-        os.utime(exe, (LATE + late, LATE + late))
-    (copy / "install-state").mkdir()
-    (copy / "install-state" / "phoenix.toml").write_text(f'next = "{old}"\n')
-    code, said = sh(tmp_path, "do_install", action="install", keys=[b"\r", b"y\r"])
-    assert code == 0 and f"~/Downloads/copy/phoenix-{old}. Use it?" in said and f"uses=[{copy}/phoenix-{old}/bin/discord-phoenix]" in said, said
-    exe = copy / f"phoenix-{old}" / "bin" / "discord-phoenix"
-    os.symlink(exe.rename(tmp_path / "away"), exe)
-    assert sh(tmp_path, 'linux_official "$1"', str(copy / f"phoenix-{old}")) == (0, f"{copy}/phoenix-{new}/bin/discord-phoenix")
+
+    def builds(root):
+        for late, version in enumerate((old, new)):
+            exe = discord(root / f"phoenix-{version}", late=late)
+            with open(exe, "wb") as f:
+                f.write(elf(version))
+            os.utime(exe, (LATE + late, LATE + late))
+        (root / "install-state").mkdir()
+        (root / "install-state" / "phoenix.toml").write_text(f'next = "{new}"\n')
+        return [f"{root}/phoenix-{v}/bin/discord-phoenix" for v in (old, new)]
+    for place, want in (("Downloads/copy", 0), (".config/discord", 1)):
+        home = tmp_path / place.replace("/", "-")
+        exes = builds(home / place)
+        record(home, exes[0])
+        code, said = sh(home, "do_install", action="repair")
+        assert code == 0 and f"uses=[{exes[want]}]" in said and "found Discord's new app" not in said, said
+    home = tmp_path / "searched"
+    exes = builds(home / "Downloads" / "copy")
+    code, said = sh(home, "do_install", action="install", keys=[b"\r", b"y\r"])
+    assert code == 0 and f"~/Downloads/copy/phoenix-{new}. Use it?" in said and f"uses=[{exes[1]}]" in said, said
+    own = tmp_path / ".config-discord" / ".config" / "discord"
+    os.symlink((own / f"phoenix-{new}" / "bin" / "discord-phoenix").rename(tmp_path / "away"), own / f"phoenix-{new}" / "bin" / "discord-phoenix")
+    assert sh(own.parents[1], 'linux_official "$1"', str(own)) == (0, f"{own}/phoenix-{old}/bin/discord-phoenix")
 
 
 def test_a_notifications_text(tmp_path):
