@@ -11,10 +11,11 @@ ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-secti
 # In libcurl's place: refuses options (test/fake_libcurl.cpp)
 mkdir "$out.lib"
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -shared -fPIC test/fake_libcurl.cpp -o "$out.lib/libcurl.so.4" -ldl
-# A server on a free port: /redirect answers 302 to /final, /final answers "final".
+# A server on a free port: /redirect answers 302 to /final, /final answers "final". /slow takes and gives
+# everything, a bit at a time for 4 seconds; /stuck stops in the middle of its answer.
 port_file=$out.port
 python3 -I -c '
-import http.server, os, sys
+import http.server, os, sys, time
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def reply(self, body):
@@ -23,7 +24,22 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.send_response(200); self.send_header("Content-Length", "5"); self.end_headers()
             if body: self.wfile.write(b"final")
-    def do_GET(self): self.reply(True)
+    def do_GET(self):
+        if self.path == "/slow":
+            self.send_response(200); self.send_header("Content-Length", "40"); self.end_headers()
+            for i in range(20): self.wfile.write(b"ab"); self.wfile.flush(); time.sleep(0.2)
+        elif self.path == "/stuck":
+            self.send_response(200); self.send_header("Content-Length", "40"); self.end_headers()
+            self.wfile.write(b"ab"); self.wfile.flush(); time.sleep(60)
+        else: self.reply(True)
+    def do_POST(self):
+        self.connection.setsockopt(1, 8, 65536)   # SO_RCVBUF: what is not read yet stays with the sender
+        size = left = int(self.headers["Content-Length"]); step = size // 20
+        while left > 0:
+            left -= len(self.rfile.read(min(step, left))); time.sleep(0.2)
+            if self.path == "/stuck" and left < size // 2: time.sleep(60)
+        self.send_response(200); self.send_header("Content-Length", str(len(str(size)))); self.end_headers()
+        self.wfile.write(str(size).encode())
     def do_HEAD(self): self.reply(False)
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 with open(sys.argv[1] + ".new", "w") as f: f.write(str(s.server_address[1]))

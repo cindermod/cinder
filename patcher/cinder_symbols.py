@@ -335,6 +335,13 @@ GROUPS = [
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
     ]),
+    ("Clipboard: copying text the way Phoenix's own Copy items do (platform/linux/clipboard.cpp)", [
+        ("clipboard_write", "l", ""),
+        ("clipboard_item_new", "l", ""),
+    ]),
+    ("Links: opening them the way Phoenix does (platform/linux/open.cpp)", [
+        ("open_url", "l", ""),
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -377,6 +384,9 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "clipboard_write",
+    "clipboard_item_new",
+    "open_url",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

@@ -64,7 +64,7 @@ private:
 struct EvdevKeys { uint32_t a = 0, b = 0; };
 constexpr EvdevKeys evdev_of_vk(int vk) {
     switch (vk) {
-        case 0x08: return {14, 0};     // VK_BACK: KEY_BACKSPACE
+        case 0x08: return {14, 0};     // VK_BACK: KEY_BACKSPACE, where the layout can't be asked (layout_keys.h)
         case 0x10: return {42, 54};    // VK_SHIFT: KEY_LEFTSHIFT, KEY_RIGHTSHIFT
         case 0x11: return {29, 97};    // VK_CONTROL: KEY_LEFTCTRL, KEY_RIGHTCTRL
         case 0x12: return {56, 100};   // VK_MENU: KEY_LEFTALT, KEY_RIGHTALT

@@ -76,9 +76,10 @@ ELSEWHERE = {T + n for n in """
     overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     rest_request_test safe_mode_test safe_mode_themes_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
     utf8_text_test wayland_keys_test
+    layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
-NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp"}
+NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp"}
 NOT_SCRIPTS = {I + "only_vm.cmd"}
 SKIP_FOLDERS = {".git", "node_modules", "third_party", "out", "target", "_ref", "build"}
 

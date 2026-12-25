@@ -596,19 +596,19 @@ def distro():
 PKGS = {
     "apt":    {"python": "python3", "venv": "python3-venv", "tar": "tar", "brotli": "brotli", "cxx": "g++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": None, "notify": "libnotify-bin",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
     "pacman": {"python": "python", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "rust", "notify": "libnotify",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "curl"},
     "dnf":    {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl"},
     "zypper": {"python": "python3", "venv": None, "tar": "tar", "brotli": "brotli", "cxx": "gcc-c++",
                "node": "nodejs", "npm": "npm", "git": "git", "cargo": "cargo", "notify": "libnotify-tools",
-               "wayland-clip": "wl-clipboard", "x11-clip": "xclip", "dialog": "zenity", "open": "xdg-utils",
+               "dialog": "zenity", "open": "xdg-utils",
                "curl": "libcurl4"},
 }
 INSTALL_CMD = {"apt": "sudo apt install", "pacman": "sudo pacman -S --needed", "dnf": "sudo dnf install",
@@ -3043,13 +3043,25 @@ def print_health(root):
             print(f"             {line[:140]}")
 
 
+def portal_dialogs():
+    """Whether a desktop portal here has file dialogs (its .portal file names the interface)."""
+    for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"):
+        folder = os.path.join(d, "xdg-desktop-portal", "portals")
+        try:
+            for name in os.listdir(folder):
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                    if "org.freedesktop.impl.portal.FileChooser" in f.read(65536):
+                        return True
+        except OSError:
+            pass
+    return False
+
+
 def doctor_helpers():
-    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
     return [
-        ("Notifications", "notify", "notifications from plugins", ["notify-send"]),
-        ("Clipboard", "wayland-clip" if wayland else "x11-clip", "copying to the clipboard",
-         ["wl-copy"] if wayland else ["xclip", "xsel"]),
-        ("Dialogs", "dialog", "file pickers (backup import/export, uploads)", ["zenity", "kdialog"]),
+        ("Notifications", "notify", "notes from the launcher, such as why Discord started without Cinder", ["notify-send"]),
+        ("Dialogs", "dialog", "file pickers (backup import/export, uploads)",
+         [] if portal_dialogs() else ["zenity", "kdialog"]),   # none: the desktop has its own
         ("Open links", "open", "opening links and folders", ["xdg-open"]),
     ]
 
@@ -3069,7 +3081,7 @@ def share_report(root):
         "Scanner": scanner_runnable(),
     }
     for label, _, _, programs in doctor_helpers():
-        checks[label] = any(shutil.which(p) for p in programs)
+        checks[label] = not programs or any(shutil.which(p) for p in programs)
     # A checkout can leave a stale install.conf. Never open a configured executable to
     # infer its version for a share report.
     record = {} if conf.get("source") else install_conf(root, bounded=True)
@@ -3100,7 +3112,7 @@ def doctor(root):
         print(f"  {state:<4}  {text}")
     print(" Cinder uses:")
     for _, feature, what, progs in doctor_helpers():
-        have = next((p for p in progs if shutil.which(p)), None)
+        have = next((p for p in progs if shutil.which(p)), None) if progs else "the desktop's own"
         print(f"  {'ok  ' if have else 'MISS'}  {what}: {have or ' or '.join(progs)}")
         if not have:
             missing.append(feature)
