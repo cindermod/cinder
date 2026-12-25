@@ -467,7 +467,8 @@ def test_one_discord_in_the_menu():
         install()
         assert linux.MARK in open(mine).read()
         a.desktop_id = "none"
-        login = write(os.path.join(linux.linux_desktop.config_dir(), "autostart", "discord.desktop"), 'Exec="/x/cinder"\nX-Cinder-Exec=/usr/share/discord/discord\n')
+        login = write(os.path.join(linux.linux_desktop.config_dir(), "autostart", "discord.desktop"),
+                      f'Exec="{linux.launcher_path()}"\nX-Cinder-Exec=/usr/share/discord/discord\n')
         assert install()[0] == ["discord.desktop"] and "Name=Mine" in open(mine).read()
         assert open(login).read() == "Exec=/usr/share/discord/discord\n"
 
@@ -476,20 +477,30 @@ def test_the_start_at_login_is_discords_again():
     """While Cinder runs, that entry opens Cinder's launcher (runtime/platform/linux/autostart.cpp)."""
     with official() as (h, b):
         apps = os.path.join(linux.linux_desktop.config_dir(), "autostart")
-        ours = write(os.path.join(apps, "discord.desktop"),
-                     '[Desktop Entry]\nExec="/x/cinder" --start-minimized\nX-Cinder-Exec=/usr/share/discord/discord --start-minimized\nIcon=discord\n')
-        other = write(os.path.join(apps, "other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n")
         launcher, restore, there = installed(h, b[NEW]), linux.restore_autostart, []
+        theirs = "/usr/share/discord/discord --start-minimized"
+        entry = "[Desktop Entry]\nExec=%s\nIcon=discord\n"
+        cinder = f"""/bin/sh -c "[ -x '{launcher}' ] && exec '{launcher}' --start-minimized; exec '/usr/share/discord/discord' --start-minimized\""""
+        ours = write(os.path.join(apps, "discord.desktop"), entry % f"{cinder}\nX-Cinder-Exec={theirs}")
+        os.chmod(ours, 0o600)
+        # the user's own line, written since: it stays, and only Cinder's note goes
+        changed = write(os.path.join(apps, "discord-ptb.desktop"), entry % f"/usr/bin/firefox\nX-Cinder-Exec={theirs}")
+        kept = write(os.path.join(h.root + "-dotfiles", "d.desktop"), entry % f'"{launcher}"\nX-Cinder-Exec={theirs}')
+        link = os.path.join(apps, "discord-canary.desktop")   # (made a link after Cinder changed it)
+        os.symlink(kept, link)
+        other = write(os.path.join(apps, "other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n")
         # (only once the launcher is gone: a Discord that still runs points the entry at it again until then)
-        linux.restore_autostart = lambda: there.append(os.path.lexists(launcher)) or restore()
+        linux.restore_autostart = lambda which: there.append(os.path.lexists(launcher)) or restore(which)
         try:
             with contextlib.redirect_stderr(io.StringIO()):
                 linux.uninstall(h.root, False, False)
         finally:
             linux.restore_autostart = restore
         assert there == [False]
-        assert open(ours).read() == "[Desktop Entry]\nExec=/usr/share/discord/discord --start-minimized\nIcon=discord\n"
-        assert open(other).read() == "[Desktop Entry]\nExec=/usr/bin/other\n" and len(os.listdir(apps)) == 2
+        assert open(ours).read() == entry % theirs and os.stat(ours).st_mode & 0o777 == 0o600
+        assert open(changed).read() == entry % "/usr/bin/firefox"
+        assert os.path.islink(link) and open(kept).read() == entry % theirs
+        assert open(other).read() == "[Desktop Entry]\nExec=/usr/bin/other\n" and len(os.listdir(apps)) == 4
 
 
 def test_discords_files_are_only_read():
