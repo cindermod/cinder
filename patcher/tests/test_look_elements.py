@@ -100,7 +100,8 @@ def make(sizes=OLD, **other):
         "avatar_new": (L.AVATAR_NEW[avatar], False, ()),
         "still": (L.AVATAR_SETTERS[0].format(size=le(avatar)), True, ()),
         "moving": (L.AVATAR_SETTERS[1].format(size=le(avatar)), True, ()),
-        "avatar_render": (f"55 80 ba {le(L.AVATAR_SCALE[avatar])} 0d 48 8d 05 ?? ?? ?? ?? 5d c3", True, (table,)),
+        "id": (L.AVATAR_ID_SETTER[avatar], True, ()),
+        "avatar_render": (f"55 80 ba {le(L.AVATAR_SCALE[avatar])} 0d 48 8d 05 ?? ?? ?? ?? {L.AVATAR_ID_READ[avatar]} 00 5d c3", True, (table,)),
         "name_any": (INTO_ANY[L.NAME].format(size=le(name)), True, (0, names[L.NAME])),
         "name_new": (L.NAME_NEW[name], False, ()),
         "name_render": (f"55 8a 98 {le(font)} 8a 88 {le(animate)} 8a 88 {le(effect)} 66 83 b8 {le(weight)} 01 "
@@ -152,7 +153,7 @@ def le(n):
 
 
 OTHER_SETTER = L.AVATAR_SETTERS[1].format(size=le(0x180)).replace("88 42 60", "88 42 68")
-RENDER = "55 80 ba {} 0d 48 8d 05 ?? ?? ?? ?? 5d c3"
+RENDER = "55 80 ba {} 0d 48 8d 05 ?? ?? ?? ?? 83 79 40 ff 0f b6 41 70 75 00 5d c3"
 NAME_RENDER = ("55 8a 98 09 01 00 00 8a 88 07 01 00 00 8a 88 {effect} 66 83 b8 {weight} 01 "
                "44 8b 70 78 f3 0f 10 78 7c 44 8b 70 {line} f3 0f 10 70 74 5d c3")
 GOOD = {"effect": le(0x108), "weight": le(0xf4), "line": "70"}
@@ -169,6 +170,10 @@ WRONG = [
     ("nothing sets the still decoration", {"still": None}, AVATAR),
     ("the moving decoration's flag elsewhere", {"moving": OTHER_SETTER}, AVATAR),
     ("the render reads the size elsewhere", {"avatar_render": RENDER.format(le(0x17c))}, AVATAR),
+    ("nothing sets the id", {"id": None}, AVATAR),
+    ("the id's setter of the other layout", {"id": L.AVATAR_ID_SETTER[0x1c0]}, AVATAR),
+    ("the id set elsewhere", {"id": L.AVATAR_ID_SETTER[0x180].replace("48 8d 42 70", "48 8d 42 78")}, AVATAR),
+    ("the render reads the id elsewhere", {"avatar_render": RENDER.format(le(0x17b)).replace("0f b6 41 70", "0f b6 41 78")}, AVATAR),
     ("two renders", {"avatar_render": twice(RENDER.format(le(0x17b)))}, AVATAR),
     ("other avatar sizes", {"table": L.SIZES[4:] + L.SIZES[:4]}, AVATAR),
     ("no picture helper", {"pictures": 0}, {"look_pictures"}),
@@ -207,10 +212,10 @@ def test_the_runtime_knows_the_same_layouts():
     def rows(name):
         body = re.search(name + r"\[\] = \{(.*?)\};", header)[1]
         return {r[0]: r[1:] for r in (tuple(int(n, 16) for n in re.findall(r"0x[0-9a-f]+", row)) for row in re.findall(r"\{(.*?)\}", body))}
-    assert rows("kAvatars") == {size: (at,) for size, at in L.AVATAR_SCALE.items()}
+    assert rows("kAvatars") == {size: (at, L.AVATAR_ID[size]) for size, at in L.AVATAR_SCALE.items()}
     # kNames: weight, loops, animate, effect, font; NAME_FIELDS: font, animate, effect, weight
     assert {s: (r[4], r[2], r[3], r[0]) for s, r in rows("kNames").items()} == L.NAME_FIELDS
-    assert set(L.AVATAR_NEW) == set(L.AVATAR_SCALE) and set(L.NAME_NEW) == set(L.NAME_FIELDS)
+    assert set(L.AVATAR_NEW) == set(L.AVATAR_SCALE) == set(L.AVATAR_ID) == set(L.AVATAR_ID_SETTER) == set(L.AVATAR_ID_READ) and set(L.NAME_NEW) == set(L.NAME_FIELDS)
     sizes = [int(n) for n in re.search(r"kSizes\[\] = \{(.*?)\}", header)[1].split(",")]
     assert L.SIZES == L.struct.pack("<13f", *sizes)
     assert L.FONTS == bytes(int(n) for n in re.search(r"kFonts\[\] = \{(.*?)\}", header)[1].split(","))

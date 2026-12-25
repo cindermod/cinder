@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include "core/log.h"
 #include "core/seh.h"
 #include "core/symbols.h"
@@ -20,8 +21,7 @@ using namespace look;
 namespace {
 
 struct Text { uint8_t tag; uint8_t pad[7]; const char* ptr; size_t len; };   // SharedString, static
-struct Id { uint8_t kind; uint8_t pad[7]; Text name; uint64_t rest; };       // gpui ElementId: 2 = Name
-static_assert(sizeof(Text) == 0x18 && sizeof(Id) == 0x28);
+static_assert(sizeof(Text) == 0x18);
 struct Place { const char* file; size_t len; uint32_t line, col; };
 constexpr char kFile[] = "cinder";
 const Place kHere = {kFile, sizeof kFile - 1, 1, 1};
@@ -46,6 +46,7 @@ Text text(const char* s) { Text t{}; t.tag = 0x18; t.ptr = s; t.len = strlen(s);
 struct Kept { Sources s; ULONGLONG since; };
 std::unordered_map<std::string, Kept> g_kept;
 constexpr size_t kKeptMost = 512;
+constexpr float kDecorationSize = 1.2f;   // of the avatar's, as Discord's profile asks for it
 constexpr ULONGLONG kEarly = 1500;   // ms in which Discord may still be loading: Cinder's still look stays under it
 
 bool make_sources(Sources* out, const char* still, size_t sn, const char* moving, size_t mn, float px) {
@@ -81,14 +82,14 @@ const Kept* sources(const std::string& still, const std::string& moving, float p
 // Arc::clone
 Source share(const Source& s) { InterlockedIncrement64(s.arc); return s; }
 
-bool build_avatar(const Text* name, const AvatarLayout* l, int scale, const Source* face, const Source* deco, const Source* moving, void* any_out) {
+bool build_avatar(const Id* id, const Text* name, const AvatarLayout* l, int scale, const Source* face, const Source* deco, const Source* moving, void* any_out) {
     alignas(16) uint8_t a[kMost];
     SEH_TRY {
         g_avatar_new(a, name);
         const Source f = share(*face);
         if (deco) share(*deco);
         if (moving) share(*moving);
-        fill_avatar(a, *l, scale, f, deco, moving);
+        fill_avatar(a, *l, *id, scale, f, deco, moving);
         g_avatar_any(any_out, a, &kHere);
         return true;
     }
@@ -127,19 +128,27 @@ bool avatar(const nlohmann::json& n, const char* name, bool moves, const char* (
     const AvatarLayout* l = g_avatar;
     const double px = number(n, "size", 0);
     const int scale = avatar_scale(px);
-    if (!l || scale < 0) return false;
+    const std::string id = user_look_id(n, moves);
+    if (!l || scale < 0 || id.empty()) return false;
     const Kept* face = sources(str(n, "face"), str(n, "faceMoves"), (float)px, keep);
     if (!face) return false;
     const std::string deco_url = str(n, "deco");
-    const Kept* deco = deco_url.empty() ? nullptr : sources(deco_url, str(n, "decoMoves"), (float)px, keep);
+    const Kept* deco = deco_url.empty() ? nullptr : sources(deco_url, str(n, "decoMoves"), (float)px * kDecorationSize, keep);
     if (!deco_url.empty() && !deco) return false;   // rather the still look with it than a moving one without
     const Text t = text(name);
-    if (!build_avatar(&t, l, scale, moves && face->s.moving.kind == kSharedSource ? &face->s.moving : &face->s.still, deco ? &deco->s.still : nullptr,
-                      moves && deco && deco->s.moving.kind == kSharedSource ? &deco->s.moving : nullptr, any_out)) {
+    const Id eid = make_id(id);
+    const bool face_moves = moves && face->s.moving.kind == kSharedSource, deco_moves = moves && deco && deco->s.moving.kind == kSharedSource;
+    if (!build_avatar(&eid, &t, l, scale, face_moves ? &face->s.moving : &face->s.still, deco ? &deco->s.still : nullptr,
+                      deco_moves ? &deco->s.moving : nullptr, any_out)) {
         g_avatar = nullptr;
         vp_log("user look: Discord's avatar failed, avatars stand still");
         return false;
     }
+    // What Discord was given, for a picture that doesn't move all the same: no names and no addresses
+    static std::unordered_set<std::string> said;
+    if (said.size() < 24 && said.insert(id).second)
+        vp_log("user look: avatar %d: %d px, picture %s, decoration %s, with an id of its own", (int)said.size(), (int)px, face_moves ? "moves" : "still",
+               !deco ? "none" : deco_moves ? "moves" : "still");
     const ULONGLONG now = GetTickCount64();
     *early = now - face->since < kEarly || (deco && now - deco->since < kEarly);
     return true;
@@ -164,11 +173,7 @@ bool styled_name(const nlohmann::json& n, const char* name, bool moves, void* an
     look.size = (float)size;
     look.line = (float)line;
     look.weight = (int)weight;
-    Id eid{};
-    eid.kind = 2;
-    uint8_t* inl = (uint8_t*)&eid.name;   // an inline string: its length, then its letters
-    inl[0] = (uint8_t)id.size();
-    memcpy(inl + 1, id.data(), id.size());
+    const Id eid = make_id(id);
     const Text t = text(name);
     if (build_name(&eid, &t, l, &look, any_out)) return true;
     g_name = nullptr;

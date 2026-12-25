@@ -49,6 +49,23 @@ AVATAR_SETTERS = (
          "f0 0f 11 48 10 0f 11 00 48 8b 55 e0 0f b6 45 ff 88 42 60 41 b8 {size} 48 89 f1 e8 ?? ?? ?? ?? 48 89 f0 48 83 "
          "c4 48 5e 5d c3"),
 )
+# Avatar::id, which Discord's profile sets as well: where it lies, its setter, and the render that asks for it. Only
+# with an id do the pictures get one each, and only then does gpui count their frames.
+AVATAR_ID = {0x180: 0x70, 0x1c0: 0x98}
+AVATAR_ID_SETTER = {
+    0x180: (
+         "55 56 48 83 ec 48 48 8d 6c 24 40 48 c7 45 00 fe ff ff ff 4c 89 45 f0 48 89 ce 48 8d 42 70 48 89 45 f8 48 89 "
+         "55 e8 80 7a 70 ff 74 0a 48 8b 4d f8 e8 ?? ?? ?? ?? 90 48 8b 55 f0 48 8b 42 20 48 8b 4d f8 48 89 41 20 0f 10 "
+         "02 0f 10 4a 10 0f 11 49 10 0f 11 01 41 b8 80 01 00 00 48 89 f1 48 8b 55 e8 e8 ?? ?? ?? ?? 48 89 f0 48 83 c4 "
+         "48 5e 5d c3"),
+    0x1c0: (
+         "55 56 48 83 ec 48 48 8d 6c 24 40 48 c7 45 00 fe ff ff ff 4c 89 45 f0 48 89 ce 48 8d 82 98 00 00 00 48 89 45 "
+         "f8 48 89 55 e8 80 ba 98 00 00 00 ff 74 0a 48 8b 4d f8 e8 ?? ?? ?? ?? 90 48 8b 55 f0 48 8b 42 20 48 8b 4d f8 "
+         "48 89 41 20 0f 10 02 0f 10 4a 10 0f 11 49 10 0f 11 01 41 b8 c0 01 00 00 48 89 f1 48 8b 55 e8 e8 ?? ?? ?? ?? "
+         "48 89 f0 48 83 c4 48 5e 5d c3"),
+}
+# "is there a moving decoration, and which kind of id": cmp [avatar+0x40], -1; movzx eax, [avatar+id]; jne
+AVATAR_ID_READ = {0x180: "83 79 40 ff 0f b6 41 70 75", 0x1c0: "83 79 40 ff 0f b6 81 98 00 00 00 75"}
 
 # (out, still: &str, moving: Option<&str>, size: f32) -> (ImageSource, Option<ImageSource>)
 PICTURES = (
@@ -127,12 +144,16 @@ def _avatar(P, img):
     for i, setter in enumerate(AVATAR_SETTERS):
         if not P.find_pattern(img, setter.format(size=_hex(_le(size)))):
             raise P.Refused(f"look_avatar_new: no code sets decoration {i} where Cinder would")
+    if not P.find_pattern(img, AVATAR_ID_SETTER[size]):
+        raise P.Refused("look_avatar_new: no code sets the id where Cinder would")
     # the render: a size past the 13 named ones gets no status, and the sizes come from the table
     marks = P.find_pattern(img, "80 ba " + _hex(_le(AVATAR_SCALE[size])) + " 0d", leaf=True)
     render = _one(P, [img.func_of(m)[0] for m in marks], "look_avatar_new: the render")
     tables = {P.rip_target(x) for x in img.disasm(render, render + 0x300) if x.mnemonic == "lea" and "rip" in x.op_str}
     if not tables & set(_data(img, SIZES)):
         raise P.Refused("look_avatar_new: the render has other sizes")
+    if _bytes(img, render, img.func_of(render)[1] - render).count(bytes.fromhex(AVATAR_ID_READ[size])) != 1:
+        raise P.Refused("look_avatar_new: the render has the id elsewhere")
     return {"look_avatar_new": new, "look_avatar_into_any": into, "size": size}
 
 

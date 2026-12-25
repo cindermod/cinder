@@ -19,9 +19,13 @@ static_assert(sizeof(Source) == 0x20);
 constexpr int64_t kNoSource = -1, kSharedSource = 4;
 struct Sources { Source still, moving; };   // moving: its placeholder is the still one
 
-struct AvatarLayout { size_t size, scale; };
+// gpui's ElementId: 2 = Name, an inline string here (its length, then its letters), so that nothing has to be freed
+struct Id { uint8_t kind; uint8_t pad[7]; uint8_t name[0x18]; uint64_t rest; };
+static_assert(sizeof(Id) == 0x28);
+
+struct AvatarLayout { size_t size, scale, id; };
 struct NameLayout { size_t size, weight, loops, animate, effect, font; };
-constexpr AvatarLayout kAvatars[] = {{0x180, 0x17b}, {0x1c0, 0x1bb}};
+constexpr AvatarLayout kAvatars[] = {{0x180, 0x17b, 0x70}, {0x1c0, 0x1bb, 0x98}};
 constexpr NameLayout kNames[] = {{0x110, 0xf4, 0x100, 0x107, 0x108, 0x109}, {0x118, 0xfc, 0x108, 0x10f, 0x110, 0x111}};
 // The same in every layout
 constexpr size_t kPicture = 0, kDecoration = 0x20, kMovingDecoration = 0x40, kDecorationMoves = 0x60;
@@ -55,6 +59,15 @@ inline std::string element_id(const std::string& own, bool moves) {
     return own.empty() || own.size() > 22 ? std::string() : own + (moves ? 'm' : 's');
 }
 
+// s: element_id()'s, at most 23 bytes
+inline Id make_id(const std::string& s) {
+    Id id{};
+    id.kind = 2;
+    id.name[0] = (uint8_t)(s.size() < 24 ? s.size() : 23);
+    memcpy(id.name + 1, s.data(), id.name[0]);
+    return id;
+}
+
 // display_name_styles.effect_id -> Discord's effect: 0 plain, 1 gradient, then neon, toon, pop, glow and what
 // follows. One that Discord doesn't know yet is a gradient where there are several colours.
 inline uint8_t name_effect(int64_t id, size_t colors) {
@@ -74,10 +87,13 @@ inline void put_some(uint8_t* at, float v) { const uint32_t some = 1; put(at, &s
 
 // Into an Avatar that its constructor has just filled: nothing in the places written here has to be freed.
 // Every Source given is the caller's own reference and belongs to the Avatar afterwards.
-inline void fill_avatar(uint8_t* a, const AvatarLayout& l, int scale, const Source& face, const Source* deco, const Source* moving_deco) {
+// The id is what makes it move: only an Avatar that has one names its pictures, and gpui keeps the frame a picture is
+// at under its name. Without one it draws the first frame every time.
+inline void fill_avatar(uint8_t* a, const AvatarLayout& l, const Id& id, int scale, const Source& face, const Source* deco, const Source* moving_deco) {
     put(a + kPicture, &face, sizeof face);
     if (deco) put(a + kDecoration, deco, sizeof *deco);
     if (deco && moving_deco) { put(a + kMovingDecoration, moving_deco, sizeof *moving_deco); a[kDecorationMoves] = 1; }
+    put(a + l.id, &id, sizeof id);
     a[l.scale] = (uint8_t)scale;
 }
 

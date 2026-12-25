@@ -46,18 +46,22 @@ int main() {
     CHECK(fonts == 0x1fff);
     CHECK(name_font(18) == 0 && name_font(2) == 0 && name_font(-1) == 0 && name_font(INT64_MAX) == 0 && name_font(INT64_MIN) == 0);
 
+    const Id id = make_id("clabc-0m");
+    CHECK(id.kind == 2 && id.name[0] == 8 && !memcmp(id.name + 1, "clabc-0m", 9) && !id.rest);
+    CHECK(make_id(std::string(23, 'a')).name[0] == 23 && make_id(std::string(40, 'a')).name[0] == 23 && !make_id(std::string(40, 'a')).rest);   // never past the inline string
+
     int64_t arc[3] = {1, 1, 1};
     int vtable = 0;
     Source face{4, &arc[0], &vtable, 0}, deco{4, &arc[1], &vtable, 0}, moving{4, &arc[2], &vtable, 0};
     for (const AvatarLayout& l : kAvatars) {
         uint8_t a[kMost];
         memset(a, 0xcc, sizeof a);
-        fill_avatar(a, l, 7, face, &deco, &moving);
-        CHECK(!memcmp(a, &face, 0x20) && !memcmp(a + 0x20, &deco, 0x20) && !memcmp(a + 0x40, &moving, 0x20) && a[0x60] == 1 && a[l.scale] == 7);
-        CHECK(changed(a, sizeof a) == (l.size == 0x180 ? "0+61 17b+1" : "0+61 1bb+1") && l.scale < l.size && l.size <= kMost);
+        fill_avatar(a, l, id, 7, face, &deco, &moving);
+        CHECK(!memcmp(a, &face, 0x20) && !memcmp(a + 0x20, &deco, 0x20) && !memcmp(a + 0x40, &moving, 0x20) && a[0x60] == 1 && a[l.scale] == 7 && !memcmp(a + l.id, &id, sizeof id));
+        CHECK(changed(a, sizeof a) == (l.size == 0x180 ? "0+61 70+28 17b+1" : "0+61 98+28 1bb+1") && l.scale < l.size && l.size <= kMost);
         memset(a, 0xcc, sizeof a);
-        fill_avatar(a, l, 0, face, nullptr, &moving);   // a moving decoration without a still one is none
-        CHECK(changed(a, sizeof a) == (l.size == 0x180 ? "0+20 17b+1" : "0+20 1bb+1"));
+        fill_avatar(a, l, id, 0, face, nullptr, &moving);   // a moving decoration without a still one is none
+        CHECK(changed(a, sizeof a) == (l.size == 0x180 ? "0+20 70+28 17b+1" : "0+20 98+28 1bb+1"));
     }
     CHECK(arc[0] == 1 && arc[1] == 1 && arc[2] == 1);   // the references are the caller's work
 
