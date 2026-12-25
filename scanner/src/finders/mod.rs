@@ -531,11 +531,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_124() {
+    fn symbols_are_unique_and_125() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 124);
+        assert_eq!(n.len(), 125);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 124);
+        assert_eq!(n.len(), 125);
     }
 }
