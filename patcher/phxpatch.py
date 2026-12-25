@@ -1679,6 +1679,41 @@ def sym_settings_page_visible(img):
     return _one(hits, "settings page_visible")
 
 
+SETTINGS_SUBNAV_LIST = "us-developer-options-subnav"
+
+
+def sym_settings_page_subnav(img):
+    """page_subnav(out: rcx, state: rdx, page: r8b, window: r9, cx: stack) -> out: the entries under a page in the
+    sidebar, an Option. The one function that names Developer Options' own list, called by the sidebar. Cinder asks it
+    for page 0, so it has to begin with `movzx eax, r8b; dec eax; cmp eax, <last page - 1>; ja <none>`, and <none> may
+    only write the empty Option's -1 and return `out`."""
+    if not img.strings(SETTINGS_SUBNAV_LIST):
+        raise PatchError("settings sub-entries: this build has none")
+    f = _one((b for b, _ in funcs_referencing(img, SETTINGS_SUBNAV_LIST)), "settings sub-entries")
+    if f not in _calls_in(img, *img.func_of(_settings(img)["sidebar"])):
+        raise PatchError("settings sub-entries: the sidebar does not ask for them there")
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(f, f + 0x80)[:24]]
+    ja = next((k for k, (m, _) in enumerate(ops) if m in ("call", "ret") or m.startswith("j")), 0)
+    head = ops[:ja]
+    try:
+        page, dec = head.index(("movzx", "eax, r8b")), head.index(("dec", "eax"))
+        last = int(head[-1][1].removeprefix("eax, "), 0) if head[-1][0] == "cmp" else 0
+    except ValueError:
+        page = dec = last = 0
+    if ops[ja][0] != "ja" or not page < dec < ja - 1 or not SETTINGS_BORROWED_PAGE - 1 <= last < 32:
+        raise PatchError("settings sub-entries: the page's bound check is not recognised")
+    empty = {o.partition(", ")[0] for m, o in head if m == "mov" and o.endswith(", 0xffffffffffffffff")}
+    out = {o.partition(", ")[0] for m, o in head if m == "mov" and o.endswith(", rcx")}
+    none = int(ops[ja][1], 0)
+    way = [(x.mnemonic, x.op_str) for x in img.disasm(none, none + 0x30)]
+    way = way[:way.index(("ret", "")) + 1] if ("ret", "") in way else []
+    store = re.match(r"qword ptr \[(\w+) \+ \w+\], (\w+)$", way[0][1]) if way and way[0][0] == "mov" else None
+    if not store or store[1] not in out or store[2] not in empty or way[1] != ("mov", f"rax, {store[1]}") \
+            or any(m not in ("add", "pop", "ret") or m == "add" and not o.startswith("rsp, ") for m, o in way[2:]):
+        raise PatchError("settings sub-entries: page 0 is not known to have none")
+    return f
+
+
 def sym_settings_category_header(img):
     """header(out, &Category) -> out: the sidebar's category title. Tests the entry's flag
     (`cmp dword ptr [rdx], 1`), calls one intl wrapper on both paths and stores tag 3 or 2."""
@@ -1833,6 +1868,7 @@ SYMBOLS = [
     ("settings_category_header", sym_settings_category_header, "discord.exe"),
     ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
     ("settings_page_dispatch_closure", sym_settings_page_dispatch, "discord.exe"),   # the check knows which of the two it is
+    ("settings_page_subnav", sym_settings_page_subnav, "discord.exe"),
     ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
     ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
     ("rust_dealloc", sym_rust_dealloc, "discord.exe"),
