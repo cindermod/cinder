@@ -514,6 +514,28 @@ int wmain() {
     url(L"shell\\open\\command", nullptr, &got);
     check("Cinder does not handle the links: left alone", got, build);
 
+    // an uninstall without install.ps1: Discord's icon in the Start menu is read-only since Replace (install.ps1 Set-ReadOnly),
+    // and opens Discord again all the same. Any other that is write-protected stays, and is named.
+    {
+        HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        pc("2.0.9", nullptr, nullptr);
+        put(L"Cinder\\app\\Cinder.exe");
+        std::wstring menu = known_folder(FOLDERID_Programs) + L"\\Discord.lnk", desk = known_folder(FOLDERID_Desktop) + L"\\Discord.lnk";
+        for (const std::wstring& l : {menu, desk}) {
+            make_dirs(l.substr(0, l.find_last_of(L'\\')));
+            make_shortcut(l, app_dir() + L"\\Cinder.exe", app_dir(), L"x");
+            SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_READONLY);
+        }
+        auto locked = [](const std::wstring& l) { return std::wstring(GetFileAttributesW(l.c_str()) & FILE_ATTRIBUTE_READONLY ? L"read-only" : L"writable"); };
+        check("both open Cinder", std::to_wstring(taken_shortcuts().size()), L"2");
+        std::wstring left = give_back();
+        std::vector<std::wstring> still = taken_shortcuts();
+        check("a read-only icon in the Start menu opens Discord again", std::to_wstring(still.size()) + (still.size() == 1 && still[0] == desk ? L" desktop, " : L" other, ") + locked(menu), L"1 desktop, writable");
+        check("another one that is write-protected stays, and is named", locked(desk) + left, L"read-only\n" + desk + L": could not be changed. Is it write-protected?");
+        for (const std::wstring& l : {menu, desk}) { SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(l.c_str()); }
+        if (SUCCEEDED(com)) CoUninitialize();
+    }
+
     {
         OpenFolder in(g_base.substr(0, g_base.find_last_of(L'\\')));
         remove_tree(in, in.find(path_leaf(g_base)));

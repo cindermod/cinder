@@ -2117,7 +2117,11 @@ std::wstring give_back() {
     Own own = discord_own();
     for (const std::wstring& lnk : taken_shortcuts()) {
         if (own.target.empty()) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
-        make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
+        // (install.ps1 makes this one read-only: Set-ReadOnly)
+        DWORD is = _wcsicmp(lnk.c_str(), (known_folder(FOLDERID_Programs) + L"\\Discord.lnk").c_str()) == 0 ? GetFileAttributesW(lnk.c_str()) : INVALID_FILE_ATTRIBUTES;
+        bool open = is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_READONLY) && !(is & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+                    SetFileAttributesW(lnk.c_str(), is & ~FILE_ATTRIBUTE_READONLY);
+        if (!make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon) && open) SetFileAttributesW(lnk.c_str(), is);
     }
     if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
     for (const std::wstring& key : {kLinkCommand, kLinkIcon}) {

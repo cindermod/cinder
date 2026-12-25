@@ -14,7 +14,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
-        'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
+        'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'Opens-Cinder', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
         'App-Leftovers', 'Is-Unfinished', 'Restore-OldApp', 'Swap-OldApp', 'Join-Halves', 'Lock-Held', 'Do-Install', 'Older-Release', 'Version-Ge',
@@ -88,7 +88,7 @@ function First-Build {
     $script:InUse = $null
     $script:Settings = To-Hash (Read-Json $script:LauncherCfg)
     if ($script:Build -eq 'all gone') {   # Cinder.exe and every shortcut to it, by another program
-        foreach ($l in @(Get-ChildItem -LiteralPath $top -Recurse -Filter *.lnk)) { if ((Read-Shortcut $l.FullName).target -ieq "$script:AppDir\Cinder.exe") { Remove-Item -LiteralPath $l.FullName } }
+        foreach ($l in @(Get-ChildItem -LiteralPath $top -Recurse -Filter *.lnk)) { if ((Read-Shortcut $l.FullName).target -ieq "$script:AppDir\Cinder.exe") { Remove-Item -LiteralPath $l.FullName -Force } }
         Remove-Item -LiteralPath "$script:AppDir\Cinder.exe"; return
     }
     if ($script:Build -like 'stuck *') { $script:Stuck = $script:Build.Split(' ') }
@@ -105,10 +105,10 @@ function Tree([string]$Key) {
     if (-not (Test-Path -LiteralPath $Key)) { return "$(Split-Path -Leaf $Key): none" }
     foreach ($k in @(Get-Item -LiteralPath $Key) + @(Get-ChildItem -LiteralPath $Key -Recurse)) { "$($k.Name.Replace((Split-Path -Leaf $reg), '')): $(($k.GetValueNames() | Sort-Object | ForEach-Object { "$_=$($k.GetValue($_))" }) -join ', ')" }
 }
-# What opens Cinder or Discord: each shortcut's target, and the registry
+# What opens Cinder or Discord: each shortcut's target, with whether it is read-only, and the registry
 function Entries {
     $l = foreach ($d in 'programs', 'desktop', 'taskbar') {
-        foreach ($e in @(Get-ChildItem -LiteralPath "$top\$d" -Recurse -Filter *.lnk | Sort-Object FullName)) { $s = Read-Shortcut $e.FullName; "$($e.FullName) > $($s.target) $($s.args) $($s.icon)" }
+        foreach ($e in @(Get-ChildItem -LiteralPath "$top\$d" -Recurse -Filter *.lnk | Sort-Object FullName)) { $s = Read-Shortcut $e.FullName; "$($e.FullName) > $($s.target) $($s.args) $($s.icon)$(if ($e.IsReadOnly) { ' read-only' })" }
     }
     return ((@($l) + @(Tree $script:ProtoRoot) + @(Tree $script:UninstallKey) + @(Tree $script:RunKey)) -join "`n").Replace("$top\", '')
 }
@@ -198,6 +198,7 @@ try {
         Check "${what}: the record" "$($r['version']) $($r['mode']) $(@($r['takeover'] | Where-Object { $_ }).Count)" "$to $mode $(if ($mode -eq 'Replace') { 3 } else { 0 })"
         $n = @([regex]::Matches($good, '(?m)Discord\.lnk > Cinder\\app\\Cinder\.exe')).Count
         Check "${what}: who opens Cinder" "$n $($good.Contains('Cinder.lnk > Cinder\app\Cinder.exe')) $($good.Contains("DisplayVersion=$to")) $($good.Contains('--watch')) $($good.Contains('gate only'))" "$(if ($mode -eq 'Replace') { '2 False' } else { '0 True' }) True False False"
+        Check "${what}: only the Start menu's icon is read-only, and only with Replace" (@($good -split "`n" -like '* read-only' | ForEach-Object { ($_ -split ' > ')[0] }) -join ' ') "$(if ($mode -eq 'Replace') { 'programs\Discord.lnk' })"
         $last = $script:Now
 
         # each step after the new files fails once
@@ -377,7 +378,7 @@ try {
     Check 'an icon that can''t be copied stops nothing: it has Cinder''s' "$($nth -gt 0) $(Install '2.0.0' 'works' $nth) $(Opens) $((Read-Shortcut $menu).icon -ieq "$exe,0")" 'True done programs\Discord.lnk True'
 
     Test-EachStep 'from Replace to Alongside' { Start-Pc 'Replace' } { param($nth) Install '2.0.0' 'works' $nth 'Alongside' } -StillOne
-    Check 'only Cinder''s icon opens it' "$(Opens) $((Read-Shortcut "$top\desktop\Discord.lnk").args)" 'programs\Cinder.lnk mine'
+    Check 'only Cinder''s icon opens it' "$(Opens) $((Read-Shortcut "$top\desktop\Discord.lnk").args) $((Entries) -match 'read-only')" 'programs\Cinder.lnk mine False'
     Test-EachStep 'from Alongside to Replace' { Start-Pc 'Alongside' } { param($nth) Install '2.0.0' 'works' $nth }
 
     # CinderInstaller.exe installed Cinder, and this makes what opens it
