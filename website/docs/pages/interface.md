@@ -472,6 +472,6 @@ const box = (
 
 ## Themes
 
-A plugin can't bring CSS. A theme is a file of its own that changes Discord's colours, and people switch it on in Cinder Settings, Themes. The [guide for themes](https://github.com/cindermod/cinder/blob/main/docs/themes.md) shows how to write one.
+A plugin can't bring CSS. A theme is a file of its own that changes Discord's colours, and people [switch it on](/install#themes) in Cinder settings. The [guide for themes](https://github.com/cindermod/cinder/blob/main/docs/themes.md) shows how to write one.
 
 For the colours of your own elements, use Discord's variables such as `var(--text-default)`. They follow the theme.

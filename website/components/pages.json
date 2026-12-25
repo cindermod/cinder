@@ -25,11 +25,6 @@
     "description": "Check if Cinder, the plugin mod, has a patch map for your Discord Phoenix version, system and release channel.",
     "picture": "og"
   },
-  "/guide": {
-    "title": "Using Cinder on your computer",
-    "description": "Check your computer, choose how Discord Phoenix opens, bring your plugin settings and see what happens when Discord updates.",
-    "picture": "og"
-  },
   "/developers": {
     "title": "Make plugins for Discord Phoenix",
     "description": "Learn to write Cinder plugins for Discord Phoenix in TypeScript, from a first example to native C++ helpers and tests.",

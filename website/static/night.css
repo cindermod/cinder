@@ -403,6 +403,7 @@ nav .install-link:hover { background:#ffd094 }
 .unknown { color:#ffaba2 }
 .channel { display:none }
 .phones { margin:28px 0 56px; padding:24px; background:var(--panel); border-radius:14px }
+.phones + .phones { margin-top:-32px }
 .phones h2 { font-size:1.25rem; margin-bottom:8px }
 #key { max-width:76ch }
 #key h2 { font-size:1.9rem }
@@ -598,6 +599,7 @@ nav .install-link:hover { background:#ffd094 }
 }
 .setup-guide li p { margin-top:7px }
 .setup code { font-size:.95em; color:#b0f2df }
+.setup-help h2 + p { margin-bottom:18px }
 .setup-help code { display:inline-block; max-width:100% }
 .setup kbd { border:1px solid #555976; padding:1px 5px; border-radius:5px; color:var(--text) }
 .setup-help { margin-top:52px; max-width:74ch }

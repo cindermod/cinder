@@ -2,7 +2,6 @@ export const pages = {
   home: 'Home',
   library: 'Plugins',
   builds: 'Builds',
-  guide: 'Guide',
   developers: 'Developers',
   'dev-first-plugin': 'First plugin',
   'dev-events': 'Events',

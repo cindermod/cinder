@@ -32,11 +32,6 @@ export default function Navigation() {
             Builds
           </a>
         )}
-        {!hidden.has('guide') && (
-          <a href="/guide" aria-current={current('/guide')}>
-            Guide
-          </a>
-        )}
         {!hidden.has('developers') && (
           <a href="/developers" aria-current={current('/developers')}>
             Developers
