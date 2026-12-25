@@ -150,37 +150,38 @@ check("nothing moves about it: Cinder draws it", [texts(avatar({ user: still }))
 check("a decoration that ran out isn't there", look(avatar({ user: { ...still, avatarDecorationData: { asset: "a_2222", expires_at: 5 } } })), undefined);
 ok("pictures only from Discord's CDN", [...wanted, ...loaded].every(w => w.startsWith("https://cdn.discordapp.com/")));
 
-// ---- the window of a credit ----
+// ---- the window of a credit: only whom Discord has loaded by itself, nobody is asked for ----
 const credit = () => [...slots.keys()].filter(k => k.startsWith("credit:")).sort();
 loaded.clear(); questions();
 now += 601_000;
-check("nobody is asked before a window opens", asked.length, 0);
+const seen = who => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: `9${who.slice(-3)}`, channel_id: "700", author: people[who], content: "hi", mentions: [] } }));
 C.creditShown("0", STRANGER, "1");
-renderAll();
-check("at once: nothing in the slots, so today's window", credit(), []);
 await settle(); renderAll();
-check("then the name", [credit(), texts(slots.get("credit:0:name")).join(""), questions()], [["credit:0:name"], "Carol", [`GET /users/${STRANGER}`]]);
+check("somebody Discord hasn't loaded: today's window", credit(), []);
+seen(STRANGER);
+renderAll();
+check("their name as soon as it has", [credit(), texts(slots.get("credit:0:name")).join("")], [["credit:0:name"], "Carol"]);
 loaded.add(`https://cdn.discordapp.com/avatars/${STRANGER}/a_1111.webp?size=128 56x56 r28`);
 renderAll();
-check("... and the avatar when it is there", credit(), ["credit:0:avatar", "credit:0:name"]);
+check("... and the avatar when its picture is there", credit(), ["credit:0:avatar", "credit:0:name"]);
 check("in both Discord's own element, inside a box: the native side looks for it among the children only", credit().map(k => slots.get(k)).map(n => [n.t, n.c.map(c => c.t + " " + c.k)]), [["div", ["look avatar"]], ["div", ["look name"]]]);
-for (let i = 0; i < 50; i++) renderAll();
-check("drawing asks for nothing more", questions(), []);
 C.creditShown("0", STRANGER, "");
 check("closed: gone", credit(), []);
-for (const [who, id] of [["an unknown id", GONE], ["a deleted account", DELETED], ["refused", REFUSED], ["no connection", OFFLINE]]) {
+seen(DELETED);
+for (const [who, id] of [["an unknown id", GONE], ["a deleted account", DELETED]]) {
     C.creditShown("1", id, "1");
     await settle(); renderAll();
     check(`${who}: today's window stays`, credit(), []);
     C.creditShown("1", id, "");
 }
-C.creditShown("2", FRIEND, "1");
-C.creditShown("2", FRIEND, "");
-await settle(); renderAll();
-check("closed before the answer: nothing", credit(), []);
-C.creditShown("0", STRANGER, "1"); C.creditShown("0", STRANGER, "1");
-await settle(); renderAll();
+C.creditShown("0", STRANGER, "1");
+renderAll();
+check("known already: there at the first drawing", credit(), ["credit:0:avatar", "credit:0:name"]);
+C.creditShown("0", STRANGER, "1");
+renderAll();
 C.creditShown("0", STRANGER, "");
 check("opened twice, closed once: gone", credit(), []);
+await settle();
+check("no request from any of it", questions(), []);
 ok("nothing about them in the log", !logged.some(t => /10000000000000000\d|alice|bob|carol|dave|erin/i.test(t)), logged.join("\n"));
 done();
