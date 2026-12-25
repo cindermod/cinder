@@ -2507,7 +2507,8 @@ do_install() {
    # (a Discord that was chosen in this run and is not the recorded one has to be recorded, and so has a copy that is
    # Cinder's from this run on)
    same_cinder='' new_phoenix=''
-   if [ "$phx_how" = search ] || { [ "$os" = linux ] && [ -n "$phx_owned" ] && ! same_folder "$phx_owned" "$prev_owned"; } || { [ -n "$phx_named" ] &&
+   if [ "$phx_how" = search ] || [ -n "$phx_adopted" ] ||
+      { [ "$os" = linux ] && [ -n "$dir_arg" ] && [ -n "$phx_owned" ] && ! same_folder "$phx_owned" "$prev_owned"; } || { [ -n "$phx_named" ] &&
       [ "$(readlink -f "$phx")" != "$(readlink -f "$(json_last_phoenix)")" ]; }; then new_phoenix=1; fi
    [ "$action" = update ] && [ -z "$new_phoenix" ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
       [ "$installed_version" = "$release_build" ] && same_cinder=1
