@@ -289,9 +289,9 @@ second or two):
 | Change | Before | With the wake |
 |---|---|---|
 | A toast is handed to Phoenix | 10 to 47 s | 11 to 47 ms |
-| A plugin's button in the message box | not measured | 0.2 to 0.4 s |
+| A plugin's button in the message box | not measured | 0.1 to 0.4 s |
 | A plugin's window opens | 4 to 48 s | 0.6 to 1.2 s |
-| Something changes in it | 43 to 47 s | 0.2 s |
+| Something changes in it | 43 to 47 s | 0.1 to 0.2 s |
 | It closes | 48 s to over a minute | 0.5 to 0.9 s |
 
 The client's CPU time over 45 seconds of rest stayed the same (0.36 s before, 0.29 s after).
