@@ -44,7 +44,8 @@ const KNOWN = {
     "core/notice.cpp": ["why"],
     "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
-    "core/rest.cpp": ["error.c_str()"],
+    // detail: a fixed text and a number, Discord's error code or the kind of error (never the message)
+    "core/rest.cpp": ["error.c_str()", "detail.c_str()"],
     "core/settings.cpp": ["using_now"],
     "core/settings_entry.cpp": ["s"],
     // a hook batch's fixed name, and the names (or addresses) of Cinder's hooks that didn't go in with it
@@ -89,7 +90,7 @@ const KNOWN = {
     "platform/mac/native_page_mac.cpp": ["f.name"],
     "platform/mac/notify_mac.mm": ["what", 'err.localizedDescription.UTF8String ?: "?"', 'err ? (err.localizedDescription.UTF8String ?: "?") : ""'],
     // at: an offset in Discord's program, or one fixed text
-    "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()"],
+    "platform/mac/rest_mac.cpp": ["what", "at", "error.c_str()", "detail.c_str()"],
     "platform/mac/settings_entry_mac.cpp": ["s"],
     "platform/mac/ui_inject_mac.cpp": ["name"],
     // Windows ARM64: name, names[i], s: symbol names fixed in Cinder's code; detail: note()'s fixed formats with numbers
@@ -100,7 +101,7 @@ const KNOWN = {
     "platform/win_arm64/http_arm64.cpp": ["what", "why"],
     "platform/win_arm64/minhook_detours.cpp": ["list_error_text(ListError::spent)",
         'why != ListError::none ? list_error_text(why) : inside ? "a thread stayed inside the bytes to patch" : "failed"'],
-    "platform/win_arm64/rest_arm64.cpp": ["error.c_str()"],
+    "platform/win_arm64/rest_arm64.cpp": ["error.c_str()", "detail.c_str()"],
     "platform/win_arm64/settings_entry_arm64.cpp": ["what", "s"],
     "plugins/alwaysTrust/native.cpp": ["fmt"],
     "plugins/imageLink/native.cpp": ["what"],

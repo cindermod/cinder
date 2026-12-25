@@ -86,8 +86,11 @@ FIELDS = {
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
+    "look_avatar_size": "mana Avatar: size of an Avatar, which stands for its whole layout (ui/user_look.cpp)",
+    "look_name_size": "Discord's DisplayName: size of one, which stands for its whole layout (ui/user_look.cpp)",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
+    "ui_scroll_handle": "gpui Interactivity: offset of its scroll handle (Option<ScrollHandle>; for Cinder's scrollbars)",
     "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
     "picker_state": "ChatPaneView: offset of the message box's picker, u32 2: closed",
     "picker_index": "ChatPaneView: offset of the picker's highlighted row",
@@ -139,6 +142,7 @@ INSTEAD = {("win", "x64"): {
     "message_menu_next": [("message_menu_collect",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
+    "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built
     "ui_flex_col": [("#ui_style_box",)],                                                # native_page.cpp, div_flex_col
     "ui_site_account_panel": [("user_panels_child_call", "ui_child_any")],              # ui_inject.cpp, user_panels_install
     "char_counter_state": [("char_counter_props",)],                                    # characterCounter/native.cpp

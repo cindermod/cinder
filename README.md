@@ -71,8 +71,8 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose
 **Open Themes Folder**, put the file there, choose **Reload Themes** and switch it on.
 
-The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 87 as done,
-9 built into Cinder and 51 with partial support. These ratings refer to Windows unless a row says otherwise.
+The [progress table](PROGRESS.md) covers 202 plugins and features. It counts 86 as done,
+9 built into Cinder and 52 with partial support. These ratings refer to Windows unless a row says otherwise.
 Some plugins haven’t been checked in a real Discord yet. Their rows say so.
 
 ## Keep regular Discord handy
@@ -117,8 +117,9 @@ Cinder has no usage tracking of its own. Before you turn on any plugin, it conta
   A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. On Linux,
   `cinder --updates off` turns the 6-hour check off. On Windows, `"updates": "off"` in
   `%LOCALAPPDATA%\Cinder\launcher.json` stops Cinder from looking for and installing new versions. It still reads the
-  release list every 6 hours while Discord is open, to see whether your version of Discord is known not to work with Cinder. The switch in
-  the Updater plugin’s settings only chooses between installing updates by itself and asking you first.
+  release list every 6 hours while Discord is open, to see whether your version of Discord is known not to work with Cinder. On Windows,
+  Cinder downloads new versions by itself and installs them when you close Discord. The switch in the Updater plugin’s settings
+  turns that off, and Cinder asks you first. On Linux it asks first unless you turn that on.
 - `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux: when Discord or Cinder
   has updated, and every 6 hours for a corrected one. `CINDER_MAP_URL=off` turns it off.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix. On Windows, Cinder also asks every

@@ -17,7 +17,7 @@
  * Updater is this plugin's settings (Plugins > Updater). On a Discord build where Cinder's settings
  * pages are off, the same things come as notices instead: "Cinder X is available" (Update now) in
  * notify mode, "Cinder X is ready" (Restart) once downloaded, and a toast after an update or a
- * rollback.
+ * rollback. No notice comes while the user is in a voice call.
  */
 
 import { removeNotices, showNotice } from "@api/Notices";
@@ -32,8 +32,10 @@ import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { showToast, Toasts } from "@webpack/common";
+import { SelectedChannelStore, showToast, Toasts } from "@webpack/common";
 import { gitHash, version } from "cinder/version";
+
+import { askDiscord, describeEnd, endOf, startEnd, stopEnd, tellEnd } from "./discord";
 
 const N = (globalThis as any).__native;
 
@@ -43,11 +45,13 @@ export interface UpdateInfo {
     installed: boolean;      // an installed Cinder (app\Cinder.exe; Linux: a one-line installer install), not a dev build
     build: string;           // the running Discord build ("phoenix-2.0.101321")
     pagesReady: boolean;     // Cinder's settings pages work on this build
-    mode: string;            // launcher.json "updates": auto | notify | off
+    mode: string;            // launcher.json "updates": auto | notify | off (without one: auto on Windows, notify on Linux)
+    chosen?: boolean;        // whether launcher.json has one
     requested: boolean;      // a request is waiting for the launcher
     requestedSince?: number; // when this page first saw it waiting (ms; readInfo)
     watcher?: boolean;       // while a request waits: a launcher watcher is running (busy, maybe)
     state: any;              // update.json (launcher/updater.py)
+    discord?: any;           // discord-end.json: when this Discord stops working (./discord.ts)
 }
 
 let requestedSince = 0;
@@ -251,6 +255,17 @@ const settings = definePluginSettings({
 
 const versionLine = () => `Cinder ${version}${gitHash ? ` (${gitHash})` : ""}`;
 
+function DiscordLine({ info }: { info: UpdateInfo | null; }) {
+    const v = describeEnd(endOf(info));
+    if (!v) return null;
+    return (
+        <>
+            <Paragraph size="sm" style={{ color: v.last ? "var(--text-danger)" : "var(--text-muted)" }}>{v.detail ? `${v.text} ${v.detail}` : v.text}</Paragraph>
+            {v.action && <Button size="small" className={Margins.top8} onClick={() => { askDiscord(v.action!); N.requestRedraw?.(); }}>{v.button}</Button>}
+        </>
+    );
+}
+
 function Notes({ view }: { view: View; }) {
     if (!view.notes && !view.notesUrl) return null;
     // Release notes are markdown; Cinder's text has no markdown here, so lines are shown as they are
@@ -289,6 +304,7 @@ export function UpdaterPage() {
             <Heading tag="h4">Version</Heading>
             <Paragraph size="sm">{versionLine()}</Paragraph>
             {info?.build && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{`Discord ${info.build.replace(/^phoenix-/, "")}`}</Paragraph>}
+            <DiscordLine info={info} />
             {info?.state?.current && <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{`Installed release: ${info.state.current}`}</Paragraph>}
 
             <Heading tag="h4" className={Margins.top16}>Updates</Heading>
@@ -306,7 +322,9 @@ export function UpdaterPage() {
                     title="Automatically update"
                     description={info?.mode === "off"
                         ? "Updates are off in launcher.json (\"updates\": \"off\")."
-                        : "Download and install updates automatically. With this off, as it is by default, Cinder tells you about an update and installs it only after you select Update now."}
+                        : info?.platform === "linux"
+                        ? "Download and install updates automatically. With this off, as it is by default, Cinder tells you about an update and installs it only after you select Update now."
+                        : "Download updates in the background and install them when you close Discord. With this off, Cinder tells you about an update and installs it only after you select Update now."}
                     value={info?.mode === "auto"}
                     disabled={!canSwitch}
                     onChange={(v: boolean) => {
@@ -355,14 +373,20 @@ function stopPoll() {
 
 // ---- notices and toasts (always; the only UI where the settings pages are off) ----------------
 
-export interface Seen { result?: string; notice?: string; }
+export interface Seen {
+    result?: string; notice?: string;
+    auto?: boolean;                                 // knows that updates are automatic, or never had it otherwise
+    discord?: { key: string; at: number; };         // the notice about the end of this Discord (./discord.ts)
+}
 const readSeen = (): Seen => { try { return JSON.parse(settings.store.seen || "{}"); } catch { return {}; } };
 const writeSeen = (s: Seen) => { settings.store.seen = JSON.stringify(s); };
 
 // What to tell now, given the state and what was told before (seen: what that is once the user has seen it). Pure: tested.
-export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: string; ok: boolean; }; notice?: { key: string; text: string; button: string; action: Action; offer?: Offer; }; seen: Seen; } {
+export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: string; ok: boolean; }; notice?: { key: string; text: string; button: string; action: Action; offer?: Offer; quiet?: boolean; }; line?: string; seen: Seen; } {
     const out: ReturnType<typeof tell> = { seen: { ...seen } };
     if (!info?.supported || !info.installed) return out;
+    if (info.mode === "auto" && info.chosen === false && !seen.auto)
+        out.line = `Cinder now updates by itself. You can change that ${info.pagesReady ? "in Plugins → Updater" : "with \"updates\": \"notify\" in launcher.json"}.`;
     const st = info.state ?? {};
     const last = st.last;
     // "retry" is not final: the launcher tries again, and only its last word is told.
@@ -383,16 +407,16 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
     // yes for the old build does not install it)
     if (view.action === "restart" && view.latest) {
         const key = `staged|${view.build}`;
-        // One that was agreed to comes again with each start of Discord, also when it was closed before: Windows can shut down with
-        // Discord open every time, and then it never goes in by itself. Not while it waits after a try that failed.
-        // (Linux installs it before Discord starts, so there the notice comes once.)
-        const agreed = info.platform !== "linux" && (info.mode === "auto" || !!st.wanted);
-        const heldOff = Number(st.retry_after) * 1000 > Date.now() && (!st.retry_for || st.retry_for === view.latest);
-        if (seen.notice !== key || agreed && !heldOff) {
+        // One that goes in by itself is told once, whatever the user does with the notice (quiet): when Discord closes, or, when
+        // Windows was shut down with Discord open, before Discord's next start (launcher/cinder.py install_before_start).
+        const byItself = info.mode === "auto" || !!st.wanted, quiet = byItself && info.platform !== "linux";
+        if (seen.notice !== key) {
             out.seen.notice = key;
-            out.notice = { key, text: info.mode === "auto" || st.wanted
-                ? `Cinder ${view.latest} is ready. It installs ${installsWhen(info)}.`
-                : `Cinder ${view.latest} is ready. Click Restart now to install it.`, button: "Restart now", action: "restart", offer: offerOf(view) };
+            out.notice = { key, text: !byItself
+                ? `Cinder ${view.latest} is ready. Click Restart now to install it.`
+                : quiet
+                ? `Cinder ${view.latest} is ready. You don’t need to do anything: it installs ${installsWhen(info)}.${info.pagesReady && (view.notes || view.notesUrl) ? " What’s new: Plugins → Updater." : ""}`
+                : `Cinder ${view.latest} is ready. It installs ${installsWhen(info)}.`, button: "Restart now", action: "restart", offer: offerOf(view), quiet };
         }
     } else if (view.action === "install" && info.mode === "notify" && view.latest) {
         const key = `available|${view.build}`;
@@ -438,10 +462,15 @@ export function tellNow(given?: UpdateInfo | null) {
     if (offered || soonTimer || !isUnsettled(info)) takeBack(offered);   // (one that still offers what is no longer so)
     if (t.seen.result !== seen.result) writeSeen({ ...seen, result: t.seen.result });
     if (t.toast) showToast(t.toast.text, t.toast.ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
+    if (SelectedChannelStore.getVoiceChannelId()) return;   // nothing over a call: a later round tells it
+    if (t.line && !toldNow.has("auto")) {
+        toldNow.add("auto");
+        showNotice({ message: t.line, everyAccount: true, toast: true, onShown: () => writeSeen({ ...readSeen(), auto: true }) });
+    }
     // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
     // opens Plugins > Updater would otherwise never hear of an update.
     if (t.notice && t.notice.key === offered && !toldNow.has(t.notice.key) && !answeredNow.has(t.notice.key)) {
-        const { action, offer, key } = t.notice;
+        const { action, offer, key, quiet } = t.notice;
         toldNow.add(key);
         const answered = () => { answeredNow.add(key); writeSeen({ ...readSeen(), notice: key }); };
         const notice = {
@@ -449,6 +478,7 @@ export function tellNow(given?: UpdateInfo | null) {
             buttonText: t.notice.button,
             updateKey: key,
             everyAccount: true,
+            onShown: quiet ? () => writeSeen({ ...readSeen(), notice: key }) : undefined,
             onClosed: answered,
             callback: ({ dismiss }: any) => {
                 if (request(action!, offer) === "failed")   // (the notice stays, to try again)
@@ -472,7 +502,7 @@ export default definePlugin({
     description: "Shows Cinder's version and updates, with the changelog; Cinder updates itself from its launcher",
     authors: [Devs.Ven, Devs.Inimi],
     privacy: [
-        { text: "Cinder asks its own server for new versions and for patch maps. Updates can be turned off in launcher.json.",
+        { text: "Cinder gets patch maps and updates from its own server, on Windows by itself. launcher.json can turn updates off.",
           contacts: ["cinder.inimi.dev"] },
     ],
     security: [],
@@ -482,13 +512,18 @@ export default definePlugin({
     start() {
         // The first updateInfo() (here, 15 s in, once the settings pages are set up) logs "updater ui:
         // settings pages off on this build" where they are off (core/updater_native.cpp).
+        // Somebody who starts Cinder for the first time (the welcome comes later) has never known updates that ask first.
+        if (!readSeen().auto && N.settingGet?.("Cinder", "welcomeSeen") !== "true") writeSeen({ ...readSeen(), auto: true });
         setTimeout(tellNow, 15000);              // after start-up, not over the splash
         tellTimer = setInterval(tellNow, 10 * 60 * 1000);
+        setTimeout(() => tellEnd(readInfo()), 20000);
+        startEnd(readInfo, { get: () => readSeen().discord, set: discord => writeSeen({ ...readSeen(), discord }) });
     },
     stop() {
         if (tellTimer) clearInterval(tellTimer);
         tellTimer = null;
         stopSoon();
+        stopEnd();
         stopPoll();
     },
 });

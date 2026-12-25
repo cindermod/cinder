@@ -20,7 +20,7 @@ Last updated: 2026-12-23
 
 ## Summary
 
-✅ 87 · 🧩 9 · ⚠️ 51 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
+✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
 
 202 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
@@ -231,7 +231,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | WebRichPresence (arRPC) | 🚫 | Client plugin for arRPC to enable RPC on Discord Web (experimental) | Web only |
 | WebScreenShare | 🚫 | Adds a screenshare options menu. Allows for changing resolution, framerate, encoding hints, and system audio settings. | Browser only |
 | WebScreenShareFixes | 🚫 | Removes 2500kbps bitrate cap on chromium and vesktop clients, enables stereo stream audio with a higher bitrate, raises the start bitrate of streams, uses hardware H264 encoding, fixes CPU usage growing endlessly while screensharing and prevents local audio playback during thumbnail generation. | Web only |
-| WhoReacted | ✅ | Renders the avatars of users who reacted to a message | Ported |
+| WhoReacted | ⚠️ | Renders the avatars of users who reacted to a message | "Who Reacted" in the message menu opens a window: a group per reaction with avatars and names, friends first (Phoenix has no slot next to a reaction). At most 100 people per reaction, as Vencord loads. Not checked live yet |
 | XSOverlay | ✅ | Forwards discord notifications to XSOverlay, for easy viewing in VR | WebSocket or UDP from native code; Discord's should-notify rebuilt from the stores (mutes, levels, mentions); not checked live yet |
 | YoutubeAdblock | 🚫 | Blocks ads in YouTube embeds | Merged into BetterYouTubeEmbeds; Electron webview |
 

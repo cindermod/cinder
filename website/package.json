@@ -5,9 +5,17 @@
     "prepare-data": "python3 build.py",
     "dev": "npm run prepare-data && next dev",
     "build": "npm run prepare-data && next build --webpack",
-    "test": "python3 -m unittest discover && node --test tests/*.test.mjs"
+    "test": "python3 -m unittest discover && node --test --test-concurrency=1 --test-reporter=./tests/reporter.mjs tests/*.test.mjs"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
