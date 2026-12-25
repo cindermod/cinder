@@ -349,21 +349,21 @@ try {
     Check 'somebody else''s shortcut called Cinder stays' (Read-Shortcut "$top\programs\Cinder.lnk").target 'C:\Windows\notepad.exe'
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }
-    Check 'one is made in the Start menu' (Opens) 'programs\Discord.lnk'
+    Check 'one is made in the Start menu, read-only' "$(Opens) $((Get-Item -LiteralPath $menu).IsReadOnly)" 'programs\Discord.lnk True'
     Test-EachStep 'no Discord shortcut, again' { Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0 } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'it is still the one' "$(Opens) $(@((To-Hash (Read-Json $script:RecordPath))['takeover']).Count)" 'programs\Discord.lnk 2'
     Test-EachStep 'no Discord shortcut, a Cinder from before with its own icon' { Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0
-        Remove-Item -LiteralPath $menu; Add-OwnIcons; $r = To-Hash (Read-Json $script:RecordPath)
+        Remove-Item -LiteralPath $menu -Force; Add-OwnIcons; $r = To-Hash (Read-Json $script:RecordPath)
         $r['takeover'] = @($r['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'protocol' }); Save-Json-Real $script:RecordPath $r } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'the made one instead of it' (Opens) 'programs\Discord.lnk'
     Give-Back
     Check 'given back: there was none, so it goes' "$(Test-Path -LiteralPath $menu) $($script:NotBack.Count) $($script:Gone.Count)" 'False 0 0'
 
     foreach ($later in 'C:\Windows\notepad.exe', "$script:DiscordDir\Discord.exe") {
-        Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '2.0.0' 'works' 0; New-Shortcut $menu $later '' $top 'x' $null; Give-Back
-        Check "something else is in its place by then: it stays ($(Split-Path -Leaf $later))" (Read-Shortcut $menu).target $later
+        Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '2.0.0' 'works' 0; New-Shortcut $menu $later '' $top 'x' $null; [IO.File]::SetAttributes($menu, 'ReadOnly'); Give-Back
+        Check "something else is in its place by then: it stays ($(Split-Path -Leaf $later))" "$((Read-Shortcut $menu).target) $((Get-Item -LiteralPath $menu).IsReadOnly)" "$later False"
     }
-    Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0; Remove-Item -LiteralPath $menu
+    Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0; Remove-Item -LiteralPath $menu -Force
     $Update = $true; $null = Install '2.0.0' 'works' 0; $null = Install '3.0.0' 'works' 0; $Update = $false
     Check 'somebody deleted it: an update does not make it again, and Cinder has its own icon' (Opens) 'programs\Cinder.lnk'
     $null = Install '3.0.0' 'works' 0

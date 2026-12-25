@@ -2367,10 +2367,12 @@ function Put-App([string]$Zip, [string]$Dll, [string]$Ps1) {
 # then it would open Discord without Cinder.
 function Menu-Icon { return Join-Path $script:ProgramsDir 'Discord.lnk' }
 
-# Makes that icon read-only, or takes that away: whether it did. Never another file, a folder or a link. When it can't, that is
-# a line in the log, and everything else goes on.
+# Makes that icon read-only, or takes that away: whether it did. A copy of it is read-only too, so that is also taken away in
+# the other places of Discord's icons, from one that opens Cinder. Never another file, a folder or a link. When it can't, that
+# is a line in the log, and everything else goes on.
 function Set-ReadOnly([string]$Lnk, [bool]$On) {
-    if ($DryRun -or $Lnk -ine (Menu-Icon) -or -not [IO.File]::Exists($Lnk)) { return $false }
+    if ($DryRun -or -not [IO.File]::Exists($Lnk)) { return $false }
+    if ($Lnk -ine (Menu-Icon) -and ($On -or @(& $DiscordLnks) -notcontains $Lnk -or -not (Opens-Cinder $Lnk))) { return $false }
     try {
         $now = [IO.File]::GetAttributes($Lnk)
         if ($now -band [IO.FileAttributes]::ReparsePoint -or [bool]($now -band [IO.FileAttributes]::ReadOnly) -eq $On) { return $false }
@@ -2485,9 +2487,10 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
         if ($Was -and $Was.taken -notcontains $l) { $l = $null }
         if ($l) {
             $icon = Discord-Icon
-            $script:Takeover += @{ kind = 'shortcut'; path = $l; backup = ''; created = $true }
+            $script:Takeover += @{ kind = 'shortcut'; path = $l; backup = ''; created = $true; locked = $true }
             Save-Takeover
             New-Shortcut $l $exe '' $script:AppDir 'Discord with Cinder' $icon
+            [void](Set-ReadOnly $l $true)
         } elseif (-not $Was) { $own = $true }
     }
     if ($own) { Set-OwnIcons $true $Desk }
@@ -2627,7 +2630,7 @@ function Restore-EntryPoints {
                 if ($t.created) {
                     if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
                     elseif ($now -and $now.target -ieq $exe) { Act "remove $($t.path) (Cinder made it)" { Remove-Item -LiteralPath $t.path -Force } $t.path }
-                    else { "left $($t.path): it no longer points at Cinder" }
+                    else { if ($t.locked) { [void](Set-ReadOnly $t.path $false) }; "left $($t.path): it no longer points at Cinder" }
                     continue
                 }
                 $saved = $ours -and (Test-Path -LiteralPath $t.backup)

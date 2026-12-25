@@ -217,6 +217,13 @@ try {
             Check "read-only before: $before, without its $lost" "$(Menu-Now) | $($script:NotBack.Count) not back" "Discord\Discord.exe $(if ($lost -eq 'icon') { 'original' }) locked $($before -and $lost -ne 'record'), desktop False | 0 not back"
         }
     }
+    # a copy of the read-only icon is read-only too, over Discord's own or where there was none
+    foreach ($to in 'an uninstall', 'Alongside') {
+        Start-Menu $false; $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath)
+        $copy = "$top\taskbar\Discord.lnk"; foreach ($l in $own, $copy) { [IO.File]::Copy($menu, $l, $true) }; $was = "$(Locked $own) $(Locked $copy)"
+        if ($to -eq 'Alongside') { $null = Set-EntryPoints 'Alongside' $false } else { $null = Restore-EntryPoints }
+        Check "copies of the read-only icon, $to" "$was | $(Menu-Now) | $((Read-Shortcut $own).args) | $((Read-Shortcut $copy).target.Replace("$top\", '')) $(Locked $copy) | $($script:NotBack.Count) not back" 'True True | Discord\Discord.exe original locked False, desktop False | original | Discord\Discord.exe False | 0 not back'
+    }
     # it can't be given back: it goes on opening Cinder, read-only as before
     Start-Menu $false; $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath)
     function Move-Item { throw 'made up: in use' }
@@ -240,6 +247,9 @@ try {
     Remove-Item -LiteralPath $menu; New-Item -ItemType Directory -Path $menu | Out-Null; $did += Set-ReadOnly $menu $true
     Remove-Item -LiteralPath $menu; New-Item -ItemType SymbolicLink -Path $menu -Value $far | Out-Null; $did += Set-ReadOnly $menu $true
     Check 'nothing else is made read-only' "$did $(Locked $own) $(Locked $far)" 'False False False False False False'
+    [IO.File]::SetAttributes($own, 'ReadOnly')
+    Check 'a read-only one that opens Discord stays so' "$(Set-ReadOnly $own $false) $(Locked $own)" 'False True'
+    [IO.File]::SetAttributes($own, 'Normal')
     Remove-Item -LiteralPath $menu
 
     # the names: shortcut-1 is there and in no record, shortcut-2 is gone but another shortcut's in the record
