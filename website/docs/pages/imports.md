@@ -176,6 +176,7 @@ const channel = ChannelStore.getChannel("100000000000000001");
 - `UserStore`: people, and yourself.
 - `ChannelStore`: channels, threads and private chats.
 - `GuildStore`: servers.
+- `GuildAvailabilityStore` {since: 1.0.1}: servers that Discord can't reach at the moment (an outage). You are still in them.
 - `GuildMemberStore`: members of servers, with their nicknames and roles.
 - `GuildRoleStore`: roles of a server.
 - `GuildMemberCountStore`: how many members a server has.
