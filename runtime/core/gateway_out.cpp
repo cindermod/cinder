@@ -125,3 +125,5 @@ void gateway_out_install() {
     cinder_hook("ws_buffer_frame_a", (void*)&hook_a, (void**)&g_orig_a);
     cinder_hook("ws_buffer_frame_b", (void*)&hook_b, (void**)&g_orig_b);
 }
+// Whether everything that Discord sends to the gateway passes here (js/cinder.js's feature "gateway.send").
+bool gateway_out_on() { return g_orig_a && g_orig_b; }
