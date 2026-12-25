@@ -515,6 +515,26 @@ int wmain() {
     url(L"shell\\open\\command", nullptr, &got);
     check("Cinder does not handle the links: left alone", got, build);
 
+    // copies of an icon beside it, from a Cinder that was ended meanwhile; and names that somebody else gave
+    {
+        const std::wstring half = L".0123456789abcdef0123456789abcdef.cinder-new";
+        std::wstring programs = known_folder(FOLDERID_Programs), desk = known_folder(FOLDERID_Desktop), found;
+        std::vector<std::wstring> ours = {programs + L"\\Discord.lnk" + half, desk + L"\\Discord.lnk" + half, programs + L"\\Cinder.lnk" + half, desk + L"\\Cinder (try again).lnk" + half};
+        std::vector<std::wstring> all = ours;
+        for (const wchar_t* n : {L"\\Discord.lnk.cinder-new", L"\\Discord.lnk.0123.cinder-new", L"\\Other.lnk.0123456789abcdef0123456789abcdef.cinder-new", L"\\Cinder PTB.lnk.0123456789abcdef0123456789abcdef.cinder-new"})
+            all.push_back(desk + n);
+        for (const std::wstring& l : all) {
+            make_dirs(l.substr(0, l.find_last_of(L'\\')));
+            CloseHandle(CreateFileW(l.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+        }
+        for (const std::wstring& l : ours) found += std::to_wstring(std::count_if(all.begin(), all.end(), exists)) + L" ", DeleteFileW(l.c_str());
+        check("the files are there", found, L"8 7 6 5 ");
+        for (const std::wstring& l : ours) CloseHandle(CreateFileW(l.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+        std::vector<std::wstring> half_made = half_icons();
+        check("half made icons, and nobody else's", std::to_wstring(half_made.size()) + (std::is_permutation(half_made.begin(), half_made.end(), ours.begin(), ours.end()) ? L" ours" : L" others"), L"4 ours");
+        for (const std::wstring& l : all) DeleteFileW(l.c_str());
+    }
+
     // an uninstall without install.ps1: Discord's icon in the Start menu is read-only since Replace (install.ps1 Set-ReadOnly),
     // and so is a copy of it on the desktop. Both open Discord again all the same.
     {
@@ -531,6 +551,40 @@ int wmain() {
         check("both open Cinder", std::to_wstring(taken_shortcuts().size()), L"2");
         std::wstring left = give_back();
         check("read-only icons open Discord again", std::to_wstring(taken_shortcuts().size()) + L" open Cinder, " + locked(menu) + L", " + locked(desk) + left, L"0 open Cinder, writable, writable");
+        // and with Discord gone they go: they would open nothing
+        pc(nullptr, nullptr, nullptr);
+        for (const std::wstring& l : {menu, desk}) {
+            make_dirs(l.substr(0, l.find_last_of(L'\\')));
+            make_shortcut(l, app_dir() + L"\\Cinder.exe", app_dir(), L"x");
+            SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_READONLY);
+        }
+        // but not when it only can't be seen: its folder is a link to a drive that is away, or can't be looked into
+        const std::wstring dir = local_app() + L"\\Discord", away = g_base + L"\\drive";
+        auto run = [](const std::wstring& what) { return _wsystem((what + L" >nul").c_str()) == 0; };
+        CreateDirectoryW(away.c_str(), nullptr);
+        bool made = run(L"mklink /J \"" + dir + L"\" \"" + away + L"\"") && MoveFileW(away.c_str(), (away + L"-away").c_str());
+        left = give_back();
+        check("Discord's folder is a link that leads nowhere now: the icons stay", (made ? L"" : L"no link, ") + std::to_wstring(taken_shortcuts().size()) + (left.empty() ? L", nothing said" : L", said so"), L"2, said so");
+        RemoveDirectoryW(dir.c_str());
+        made = CreateDirectoryW(dir.c_str(), nullptr) && run(L"icacls \"" + dir + L"\" /deny *S-1-1-0:(RD)");
+        left = give_back();
+        check("Discord's folder can't be looked into: the icons stay", (made ? L"" : L"not locked, ") + std::to_wstring(taken_shortcuts().size()) + (left.empty() ? L", nothing said" : L", said so"), L"2, said so");
+        run(L"icacls \"" + dir + L"\" /remove:d *S-1-1-0");
+        for (const std::wstring& l : {menu, desk}) SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_READONLY);
+        // (the folder is still there now, with nothing in it)
+        std::wstring were = std::to_wstring(taken_shortcuts().size()) + (discord_own().target.empty() ? L", no Discord, " : L", Discord, ");
+        left = give_back();
+        check("Discord is gone: so are the icons", were + (exists(menu) || exists(desk) ? L"there" : L"gone") + left, L"2, no Discord, gone");
+        // a build whose program has another name, which only discord-packaging.json says
+        put(L"Discord\\phoenix-2.0.9\\Other.exe");
+        for (const char* json : {"{", "{\"runtime_executable\": \"Other.exe\"}"}) {
+            put(L"Discord\\phoenix-2.0.9\\discord-packaging.json", json);
+            for (const std::wstring& l : {menu, desk}) make_shortcut(l, app_dir() + L"\\Cinder.exe", app_dir(), L"x");
+            left = give_back();
+            check(json[1] ? "Discord's program has another name: the icons open it" : "and that name can't be read: the icons stay",
+                  std::to_wstring(taken_shortcuts().size()) + L" open Cinder, " + (exists(menu) && exists(desk) ? L"both there" : L"gone") + L", " + path_leaf(discord_own().target) + (left.empty() ? L"" : L", said so"),
+                  json[1] ? L"0 open Cinder, both there, Other.exe" : L"2 open Cinder, both there, , said so");
+        }
         for (const std::wstring& l : {menu, desk}) { SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(l.c_str()); }
         if (SUCCEEDED(com)) CoUninitialize();
     }

@@ -2,6 +2,7 @@
 `python -m pytest patcher/tests/test_keep.py`.
 """
 import os
+import stat
 import sys
 
 import pytest
@@ -109,6 +110,23 @@ def test_the_mode_is_kept(tmp_path, mode):
     src = put(tmp_path / "src", b"mine")
     os.chmod(src, mode)
     assert os.stat(keep.keep(src, str(tmp_path / "backup"), "a")).st_mode & 0o7777 == mode
+
+
+def test_a_read_only_one_leaves_nothing_half_done(tmp_path, monkeypatch):
+    """Discord's icon can be read-only, and so is the copy while it is made."""
+    src, folder = put(tmp_path / "src", b"mine"), tmp_path / "backup"
+    os.chmod(src, stat.S_IREAD)
+    real = keep._content
+    monkeypatch.setattr(keep, "_content", lambda p: ("file", b"garbage") if p.endswith(keep.PART) else real(p))
+    with pytest.raises(OSError):
+        keep.keep(src, str(folder), "a")
+    monkeypatch.undo()
+    assert os.listdir(folder) == []
+    os.chmod(put(folder / ("a" + keep.PART), b"cut short"), stat.S_IREAD)
+    path = keep.keep(src, str(folder), "a")
+    assert names(folder) == {"a": b"mine"}
+    for p in src, path:
+        os.chmod(p, stat.S_IREAD | stat.S_IWRITE)
 
 
 def test_a_source_that_cannot_be_read_is_not_kept(tmp_path):
