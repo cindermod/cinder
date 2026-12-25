@@ -48,6 +48,7 @@ done
 if [ -z "${DOCKER:-}" ]; then
    if command -v docker >/dev/null 2>&1; then DOCKER=docker; else DOCKER=podman; fi
 fi
+[ "$(uname -sm)" = "Linux x86_64" ] || { echo "run.sh: only for Linux on x86_64, as the bundle is" >&2; exit 2; }
 "$DOCKER" version >/dev/null 2>&1 || { echo "run.sh: $DOCKER doesn't run here. It needs docker, or podman with DOCKER=podman" >&2; exit 2; }
 [ -z "$real" ] || { [ -f "$real" ] && real=$(cd "$(dirname "$real")" && pwd)/$(basename "$real"); } || { echo "run.sh: --discord needs Discord's program, bin/discord-phoenix" >&2; exit 2; }
 
@@ -58,7 +59,7 @@ clean() {
    box='' image=''
 }
 trap 'clean; rm -rf "$made"' EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 made=$(mktemp -d "${TMPDIR:-/tmp}/cinder-distros.XXXXXX") || exit 2
 if [ -z "$prepared" ]; then
    [ -f "$bundle" ] || { echo "run.sh: needs --bundle FILE (or --prepared DIR)" >&2; exit 2; }
@@ -88,8 +89,8 @@ one() {
    echo; echo "== $1 ($want)"
    : >"$made/log"
    if ! "$DOCKER" image inspect "$want" >/dev/null 2>&1; then
+      image=$want       # (first: a run that is stopped during the download removes it too)
       pull "$want" || { sleep 20; pull "$want"; } || { sleep 60; pull "$want"; } || { echo "FAIL  could not download $want" | tee -a "$made/log"; return; }
-      image=$want
    fi
    box=cinder-distro-$1-$$
    # (label=disable: so that SELinux lets the container read the folders, without changing their labels)
