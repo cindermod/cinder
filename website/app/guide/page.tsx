@@ -3,6 +3,7 @@ import content from '../../generated/content.json';
 
 import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
+import { comesLater, out, outFor } from '../../components/systems';
 
 export const metadata = pageMetadata('/guide');
 
@@ -16,7 +17,7 @@ export default function Guide() {
         <p className="lead">
           Cinder runs inside Discord Phoenix, the native desktop client.{' '}
           {release.released
-            ? `Version ${release.version} is out for Windows. Mac and Linux come after it.`
+            ? `Version ${release.version} is out for ${outFor}. ${comesLater || ''}`
             : 'It’s currently in testing. Public installers are still to come.'}
         </p>
         <h2>Check your computer</h2>
@@ -29,7 +30,7 @@ export default function Guide() {
           is exploratory. The browser version of Discord can’t run Cinder.
         </p>
         <a className="textlink" href="/install">
-          See installers for each platform
+          Install Cinder
         </a>
         <h2>Choose how Discord opens</h2>
         <p>
@@ -45,10 +46,12 @@ export default function Guide() {
           uses Replace. For Alongside, choose it in the installer window or add <code>-Mode Alongside</code>{' '}
           to the PowerShell command.
         </p>
-        <p>
-          On Mac, clear <strong>Open Cinder when Discord opens</strong> for Alongside. On Linux, check
-          the installer’s summary to see which icon to use.
-        </p>
+        {out('mac') && (
+          <p>
+            On Mac, clear <strong>Open Cinder when Discord opens</strong> for Alongside.
+          </p>
+        )}
+        {out('linux') && <p>On Linux, check the installer’s summary to see which icon to use.</p>}
         <h2>Bring your settings</h2>
         <p>
           Open User Settings and look for Cinder. In Backup &amp; Restore, import a settings file from

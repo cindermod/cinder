@@ -70,7 +70,7 @@ export function openImageModal(item) {
     const k = Math.min(1, 800 / w0, 560 / h0);
     const width = Math.max(1, Math.round(w0 * k)), height = Math.max(1, Math.round(h0 * k));
     const h = globalThis.__cinder.h;
-    return openModal(props => h(ModalRoot, { ...props, size: ModalSize.DYNAMIC, style: { background: "transparent", gap: 6 } },
+    return openModal(props => h(ModalRoot, { ...props, size: ModalSize.DYNAMIC, style: { background: "transparent", gap: 6, maxHeight: undefined, overflowY: undefined } },
         h("img", { src: url, alt: "", style: { width, height, borderRadius: 4 } }),
         h("span", { style: { color: "#ffffff", fontSize: 14, fontWeight: 500 }, onClick: () => open(item?.original ?? url) }, "Open in Browser"),
     ));

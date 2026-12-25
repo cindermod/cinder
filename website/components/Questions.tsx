@@ -68,7 +68,7 @@ export default function Questions() {
           in the installer. Your settings are kept, unless you choose to delete them too.
         </p>
         <a className="textlink" href="/install#remove">
-          All ways, for every system
+          All ways to remove it
         </a>
       </details>
       <details>

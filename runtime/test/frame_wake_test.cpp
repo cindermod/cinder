@@ -4,6 +4,8 @@
 #include <cstdio>
 #include "ui/frame_wake.h"
 
+void vp_log(const char*, ...) {}   // (what core/no_throw.h writes to, from CreateThread)
+
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 

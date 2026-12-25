@@ -1,5 +1,6 @@
 // Node test: a Vencord settings export into Cinder (js/cinder/vencordImport.js), with made-up files.
 // Run: node runtime/test/vencordimport_test.mjs (needs tools/npm install).
+import { setTimeout as later } from "node:timers";   // (the global one becomes Cinder's)
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
@@ -7,13 +8,15 @@ const textOf = t => nodes(t).map(x => x.s ?? "").join("\n");
 
 const stored = new Map(), slots = new Map(), sets = [], backups = [], notices = [], noticeIds = [], sent = [];
 let backupWorks = true, setWorks = true, flushWorks = true, flushes = 0;
+// The disk: the answer comes later, from another thread.
+const answer = (id, what) => later(() => C.settingsDone(id, what), 1);
 const C = bootCinder({
     now: () => 1000,
     settingGet: (p, k) => stored.get(`${p}.${k}`),
     settingSet: (p, k, v) => { sets.push([p, k, v]); stored.set(`${p}.${k}`, v); return setWorks; },
-    settingsFlush: () => { flushes++; return flushWorks; },
+    settingsFlush: id => { flushes++; answer(id, flushWorks ? "1" : ""); return true; },
     pluginEnabled: (p, def) => stored.has(`${p}.enabled`) ? stored.get(`${p}.enabled`) === "true" : !!def,
-    settingsBackup: () => { backups.push(new Map(stored)); return backupWorks ? "C:/made up/Cinder/before.json" : false; },
+    settingsBackup: id => { backups.push(new Map(stored)); answer(id, backupWorks ? "C:/made up/Cinder/before.json" : ""); return true; },
     uiSet: (slot, json) => slots.set(slot, json),
     noticeShow: (id, message) => { noticeIds.push(id); notices.push(message); return true; },
     rest: (...a) => { sent.push(a); return true; }, fetch: (...a) => { sent.push(a); return true; },
@@ -43,10 +46,11 @@ sets.length = 0;
 const file = plugins => JSON.stringify({ settings: { plugins }, quickCss: "" });
 const tree = () => JSON.parse(slots.get("import:vencord") || "null");
 const page = () => textOf(tree());
-const click = label => {
+const click = async label => {
     const b = nodes(tree()).filter(x => x.click && textOf(x).trim() === label).at(-1);
     ok("button: " + label, !!b);
     if (b) C.uiClick(b.click, 0);
+    for (let i = 0; i < 100 && page().includes("Importing..."); i++) await new Promise(r => later(r, 1));
 };
 
 // ---- what isn't a Vencord export --------------------------------------------------------------------
@@ -90,22 +94,22 @@ ok("switches, options and the choice's name", ["Switch on (1)", "Alpha", "flag: 
 ok("a key isn't shown", !page().includes("sk-made-up") && page().includes("apiKey: nothing → (hidden)"), page());
 ok("the plugins and options left out are listed", ["on in Vencord: NotHere", "off in Vencord: NotHereOff", "Options of Alpha: newer"].every(t => page().includes(t)), page());
 check("showing changes nothing", [sets, backups.length, notices], [[], 0, []]);
-click("Cancel");
+await click("Cancel");
 check("Cancel: gone, nothing changed", [tree(), sets], [null, []]);
 
 C.previewVencordImport(mixed, "page");
 backupWorks = false;
-click("Import these settings");
+await click("Import these settings");
 check("no copy of the old settings: nothing is imported", [sets, backups.length], [[], 1]);
 ok("... and it says so", page().includes("nothing was imported"), page());
 backupWorks = true;
 const before = new Map(stored);
-click("Import these settings");
+await click("Import these settings");
 check("the copy is made before the first change", backups.at(-1), before, m => JSON.stringify([...m]));
 check("only what was shown is set, options before the switch; Gamma stays on", sets, [
     ["Alpha", "flag", "true"], ["Alpha", "name", '"theirs"'], ["Alpha", "apiKey", '"sk-made-up-123"'], ["Alpha", "mode", "2"], ["Alpha", "list", "[1,2]"], ["Alpha", "enabled", "true"]]);
 ok("the page names the copy and still lists what was left out", page().includes("C:/made up/Cinder/before.json") && page().includes("NotHere"), page());
-click("Close");
+await click("Close");
 check("Close", tree(), null);
 check("the settings file was written once", flushes, 1);
 
@@ -113,16 +117,28 @@ sets.length = 0;
 C.previewVencordImport(mixed, "page");
 ok("the same file again: nothing to import, only the switch off", page().includes("like that already"), page());
 nodes(tree()).filter(x => x.click)[0] && C.uiClick(nodes(tree()).filter(x => x.click)[0].click, 0);
-click("Import these settings");
+await click("Import these settings");
 check("Also switch off, once it is chosen", sets, [["Gamma", "enabled", "false"]]);
 
 sets.length = 0;
 const copies = backups.length;
 C.previewVencordImport(file({ Beta: { enabled: true } }), "page");
 stored.set("Beta.enabled", "true");
-click("Import these settings");
+await click("Import these settings");
 check("settings changed while the page was open: nothing is imported unseen", [sets, backups.length - copies], [[], 0]);
 ok("... the page has the new list and says so", page().includes("have changed since") && page().includes("like that already"), page());
+
+sets.length = 0;
+stored.delete("Beta.enabled");
+C.previewVencordImport(file({ Beta: { enabled: true } }), "page");
+const once = backups.length, button = nodes(tree()).filter(x => x.click && textOf(x).trim() === "Import these settings").at(-1);
+C.uiClick(button.click, 0);
+C.uiClick(button.click, 0);
+ok("while the copy is written, the page says so and has no button", page().includes("Importing...") && !page().includes("Import these settings"), page());
+stored.set("Beta.enabled", "true");
+await new Promise(r => later(r, 30));
+check("settings changed while the copy was written: one copy, nothing imported unseen", [backups.length - once, sets], [1, []]);
+ok("... and it says so", page().includes("have changed since"), page());
 
 // ---- what the page must not show ------------------------------------------------------------------------
 for (const [name, values, hidden, seen] of [
@@ -162,11 +178,11 @@ for (const [name, set, flush] of [["one was refused", false, true], ["the file c
     stored.delete("Alpha.flag");
     C.previewVencordImport(file({ Alpha: { flag: true } }), "page");
     [setWorks, flushWorks] = [set, flush];
-    click("Import these settings");
+    await click("Import these settings");
     [setWorks, flushWorks] = [true, true];
     ok(`${name}: says so, and names the copy`, page().includes("Could not save imported settings") && page().includes("C:/made up/Cinder/before.json"), page());
     ok("... and not that it worked", !page().includes("Vencord settings imported") && !page().includes("Import these settings"), page());
-    click("Close");
+    await click("Close");
 }
 
 notices.length = 0;

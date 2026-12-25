@@ -6,7 +6,8 @@
 
 // %LOCALAPPDATA%\Cinder\settings.json:
 // { "plugins": { "<Plugin>": { "enabled": true, "<option>": <value>, ... } } }
-// Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes.
+// Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes: on Cinder's writer
+// thread, about a second later. After cinder_settings_init nothing that only reads or sets a setting waits for the disk.
 void cinder_settings_init(const std::filesystem::path& path);
 // Whether the plugin is on. def counts only until the plugin is known (cinder_settings_know): then a value that is
 // missing, or neither true nor false, is the plugin's own default.

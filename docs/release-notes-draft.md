@@ -1,4 +1,7 @@
-# Cinder 0.60.3 · Experimental preview (draft)
+# Cinder · Experimental preview (draft)
+
+<!-- A longer text to paste into the release on GitHub by hand. Put the version in the title and check every line first.
+tools/release.py --notes doesn't take it: that needs plain text. The Linux part in that form is release-notes-linux.txt. -->
 
 Cinder adds plugins and themes to Phoenix, Discord’s native desktop app. You can try it alongside Discord and keep your usual Discord shortcut. Your account needs access to Phoenix.
 
@@ -15,12 +18,12 @@ Use the downloads from this release for Discord Stable. On Windows, use the Powe
 | Download | Nothing. Only if you already have Phoenix: [Windows installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) | [install.sh](https://cinder.inimi.dev/dl/install.sh) |
 | Install | Open PowerShell from the Start menu, paste `irm https://cinder.inimi.dev/dl/install.ps1 \| iex` and press Enter. With the installer: open it, select Stable and follow the prompts | In the download folder run `sh ./install.sh --mode alongside` |
 | Start | Open **Cinder** in the Start menu | Open **Cinder** in the app menu or run `cinder` |
-| Update | Accept the update prompt or download the latest Windows installer | `cinder --update` |
-| Remove | **Settings → Apps → Installed apps → Cinder → Uninstall** | `cinder --uninstall` |
+| Update | Accept the update prompt or download the latest Windows installer | Open **User Settings → Cinder Settings → Plugins → Updater**, select **Update now**, then **Restart**. Or quit Discord and run `cinder --update` |
+| Remove | **Settings → Apps → Installed apps → Cinder → Uninstall** | Quit Discord and run `cinder --uninstall` |
 
 If the installer offers a mode, **Alongside** leaves Discord’s shortcuts in place. **Replace** makes those shortcuts start Cinder. Choose Alongside if you want to switch between the two.
 
-On Windows, the default update setting asks before installing a Cinder update. On Linux, run the update command above when you want the new version.
+The default update setting asks before installing a Cinder update.
 
 After signing in, look for **Welcome to Cinder**. On supported builds, open **User Settings → Cinder Settings → Plugins** to choose your plugins.
 

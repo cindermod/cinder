@@ -37,6 +37,14 @@ int main() {
     std::string text;
     assert(plat::read_file(file, text) && text == "new");
 
+    // one that can't be read to its end is no short file, and what is no file can't be read
+    assert(!plat::read_file(dir, text) && !plat::read_file("/proc/self/mem", text) && !plat::read_file(root / "none", text));
+    // a file that is a link: it stays one, and the file it leads to is replaced, unless that isn't there
+    auto kept = std::filesystem::path(dir) / "kept.json", named = root / "datastore.json";
+    assert(plat::write_file_atomic(kept, "one") && !symlink(kept.c_str(), named.c_str()));
+    assert(plat::write_file_atomic(named, "two") && std::filesystem::is_symlink(named) && plat::read_file(kept, text) && text == "two");
+    assert(!unlink(kept.c_str()) && !plat::write_file_atomic(named, "three"));
+    assert(std::filesystem::is_symlink(named) && !std::filesystem::exists(kept));
     // a file the user picked: a plain one (or a link to one) up to a size, and never one that is waited for
     assert(read_picked_file(file, 3, text).empty() && text == "new");
     auto picked = root / "picked";

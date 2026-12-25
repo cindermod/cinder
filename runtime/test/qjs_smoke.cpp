@@ -9,10 +9,12 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <algorithm>
 #include "core/flux_slices.h"
+#include "core/js_native.h"
 extern "C" {
 #include "quickjs.h"
 }
@@ -243,6 +245,16 @@ int main(int argc, char** argv) {
     expect("js_on_stack through native frames (Array.map, Reflect.apply)", js("String([1].map(() => Reflect.apply(__onStack, null, []))[0])"), "true");
     expect("js_on_stack in a module", eval_module(ctx, "plugins/smokeOnStack/index.js", "if (!__onStack()) throw new Error(\"not on the stack\");\n"), "");
     expect("js_on_stack after the calls returned", js_on_stack(ctx) ? "true" : "false", "false");
+    // core/js_native.h: a C++ exception in one of Cinder's functions is an error in JavaScript, and Discord goes on.
+    {
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSCFunction* throws = [](JSContext*, JSValueConst, int, JSValueConst*) -> JSValue { throw std::length_error("smoke"); };
+        JSCFunction* adds = [](JSContext* c, JSValueConst, int argc, JSValueConst*) -> JSValue { return JS_NewInt32(c, argc + 40); };
+        JS_SetPropertyStr(ctx, g, "__adds", js_native(ctx, adds, "adds", 0));
+        JS_SetPropertyStr(ctx, g, "__throws", js_native(ctx, throws, "throws", 0));
+        JS_FreeValue(ctx, g);
+    }
+    expect("an exception in a native is caught in JavaScript", js("(() => { try { return __throws(); } catch (e) { return e.name + ' ' + __adds(1, 2); } })()"), "Error 42");
     printf("time budget interrupt: %s\n", interrupt_failed ? "FAILED" : "owner and busy plugins reset");
     failed += interrupt_failed;
     // READY handed over in slices (core/flux_slices.h, as core/js.cpp's JS thread does it) in this

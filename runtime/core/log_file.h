@@ -176,6 +176,21 @@ inline CinderLock cinder_take_lock(const std::filesystem::path& file) {
 }
 #endif
 
+// Lines to the open log, not through a FILE: a crash may do it while another thread is in here.
+inline void cinder_log_put(int fd, const char* text, size_t n) {
+    while (n) {
+#ifdef _WIN32
+        const int k = _write(fd, text, (unsigned)n);
+#else
+        const ssize_t k = write(fd, text, n);
+        if (k < 0 && errno == EINTR) continue;
+#endif
+        if (k <= 0) return;   // a full disk: nothing to be done about it here
+        text += k;
+        n -= (size_t)k;
+    }
+}
+
 // Opens Cinder's own log in its folder, after starting every old one there again. nullptr: something else is in its
 // place, or use is unknown: then every log stays exactly as it is, as another Cinder may be writing to it. If one is beside
 // this one, a line that says the log shows ids stays, as that one may still write them. refused: what nobody writes to, by its name under the folder. A channel's folder is there once, and not its logs.
