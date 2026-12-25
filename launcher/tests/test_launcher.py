@@ -2654,6 +2654,30 @@ def test_url_handler_leaves_discords_own_install_and_alongside_alone():
     assert _url({"url_handler": CMD}, {"shell\\open\\command": CMD}) == ([], [])
 
 
+def test_url_handler_of_another_channels_cinder_stays():
+    """Cinder for PTB and for Canary live in folders inside stable's. Each takes the links back only from its own build."""
+    windows_only("the registry's C:\\ paths are matched with Windows' os.path")
+    home = r"C:\Users\u\AppData\Local\Cinder"
+    channels = {"stable": (home, "Discord.exe"), "ptb": (home + r"\ptb", "DiscordPTB.exe"), "canary": (home + r"\canary", "DiscordCanary.exe")}
+    for mine, (own, _) in channels.items():
+        want = {"url_handler": f'"{own}\\app\\Cinder.exe" -- --url -- "%1"', "url_icon": f'"{own}\\app\\Cinder.exe",0'}
+        for theirs, (folder, name) in channels.items():
+            for exe in (f"{folder}\\builds\\phoenix-2.0.7\\{name}", f"{folder}\\app\\Cinder.exe"):
+                for path in (exe, exe.upper()):
+                    before = {"shell\\open\\command": f'"{path}" --url -- "%1"', "DefaultIcon": f'"{path}",-1'}
+                    reg = dict(before)
+                    done, _ = _url(want, reg, home=own)
+                    assert done == (list(before) if mine == theirs else []), (mine, path)
+                    assert reg == (dict(zip(before, want.values())) if mine == theirs else before), (mine, path)
+
+
+def test_url_handler_that_is_not_text_stays():
+    """The registry can hold a number, bytes or a list there. The watcher's round goes on."""
+    for value in (5, 0, BUILD.encode(), [BUILD], "", None):
+        reg = {"shell\\open\\command": value, "DefaultIcon": value}
+        assert _url({"url_handler": CMD, "url_icon": ICON}, reg) == ([], []), value
+
+
 def test_url_handler_taken_back_from_stock_discord_cinder_started():
     windows_only("the registry's C:\\ paths are matched with Windows' os.path")
     stock = r'"C:\Users\u\AppData\Local\Discord\phoenix-2.0.7\Discord.exe" --url -- "%1"'
