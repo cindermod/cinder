@@ -3806,6 +3806,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
+    if (num(st, "minh", v)) put_len(S + kMinSize + 8, 0, v);
     if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
     if (st.value("fit", 0))
         if (const float most = window_max_height(viewport_height(g_tree_window)); most > 0) put_len(S + kMaxHeight, 0, most);
