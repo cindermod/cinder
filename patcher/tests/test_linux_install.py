@@ -244,7 +244,8 @@ def test_the_check_before_a_start_gets_the_data_folder():
 
 
 def test_the_installer_names_everything_that_is_missing_at_once():
-    """A Linux with neither Python, tar nor a brotli decoder: one message, before anything is changed."""
+    """A Linux with neither Python, tar nor a brotli decoder: one message, before anything is changed. And one before that
+    for what the script itself needs."""
     if not sys.platform.startswith("linux"):
         return
     script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
@@ -252,7 +253,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
         tools, release = os.path.join(h.home, "bin"), os.path.join(h.home, "release")
         os.makedirs(tools)
         for n in ("sh", "awk", "sed", "grep", "cut", "head", "tail", "tr", "sort", "wc", "cat", "cp", "mv", "rm", "mkdir", "mktemp",
-                  "date", "uname", "dirname", "basename", "stat", "od", "sha256sum", "sleep", "find", "id", "chmod", "touch", "env"):
+                  "date", "uname", "dirname", "basename", "stat", "od", "sha256sum", "sleep", "find", "gzip", "id", "chmod", "touch", "env"):
             os.symlink(shutil.which(n), os.path.join(tools, n))
         for n in ("apt-get", "curl"):       # no package manager runs, and nothing is asked of the network
             write(os.path.join(tools, n), "#!/bin/sh\nexit 7\n", 0o755)
@@ -274,6 +275,65 @@ def test_the_installer_names_everything_that_is_missing_at_once():
             assert r.returncode == 1 and "holds other files" not in said and "cannot be read" not in said and os.path.isfile(settings), said
             assert ("Cinder needs: python3 python3-venv tar" if marked else "needs python3 to see whether") in said, (marked, said)
             assert "sudo apt install python3" in said, (marked, said)
+        for n in ("curl", "awk", "find", "gzip"):
+            os.rename(os.path.join(tools, n), os.path.join(h.home, n))
+        ldd = write(os.path.join(tools, "ldd"), "#!/bin/sh\necho 'musl libc (x86_64)' >&2\nexit 1\n", 0o755)
+        r = subprocess.run(["/bin/sh", script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 1 and "needs glibc" in r.stdout + r.stderr and "Cinder needs:" not in r.stdout + r.stderr, r.stdout + r.stderr
+        os.remove(ldd)
+        packages, last = "curl gawk findutils gzip", "apt-get"
+        for command, how in (("apt-get", f"Install it with: sudo apt install {packages}\n"), ("dnf", f"Install it with: sudo dnf install {packages}\n"),
+                             ("none", f"Please install {packages} with your distribution's package manager\n")):
+            os.rename(os.path.join(tools, last), os.path.join(tools, command))
+            last = command
+            r = subprocess.run(["/bin/sh", script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            said = r.stdout + r.stderr
+            assert r.returncode == 1 and "Cinder needs: curl awk find gzip. " + how in said and "not found" not in said, said
+        # An uninstall downloads and unpacks nothing, so it doesn't stop because of what only that needs.
+        for n in ("awk", "find"):
+            os.rename(os.path.join(h.home, n), os.path.join(tools, n))
+        r = subprocess.run(["/bin/sh", script, "--uninstall", "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        said = r.stdout + r.stderr
+        assert r.returncode == 0 and "Cinder is not installed" in said and "not found" not in said, said
+
+
+def test_packages_install_without_hidden_questions():
+    """The output of the package manager goes into the log, so one that asks something would wait unseen. When it fails,
+    the message names the log that stays, not the one in the temporary folder."""
+    if not sys.platform.startswith("linux"):
+        return
+    import pty
+    with open(os.path.join(os.path.dirname(PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+        functions = f.read().rstrip("\n").rsplit("\n", 1)[0]
+    with temp_home() as h:
+        tools = os.path.join(h.home, "bin")
+        write(os.path.join(tools, "sudo"), '#!/bin/sh\n[ "$1" = sh ] && exec "$@"\n', 0o755)
+        write(os.path.join(tools, "apt-get"), f'#!/bin/sh\necho "$DEBIAN_FRONTEND $*" >>"{h.home}/ran"\nexit 1\n', 0o755)
+        script = write(os.path.join(h.home, "run.sh"), functions + f"""
+yes=1 verbose= dry_run= gui= win= os=linux state_dir='{h.root}' work='{h.home}' log='{h.home}/install.log'
+ui_setup
+pf_missing() {{ miss=' python3'; }}
+linux_preflight
+""")
+        env = {"HOME": h.home, "PATH": tools + os.pathsep + os.environ["PATH"], "TERM": "dumb"}
+        pid, terminal = pty.fork()          # (it asks and runs sudo only in a terminal of its own)
+        if pid == 0:
+            os.execve("/bin/sh", ["sh", script], env)
+        said = b""
+        while True:
+            try:
+                part = os.read(terminal, 4096)
+            except OSError:                 # (Linux says so when the other end is closed)
+                break
+            if not part:
+                break
+            said += part
+        os.close(terminal)
+        assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 1
+        said = said.decode()
+        with open(os.path.join(h.home, "ran"), encoding="utf-8") as f:
+            assert f.read().splitlines() == ["noninteractive install -y python3", "noninteractive update"], said
+        assert "could not install: python3. Try: sudo apt install python3" in said and f"{h.home}/install.log" not in said, said
 
 
 def test_the_shell_knows_a_folder_with_only_the_installers_files():
@@ -1186,13 +1246,16 @@ def test_an_entry_of_another_cinder_is_found_under_every_name():
     if not sys.platform.startswith("linux"):
         return
     for name, how in (("my.id.desktop", "id"), ("my.id.url-handler.desktop", "id"), ("discord.desktop", "saved"), ("discord.desktop", "lost"),
-                      ("discord.desktop", "none")):
+                      ("discord.desktop", "none"), ("my.id.url-handler.desktop", "links off"),
+                      (linux.linux_desktop.HANDLER, "links on"), (linux.linux_desktop.HANDLER, "next to it")):
         with temp_home() as h:
             x, y = h.root, os.path.join(h.home, "another")
             write(os.path.join(x, "app", "patcher", "linux.py"), "")
             write(os.path.join(x, linux.MARKER), "")
             if how != "lost":
-                write(os.path.join(x, "linux.json"), record(x, desktop_id="my.id"))
+                more = {"links off": {"links": False}, "links on": {"links": True, "desktop_id": "none"}, "next to it": {"desktop_id": "none"}}
+                write(os.path.join(x, "linux.json"), record(x, **{"desktop_id": "my.id", **more.get(how, {})}))
+            other = how not in ("none", "links off", "next to it")   # (X would remove an entry of that name)
             if how == "saved":
                 write(os.path.join(x, "backup", "applications", name), "[Desktop Entry]\nName=Mine\n")
             launcher = os.path.join(h.home, "tools", "cinder")
@@ -1202,9 +1265,9 @@ def test_an_entry_of_another_cinder_is_found_under_every_name():
             write(os.path.join(y, "linux.json"), record(y))
             entry = write(os.path.join(linux.apps_dir(), name), f'[Desktop Entry]\n{linux.MARK}\nExec="{launcher}" %U\n')
             why = linux.other_install(x, linux.load_conf(x))
-            assert (f"{entry} belongs to the Cinder in {y}" in (why or "")) == (how != "none"), (name, how, why)
+            assert (f"{entry} belongs to the Cinder in {y}" in (why or "")) == other, (name, how, why)
             rc, said = installer(h, "--uninstall", "--yes", "--dry-run", CINDER_DATA_DIR=x)
-            assert ("belongs to the Cinder in" in said) == (how != "none") and rc == (how != "none"), (name, how, said)
+            assert ("belongs to the Cinder in" in said) == other and rc == other, (name, how, said)
             # (Discord's own package has discord.desktop: the record then names it, and linux.py's desktop_files does)
             if how == "none":
                 write(os.path.join(x, "linux.json"), record(x, desktop_id="my.id", menu_entry=name))

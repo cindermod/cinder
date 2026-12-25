@@ -1,7 +1,8 @@
 # Only started when Inimi says so, or whoever coordinates the release for him.
 # Started by hand before a beta (on develop) or a release (on main): builds the files from this commit, installs, updates and
-# uninstalls on a fresh Windows, and scans the final files with Windows Defender. It signs and publishes nothing, and there is
-# no key and no login here. The files are unsigned and anybody can download them, so they are kept for one day only.
+# uninstalls on a fresh Windows and on Linux distributions (in containers), and scans the final files with Windows Defender.
+# It signs and publishes nothing, and there is no key and no login here. The files are unsigned and anybody can
+# download them, so they are kept for one day only.
 # Before anything built here is ever signed, every part that the build downloads has to be pinned (docs/maintaining.md).
 # Discord itself is never downloaded here: the installer works with stand-ins. A real Discord is tested in our own machine.
 name: before-release
@@ -126,10 +127,29 @@ jobs:
           }
           exit $bad
       - name: The tests of the installer, the updater and the uninstaller
-        run: python tools/checks.py run --all --only native,ps1,py --windows-py --within 60
+        run: python tools/checks.py run --all --only native,ps1,py --windows-py all --within 60
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-windows
           path: final
       - name: The final files and Windows Defender
         run: ./install/tests/check_defender.ps1 -Folder final
+
+  linux:
+    needs: build-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu-22.04, ubuntu-24.04, debian-12, debian-13, fedora, archlinux, opensuse-tumbleweed, alpine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-linux
+          path: dist
+      - name: Install, update and uninstall the final files on ${{ matrix.distro }}, with stand-ins for Discord and the servers
+        run: sh install/tests/distros/run.sh --bundle dist/cinder-linux-x86_64.tar.gz ${{ matrix.distro }}

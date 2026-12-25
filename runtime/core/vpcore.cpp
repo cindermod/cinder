@@ -701,6 +701,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         }).detach();
     }
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
+#ifdef __linux__
+    { extern void autostart_install(); autostart_install(); }   // and Discord's start at login
+#endif
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
@@ -786,6 +789,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
 #ifdef __linux__
+    { extern void open_channel_install(); open_channel_install(); }   // forums and pages without a chat, too
     { extern void a11y_text_install(); a11y_text_install(); }   // screen readers get texts without Cinder's marks
     { extern void rail_heights_install(); rail_heights_install(); }   // room for plugins' parts in the server list
 #endif
