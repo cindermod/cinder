@@ -125,13 +125,35 @@ const EDITOR = "document.activeElement.matches('.cm-content, .code-box textarea'
 
 async function pressOn(what, touch) {
   await browser.until(`!!${what} && !${what}.disabled`, 45000);
-  const { x, y } = await browser.run(`(() => {
-    const what = ${what};
-    what.scrollIntoView({ block: 'center', behavior: 'instant' });
+  // The page still glides to the step that was opened, and nobody presses a thing that moves: wait until it stands still.
+  const { x, y } = await browser.run(`(async () => {
+    let what, was;
+    for (let still = 0, end = performance.now() + 10000; still < 3; ) {
+      if (performance.now() > end) throw Error('It never stands still');
+      what = ${what};
+      what.scrollIntoView({ block: 'center', behavior: 'instant' });
+      await new Promise(requestAnimationFrame);
+      const { left, top } = what.getBoundingClientRect(), is = [what.isConnected, left, top].join();
+      still = is === was ? still + 1 : 0;
+      was = is;
+    }
     const { left, right, top, height } = what.getBoundingClientRect(); // on a phone a line is wider than the screen
     return { x: (Math.max(left, 0) + Math.min(right, innerWidth)) / 2, y: top + height / 2 };
   })()`);
+  // Something else can lie at that place, or the page can move at that very moment. A test that only waits for the answer
+  // to a press would never say so.
+  await browser.run(`(() => {
+    const what = ${what}, was = what.getBoundingClientRect();
+    window.pressed = 'nothing: no press arrived';
+    addEventListener('pointerdown', ({ target, clientX: x, clientY: y }) => {
+      const is = what.getBoundingClientRect(), within = x >= is.left && x <= is.right && y >= is.top && y <= is.bottom;
+      const right = within && (what.contains(target) || target.closest('.code-box')?.contains(what));
+      window.pressed = right ? '' : target.outerHTML.slice(0, 120) + ' (what was meant has moved by ' + Math.round(is.top - was.top) + ' and is ' + (what.isConnected ? 'still there)' : 'gone)');
+    }, { capture: true, once: true });
+  })()`);
   await press(x, y, touch);
+  const pressed = await browser.run('window.pressed');
+  if (pressed) throw Error(`The press at ${Math.round(x)}, ${Math.round(y)} for ${what} went to ${pressed}`);
 }
 const button = (id, text) => `${inStep(id, '.bench-live button')}.find((button) => button.textContent.includes(${JSON.stringify(text)}))`;
 async function use(width) {

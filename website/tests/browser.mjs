@@ -67,6 +67,8 @@ export async function openBrowser(...more) {
       // Windows can still hold a file for a moment. The folder is in the temporary one.
     }
   }
+  // Whether things move is a setting of the computer. Here everything moves, on every computer, as for most readers.
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   return { call, run, until, close };
 }
 

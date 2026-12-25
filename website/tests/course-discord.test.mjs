@@ -399,7 +399,7 @@ test('less motion: nothing moves, and the mark still shows', { skip }, async () 
     await see(`${newest}.pd-marked .pd-by`);
     assert.equal(await browser.run(`getComputedStyle(${$('.pd-marked')}).transitionProperty`), 'none');
   } finally {
-    await browser.call('Emulation.setEmulatedMedia', { features: [] });
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   }
 });
 test('every button has a name, and the class names are not those of the page', { skip }, async () => {
