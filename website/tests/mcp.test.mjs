@@ -113,7 +113,7 @@ test('search_docs and read_doc', () => {
   assert.match(able.search_docs({ query: 'sends a thing' }, open), /name "docs-data", section "sendThing - from the next version"/);
   assert.throws(() => able.search_docs({ query: 'zebra' }, open), /Nothing matches these words[^]*- colours: Themes/);
   assert.throws(() => able.search_docs({ query: '?!' }, open), /any words/);
-  assert.match(able.read_doc({ name: 'Themes' }, open), /^From https:\/\/raw[^]*# Themes/);
+  assert.match(able.read_doc({ name: 'Colours' }, open), /^From https:\/\/raw[^]*# Themes/);
   assert.match(able.read_doc({ name: 'agents', section: '## out of scope' }, open), /Tokens\.$/);
   assert.throws(() => able.read_doc({ name: '../../etc/passwd' }, open), /no page with this name[^]*- docs-data: Events/);
   assert.throws(() => able.read_doc({ name: '__proto__' }, open), /no page/);
