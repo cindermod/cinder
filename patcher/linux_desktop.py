@@ -152,10 +152,35 @@ def exec_path(path):
     return path if re.fullmatch(r"[A-Za-z0-9/._+:@-]+", path) else f'"{path}"'
 
 
+def apps_dirs():
+    """The menu folders, the user's own first."""
+    return [os.path.join(d, "applications") for d in (data_home(), *(os.environ.get("XDG_DATA_DIRS") or DATA_DIRS).split(":")) if d]
+
+
+def chosen():
+    """The menu entry that the mimeapps.list files name for discord:// links, or "". Read here because xdg-mime 1.2.1 passes
+    over an entry whose program is in quotes, as if another one had been chosen."""
+    folders = [config_dir(), *(d for d in (os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") if d), *apps_dirs()]
+    desktops = [d.lower() + "-" for d in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":") if d]
+    for path in (os.path.join(d, desktop + "mimeapps.list") for d in folders for desktop in (*desktops, "")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                section = re.search(r"^\[Default Applications\]\s*$(.*?)(?=^\[|\Z)", f.read(), re.M | re.S)
+        except (OSError, UnicodeError):
+            continue
+        line = re.search(rf"^{SCHEME}[ \t]*=(.*)$", section[1], re.M) if section else None
+        for name in (n.strip() for n in line[1].split(";")) if line else ():
+            # (an entry in a folder of its own has that folder in its name: vendor-app.desktop)
+            if name and any(os.path.isfile(os.path.join(d, n)) for d in apps_dirs() for n in (name, name.replace("-", "/", 1))):
+                return name
+    return ""
+
+
 def default_handler():
     """The menu entry that opens discord:// links now, or ""."""
-    if not shutil.which("xdg-mime"):
-        return ""
+    name = chosen()
+    if name or not shutil.which("xdg-mime"):
+        return name
     try:
         r = subprocess.run(["xdg-mime", "query", "default", SCHEME], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
@@ -218,8 +243,7 @@ def give_back(conf, name, apps, put_file):
     """After Cinder's handler called name is gone (or the user's own of that name is back) from the menu folder
     apps: discord:// links go to who had them before. Another choice made since stays."""
     before = conf.pop("links_before", "")
-    places = [apps] + [os.path.join(d, "applications") for d in (os.environ.get("XDG_DATA_DIRS") or DATA_DIRS).split(":") if d]
-    if before == name or (not before and any(os.path.lexists(os.path.join(d, name)) for d in places)):
+    if before == name or (not before and any(os.path.lexists(os.path.join(d, name)) for d in (apps, *apps_dirs()))):
         return   # (another handler, the user's or a package's, has the name again)
     if drop(name, put_file) and before and before != name and default_handler() != before:
         set_default(before)

@@ -284,6 +284,41 @@ def test_who_had_the_links_gets_them_back(h, desktop_id):
     assert ld.default_handler() == OTHER and "Cinder" not in mimeapps(h) and "firefox.desktop" in mimeapps(h)
 
 
+def test_an_app_whose_program_is_in_quotes_gets_them_back(h):
+    """xdg-mime 1.2.1 names another one then (here the system's)."""
+    quoted = os.path.join(linux.apps_dir(), "vesktop.desktop")
+    t.write(quoted, '[Desktop Entry]\nExec="/opt/my apps/vesktop" %u\n')
+    t.write(os.path.join(h.home, "system-default"), OTHER)
+    t.write(os.path.join(h.home, "bin", "xdg-mime"), XDG_MIME.replace("""   [ -n "$got" ] ||""", """   ! grep -q '^Exec="' "$HOME/.local/share/applications/$got" 2>/dev/null || got=
+   [ -n "$got" ] ||"""), 0o755)
+    was = mimeapps(h, f"[Default Applications]\n{ld.SCHEME}=vesktop.desktop\n")
+    assert subprocess.run(["xdg-mime", "query", "default", ld.SCHEME], capture_output=True, text=True).stdout == OTHER + "\n"
+    assert ld.default_handler() == "vesktop.desktop"
+    install(h, "none")
+    assert mimeapps(h) == was
+    install(h, "none", links="on")
+    assert linux.load_conf(h.root)["links_before"] == "vesktop.desktop"
+    uninstall(h)
+    assert ld.default_handler() == "vesktop.desktop"
+
+
+def test_the_lists_are_read_as_a_desktop_reads_them(h, monkeypatch):
+    for name in ("a.desktop", "b.desktop"):
+        t.write(os.path.join(linux.apps_dir(), name), "[Desktop Entry]\nExec=/bin/true\n")
+    t.write(os.path.join(h.home, "usr", "share", "applications", "kde", "c.desktop"), "[Desktop Entry]\nExec=/bin/true\n")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "X-Own:GNOME")
+    monkeypatch.setenv("XDG_CONFIG_DIRS", os.path.join(h.home, "etc"))
+    assert ld.chosen() == ""
+    t.write(os.path.join(h.home, "etc", "mimeapps.list"), f"[Default Applications]\n{ld.SCHEME}=kde-c.desktop\n")
+    assert ld.chosen() == "kde-c.desktop"
+    mimeapps(h, f"[Added Associations]\n{ld.SCHEME}=a.desktop\n[Default Applications]\n\n{ld.SCHEME}-ptb=a.desktop\n[Removed Associations]\n{ld.SCHEME}=a.desktop\n")
+    assert ld.chosen() == "kde-c.desktop"
+    mimeapps(h, f"[Default Applications]\ntext/html=x.desktop\n{ld.SCHEME} = gone.desktop;b.desktop;a.desktop;\n")
+    assert ld.chosen() == "b.desktop"
+    t.write(os.path.join(h.home, ".config", "gnome-mimeapps.list"), f"[Default Applications]\n{ld.SCHEME}=a.desktop\n")
+    assert ld.chosen() == "a.desktop"
+
+
 def test_a_later_choice_stays(h):
     mimeapps(h, f"[Default Applications]\n{ld.SCHEME}={OTHER}\n")
     install(h, "none", links="on")
