@@ -10,10 +10,15 @@
 pasted, shows nothing of it and writes it nowhere. It has to be the other half of the public key that the
 launcher and both installers know. What it signs are manifest.json and manifest.txt: they hold the size and
 SHA-256 of every file. docs/maintaining.md, "Signing a release", has the order of the steps.
+
+Before it asks for the key it looks at the release that is online (--online: at a copy of it) and stops when a system
+that can be installed from there is missing in FOLDER, because FOLDER would take its place. --drop SYSTEM is for when
+that is meant.
 """
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -24,9 +29,11 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "install"), str(ROOT / "launcher"), str(ROOT / "patcher")]
+import dl_page  # noqa: E402
 import ed25519  # noqa: E402
 import make_manifest  # noqa: E402
 import updater  # noqa: E402
@@ -37,6 +44,7 @@ SIGNED = {"manifest.json": b"cinder-release-json", "manifest.txt": b"cinder-rele
 SUMS = "SHA256SUMS"
 BEGIN, END = "-----BEGIN OPENSSH PRIVATE KEY-----", "-----END OPENSSH PRIVATE KEY-----"   # private-check: ok, only the first line of such a file, no key
 MAX_KEY = 4096   # characters; an Ed25519 key has about 400
+ONLINE = updater.DEFAULT_BASE   # the release that everybody gets
 
 
 # ---- the public key in the three programs that check
@@ -134,6 +142,46 @@ def same(root, folder, tested):
     if code != tested.strip().lower():
         raise ValueError(f"this is a whole release, but not the one that was tested (its code is {code})")
     return manifests
+
+
+# ---- the release that is online
+
+def online_manifest(where=ONLINE, opener=updater.open_url):
+    """The manifest at this address, or in this folder with a copy of what is there. None when the address has no
+    release yet. ValueError when nobody can tell."""
+    try:
+        if str(where).lower().startswith("https://"):
+            return updater.read_manifest(str(where).rstrip("/"), opener)[0]
+        return json.loads((Path(where) / "manifest.json").read_bytes().decode("utf-8"))
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        if isinstance(e, urllib.error.HTTPError) and e.code == 404 and str(e.url).endswith("/manifest.json"):   # (not its signature)
+            return None
+        raise ValueError(f"could not read which release is online ({where}: {e})") from e
+
+
+def left_out(new, online, drop=()):
+    """What this release would do to people when it takes the place of the one that is online: a line for each system
+    that can be installed from there and not from here. drop: the ones that are meant to go."""
+    def whole(m):
+        roles = {}
+        for f in m["files"]:
+            roles.setdefault(f"{f['os']}-{f['arch']}", set()).add(f["role"])
+        return {s for s, there in roles.items() if s in make_manifest.OS_ARCHES and dl_page.NEEDED[s.split("-")[0]] <= there}
+    return [f"{s}: Cinder {online['version']}, which is online, has the files for it, and this release doesn't. Everybody with "
+            "Cinder on such a system would be offered an update that fails, and new installs there would stop with \"not available "
+            f"yet\". Add the files, or say --drop {s} if that is meant"
+            for s in sorted(whole(online) - whole(new) - set(drop))]
+
+
+def keeps_every_system(folder, where=ONLINE, drop=()):
+    """ValueError when the folder would take a system away that is online."""
+    try:
+        online = online_manifest(where)
+    except ValueError as e:
+        raise ValueError(f"{e}. Without a connection, say --online FOLDER with a copy of what is online") from e
+    lost = online and left_out(json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8")), online, drop)
+    if lost:
+        raise ValueError(". ".join(lost))
 
 
 # ---- the private key
@@ -345,6 +393,11 @@ def main(argv=None):
         p.add_argument("folder", type=Path)
         if action != "look":
             p.add_argument("--tested", required=True, metavar="CODE", help="what `look` printed for the tested folder")
+        if action == "sign":
+            p.add_argument("--online", metavar="WHERE", default=ONLINE,
+                           help=f"the release that this one replaces: an address, or a folder with a copy of it (default: {ONLINE})")
+            p.add_argument("--drop", metavar="SYSTEM", action="append", default=[], choices=make_manifest.OS_ARCHES,
+                           help="sign although this system can be installed now and not from this release (such as windows-x86_64)")
     a = parser.parse_args(argv)
     try:
         if a.action == "pin":
@@ -355,6 +408,8 @@ def main(argv=None):
         elif a.action == "look":
             print(f"The folder is whole. Its code: {look(ROOT, a.folder)}")
         elif a.action == "sign":
+            same(ROOT, a.folder, a.tested)
+            keeps_every_system(a.folder, a.online, a.drop)
             sign(ROOT, a.folder, a.tested)
             print("ALL GOOD: signed with Cinder's release key, and checked.")
         else:

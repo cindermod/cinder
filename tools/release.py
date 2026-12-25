@@ -36,6 +36,10 @@ A draft also needs published patch maps that aren't behind this commit's finders
 from the address that every Cinder uses. A dry run looks at maps only with --maps WHERE, which can be
 another address or a folder. It says what would stop a draft, and still ends with exit code 0.
 
+A draft also stops when it would take a system away: one that can be installed from the release that is online
+(https://cinder.inimi.dev/dl) and has no files in this one. Everybody there would be offered an update that fails.
+--allow-missing doesn't cover that, only --drop SYSTEM. A dry run compares with --older DIR.
+
 Standard library only.
 """
 import argparse, hashlib, http.client, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
@@ -632,7 +636,7 @@ def build(args):
         "warnings": version_warnings(found, version, head) + linux_program_warnings(found, version, head)
                     + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
                     + debug_warnings(found, debug) + pin_problem(manifest),
-        "out": out, "dl": dl, "notes": notes,
+        "out": out, "dl": dl, "notes": notes, "manifest": manifest,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
         "notice": notice_line(own, short, messages),
     }
@@ -908,6 +912,24 @@ def local_problems(plan, args):
     return problems
 
 
+def online_problems(plan, args, where):
+    """What this release would do wrong when it takes the place of the one that is online: at this address, or in this
+    copy of it (--older)."""
+    try:
+        online = sign_release.online_manifest(where)
+    except ValueError as e:
+        return [str(e)]
+    if not online:
+        return []
+    out = sign_release.left_out(plan["manifest"], online, args.drop or ())
+    new, old = (sign_release.updater.parse_version(x["version"]) or (0,) for x in (plan, online))
+    builds = sorted((plan["build"], online["build"]), key=len)      # (the same one again is fine; git can write its commit longer by then)
+    if new <= old and not builds[1].startswith(builds[0]):
+        out.append(f"Cinder {online['version']} is online: an installed Cinder never takes {plan['version']}. The number has to be "
+                   "higher (docs/maintaining.md, \"Setting the version\")")
+    return out
+
+
 def map_report(plan, args):
     """[(level, map, why)]: how the published patch maps are behind this commit's finders. For a draft always
     the ones users get: another place can be up to date while theirs is behind."""
@@ -1066,7 +1088,8 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
-    ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its versions")
+    ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its "
+                                                   "versions, and a dry run says whether this release can take its place")
     ap.add_argument("--notes", metavar="FILE",
                     help="the release's text (plain, UTF-8) for the update notice and the release page. Default: the commit titles")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
@@ -1078,6 +1101,8 @@ def main(argv=None):
     ap.add_argument("--tested", metavar="CODE", help="for --draft: that folder's code (install/sign_release.py look)")
     ap.add_argument("--dl-out", metavar="DIR", help="also lay out the /dl tree in DIR (new or empty), ready to rsync")
     ap.add_argument("--allow-missing", action="store_true", help="--draft even when some assets are missing")
+    ap.add_argument("--drop", metavar="SYSTEM", action="append", choices=make_manifest.OS_ARCHES,
+                    help="--draft even when this system can be installed now and not from this release (such as windows-x86_64)")
     ap.add_argument("--maps", metavar="WHERE", help="for a dry run: look at the patch maps in this folder or at this address "
                                                     f"(read from there). A draft always looks at {mapbehind.mapapply.DEFAULT_MAP_BASE}")
     ap.add_argument("--new-maps", action="append", metavar="DIR", help="maps made again from this commit (repeatable)")
@@ -1140,6 +1165,12 @@ def main(argv=None):
     if args.dl_out:
         copy_dl(plan, args.dl_out)
     print_plan(plan, args)
+    online = online_problems(plan, args, sign_release.ONLINE if args.draft else args.older) if args.draft or args.older else []
+    if not args.draft:
+        print("\nIn the place of the release that is online:" + ("" if online else " nothing stops a draft." if args.older
+                                                                 else " not looked at (--older does, a draft always does)."))
+        for x in online:
+            print(f"  STOPS A DRAFT  {x}")
     maps = []
     if args.draft or args.maps:
         maps = map_report(plan, args)
@@ -1158,7 +1189,7 @@ def main(argv=None):
         print(f"error: {e}", file=sys.stderr)
         return 1
     try:
-        problems = local_problems(plan, args) + map_problems(maps, args) + remote_problems(plan, args, gh, branch)
+        problems = local_problems(plan, args) + online + map_problems(maps, args) + remote_problems(plan, args, gh, branch)
         if problems:
             print("not making the draft:", file=sys.stderr)
             for x in problems:
