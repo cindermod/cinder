@@ -82,6 +82,7 @@ export default definePlugin({
     description: "Replace Discords loading quotes",
     tags: ["Appearance", "Fun", "Customisation"],
     authors: [Devs.Ven, Devs.KraXen72, Devs.UlyssesZhan],
+    requires: ["loading.quotes"],
     privacy: [],
     security: [],
 

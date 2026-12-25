@@ -42,9 +42,10 @@ def test_the_doctor(machine):
     def down():
         raise OSError("no network")
     found = ms.look("x", targets, feed=down)
-    assert problems(found) == ["Python package capstone", "Python package pefile", "Memory: 1200 MB free of 16000 MB", "Disk: 1 GB free", "Discord's build list"]
+    assert problems(found) == ["Python package capstone", "Python package pefile", "cinder-scan", "Memory: 1200 MB free of 16000 MB", "Disk: 1 GB free", "Discord's build list"]
     text = ms.text(found)
-    assert "Windows builds can't be scanned" in text and "rustup.rs" in text and "it will be slow" in text and "no network" in text
+    assert "Windows builds can't be scanned" in text and "Linux maps can't be made. Get Rust from https://rustup.rs" in text and "it will be slow" in text and "no network" in text
+    assert dict((what, ok) for ok, what, _ in ms.look("x", [WIN]))["cinder-scan"] is None         # no Linux map is wanted
     machine["memory"] = (None, None)
     assert "doesn't say" in ms.text(ms.look("x", targets))
 
@@ -124,18 +125,14 @@ def test_an_old_package_counts_as_missing_until_a_newer_one_is_there(tmp_path, m
     assert ms.pip_command(["brotli", "numpy"])[-2:] == ["brotli>=1.2", "numpy"]
 
 
-def test_what_a_scan_needs(machine):
-    assert ms.needs(WIN) == ms.NEEDS[("win", "x64")] and ms.needs({"platform": "linux", "arch": "x64"}) == ms.NATIVE_NEEDS
-    machine["native"] = None
-    assert ms.needs({"platform": "linux", "arch": "x64"}) == ms.NEEDS[("linux", "x64")] and ms.needs({"platform": "win", "arch": "arm64"}) == ms.OTHER
+def test_what_a_scan_needs():
+    linux = {"platform": "linux", "arch": "x64"}
+    assert ms.needs(WIN) == ms.NEEDS[("win", "x64")] and ms.needs(linux) == 800 and ms.needs({"platform": "win", "arch": "arm64"}) == ms.OTHER
     state = {"targets": {"stable-win-x64-2.0.1.json": {"peak_mb": 1000, "scanner": "python"}, "ptb-win-x64-2.0.2.json": {"peak_mb": 2000, "scanner": "python"},
                          "stable-win-arm64-2.0.1.json": {"peak_mb": None, "scanner": "python"}, "stable-linux-x64-2.0.1.json": {"peak_mb": 700, "scanner": "cinder-scan"},
-                         "ptb-linux-x64-2.0.1.json": {"peak_mb": 100}}}
+                         "ptb-linux-x64-2.0.1.json": {"peak_mb": 2300, "scanner": "python"}}}
     assert ms.needs(WIN, state) == 2300 and ms.needs({"platform": "win", "arch": "arm64"}, state) == ms.OTHER
-    linux = {"platform": "linux", "arch": "x64"}
-    assert ms.needs(linux, state) == ms.NEEDS[("linux", "x64")]                    # what cinder-scan took says nothing about Python's finders
-    machine["native"] = "/x/cinder-scan"
-    assert ms.needs(linux, state) == 805
+    assert ms.needs(linux, state) == 805                                           # what the old Python scan took says nothing about cinder-scan
 
 
 def fill(room, sizes, hold=0.15):
@@ -317,13 +314,12 @@ def test_ctrl_c_is_noticed_while_something_runs(what):
 def test_the_doctor_says_when_cinder_scan_is_from_other_source(machine):
     machine |= {"native": None, "other": f"/x/cinder-scan {ms.mapplatforms.OTHER_SOURCE}"}
     [line] = [detail for _, what, detail in ms.look("x") if what == "cinder-scan"]
-    assert line.startswith("/x/cinder-scan was built from other source than this checkout's: Linux maps") and "can be built here" in line
+    assert line.startswith("/x/cinder-scan was built from other source than this checkout's: Linux maps can't be made. Build it with") and "rustup" not in line
 
 
 def test_what_was_measured_is_kept_with_the_scanner(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {("stable", "win", "x64"): "2.0.9", ("stable", "linux", "x64"): "2.0.9"})
     seen = []
-    monkeypatch.setattr(ms, "native", lambda: "/x/cinder-scan")
     monkeypatch.setattr(ms.hostinfo, "memory", lambda: (16000, 12000))
     real = ms.needs
     monkeypatch.setattr(ms, "needs", lambda t, state=None: seen.append(threading.current_thread() is threading.main_thread()) or real(t, state))
@@ -346,15 +342,17 @@ def test_the_doctor_command(tmp_path, machine, monkeypatch, capsys):
     monkeypatch.setattr(am.mapplatforms, "adapter", lambda platform, arch, need_scan=True: None)
     assert am.main(["doctor", "--root", str(tmp_path / "r")]) == 0 and not (tmp_path / "r").exists()
     assert "Everything is here" in capsys.readouterr().out
-    # what was asked for didn't come, though everything that is needed is here
+    # cinder-scan can't be built here
     machine["native"] = None
     monkeypatch.setattr(ms.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 101, "", "error: no linker"))
     monkeypatch.setattr(ms.install, "__defaults__", (print, ms.subprocess.run))
     assert am.main(["doctor", "--install", "--yes", "--root", str(tmp_path / "r")]) == 1
     out = capsys.readouterr().out
-    assert "no linker" in out and "didn't work: see above" in out and "Everything is here." not in out
-    monkeypatch.setattr(am, "_ask", lambda text, stop=None: False)                   # a no is no failure
-    assert am.main(["doctor", "--install", "--root", str(tmp_path / "r")]) == 0 and "Everything is here." in capsys.readouterr().out
+    assert "no linker" in out and "didn't work: see above" in out and "NO    cinder-scan: not here: Linux maps can't be made." in out
+    monkeypatch.setattr(am, "_ask", lambda text, stop=None: False)                   # a no is no failure, but Linux maps can't be made
+    assert am.main(["doctor", "--install", "--root", str(tmp_path / "r")]) == 1
+    out = capsys.readouterr().out
+    assert "didn't work" not in out and "Not everything is here." in out
     machine["native"] = "/x/cinder-scan"
     answer[:] = [], [{"error": "bad manifest: a strange build number"}]              # it answers, with something that isn't used
     assert am.main(["doctor", "--root", str(tmp_path / "r")]) == 1 and "a strange build number" in capsys.readouterr().out

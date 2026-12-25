@@ -84,7 +84,10 @@ ALT_WINDOWS = {
                                         "lea r, m", "mov qword ptr m, r", "mov qword ptr m, i"], "at": 2, "what": "disp"}],
     # 2.0.101989: the render reads the kind and the remaining count up front (`mov ecx, [rcx];
     # mov rbx, [rsi + 8]`) and only then tests the kind
+    # canary 2.0.102220: the same with `add rdi, 0x10` in front instead of a lea
     "char_counter_remaining": [{"pattern": ["lea r, m", "mov r, dword ptr m", "mov r, qword ptr m",
+                                            "movupd r, xmmword ptr m"], "at": 2, "what": "disp"},
+                               {"pattern": ["add r, i", "mov r, dword ptr m", "mov r, qword ptr m",
                                             "movupd r, xmmword ptr m"], "at": 2, "what": "disp"}],
     # 2.0.101652: counter_state inlined, the props stored field by field
     "char_counter_upsell": [{"pattern": ["mov qword ptr m, r", "mov qword ptr m, r", "mov byte ptr m, r",
@@ -93,6 +96,9 @@ ALT_WINDOWS = {
     # 2.0.101652: the key is stored through the out register itself, then `mov rax, rsi`
     "dm_key_channel": [{"pattern": ["mov byte ptr m, r", "mov qword ptr m, r", "mov qword ptr m, r",
                                     "mov qword ptr m, r", "mov r, r"], "at": 3, "what": "disp"}],
+    # canary 2.0.102219 keeps the row in a register (no reload before the read)
+    "row_message_id": [{"pattern": ["xor r, r", "mov r, qword ptr m", "mov r, qword ptr m", "mov r, i",
+                                    "mov byte ptr m, r", "mov byte ptr m, r"], "at": 2, "what": "disp"}],
     # 2.0.101652 keeps the view in a register (no reload before the read): the window after it
     "composer_plus_bounds": [{"pattern": ["mov r, qword ptr m", "inc qword ptr m", "je i", "mov byte ptr m, i",
                                           "lea r, m", "lea r, m", "call i"], "at": 0, "what": "disp"}],

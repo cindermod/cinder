@@ -423,8 +423,22 @@ def test_more_time_only_on_arm(monkeypatch):
         monkeypatch.setattr(checks.platform, "machine", lambda m=machine: m)
         assert checks.limit("launcher/tests/test_uninstall_last.py", 15) == minutes and checks.limit("tools/test_version.py", 15) == 15
     assert set(checks.LONGER_ON_ARM) <= set(checks.tests())
-    for within, limit in re.findall(r"within: (\d+), limit: (\d+)", checks.text(".github/workflows/nightly.yml")):
-        assert int(within) + 30 <= int(limit)    # time for the builds before it and the programs after it
+    for file, machines in (("nightly", 4), ("before-release", 2)):
+        times = re.findall(r"within: (\d+), limit: (\d+)", checks.text(f".github/workflows/{file}.yml"))
+        assert len(times) == machines
+        for within, limit in times:
+            assert int(within) + 30 <= int(limit)    # time for the builds before it and the programs after it
+
+
+@pytest.mark.parametrize("file, only", [("nightly", "matrix.name == 'windows-arm64'"), ("before-release", "runner.arch == 'ARM64'")])
+def test_windows_on_arm_builds_capstone_first(file, only):
+    """There is no ready one for it, and pip can't build it without the compiler's environment."""
+    job = next(j for j in re.split(r"\n(?=  [\w-]+:\n)", checks.text(f".github/workflows/{file}.yml")) if "windows-11-vs2026-arm" in j)
+    steps = job.split("\n      - ")
+    build = next(i for i, s in enumerate(steps) if "run: tools\\capstone_arm64.cmd" in s)
+    assert f"        if: {only}\n        shell: cmd\n" in steps[build] and "continue-on-error" not in steps[build]
+    assert steps[build + 1].startswith("name: Install packages\n") and "patcher/requirements-test.txt" in steps[build + 1]
+    assert "-r patcher/requirements-test.txt || exit /b 1" in checks.text("tools/capstone_arm64.cmd")
 
 
 def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
@@ -439,6 +453,7 @@ def test_the_runtime_is_built_only_for_what_goes_into_it(monkeypatch):
     assert built("linux", "runtime/test/linux_early_hooks_test.cpp")   # it loads out/libcinder.so
     assert built("linux", "runtime/test/init_last_test.sh") and built("linux", "runtime/test/qjs_smoke.sh")
     assert not built("linux", "runtime/test/linux_minhook_test.sh")
+    assert checks.needs_build({"runtime/test/js_lacks_test.sh": 1}, ["docs/a.md"]) == (checks.system() == "linux")   # links out/obj
     assert not checks.needs_build([], ["runtime/plugins/petpet/README.md"])
 
 
