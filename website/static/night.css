@@ -1217,6 +1217,8 @@ nav .install-link:hover { background:#ffd094 }
   @keyframes hp-pick { 0%,29.5% { background:transparent; color:#ffc595 } 31%,34% { background:#4752c4; color:white } 35% { background:#36409c; color:white } 36%,100% { background:#4752c4; color:white } }
   @keyframes hp-translated { 0%,43% { grid-template-rows:minmax(0,0fr); opacity:0 } 45.6%,100% { grid-template-rows:minmax(0,1fr); opacity:1 } }
 }
+/* The course has a class of the same name. */
+.menu .picked { margin:0 }
 /* Home page (end) */
 /* The interactive course. The address says which step is shown, so it also works without JavaScript. */
 .rail:has(> .learn) { width:min(91%,1200px) }
