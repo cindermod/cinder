@@ -2464,10 +2464,10 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
     for (const wchar_t* d : kOurApps) stuck += remove_app(held, d, entry_exe, &in_apps, &discords);   // (what the entry starts goes after it)
     std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
     if (exists(home + L"\\kept-files")) stayed += (stayed.empty() ? L"" : L", ") + std::wstring(L"kept-files");   // (set_aside)
-    if (purge) {
-        stayed.clear();
+    if (purge) stayed.clear();
+    if (purge || discord_goes) {
         for (const Entry& e : held.all()) {
-            if (is_data(e)) gone(held, e);
+            if (is_data(e)) { if (purge) gone(held, e); }
             else if (same_name(e.name, L"phoenix") && e.folder() && !e.link()) {
                 // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there (folders,
                 // and the marker is a file; anything else with such a name, or a link, is not from them)
@@ -2480,9 +2480,9 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
                 Entry marker = phoenix.find(L".cinder-phoenix");
                 if (marker.name.empty() || marker.folder() || marker.link()) continue;
                 size_t before = stuck.size();
-                gone_file(phoenix, L".cinder-renewed");   // (launcher/cinder.py mark_renewed)
                 for (const Entry& part : phoenix.all())
                     if (part.folder() && !part.link() && (is_build_name(part.name) || same_name(part.name, L"install-state"))) gone(phoenix, part);
+                if (stuck.size() == before) gone_file(phoenix, L".cinder-renewed");   // (launcher/cinder.py mark_renewed)
                 // (the marker last, and only when nothing else is left: a second try, and every other look at the folder,
                 // knows by it that this isn't a folder of Cinder's to delete as a whole)
                 if (stuck.size() == before && phoenix.all().size() == 1) {
@@ -2491,6 +2491,8 @@ std::wstring do_uninstall(bool purge, bool discord_goes) {
                 }
             }
         }
+    }
+    if (purge) {
         auto named = [&](const std::wstring& name) {   // (it, or what is in there, is in one of the other lines)
             const std::wstring all = discords + theirs + L"\n", at = L"\n" + held.path + L"\\" + name;
             return all.find(at + L"\n") != std::wstring::npos || all.find(at + L"\\") != std::wstring::npos;
@@ -2663,11 +2665,12 @@ void start(bool install) {
     if (!elsewhere.empty())   // (do_uninstall looks again)
         ask = L"Uninstall " + lnk_name() + L"?\n\n" + cinder_home() + L" is a link to " + elsewhere + L", and that is not a folder of Cinder's. Only the link goes: nothing in there is deleted.";
     bool discord_goes = false;
-    if (!install && S.purge && elsewhere.empty()) {   // the Discord that Cinder downloaded is named, whether it goes too or stays
+    // the Discord that Cinder downloaded is named, whether it goes too or stays
+    if (!install && elsewhere.empty() && (S.purge || kept::stands_in(cinder_home(), settings(S.channel), !newest_phoenix(discord_dir(S.channel), L"").empty()))) {
         kept::Discord d = kept::downloaded(cinder_home());
         discord_goes = kept::goes(d, cinder_home());
         if (discord_goes) ask += L"\n\nThis also deletes the Discord app that Cinder downloaded:\n" + d.folder + L"\nYour Discord login and data stay.";
-        else if (!d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
+        else if (S.purge && !d.folder.empty()) ask += L"\n\nThe Discord app that Cinder downloaded stays:\n" + d.folder;
     }
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;

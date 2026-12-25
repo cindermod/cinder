@@ -227,7 +227,7 @@ def click(pc, monkeypatch):
     def click():
         a = SimpleNamespace(**{**vars(pc.a), "build_only": False, "force": False})
         a.source = cinder.source_of(pc.cfg())
-        return "stock" if cinder.check_before_start(a) else cinder.pick_build(a.source, pc.cfg()).removeprefix("phoenix-")
+        return "stock" if cinder.check_before_start(a) else str(cinder.pick_build(a.source, pc.cfg())).removeprefix("phoenix-")
     return click
 
 
@@ -346,7 +346,7 @@ def test_a_wrong_clock_is_named(pc):
 
 def told(pc):
     f = pc.home / discord_end.FILE
-    return json.loads(f.read_text()) if f.exists() else None
+    return json.loads(f.read_text()) if f.exists() else {}
 
 
 def test_what_the_page_is_told(pc):
@@ -370,19 +370,39 @@ def test_what_the_page_is_told(pc):
 
 
 def test_nothing_is_told_without_a_date_or_a_discord(pc, monkeypatch):
-    assert cinder.tell_end(pc.a, pc.cfg(), lambda n: "ready") is None and told(pc) is None
+    assert cinder.tell_end(pc.a, pc.cfg(), lambda n: "ready") is None and told(pc) == {}
     running(pc, OLD)
     Path(pc.runs[5]).write_bytes(b"MZ")
-    assert cinder.tell_end(pc.a, pc.cfg(), lambda n: "ready") is None and told(pc) is None
+    assert cinder.tell_end(pc.a, pc.cfg(), lambda n: "ready") is None and told(pc) == {}
 
 
 def test_the_program_is_read_once(pc, monkeypatch):
     running(pc, OLD)
     read, real = [], discord_end.build_time
     monkeypatch.setattr(discord_end, "build_time", lambda exe: read.append(exe) or real(exe))
-    for _ in range(3):
-        cinder.tell_end(pc.a, pc.cfg(), lambda n: "")
+    pc.config.write_text(json.dumps({**pc.cfg(), "allowed": {}}))
+    cinder.update_state(lambda st: st.update(newer_discord={"have": "phoenix-" + OLD, "next": int(pc.now) + 5 * 3600}))      # (no look is due)
+    for watcher in range(2):
+        for _ in range(5):
+            pc.now += 120
+            assert cinder.look_for_discord(pc.a, pc.cfg(), 10) is None
+            assert (cinder.tell_end(pc.a, pc.cfg(), lambda n: "") or {})["end"] == END
+        monkeypatch.setattr(cinder, "made_of", {})                      # (another watcher, or a start)
+    assert len(read) == 1 and cinder.load_state()["discord_made"] == {"phoenix-" + OLD: MADE}
+
+
+def test_a_program_without_a_date_is_read_once_too(pc, monkeypatch):
+    (pc.own / "phoenix-2.0.7" / "Discord.exe").write_bytes(b"MZ")
+    read = []
+    monkeypatch.setattr(discord_end, "build_time", lambda exe: read.append(exe) or 0)
+    for _ in range(5):
+        cinder.look_for_discord(pc.a, pc.cfg(), 10)
     assert len(read) == 1
+
+
+def test_a_paused_discord_is_left_alone(pc):
+    pc.config.write_text(json.dumps({**pc.cfg(), "paused": OLD}))
+    assert pc.round(-DAY) is None and pc.round(DAY, asked=True) is None and not pc.looks and pc.cfg()["paused"] == OLD
 
 
 def test_restart_opens_the_new_one_when_discord_has_closed(pc, monkeypatch):

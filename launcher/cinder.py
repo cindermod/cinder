@@ -2404,6 +2404,30 @@ class Aged(NamedTuple):
     end: int = 0        # when it stops working, or 0
 
 
+made_of = {}    # (Discord.exe, its size and time) -> when_made
+
+
+def when_made(name, exe, read=True):
+    """When this Discord (phoenix-<version>) was made, by the date in its program, or 0. The program has some 570 MB, so it is read
+    once for each version, and launcher-state.json keeps the date. read=False: only what is known already."""
+    kept = load_state().get("discord_made")
+    known = kept.get(name) if isinstance(kept, dict) else None
+    if isinstance(known, int) and known > 0:
+        return known
+    key = exe, file_key(exe)
+    if key not in made_of:
+        if not read:
+            return 0
+        made_of[key] = made = discord_end.build_time(exe)
+
+        def keep(st):
+            old = st.get("discord_made")
+            st["discord_made"] = {**(dict(list(old.items())[-3:]) if isinstance(old, dict) else {}), name: made}
+        if made:
+            update_state(keep)
+    return made_of[key]
+
+
 def discord_age(a, cfg, now=None, read=False):
     """The Discord here, when Cinder looks for newer ones (look_for_discord). Asks nobody. read: the date in the program may be
     looked up. That takes some seconds, so a start only does it when the signature's date says that the end may be here."""
@@ -2438,9 +2462,8 @@ def discord_age(a, cfg, now=None, read=False):
     if not isinstance(st.get("signed"), int):
         st["signed"] = signed_at(exe, downloaded)
     by_signing = st["signed"] and st["signed"] + DISCORD_LASTS - DISCORD_SPARE
-    if not isinstance(st.get("made"), int) and (read or (by_signing or downloaded + DISCORD_LASTS) <= now):
-        st["made"] = discord_end.build_time(exe)
-    end = st["made"] + DISCORD_LASTS if st.get("made") else by_signing
+    made = when_made(have, exe, read or (by_signing or downloaded + DISCORD_LASTS) <= now)
+    end = made + DISCORD_LASTS if made else by_signing
     old, late = bool(end) and now >= end - DISCORD_SOON, bool(end) and now >= end
     if not end and ours:    # an estimate: Discord made it some days before the download, so it stops working earlier
         old, late = now >= downloaded + DISCORD_OLD, now >= downloaded + DISCORD_LASTS
@@ -2577,9 +2600,6 @@ def running_build(a):
     return None
 
 
-made_of = {}    # Discord.exe of a build -> (its size and time, when Discord made it): read once
-
-
 def tell_end(a, cfg, usable, now=None, go=0, tried=0):
     """What the page in Discord says about the end of the Discord that is open (runtime/plugins/updater): discord-end.json.
     usable(name): "ready", "getting" or "" for a build. go: the runtime may close Discord, as the new one opens after it. tried:
@@ -2590,13 +2610,7 @@ def tell_end(a, cfg, usable, now=None, go=0, tried=0):
     name, exe = run
     kept = load_state().get("newer_discord")
     st: dict = kept if isinstance(kept, dict) else {}
-    if st.get("have") == name and isinstance(st.get("made"), int):
-        made = st["made"]
-    else:
-        key = file_key(exe)
-        if exe not in made_of or made_of[exe][0] != key:
-            made_of[exe] = key, discord_end.build_time(exe)
-        made = made_of[exe][1]
+    made = when_made(name, exe)
     end = made + DISCORD_LASTS if made else 0
     if not end and st.get("have") == name and st.get("signed"):
         end = st["signed"] + DISCORD_LASTS - DISCORD_SPARE
@@ -2608,7 +2622,7 @@ def tell_end(a, cfg, usable, now=None, go=0, tried=0):
     can = usable(pick) if newer else ""
     day, at = discord_end.words(end)
     what = {"version": name.removeprefix("phoenix-"), "end": end, "day": day, "time": at,
-            "ready": pick.removeprefix("phoenix-") if can == "ready" else "", "getting": can == "getting",
+            "ready": pick.removeprefix("phoenix-") if pick and can == "ready" else "", "getting": can == "getting",
             "why": "" if can or not newer and "next" not in st else "unsupported" if newer else no_newer(st), "go": go, "tried": tried}
     discord_end.say(CINDER_HOME, what)
     return what

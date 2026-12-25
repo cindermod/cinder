@@ -194,6 +194,7 @@ Check 'own app: a copy in the way: no window'     ''    $true  1 'map-check' ($a
 Check 'own app: the download fails'               ''    $true  1 'map-check, download, failed; own_app True' ($app + @{ fails = $true })
 Check 'own app: it is here already'               ''    $true  1 'map-check, map-check; own_app True; 2.0.8 by map' ($app + @{ 'stand-in' = '2.0.8' })
 Check 'own app: the map does not fit the files'   ''    $true  1 'map-check, download, map-check; own_app True' ($app + @{ misfit = $true })
+Check 'own app: paused for the new one: stays'    ''    $true  1 'map-check; paused 2.0.8' ($app + @{ cfg = @{ paused = '2.0.8' } })
 Check 'own app has it by now: nothing to get'     ''    $true  1 'map-check; 2.0.8 by map' @{ by = 'app'; look = 'quiet'; there = '2.0.8' }
 Check 'own app: updates off meanwhile stay off'   'ok'  $false 1 'download; updates off; own_app True; 2.0.8 by list' ($app + @{ meanwhile = 'download, updates off' })
 Check 'own app: unreadable after the download'    'ok'  $false 1 'download, failed; own_app True' ($app + @{ meanwhile = 'download, unreadable' })

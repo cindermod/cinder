@@ -395,7 +395,7 @@ JSValue cinder_n_discord_request(JSContext* ctx, JSValueConst, [[maybe_unused]] 
     return JS_FALSE;
 #endif
 } catch (const std::exception& e) {
-    return JS_ThrowInternalError(ctx, "discordRequest: %s", e.what());
+    return JS_ThrowPlainError(ctx, "discordRequest: %s", e.what());
 }
 
 JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) try {
@@ -410,9 +410,11 @@ JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) 
     if (!installed() || !waits || ready.empty() || !watcher || doomed) return JS_FALSE;   // (asked again every 2 seconds)
     vp_log("updater ui: closing Discord so the launcher opens Discord %s", ready.c_str());
     cinder_settings_flush();
+    cinder_files_flush();
+    cinder_log_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #endif
     return JS_FALSE;
 } catch (const std::exception& e) {
-    return JS_ThrowInternalError(ctx, "discordQuit: %s", e.what());
+    return JS_ThrowPlainError(ctx, "discordQuit: %s", e.what());
 }

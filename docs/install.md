@@ -236,8 +236,9 @@ about to stop working, it asks you what to do.
 
 If you have Discord's own app, that one only updates itself while it is open without Cinder. So from 5 days before your version stops
 working, Cinder gets the new one from Discord's server into its own folder (`%LOCALAPPDATA%\Cinder\phoenix`) and uses it from the next start
-on. A notice in Discord tells you the day, and **Update now** does it at once. Your Discord app stays as it is, and Cinder uses
-it again as soon as it is as new. The Updater page shows until when your version works.
+on. A notice in Discord tells you the day, and **Update now** does it at once. If you skipped that version before, or kept an older one,
+you still get the new one then, as yours is about to end. Your Discord app stays as it is, and Cinder uses it again as soon as it is as
+new. The Updater page shows until when your version works.
 
 If you haven't opened Cinder for a few weeks, your Discord can be too old to work. Cinder then gets the new one before it opens Discord. A
 window says so, and it can take a few minutes. If Cinder doesn't support the new version yet, it offers to open Discord's own app

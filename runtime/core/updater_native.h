@@ -21,6 +21,6 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int argc, JSValueCons
 // discordRequest(action): "get" (a newer Discord) | "restart" (open the one that is ready) into discord-request.json for the
 // launcher's watcher. It is there also when Cinder's own updates are off. Windows only.
 JSValue cinder_n_discord_request(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);
-// discordQuit(): closes Discord (settings flushed first) so that the watcher opens the new version. Only while the watcher
+// discordQuit(): closes Discord (settings and plugin data flushed first) so that the watcher opens the new version. Only while the watcher
 // says that it waits for that (discord-end.json "go"); returns false otherwise, and Discord stays open.
 JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv);

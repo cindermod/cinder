@@ -62,6 +62,12 @@ int main() {
     file(px + L"\\.cinder-phoenix", "x");
     check("goes when everything in Cinder's folder does", goes({px + L"\\", true}, home) && !goes({px, true}, mine));
     check("found without install.json", downloaded(home).folder == px);
+    check("one that Cinder downloaded for itself isn't a stand-in", !stands_in(home, "{}", true) && !stands_in(home, "{\"own_app\": false}", true));
+    check("a stand-in by launcher.json", stands_in(home, "{\"own_app\": true}", true));
+    file(px + L"\\.cinder-renewed", "x");
+    check("a stand-in by its mark, and it goes", stands_in(home, "{}", true) && goes(downloaded(home), home));
+    check("not without Discord's own app, or when it is the Discord to use", !stands_in(home, "{}", false) && !stands_in(home, "{\"own_app\": true, \"source\": \"C:\\\\x\"}", true));
+    DeleteFileW((px + L"\\.cinder-renewed").c_str());
     file(near_ + L"\\.cinder-phoenix", "x");
     check("two of them: the question can't name both, so both stay", !goes({px, true}, home) && !goes({near_, true}, home));
     DeleteFileW((near_ + L"\\.cinder-phoenix").c_str());
