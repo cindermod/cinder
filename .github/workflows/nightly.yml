@@ -1,6 +1,7 @@
 # Every night on the default branch: every test that a GitHub runner can run, on Windows x64, Windows on ARM, Linux and a Mac.
 # GitHub starts schedules nowhere else; by hand it runs on any branch. What can't run here (Discord's own files, a signed-in Discord, power
 # cuts) is printed as "not run"; docs/building.md says where those are tested. The same rules as in checks.yml: no secrets.
+# cargo: the tests of cinder-scan (scanner/), which makes the maps for Linux. The computer that makes them may run Windows x64.
 name: nightly
 
 on:
@@ -25,7 +26,7 @@ jobs:
       matrix:
         include:
           - { name: linux-x64, os: ubuntu-24.04, only: "js,py,sh,cargo", within: 85, limit: 120 }
-          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1", within: 85, limit: 120 }
+          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1,cargo", within: 85, limit: 120 }
           - { name: windows-arm64, os: windows-11-vs2026-arm, only: "js,py,native,ps1", within: 110, limit: 150 }
           - { name: mac-arm64, os: macos-15, only: "js,py,sh", within: 85, limit: 120 }
     name: ${{ matrix.name }}

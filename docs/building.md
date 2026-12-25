@@ -255,7 +255,7 @@ GitHub runs them (`.github/workflows/`). Its logs and files are public, so a tes
   `python tools/checks.py pick --base
   origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the
-  sanitizers. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also
+  sanitizers. The tests of `cinder-scan` run on Linux and Windows x64, because Linux maps can be made on both. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also
   builds Linux's release files with the scripts of a release, because their compiler (g++ 11) is older than the one of the other
   Linux jobs. It also starts by hand (Actions, nightly, Run workflow).
 
