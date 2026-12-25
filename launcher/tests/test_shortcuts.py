@@ -4,6 +4,7 @@ import keep_in_folder  # noqa: F401  (first: the code under test works out its p
 import contextlib
 import ctypes
 import errno
+import io
 import os
 import re
 import stat
@@ -479,6 +480,23 @@ def test_one_on_another_drive(prev, other_drive):
     os.chmod(icon, stat.S_IREAD)
     assert prev.go(icon) == [] and Path(icon).read_text() == prev.exe and locked(icon) and len(other_drive.beside) == 1 and other_drive.left() == []
     os.chmod(icon, stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_the_other_drive_is_full(prev, tmp_path, other_drive, monkeypatch):
+    """Writing the copy fails, and closing it fails again."""
+    class Full(io.FileIO):
+        def write(self, data):
+            tries.append(self.name)
+            raise OSError(errno.ENOSPC, "No space left on device")
+    tries = []
+    monkeypatch.setattr(cinder.shortcut, "open", lambda path, mode: io.BufferedWriter(Full(path, "x")) if "x" in mode else open(path, mode), raising=False)
+    icon = prev.icon("Discord.lnk", prev.old)
+    (path, why), = prev.go(icon)
+    assert path == icon and "No space left" in why and Path(icon).read_text() == prev.old and other_drive.left() == []
+    assert len(tries) == 2 and tries[0] == tries[1] and tries[0].endswith(".cinder-new")
+    pc = Pc(tmp_path / "another")
+    pc.icons[0].write_text(DISCORD + r"\Discord.exe")
+    assert pc.look() == [] and pc.icons[0].read_text() == DISCORD + r"\Discord.exe" and other_drive.left() == [] and len(tries) == 4
 
 
 def test_one_that_goes_while_it_is_read(prev):
