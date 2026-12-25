@@ -23,8 +23,9 @@ inline uint64_t js_thread_ms() {
 
 // When a JS call is cut off. A long budget (a plugin's start, a job) is there to stop code that loops, and on a busy
 // computer the thread may hardly have run when it is over: such a call goes on until it has used the budget itself, at
-// most kJsLongest times as long. A short one is there for whoever waits for the call (Discord's window, its gateway), so
-// it is over when it is over, and it doesn't pay for asking how long the thread ran.
+// most kJsLongest times as long. A short one is there for whoever waits for the call (Discord's window), so it is over
+// when it is over, and it doesn't pay for asking how long the thread ran. Discord's requests and gateway frames are short
+// too, but no window waits for them, and a call cut off loses the plugins' change: is_long is 0 for those (JsWork::task).
 constexpr uint32_t kJsLongBudgetMs = 3000;
 constexpr uint32_t kJsLongest = 3;
 struct JsDeadline {

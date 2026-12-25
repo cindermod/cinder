@@ -60,6 +60,18 @@ int main() {
     brief.later(20000);
     check(!brief.over(), "time the thread waited on purpose doesn't count");
 
+    // a call on one of Discord's tasks (JsWork::task): short, and counted as a long one
+    JsDeadline task = JsDeadline::in(20, 0);
+    task.longest += 60000;
+    wait(40);
+#ifdef __linux__
+    check(!task.over(), "a short budget of a background task isn't used up by a thread that hardly ran");
+    for (const auto t0 = Clock::now(); !task.over() && Clock::now() - t0 < std::chrono::seconds(30);) {}
+    check(task.over() && js_thread_ms() > task.ran, "it is, once the thread ran that long");
+#else
+    check(task.over(), "a short budget of a background task is over after its time");
+#endif
+
     constexpr uint32_t kLong = 500;
     JsDeadline busy = JsDeadline::in(kLong, kLong);
     busy.longest += 60000;   // (the computer that runs this can be a busy one)
