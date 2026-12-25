@@ -620,9 +620,9 @@ nav .install-link:hover { background:#ffd094 }
 .option p { margin:0 0 6px !important }
 .setup .command { margin-bottom:16px }
 .setup-guide li .command { margin-top:12px }
-.setup-guide aside ol { margin:13px 0; padding-left:20px; list-style:decimal; color:var(--sub) }
-.setup-guide aside li { padding:0 0 4px }
-.setup-guide aside li::before,.setup-guide aside li::after { content:none }
+.setup-guide :is(aside,li) ol { margin:13px 0; padding-left:20px; list-style:decimal; color:var(--sub) }
+.setup-guide :is(aside,li) li { padding:0 0 4px }
+.setup-guide :is(aside,li) li::before,.setup-guide :is(aside,li) li:not(:last-child)::after { content:none }
 .setup-help h3 { margin:4px 0 8px; font-size:1.05rem }
 .setup-help :is(ol,ul) { margin:0 0 18px; padding-left:22px; color:var(--sub) }
 .setup-help ol { list-style:decimal }

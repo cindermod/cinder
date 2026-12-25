@@ -198,6 +198,23 @@ export default function Install() {
                       )}{' '}
                       You won’t need administrator rights.
                     </p>
+                    <details>
+                      <summary>Edge doesn’t want to keep the file?</summary>
+                      <p>
+                        Edge may say the installer “isn’t commonly downloaded”. That’s because it’s new and we have no
+                        certificate that Windows knows. If you got it from this page, you can keep it.
+                      </p>
+                      <ol>
+                        <li>
+                          In Edge’s Downloads list, move the mouse over the file. Click the three dots on its line, then{' '}
+                          <strong>Keep</strong>.
+                        </li>
+                        <li>
+                          In the next window, click the small arrow at the right end of the blue Delete button, not the
+                          word Delete. Then click <strong>Keep anyway</strong>.
+                        </li>
+                      </ol>
+                    </details>
                     <p className="note">
                       <strong>Windows may say “Unknown publisher”.</strong> The installer has no Windows
                       certificate. <a href="/security#downloads">Review the download checks</a>.
