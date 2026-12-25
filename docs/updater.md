@@ -83,7 +83,7 @@ keeps working:
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
   no environment variable for the launcher: shortcuts and Discord start it, where none would be set.
-- Without a saved base (installs by `CinderInstaller.exe`, which writes no `install.json`, or an
+- Without a saved base (installs by `CinderInstaller.exe`, which saves none, or an
   install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
   The installed version is `app\version.txt` (both installers write it), else the Apps & Features
