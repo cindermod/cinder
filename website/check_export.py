@@ -173,6 +173,28 @@ def check_menu(page, text):
         raise ValueError(f'{page}: no link to the plugin reference')
 
 
+def check_not_found(text):
+    """The server sends 404.html for any address that doesn't exist, like /docs/x/y. A relative path would lead nowhere there."""
+    page = PreviewCheck()
+    page.feed(text)
+    page.close()
+    # A picture can be in srcset or in a style as well. The scripts have their own addresses, below /_next/.
+    shown = re.sub(r'(?s)<script\b[^>]*>.*?</script>', '', text)
+    more = [part.split()[0] for value in re.findall(r'(?i)\b(?:srcset|imagesrcset)="([^"]+)"', shown) for part in value.split(',')]
+    more += re.findall(r'url\((?:&quot;|["\'])?([^)"\'&]+)', shown)
+    for link in [link or '' for _, _, link in page.links] + more:
+        if not re.match(r'/(?!/)|#|https://', link):
+            raise ValueError(f'404.html: "{link}" has to be an absolute path')
+    if re.search(r'(?i)<base\b|<meta[^>]*http-equiv="refresh"|<form\b', text):
+        raise ValueError('404.html: has a base address, a redirect or a form')
+    main = ''.join(re.findall(r'(?s)<main\b.*?</main>', text)[:1])
+    missing = [link for link in ('/', '/install', '/library', '/docs', DISCORD) if f'href="{link}"' not in main]
+    if missing:
+        raise ValueError(f'404.html: no link to {", ".join(missing)}')
+    if not re.search(r'<meta[^>]*name="referrer"[^>]*content="no-referrer"', text):
+        raise ValueError('404.html: a link would tell where the visitor was')
+
+
 def check_preview(preview=False):
     if f"/{RELEASE['version']}/" not in RELEASE['installer']:
         raise ValueError('release.json: the installer has another version')
@@ -204,6 +226,7 @@ def check_preview(preview=False):
         steps = {system + '-primary', system + '-other'} if system in RELEASE['systems'] else set()
         if not {system} | steps <= pages['install.html'].ids:
             raise ValueError(f'Missing installer options for {system}')
+    check_not_found((OUTPUT / '404.html').read_text(encoding='utf-8'))
     seo.check(OUTPUT)
     for name, page in pages.items():
         # The header and the footer each have one.
