@@ -9006,8 +9006,9 @@ def _reads_args(ins):
 
 def _win_themes(img):
     """Themes (runtime/ui/themes.cpp, docs/themes-research.md) on Windows: {symbol: rva, "id": offset}.
-    Anchor: ManaTheme's setters, the functions over 0x800 bytes with a panic Location in mana-gpui's
-    theme.rs (8 on every build so far). Each copies the theme, changes one field and then runs
+    Anchor: ManaTheme's setters, the functions over 0x300 bytes with a panic Location in mana-gpui's
+    theme.rs (8 on every build so far; the smallest has 0x7e0 bytes on canary 2.0.102220). Each copies
+    the theme, changes one field and then runs
     resolve -> set_global -> rebuild derived styles -> per-window themes -> app-wide redraw. All have to
     agree, and each function has to look like what themes.cpp calls it as:
       theme_current(app) -> &ManaTheme          theme.rs' one small function; the live table's handle
@@ -9046,7 +9047,7 @@ def _win_themes_find(img):
             return False
 
     size = {f: img.func_of(f)[1] - f for f in _location_funcs_any(img, _THEME_RS)}
-    setters = sorted(f for f in size if size[f] > 0x800)
+    setters = sorted(f for f in size if size[f] > 0x300)
     if len(setters) < 4:
         raise PatchError(f"themes: expected at least 4 theme setters, found {len(setters)}")
     code = {f: body(f) for f in setters}
@@ -9067,7 +9068,14 @@ def _win_themes_find(img):
     if first != hex(current) or not _reads_args(ins) <= {"rcx"} or any(
             re.match(r"(rcx|ecx|cx|cl),", x.op_str) for x in ins[:next(k for k, x in enumerate(ins) if x.mnemonic == "call")]):
         raise PatchError(f"theme_rebuild_derived: {rebuild:#x} does not begin with theme_current(app)")
-    if not any(o.endswith("qword ptr [rax + 0x10]") for o in ops) or not any(o.endswith("qword ptr [rax + 0x18]") for o in ops):
+    handle = {f"qword ptr [rax + {o:#x}]" for o in (0x10, 0x18)}
+    if not handle <= {o.split(", ", 1)[-1] for o in ops}:
+        # canary 2.0.102220: it hands the theme to a function that copies it, which reads the handle
+        at = [k for k, x in enumerate(ins) if x.mnemonic == "call"][:2]
+        given = [(x.mnemonic, x.op_str) for x in ins[at[0] + 1:at[-1]]]
+        copy = int(ins[at[-1]].op_str, 16) if ("mov", "rdx, rax") in given and ins[at[-1]].op_str.startswith("0x") else None
+        ops = {x.op_str.replace("[rdx", "[rax") for x in body(copy)} if copy is not None and starts(copy) else set()
+    if not handle <= {o.split(", ", 1)[-1] for o in ops}:
         raise PatchError(f"theme_rebuild_derived: {rebuild:#x} does not read the live colour table's handle")
 
     palette = _location_funcs_any(img, _PALETTE_RS)
