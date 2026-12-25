@@ -114,8 +114,8 @@ Milestones overlap; within each, items are in priority order.
 
 ### M3. Developer experience (Cinder should be the easiest place to write a Phoenix plugin)
 
-1. **Typings** (`runtime/types`, being filled): `definePlugin`, settings and `@api/*` are there. Still open: Discord's objects and
-   events in full, `@components`, `@utils`, `@webpack` and `cinder/*`, and the same types for people with a single file.
+1. **Typings** (`runtime/types`): there for everything a plugin can import. Still open: the same types for people who write a
+   single file, without this repository.
 2. **Vencord modules resolve**: stub every Vencord module path plugins import, and add a test that
    diffs Vencord's export list against `runtime/js` so the gap stays visible. The cheap ones:
    `@utils/css`, `@components/Icons`, `@utils/guards`, `@api/UserSettings`, `@utils/text`,

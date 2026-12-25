@@ -5,17 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { BOOT_IMPORTS, R, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-// Modules without types yet. This list only gets shorter.
+// Cinder's own inner parts, which are nothing for a plugin: they have no types on purpose.
 const WITHOUT = new Set(`
-@components/Button @components/Card @components/CodeBlock @components/ConfirmModal @components/Divider @components/ErrorBoundary
-@components/ErrorCard @components/Flex @components/FormSwitch @components/Grid @components/Heading @components/Link
-@components/Paragraph @components/PhoenixIcon @components/Span @components/Switch @components/Text @components/TooltipContainer
-@components/margins
-@utils/Logger @utils/clipboard @utils/constants @utils/discord @utils/misc @utils/modal @utils/react
-@webpack @webpack/common
-cinder/accounts cinder/activities cinder/canvas cinder/collate cinder/fallbackNames cinder/fileTypes cinder/host cinder/keys
-cinder/markdown cinder/offNotice cinder/rest cinder/safeMode cinder/timers cinder/ui cinder/url cinder/userplugins
-cinder/vencordImport cinder/welcome
+cinder/collate cinder/fallbackNames cinder/offNotice cinder/safeMode cinder/url cinder/userplugins cinder/vencordImport cinder/welcome
 `.trim().split(/\s+/));
 // Types without a module in js/: the build makes cinder/version, and @vencord/discord-types is the enums and the shapes of
 // Discord's objects, which are no code.
@@ -27,8 +19,8 @@ const modules = names("js", ".js"), typed = names("types", ".d.ts").map(n => n.r
 
 // What a .d.ts exports, by reading our own way of writing it. A line that begins with "export" and isn't understood is an error.
 function exportsOf(file) {
-    const values = new Map(), strange = [];
-    const text = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const values = new Map(), strange = [], written = fs.readFileSync(file, "utf8");
+    const text = written.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     const parts = text.split(/^(?=export\b)/m).filter(part => part.startsWith("export"));
     for (const part of parts) {
         const line = part.split("\n")[0];
@@ -42,7 +34,10 @@ function exportsOf(file) {
         else if ((m = /^export \{([^}]*)\}(?: from "[^"]+")?;/.exec(part))) for (const n of m[1].split(",")) { if (n.trim()) values.set(n.trim().split(/ as /).pop(), null); }
         else strange.push(line);
     }
-    return { values, strange };
+    // What only Vencord has: a line that tells people so.
+    const gone = [...written.matchAll(/^\/\*\* @deprecated Not on Cinder\.[^*]*\*\/\nexport const (\w+): never;/gm)].map(m => m[1]);
+    for (const n of gone) values.delete(n);
+    return { values, strange, gone };
 }
 
 const missing = modules.filter(m => !typed.includes(m));
@@ -55,9 +50,10 @@ const both = modules.filter(m => typed.includes(m));
 const real = await bundle(both.map(m => `js/${m}.js`), { imports: BOOT_IMPORTS });
 ok("there is something to compare", both.length > 20);
 for (const [i, name] of both.entries()) {
-    const { values, strange } = exportsOf(path.join(R, "types", `${name}.d.ts`));
+    const { values, strange, gone } = exportsOf(path.join(R, "types", `${name}.d.ts`));
     check(`${name}: every export is understood`, strange, []);
     const there = Object.keys(real[i]).sort(), said = [...values.keys()].sort();
+    check(`${name}: "Not on Cinder" stands at nothing that is there`, gone.filter(n => there.includes(n)), []);
     check(`${name}: exported, but without a type`, there.filter(n => !said.includes(n)), []);
     check(`${name}: has a type, but isn't exported`, said.filter(n => !there.includes(n)), []);
     for (const [n, want] of values) {
