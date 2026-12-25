@@ -67,6 +67,17 @@ int main() {
     file(px + L"\\.cinder-renewed", "x");
     check("a stand-in by its mark, and it goes", stands_in(home, "{}", true) && goes(downloaded(home), home));
     check("not without Discord's own app, or when it is the Discord to use", !stands_in(home, "{}", false) && !stands_in(home, "{\"own_app\": true, \"source\": \"C:\\\\x\"}", true));
+    // PTB and Canary: a folder, settings and a Discord of their own, so none of them can say that stable's copy may go
+    std::wstring canary = folder(home + L"\\canary");
+    check("stable's stand-in is none for Canary", !stands_in(canary, "{}", true) && downloaded(canary).folder.empty() && !goes({px, true}, canary));
+    bool apart = true;
+    for (int ch = 0; ch < 3; ch++) {
+        S.channel = ch;
+        apart = apart && cinder_home() == cinder_home(ch) && launcher_json(ch) == cinder_home(ch) + L"\\launcher.json";
+        for (int other = 0; other < ch; other++) apart = apart && cinder_home(ch) != cinder_home(other) && discord_dir(ch) != discord_dir(other);
+    }
+    S.channel = 0;
+    check("each channel looks at its own folder, settings and Discord", apart);
     DeleteFileW((px + L"\\.cinder-renewed").c_str());
     file(near_ + L"\\.cinder-phoenix", "x");
     check("two of them: the question can't name both, so both stay", !goes({px, true}, home) && !goes({near_, true}, home));
