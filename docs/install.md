@@ -648,6 +648,13 @@ Discord's own install. On Linux, nothing of Phoenix goes through the temp folder
 half done:
 - The package (337 MB for 2.0.102204) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
+- When the connection breaks, the download goes on where it stopped (`fetch_on`): up to 5 times in a row without getting
+  further, after 3, 6, 12 and 24 seconds. A connection on which nothing comes for a minute counts as broken. The screen says so. A server that can't
+  go on in the middle, and a file that isn't the right one once its parts are together, mean the whole package again. Size and SHA-256 are
+  checked as before.
+- When that didn't help, the first part stays for the next run, in `.<name>.cinder-part-<start of the SHA-256>` next to the folder. The message says so. It is safe to
+  keep, because only the SHA-256 of the whole package decides. The next finished install deletes it, and so does an uninstall. A run that you stop
+  (Ctrl-C) leaves nothing, and a dry run keeps nothing.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
   (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails
   (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
@@ -660,7 +667,7 @@ half done:
   `--dir`, the recorded folder or the default one. Anywhere else (you copied or moved it) Cinder uses it and says so, but
   doesn't update or remove it until `--dir` names it. A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
-- The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
+- The package is deleted once unpacked. Both are deleted when a step fails (but for the part above) or the run is stopped
   (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete. The same goes for
   `.cinder-brotli.<6 characters>` beside them, the folder with Python's `brotli` module.
 - A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.

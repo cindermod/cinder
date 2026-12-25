@@ -1556,9 +1556,57 @@ fetch() {
       else wget_https "$f_url" "$f_dest"; fi
       return
    fi
+   if need curl && [ -n "${net_on:-}" ]; then
+      curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 30 --speed-limit 1 --speed-time "$FETCH_STALL" \
+         -w '%{http_code}' -C - -o "$f_dest" "$f_url" >"$work/http.txt"
+      f_rc=$? net_code=$(cat "$work/http.txt")
+      return "$f_rc"
+   fi
    if need curl; then limited curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget_https "$f_url" "$f_dest"; fi
 }
+
+# fetch_on URL DEST SIZE SHA256: fetch for Discord's package, which is too big to begin again each time a connection breaks.
+# It goes on with what is in DEST (net_on), up to FETCH_TRIES times in a row without getting further, and waits longer each
+# time. One that hangs for FETCH_STALL seconds is a broken one. A file made of parts is checked here: when it is wrong (it
+# changed on the server meanwhile, say), and when the server can't go on in the middle, it comes as a whole.
+# $work/again is what download shows meanwhile. 1: more tries don't help. 2: no more tries.
+FETCH_TRIES=5 FETCH_WAIT=3 FETCH_STALL=60
+fetch_on() {
+   net_on=1 fo_try=1 fo_wait=$FETCH_WAIT fo_whole='' fo_most=$(size_of "$2")
+   while :; do
+      fo_had=$(size_of "$2") net_code=''
+      if [ -n "$fo_whole" ] || { [ "${3:-0}" != 0 ] && [ "$fo_had" -ge "$3" ]; }; then rm -f "$2"; fo_had=0; fi
+      fetch "$1" "$2"
+      fo_rc=$? fo_has=$(size_of "$2")
+      if [ "$fo_rc" = 0 ] || { [ "$fo_has" != 0 ] && [ "$fo_has" = "${3:-}" ]; }; then
+         if [ "$fo_had" = 0 ] || [ "$(sha256 "$2")" = "$4" ]; then return 0; fi
+         vlog "the parts of it are not one file: all of it again"
+         fo_whole=1
+         continue
+      fi
+      vlog "stopped at $fo_has bytes (code $fo_rc${net_code:+, HTTP $net_code})"
+      case $fo_rc:$net_code in
+         33:* | *:416)   # (the server has no parts, or no such part)
+            [ "$fo_had" != 0 ] || return 1
+            fo_whole=1
+            continue ;;
+         *:408 | *:425 | *:429) ;;
+         3:* | 23:* | 60:* | *:4??) return 1 ;;   # (it can't be written, or isn't there; an unknown certificate)
+      esac
+      if [ -z "$fo_whole" ] && [ "$fo_has" -ge $((fo_most + 1000000)) ]; then fo_try=1 fo_wait=$FETCH_WAIT; fi
+      [ "$fo_has" -le "$fo_most" ] || fo_most=$fo_has
+      [ "$fo_try" -lt "$FETCH_TRIES" ] || return 2
+      fo_try=$((fo_try + 1))
+      if [ "$fo_has" = 0 ]; then fo_said="The download didn't start."; else fo_said="The download stopped at $(human "$fo_has")."; fi
+      printf '%s Trying again in %s seconds (%s of %s).' "$fo_said" "$fo_wait" "$fo_try" "$FETCH_TRIES" >"$work/again"
+      sleep "$fo_wait"
+      rm -f "$work/again"
+      fo_wait=$((fo_wait * 2))
+   done
+}
+
+size_of() { if [ -f "$1" ]; then wc -c <"$1" | tr -d ' '; else echo 0; fi; }
 
 # wget_https URL DEST: only follows https redirects, as curl does with --proto-redir. wget takes one step
 # at a time (--max-redirect=0) and says with -S where the next one is: its --https-only doesn't count for redirects.
@@ -1566,18 +1614,23 @@ fetch() {
 # People share the log, so only the status and the site a redirect leads to go into it.
 wget_https() {
    wh_url=$1 wh_n=0 wh_steps="-S --max-redirect=0"
-   case $(wget --version 2>/dev/null) in *"GNU Wget2"*) wh_steps="--max-redirect=10 --no-metalink" ;; esac
+   case $(wget --version 2>/dev/null) in   # (--no-quiet: it says the server's code only then)
+      *"GNU Wget2"*) wh_steps="--max-redirect=10 --no-metalink${net_on:+ --no-quiet}" ;;
+   esac
    wh_tls=$(wget_tls)
-   : >"$2" || return 1   # (nothing old may look like the answer)
+   if [ -n "${net_on:-}" ]; then wh_steps="$wh_steps -c --tries=1 --timeout=$FETCH_STALL"   # (fetch_on)
+   else : >"$2" || return 1; fi   # (nothing old may look like the answer)
    while [ "$wh_n" -lt 10 ]; do
       wh_n=$((wh_n + 1))
       if [ -n "${net_by:-}" ]; then
          wh_left=$((net_by - $(date +%s)))
          [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
          by_deadline wget -q --https-only --secure-protocol="$wh_tls" $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
-      else limited wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      else limited wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" >"$work/wget.txt" 2>&1; fi
       wh_rc=$?
       LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
+      net_code=$(LC_ALL=C sed -n -e 's!^ *HTTP/[0-9.]\{1,3\} \([0-9]\{3\}\).*!\1!p' \
+         -e 's!^[^][0-9/:]* \([1-5][0-9][0-9]\) .*\[https:.*!\1!p' "$work/wget.txt" | tail -n 1)   # (the second: wget2)
       wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
       rm -f "$work/wget.txt"
       if [ "$wh_rc" = 0 ]; then
@@ -1643,30 +1696,42 @@ fixture_path() {
    esac
 }
 
-# download STEP URL DEST SIZE SHA256: with a progress bar in the status line, then size and hash
-# checks. Never leaves a file that failed them.
+# download STEP URL DEST SIZE SHA256 [on [PART]]: with a progress bar in the status line, then size and hash
+# checks. Never leaves a file that failed them. on: with fetch_on, from what is in DEST; what there is of it when that gives
+# up waits in PART for the next run.
 download() {
    d_n=$1 d_url=$2 d_dest=$3 d_size=$4 d_sha=$5
    eval "st_state_$d_n=run"
    start=$(now10)
    redraw "$d_n"
    win_step "$d_n"
-   rm -f "$d_dest"
-   (win_sub=1; fetch "$d_url" "$d_dest") 7>&- >>"$log" 2>&1 &
+   d_on=${6:-} d_part=${7:-} d_said=''
+   rm -f "$work/again"
+   [ -n "$d_on" ] || rm -f "$d_dest"
+   last=$(size_of "$d_dest")
+   (win_sub=1; if [ -n "$d_on" ]; then fetch_on "$d_url" "$d_dest" "$d_size" "$d_sha"; else fetch "$d_url" "$d_dest"; fi) 7>&- >>"$log" 2>&1 &
    pid=$! step_pid=$!
-   last=0 lastt=$start speed=0 d_tick=0
+   lastt=$start speed=0 d_tick=0
    frames=$g_spin
    while kill -0 "$pid" 2>/dev/null; do
       for f in $frames; do
          kill -0 "$pid" 2>/dev/null || break
-         got=0
-         [ -f "$d_dest" ] && got=$(wc -c <"$d_dest" | tr -d ' ')
+         got=$(size_of "$d_dest")
          t=$(now10)
+         [ "$got" -ge "$last" ] || last=$got   # (it began again)
          if [ $((t - lastt)) -ge 5 ]; then speed=$(((got - last) * 10 / (t - lastt))); last=$got lastt=$t; fi
+         d_again=''
+         [ ! -f "$work/again" ] || d_again=$(cat "$work/again" 2>/dev/null)
+         if [ -n "$d_again" ] && [ "$d_again" != "$d_said" ]; then
+            d_said=$d_again
+            [ -n "$plan_drawn" ] || say "    $d_again"
+            [ -z "${win_on:-}" ] || win_say "$d_again"
+         fi
          if [ -n "$plan_drawn" ]; then
             redraw "$d_n" "$f"
-            status_line "$(progress_bar "$got" "${d_size:-0}" "$speed")"
-         elif [ -n "${win_on:-}" ] && [ $((d_tick % 10)) = 0 ] && [ "${d_size:-0}" != 0 ]; then
+            if [ -n "$d_again" ]; then status_line "$(scan_fit "$d_again" 4)"
+            else status_line "$(progress_bar "$got" "${d_size:-0}" "$speed")"; fi
+         elif [ -n "${win_on:-}" ] && [ -z "$d_again" ] && [ $((d_tick % 10)) = 0 ] && [ "${d_size:-0}" != 0 ]; then
             win_say "$(human "$got") of $(human "$d_size")"
          fi
          d_tick=$((d_tick + 1))
@@ -1698,13 +1763,21 @@ download() {
       redraw "$d_n"
       return 0
    fi
+   d_why=" failed (download or SHA-256 check)"
+   if [ -n "$d_on" ] && [ "$rc" = 2 ]; then
+      d_why=" failed: it stopped $FETCH_TRIES times in a row. Check your internet connection, then run this again."
+      got=$(size_of "$d_dest")
+      if [ -n "$d_part" ] && [ "$got" != 0 ] && mv -f "$d_dest" "$d_part" 2>/dev/null; then
+         d_why="$d_why It then goes on from $(human "$got"). That part waits in $(tilde "$d_part")."
+      fi
+   fi
    rm -f "$d_dest"
    eval "st_state_$d_n=fail"
    redraw "$d_n"
    end_plan
    printf '\n'
    tail -n 5 "$log" | sed 's/^/    /' >&2
-   die "$(eval "printf %s \"\$st_title_$d_n\"") failed (download or SHA-256 check)"
+   die "$(eval "printf %s \"\$st_title_$d_n\"")$d_why"
 }
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
@@ -2317,6 +2390,14 @@ phoenix_aside() { printf '%s/.%s.cinder-old' "$(dirname "$1")" "$(basename "$1")
 # filesystem that must hold the app anyway, not the temp folder (often RAM, tmpfs, and small).
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
 
+# Linux: where the first part of the package with this SHA-256 waits, when a run could not get the rest: the next run goes
+# on with it. (Of another package it is no use, so the name says which one.) Without a SHA-256: any of them, as a pattern's start.
+phoenix_part() { printf '%s/.%s.cinder-part-%.12s' "$(dirname "$1")" "$(basename "$1")" "${2:-}"; }
+remove_parts() {
+   for rp_f in "$(phoenix_part "$1")"*; do if [ -f "$rp_f" ] || [ -L "$rp_f" ]; then act rm -f "$rp_f"; fi; done
+   return 0
+}
+
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
 # Stopped between the swap's two renames, the old app is aside (phoenix_aside) and the new one still in
 # the unpack folder: the old one goes back first, so there is always a Phoenix. Only one of Cinder's
@@ -2333,6 +2414,7 @@ phoenix_leftovers() {
    fi
    remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
+   [ "${action:-}" != uninstall ] || remove_parts "$pl_t"
    # (brotli_venv's folder: every run makes one with another name, so nothing else would ever delete it. A Python venv, or
    # one that was cut short before there was a file in it)
    for pl_v in "$(dirname "$pl_t")"/.cinder-brotli.??????; do
@@ -2355,7 +2437,7 @@ phoenix_room() {
    while [ ! -d "$pr_d" ]; do pr_d=$(dirname "$pr_d"); done
    pr_free=$(df -Pk "$pr_d" 2>/dev/null | awk 'NR == 2 { print $4 }')
    case $pr_free in '' | *[!0-9]*) vlog "free space in $pr_d unknown: not checked"; return 0 ;; esac
-   pr_need=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED)))
+   pr_need=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED) - $(size_of "$(phoenix_part "$(phoenix_home)" "$pick_sha")") / 1024))   # (a part of it that waits is there already)
    vlog "free space in $pr_d: $pr_free KB; Discord's app needs about $pr_need KB"
    [ "$pr_free" -ge "$pr_need" ] && return 0
    pr_msg="not enough free space for Discord's app in $(tilde "$(phoenix_home)"): it needs about $(human $((pr_need * 1024))), $(human $((pr_free * 1024))) is free. Free some space, or pick another folder with --dir"
@@ -2365,14 +2447,18 @@ phoenix_room() {
 
 # get_phoenix DOWNLOAD_STEP SETUP_STEP: downloads the picked Phoenix and installs it. Linux downloads
 # it next to its folder (phoenix_package); the package goes once unpacked, and on a failure or a stop
-# (cleanup). Dry run and macOS: the temp folder.
+# (cleanup), but not what came before the connection was gone for good (phoenix_part). Dry run and macOS: the temp folder.
 get_phoenix() {
-   gp_pkg=$work/phoenix.distro
+   gp_pkg=$work/phoenix.distro gp_on='' gp_part=''
+   [ "$os" != linux ] || gp_on=on
    if [ "$os" = linux ] && [ -z "$dry_run" ]; then
       gp_pkg=$(phoenix_package "$(phoenix_home)")
       mkdir -p "$(dirname "$gp_pkg")" || die "could not create $(dirname "$gp_pkg")"
+      gp_part=$(phoenix_part "$(phoenix_home)" "$pick_sha")
+      rm -f "$gp_pkg"
+      if [ -f "$gp_part" ] && [ ! -L "$gp_part" ]; then mv "$gp_part" "$gp_pkg" && vlog "going on with $gp_part: $(size_of "$gp_pkg") bytes"; fi
    fi
-   download "$1" "$pick_url" "$gp_pkg" "$pick_size" "$pick_sha"
+   download "$1" "$pick_url" "$gp_pkg" "$pick_size" "$pick_sha" "$gp_on" "$gp_part"
    quit_discord "${s_quit:-}"
    run_step "$2" install_phoenix "$gp_pkg"
    [ "$gp_pkg" = "$work/phoenix.distro" ] || rm -f "$gp_pkg"
@@ -3983,6 +4069,7 @@ save_record() {
       channel "${phx_channel:-}" base_url "$(saved_base)" discord_build "$b" installed "$(date +%Y-%m-%dT%H:%M:%S)" \
       skipped "" || { echo "could not write $conf: is the disk full, or a folder there?"; fail_step; return 1; }
    unpause
+   [ "$os" != linux ] || remove_parts "$(phoenix_home)"   # (of a package that nobody needs now)
 }
 
 summary_install() {
