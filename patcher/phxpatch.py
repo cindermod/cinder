@@ -2979,6 +2979,22 @@ _DISPLAY_NAME_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libd
                     "discord-desktop-base/src\\features_ui\\display_name.rs")
 
 
+def _copies_canvas(ins):
+    """True if a canvas first moves its state to its own stack and takes the text at +0x70 from there
+    (canary 2.0.102219): `mov rdx, rcx`, `lea R, [rbp + X]`, `mov r8d, 0xc8`, `mov rcx, R`, the call
+    (memcpy), then `[rbp + X + 0x70]`."""
+    at = {}
+    for k, x in enumerate(ins):
+        if x.mnemonic == "call":
+            before = [f"{y.mnemonic} {y.op_str}" for y in ins[:k]]
+            r = re.fullmatch(r"mov rcx, (r\w+)", before[-1]) if before else None
+            return bool(r and r[1] in at and "mov rdx, rcx" in before and "mov r8d, 0xc8" in before and
+                        any(y.op_str.endswith(f"[rbp + {at[r[1]] + 0x70:#x}]") for y in ins[k + 1:]))
+        if x.mnemonic == "lea" and (m := re.fullmatch(r"(r\w+), \[rbp \+ (0x[0-9a-f]+)\]", x.op_str)):
+            at[m[1]] = int(m[2], 16)
+    return False
+
+
 def _display_name_paint(img):
     """{canvas, painter, glyphs, glyph_size}: the display_name.rs function (or, where none fits, the
     caller of one) that calls one large function (the painter, >= 0x1000 bytes) exactly three times
@@ -2994,7 +3010,7 @@ def _display_name_paint(img):
         for b in sorted(funcs):
             e = img.func_of(b)[1]
             body = img.disasm(b, e)
-            if not any(x.op_str.endswith("[rcx + 0x70]") for x in body[:60]):
+            if not any(x.op_str.endswith("[rcx + 0x70]") for x in body[:60]) and not _copies_canvas(body[:60]):
                 continue
             calls = {}
             for x in body:

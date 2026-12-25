@@ -254,3 +254,18 @@ def test_the_message_box(monkeypatch):
     ids["ta-attach"] = {2}
     with pytest.raises(P.PatchError, match="composer_render"):
         P.sym_composer_render(None)
+
+
+# ---- a canvas that moves its state to its own stack first
+
+MOVED = [("mov", "r15, rdx"), ("mov", "rdx, rcx"), ("lea", "r14, [rbp + 0xb00]"), ("mov", "r8d, 0xc8"), ("mov", "rcx, r14"),
+         ("call", "0x9000"), ("lea", "r14, [rbp + 0xb70]"), ("ret", "")]
+
+
+@pytest.mark.parametrize("old, new", [
+    (None, None), ("r14, [rbp + 0xb70]", "r14, [rbp + 0xb78]"), ("rdx, rcx", "rdx, r8"), ("r8d, 0xc8", "r8d, 0xd0"),
+    ("rcx, r14", "rcx, r13"), ("r15, rdx", "[rbp + 0xb70], rdx"),
+])
+def test_a_canvas_that_copies_its_state(old, new):
+    img = Img({0x1000: [(m, new if o == old else o) for m, o in MOVED]})
+    assert P._copies_canvas(img.disasm(*img.func_of(0x1000))) is (old in (None, "r15, rdx"))
