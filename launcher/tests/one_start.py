@@ -1,0 +1,126 @@
+"""One start of the launcher for test_second_start.py, in a process of its own: main() with the patcher and the message boxes
+replaced. That test starts more than a hundred of these, so this file loads the launcher and nothing of the tests or of pytest."""
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import json
+import logging
+import os
+import shutil
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import cinder  # noqa: E402
+
+SLOW = 180      # seconds: a busy computer can take a minute to start one process
+
+
+def child(c):
+    """main() with the patcher and the message boxes replaced; what happens is written to c["dir"]."""
+    def note(what, *v):
+        with open(os.path.join(c["dir"], what), "a", encoding="utf-8") as f:
+            f.write(json.dumps(v) + "\n")
+
+    def wait_for(name):
+        end = time.monotonic() + SLOW
+        while not os.path.exists(os.path.join(c["dir"], name)):
+            assert time.monotonic() < end
+            time.sleep(0.02)
+
+    def patch(source, out, name, runtime, app_access):
+        note("busy")
+        wait_for("go")
+        shutil.copytree(c["made"], os.path.join(out, name), dirs_exist_ok=True)
+        return c["ok"], "" if c["ok"] else "boom"
+
+    def check(script, opens=False):
+        note("checks", opens)
+        wait_for("checked")
+        os.makedirs(os.path.dirname(cinder.CONFIG_PATH), exist_ok=True)
+        with open(cinder.CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump({"check_update": script, "allowed": {"2.0.7": "list"}}, f)
+        return 0
+
+    def box(text, flags, timeout=None):
+        note("boxes", text)
+        if c.get("slow_answer"):
+            wait_for("answer")
+        return c["answer"]
+    cinder.LOCAL = c["dir"]         # main() works out every path from it
+    logging.basicConfig(filename=os.path.join(c["dir"], "log"), level=logging.INFO, format="%(asctime)s %(process)d %(message)s")
+    cinder.log.setLevel(logging.INFO)
+    cinder.setup_logging = lambda: None
+    cinder.SETTLE_SECS = c.get("settle", cinder.SETTLE_SECS)
+    cinder.CONFIRM_SECS = 0         # (how long a start waits for a Discord without Cinder)
+    cinder.SHOW_SECS = 0.5          # (the made-up Discord has no window)
+    cinder.SLOW_START = c.get("slow", cinder.SLOW_START)
+    if c.get("slow_start"):         # Windows checks the new file
+        start = cinder.start_detached
+
+        def slow(exe, args=()):
+            note("starting", exe)
+            p = start(exe, args) if c["slow_start"] == "listed" else None     # (the process is there before the call is over)
+            wait_for("checked by windows")
+            if p:
+                return p
+            if c["slow_start"] == "denied":
+                raise PermissionError(13, "Access is denied")
+            return start(exe, args)
+        cinder.start_detached = slow
+    if c.get("confirm"):
+        cinder.confirm_start.__defaults__ = (6,)     # seconds that count as a good start
+    else:
+        cinder.confirm_start = lambda started, a: None
+    cinder.refresh_map = lambda a, name: None
+    cinder.show_window = lambda title, hidden=False: note("front", title) or 1
+    cinder.retry_shortcut = lambda on: None
+    cinder.run_patcher = patch
+    cinder.check_update = check
+    cinder.message_box = box
+    if c.get("broken_window"):
+        def broken(*x, **k):
+            note("windows", "broken")
+            raise RuntimeError("no window")
+        cinder.with_progress = broken
+    import tkinter as tk
+
+    class Hidden(tk.Tk):
+        begun = None
+
+        def withdraw(self):
+            if self.begun:
+                note("hidden", self.begun)
+            super().withdraw()
+
+        def __init__(self):
+            if c.get("no_windows"):
+                raise tk.TclError("no display")
+            super().__init__()
+            self.withdraw()
+
+        def mainloop(self, n=0):
+            name = "waiting" if self.title() == cinder.WAIT_TITLE else "progress"
+            note("windows", name)
+            note("on top", bool(self.attributes("-topmost")))
+            self.begun = name
+            kids = self.winfo_children()
+
+            def press():
+                if not os.path.exists(os.path.join(c["dir"], c.get("when", ""))):
+                    self.after(5, press)
+                elif c.pop("press") == "stock":      # (once: a window that comes back is left alone)
+                    next(k for k in kids if isinstance(k, tk.Button)).invoke()
+                else:
+                    self.tk.call(self.protocol("WM_DELETE_WINDOW"))
+            if c.get("press"):
+                self.after(20, press)
+            super().mainloop(n)
+            note("closed", name)
+    real, tk.Tk = tk.Tk, Hidden
+    try:
+        return cinder.main(c["args"])
+    finally:
+        tk.Tk = real
+
+
+if __name__ == "__main__":
+    sys.exit(child(json.loads(sys.argv[1])))
