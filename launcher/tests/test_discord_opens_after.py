@@ -74,7 +74,7 @@ def test_one_that_stays_is_said_once(pc, how):
     pc.refuse[tuple(OPEN)] = 99
     assert cinder.apply_update(args(**how)) == 0      # (the install itself went well)
     assert OPEN not in pc.started and len(pc.refused) == 4 and pc.naps == [0.5, 1, 2]
-    assert pc.boxes == [("Discord didn't open. Please click its icon again.\n\nDetails: launcher.log", cinder.MB_OK | cinder.MB_ICONERROR, None)]
+    assert pc.boxes == [("Discord didn't open. Please click its icon again.\n\nDetails: launcher.log", cinder.MB_OK | cinder.MB_ICONERROR, 600)]
     assert len(pc.logged) == 4 and all("Windows refused" in x and "PermissionError" in x and "made up" in x for x in pc.logged) and "try 4 of 4" in pc.logged[-1]
 
 
@@ -101,14 +101,17 @@ def test_a_discord_that_is_open_is_left_alone(pc):
     assert cinder.apply_update(args()) == 0 and pc.started == [WATCH] and not pc.boxes
 
 
-def test_an_error_of_the_install_itself_is_not_lost(pc, monkeypatch):
-    """Discord opens all the same, and the caller gets the error."""
+@pytest.mark.parametrize("times", [0, 99])
+def test_an_error_of_the_install_itself_is_not_lost(pc, monkeypatch, times):
+    """Discord opens all the same, or the message comes, and the caller gets the error."""
+    pc.refuse[tuple(OPEN)] = times
     def install(*a):
         raise RuntimeError("made up")
     monkeypatch.setattr(updater, "_apply", install)
     with pytest.raises(RuntimeError):
         cinder.apply_update(args())
-    assert pc.started == [WATCH, OPEN]
+    assert pc.started == [WATCH, OPEN][:1 if times else 2] and len(pc.boxes) == (1 if times else 0)
+    assert "applier_says" not in cinder.load_state()
 
 
 @both

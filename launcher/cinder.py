@@ -2962,6 +2962,7 @@ def leave_prev(a, argv):
 
 
 NOT_OPENED = "Discord didn't open. Please click its icon again."
+SAYS_SECS = 600     # that message closes by itself after this long: its program is the copy that installs updates
 
 
 def say_not_opened(a):
@@ -2969,7 +2970,7 @@ def say_not_opened(a):
     which is still there while its message is open (update_opens)."""
     update_state(lambda st: st.__setitem__("applier_says", os.getpid()))
     try:
-        message_box(NOT_OPENED + a.log_details, MB_OK | MB_ICONERROR)
+        message_box(NOT_OPENED + a.log_details, MB_OK | MB_ICONERROR, timeout=SAYS_SECS)
     finally:
         update_state(lambda st: st.get("applier_says") == os.getpid() and st.pop("applier_says"))
 
@@ -3003,15 +3004,16 @@ def apply_update(a):
             st.pop(k, None)
         st.update(applier=os.getpid(), applier_at=time.time())
     update_state(starts)
-    refused = []     # (the message comes after the window is gone)
-    rc = with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
-                                                  wait=lambda: updater.wait_pid(a.wait_pid), restart=opens,
-                                                  discord_build=a.discord_build, roll_back_only=a.roll_back, clicks=waiting_clicks,
-                                                  not_opened=lambda: refused.append(True)),
-                     UPDATE_TITLE, UPDATE_TEXT, UPDATE_QUIET, wanted=lambda: a.restart or wished(load_state()))
-    if refused:
-        say_not_opened(a)
-    return rc
+    refused = []
+    try:
+        return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
+                                                        wait=lambda: updater.wait_pid(a.wait_pid), restart=opens,
+                                                        discord_build=a.discord_build, roll_back_only=a.roll_back, clicks=waiting_clicks,
+                                                        not_opened=lambda: refused.append(True)),
+                           UPDATE_TITLE, UPDATE_TEXT, UPDATE_QUIET, wanted=lambda: a.restart or wished(load_state()))
+    finally:
+        if refused:     # (once the window is gone, and also when the install itself failed with an error)
+            say_not_opened(a)
 
 
 def config_app_access(cfg):
