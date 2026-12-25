@@ -1596,7 +1596,7 @@ fetch_on() {
             fo_whole=1
             continue ;;
          *:408 | *:425 | *:429) ;;
-         3:* | 23:* | 60:* | *:4??) return 1 ;;   # (it can't be written, or isn't there; an unknown certificate)
+         3:* | 23:* | 60:* | *:4??) return "$fo_rc" ;;   # (it can't be written, or isn't there; an unknown certificate)
       esac
       if [ -z "$fo_whole" ] && [ "$fo_has" -ge $((fo_most + 1000000)) ]; then fo_try=1 fo_wait=$FETCH_WAIT; fi
       [ "$fo_has" -le "$fo_most" ] || fo_most=$fo_has
@@ -1700,6 +1700,15 @@ fixture_path() {
    esac
 }
 
+# net_why CODE: the end of the message about something that could not be downloaded, by how curl or wget ended.
+NET_HINT="Check your internet connection, then run this again."
+net_why() {
+   nw_code=${1:-}
+   if [ -n "${net_by:-}" ]; then printf ' (within %s s; Discord starts without this check)' "$CHECK_NET_SECS"
+   elif [ "$nw_code" = 22 ] || [ "$nw_code" = 8 ]; then printf '. The server did not send it. Run this again later.'
+   else printf '. %s' "$NET_HINT"; fi
+}
+
 # download STEP URL DEST SIZE SHA256 [on [PART]]: with a progress bar in the status line, then size and hash
 # checks. Never leaves a file that failed them. on: with fetch_on, from what is in DEST; what there is of it when that gives
 # up waits in PART for the next run.
@@ -1709,7 +1718,7 @@ download() {
    start=$(now10)
    redraw "$d_n"
    win_step "$d_n"
-   d_on=${6:-} d_part=${7:-} d_said=''
+   d_on=${6:-} d_part=${7:-} d_said='' d_log=$(wc -l <"$log")
    rm -f "$work/again"
    [ -n "$d_on" ] || rm -f "$d_dest"
    last=$(size_of "$d_dest")
@@ -1745,6 +1754,7 @@ download() {
    wait "$pid"
    rc=$? step_pid=
    status_line ''
+   d_why=": the file is not the one this release names. Run this again later."
    if [ "$rc" = 0 ]; then
       got=$(wc -c <"$d_dest" | tr -d ' ')
       if [ -n "$d_size" ] && [ "$d_size" != 0 ] && [ "$got" != "$d_size" ]; then
@@ -1758,6 +1768,7 @@ download() {
       fi
    else
       vlog "download of $d_url failed"
+      d_why=$(net_why "$rc")
    fi
    eval "st_time_$d_n=\"\$(elapsed \$start)\""
    if [ "$rc" = 0 ]; then
@@ -1767,9 +1778,8 @@ download() {
       redraw "$d_n"
       return 0
    fi
-   d_why=" failed (download or SHA-256 check)"
    if [ -n "$d_on" ] && [ "$rc" = 2 ]; then
-      d_why=" failed: it stopped $FETCH_TRIES times in a row. Check your internet connection, then run this again."
+      d_why=": it stopped $FETCH_TRIES times in a row. $NET_HINT"
       got=$(size_of "$d_dest")
       if [ -n "$d_part" ] && [ "$got" != 0 ] && mv -f "$d_dest" "$d_part" 2>/dev/null; then
          d_why="$d_why It then goes on from $(human "$got"). That part waits in $(tilde "$d_part")."
@@ -1780,8 +1790,8 @@ download() {
    redraw "$d_n"
    end_plan
    printf '\n'
-   tail -n 5 "$log" | sed 's/^/    /' >&2
-   die "$(eval "printf %s \"\$st_title_$d_n\"")$d_why"
+   tail -n "+$((d_log + 1))" "$log" | grep -E '^(curl: \(|size: |sha256: |refusing )' | tail -n 1 | sed 's/^/    /' >&2
+   die "$(eval "printf %s \"\$st_title_$d_n\"") failed$d_why"
 }
 
 # ---- the release manifest (manifest.txt: tab-separated records, see make_manifest.py)
@@ -1862,7 +1872,7 @@ verify_manifest() {
    else die "Setup stopped because there is no ssh-keygen that can check a release (OpenSSH 8.1 or newer). On Ubuntu and Debian it is in the package openssh-client, elsewhere in openssh."
    fi
    fetch_small "${CINDER_BASE_URL%/}/manifest.txt.sig" "$man.sig" 16384 2>>"$log" ||
-      die "could not download the release signature${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
+      die "could not download the release signature$(net_why $?)"
    if [ "$vm_by" = python ]; then
       vlog "no ssh-keygen that can check signatures: python3 checks the release signature"
       vm_said=$(ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" 2>>"$log") && [ "$vm_said" = "the signature is good" ] ||
@@ -1878,7 +1888,7 @@ load_manifest() {
    check_base
    man=$work/manifest.txt
    fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
-      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
+      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt$(net_why $?)"
    case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
@@ -2042,7 +2052,7 @@ discord_until() {
 # --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
 # answered for with a package of another one, which is never taken.
 phoenix_offers() {
-   offers=$work/offers po_wrong= po_late=$work/offers-late
+   offers=$work/offers po_wrong= po_net= po_late=$work/offers-late
    : >"$offers"
    : >"$po_late"
    po_channels=${channel:-stable ptb canary}
@@ -2063,7 +2073,10 @@ phoenix_offers() {
       done
    for ch in $po_channels; do
       j=$work/latest-$ch.json
-      fetch "$DISCORD_API?channel=$ch&platform=$plat&arch=$cdn_arch" "$j" 2>>"$log" || continue
+      fetch "$DISCORD_API?channel=$ch&platform=$plat&arch=$cdn_arch" "$j" 2>>"$log" || {
+         case $? in 1 | 8 | 22) ;; *) po_net="$po_net $ch" ;; esac   # (8 and 22: wget and curl had an answer, but not this file)
+         continue
+      }
       full=$(tr -d '\n' <"$j" | sed -n 's/.*"full": *{\([^}]*\)}.*/\1/p')
       url=$(printf '%s' "$full" | json_field url)
       sha=$(printf '%s' "$full" | json_field package_sha256)
@@ -3130,7 +3143,9 @@ choose_phoenix() {
    # (for stable the release's own tested build is still right)
    case " $po_wrong " in *" $cp_own "*) grep -q "|$cp_own\$" "$offers" ||
       die "Discord's answer for its $cp_name channel names a package of another channel. Nothing was changed. Try again later" ;; esac
-   [ -s "$offers" ] || { [ -n "$phx" ] && [ -z "$cp_switch" ] && return 0; die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
+   [ -s "$offers" ] || { [ -n "$phx" ] && [ -z "$cp_switch" ] && return 0
+      [ -z "$po_net" ] || die "could not ask Discord for its new app. $NET_HINT"
+      die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
    set --
    while IFS='|' read -r label _; do set -- "$@" "Download $label"; done <"$offers"
    if [ -n "$phx" ]; then set -- "$@" "Keep Phoenix $phx_version"; else set -- "$@" "Cancel (install Phoenix yourself, then run this again)"; fi
@@ -3169,11 +3184,13 @@ choose_phoenix() {
       menu pick "$cp_line" "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
       pick=$(stable_offer)   # the build this release was tested with, or Discord's newest once that one is about to end
+      [ "$pick" != "$keep" ] || [ -n "$phx" ] || [ -z "$po_net" ] || die "could not ask Discord for its new app. $NET_HINT"
       [ "$pick" != "$keep" ] || [ -n "$phx" ] || die "Discord named no stable build of its new app for $osarch, and this release knows none that still works. Nothing was changed. Try again later"
       vlog "Phoenix build: $(sed -n "${pick}p" "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
       if grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
+      elif case "$po_net " in *" $cp_own "*) ;; *) false ;; esac; then cp_why="Discord could not be asked for its $cp_name build (check your internet connection)"
       else cp_why="Discord named no $cp_name build for $osarch"; fi
       cp_ways="Nothing was changed. To install $cp_name anyway, run this installer in a terminal with --channel $cp_own, without --yes or --update, and choose its build. To use the stable app instead, run it with --channel stable."
       [ -z "$cp_gone" ] || die "The Discord $cp_name app that Cinder downloaded is gone, and $cp_why. $cp_ways"
@@ -3301,16 +3318,27 @@ ask_links() {
 }
 LINKS_ASK="Open discord:// links, such as invites from your browser, in Discord with Cinder?"
 
+# asks_login: does the user have to log in to the app Cinder downloads or downloaded? Linux: not when it was opened before
+# (its own folder is there from its first start on). An earlier run may have downloaded it.
+asks_login() {
+   [ "$action" = install ] || return 1
+   [ "$os" = linux ] || { [ -n "$want_phoenix" ]; return; }
+   [ -n "$want_phoenix$phx_owned" ] && [ ! -d "$data_home/discord-phoenix" ]
+}
+
 # What will happen, in a few plain lines, before the one question.
 plain_plan() {
    section "Cinder will"
    win_plan=
    [ -z "$want_phoenix" ] && [ "$phx_how" = search ] && plan_line "use the Discord in $(tilde "$(linux_phoenix_root "$phx")")"
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
+   if [ "$os" = linux ] && [ -n "$want_phoenix" ]; then
+      case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) plan_line "need about $(human $((pick_size * PHOENIX_UNPACKED))) on your disk for it" ;; esac
+   fi
    if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
    [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$links" = on ] && plan_line "open discord:// links"
-   [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
+   asks_login && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
 }
@@ -3427,7 +3455,10 @@ pkg_hint() {
 # fails with the old one). Its output goes into the log, so a question of a package, such as tzdata's for the time
 # zone, would wait unseen: DEBIAN_FRONTEND.
 can_sudo() { [ -z "$(fixed_system)" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; }
-run_sudo() { sudo sh -c "export DEBIAN_FRONTEND=noninteractive; $1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1; }
+run_sudo() {
+   say "  Installing them now. This can take a few minutes."
+   sudo sh -c "export DEBIAN_FRONTEND=noninteractive; $1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1
+}
 
 # Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and brotli when a
 # Discord download has no other decoder (needs_brotli_venv) and python3 can't make a venv for one, as on
@@ -4093,7 +4124,7 @@ save_record() {
 summary_install() {
    section "Done"
    if [ "$os" = linux ]; then
-      if [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
+      if [ "$mode" = replace ]; then open_line="Open Discord from your app menu."
       else open_line="Open Cinder from your app menu."; fi
       # (without this, Discord would say at its next start that it was open already: linux.py say_without_cinder)
       su_open=
@@ -4108,7 +4139,8 @@ summary_install() {
       reopen_discord
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
-   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
+   asks_login && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
+   [ "$os" = linux ] && [ "$action" = install ] && plugins_line="Some plugins don't work on Linux yet: see $(cinder_cmd) --status" || plugins_line=
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
          start="$(cinder_cmd) (or Discord in your app menu)"
@@ -4125,17 +4157,20 @@ summary_install() {
          "Where:     $where" \
          "Start:     $start" \
          ${su_open:+"Now:       $open_line"} \
+         ${plugins_line:+"Plugins:   some don't work on Linux yet: see $(cinder_cmd) --status"} \
          "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
          "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."
+   remove_line=
+   if [ "$os" = linux ]; then later="To update Cinder: $(cinder_cmd) --update" remove_line="To remove Cinder: $(cinder_cmd) --uninstall"
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
       ${login_line:+"$login_line"} \
-      "$later"
+      ${plugins_line:+"$plugins_line"} \
+      "$later" ${remove_line:+"$remove_line"}
    [ -n "$win" ] && win_done
    return 0
 }
@@ -4150,7 +4185,9 @@ ${win_result:+
 $win_result
 }
 $open_line${login_line:+
-$login_line}
+$login_line}${plugins_line:+
+
+$plugins_line}
 
 To remove Cinder later, run $(cinder_cmd) --uninstall in a terminal.${CINDER_SETUP_VERSION:+
 (Cinder Setup $CINDER_SETUP_VERSION)}" --ok-label="$wd_open" ${wd_cancel:+"--cancel-label=$wd_cancel"} || return 0

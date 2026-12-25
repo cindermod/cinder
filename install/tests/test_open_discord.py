@@ -149,7 +149,7 @@ def test_a_no_changes_nothing(h):
 def test_without_a_desktop_it_promises_no_opening(h):
     h.open()
     code, said = h.run(NEWER + "do_install", keys=[b"y\r"], DISPLAY="", WAYLAND_DISPLAY="")
-    assert code == 0 and "Discord is open. Close it to go on?" in said and "Open Discord from your app menu, as always." in said, said
+    assert code == 0 and "Discord is open. Close it to go on?" in said and "Open Discord from your app menu." in said, said
     time.sleep(0.3)
     assert h.new() and not h.there("opened")
 
@@ -210,7 +210,7 @@ def test_a_first_install_for_a_discord_that_is_open(h):
     mine = h.home / "Downloads" / "phx"
     p = h.open(h.copy(mine))
     code, said = h.run(action="install", yes="1", phoenix_arg=mine)
-    assert code == 0 and "Quit Discord first, also in the tray. Open Discord from your app menu, as always." in said and p.poll() is None, said
+    assert code == 0 and "Quit Discord first, also in the tray. Open Discord from your app menu." in said and p.poll() is None, said
 
 
 @pytest.mark.parametrize("answer", ["yes", "no", "none"])
