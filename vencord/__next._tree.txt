@@ -1,0 +1,5 @@
+:HL["/_next/static/css/cc8ce0e8c8ba227c.css","style"]
+:HL["/static/spark.svg","image"]
+2:[["children",{"s":"__PAGE__","h":160}]]
+1:[["children",{"s":"vencord","h":96,"c":"$Q2"}]]
+0:{"b":"cbc23008bc8e5a44865f","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
