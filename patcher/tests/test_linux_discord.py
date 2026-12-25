@@ -5,7 +5,7 @@ and the notifications are stand-ins, and everything is in a temp folder. Linux o
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_discord.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, errno, hashlib, http.server, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, threading, time, typing, unittest
+import contextlib, errno, hashlib, http.server, io, json, os, re, runpy, shutil, stat, subprocess, sys, tarfile, tempfile, threading, time, typing, unittest
 import urllib.error
 from unittest import mock
 
@@ -54,6 +54,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_port}"
         self.files, self.latest, self.asked, self.agents = {}, {}, [], []
         self.stop_after: typing.Optional[int] = None
+        self.no_ranges = False
         self.answer: typing.Optional[bytes] = None
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -72,7 +73,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         s, path = typing.cast(Server, self.server), self.path.partition("?")[0]
-        start = int((re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "") or [0, 0])[1])
+        start = 0 if s.no_ranges else int((re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "") or [0, 0])[1])
         s.asked.append((path, start))
         s.agents.append(self.headers.get("User-Agent"))
         if path == "/latest":
@@ -110,7 +111,8 @@ class Home:
         linux.save_conf(self.root, {"phoenix": self.binary, "python": sys.executable, "cli": os.path.join(PATCHER, "linux.py"), "version": cinder,
                                     "runtime": os.path.join(self.root, "app", "libcinder.so"), "desktop_id": "none",
                                     "launcher": os.path.join(t, "bin", "cinder")})
-        self.mode(mode)
+        if mode is not None:
+            self.mode(mode)
         self.compat(compat or {})
         self.said, self.questions, self.maps, self.scans = [], [], {}, []
         self.answer: typing.Optional[bool] = True
@@ -177,6 +179,7 @@ def home(**kw):
             mock.patch.object(linux, "signed_map", lambda *a, **k: None), \
             mock.patch.object(linux, "runtime_load_problem", lambda so: None), \
             mock.patch.object(linux, "notify", lambda *a: None), \
+            mock.patch.object(LD, "LET_START", 0), \
             contextlib.redirect_stderr(io.StringIO()):
         h = Home(t, server, **kw)
         try:
@@ -321,6 +324,86 @@ def test_auto_renews_it_without_a_question():
         h.now += DAY
         h.look()
         assert len(h.scans) == n and len(h.server.asked) == asked
+
+
+def test_without_a_choice_it_renews_by_itself():
+    for left in (2.0, -1.0):
+        with home(mode=None, left=left) as h:
+            assert not os.path.exists(os.path.join(h.root, "launcher.json"))
+            h.server.offer(NEW, fresh(NEW))
+            h.look()
+            assert not h.questions and h.state["state"] == LD.READY and h.here() == OLD
+            title, body, window = h.said[-1]
+            if left > 0:                                 # what happened, why, when it goes in, and how to be asked instead
+                assert len(h.said) == 1 and title == "A new Discord is ready" and not window
+                assert NEW in body and f"stops connecting on {LD.day(h.built + LD.LIFE)}" in body
+                assert "the next time Discord starts" in body and "--updates notify` makes Cinder ask first" in body
+            else:                                        # (it can't be used: that a new one is on its way, then to open it again)
+                assert [s[0] for s in h.said] == ["This Discord no longer connects", "A new Discord is ready"] and window
+                assert "Cinder downloads a new one now" in h.said[0][1] and "open it again" in body
+            h.said.clear()
+            assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEW
+            (title, body), = h.said
+            assert title == "You have a new Discord" and NEW in body and OLD in body
+            assert ("stops connecting on" if left > 0 else "stopped connecting on") in body
+
+
+def test_only_updates_chosen_by_a_person_count():
+    """Other keys of the file are no choice, and a file that can't be read is not "nothing chosen": it asks."""
+    for text, asks in (('{"update_base": "https://example.com/x"}', False), ("{}", False), ("", True), ('{"updates": "au', True), ("[]", True),
+                       ('{"updates": "sometimes"}', True), ('{"updates": null}', True)):
+        with home(mode=None) as h:
+            h.put("data/launcher.json", text)
+            h.server.offer(NEW, fresh(NEW))
+            h.answer = False
+            h.look()
+            assert (len(h.questions), downloads(h)) == ((1, 0) if asks else (0, 1)), text
+            assert (h.state.get("state") == LD.READY) != asks, text
+
+
+def test_a_later_notify_asks_about_the_rest_of_a_download():
+    with home(mode=None) as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.server.stop_after = 4000
+        h.look()
+        assert not h.questions and len(h.beside()) == 1
+        h.server.stop_after, h.answer = None, False
+        h.mode("notify")
+        h.look()
+        assert len(h.questions) == 1 and downloads(h) == 1 and not h.state.get("state")
+
+
+def test_a_later_off_keeps_a_ready_discord_out():
+    with home(mode=None) as h:
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        h.mode("off")
+        assert h.start() == 0 and h.here() == OLD
+        h.look()
+        assert h.beside() == [] and h.state["state"] == "" and h.start() == 0 and h.here() == OLD
+
+
+def test_a_download_nobody_asked_for_lets_discord_start_first():
+    for mode, left, ran, wait in ((None, 2, 0, 60), (None, 2, 45, 15), (None, 2, 900, 0), (None, -1, 0, None), ("notify", 2, 0, None)):
+        with home(mode=mode, left=left) as h, mock.patch.object(LD, "LET_START", 60), mock.patch.object(LD, "running_for", return_value=ran):
+            h.server.offer(NEW, fresh(NEW))
+            slept = []
+
+            def sleep(secs):
+                assert downloads(h) == 0
+                with LD.lock(h.root):                    # (nobody waits for this wait)
+                    slept.append(secs)
+            with mock.patch.object(LD.time, "sleep", sleep):
+                h.look()
+            assert slept == ([] if wait is None else [wait]) and h.state["state"] == LD.READY, (mode, left, ran)
+
+
+def test_a_choice_made_during_that_wait_counts():
+    for choice in ("notify", "off"):
+        with home(mode=None) as h, mock.patch.object(LD.time, "sleep", lambda secs: h.mode(choice)):
+            h.server.offer(NEW, fresh(NEW))
+            h.look()
+            assert downloads(h) == 0 and h.beside() == [] and h.here() == OLD, choice
 
 
 def test_off_only_warns():
@@ -498,6 +581,77 @@ def test_a_package_at_fault_is_not_loaded_again_for_a_while():
                 h.now += LD.CHECK_EVERY
                 h.look()
                 assert h.state["state"] == LD.READY and downloads(h) == 2 and len(h.questions) == (mode == "notify")
+
+
+def test_a_whole_download_is_not_repeated_without_a_pause():
+    """About 340 MB: whatever keeps a build from going in, looks all day long don't fetch it again and again."""
+    def broken(h):
+        h.server.offer(NEW, fresh(NEW), sha="0" * 64)
+
+    def no_ranges(h):                                    # (stops every time, and can't go on where it stopped)
+        h.server.offer(NEW, fresh(NEW))
+        h.server.stop_after, h.server.no_ranges = 4000, True
+
+    def full(h):
+        h.server.offer(NEW, fresh(NEW))
+        real = os.fsync
+
+        def fsync(fd):
+            if ".distro" in os.readlink(f"/proc/self/fd/{fd}"):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real(fd)
+        return mock.patch.object(os, "fsync", fsync)
+    for what in (broken, no_ranges, full):
+        for left in (2, -1):
+            with home(mode=None, left=left) as h, what(h) or contextlib.nullcontext():
+                days = []
+                for hour in range(8 * 24):
+                    h.now = NOW + hour * 3600
+                    before = downloads(h)
+                    h.look()
+                    days += [hour // 24] * (downloads(h) - before)
+                most = (9, 3) if what is no_ranges else (5, 2)   # (it asks for the rest, and hears that there is only the whole)
+                assert 3 <= len(days) <= most[0] and days.count(0) <= most[1] and h.here() == OLD, (what.__name__, left, days)
+                h.server.stop_after = None
+                h.server.offer(NEWER, fresh(NEWER))      # (another build has its own turn)
+                if what is not full:
+                    h.look()
+                    assert h.state["state"] == LD.READY and h.state["ready"]["version"] == NEWER, what.__name__
+
+
+def test_a_try_that_loads_nothing_costs_no_pause():
+    small = shutil._ntuple_diskusage(10**6, 10**6 - 1000, 1000)
+
+    def offline(url, *a):
+        raise urllib.error.URLError(OSError(errno.ENETUNREACH, "Network is unreachable"))
+    for what in ("network", "room"):
+        with home(mode=None) as h:
+            h.compat({NEW: listed(h.server.offer(NEW, fresh(NEW)))})     # (known from the release: only the package is asked for)
+            for _ in range(20):
+                if what == "network":
+                    h.look(opener=offline)
+                else:
+                    with mock.patch.object(shutil, "disk_usage", return_value=small):
+                        h.look()
+                h.now += LD.RETRY_EVERY
+                assert h.beside() == [] and not h.state.get("state") and not h.state.get("whole"), what
+            h.look()
+            assert h.state["state"] == LD.READY, (what, h.state)
+
+
+def test_without_a_network_the_old_one_stays_and_says_when_it_ends():
+    with home(mode=None) as h:
+        def none(url, *a):
+            raise urllib.error.URLError(OSError(errno.ENETUNREACH, "Network is unreachable"))
+        h.look(opener=none)
+        (title, body, window), = h.said
+        assert title == "Discord stops connecting in 2 days" and "It tries again later" in body and not window
+        assert h.beside() == [] and h.start() == 0 and h.here() == OLD and not h.state.get("whole")
+        age = time.time() - os.path.getmtime(LD.state_path(h.root))
+        assert LD.CHECK_EVERY - LD.RETRY_EVERY - 60 < age < LD.CHECK_EVERY           # (again in half an hour)
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert h.state["state"] == LD.READY and not h.questions
 
 
 def test_a_half_download_that_was_damaged_starts_again_once():
@@ -987,6 +1141,20 @@ def test_tell_falls_back_to_a_window():
                 f.write(f"#!/bin/sh\nexit {rc}\n")
             with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}):
                 assert LD.ask("Title", "Body", "Download") is answer, rc
+
+
+def test_a_notification_that_hangs_holds_nothing_up():
+    notify = runpy.run_path(linux.__file__)["notify"]      # (other test files silence linux.notify for the whole run)
+    with tempfile.TemporaryDirectory() as t:
+        with open(os.path.join(t, "notify-send"), "w") as f:
+            f.write("#!/bin/sh\nexec tail -f /dev/null\n")
+        os.chmod(os.path.join(t, "notify-send"), 0o755)
+        with mock.patch.dict(os.environ, {"PATH": t + ":" + os.environ["PATH"], "DISPLAY": "", "WAYLAND_DISPLAY": ""}), \
+                mock.patch.object(LD, "NOTIFY_SECS", 0.5), mock.patch.dict(notify.__globals__, {"NOTIFY_SECS": 0.5}):
+            for say in (LD.tell, notify):
+                t0 = time.monotonic()
+                say("Title", "Body")
+                assert 0.4 < time.monotonic() - t0 < 10
 
 
 def said_by(fn, *a):
