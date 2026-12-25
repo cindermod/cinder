@@ -7,6 +7,10 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 const read = path => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 export const FEATURE_SYMBOLS = {
+    "settings.pages": ["settings_page_changed", "settings_page_title", "settings_page_visible", "settings_category_header", "settings_page_dispatch"],
+    "theme": ["theme_resolve", "theme_rebuild_derived", "theme_builtin", "theme_tokens_json"],
+    "gateway.events": ["gateway_utf8_got", "gateway_utf8_ret_a", "gateway_utf8_ret_b"],
+    "gateway.rewrite": ["gateway_utf8_got", "gateway_utf8_ret_a", "gateway_utf8_ret_b"],
     "http.request": ["rest_future_poll", "rest_future_drop", "rest_encode_body"],
     "http.response": ["rest_future_poll", "rest_future_drop"],
     "http.block": ["rest_future_poll", "rest_future_drop"],

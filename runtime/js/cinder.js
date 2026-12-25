@@ -181,7 +181,7 @@
     const PLATFORMS = new Set(["windows", "macos", "linux", "ios", "android"]);
     // The words before the feature on a settings page and in the log, per state.
     const stateWords = state => state !== "no" ? "Doesn't work with this version of Discord" : hostPlatform() === "linux" ? "Not available on Linux yet" : "Not available on this platform";
-    // A hook of a plugin's own ("hook.linkTrust": AlwaysTrust's) is a feature without functions.
+    // A hook of a plugin's own ("hook.PinDMs") is a feature without functions.
     const featureWords = f => {
         if (f.startsWith("hook.")) return `its own change inside Discord (${shownName(f.slice(5))})`;
         const w = FEATURES[f]?.what ?? shownName(f);   // (what a user's plugin wrote in requires)
@@ -298,7 +298,7 @@
     // What a plugin's fields need: each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
     // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
-    // plugin can name more in requires: ["speech", "hook.linkTrust"]; a list in it, ["speech", ["text.dmRow",
+    // plugin can name more in requires: ["speech", "hook.PinDMs"]; a list in it, ["speech", ["text.dmRow",
     // "text.memberRow"]], needs one of its features. uses: ["image.paint"] names what only a part of it needs.
     const MENU_FEATURES = {
         "message": "menu.message", "message-actions": "menu.message", "search-result": "menu.message",

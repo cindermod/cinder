@@ -132,6 +132,7 @@ static std::wstring module_dir(HMODULE) {
 // The parsed value can borrow from the input slice, so replacement buffers are kept alive in a ring.
 using gateway_parse_t = void*(__fastcall*)(void* out, const uint8_t* ptr, size_t len);
 static gateway_parse_t g_parse_a_orig = nullptr, g_parse_b_orig = nullptr;
+[[maybe_unused]] static bool g_events_on = false;   // what the gateway sends passes the plugins
 // SEH wrapper kept free of C++ objects (C2712); a fault in our code must never take Phoenix down.
 static const std::string* on_gateway_message_safe(const uint8_t* ptr, size_t len) {
     SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
@@ -217,6 +218,7 @@ static void utf8_install(uint8_t* exe) {
     g_utf8_orig = (gateway_parse_t)*p;
     bool ok = cinder_got_swap(p, (void*)&utf8_hook, (void**)&g_utf8_orig);
     vp_log("hook gateway_utf8 (GOT +%#llx): %s", (unsigned long long)(slot - exe), ok ? "MH_OK" : "FAILED");
+    g_events_on = ok;
 }
 #endif
 
@@ -450,8 +452,8 @@ static void gateway_hooks(uint8_t* exe) {
 #ifdef _WIN32
     {
         HookUnit unit;   // each event passes one or the other: both or neither
-        cinder_hook("gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
-        cinder_hook("gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig);
+        const bool a = cinder_hook("gateway_parse_a", (void*)&parse_a_hook, (void**)&g_parse_a_orig);
+        g_events_on = cinder_hook("gateway_parse_b", (void*)&parse_b_hook, (void**)&g_parse_b_orig) && a;
     }
 #else
     // Linux: the from_utf8 hook sees parse_a's frames too (its ret_a site is inside parse_a), so
@@ -563,6 +565,11 @@ static void record_features() {
     extern bool message_author_names_on(), message_author_colors_on();         // ui/message_header.cpp
     extern bool nav_menus_has(const char*);                                    // ui/nav_menus.cpp
     extern bool ui_inject_site_on(const char*);                                // ui/ui_inject.cpp
+#ifdef __linux__
+    feature_is({"gateway.events", "gateway.rewrite"}, g_events_on, {"gateway_utf8_got", "gateway_utf8_ret_a", "gateway_utf8_ret_b"});
+#else
+    feature_is({"gateway.events", "gateway.rewrite"}, g_events_on, {"gateway_parse_a", "gateway_parse_b"});
+#endif
     feature_is({"gateway.inject"}, gateway_can_inject(), {"gateway_decode_text", "gateway_on_message"});
     feature_is({"gateway.send"}, gateway_out_on(), {"ws_buffer_frame_a", "ws_buffer_frame_b"});
     feature_is({"http.response", "http.block"}, cinder_rest_hooks_on(), {"rest_future_poll", "rest_future_drop"});
@@ -736,7 +743,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_feature_try("menu.message", context_menu_install);
     // The settings entry decodes its offsets from the code it hooks; its native pages use only
     // GPUI builders found per build and fall back part by part (native_page_init).
-    { extern void settings_entry_install(); settings_entry_install(); }
+    { extern void settings_entry_install(); extern bool settings_entry_on();
+      cinder_feature_try("settings.pages", [] { settings_entry_install(); return settings_entry_on(); }); }
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') {
         g_diag = true;
         cinder_gateway_diag(true);
@@ -752,7 +760,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
-    { extern bool themes_init(uint8_t*); themes_init(exe); }
+    { extern bool themes_init(uint8_t*); cinder_feature_try("theme", [&] { return themes_init(exe); }); }
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
     // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.
