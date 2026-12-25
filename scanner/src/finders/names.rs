@@ -1,5 +1,5 @@
-//! Names on Linux: message headers (runtime/ui/message_header.cpp). No Python finder, cinder-scan only
-//! (patcher/cinder_symbols.py LINUX_RUST_ONLY).
+//! Names on Linux: message headers (runtime/ui/message_header.cpp), member rows (ui/member_row.cpp) and
+//! DM rows (ui/dm_row.cpp). No Python finder, cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY).
 //!
 //!   - header_time_build: of the two functions using "message-time-text", the one with more words on
 //!     the stack: `node build(message id, .., [4] &mut String time, .., [11] &mut SmolStr full date, ..)`.
@@ -11,18 +11,35 @@
 //!     must release the Arc. The hook passes on 16.
 //!   - field header_name_color: the argument the name's colour is read through (4), present only when
 //!     the function reads it as `{u8 set; f32 h, s, l, a at +4}`.
+//!   - member_row_a, _b, _c: the row builders `row(out, &mut MemberRowProps, ..)`, as phxpatch's
+//!     _member_rows: a under the hosted list, b under the server member list, c the one left (group
+//!     DMs). Each must read the shown name (+0x240), the user (+0x270) and the crown (+0x29e) where
+//!     member_row.cpp does, and own the name: move it out and release it when it unwinds.
+//!   - dm_row_render: the one function with the wave button and the Close DM item,
+//!     `render(out, &view, &mut row, &mut Window, &mut Context)`. It must own the row. Fields dm_row_name
+//!     (the name's Arc<str> in the row, which it clones and makes the name's text from) and
+//!     dm_row_channel (the channel's id, which it makes the row's "dm" key from).
 //!
 //! Every step must give exactly one answer, or the finder misses.
-use super::util::{one, parse_int, rip_target, Fields, Miss, Scan, R};
+use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+const MEMBERS: [&str; 2] = ["discord-desktop-channel-members", "discord-desktop-channel-members-view"];
+const NAME: i64 = 0x240;
+const USER: i64 = 0x270;
+const CROWN: i64 = 0x29e;
+
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     Ok(match name {
         "header_time_build" => header(s)?.time,
         "header_author_name" => header(s)?.name,
+        "member_row_a" => rows(s)?[0],
+        "member_row_b" => rows(s)?[1],
+        "member_row_c" => rows(s)?[2],
+        "dm_row_render" => dm(s)?.render,
         _ => return Err(Miss::Error(format!("names has no {name}"))),
     })
 }
@@ -31,6 +48,11 @@ pub fn header_fields(s: &Scan) -> R<Fields> {
     let h = header(s)?;
     if !h.color { miss!("header_name_color: {:#x} does not read the name's colour as {{set, h, s, l, a}}", h.name); }
     Ok(vec![("header_name_color".into(), 4)])
+}
+
+pub fn dm_fields(s: &Scan) -> R<Fields> {
+    let d = dm(s)?;
+    Ok(vec![("dm_row_name".into(), d.name), ("dm_row_channel".into(), d.channel)])
 }
 
 // ---- following a function's arguments
@@ -185,9 +207,6 @@ impl Track {
     }
 }
 
-/// The head of a function: up to its first call.
-fn head(ins: &[Ins]) -> &[Ins] { &ins[..ins.iter().position(|x| x.mnemonic == "call").unwrap_or(ins.len())] }
-
 /// Whether the function takes a float: its head reads an xmm register that it has not set. The hooks
 /// pass on integers alone.
 fn takes_float(ins: &[Ins]) -> bool {
@@ -320,6 +339,143 @@ fn reads_color(ins: &[Ins]) -> bool {
     found == 1 && other == 0
 }
 
+// ---- member rows
+
+fn rows(s: &Scan) -> R<Arc<[u64; 3]>> {
+    s.memo("_lx_member_rows", || {
+        let mut found = Vec::new();
+        for (f, _) in s.funcs_referencing("member-row")? {
+            let ins = s.lx_body(f, None)?;
+            let Some(slot) = row_name(&ins) else { continue };
+            if !releases_name(&ins, slot) { miss!("member rows: {f:#x} does not own the name in its props"); }
+            // member_row.cpp passes on 12 arguments.
+            let n = stack_args(&ins, "a member row")?;
+            if n > 6 { miss!("member rows: {f:#x} takes {} arguments, not up to 12", n + 6); }
+            found.push((f, ins));
+        }
+        if found.len() != 3 { miss!("member rows: expected 3 builders with the props member_row.cpp reads, found {}", found.len()); }
+        let users = |name: &str| -> BTreeSet<u64> { MEMBERS.iter().flat_map(|c| s.crate_location_funcs(c, name)).collect() };
+        // Who draws with a builder: through one or two wrappers.
+        let callers = |f: u64| -> BTreeSet<(u64, u64)> { s.lx_callers(f).into_iter().filter_map(|c| s.lx_fn(c)).collect() };
+        let above = |f: u64| -> BTreeSet<u64> {
+            let mut out = BTreeSet::new();
+            let mut todo = callers(f);
+            for _ in 0..3 {
+                out.extend(todo.iter().map(|r| r.0));
+                todo = todo.iter().filter(|r| r.1 - r.0 <= 0x200).flat_map(|r| callers(r.0)).collect();
+            }
+            out
+        };
+        let (hosted, list) = (users("hosted_row.rs"), users("mana_member_list.rs"));
+        let under = |of: &BTreeSet<u64>| found.iter().map(|r| r.0).filter(|&f| above(f).intersection(of).next().is_some()).collect::<Vec<_>>();
+        let a = one(under(&hosted), "member_row_a: the hosted list's row builder")?;
+        let b = one(under(&list), "member_row_b: the server member list's row builder")?;
+        if a == b { miss!("member rows: {a:#x} is both lists' builder"); }
+        // Both read the server's id, an Option<u64> at +0.
+        for (f, ins) in found.iter().filter(|r| r.0 == a || r.0 == b) {
+            if !reads(ins, 8, "qword") || !reads(ins, 0, "qword") { miss!("member rows: {f:#x} does not read the server's id at +8 in its props"); }
+        }
+        let c = one(found.iter().map(|r| r.0).filter(|&f| f != a && f != b), "member_row_c")?;
+        Ok([a, b, c])
+    })
+}
+
+/// The head of a function: up to its first call.
+fn head(ins: &[Ins]) -> &[Ins] { &ins[..ins.iter().position(|x| x.mnemonic == "call").unwrap_or(ins.len())] }
+
+/// Whether the head reads `size` bytes at `off` of the 2nd argument.
+fn reads(ins: &[Ins], off: i64, size: &str) -> bool {
+    let at = if off == 0 { format!("{size} ptr [rsi]") } else if off < 10 { format!("{size} ptr [rsi + {off}]") } else { format!("{size} ptr [rsi + {off:#x}]") };
+    head(ins).iter().take_while(|x| !x.op_str.starts_with("rsi, ")).any(|x| x.op_str.split_once(", ").is_some_and(|o| o.1 == at))
+}
+
+/// The slot of the frame a member row builder moves its props' name to, if it reads them as member_row.cpp does.
+fn row_name(ins: &[Ins]) -> Option<i64> {
+    if !reads(ins, NAME, "xmmword") || !reads(ins, NAME + 0x10, "qword") || !reads(ins, USER, "qword") || !reads(ins, CROWN, "byte") { return None; }
+    let h = head(ins);
+    let k = h.iter().position(|x| x.op_str.ends_with(&format!(", xmmword ptr [rsi + {NAME:#x}]")))?;
+    let reg = h[k].op_str.split_once(", ")?.0;
+    parse_int(&rmatch(&format!(r"xmmword ptr \[rsp \+ (0x[0-9a-f]+)\], {reg}$"), &h.get(k + 1)?.op_str)?[1])
+}
+
+/// Whether the function releases the SmolStr at `slot` of its frame: its Arc, if the first byte says it holds one.
+fn releases_name(ins: &[Ins], slot: i64) -> bool {
+    ins.windows(4).any(|w| w[0].mnemonic == "cmp" && w[0].op_str == format!("byte ptr [rsp + {slot:#x}], 0x19") && w[1].mnemonic == "jb"
+        && w[2].mnemonic == "mov" && w[3].mnemonic == "lock dec"
+        && w[2].op_str.split_once(", ").is_some_and(|(r, at)| at == format!("qword ptr [rsp + {:#x}]", slot + 8) && w[3].op_str == format!("qword ptr [{r}]")))
+}
+
+// ---- DM rows
+
+struct DmRow { render: u64, name: i64, channel: i64 }
+
+fn dm(s: &Scan) -> R<Arc<DmRow>> {
+    s.memo("_lx_dm_row", || {
+        let render = one(s.string_funcs("dm-wave-sending").intersection(&s.string_funcs("CLOSE_DM")).copied(), "dm_row_render")?;
+        let ins = s.lx_body(render, None)?;
+        let n = stack_args(&ins, "dm_row_render")?;
+        if n > 2 { miss!("dm_row_render: {render:#x} takes {} arguments, not up to 8", n + 6); }
+        let is_dm = |at: u64| *s.img.read(at, 2) == *b"dm";
+        let row = dm_row(&ins, &is_dm);
+        let name = one(row.names.iter().copied(), "dm_row_name (the row's Arc<str>)")?;
+        let channel = one(row.keys.iter().copied(), "dm_row_channel (the id in the row's \"dm\" key)")?;
+        // It owns the row: when it unwinds it drops it, the name's Arc first.
+        let drops = row.whole.iter().filter(|&&f| s.lx_fn(f).is_some_and(|r| r.0 == f)
+            && s.disasm(f, f + 0x20).is_ok_and(|d| drops_arc(&d, name))).count();
+        if drops != 1 { miss!("dm_row_render: {render:#x} does not own its row"); }
+        Ok(DmRow { render, name, channel })
+    })
+}
+
+#[derive(Default, Debug)]
+struct RowUse {
+    /// Offsets of an Arc<str> in the row, cloned and then read as a text.
+    names: BTreeSet<i64>,
+    /// Offsets of an id in the row that goes into a key {"dm", 2, id}.
+    keys: BTreeSet<i64>,
+    /// The functions that get the row itself as their first argument.
+    whole: BTreeSet<u64>,
+}
+
+/// What a DM row's render does with its row, the 3rd argument.
+fn dm_row(ins: &[Ins], is_dm: &dyn Fn(u64) -> bool) -> RowUse {
+    let (mut t, mut out, mut cloned) = (Track::new(), RowUse::default(), BTreeSet::new());
+    for x in ins {
+        if x.mnemonic == "lock inc" {
+            if let Some((V::Field(3, off, 0), _)) = t.memory(&x.op_str) { cloned.insert(off); }
+        }
+        if x.mnemonic == "call" {
+            match (t.reg("rsi"), t.reg("rdx")) {
+                (Some(V::Field(3, off, 0x10)), Some(V::Field(3, len, 0))) if len == off + 8 && cloned.contains(&off) => { out.names.insert(off); }
+                _ => {}
+            }
+            match t.reg("rdi") {
+                Some(V::Arg(3, 0)) => { out.whole.extend(parse_int(&x.op_str).map(|f| f as u64)); }
+                Some(V::Stack(at)) => {
+                    let slot = |k: i64| t.slots.get(&(at + k)).copied();
+                    if let (Some(V::Data(p)), Some(V::Int(2)), Some(V::Field(3, off, 0))) = (slot(0), slot(8), slot(16)) {
+                        if is_dm(p) { out.keys.insert(off); }
+                    }
+                }
+                _ => {}
+            }
+        }
+        t.step(x);
+    }
+    out
+}
+
+/// Whether a drop function releases the Arc at `off` of what it drops, first of all.
+fn drops_arc(ins: &[Ins], off: i64) -> bool {
+    let mut t = Track::new();
+    for x in ins {
+        if x.mnemonic == "lock dec" { return t.memory(&x.op_str).is_some_and(|m| m.0 == V::Field(1, off, 0)); }
+        if x.mnemonic == "call" || x.mnemonic.starts_with('j') { return false; }
+        t.step(x);
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,5 +562,48 @@ mod tests {
         assert!(!reads_color(&code(&[&f[..2], &["mov rdx, qword ptr [r13 + 0x18]"], &f[2..]].concat())));   // a longer struct
         assert!(!reads_color(&code(&[&f[..2], &["lea rax, [r13 + 8]"], &f[3..]].concat())));
         assert!(!reads_color(&code(&f[..2])));
+    }
+
+    const PROPS: [&str; 9] = ["mov r12, rsi", "mov rax, qword ptr [rsi + 0x270]", "mov rax, qword ptr [rsi + 0x250]", "mov qword ptr [rsp + 0x30], rax",
+                              "movups xmm0, xmmword ptr [rsi + 0x240]", "movaps xmmword ptr [rsp + 0x20], xmm0", "mov al, byte ptr [rsi + 0x29e]",
+                              "add rsi, 0x68", "call 0x100"];
+
+    #[test]
+    fn member_row_props_are_read_where_the_runtime_writes_them() {
+        assert_eq!(row_name(&code(&PROPS)), Some(0x20));
+        for k in [1, 2, 4, 6] {   // without any one of them it is another function
+            let mut f = PROPS.to_vec();
+            f.remove(k);
+            assert_eq!(row_name(&code(&f)), None, "{}", PROPS[k]);
+        }
+        assert!(!reads(&code(&["add rsi, 0x68", "mov rax, qword ptr [rsi + 0x270]"]), 0x270, "qword"));
+        let drop = ["cmp byte ptr [rsp + 0x20], 0x19", "jb 0x1", "mov rax, qword ptr [rsp + 0x28]", "lock dec qword ptr [rax]"];
+        assert!(releases_name(&code(&drop), 0x20));
+        assert!(!releases_name(&code(&drop), 0x40));
+        assert!(!releases_name(&code(&drop[..3]), 0x20));
+    }
+
+    const ROW: [&str; 21] = [
+        "sub rsp, 0x100", "mov qword ptr [rsp + 0x70], rdx", "call 0x100", "mov rcx, qword ptr [rsp + 0x70]", "mov rax, qword ptr [rcx + 0x58]",
+        "mov qword ptr [rsp + 0x48], rax", "mov r15, qword ptr [rcx + 0x48]", "lock inc qword ptr [r15]", "mov r14, qword ptr [rcx + 0x50]",
+        "lea rsi, [r15 + 0x10]", "mov rdx, r14", "call 0x100", "lea r15, [rip + 0x1000]", "mov rax, qword ptr [rsp + 0x48]", "lea rdi, [rsp + 0x80]",
+        "mov qword ptr [rdi], r15", "mov qword ptr [rdi + 8], 2", "mov qword ptr [rdi + 0x10], rax", "call 0x200", "mov rdi, qword ptr [rsp + 0x70]", "call 0x300",
+    ];
+
+    #[test]
+    fn a_dm_rows_name_and_channel_come_from_their_uses() {
+        let u = dm_row(&code(&ROW), &|_| true);
+        assert_eq!((u.names, u.keys, u.whole), (BTreeSet::from([0x48]), BTreeSet::from([0x58]), BTreeSet::from([0x300])));
+        assert!(dm_row(&code(&ROW), &|_| false).keys.is_empty());                    // another key
+        let borrowed: Vec<&str> = ROW.iter().copied().filter(|l| !l.starts_with("lock")).collect();
+        assert!(dm_row(&code(&borrowed), &|_| true).names.is_empty());
+    }
+
+    #[test]
+    fn the_rows_drop_starts_with_its_name() {
+        let f = ["push rbx", "mov rbx, rdi", "mov rax, qword ptr [rdi + 0x48]", "lock dec qword ptr [rax]"];
+        assert!(drops_arc(&code(&f), 0x48));
+        assert!(!drops_arc(&code(&f), 0x60));
+        assert!(!drops_arc(&code(&["call 0x100", "lock dec qword ptr [rax]"]), 0x48));
     }
 }

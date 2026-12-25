@@ -172,6 +172,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("kv_store_set", "navigation", navigation::symbol),
     ("header_time_build", "names", names::symbol),
     ("header_author_name", "names", names::symbol),
+    ("member_row_a", "names", names::symbol),
+    ("member_row_b", "names", names::symbol),
+    ("member_row_c", "names", names::symbol),
+    ("dm_row_render", "names", names::symbol),
     ("list_rows_outdate", "themes", themes::symbol),
 ];
 
@@ -202,6 +206,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (names::header_fields, Some("names")),    // header_name_color
+    (names::dm_fields, Some("names")),        // dm_row_name, dm_row_channel
 ];
 
 pub struct Found {
@@ -548,11 +553,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_134() {
+    fn symbols_are_unique_and_138() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 134);
+        assert_eq!(n.len(), 138);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 134);
+        assert_eq!(n.len(), 138);
     }
 }

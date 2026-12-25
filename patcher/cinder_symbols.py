@@ -201,10 +201,10 @@ GROUPS = [
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wlm", ""),
         ("header_author_name", "wlm", ""),
-        ("member_row_a", "wm", ""),
-        ("member_row_b", "wm", ""),
-        ("member_row_c", "wm", ""),
-        ("dm_row_render", "wm", ""),
+        ("member_row_a", "wlm", ""),
+        ("member_row_b", "wlm", ""),
+        ("member_row_c", "wlm", ""),
+        ("dm_row_render", "wlm", ""),
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
@@ -398,6 +398,10 @@ LINUX_RUST_ONLY = (
     "kv_store_set",
     "header_time_build",
     "header_author_name",
+    "member_row_a",
+    "member_row_b",
+    "member_row_c",
+    "dm_row_render",
     "list_rows_outdate",
 )
 LINUX_RUST_ONLY_FIELDS = (
@@ -416,6 +420,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_time",
     "app_pending_updates",
     "header_name_color",
+    "dm_row_name",
+    "dm_row_channel",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

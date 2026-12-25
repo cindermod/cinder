@@ -521,6 +521,22 @@
       "rva": 242942745,
       "head": "554157415641554154534881ec980200"
     },
+    "member_row_a": {
+      "rva": 228014702,
+      "head": "554157415641554154534881ecc80700"
+    },
+    "member_row_b": {
+      "rva": 228026660,
+      "head": "554157415641554154534881ecc80700"
+    },
+    "member_row_c": {
+      "rva": 285569663,
+      "head": "554157415641554154534881ecc80700"
+    },
+    "dm_row_render": {
+      "rva": 195787023,
+      "head": "554157415641554154534881ec001000"
+    },
     "list_rows_outdate": {
       "rva": 363539648,
       "head": "53488d3d6020df04ff15723e430589c3"
@@ -577,6 +593,8 @@
     "ui_task_location": 40,
     "ui_task_time": 48,
     "app_pending_updates": 1512,
-    "header_name_color": 4
+    "header_name_color": 4,
+    "dm_row_name": 72,
+    "dm_row_channel": 88
   }
 }
