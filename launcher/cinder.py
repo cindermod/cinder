@@ -1662,6 +1662,9 @@ def _open_discord(a, exe, called=None, made=None):
                         st.pop("stock_started", None)
                 update_state(opened)
             a.link_sent = True
+            late = threading.Timer(1, start_detached, (exe, a.discord_args))     # BROKEN ON PURPOSE: a second Discord 1 s later,
+            late.daemon = True                                                   # but only if this start still runs then
+            late.start()
             return p
     log.info("Discord was opened meanwhile: not opening another")
     send_own_link(a)

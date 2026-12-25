@@ -191,6 +191,7 @@ def w(tmp_path, fake_discord):
     pytest.importorskip("tkinter")
     w = World(tmp_path, fake_discord)
     yield w
+    print(read_text(os.path.join(w.dir, "log"))[-6000:])       # (only in this pull request: when each start did what)
     w.go()
     for p in w.kids:
         if p.poll() is None:
