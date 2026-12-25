@@ -28,6 +28,10 @@ const turn = (name, to) => after(() => { to ? on.add(name) : on.delete(name); C.
 
 const h = fs.readFileSync(path.join(R, "core/names_used.h"), "utf8");
 check("the bits the hooks ask for", [...h.matchAll(/kNames(\w+) = (\d+)/g)].map(m => [m[1], +m[2]]), [["Time", 1], ["Author", 2], ["Color", 4]]);
+// They are asked while Discord draws, so without what other JavaScript left behind: promise jobs, and a collection of
+// everything there is (JsWork::paint).
+const js = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8");
+check("no jobs and no garbage collection while Discord draws", ["messageDecoration", "messageAuthorName", "authorColor"].filter(f => !new RegExp(`JsScope js\\(\\d+, JsWork::paint\\);\\s*(?:std::string r|out) = call_cinder\\("${f}"`).test(js)), []);
 C.sync();
 check("nothing is on", told.filter(b => b), []);
 check("one that shows nothing at names", turn("Other", true).filter(b => b), []);

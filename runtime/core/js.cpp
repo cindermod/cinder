@@ -2074,7 +2074,7 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("messageDecoration", {message.dump()});
     return true;
 }
@@ -2250,7 +2250,7 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("messageAuthorName", {message.dump(), name});
     return true;
 }
