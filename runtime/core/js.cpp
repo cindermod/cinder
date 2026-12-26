@@ -64,7 +64,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/platform.h"
 #include "core/symbols.h"
 #ifdef __linux__
-#include <unistd.h>
+#include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
 #include "core/js_lock.h"
@@ -1182,12 +1182,12 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const char* arch = "unknown";
 #endif
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
-    std::string program;
 #ifdef __linux__   // there the symbol map's name for the build doesn't say the version
-    char at[4096];
-    if (const ssize_t n = readlink("/proc/self/exe", at, sizeof at); n > 0 && (size_t)n < sizeof at) program.assign(at, (size_t)n);
+    static const std::string version = phoenix_folder_version();
+#else
+    const std::string version = phoenix_version(cinder_build(), "");
 #endif
-    if (const std::string v = phoenix_version(cinder_build(), program); !v.empty()) s += ", \"clientVersion\": \"" + v + "\"";
+    if (!version.empty()) s += ", \"clientVersion\": \"" + version + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
     if (const auto features = cinder_features::states(); !features.empty()) {

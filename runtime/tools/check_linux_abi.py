@@ -4,7 +4,7 @@ libcinder.so's debug data is beside it and not in it, and which version it was b
   python3 runtime/tools/check_linux_abi.py [runtime/out/libcinder.so]     (with libcinder.so.debug beside it)
 
 libcinder.so is preloaded into Phoenix, so it must load on every system Phoenix runs on. Phoenix
-2.0.101989 needs at most GLIBC_2.35 and GLIBCXX_3.4.30 (Ubuntu 22.04, gcc 12); a lib built on a
+2.0.101989 needs at most GLIBC_2.35 and GLIBCXX_3.4.30 (Ubuntu 22.04, whose libstdc++ is GCC 12's); a lib built on a
 newer system binds some symbols to newer versions (glibc 2.44's cosh/sinh, 2.38's
 __isoc23_strtol...) and then the dynamic loader refuses it, so Discord does not start at all.
 tools/build_linux_release.sh builds it against that floor and runs this check, as do

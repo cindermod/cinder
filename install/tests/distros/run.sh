@@ -15,7 +15,7 @@
 # an image that wasn't here before.
 set -u
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
-all="ubuntu-22.04 ubuntu-24.04 debian-12 debian-13 fedora archlinux opensuse-tumbleweed alpine"
+all="ubuntu-22.04 ubuntu-24.04 debian-12 debian-13 fedora archlinux opensuse-tumbleweed opensuse-leap alpine"
 image_of() {
    case $1 in
       ubuntu-22.04) echo docker.io/library/ubuntu:22.04 ;;
@@ -25,6 +25,7 @@ image_of() {
       fedora) echo docker.io/library/fedora:latest ;;
       archlinux) echo docker.io/library/archlinux:latest ;;
       opensuse-tumbleweed) echo docker.io/opensuse/tumbleweed:latest ;;
+      opensuse-leap) echo docker.io/opensuse/leap:16 ;;
       alpine) echo docker.io/library/alpine:latest ;;
       *) return 1 ;;
    esac
