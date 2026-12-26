@@ -354,7 +354,8 @@ X-Milestone: Themes work on Linux.
 
 - **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
 - **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
-- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
+- **It shows up** once it is on `main` and the website is published again. The page always has the newest
+  seven and the very first one. Older ones fold out.
 - **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
 
 ### Setting the version

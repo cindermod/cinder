@@ -1,6 +1,7 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
 import AuthorList from '../../components/AuthorList';
+import Milestones from '../../components/Milestones';
 import SourceCredit from '../../components/SourceCredit';
 import links from '../../components/links.json';
 import content from '../../generated/content.json';
@@ -47,14 +48,7 @@ export default function About() {
               Try the counter example
             </a>
           </div>
-          <ol className="milestones" aria-label="Project milestones">
-            {content.milestones.map(({ date, day, text }) => (
-              <li key={date + text}>
-                <time dateTime={date}>{day}</time>
-                {text}
-              </li>
-            ))}
-          </ol>
+          <Milestones all={content.milestones} />
         </section>
         <section id="authors">
           <h2>Plugin authors</h2>
