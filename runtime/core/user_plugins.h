@@ -225,6 +225,31 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     return p;
 }
 
+// The lines around the place that an error names ("ui/Button.tsx, line 12: ..."), the line itself with a ">", or "".
+inline std::string lines_around(const Plugin& p, const std::string& problem) {
+    const size_t at = problem.find(", line ");
+    if (at == std::string::npos) return "";
+    const std::string name = problem.substr(0, at);
+    const long line = strtol(problem.c_str() + at + 7, nullptr, 10);
+    auto it = std::find_if(p.files.begin(), p.files.end(), [&](const auto& f) {
+        return f.first.size() > name.size() && f.first.compare(f.first.size() - name.size(), name.size(), name) == 0 && f.first[f.first.size() - name.size() - 1] == '/';
+    });
+    if (line < 1 || it == p.files.end()) return "";
+    const std::string& src = it->second;
+    std::string out;
+    size_t from = 0;
+    for (long n = 1; from <= src.size() && n <= line + 2; n++) {
+        const size_t end = std::min(src.find('\n', from), src.size());
+        if (n >= line - 2) {
+            std::string text = src.substr(from, std::min<size_t>(end - from, 160));
+            while (!text.empty() && (text.back() == '\r' || text.back() == ' ')) text.pop_back();
+            out += std::string("\n") + (n == line ? "> " : "   ") + std::to_string(n) + "  " + text;
+        }
+        from = end + 1;
+    }
+    return out;
+}
+
 // ---- user-plugins.json: { "format": 1, "plugins": { "<key>": { "sha256", "allowed", ... } } }
 //   allowed  the user's answer for these files
 //   fresh    allowed by an answer, but not run yet: its plugins are switched on when it first runs
@@ -497,6 +522,7 @@ struct Host {
     std::function<void()> changed;                                   // questions() has something new
     std::function<bool(const std::string& text)> write_note;         // user-plugins-running.json; "" takes it away. None: no notes
     std::function<double()> now;                                     // seconds, for that note
+    std::function<bool()> dev;                                       // development mode: errors with the lines around them
     bool safe = false;                                               // every plugin is off for this start (core/safe_mode.h)
     std::function<bool(const std::string& name)> saved_on;           // ... and what its switch says: on isn't asked then
     std::function<bool(const std::string& name)> may_be_off;         // it, or a feature it can need, is off in this version of Discord
@@ -705,7 +731,7 @@ public:
     }
 
     std::string own_note(const std::string& name, const Item& u) const {
-        if (!u.problem.empty()) return plugin_notes::short_name(name) + " can't start: " + u.problem;
+        if (!u.problem.empty()) return plugin_notes::short_name(name) + " can't start: " + u.problem + (host.dev && host.dev() ? lines_around(u.files, u.problem) : "");
         const nlohmann::json e = entry_of(record, u.files.key);
         if (const nlohmann::json c = cut_of(e, name); c.is_object()) {
             const std::string who = plugin_notes::short_name(name), why = text_of(c, "why"), text = text_of(c, "text");

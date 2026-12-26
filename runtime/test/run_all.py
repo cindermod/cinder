@@ -33,6 +33,7 @@ RUN = {T + n for n in """
 """.split()}
 # Only with --vm, and why.
 VM = {
+    T + "dev_files_test": "makes and deletes a folder in the temporary folder",
     T + "data_dir_test": "makes and deletes folders and a junction in the temporary folder",
     T + "display_name_test": "makes and deletes a folder in the temporary folder",
     T + "minhook_detours_test": "a stress test: changes its own code while other threads run it",
