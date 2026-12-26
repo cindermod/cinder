@@ -9,7 +9,8 @@ namespace fs = std::filesystem;
 
 // item: its name in userplugins, in UTF-8. True: it is in userplugins-removed now, where it gets a number if the name is taken.
 // A link is moved itself, never what it leads to. Another drive or a program that has a file open: false, and all stays.
-inline bool move_away(const fs::path& cinder, const std::string& item) {
+// went: where it is now.
+inline bool move_away(const fs::path& cinder, const std::string& item, fs::path* went = nullptr) {
     if (cinder.empty() || item.empty() || item == "." || item == ".." || item.find_first_of("/\\:") != std::string::npos || item.find('\0') != std::string::npos) return false;
     const fs::path name{std::u8string(item.begin(), item.end())};
     const fs::path from = cinder / "userplugins" / name, to = cinder / "userplugins-removed";
@@ -22,6 +23,7 @@ inline bool move_away(const fs::path& cinder, const std::string& item) {
         std::error_code there, moved;
         if (fs::symlink_status(to / as, there).type() != fs::file_type::not_found) continue;
         fs::rename(from, to / as, moved);
+        if (!moved && went) *went = to / as;
         return !moved;
     }
     return false;

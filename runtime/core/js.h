@@ -24,6 +24,8 @@ void cinder_watch_user_plugins();
 void cinder_user_plugin_live(const std::string& name, bool on);
 // "Remove" on a user plugin's page: asks, then moves its files to userplugins-removed.
 void cinder_user_plugin_remove(const std::string& name);
+// "Add Plugin": the system's file window, then the file is in the plugins folder and Cinder asks about it.
+void cinder_add_plugin();
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
 // In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted

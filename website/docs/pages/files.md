@@ -27,6 +27,8 @@ export default definePlugin({
 });
 ```
 
+From Cinder 1.0.2, **Add Plugin** in Cinder's settings also puts a file or zip there.
+
 Cinder asks if you want to allow the file. Before Cinder 1.0.2, you had to restart Discord for that, and again after your answer. Then turn on the plugin under Cinder Settings, Plugins.
 
 ### What a user plugin can't do

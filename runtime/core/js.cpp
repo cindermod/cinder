@@ -79,6 +79,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include <fstream>
 #include "core/user_zips.h"
 #include "core/user_remove.h"
+#include "core/user_add.h"
 #include "core/dev_files.h"
 #include "core/features.h"
 #include "core/plugin_notes.h"
@@ -2303,17 +2304,19 @@ std::string cinder_new_plugin() try {
     return dev_files::new_plugin(g_user_dir.parent_path(), source, tsconfig, kDevWrite);
 } catch (const std::exception&) { return ""; }
 
+static void folder_changed() {
+    g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
+    { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
+    jsq().cv.notify_one();
+}
 void cinder_watch_user_plugins() {
     std::error_code ec;
     if (g_user_dir.empty() || cinder_safe_start() || !g_plugins_loaded || !std::filesystem::is_directory(g_user_dir, ec) || g_folder_watched.exchange(true)) return;
     plat::watch_folder(g_user_dir, [](bool over) {
         if (over) g_folder_watched = false;
-        g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
-        { std::lock_guard<std::mutex> lk(jsq().mu); jsq().wake = true; }
-        jsq().cv.notify_one();
+        folder_changed();
     });
-    // (what came between the start's look at the folder and now)
-    g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
+    folder_changed();   // (what came between the start's look at the folder and now)
 }
 void cinder_user_plugin_remove(const std::string& name) {
     post([name] { json others = json::array();
@@ -2327,6 +2330,26 @@ void cinder_user_plugin_live(const std::string& name, bool on) {
         g_user_plugins.set_live(name, false);
         g_user_plugins.refreshed = true;
         user_plugins_work();
+    });
+}
+
+// What came of it, for the user.
+static void tell_added(const user_add::Added& a, const std::string& name) {
+    vp_log("js: a plugin was added by the user: %s", !a.ok ? "no" : a.replaced ? "yes, in place of another version" : a.text.empty() ? "yes" : "it was there");
+    if (a.ok) cinder_watch_user_plugins();
+    if (a.ok) folder_changed();
+    const std::string text = !a.replaced ? a.text : plugin_notes::short_name(name) + " is updated. The version from before is in userplugins-removed.";
+    if (text.empty()) return;   // (the question comes by itself)
+    if (toast_available()) toast_show(text, a.ok ? 1 : 2);
+    else cinder_notify("Cinder", text, nullptr);
+}
+void cinder_add_plugin() {
+    if (g_user_dir.empty()) return;
+    plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
+        if (name.empty() && error.empty()) return;
+        cinder_no_throw("js: a plugin to add", [&] {
+            tell_added(!error.empty() ? user_add::Added{false, false, "The file couldn't be opened."} : user_add::add(g_user_dir.parent_path(), name, bytes, kDevWrite), name);
+        });
     });
 }
 
