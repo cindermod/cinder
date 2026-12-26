@@ -23,6 +23,9 @@
 #include <vector>
 #include "core/js_budget.h"
 
+// How many guarded blocks (core/seh.h) the calling thread is in, where that is known: Linux (core/js.cpp sets it).
+inline std::atomic<int (*)()> js_guard_depth{nullptr};
+
 class JsLock {
 public:
     static constexpr uint32_t kNoLimit = UINT32_MAX;
@@ -50,6 +53,20 @@ public:
         unlock();   // the last one: depth_ is another thread's from here on
         return true;
     }
+    // The same for one guarded block, by its depth (js_guard_depth): only when the lock was taken inside it, and only as
+    // often as it was. A block that ended early while its caller holds the lock (a read in a native function that JS
+    // called) changes nothing.
+    bool abandon_inside(int depth) {
+        if (owner_.load(std::memory_order_relaxed) != std::this_thread::get_id()) return false;
+        int keep = depth_ < kLevels ? depth_ : kLevels;
+        while (keep > 0 && guards_[keep - 1] >= depth) keep--;
+        if (keep == depth_ || keep == kLevels) return false;
+        dead_.store(true, std::memory_order_seq_cst);
+        for (int n = depth_ - keep; n > 0; n--) unlock();
+        return true;
+    }
+    // JS is dead for good, said by the thread that holds the lock (see JsInside).
+    void kill() { dead_.store(true, std::memory_order_seq_cst); }
     // JS must not run again (read under the lock).
     bool dead() const { return dead_.load(std::memory_order_seq_cst); }
 
@@ -104,6 +121,10 @@ public:
 
 private:
     void taken() {   // by this thread, which holds mu_
+        if (depth_ < kLevels) {
+            auto guard = js_guard_depth.load(std::memory_order_relaxed);
+            guards_[depth_] = guard ? guard() : 0;
+        }
         if (depth_++ == 0) owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
     }
 
@@ -111,11 +132,28 @@ private:
     std::atomic<std::thread::id> owner_{};   // only ever compared with the asking thread's own id
     std::atomic<bool> dead_{false};
     int depth_ = 0;   // how many times the owner holds mu_ (only the owner touches it)
+    static constexpr int kLevels = 16;
+    int guards_[kLevels] = {};   // how many guarded blocks the owner was in each time it took mu_ (the same)
     std::atomic<bool> suspended_{false};
     std::atomic<int> waiting_{0};
     std::mutex yield_mu_;
     std::condition_variable yield_cv_;
 };
+
+// Around a call into QuickJS: fn's result. QuickJS is C and knows no exceptions: one that comes out of a native function
+// skips QuickJS's own frames, which leaves the engine half way through a call. A guarded block further up may stop it
+// (core/seh.h), and the lock is let go on the way, so JS is marked dead here, before anybody else can enter it.
+template <class Fn>
+auto js_inside(JsLock& lock, Fn&& fn) {
+    struct Inside {
+        JsLock& lock;
+        bool back = false;
+        ~Inside() { if (!back) lock.kill(); }
+    } in{lock};
+    auto r = fn();
+    in.back = true;
+    return r;
+}
 
 // One job of the JS thread: seq numbers the jobs in the order they were queued. gateway: a gateway
 // event handed to the stores and the plugins (core/js.cpp cinder_js_gateway_event); those run in the
