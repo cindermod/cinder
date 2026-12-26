@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits fallbackNames fileTypes host iconUtils keys lookups markdown offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes host iconUtils keys lookups markdown native offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -2971,6 +2971,7 @@
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),
+                ...(protects(p.name) ? { protected: protects(p.name) } : {}),   // for Cinder's question about a file that replaces it
                 ...(typeof p.version === "string" ? { version: p.version } : {}),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
@@ -3062,8 +3063,6 @@
         // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
         ourNative(name, exports) { nativeSides.set(name, exports); },
         removeUsers(names) { for (const name of JSON.parse(names)) removeUser(name); },
-        // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
-        userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {

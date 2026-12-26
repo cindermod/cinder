@@ -461,6 +461,6 @@ These modules can be imported as well, but they are Cinder's own. They can chang
 - `cinder/fileTypes`: file extensions.
 - `cinder/offNotice`: the text shown when a plugin had to be turned off.
 - `cinder/safeMode` {since: 1.0.1}: the text for safe mode.
-- `cinder/userplugins`: the question about new user plugins.
+- `cinder/userplugins`: what the page of one of the user's own plugins does.
 - `cinder/vencordImport` {since: 1.0.1}: brings settings over from Vencord.
 - `cinder/welcome`: the first start.
