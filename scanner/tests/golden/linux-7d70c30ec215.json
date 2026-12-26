@@ -541,6 +541,10 @@
       "rva": 447324368,
       "head": "4156534883ec484889fbf20f100d966b"
     },
+    "gif_picker_chat_pick": {
+      "rva": 245623644,
+      "head": "554157415641554154534881ec780d00"
+    },
     "profile_roles_count": {
       "rva": 303406099,
       "head": "41574156534883ec604889fb488d7c24"
@@ -548,6 +552,30 @@
     "profile_roles_section": {
       "rva": 197565256,
       "head": "554157415641554154534881ec580400"
+    },
+    "char_counter_props": {
+      "rva": 283251610,
+      "head": "554157415641554154534883ec284989"
+    },
+    "char_counter_render": {
+      "rva": 283038718,
+      "head": "554157415641554154534881ecf80200"
+    },
+    "char_counter_number": {
+      "rva": 283466748,
+      "head": "41574156534883ec304889fb4c8b3649"
+    },
+    "gif_tab_new": {
+      "rva": 284803088,
+      "head": "554157415641554154534881eca80e00"
+    },
+    "gif_tab_view_store": {
+      "rva": 285110385,
+      "head": "4188878004000031c949898fb8020000"
+    },
+    "gif_tab_load_favorites": {
+      "rva": 284799938,
+      "head": "554157415641554154534881ecb80a00"
     }
   },
   "fields": {
@@ -603,6 +631,11 @@
     "ui_task_time": 48,
     "app_pending_updates": 1512,
     "hover_bar_extra_kinds": 32,
-    "hover_bar_delete_only": 108
+    "hover_bar_delete_only": 108,
+    "char_counter_remaining": 8,
+    "char_counter_max": 48,
+    "char_counter_count": 56,
+    "char_counter_flair": 64,
+    "char_counter_upsell": 40
   }
 }

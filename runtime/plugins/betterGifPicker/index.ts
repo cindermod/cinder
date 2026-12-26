@@ -11,7 +11,7 @@
  * tiles, as if the Favorites tile had been clicked. "Back" still shows the tiles, and a picker
  * opened with a search keeps it.
  * The picker is Phoenix's native UI, so the work is in this plugin's native.cpp (Cinder's
- * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled. Windows only.
+ * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled. Windows and Linux.
  */
 
 import { Devs } from "@utils/constants";

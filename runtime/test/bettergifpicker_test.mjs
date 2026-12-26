@@ -22,7 +22,7 @@ check("native side registered and gated under the plugin's name",
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 for (const sym of ["gif_picker_new", "gif_picker_view_store"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
-        [native.includes(`cinder_symbol_opt("${sym}")`), new RegExp(`\\("${sym}", "w", ""\\)`).test(decls)], [true, true]);
+        [native.includes(`cinder_symbol_opt("${sym}")`), new RegExp(`\\("${sym}", "w\\w*", ""\\)`).test(decls)], [true, true]);
 // The original runs first; only a picker it left on the front page (0) becomes Favorites (4, 1),
 // the two bytes the Favorites tile sets.
 check("original first, then the view",
@@ -34,7 +34,7 @@ check("first pickers logged", /if \(logged < 4\) \{[\s\S]*?picker built \(call f
 // favourites loaded as the tile loads them (new()'s own load, query None, leaves the grid empty).
 for (const sym of ["gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites"])
     check(`${sym}: looked up by the plugin and declared for the patcher`,
-        [native.includes(`cinder_symbol_opt("${sym}")`), new RegExp(`\\("${sym}", "w", ""\\)`).test(decls)], [true, true]);
+        [native.includes(`cinder_symbol_opt("${sym}")`), new RegExp(`\\("${sym}", "w\\w*", ""\\)`).test(decls)], [true, true]);
 check("GIF tab: original first, front page only",
     [/u64 r = g_tab_orig\(out, a2, a3, a4, a5, a6\);\s+bool on = cinder_plugin_enabled\("BetterGifPicker", false\);/.test(native),
      /kTabFrontPage = 0xff, kTabFavorites = 1/.test(native),

@@ -17,6 +17,9 @@ pub mod navmenus;
 pub mod net;
 pub mod panics;
 pub mod pictures;
+pub mod plugin_char_counter;
+pub mod plugin_gif_pick;
+pub mod plugin_gif_tab;
 pub mod plugin_hover_bar;
 pub mod plugin_roles;
 pub mod plugin_timestamps;
@@ -183,8 +186,15 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rust_panic_cleanup", "panics", panics::symbol),
     ("hover_bar_render", "plugins", plugins::symbol),
     ("relative_time_bucket", "plugins", plugins::symbol),
+    ("gif_picker_chat_pick", "plugins", plugins::symbol),
     ("profile_roles_count", "plugins", plugins::symbol),
     ("profile_roles_section", "plugins", plugins::symbol),
+    ("char_counter_props", "plugins", plugins::symbol),
+    ("char_counter_render", "plugins", plugins::symbol),
+    ("char_counter_number", "plugins", plugins::symbol),
+    ("gif_tab_new", "plugins", plugins::symbol),
+    ("gif_tab_view_store", "plugins", plugins::symbol),
+    ("gif_tab_load_favorites", "plugins", plugins::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -215,6 +225,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (plugin_hover_bar::fields, Some("plugins")),   // hover_bar_extra_kinds, hover_bar_delete_only
+    (plugin_char_counter::fields, Some("plugins")),   // char_counter_remaining, _max, _count, _flair, _upsell
 ];
 
 pub struct Found {
@@ -562,11 +573,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_141() {
+    fn symbols_are_unique_and_148() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 148);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 148);
     }
 }

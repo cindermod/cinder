@@ -11,7 +11,7 @@
  * message box (after a space, if needed) instead of sending it, as Shift+click does without the
  * plugin. Vencord's patch makes the picker's Shift test always true; Cinder does the same in
  * Phoenix's native handler, in this plugin's native.cpp. It runs while the plugin is enabled.
- * Windows only.
+ * Windows and Linux.
  */
 
 import { Devs } from "@utils/constants";

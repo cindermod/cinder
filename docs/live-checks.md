@@ -418,8 +418,32 @@ Linux.
 2. Plugin off: it says "2 hours ago". Plugin on: "1 hour ago" ("an hour ago").
 3. `<t:N:R>` with N 100 minutes ahead: "in an hour", not "in 2 hours".
 
+## GifPaste (Linux)
+Linux.
+1. Plugin off: pick a GIF in the message box's picker: it is sent.
+2. Plugin on: pick one: its link is in the message box and nothing is sent. Note whether the picker closes.
+3. With text in the box: the link goes after it, with a space between. Enter sends both.
+4. The GIF search and the favourites: the same.
+
 ## AlwaysExpandRoles (Linux)
 Linux. A member with more roles than their profile card shows at once.
 1. Plugin off: open the card: some roles and "View All Roles".
 2. Plugin on: all roles and "Collapse Roles" at once. Click it: some roles and "View All Roles"; click again: all.
 3. A member with one role: no button. The full profile and your own card: nothing odd.
+
+## CharacterCounter (Linux)
+Linux.
+1. Plugin on: type one letter: "1/2000" (4000 with Nitro) at the message box. Empty the box: it goes.
+2. An emoji counts as 2, a letter with an accent as 1.
+3. Paste 1990 letters: "1990/2000". Paste 20 more: "2010/2000", in Discord's red.
+4. Plugin off: nothing until 1800 letters, then the number left.
+5. Hold a key down in a long draft: typing is as quick as with the plugin off.
+
+## BetterGifPicker (Windows and Linux)
+2.0.101989 or newer. An account with a favourite GIF, and one with none.
+1. Plugin on: the GIF button opens the picker on Favorites, with the favourites in it. Back shows the category tiles.
+2. Close and open it again; open the emoji picker and switch to GIFs; the same.
+3. Search for something, pick a GIF: as with the plugin off.
+4. The account with none: Favorites, empty, and Back works.
+5. Plugin off: the category tiles.
+The log has `GIF tab built (plugin on): view 0xff, opened on Favorites, favourites loaded`.

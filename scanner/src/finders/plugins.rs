@@ -10,8 +10,11 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     match name {
         "hover_bar_render" => super::plugin_hover_bar::render(s),
         "relative_time_bucket" => super::plugin_timestamps::bucket(s),
+        "gif_picker_chat_pick" => super::plugin_gif_pick::pick(s),
         "profile_roles_count" => super::plugin_roles::count(s),
         "profile_roles_section" => super::plugin_roles::section(s),
+        "char_counter_props" | "char_counter_render" | "char_counter_number" => super::plugin_char_counter::symbol(s, name),
+        "gif_tab_new" | "gif_tab_view_store" | "gif_tab_load_favorites" => super::plugin_gif_tab::symbol(s, name),
         _ => Err(Miss::Error(format!("plugins has no {name}"))),
     }
 }

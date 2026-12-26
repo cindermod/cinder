@@ -9,22 +9,19 @@ the same test keeps it true. It says what Cinder has the way in for, not that so
 [PROGRESS.md](../PROGRESS.md) for that. What the app says comes from the Discord that runs, so a new version of Discord
 can take more away.
 
-**66** have all they need, **27** work in part, **43** can't do anything yet.
+**69** have all they need, **27** work in part, **40** can't do anything yet.
 
 ## Can't do anything yet
 
 | Plugin | What is missing |
 |---|---|
 | AlwaysTrust | Cinder can't make its change inside Discord there |
-| BetterGifPicker | Cinder can't make its change inside Discord there |
 | BetterUploadButton | Cinder can't make its change inside Discord there |
-| CharacterCounter | Cinder can't make its change inside Discord there |
 | CustomCommands | Slash commands: run them when sent, and list them while typing |
 | DisableCallIdle | Cinder can't make its change inside Discord there |
 | FavoriteEmojiFirst | Cinder can't make its change inside Discord there |
 | ForceOwnerCrown | Text after a name in the member list, and the owner’s crown |
 | FriendInvites | Slash commands: run them when sent, and list them while typing |
-| GifPaste | Cinder can't make its change inside Discord there |
 | ImageLink | Cinder can't make its change inside Discord there |
 | IrcColors | The colour of the author’s name on a message |
 | LoadingQuotes | The sentences on the loading screen |
@@ -93,4 +90,4 @@ can take more away.
 
 ## Have all they need
 
-AddAttachments, AlwaysExpandRoles, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, DontRoundMyTimestamps, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowAllMessageButtons, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, ViewRaw, VoiceDownload, WhoReacted, XSOverlay.
+AddAttachments, AlwaysExpandRoles, AnonymiseFileNames, AutoDNDWhilePlaying, BetterGifPicker, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, CharacterCounter, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, DontRoundMyTimestamps, Experiments, FullSearchContext, GameActivityToggle, GifPaste, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowAllMessageButtons, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, ViewRaw, VoiceDownload, WhoReacted, XSOverlay.

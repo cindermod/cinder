@@ -296,15 +296,16 @@ GROUPS = [
         ("volume_to_slider_position", "w", ""),
         ("volume_slider_call_ret", "w", ""),           # a return address, not a function
         ("char_counter_state", "w", ""),               # characterCounter
-        ("char_counter_render", "wm", ""),
-        ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
+        ("char_counter_render", "wlm", ""),
+        ("char_counter_props", "wl", ""),              # (counter_state inlined into it on 2.0.101652)
+        ("char_counter_number", "l", ""),              # the number's text (Windows changes it in smolstr_new)
         ("hover_bar_render", "wlm", ""),               # showAllMessageButtons
         ("gif_picker_new", "w", ""),                   # betterGifPicker
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
-        ("gif_picker_chat_pick", "w", ""),             # gifPaste
-        ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
-        ("gif_tab_view_store", "w", ""),               # an instruction, not a function
-        ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
+        ("gif_picker_chat_pick", "wl", ""),            # gifPaste
+        ("gif_tab_new", "wl", ""),                     # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_view_store", "wl", ""),              # an instruction, not a function
+        ("gif_tab_load_favorites", "wl", ""),          # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "wl", ""),            # dontRoundMyTimestamps
         ("profile_roles_count", "wl", ""),             # alwaysExpandRoles
         ("profile_roles_section", "wlm", ""),
@@ -417,8 +418,15 @@ LINUX_RUST_ONLY = (
     "rust_panic_cleanup",
     "hover_bar_render",
     "relative_time_bucket",
+    "gif_picker_chat_pick",
     "profile_roles_count",
     "profile_roles_section",
+    "char_counter_props",
+    "char_counter_render",
+    "char_counter_number",
+    "gif_tab_new",
+    "gif_tab_view_store",
+    "gif_tab_load_favorites",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -438,6 +446,11 @@ LINUX_RUST_ONLY_FIELDS = (
     "app_pending_updates",
     "hover_bar_extra_kinds",
     "hover_bar_delete_only",
+    "char_counter_remaining",
+    "char_counter_max",
+    "char_counter_count",
+    "char_counter_flair",
+    "char_counter_upsell",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
