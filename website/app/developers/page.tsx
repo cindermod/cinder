@@ -13,8 +13,8 @@ export default function Developers() {
         <SiteText field="">Make your own plugin</SiteText>
       </h1>
       <p className="lead">
-        Learn it step by step in your browser and try everything in a practice Discord. You don’t need to
-        know how to program.
+        Learn it step by step in your browser and try everything in a practice Discord. You don’t need to know how to
+        code.
       </p>
       <CourseStart />
       <ShownPage page="docs">
@@ -28,9 +28,8 @@ export default function Developers() {
       </ShownPage>
       <section id="ai">
         <h2>Connect your AI to our docs</h2>
-        <p>
-          Our docs server lets your AI tool read everything on these pages. It’s read-only, and you don’t need to log in.
-        </p>
+        <p>Our docs server lets your AI tool read everything on these pages. It’s read-only, and you don’t need to log
+        in.</p>
         <AiTools />
         <p>
           If your AI can’t connect to a docs server, give it <a href="/llms.txt">llms.txt</a> (a list of our docs) or{' '}
@@ -41,8 +40,8 @@ export default function Developers() {
       <section id="chapters">
         <h2>Work with Cinder’s source</h2>
         <p>
-          Already know TypeScript? These chapters are for people who have the source of Cinder on their computer. They
-          go from a first plugin to C++ helpers and a pull request.
+          These chapters are for people who know TypeScript and have Cinder’s source on their computer. They take you
+          from your first plugin to C++ helpers and a pull request.
         </p>
         <ol className="chapters" dangerouslySetInnerHTML={{ __html: content.chapters }} />
       </section>
@@ -50,7 +49,7 @@ export default function Developers() {
         <h2>One plugin, two clients</h2>
         <p>
           Many Vencord plugins need few changes. In this example, only the file path differs.{' '}
-          <a href="/dev-menus">More about ports</a>
+          <a href="/dev-menus">More about porting plugins</a>
         </p>
         <div className="editors">
           <div>
@@ -72,8 +71,8 @@ export default function Developers() {
       <section id="source">
         <h2>More in the repository</h2>
         <p>
-          These guides lie next to the code. Your plugin works, or you’d like to help with something else? Contributing
-          shows all the ways.
+          These guides are in the same repository as the code. If your plugin is ready, or you’d like to help in another
+          way, see Contributing.
         </p>
         <div className="dev-links">
           <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">

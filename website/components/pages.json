@@ -12,7 +12,7 @@
     "description": "How setting up Cinder, the plugin mod for Discord Phoenix, will work. Public installers aren’t available yet.",
     "picture": "og-install",
     "released": {
-      "description": "Get Cinder for Discord Phoenix on Windows 11 (x64): how to install it, update it, fix common problems and uninstall it again."
+      "description": "Get Cinder for Discord Phoenix on Windows 11 (x64): how to install it, update it, fix common problems and uninstall it."
     }
   },
   "/library": {
@@ -37,7 +37,7 @@
   },
   "/learn": {
     "title": "Make your first Discord plugin",
-    "description": "A free tutorial in your browser: make a Discord plugin for Cinder step by step. You can start without knowing how to program.",
+    "description": "A free tutorial in your browser: make a Discord plugin for Cinder step by step. You don’t need to know how to code to start.",
     "picture": "og-developers"
   },
   "/dev-first-plugin": {

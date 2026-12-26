@@ -48,7 +48,7 @@ export default function DocsMenu({ pages, current, sections }: Props) {
           ref={input}
           id="docs-search"
           type="search"
-          placeholder="Search, for example toast"
+          placeholder="Search, e.g. toast"
           autoComplete="off"
           spellCheck={false}
           value={words}
