@@ -419,6 +419,20 @@ if [ -n "${LD_PRELOAD:-}" ]; then
       plugin) [ -n "${CINDER_SAFE_MODE:-}" ] || kill -s SEGV $$ ;;   # a plugin that crashes on start
       exit3) exit 3 ;;
       sleep) exec sleep 30 ;;   # (one process, as Discord is for the launcher: a signal ends all of it)
+      quits) exec "$PY" -c '
+import os, signal, time
+said = open(os.environ["T"] + "/signals", "a", buffering=1)
+def told(sig, _):   # Discord saves for a moment, then ends. A second signal ends it at once.
+    said.write(signal.Signals(sig).name + "\\n")
+    if told.before: os._exit(9)
+    told.before = True
+    time.sleep(1)
+    said.write("saved\\n")
+    os._exit(0)
+told.before = False
+for sig in (signal.SIGTERM, signal.SIGHUP): signal.signal(sig, told)
+said.write("up\\n")
+time.sleep(30)' ;;
    esac
 fi
 exit 0
@@ -445,7 +459,7 @@ def shell_home(t):
             "phoenix": phoenix, "runtime": runtime, "desktop_id": "none"}
     launcher = linux.write_launcher(conf, root)
     env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "CINDER_DATA_DIR")}
-    env.update(T=t, HOME=t, PATH="/usr/bin:/bin")   # (no notify-send)
+    env.update(T=t, PY=sys.executable, HOME=t, PATH="/usr/bin:/bin")   # (no notify-send)
     return types.SimpleNamespace(root=root, launcher=launcher, env=env, t=t, key=linux.stamp(phoenix, runtime))
 
 
@@ -769,6 +783,32 @@ def test_shell_forwards_sigterm_and_keeps_the_count():
             time.sleep(0.5)   # (the launcher sets its traps right after it has started Discord)
         assert p.returncode == 128 + signal.SIGTERM
         assert state(s.root)["crashes"][s.key]["count"] == 1   # neither a crash nor a good run
+
+
+def test_shell_a_logout_tells_discord_once():
+    """At a logout, or when a terminal closes, every process gets the signal, often both. Discord drops what it hasn't saved at the
+    second one, so the launcher's own must not come on top. One for the launcher alone still reaches Discord."""
+    term, hup = signal.SIGTERM, signal.SIGHUP
+    for everybody, sent, want in ((True, (term,), ["SIGTERM"]), (True, (hup,), ["SIGHUP"]), (False, (term,), ["SIGTERM"]),
+                                  (False, (hup,), ["SIGHUP"]), (False, (term, hup, term), ["SIGTERM"])):
+        with tempfile.TemporaryDirectory() as t:
+            s = shell_home(t)
+            with open(os.path.join(t, "mode"), "w") as f:
+                f.write("quits")
+            signals = os.path.join(t, "signals")
+            said = list[str]()
+            with running(s) as p:
+                deadline = time.time() + 20
+                while said != ["up"] and time.time() < deadline:
+                    time.sleep(0.05)
+                    said = open(signals).read().split() if os.path.exists(signals) else []
+                assert said == ["up"], "Discord was not started within 20 s"
+                time.sleep(0.5)   # (the launcher sets its traps right after it has started Discord)
+                for sig in sent:
+                    (os.killpg if everybody else os.kill)(p.pid, sig)
+                    time.sleep(0.1)
+                p.wait(timeout=20)
+            assert open(signals).read().split() == ["up", *want, "saved"] and p.returncode == 0, (everybody, sent, open(signals).read())
 
 
 def test_shell_a_stock_marker_for_another_stamp_is_ignored():
