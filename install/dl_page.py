@@ -122,6 +122,8 @@ def older_manifests(folders, newest):
     key = lambda v: tuple(map(int, v.split(".")))  # noqa: E731
     found = {}
     for folder in folders:
+        if not os.path.isdir(folder):
+            fail(f"{folder}: there is no such folder. The first release at an address has no older ones: leave out --older")
         for v in os.listdir(folder):
             path = os.path.join(folder, v, "manifest.json")
             if VERSION_RE.fullmatch(v) and key(v) < key(newest["version"]) and os.path.isfile(path):
