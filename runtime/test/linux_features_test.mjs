@@ -35,6 +35,8 @@ check("every NativePatch was read", natives.filter(d => /\bNativePatch \w+\{/.te
         [...new Set(needs.flatMap(([ids]) => ids))].filter(f => !needs.some(([ids, fns]) => ids.includes(f) && FEATURE_SYMBOLS[f].every(s => fns.includes(s)))), []);
     ok("... with the hook on a formatted text's parts, without which core/inline_icons.cpp says no colours",
         /g_line_colours = ss == MH_OK;/.test(read("core/inline_icons.cpp")) && FEATURE_SYMBOLS["color.user"].includes("rich_text_glyph_runs"));
+    check("... and each function without which ui/ui_inject.cpp leaves the message box alone (test/messagebox_native_test.cpp tries them)",
+        [...read("test/messagebox_native_test.cpp").match(/kNeeded\[\] = \{([^}]*)\}/)[1].matchAll(/"(\w+)"/g)].map(m => m[1]).filter(n => !FEATURE_SYMBOLS["composer.text"].includes(n)), []);
     check("... and so does js/cinder.js", [...recorded].filter(f => !C.host.features().includes(f) && !f.startsWith("hook.")), []);
 }
 

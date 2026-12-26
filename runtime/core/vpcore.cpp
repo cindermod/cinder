@@ -677,7 +677,7 @@ static void record_features() {
     feature_is({"slot.serverList"}, ui_inject_site_on("rail_item"), {"ui_site_rail_item"});
     feature_is({"slot.account"}, ui_inject_site_on("account_panel"), {"user_panels_child_call"});
 #ifdef __linux__   // (no Entity::read to call there: the box's type is asked for, ui/ui_inject.cpp)
-    feature_is({"composer.text"}, ui_inject_can_write_draft(), {"ui_site_chatbar_gift", "rich_text_type_id", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
+    feature_is({"composer.text"}, ui_inject_can_write_draft(), {"ui_site_chatbar_gift", "rich_text_type_id", "ui_entity_map_get", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
 #else
     feature_is({"composer.text"}, ui_inject_can_write_draft(), {"ui_site_chatbar_gift", "entity_read_rich_text", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
 #endif
