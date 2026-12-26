@@ -1255,6 +1255,22 @@ def test_ninety_seconds_of_another_discord_prove_nothing_about_this_one():
         assert "it closes right after its start" in said_by(linux.status, h.root)
 
 
+def test_status_names_no_command_when_there_is_no_newer_discord():
+    with mock.patch.object(LD.time, "time", lambda: NOW):
+        for left in (2, -1):
+            with home(mode="auto", left=left) as h:
+                h.server.offer(OLD, fresh(OLD))
+                assert "get a new one" in said_by(linux.status, h.root)
+                h.look()
+                text = said_by(linux.status, h.root)
+                assert LD.NO_NEWER in text and "get a new one" not in text, text
+                assert "get a new one" not in said_by(linux.doctor, h.root)
+        with home(mode="auto") as h:                     # another reason: a try by hand can help
+            h.server.answer = b"rubbish"
+            h.look()
+            assert "get a new one" in said_by(linux.status, h.root)
+
+
 def test_status_says_that_it_crashes():
     with crashing() as h:
         text = said_by(linux.status, h.root)
