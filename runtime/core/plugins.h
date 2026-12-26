@@ -6,6 +6,7 @@
 // Each plugin lives in plugins/<name>/ with its definition in index.ts(x), as in Vencord; native
 // hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -100,12 +101,14 @@ PluginOption plugin_bool(const char* key, const char* description, bool def);
 // `cinder --status` read: yes when install() put a hook in. One that makes no hook at start says so with
 // cinder_feature_says, one that this platform has no code for with cinder_feature_none.
 // feature: another feature that this patch alone provides ("text.replyName").
+using NativeInstallFn = std::function<void()>;
 struct NativePatch {
     const char* plugin;
-    void (*install)();
+    NativeInstallFn install;
     bool portable;
     const char* feature;
-    NativePatch(const char* plugin, void (*install)(), bool portable = false, const char* feature = nullptr);
+    bool users = false;   // of a user plugin (core/user_native.h): Cinder's own of that name are left out then
+    NativePatch(const char* plugin, NativeInstallFn install, bool portable = false, const char* feature = nullptr);
 };
 // Runs every registered NativePatch's install() (only the portable ones when portable_only). Returns the
 // plugins whose native side waits for the checked build ("A, B"), "" when none does.
@@ -128,7 +131,7 @@ void cinder_plugin_set_arm64_off(const std::string& plugin, const char* why);
 // the arguments as a JSON array and returns JSON (null for undefined). It runs on the JS thread,
 // synchronously (a Vencord plugin's `await` on it still works):
 //     static NativeHelper clear{"MessageLogger", "clearHistory", clear_history};
-using NativeHelperFn = nlohmann::json (*)(const nlohmann::json& args);
+using NativeHelperFn = std::function<nlohmann::json(const nlohmann::json& args)>;
 // portable: the helper only uses Cinder's own state (no Phoenix offsets), so it runs on every
 // build and platform, not only where the native patches were installed.
 struct NativeHelper {
@@ -136,6 +139,7 @@ struct NativeHelper {
     const char* name;
     NativeHelperFn fn;
     bool portable;
+    bool users = false;   // as above
     NativeHelper(const char* plugin, const char* name, NativeHelperFn fn, bool portable = false);
 };
 const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name);

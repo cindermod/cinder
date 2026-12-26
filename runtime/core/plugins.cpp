@@ -26,13 +26,18 @@ static std::vector<const NativePatch*>& native_patches() {
     static std::vector<const NativePatch*> list;   // filled by static constructors, before vp_main
     return list;
 }
-NativePatch::NativePatch(const char* p, void (*i)(), bool portable, const char* feature)
-    : plugin(p), install(i), portable(portable), feature(feature) {
+NativePatch::NativePatch(const char* p, NativeInstallFn i, bool portable, const char* feature)
+    : plugin(p), install(std::move(i)), portable(portable), feature(feature) {
     native_patches().push_back(this);
 }
 static std::vector<const NativeHelper*>& native_helpers() {
     static std::vector<const NativeHelper*> list;   // filled by static constructors, before vp_main
     return list;
+}
+// The user's own plugin of this name brought its native side along, so Cinder's stays out.
+static bool replaced(const std::string& plugin) {
+    return std::any_of(native_patches().begin(), native_patches().end(), [&](const NativePatch* n) { return n->users && plugin == n->plugin; }) ||
+           std::any_of(native_helpers().begin(), native_helpers().end(), [&](const NativeHelper* h) { return h->users && plugin == h->plugin; });
 }
 static bool g_native_installed = false;
 static bool (*g_skip)(const char*) = nullptr;
@@ -41,7 +46,7 @@ std::string cinder_install_native_patches(bool portable_only) {
     std::string waiting;
     for (const NativePatch* n : native_patches()) {
         if (g_skip && g_skip(n->plugin)) continue;
-        if (!n->install) continue;
+        if (!n->install || (!n->users && replaced(n->plugin))) continue;
         const bool runs = n->portable || !portable_only;
         const std::string hook = std::string("hook.") + n->plugin;
         cinder_feature_try({hook.c_str(), n->feature}, [&] { if (runs) n->install(); });
@@ -61,18 +66,18 @@ std::string cinder_install_native_patches(bool portable_only) {
 bool cinder_native_helpers_ready() { return g_native_installed; }
 
 NativeHelper::NativeHelper(const char* p, const char* n, NativeHelperFn f, bool portable)
-    : plugin(p), name(n), fn(f), portable(portable) {
+    : plugin(p), name(n), fn(std::move(f)), portable(portable) {
     native_helpers().push_back(this);
 }
 const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name) {
     for (const NativeHelper* h : native_helpers())
-        if (plugin == h->plugin && name == h->name) return h;
+        if (plugin == h->plugin && name == h->name && (h->users || !replaced(plugin))) return h;
     return nullptr;
 }
 std::vector<std::string> cinder_native_helper_names(const std::string& plugin) {
     std::vector<std::string> names;
     for (const NativeHelper* h : native_helpers())
-        if (plugin == h->plugin) names.push_back(h->name);
+        if (plugin == h->plugin && (h->users || !replaced(plugin))) names.push_back(h->name);
     return names;
 }
 
