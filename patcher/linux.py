@@ -3274,8 +3274,16 @@ def update(root):
         if not is_cinders(root):   # (it could be another program's install.sh)
             sys.exit(f"cinder: nothing in {root} shows that it is Cinder's, so its install.sh was not started. {mark_advice(root)}")
         import linux_discord
-        if not linux_discord.instead(root, sys.modules[__name__]):
-            return 1
+        me = sys.modules[__name__]
+        try:
+            if not linux_discord.instead(root, me):
+                return 1
+            os.environ["CINDER_NOT_DISCORD"] = " ".join(linux_discord.leave_out(root, me))
+        except KeyboardInterrupt:
+            log("stopped; run this again to go on")
+            return 130
+        except Exception as e:   # noqa: BLE001  (a damaged discord.json, say: the update of Cinder comes all the same)
+            log(f"could not look after Discord first ({type(e).__name__}: {e})")
         with usual_sigpipe():
             os.execvp("sh", ["sh", one_line, "--update"])
     if not src or not os.path.isfile(script):

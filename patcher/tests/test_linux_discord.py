@@ -1400,6 +1400,64 @@ def test_the_command_does_it_before_install_sh():
             assert ran == (["instead", "--update"] if go_on else ["instead"])
 
 
+def test_cinder_update_does_not_put_the_crashing_one_back_in():
+    """It is often the build that the release names, and newer than the one that came back or in for it. install.sh hears which it is."""
+    with home(mode="auto", left=5) as h, mock.patch.object(LD.time, "time", lambda: NOW), mock.patch.object(LD, "tell", lambda *a: None):
+        assert LD.leave_out(h.root, linux) == []
+        by_hand(h, NEW)
+        assert [linux.exited(h.root, "k", 139, 2) for _ in range(2)][1] == linux.EXIT_RELAUNCH and h.here() == OLD
+        assert LD.leave_out(h.root, linux) == [NEW]
+        assert LD.leave_out(h.root, linux, now=NOW + 2.5 * DAY) == []                # (the old one ends soon: another try)
+        with mock.patch.object(linux, "patcher_hash", lambda: "another"):
+            assert LD.leave_out(h.root, linux) == []
+        st = h.state
+        st["refused"].update({"no version": st["refused"][NEW], "2.0.50": st["refused"][NEW], NEWER: {**st["refused"][NEW], "why": "another"}})
+        LD.save(h.root, st)
+        assert LD.leave_out(h.root, linux) == [NEW]
+    with crashing() as h:
+        h.compat(offers(h, OLDER))
+        assert instead(h)[0] and h.here() == OLDER and LD.leave_out(h.root, linux) == [NEW]
+
+
+def test_the_command_goes_on_with_a_damaged_state_and_ends_at_ctrl_c():
+    with crashing() as h:
+        h.put("data/install.sh", "")
+        h.put("data/.cinder-folder", "")
+        ran = []
+
+        def install_sh(_, args):
+            ran.append(os.environ.get("CINDER_NOT_DISCORD"))
+            raise SystemExit(0)
+
+        def update():
+            with mock.patch.object(linux.os, "execvp", install_sh), mock.patch.dict(os.environ), contextlib.suppress(SystemExit):
+                return linux.update(h.root)
+        h.compat(offers(h, OLDER))
+        with mock.patch.object(LD.LU, "check", side_effect=KeyboardInterrupt):
+            assert update() == 130 and not ran and h.here() == NEW
+        whole = h.state
+        for damage in ({"skip": {NEWER: {"end": "x"}}}, {"refused": {NEW: {"why": 1, "patcher": linux.patcher_hash()}, "2": 0}}, {"crashed": [1]}, {"trial": 5}):
+            U.write_json(LD.state_path(h.root), {**whole, **damage})
+            with mock.patch.object(LD, "refresh", lambda *a, **kw: 0), contextlib.redirect_stdout(io.StringIO()):
+                update()
+            assert len(ran) == 1, damage
+            ran.clear()
+        h.put("data/discord.json", '{"cut sh')
+        update()
+        os.remove(LD.state_path(h.root))
+        update()
+        assert ran == ["", ""]
+    with home(mode="auto", left=5) as h, mock.patch.object(LD.time, "time", lambda: NOW), mock.patch.object(LD, "tell", lambda *a: None):
+        by_hand(h, NEW)
+        for _ in range(2):
+            linux.exited(h.root, "k", 139, 2)
+        h.put("data/install.sh", "")
+        h.put("data/.cinder-folder", "")
+        ran = []
+        update()
+        assert ran == [NEW]
+
+
 def test_status_names_no_command_when_there_is_no_newer_discord():
     with mock.patch.object(LD.time, "time", lambda: NOW):
         for left in (2, -1):

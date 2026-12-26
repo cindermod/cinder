@@ -1245,6 +1245,18 @@ def instead(root, lx, opener=None, manifest=None, now=None, say=None):
     return True
 
 
+def leave_out(root, lx, now=None):
+    """The newer builds that `cinder --update` doesn't put in, for install.sh (crashed_here): they crashed with this Cinder, so the one
+    before came back. Once that one ends within WARN, another try is worth it."""
+    now = time.time() if now is None else now
+    st, binary, patcher = load(root), lx.load_conf(root).get("phoenix"), lx.patcher_hash()
+    folder, end = own_folder(root, lx, binary), end_of(binary, st) if binary else None
+    there = marker(folder) if folder else None
+    if not there or end and end - now <= WARN:
+        return []
+    return [v for v in st.get("refused") or {} if VERSION.fullmatch(v) and _version(v) > _version(there[0]) and refused(st, v, patcher, False) == CRASHED]
+
+
 def _point_at(root, lx, folder):
     """linux.json, install.conf and the launcher name the binary that is in folder now."""
     binary, conf, found = lx.phoenix_binary(folder), lx.load_conf(root), marker(folder)

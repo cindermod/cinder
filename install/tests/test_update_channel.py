@@ -114,6 +114,17 @@ def test_stable_is_looked_for_when_the_app_crashes_at_its_start(tmp_path):
     assert dated(tmp_path, 1, latest={"stable": "2.0.200"}, state_dir=str(state.parent))[0] == "Up to date"
 
 
+def test_a_build_that_crashed_is_not_put_in_again_by_the_same_cinder(tmp_path):
+    """`cinder --update` names it (CINDER_NOT_DISCORD, patcher/linux_discord.py leave_out)."""
+    same: typing.Dict[str, typing.Any] = {"installed_version": "0.9.0+new", "latest": {"stable": "2.0.200", "ptb": "2.0.300"}}
+    no: typing.Dict[str, typing.Any] = {"CINDER_NOT_DISCORD": "2.0.200 2.0.300"}
+    assert build(tmp_path, **same)[0] == "2.0.200 pinned" and build(tmp_path, **same, **no) == ("Up to date", ["stable"])
+    assert build(tmp_path, **same, CINDER_NOT_DISCORD="2.0.20 12.0.200")[0] == "2.0.200 pinned"
+    assert build(tmp_path, **no)[0] == "2.0.200 pinned"          # a newer Cinder tries it again
+    assert build(tmp_path, **same, phx_channel="ptb")[0] == "2.0.300 ptb"
+    assert build(tmp_path, **same, **no, phx_channel="ptb")[0] == "Up to date"
+
+
 @gnu_date
 def test_the_date_can_also_be_there_only_as_text(tmp_path):
     new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}, "late": " -dev.20270115080000.gc0d8104"}

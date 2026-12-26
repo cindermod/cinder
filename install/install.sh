@@ -3228,8 +3228,12 @@ pinned_newer() {
    p=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $3 }' "$man")
    pn_url=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $6 }' "$man")
    [ "$(url_channel "$pn_url")" = "$(own_channel)" ] || return 1
-   [ -n "$p" ] && [ -n "$phx_version" ] && [ "$p" != "$phx_version" ] && version_ge "$p" "$phx_version"
+   [ -n "$p" ] && [ -n "$phx_version" ] && [ "$p" != "$phx_version" ] && version_ge "$p" "$phx_version" && ! crashed_here "$p"
 }
+
+# crashed_here VERSION: that build crashed with this same Cinder, and the one that is in works for days yet (CINDER_NOT_DISCORD:
+# `cinder --update` sets it, patcher/linux_discord.py leave_out). A new Cinder may take it again.
+crashed_here() { [ -n "${same_cinder:-}" ] && case " ${CINDER_NOT_DISCORD:-} " in *" $1 "*) ;; *) false ;; esac; }
 
 # maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
 # --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
@@ -3247,11 +3251,11 @@ discord_crashes() { [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] &&
 # newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
 # newer than VERSION, else $keep.
 newest_offer() {
-   awk -F'|' -v own="$cp_own" -v cur="$1" -v keep="$keep" '
+   awk -F'|' -v own="$cp_own" -v cur="$1" -v keep="$keep" -v no=" ${same_cinder:+${CINDER_NOT_DISCORD:-}} " '
       function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
          for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
          return 1 }
-      $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
+      $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && !index(no, " " $2 " ") && (best == "" || ge($2, best)) { best = $2; line = NR }
       END { print (line ? line : keep) }' "$offers"
 }
 
