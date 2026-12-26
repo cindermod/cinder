@@ -20,7 +20,7 @@ Last updated: 2026-12-23
 
 ## Summary
 
-✅ 87 · 🧩 9 · ⚠️ 51 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
+✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
 
 202 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
@@ -231,7 +231,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | WebRichPresence (arRPC) | 🚫 | Client plugin for arRPC to enable RPC on Discord Web (experimental) | Web only |
 | WebScreenShare | 🚫 | Adds a screenshare options menu. Allows for changing resolution, framerate, encoding hints, and system audio settings. | Browser only |
 | WebScreenShareFixes | 🚫 | Removes 2500kbps bitrate cap on chromium and vesktop clients, enables stereo stream audio with a higher bitrate, raises the start bitrate of streams, uses hardware H264 encoding, fixes CPU usage growing endlessly while screensharing and prevents local audio playback during thumbnail generation. | Web only |
-| WhoReacted | ✅ | Renders the avatars of users who reacted to a message | Ported |
+| WhoReacted | ⚠️ | Renders the avatars of users who reacted to a message | "Who Reacted" in the message menu opens a window: a group per reaction with avatars and names, friends first (Phoenix has no slot next to a reaction). At most 100 people per reaction, as Vencord loads. Not checked live yet |
 | XSOverlay | ✅ | Forwards discord notifications to XSOverlay, for easy viewing in VR | WebSocket or UDP from native code; Discord's should-notify rebuilt from the stores (mutes, levels, mentions); not checked live yet |
 | YoutubeAdblock | 🚫 | Blocks ads in YouTube embeds | Merged into BetterYouTubeEmbeds; Electron webview |
 
@@ -241,7 +241,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 |---|:-:|---|
 | Windows (x64) | ✅ | Main platform: plugin statuses above are for Windows unless the note says otherwise |
 | macOS (arm64) | ⚠️ | Installer, gateway, REST, settings pages, chat bar buttons, decorations, message menu, toasts and notices work. Stubbed for now (`runtime/platform/mac/unported_mac.cpp`): themes, modals, reading or writing the message box draft, MessageClickActions' click position, menus opened by plugins, images inside text |
-| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events and rewrites, REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405), copying and web links through Phoenix's own functions, notifications and file dialogs through the desktop's (not checked live yet). Not yet: instant event delivery, plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
+| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events (from the first one on) and rewrites, REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405), copying and web links through Phoenix's own functions, notifications and file dialogs through the desktop's (not checked live yet). Not yet: instant event delivery, plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
 | Windows (arm64) | 🚧 | In progress. Patch maps from the mac arm64 finders and win arm64 locators (63 symbols on stable 2.0.101989, every required one) with ARM64 entry-loader and crash-reports-off edits, and a runtime that builds for ARM64 ([docs/building.md](docs/building.md)). Not yet: its hooks into Discord, the installer, a run on a device |
 | macOS (Intel x64) | ➖ | Planned. Not started |
 | Linux (arm64) | ➖ | Planned. Not started |
@@ -270,7 +270,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Cinder pages in Discord's settings | ✅ | "Cinder" row in User Settings (or Ctrl+Shift+F10): Cinder, Plugins, Themes |
 | Plugin settings | ✅ | Per-plugin settings modals from `definePluginSettings` |
 | Backup and Restore | ✅ | Export to a file; import a Cinder or a Vencord settings backup, which shows its changes first |
-| Settings footer | ✅ | "Cinder X.Y.Z (commit)" under Discord's build line, like Vencord's row |
+| Settings footer | ✅ | "Cinder X.Y.Z (commit)" and "Phoenix X.Y.Z" under Discord's build line, like Vencord's row |
 | Themes page on macOS | ⌛ | Needs another settings page source on macOS (only Cinder and Plugins are borrowed) |
 | Cloud settings sync | ➖ | Vencord's SettingsSync; nothing in Cinder yet |
 

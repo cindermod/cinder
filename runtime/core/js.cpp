@@ -64,7 +64,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/platform.h"
 #include "core/symbols.h"
 #ifdef __linux__
-#include <unistd.h>
+#include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
 #include "core/js_lock.h"
@@ -114,6 +114,7 @@ bool nav_menus_has(const char* menu);                              // ui/nav_men
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
+void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open));   // ui/native_page.cpp
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
@@ -595,6 +596,15 @@ JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = themes_defaults_json();
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
+// themeColor(name): the colour the theme on screen has for a CSS variable's name without "--" (0xRRGGBBAA), or null: no
+// such colour, or the theme isn't known. __cinder.themeChanged() follows on the JS thread when they are others.
+JSValue n_theme_color(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    static std::atomic<bool> listening{false};
+    if (!listening.exchange(true)) themes_on_colours([] { post([] { call_cinder("themeChanged", {}); }); });
+    uint32_t rgba = 0;
+    if (argc < 1 || !themes_colour(arg_str(ctx, argv[0]), &rgba)) return JS_NULL;
+    return JS_NewUint32(ctx, rgba);
+}
 JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2) return JS_NewInt32(ctx, -1);
     std::string plugin = arg_str(ctx, argv[0]);
@@ -617,8 +627,9 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     toast_show(arg_str(ctx, argv[0]), kind);
     return JS_TRUE;
 }
-// iconMarker(path, svg, rgba, size, tip): marker text that draws an icon inside text ("" if
-// unavailable); tip: the text of the Tooltip around it (shown when the icon is hovered: ui/tooltip.cpp).
+// iconMarker(path, svg, rgba, size, tip, theme): marker text that draws an icon inside text ("" if
+// unavailable); tip: the text of the Tooltip around it (shown when the icon is hovered: ui/tooltip.cpp);
+// theme: the name of the theme's colour it has instead of rgba (core/inline_icons.h).
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour, account) / noticeClear(id): Phoenix's notice bar (core/notice.cpp). account: the user id
 // (a text, "0" when it isn't known) of the only account that may see it; without it, whichever account is up.
@@ -808,7 +819,8 @@ JSValue n_icon_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     std::string m = inline_icon_marker(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size);
 #else
     std::string tip = argc > 4 && JS_IsString(argv[4]) ? arg_str(ctx, argv[4]) : std::string();
-    std::string m = inline_icon_marker_tip(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size, tip);
+    std::string theme = argc > 5 && JS_IsString(argv[5]) ? arg_str(ctx, argv[5]) : std::string();
+    std::string m = inline_icon_marker_tip(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size, tip, theme);
 #endif
     return JS_NewStringLen(ctx, m.data(), m.size());
 }
@@ -1170,12 +1182,12 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const char* arch = "unknown";
 #endif
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
-    std::string program;
 #ifdef __linux__   // there the symbol map's name for the build doesn't say the version
-    char at[4096];
-    if (const ssize_t n = readlink("/proc/self/exe", at, sizeof at); n > 0 && (size_t)n < sizeof at) program.assign(at, (size_t)n);
+    static const std::string version = phoenix_folder_version();
+#else
+    const std::string version = phoenix_version(cinder_build(), "");
 #endif
-    if (const std::string v = phoenix_version(cinder_build(), program); !v.empty()) s += ", \"clientVersion\": \"" + v + "\"";
+    if (!version.empty()) s += ", \"clientVersion\": \"" + version + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
     if (const auto features = cinder_features::states(); !features.empty()) {
@@ -1292,7 +1304,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
 #ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
         {"hoverEnd", n_hover_end, 0},
@@ -1310,6 +1322,7 @@ void install_native() {
         {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
+        {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, js_native(g_ctx, f.fn, f.name, f.len));
     JS_SetPropertyStr(g_ctx, global, "__native", n);
@@ -1610,6 +1623,11 @@ void register_plugins() {
             if (!res.empty()) click_actions_run_later(res);
         });
     });
+    // Somebody's window on Cinder's page was opened or closed (js/cinder/credits.js).
+    native_page_set_credit_listener([](size_t credit, uint64_t user, bool open) {
+        std::string i = std::to_string(credit), id = std::to_string(user);
+        post([i, id, open] { call_cinder("creditShown", {i, id, open ? "1" : ""}); });
+    });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });
@@ -1877,7 +1895,7 @@ static void js_off() {
 
 // From here a READY waits for the JS runtime and then for the plugins (cinder_js_init, cinder_js_start):
 // the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
-// fails to start.
+// fails to start. Other events are kept meanwhile (EarlyEvents).
 void cinder_js_expect() { g_startup.begin(); }
 bool cinder_js_starting() { return g_startup.running(); }
 bool cinder_js_wait_started(uint32_t ms) {
@@ -1935,7 +1953,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
@@ -1984,6 +2002,31 @@ bool cinder_js_preview_vencord(const std::string& text, bool from_file, const ch
     post([text = why.empty() ? text : std::string(), from_file, why] { call_cinder("previewVencordImport", {text, from_file ? "file" : "page", why}); });
     return true;
 }
+
+// Gateway events that come before the plugins have started. Which ones the plugins want isn't known yet, so each waits in the
+// JS queue (its thread starts after them), in order. READY and INITIAL_GUILD hold up what is behind them (js_lock_after_startup),
+// so this gets much only when that wait runs out, or when Discord's session is older than the hooks: then up to 64 MB of text (a
+// large account's READY is about 10), and later ones are left out, however small, so that what the plugins get has no gap in it.
+struct EarlyEvents {
+    static constexpr size_t kMaxBytes = 64u << 20;
+    std::mutex mu;
+    size_t kept = 0, bytes = 0, left_out = 0;
+    bool room(size_t len) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (left_out || len > kMaxBytes - bytes) { left_out++; return false; }
+        kept++;
+        bytes += len;
+        return true;
+    }
+    void told() {
+        std::lock_guard<std::mutex> lk(mu);
+        if (kept) vp_log("js: %zu gateway event(s), %zu bytes, came before the plugins had started; they get them now", kept, bytes);
+        if (!left_out) return;
+        vp_log("js: %zu gateway event(s) after those had no room: plugins lack them until the next session", left_out);
+        cinder_health("startup", "events", false, "more events than Cinder keeps came before the plugins had started");
+    }
+};
+static EarlyEvents g_early_events;
 
 // The hooks have gone in or not: what each plugin lacks here goes on its page, and one that can do nothing is off for
 // as long as this Discord runs. Its saved choice stays.
@@ -2107,6 +2150,7 @@ void cinder_js_start() {
     sync_plugins();
     g_startup.end();
     vp_log("js: plugins started in %llu ms", (unsigned long long)(plat::now_ms() - t0));
+    g_early_events.told();
     // Every JS plugin may patch the message menu (contextMenus.message or addContextMenuPatch): one patch for all of them.
     context_menu_add_message_patch("", js_message_menu, "js");
     plat::start_thread(1 << 20, js_thread);
@@ -2454,14 +2498,18 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 // been left half way through a change.
 bool cinder_js_after_fault() { return g_mu.abandon(); }
 
+static bool flux_wanted(const std::string& type) {
+    if (!g_flux_any) return false;
+    std::lock_guard<std::mutex> lk(g_flux_mu);
+    return wanted_locked(type, false);
+}
+
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
-    if (!g_flux_any) return;
-    {
-        std::lock_guard<std::mutex> lk(g_flux_mu);
-        bool wanted = false;
-        wanted = wanted_locked(type, false);
-        if (!wanted) return;
-    }
+    if (type.empty() || type == "(no t)") return;   // (HELLO, heartbeat answers: no event)
+    // starting: the plugins haven't all started, and one may ask for this type in its start(), so whether it is wanted is
+    // asked when its job runs (they have started by then), not now.
+    const bool starting = g_startup.running();
+    if (starting ? !g_early_events.room(len) : !flux_wanted(type)) return;
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
     if (std::string secret; type == "READY" && !token_guard::hide_ready(text.get(), &secret)) {
@@ -2473,14 +2521,15 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
         // job, which then hands the event to the plugins without feeding the stores again.
         static std::atomic<uint64_t> ids{0};
         std::string id = std::to_string(++ids);
-        js_post(jsq(), [type, text, id] { call_cinder("flux", {type, *text, id}); }, true,
-                [type, text, id] { call_cinder("feedEarly", {id, type, *text}); });
+        js_post(jsq(), [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("flux", {type, *text, id}); }, true,
+                [type, text, id, starting] { if (!starting || flux_wanted(type)) call_cinder("feedEarly", {id, type, *text}); });
         return;
     }
     // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
     // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
     // Each call has the budget the whole job had: a handler that ran before runs now.
-    js_post(jsq(), [type, text] {
+    js_post(jsq(), [type, text, starting] {
+        if (starting && !flux_wanted(type)) return;
         static std::atomic<unsigned> n_sliced{0};
         uint64_t t0 = plat::now_ms();
         unsigned calls = 0, yields = 0;
@@ -2801,10 +2850,11 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             late = true;
             std::string list;
             for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
-            if (list.empty()) list = "(the one starting then)";
+            if (!g_plugins_loaded.load(std::memory_order_acquire)) list = "all of them, still being loaded";
+            else if (list.empty()) list = "(the one starting then)";
             // (told once READY has the JS lock, or gave up on it: no plugin starts meanwhile)
-            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they see the next "
-                   "one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
+            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they still read it, but "
+                   "change only the next one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
             cinder_health("startup", type.c_str(), false, "went on before these plugins had started: " + list);
         };
         if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};

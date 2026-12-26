@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include "ui/modal_queue.h"
 
 static int g_checks = 0, g_failed = 0;
@@ -55,6 +56,18 @@ int main() {
     size_t requeued = 0;
     fnq.push_back({false, "k", [] {}});
     CHECK(!modal_cancel_waiting_opens(fnq, requeued, "k") && fnq.size() == 1);
+
+    // A modal that has gone is not reported closed while another of its key is open or waits to be.
+    struct Open { std::string key; };
+    std::unordered_map<int, Open> open{{1, {"credit:0"}}};
+    std::deque<Request> none, waits{{true, "credit:1", nullptr}}, closes{{false, "credit:2", nullptr}}, other{{true, "credit:2", [] {}}};
+    CHECK(modal_key_in_use(open, none, "credit:0"));
+    CHECK(modal_key_in_use(open, waits, "credit:1"));
+    CHECK(!modal_key_in_use(open, waits, "credit:2"));
+    CHECK(!modal_key_in_use(open, closes, "credit:2"));
+    CHECK(!modal_key_in_use(open, other, "credit:2"));
+    open.clear();
+    CHECK(!modal_key_in_use(open, none, "credit:0"));
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

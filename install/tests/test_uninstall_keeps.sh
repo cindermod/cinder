@@ -314,10 +314,10 @@ case="macOS, no record but the login item opens Cinder"; mac "$h"; [ $? != 0 ]; 
 # The installer's own files there, also those a run left that was cut short; names close to them are somebody's.
 left() { sh -c '. "$1"; os=macos home=$2 state_dir=$2/leftovers work=$3 purge= dry_run= verbose= log=$3/log; remove_installer_files' sh "$tmp/lib.sh" "$h" "$tmp/leftwork" >"$tmp/out" 2>&1; }
 s=$h/leftovers; mkdir -p "$s/app" "$s/install.sh.new" "$tmp/leftwork"
-for f in install.conf install.conf.new install.conf.tmp install.sh install.sh.tmp installer-undo.new; do echo x >"$s/$f"; done
-for f in install.conf.bak install.conf.new.bak install.sh.mine install.sh.tmp.mine installer-undo.mine; do echo mine >"$s/$f"; done
+for f in install.conf install.conf.new install.conf.tmp .install.conf.aB3xY9 install.sh install.sh.tmp .install.sh.aB3xY9 installer-undo.new; do echo x >"$s/$f"; done
+for f in install.conf.bak install.conf.new.bak install.sh.mine install.sh.tmp.mine installer-undo.mine .install.sh.my-own .install.conf.mine; do echo mine >"$s/$f"; done
 case="macOS, the installer's own files"; left; ok $? "$case: the step works"
-[ "$(LC_ALL=C; cd "$s" && echo *)" = "app install.conf.bak install.conf.new.bak install.sh.mine install.sh.new install.sh.tmp.mine installer-undo.mine" ]; ok $? "$case: they are gone, what is somebody's stays"
+[ "$(LC_ALL=C; cd "$s" && echo .i* *)" = ".install.conf.mine .install.sh.my-own app install.conf.bak install.conf.new.bak install.sh.mine install.sh.new install.sh.tmp.mine installer-undo.mine" ]; ok $? "$case: they are gone, what is somebody's stays"
 : >"$tmp/leftwork/undo.failed"; for f in install.conf install.conf.tmp install.sh install.sh.tmp; do echo x >"$s/$f"; done
 case="something could not be put back"; left
 [ -f "$s/install.conf" ] && [ -f "$s/install.sh" ] && [ ! -e "$s/install.conf.tmp" ] && [ ! -e "$s/install.sh.tmp" ]; ok $? "$case: what a second try needs stays"

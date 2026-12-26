@@ -265,6 +265,56 @@ std::vector<int> targets(const std::string& name) {
     return out;
 }
 
+// ------------------------------------------------------------------ the colours on screen, for plugins (themes.h)
+
+// More of Discord's CSS variables, only for reading (plugin_token): what a theme file can set stays in aliases(), and it
+// keeps saying that Phoenix has no colour for the others. Lines are drawn as those of Cinder's own page. The numbered
+// colours are the same in every theme of Discord's web client; here they are the colour that has their job.
+const std::unordered_map<std::string, const char*>& web_names() {
+    static const std::unordered_map<std::string, const char*> m = {
+        {"background-primary", "background-base-lower"},   // (chat-background, its first alias, is "dark"'s in "darker" too)
+        {"background-modifier-accent", "border-normal"},
+        {"background-nested-floating", "background-surface-highest"}, {"background-mentioned", "background-feedback-mod-warning"},
+        {"header-muted", "text-muted"}, {"text-primary", "text-default"}, {"text-secondary", "text-subtle"},
+        {"text-tertiary", "text-muted"}, {"text-low-contrast", "text-muted"}, {"icon-primary", "icon-default"},
+        {"icon-secondary", "icon-subtle"}, {"icon-tertiary", "icon-muted"}, {"border-faint", "border-subtle"},
+        {"input-border", "input-border-default"}, {"input-placeholder-text", "input-placeholder-text-default"},
+        {"brand", "control-primary-background-default"}, {"brand-500", "control-primary-background-default"},
+        {"brand-experiment", "control-primary-background-default"}, {"brand-560", "control-primary-background-hover"},
+        {"brand-experiment-560", "control-primary-background-hover"}, {"white-500", "white"},
+        {"button-filled-brand-background", "control-primary-background-default"},
+        {"button-filled-brand-text", "control-primary-text-default"},
+        {"button-secondary-background", "control-secondary-background-default"},
+        {"button-secondary-text", "control-secondary-text-default"},
+        {"button-positive-background", "control-connected-background-default"},
+        {"button-danger-background", "control-critical-primary-background-default"},
+        {"info-positive-foreground", "text-feedback-positive"}, {"info-warning-foreground", "text-feedback-warning"},
+        {"info-danger-foreground", "text-feedback-critical"}, {"info-help-foreground", "text-feedback-info"},
+        {"green-360", "status-positive"}, {"yellow-300", "status-warning"}, {"red-400", "status-danger"},
+        {"red-430", "status-danger"},
+        {"status-idle", "icon-status-idle"}, {"status-dnd", "icon-status-dnd"}, {"status-offline", "icon-status-offline"},
+        {"info-positive-background", "background-feedback-mod-positive"}, {"info-positive-text", "text-feedback-positive"},
+        {"info-warning-background", "background-feedback-mod-warning"}, {"info-warning-text", "text-feedback-warning"},
+        {"info-danger-background", "background-feedback-mod-critical"}, {"info-danger-text", "text-feedback-critical"},
+        {"info-help-background", "background-feedback-mod-info"}, {"info-help-text", "text-feedback-info"},
+        {"card-primary-bg", "card-background-default"}, {"text-link-low-saturation", "text-link"},
+    };
+    return m;
+}
+
+// The place of a variable's colour in the theme's table, or -1. Only once themes_init is done (g_ready): the names stay then.
+int plugin_token(const std::string& name) {
+    auto w = g_token_idx.count(name) ? web_names().end() : web_names().find(name);
+    std::vector<int> t = targets(w == web_names().end() ? name : w->second);
+    return t.empty() ? -1 : t[0];
+}
+
+std::atomic<bool> g_look{true};    // Discord made a theme, or Cinder wrote to one, since themes_look read it
+std::mutex g_seen_mu;              // its own: JS asks for colours, and must not wait for what g_mu is held for
+std::vector<uint32_t> g_seen;      // the table on screen, as read last (g_seen_mu)
+constexpr int kListeners = 4;
+std::atomic<void (*)()> g_listeners[kListeners];
+
 // ------------------------------------------------------------------ theme files
 
 std::string utf8(const std::wstring& w) {
@@ -551,6 +601,14 @@ void load_all() {
 
 // ------------------------------------------------------------------ writing tables
 
+// The handle that a handle leads to (only Linux builds are known to have such ones). On a fault it stays one without a table.
+void open_handle(uint64_t& tag, uint8_t*& p) {
+#ifdef __linux__
+    SEH_TRY { theme_table::follow(tag, p); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
+#else
+    (void)tag, (void)p;
+#endif
+}
 uint32_t* table_of(uint64_t tag, uint8_t* p) { return theme_table::at(tag, p, kTableOff); }
 
 uint32_t read_at(const uint32_t* t, size_t i) {
@@ -668,9 +726,13 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     if (!r) return r;
     int base = base_of_theme(theme);
     g_last_base = base;
-    g_screen = live_table(r[0], (uint8_t*)r[1]);
+    uint64_t tag = r[0];
+    uint8_t* p = (uint8_t*)r[1];
+    open_handle(tag, p);
+    g_screen = live_table(tag, p);
     patch_table(g_screen, base);
-    tell_colors(g_screen ? g_screen : r[0] ? table_of(r[0], (uint8_t*)r[1]) : nullptr);
+    tell_colors(g_screen ? g_screen : tag ? table_of(tag, p) : nullptr);
+    g_look = true;
     return r;
 }
 
@@ -680,10 +742,17 @@ uint8_t* current_handle(void* app, uint64_t& tag, uint8_t*& p) {
         uint8_t* theme = ((Current)g_fn[T_CURRENT])(app);
         tag = *(uint64_t*)(theme + 0x10);
         p = *(uint8_t**)(theme + 0x18);
+#ifdef __linux__
+        theme_table::follow(tag, p);
+#endif
         return theme;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
+}
+
+bool read_table(uint32_t* dst, const uint32_t* t, size_t n) {
+    SEH_TRY { memcpy(dst, t, n * 4); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool repaint(void* app) {
@@ -774,6 +843,43 @@ uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     return read_token(tag, p, (size_t)it->second, fallback);
 }
 
+void themes_look(void* app) {
+    if (!g_look.load(std::memory_order_relaxed) || !g_ready || !app) return;
+    static std::vector<uint32_t> now;   // UI thread only
+    {
+        std::lock_guard<std::mutex> lk(g_mu);   // nobody writes to the table meanwhile
+        g_look = false;
+        uint64_t tag = 0;
+        uint8_t* p = nullptr;
+        if (!tables_sure() || !current_handle(app, tag, p)) return;
+        const uint32_t* t = table_of(tag, p);
+        now.resize(g_tokens.size());
+        if (!t || !read_table(now.data(), t, now.size())) return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_seen_mu);
+        if (now == g_seen) return;
+        g_seen = now;
+    }
+    for (auto& f : g_listeners) if (void (*fn)() = f.load()) fn();
+}
+
+bool themes_colour(const std::string& name, uint32_t* rgba) {
+    if (!g_ready) return false;
+    const int i = plugin_token(name);
+    std::lock_guard<std::mutex> lk(g_seen_mu);
+    if (i < 0 || (size_t)i >= g_seen.size()) return false;
+    *rgba = g_seen[(size_t)i];
+    return true;
+}
+
+void themes_on_colours(void (*fn)()) {
+    for (auto& f : g_listeners) {
+        void (*none)() = nullptr;
+        if (f.load() == fn || f.compare_exchange_strong(none, fn)) return;
+    }
+}
+
 void themes_reload() {
     if (!g_ready) return;
     plat::start_thread(1 << 20, [] {
@@ -782,12 +888,15 @@ void themes_reload() {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_builtins_done) patch_builtins();
             for (auto& [t, p] : g_tables) patch_table(t, p.base);
+            g_look = true;
         }
         native_page_request_redraw();
     });
 }
 
 void themes_first_frame(void* app) {
+    // After the rest, which can write to the table. Linux looks before every frame too (ui/modal.cpp).
+    struct After { void* app; ~After() { themes_look(app); } } after{app};
     if (g_start.load(std::memory_order_relaxed) == S_DONE || !g_ready || !app) return;
     static ULONGLONG next = 0;   // UI thread only, as all of this
     if (g_start == S_LOOK) {
@@ -818,6 +927,7 @@ void themes_first_frame(void* app) {
         bool written = patch_table(g_screen, base);
         tell_colors(g_screen ? g_screen : tag ? t : nullptr);
         g_start = written && !g_over[base].empty() ? S_REPAINT : S_DONE;
+        g_look = true;
         if (!written) {
             vp_log("themes: start: Discord made its theme before the hook, and its colours can't be written");
             return;
@@ -856,8 +966,10 @@ void themes_apply(void* app) {
         } else {
             vp_log("themes: reading the current theme faulted");
         }
+        g_look = true;
     }
     if (!repaint(app)) vp_log("themes: repaint faulted");
+    themes_look(app);
     native_page_request_redraw();
     size_t n = 0;
     for (int b = 0; b < kBases; b++) n += g_over[b].size();
@@ -952,6 +1064,7 @@ int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::p
         if (g_builtins_done) patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);
         tell_colors(g_screen);
+        g_look = true;
     }
     bool ui = modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });
     native_page_request_redraw();

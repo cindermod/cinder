@@ -61,7 +61,7 @@ WIN = f"{ELEMENTS} ui_alloc_or_oom|rust_alloc #ui_style_box"           # flex an
 LINUX = f"{ELEMENTS} ui_flex ui_flex_col #ui_style_box {SIZES}"        # a missing size turns every element off
 MAC = f"{ELEMENTS} ui_flex ui_flex_col rust_alloc #ui_style_box"
 WIN_WIDGETS = f"{WIDGETS} ui_switch_row|ui_child_switch {SWITCH_TEXTS} ui_select_option_new {SIZES}"
-LINUX_WIDGETS = f"{WIDGETS} ui_switch_row ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
+LINUX_WIDGETS = f"{WIDGETS} ui_switch_row|ui_child_switch ui_switch_inner_label ui_switch_inner_description ui_select_option_new_str"
 MAC_WIDGETS = f"{WIDGETS} ui_switch_row ui_switch_inner_label ui_switch_inner_description ui_select_option_new {SIZES}"
 
 # {(platform, arch): {feature: needs}}: the systems that have a Cinder. No map of another one is looked at.
@@ -84,6 +84,9 @@ NEEDS = {
         "events": EVENTS,
     },
     ("linux", "x64"): {
+        # Discord's live connection, both ways, and the switch without which no hook goes in (core/vpcore.cpp session_hooks)
+        "base": "crash_reports_gate_branch gateway_utf8_got gateway_utf8_ret_a gateway_utf8_ret_b gateway_on_message gateway_decode_text "
+                "ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone",
         "settings": f"{ENTRY} settings_page_changed #settings_page_off #settings_prev_off #settings_category_table #settings_jump_table",
         "pages": f"{LINUX} {LINUX_WIDGETS}",
         "plugins": f"{LINUX_WIDGETS} {TEXT_FIELDS} #ui_field_set_value_vtable #ui_text_input_size",
@@ -125,7 +128,7 @@ TAKES = {
         "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
         "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
-    ("linux", "x64"): REQUEST_SIZES | WIDGET_SIZES,
+    ("linux", "x64"): REQUEST_SIZES | WIDGET_SIZES | {"ui_text_input_size": (0x310, 0x328)},
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
@@ -154,15 +157,19 @@ NICE = {
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
+    "look_avatar_new look_avatar_into_any look_pictures #look_avatar_size": "moving avatars and decorations: they stand still",
+    "look_name_new look_name_into_any #look_name_size": "Discord's fonts and effects on names: they have their colours only",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",
-    "#ui_element_id #ui_window_viewport #ui_scroll_handle scroll_handle_new": "long parts of pages don't scroll by themselves",
+    "#ui_element_id #ui_window_viewport": "long parts of pages don't scroll by themselves",
+    "#ui_scroll_handle scroll_handle_new": "scrollbars in Cinder's and plugins' windows",
     "#ui_button_variant #ui_button_scale #ui_button_icon": "buttons have text only, or one look",
     "#style_text_white_space #style_text_font_weight #style_text_font_size #style_text_color #style_padding #style_margin #style_size "
     "#style_max_size #style_min_size #style_background #style_corner_radii #style_justify_content #style_align_items #style_mouse_cursor "
     "#style_overflow #style_position #style_inset #style_cursor_pointing_hand #style_flex_grow #style_flex_shrink #style_flex_basis "
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
-    "settings_page_subnav": "on Linux, two of Discord's own entries show under Cinder's Themes page",
+    "settings_page_has_view": "Cinder's settings on Linux, but only where the staff pages are views of their own: other builds don't have it",
+    "settings_page_subnav": "two of Discord's own entries show under Cinder's Themes page",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":

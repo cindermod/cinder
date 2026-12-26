@@ -42,7 +42,7 @@ PARTS = (("runtime/js/", "js"), ("runtime/plugins/", "js sh native"), ("runtime/
 # Only text for people: nothing runs it. Tests that read one (docs/install.md, PROGRESS.md) are found by its name.
 PROSE = re.compile(r"\.(md|png|svg|txt|gif|ico)$|(^|/)(LICENSE|\.gitignore|\.gitattributes)$|\.github/(ISSUE_TEMPLATE|dependabot|pull_request)", re.I)
 # What the website is made from: a change there picks all of its tests, and it is built
-WEBSITE = re.compile(r"(website|runtime/plugins)/|(PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|install/compat\.json|runtime/ui/native_page\.cpp)$")
+WEBSITE = re.compile(r"(website|runtime/plugins|runtime/js|runtime/tools)/|(runtime/core/js\.cpp|PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|docs/writing-plugins\.md|install/compat\.json|runtime/ui/native_page\.cpp)$")
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
@@ -63,7 +63,7 @@ ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
 # Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
-SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap icon_after_update installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
+SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap icon_after_update inherited installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
           **{"install/tests/test_" + n + ".py": "unix" for n in "distros found_discord no_terminal ready_message real_wget update_channel".split()},
           "tools/test_own_cinder.py": "unix",
           **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
@@ -434,6 +434,12 @@ def slowest(said):
     return re.findall(r"^\d+\.\d+s (?:call|setup|teardown) .*", said, flags=re.M)[-5:]
 
 
+def cargo_counts(said):
+    """One line for all of cargo's test programs: each one prints its own, and the last (the examples in the comments) has none."""
+    counts = re.findall(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored", said, flags=re.M)
+    return "{} passed, {} failed, {} ignored".format(*(sum(map(int, c)) for c in zip(*counts))) if counts else ""
+
+
 def limit(what, minutes):
     """Minutes for this command."""
     return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
@@ -461,7 +467,7 @@ def run(picked, minutes, within=None):
             code, said = start(command, folder, min(limit(what, minutes) * 60, end - began))
             # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
             result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
-            last = (result or said.strip().splitlines() or [""])[-1][:120]
+            last = (cargo_counts(said) if kind == "cargo" else "") or (result or said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)

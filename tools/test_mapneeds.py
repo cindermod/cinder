@@ -21,7 +21,7 @@ SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
-                     "core/smolstr.cpp", "ui/modal.cpp"),
+                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
                        "platform/linux/ui_task.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
@@ -150,6 +150,15 @@ def test_the_values_are_the_runtimes_own():
         assert "if (rs < 0x20 || rs > 0x80 || rs % 8)" in src.read() and takes["text_run_size"] == range(0x20, 0x81, 8)
 
 
+def test_the_text_inputs_linux_takes(allow):
+    m = a_map(("linux", "x64"))
+    for size in (0x310, 0x328):                                                  # 0x328 since 2.0.102218
+        m["fields"]["ui_text_input_size"] = size
+        assert mn.missing(m) == {}
+    m["fields"]["ui_text_input_size"] = 0x320
+    assert set(mn.missing(m)) == {"plugins"}
+
+
 def test_the_list_is_in_order():
     for system, features in mn.NEEDS.items():
         features = {f: v for f, v in features.items() if f != "base"}
@@ -237,6 +246,18 @@ def test_one_of_two_ways_is_enough(allow):
     assert set(mn.missing(m)) == {"settings"}                                    # both, or neither
     m["fields"] |= {"settings_prev_off": 1}
     assert mn.missing(m) == {}
+
+
+def test_a_linux_build_without_the_switchs_row(allow):
+    # 2.0.102218: the runtime makes the row itself, with ui_child_switch
+    m = a_map(("linux", "x64"))
+    m["symbols"].pop("ui_switch_row", None)
+    m["symbols"]["ui_child_switch"] = {"rva": "0x1000", "head": "00" * 16}
+    assert mn.missing(m) == {}
+    m["symbols"]["ui_switch_row"] = m["symbols"].pop("ui_child_switch")
+    assert mn.missing(m) == {}
+    del m["symbols"]["ui_switch_row"]
+    assert set(mn.missing(m)) == {"pages", "plugins"}
 
 
 def test_the_values_of_a_request(allow):
@@ -644,6 +665,18 @@ def test_startcheck_a_good_start(platform):
     assert {k: v[0] for k, v in found.items()} == dict.fromkeys(startcheck.LINES[platform], "ready")
 
 
+def test_startcheck_on_linux_sees_the_hooks_that_come_before_everything_else():
+    hooked = ("hook gateway_utf8 @ +0x10: MH_OK (a GOT slot)", "hook ws_buffer_frame_a @ +0x10: MH_OK (queued)", "hook ws_buffer_frame_b @ +0x10: MH_OK (queued)",
+              "hooks: Discord's session is hooked before its main() runs, in 3 ms", "vpcore loaded: pid=1", "cinder: crash reports off (gate patched)")
+    start = "12:00:00.001 start: Cinder 1.0.0\n"
+    log = start + "".join(f"12:00:00.002 {x}\n" for x in hooked)
+    says = lambda text: (startcheck.check(text, "linux") or {})["gateway"][0]
+    assert says(log) == "ready"
+    assert says(log + start) == "no word"        # (the start before had them)
+    assert says(log + "12:00:01.000 gateway: READY MISSED: a made-up reason\n") == "off"
+    assert startcheck.check(log.replace("start: Cinder", "x"), "linux") is None
+
+
 def test_startcheck_names_a_part_that_discord_lost():
     whole, lost = "features: every part that Cinder has for this platform is in", "features: not in this version of Discord: text.typing"
     gone, silent = (startcheck.check(log, "linux") for log in (a_log("linux", {whole}, (lost,)), a_log("linux", {whole})))
@@ -687,7 +720,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway", "wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

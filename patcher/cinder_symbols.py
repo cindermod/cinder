@@ -85,7 +85,8 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
-        ("settings_page_subnav", "l", ""),             # the entries under a page in the sidebar, on newer builds
+        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
+        ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -103,7 +104,7 @@ GROUPS = [
         ("ui_child_any", "wlm", ""),
         ("ui_child_button", "wlm", ""),
         ("ui_child_text_input", "wlm", ""),
-        ("ui_child_switch", "wm", ""),                 # Windows: only where a build has no ui_switch_row
+        ("ui_child_switch", "wlm", ""),                # Windows, Linux: only where a build has no ui_switch_row
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
         ("ui_deferred_into_any", "wm", ""),
@@ -131,7 +132,14 @@ GROUPS = [
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
         ("ui_app_notify", "lm", ""),
-        ("scroll_handle_new", "l", ""),
+        ("scroll_handle_new", "wl", ""),
+    ]),
+    ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
+        ("look_avatar_new", "w", ""),
+        ("look_avatar_into_any", "w", ""),
+        ("look_pictures", "w", ""),
+        ("look_name_new", "w", ""),
+        ("look_name_into_any", "w", ""),
     ]),
     ("Modals and redraws: plugin modals, the frame hook (ui/modal.cpp, mac frame_mac.mm)", [
         ("modal_open", "wl", ""),
@@ -356,6 +364,8 @@ GROUPS = [
 # these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
 # (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
 LINUX_RUST_ONLY = (
+    "settings_page_has_view",
+    "ui_child_switch",
     "message_menu_entry_item",
     "message_menu_collect",
     "menu_user_build",

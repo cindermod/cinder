@@ -27,8 +27,21 @@ constexpr bool sidebar_asks(const void* const* fns, int n, const void* sidebar) 
     return false;
 }
 
+// Whether Discord's body dispatcher draws every borrowed page itself: each has a case of its own in its jump table.
+// Page 1's case draws nothing, because Discord draws that page somewhere else. On Canary 2.0.102220 the staff pages
+// share that case: Cinder's hook is never asked for them, and its rows would open Discord's internal pages.
+constexpr bool settings_pages_drawn(const int32_t* jump, const uint8_t* pages, int n) {
+    for (int i = 0; i < n; i++)
+        if (jump[pages[i]] == jump[1]) return false;
+    return true;
+}
+
 // borrowed: the page is one Cinder borrows; cinder_on: the category is Cinder's; for_sidebar:
 // asked by the sidebar's page list (sidebar_asks); real: Discord's own answer.
 constexpr bool settings_visible_answer(bool borrowed, bool cinder_on, bool for_sidebar, bool real) {
     return borrowed && cinder_on && for_sidebar ? true : real;
 }
+
+// Linux: Discord asks whether a page has a view of its own, and calls the dispatcher, where Cinder draws, only if not.
+// The answer to it. cinders: the page is Cinder's now; real: Discord's own answer.
+constexpr bool settings_view_answer(bool cinders, bool real) { return !cinders && real; }

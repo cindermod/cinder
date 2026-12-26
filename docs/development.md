@@ -154,7 +154,7 @@ if Phoenix changes it.
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
 | `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
-| `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
+| `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. It says if Discord starts with Cinder, and if not, why. |
 | `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
 | `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
 | `cinder --rescan` | Repeat the automatic scan. |
@@ -164,12 +164,19 @@ if Phoenix changes it.
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 | `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
+| `cinder --stock` | Start Discord without Cinder, this once. Quit Discord first. |
 
 ### Startup and recovery
 
 Cinder loads its shared library with `LD_PRELOAD` in the main process only. The launcher
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
+
+What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. The
+plugins are loaded and started after that, on a thread of Cinder's. The events that carry the account's data (`READY`,
+`INITIAL_GUILD`) wait 10 seconds for them, and on a very busy computer some more until the plugin that is starting then is
+done; others that come earlier are kept (up to 64 MB) and handed on in order. When these hooks can't go in, `cindercore.log`
+says that Discord's session is `NOT hooked`, the lines above it say why, and `cinder --status` names what is missing.
 
 A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
 seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the

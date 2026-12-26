@@ -30,6 +30,7 @@
 #include "core/symbols.h"
 #include "core/fetch.h"
 #include "ui/native_page.h"
+#include "ui/themes.h"
 #include <windows.h>
 #include "core/seh.h"
 #ifdef __linux__
@@ -70,6 +71,7 @@ struct Slot {
     std::string svg;    // markup, empty for one of Phoenix's assets
     float hsla[4];      // a == 0: the text's own colour
     float size;         // wanted size in px (0: fit the line)
+    std::string theme;  // the theme's colour it has ("text-muted"), or empty
 };
 Slot* g_slots[kSlots];
 std::atomic<int> g_count{0};
@@ -93,6 +95,10 @@ void rgb_to_hsla(uint32_t rgba, float out[4]) {
         h /= 6;
     }
     out[0] = h; out[1] = s; out[2] = l; out[3] = a;
+}
+void slot_colour(Slot& s, uint32_t rgba) {
+    if (rgba & 0xff) rgb_to_hsla(rgba, s.hsla);
+    else memset(s.hsla, 0, sizeof s.hsla);
 }
 
 bool smolstr(const uint8_t* s, const uint8_t** p, size_t* n) {
@@ -177,6 +183,7 @@ struct ImgSlot {
     image_policy::FetchState fetch;
     uint8_t* arc = nullptr;
     uint8_t* pixels = nullptr;
+    bool solid = false;   // nothing shows through its disc
 };
 ImgSlot g_imgs[kSlots];
 std::atomic<bool> g_have_images{false};
@@ -409,6 +416,18 @@ bool inline_pictures_on() { cinder_feature_none(); return g_paint_image != nullp
 bool inline_pictures_on() { return g_paint_image || (cinder_symbol_opt("paint_image"), false); }   // (names it for core/features.h)
 #endif
 
+namespace {
+// The theme's colours are others now (UI thread, as painting). An icon keeps its slot, and so its marker in the texts that
+// have it: only the slot's colour changes. A slot made meanwhile (g_mu) has the new colour already.
+void follow_theme() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (int i = 0, n = g_count.load(); i < n; i++) {
+        uint32_t rgba;
+        if (!g_slots[i]->theme.empty() && themes_colour(g_slots[i]->theme, &rgba)) slot_colour(*g_slots[i], rgba);
+    }
+}
+}  // namespace
+
 bool inline_icons_init(uint8_t* exe) {
     uint8_t* p = cinder_symbol_opt("paint_svg");
 #ifdef _WIN32
@@ -422,6 +441,7 @@ bool inline_icons_init(uint8_t* exe) {
     if (!g_text_paint_app) vp_log("inline icons: text paint has no App argument on this build, using the captured App");
 #endif
     g_paint = (PaintSvg)p;
+    themes_on_colours(&follow_theme);
     vp_log("inline icons: paint_svg %s", p ? "found" : "not found on this build, icons in text are left blank");
 #ifdef __linux__
     uint8_t* pi = nullptr;   // the map may have paint_image (platform/linux/grey_images.cpp), but there is no decoder yet
@@ -454,9 +474,9 @@ std::string inline_icon_marker(const std::string& path, const std::string& svg, 
 }
 
 std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
-                                   const std::string& tip) {
+                                   const std::string& tip, const std::string& theme) {
     if (!g_paint || (path.empty() && svg.empty())) return "";
-    std::string key = path + '\n' + svg + '\n' + std::to_string(rgba) + '\n' + std::to_string((int)(size * 4));
+    std::string key = path + '\n' + svg + '\n' + std::to_string(rgba) + '\n' + std::to_string((int)(size * 4)) + '\n' + theme;
     int slot = -1, tip_slot = -1;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -473,8 +493,10 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
             s->svg = svg;
             if (!path.empty()) s->path = path;
             else s->path = "cinder/svg/" + std::to_string(std::hash<std::string>{}(svg)) + ".svg";
-            if (rgba & 0xff) rgb_to_hsla(rgba, s->hsla);
-            else memset(s->hsla, 0, sizeof s->hsla);
+            s->theme = theme;
+            uint32_t now = rgba;
+            if (!theme.empty()) themes_colour(theme, &now);
+            slot_colour(*s, now);
             s->size = size;
             g_slots[n] = s;
             g_count.store(n + 1, std::memory_order_release);
@@ -862,9 +884,9 @@ namespace {
 
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
 // and builds the RenderImage. Worker thread.
-uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels) {
+uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t id, uint8_t*& pixels, bool& solid) {
 #ifndef _WIN32
-    (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
+    (void)solid; (void)bytes; (void)max_w; (void)max_h; (void)id; (void)pixels;
     return nullptr;   // no image decoder on Linux yet (Windows uses WIC)
 #else
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -929,6 +951,7 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         *(uint64_t*)(fm + 0x20) = 0x10d01;
         *(uint64_t*)(fm + 0x28) = 1ull << 32;
         pixels = px;
+        solid = image_policy::solid_disc(px, tw, th);
         arc = a;
     } while (false);
     if (cv) cv->Release();
@@ -981,13 +1004,15 @@ void start_downloads() {
         const uint32_t generation = next.generation;
         cinder_fetch_no_redirect("GET", next.url, {}, "", [slot, generation, mw, mh](FetchResult r) {
             uint8_t* pixels = nullptr;
+            bool solid = false;
             uint64_t id = (1ull << 40) + generation;
             auto* arc = r.status >= 200 && r.status < 300 && !r.body.empty()
-                ? decode_image(r.body, mw, mh, id, pixels) : nullptr;
+                ? decode_image(r.body, mw, mh, id, pixels, solid) : nullptr;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 auto& m = g_imgs[slot];   // loading slots cannot be evicted
                 m.pixels = pixels;
+                m.solid = solid;
                 m.arc = arc;
                 m.fetch.finish(arc != nullptr, r.status);
                 g_downloads.done();
@@ -1022,6 +1047,14 @@ bool inline_image_ready(const std::string& url, float w, float h, float radius) 
     const std::string key = image_key(url, w, h, radius);
     std::lock_guard<std::mutex> lk(g_mu);
     for (const auto& m : g_imgs) if (m.key == key) return m.arc != nullptr;
+    return false;
+}
+
+bool inline_image_solid(const std::string& url, float w, float h, float radius) {
+    if (!image_ok(url, w, h, radius)) return false;
+    const std::string key = image_key(url, w, h, radius);
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const auto& m : g_imgs) if (m.key == key) return m.arc && m.solid;
     return false;
 }
 
