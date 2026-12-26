@@ -261,7 +261,7 @@ void report_rejections() {
 void run_jobs(bool report = true) {
     JSContext* c;
     for (int i = 0; i < 10000; i++) {
-        int r = JS_ExecutePendingJob(g_rt, &c);
+        int r = js_inside(g_mu, [&] { return JS_ExecutePendingJob(g_rt, &c); });
         if (r == 0) break;
         if (r < 0) log_exception("promise job");
     }
@@ -340,6 +340,7 @@ bool js_yield_between() {
 }
 
 int interrupt_handler(JSRuntime*, void*) {
+    if (g_mu.dead()) return 1;   // a fault below this very call: what is still running ends
     if (!g_deadline.over()) return 0;
     g_interrupted = true;
     return 1;
@@ -358,7 +359,7 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
     JSValue f = JS_IsUndefined(own) ? JS_GetPropertyStr(g_ctx, cinder, fn) : JS_DupValue(g_ctx, own);
     std::vector<JSValue> argv;
     for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
-    JSValue r = JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data());
+    JSValue r = js_inside(g_mu, [&] { return JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data()); });
     std::string out;
     if (JS_IsException(r)) {
         log_exception(fn);
@@ -384,7 +385,7 @@ void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, co
     std::vector<JSValue> argv;
     for (const std::string& a : args) argv.push_back(JS_NewStringLen(g_ctx, a.data(), a.size()));
     argv.push_back(JS_NewArrayBufferCopy(g_ctx, (const uint8_t*)bytes.data(), bytes.size()));
-    JSValue r = JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data());
+    JSValue r = js_inside(g_mu, [&] { return JS_Call(g_ctx, f, cinder, (int)argv.size(), argv.data()); });
     if (JS_IsException(r)) log_exception(fn);
     for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
     JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
@@ -398,7 +399,7 @@ void after_interrupt() {
     JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
     JSValue f = JS_IsObject(cinder) ? JS_GetPropertyStr(g_ctx, cinder, "afterInterrupt") : JS_UNDEFINED;
     if (JS_IsFunction(g_ctx, f)) {
-        JSValue r = JS_Call(g_ctx, f, cinder, 0, nullptr);
+        JSValue r = js_inside(g_mu, [&] { return JS_Call(g_ctx, f, cinder, 0, nullptr); });
         if (JS_IsException(r)) log_exception("afterInterrupt");
         JS_FreeValue(g_ctx, r);
         vp_log("js: a call was cut off by its time budget; the owner and busy plugins are reset");
@@ -1386,7 +1387,7 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
 // the JS lock. False too once a fault has stopped JS.
 bool eval_entry(const std::string& name, const std::string& src) {
     if (g_mu.dead()) return false;
-    JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
+    JSValue v = js_inside(g_mu, [&] { return JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE); });
     if (JS_IsException(v)) { log_exception(name.c_str(), true); return false; }
     run_jobs(false);
     forget_rejection(v);   // a module that failed to load is logged below, under its name
@@ -1914,8 +1915,18 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     return ok;
 }
 
+#ifdef __linux__
+int cinder_guard_depth();                       // platform/linux/win32.cpp (its windows.h stays out of this file)
+void cinder_guard_on_stop(void (*fn)(int depth));
+#endif
 static bool js_init(const std::filesystem::path& user_dir) {
     g_user_dir = user_dir;
+#ifdef __linux__
+    // A fault in any guarded block gives back the JS lock taken inside it (the callers of cinder_js_after_fault
+    // are the two blocks known to enter JS; here it is every one).
+    js_guard_depth = &cinder_guard_depth;
+    cinder_guard_on_stop([](int depth) { g_mu.abandon_inside(depth); });
+#endif
     g_rt = JS_NewRuntime();
     if (!g_rt) return false;
     JS_SetMaxStackSize(g_rt, 256 * 1024);
@@ -1945,7 +1956,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
         std::string core;
         if (!source_of("js/cinder.js", core)) vp_log("js: cinder.js missing from the bundle");
         else {
-            JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
+            JSValue r = js_inside(g_mu, [&] { return JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL); });
             if (JS_IsException(r)) log_exception("js/cinder.js");
             else { core_ok = true; g_error_log.core_ran(g_ctx); }
             JS_FreeValue(g_ctx, r);

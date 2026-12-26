@@ -13,6 +13,7 @@ mkdir "$out.lib"
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -shared -fPIC test/fake_libcurl.cpp -o "$out.lib/libcurl.so.4" -ldl
 # A server on a free port: /redirect answers 302 to /final, /final answers "final". /slow takes and gives
 # everything, a bit at a time for 4 seconds; /stuck stops in the middle of its answer.
+# PUT answers the length and type the request gave.
 port_file=$out.port
 python3 -I -c '
 import http.server, os, sys, time
@@ -41,6 +42,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Length", str(len(str(size)))); self.end_headers()
         self.wfile.write(str(size).encode())
     def do_HEAD(self): self.reply(False)
+    def do_PUT(self):
+        said = "%s %s" % (self.headers["Content-Length"], self.headers["Content-Type"])
+        self.send_response(200); self.send_header("Content-Length", str(len(said))); self.end_headers(); self.wfile.write(said.encode())
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 with open(sys.argv[1] + ".new", "w") as f: f.write(str(s.server_address[1]))
 os.rename(sys.argv[1] + ".new", sys.argv[1])   # never seen half written
