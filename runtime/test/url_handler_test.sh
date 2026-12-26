@@ -10,4 +10,4 @@ trap 'rm -rf "$out"' EXIT
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
     -I. -Ithird_party/json -Iplatform/linux/include \
     test/url_handler_test.cpp platform/linux/os.cpp platform/linux/win32.cpp -o "$out/test" -ldl
-"$out/test" "$out/data"
+"$out/test" "$out/Jörg日本"

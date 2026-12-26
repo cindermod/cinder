@@ -175,12 +175,16 @@ for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
         [["at, strlen(at), line, len"], ["g_log_fd, text, n"], false]);
 }
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
-for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(dir.wstring()"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {
+for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(cinder_wide(dir.native())"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {
     const s = source(f);
     ok(`${f}: the log is opened after ${only}`, s.includes(only) && s.indexOf(open) > s.indexOf(only));
 }
+const USER_ERROR = /\nstd::string user_error\(\) \{[^]*?\n\}\n/;
 check("only one place writes an error of JavaScript, and not what it says", [/JSValue e = JS_GetException\(g_ctx\);[^}]*g_error_log\.line\(g_ctx, e, loading\);[^}]*vp_log\("js: %s: %s", where, line\.c_str\(\)\);/.test(source("core/js.cpp")),
-    /cinder_js_error\(field\(ctx, e, "name"\), field\(ctx, e, "stack"\), ours_\)/.test(source("core/error_log.h")), /"message"/.test(source("core/js.cpp") + source("core/error_log.h"))], [true, true, false]);
+    /cinder_js_error\(field\(ctx, e, "name"\), field\(ctx, e, "stack"\), ours_\)/.test(source("core/error_log.h")), /"message"/.test(source("core/js.cpp").replace(USER_ERROR, "") + source("core/error_log.h"))], [true, true, false]);
+// The error's own words are read in one place only, for the page of the user's own plugin. They never get into the log.
+check("the words of a user plugin's error go to its page, not into the log", [(source("core/js.cpp").match(USER_ERROR) ?? [""])[0].includes('field("message")'), /vp_log/.test((source("core/js.cpp").match(USER_ERROR) ?? [""])[0]),
+    [...(source("core/js.cpp") + source("core/user_plugins.h")).matchAll(/\bvp_log\([^;]*\b(?:problem|r\.error|user_error)\b[^;]*;/g)].map(m => m[0])], [true, false, []]);
 // Every log is opened in one place, which looks at what is there (core/log_file.h).
 check("nobody opens a log another way", files.filter(f => f !== "core/log_file.h" && /(\b_?w?fs?open|\bofstream \w*)\s*\([^;\n]*\.log\b/i.test(source(f))), []);
 ok("the debug commands say that the log isn't to be shared", /DON'T SHARE THIS LOG/.test(source(DEBUG)) && /DON'T SHARE THIS LOG/.test(source("core/probe.cpp")));

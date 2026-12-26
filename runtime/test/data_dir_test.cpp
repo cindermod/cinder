@@ -97,6 +97,11 @@ int main(int argc, char** argv) {
     check("so is one it would be below", plat::normal_data_dir(file / "Cinder").empty());
     check("and a root or a relative folder", plat::normal_data_dir(L"C:\\").empty() && plat::normal_data_dir(L"data").empty());
     fs::remove(usual);
+#else
+    const fs::path letters = t / "J\xc3\xb6rg \xe6\x97\xa5\xe6\x9c\xac", bytes = t / "J\xf6rg";
+    check("letters outside ASCII are used as they are", given(letters) == letters && is_empty_folder(letters));
+    check("a name that isn't UTF-8 is refused before it is made", given(bytes).empty() && !fs::exists(bytes));
+    fs::remove(letters);
 #endif
     for (const char* relative : {"data", "./data", "../data"})
         for (const fs::path& at : {one, two}) {
@@ -150,6 +155,8 @@ int main(int argc, char** argv) {
     why(one, "other users can open it");
     fs::permissions(one, fs::perms::owner_all);
     check("closed again it is used", given(one) == one);
+    const std::string said = given(t / "J\xf6rg").empty() ? plat::data_dir_problem() : "";
+    check("the reason for a name that isn't UTF-8 is UTF-8", said.ends_with("J\xef\xbf\xbdrg: its path has to be in UTF-8."));
     fs::remove_all(t);
 #endif
     if (failed) printf("%d failed\n", failed);

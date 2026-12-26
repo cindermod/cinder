@@ -639,7 +639,7 @@ std::filesystem::path log_path() {
     return {};   // macOS logs elsewhere (cinder.log) and has no viewer (no modals there yet)
 #else
     std::wstring d = native_page_cinder_dir();
-    return d.empty() ? std::filesystem::path() : std::filesystem::path(d) / "cindercore.log";
+    return d.empty() ? std::filesystem::path() : std::filesystem::path(wpath(d)) / "cindercore.log";
 #endif
 }
 
@@ -1002,7 +1002,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (opt_of(a) == 1) dir += L"\\userplugins";
         if (opt_of(a) == 2) dir = themes_dir();
         const bool folder = opt_of(a) != 3;
-        if (!folder) dir = log_path().wstring();
+        if (!folder) dir += L"\\cindercore.log";
         // Off the UI thread: the disk and Explorer can take a moment to answer.
         plat::start_thread(256 << 10, [dir, folder] {
             if (folder) CreateDirectoryW(dir.c_str(), nullptr);
@@ -2192,10 +2192,8 @@ std::string path_text(const std::filesystem::path& p) {
     std::string out(n > 0 ? n : 0, '\0');
     if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), out.data(), n, nullptr, nullptr);
     return out;
-#elif defined(__APPLE__)
-    return p.string();
 #else
-    return cinder_utf8(p.wstring());
+    return p.string();
 #endif
 }
 

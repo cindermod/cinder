@@ -116,6 +116,22 @@ def rows(state, checked):
 
 # ------------------------------------------------------------------ the two lists
 
+# What libcef.so, Discord's web engine, is linked with (readelf -d, builds 2.0.101989 and 2.0.102204) and no row of LIBS names,
+# because a package of another row depends on it on Debian, Ubuntu, Fedora, Arch and openSUSE, or every system has it (glibc, udev).
+COMES_ALONG = {"libasound.so.2", "libatk-1.0.so.0", "libatspi.so.0", "libdbus-1.so.3", "libexpat.so.1", "libgio-2.0.so.0", "libglib-2.0.so.0",
+               "libgobject-2.0.so.0", "libnssutil3.so", "libsmime3.so", "libudev.so.1", "libX11.so.6", "libxcb.so.1", "libXext.so.6"}
+WEB_ENGINE = {"libatk-bridge-2.0.so.0", "libcairo.so.2", "libcups.so.2", "libgbm.so.1", "libnspr4.so", "libnss3.so", "libpango-1.0.so.0",
+              "libXcomposite.so.1", "libXdamage.so.1", "libXfixes.so.3", "libXrandr.so.2", "libxkbcommon.so.0"} | COMES_ALONG
+
+
+def test_what_the_web_engine_needs_is_looked_for(system):
+    assert WEB_ENGINE - COMES_ALONG <= set(LIBRARIES) and not COMES_ALONG & set(LIBRARIES)
+    system.libs([n for n in LIBRARIES if n not in ("libcairo.so.2", "libXrandr.so.2")])
+    assert system.missing() == (["cairo", "xrandr"], [])
+    for pm, names in {"apt": "libcairo2 libxrandr2", "dnf": "cairo libXrandr", "pacman": "cairo libxrandr", "zypper": "libcairo2 libXrandr2"}.items():
+        assert system.sh(f"pkg_names {pm} cairo xrandr")[1].startswith(names), pm
+
+
 def test_the_installer_and_the_doctor_have_one_list(system):
     out = system.sh("discord_libs; echo \"$PHOENIX_GLIBC $PHOENIX_LOADER\"")[1].splitlines()
     assert [tuple(line.split("|")) for line in out[:len(ln.LIBS)]] == list(ln.LIBS)

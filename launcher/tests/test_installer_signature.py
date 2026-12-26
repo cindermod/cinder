@@ -191,6 +191,39 @@ def test_install_sh_knows_an_old_ssh_keygen(tmp_path, says, fits):
     assert r.stdout.split() == ["fits" if fits else "old"], r.stderr
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="about Linux")
+def test_install_sh_gets_python_first_when_nothing_can_check(tmp_path):
+    """No python3 and no ssh-keygen: the needed packages come first. The signature is checked all the same."""
+    def run(more, name="a"):
+        home = tmp_path / name
+        (home / "work").mkdir(parents=True)
+        (home / "run.sh").write_text(SH.rstrip("\n").rsplit("\n", 1)[0] + """
+os=linux action=install home=$HOME work=$HOME/work log=$HOME/work/log state_dir=$HOME/none dry_run= verbose= yes=1 gui= win= tty_out= net_by=
+prev_phoenix= phoenix_arg= c_bad= c_reset= c_ok= c_bold= g_bad=x g_ok=+ CINDER_BASE_URL=https://x.example py= keygen=
+: >"$log"
+need() { case $1 in python3) [ -n "$py" ] ;; brotli | node) false ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+python3() { case $* in *"import brotli"*) false ;; esac; }
+can_ssh_verify() { [ -n "$keygen" ]; }
+pkg_mgr() { echo apt; }
+fixed_system() { :; }
+banner() { :; }
+discord_can_run() { :; }
+can_sudo() { [ -n "$sudo" ]; }
+run_sudo() { echo "RUN $1"; py=1; }
+load_manifest() { echo LIST; verify_manifest; }
+verify_manifest() { echo "CHECKED by ${py:+python}${keygen:+ssh}"; exit 0; }
+""" + more + "\ndo_install\n", encoding="utf-8", newline="\n")
+        r = subprocess.run(["sh", "run.sh"], cwd=home, env={"HOME": str(home), "PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=60)
+        return " ".join((r.stdout + r.stderr).split())
+    assert "x Cinder needs: python3 brotli. Install it with: sudo apt install python3 brotli then run this installer again." in run("sudo=")
+    assert "LIST" not in run("sudo=", "b")
+    said = run("sudo=1", "c")
+    assert said.index("Cinder needs python3 brotli.") < said.index("RUN apt-get install -y python3 brotli") < said.index("LIST CHECKED by python"), said
+    assert "Cinder needs: python3. Install it" in run("sudo= prev_phoenix=/x/discord", "d")
+    assert run("sudo= py=1", "e") == "LIST CHECKED by python"
+    assert run("sudo= keygen=1", "f") == "LIST CHECKED by ssh"       # (python3 is asked for later, with what else is missing)
+
+
 RUN_PS = r"""param([string]$Folder)
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 . (Join-Path $Folder 'functions.ps1')

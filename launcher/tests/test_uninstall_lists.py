@@ -579,7 +579,7 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))
     assert runtime >= puts | {"settings.json", "core.lock", "msglog.jsonl"} and puts >= {"discord-request.json", "update-request.json", "datastore.json", "health.json"}
     assert 'path.wstring() + L".tmp"' in (ROOT / "runtime/core/platform_win.cpp").read_text(encoding="utf-8")
-    not_written = {"linux.json", "install.sh", "index.js", "blocked.json"}   # Linux's, a plugin's, and one that is only read
+    not_written = {"linux.json", "install.sh", "blocked.json"}   # Linux's, and one that is only read
     assert not_written <= runtime - puts
     names |= runtime - not_written | {n + ".tmp" for n in puts}
     assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix"]   # files of the user's, and Discord's copy

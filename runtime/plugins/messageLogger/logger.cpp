@@ -279,7 +279,7 @@ void emit(const json& rec) {
         fclose(out);
         if (size < g_log_limit) return;
         std::filesystem::path old = path;
-        old += L".old";
+        old += ".old";
         std::error_code ec;   // it can't be moved (open elsewhere on Windows): the next record tries again
         std::filesystem::rename(path, old, ec);
     });

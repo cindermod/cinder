@@ -16,6 +16,7 @@
 
 #include "core/log.h"
 #include "core/no_throw.h"
+#include "core/utf8_text.h"
 
 namespace plat {
 
@@ -34,7 +35,7 @@ static std::string& problem() { static std::string* s = new std::string; return 
 std::string data_dir_problem() { std::lock_guard<std::mutex> lk(g_problem_mu); return problem(); }
 static fs::path refuse(const fs::path& d, const std::string& why) {
     std::lock_guard<std::mutex> lk(g_problem_mu);
-    problem() = "Cinder can't use its data folder " + d.string() + ": " + why;
+    problem() = "Cinder can't use its data folder " + utf8_repair(d.string()) + ": " + why;   // (a notification has to be UTF-8)
     return {};
 }
 fs::path data_dir() {
@@ -44,6 +45,9 @@ fs::path data_dir() {
     const char* o = getenv("CINDER_DATA_DIR");
     fs::path d = o && *o ? fs::path(o) : standard;
     if (!safe_base(d)) return refuse(d, "it has to be the full path of a folder below the root.");   // (empty, relative or a root: before anything is made)
+    // Any bytes can be a name here. Cinder also keeps this one as wide text (themes, the log), which would lead to another
+    // folder. patcher/linux.py's not_utf8 agrees.
+    if (utf8_repair(d.native()) != d.native()) return refuse(d, "its path has to be in UTF-8.");
     // Without a slash at the end: with one, the folder counts as its own parent below (made for everybody to look into),
     // and a link as what it leads to.
     std::string name = d.native();

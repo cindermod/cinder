@@ -54,7 +54,11 @@ The second line creates the plugin and a test for it. The chapter on [your first
 
 ### Libraries from npm
 
-A built-in plugin can import a library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`. For a user plugin, put the library's file beside `index.tsx`: `import … from "gifenc"` finds `gifenc.js` or `gifenc\index.js` in the plugin's own folder. It has to be the version with `import` and `export` (ES module), often called `.esm.js` or `.mjs`. The build looks there first too, so the code is the same in both places.
+A built-in plugin can import a library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`.
+
+For a user plugin, put the library's file beside `index.tsx`. Then `import … from "gifenc"` finds `gifenc.js` or `gifenc\index.js` in the plugin's own folder. The build looks there first too, so the code is the same in both places.
+
+It has to be the version with `import` and `export` (ES module). Its file name often ends in `.esm.js` or `.mjs`.
 
 ## Reload while Discord runs
 
