@@ -250,8 +250,8 @@ unpack)    # Python is there, brotli isn't, and nothing is installed or download
       silent venv "it asks for nothing else"
    fi ;;
 
-elsewhere) # started in a virtual environment, for a folder with a space in its path, when Discord opened at login already
-   default=$data data="$HOME/my disk/cinder" login=$HOME/.config/autostart/com.discord.libdiscord.desktop
+elsewhere) # started in a virtual environment, for a folder with a space and letters outside ASCII in its path, when Discord opened at login already
+   default=$data data="$HOME/my disk/Jörg 日本/cinder" login=$HOME/.config/autostart/com.discord.libdiscord.desktop
    at_login() { rm -f "$HOME/discord-was-started"; try timeout 180 sh -c "$(sed -n 's/^Exec=//p' "$login")"; is "$(cat "$HOME/discord-was-started" 2>/dev/null)" "$1 Cinder" "Discord opened at login"; }
    rm -rf "$default"       # (the log of the step before)
    mkdir -p "${login%/*}"

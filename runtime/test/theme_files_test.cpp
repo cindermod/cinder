@@ -47,9 +47,9 @@ static int g_checks = 0, g_failed = 0;
 int main() {
     char made[] = "/tmp/cinder-theme-files-test.XXXXXX";
     if (!mkdtemp(made)) return 2;
-    const fs::path root = made, dir = root / "themes";
-    fs::create_directory(dir);
-    g_dir = root.wstring();
+    const fs::path root = fs::path(made) / "J\xc3\xb6rg \xe6\x97\xa5\xe6\x9c\xac", dir = root / "themes";   // (letters outside ASCII and Latin-1)
+    fs::create_directories(dir);
+    g_dir = cinder_wide(root.native());
     g_tokens = {"chat-background", "text-default"};
     g_dark = {0x111111ff, 0xeeeeeeff};
     for (size_t i = 0; i < g_tokens.size(); i++) g_token_idx[g_tokens[i]] = (int)i;
@@ -57,6 +57,7 @@ int main() {
 
     put("good.json", "\xEF\xBB\xBF{\"name\": \"Good\", /* a comment */ \"base\": \"dark\", \"colors\": {\"text-default\": \"#102030\"}}");
     put("good.css", "/**\n * @name Good CSS\n */\n:root { --text-default: rgb(1, 2, 3); }");
+    put("K\xc3\xb6ln \xe4\xb8\xad.css", ":root { --text-default: #fff; }");
     put("id is a number.json", R"({"id": 5, "base": ["dark"], "name": 7, "colors": {"text-default": "#fff", "chat-background": 3}})");
     put("types.json", R"({"themes": [null, 3, "a", [], {"colors": []}, {"base": {}, "colors": {"text-default": null}}]})");
     put("list.json", "[1, 2]");
@@ -89,10 +90,11 @@ int main() {
         return false;
     };
     for (const auto& [file, t] : by) printf("%s: %d colours%s%s\n", file.c_str(), t.colours, t.notes.empty() ? "" : ", ", t.notes.empty() ? "" : t.notes[0].c_str());
-    CHECK(by.size() == 19);     // every .json and .css but a folder and the one whose name is no text
+    CHECK(by.size() == 20);     // every .json and .css but a folder and the one whose name is no text
     CHECK(by["good.json"].enabled && by["good.json"].name == "Good" && by["good.json"].colours == 1 && by["good.json"].notes.empty());
     CHECK(by["good.css"].name == "Good CSS" && by["good.css"].colours == 1 && !by["good.css"].enabled);
     CHECK(by["id is a number.json"].name == "id is a number" && by["id is a number.json"].colours == 1);
+    CHECK(by["K\xc3\xb6ln \xe4\xb8\xad.css"].colours == 1 && by["K\xc3\xb6ln \xe4\xb8\xad.css"].notes.empty());
     for (const char* f : {"list.json", "empty.json", "cut.json", "zeros.json", "deep.json", "deeper.json", "deep behind a comment.json"}) CHECK(note(f, "not valid JSON"));
     for (const char* f : {"gone.css", "pipe.css"}) CHECK(note(f, "not a file"));
     CHECK(note("large.css", "larger than 4 MB, not read"));
@@ -107,7 +109,7 @@ int main() {
     themes_set_enabled("good.json", false);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
-    CHECK(by.size() == 19 && by["good.css"].enabled && !by["good.json"].enabled);
+    CHECK(by.size() == 20 && by["good.css"].enabled && !by["good.json"].enabled);
     CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x010203ff);
     // Reload Themes reads it again, on a thread of its own, and then has Discord's windows drawn anew
     // (whose switch may be used meanwhile: the list of what is on is read and used in one go)
@@ -119,7 +121,7 @@ int main() {
     CHECK(g_unlocked == 0);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
-    CHECK(by.size() == 18 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
+    CHECK(by.size() == 19 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
     for (auto [selector, bases] : std::vector<std::pair<std::string, std::string>>{

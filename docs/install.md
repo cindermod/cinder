@@ -473,6 +473,8 @@ Some apps from Snap and Flatpak set `XDG_DATA_HOME` to a folder of their own in 
 
 The path of the data folder can have spaces and colons in it. `LD_PRELOAD` can't name such a path, so at each start the
 launcher makes a link to `<data>/runtime` in `$XDG_RUNTIME_DIR` (else in `/tmp`) and names the library through that.
+Letters of any language are fine too, as long as the path is UTF-8, as it is on every current system. An old disk can have
+folders with names in another encoding: an install stops there before it changes anything, and Discord starts without Cinder.
 
 The step that scans Discord shows which of Discord's functions Cinder looks for and finds. A
 headline names how many and in which parts of Discord ("Looking for 205 Discord functions:

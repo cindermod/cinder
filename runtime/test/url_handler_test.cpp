@@ -63,6 +63,7 @@ int main(int argc, char** argv) {
 
     // Discord writes it at its start (the folder is watched once links_install's thread is that far).
     check(soon([] { discord_writes(); return soon([] { return cinders(); }); }), "put back when Discord changed it");
+    check(text().find("\nExec=" + launcher.string() + " %u\n") != std::string::npos, "letters outside ASCII in the path are no reason for quotes, which xdg-open can't take");
 
     // Another program that puts its own back each time.
     int times = 1;

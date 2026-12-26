@@ -255,6 +255,17 @@ def unsafe_base(root):
     return None
 
 
+def not_utf8(*folders):
+    """Why Cinder can't run with these folders, or None. Any bytes can be a name on Linux, but the launcher, the menu entries
+    and the runtime have these paths as text. platform_linux.cpp's data_dir() and install.sh's check_state_dir agree."""
+    for folder in folders:
+        try:
+            os.fsencode(folder).decode("utf-8")
+        except UnicodeDecodeError:
+            return f"Cinder needs the paths of its data folder (CINDER_DATA_DIR) and of your home folder in UTF-8, and {folder!r} is not."
+    return None
+
+
 def link_gone_advice(root):
     return (f"Cinder's data folder {root} is a link to a folder that is not there. Is its disk connected? "
             "Otherwise remove the link and reinstall Cinder.")
@@ -3628,6 +3639,8 @@ def main():
 
     root = data_dir()
     problem = unsafe_base(root)   # before anything is written or deleted
+    if not problem and not a.uninstall:
+        problem = not_utf8(root, *([os.path.expanduser("~")] if a.install else []))
     if problem:
         sys.exit(f"cinder: {problem}")
     if a.check_phoenix:

@@ -727,7 +727,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
-    g_dir = linux_data_dir().wstring();
+    g_dir = cinder_wide(linux_data_dir().native());
     uint8_t* exe = cinder_exe_lo();
 #endif
     // Without its folder Cinder stays off: a path built on an empty one lands in the working directory
@@ -748,8 +748,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
         return 0;
     }
     {
-        const std::filesystem::path dir(g_dir);
 #ifdef _WIN32
+        const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
         {
@@ -764,6 +764,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // below still start: the tip shows the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
 #else
+        const std::filesystem::path& dir = linux_data_dir();
 #ifndef __APPLE__
         // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
         // filtered) and what it receives (session_hooks has both in already), then the rest. Every plugin is compiled
@@ -772,7 +773,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
-        { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
+        { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(dir); }
     }
     settings_ui_start();   // own thread; Ctrl+Shift+F10 opens Cinder Settings
     vp_log("vpcore loaded: pid=%lu exe_base=%p", (unsigned long)GetCurrentProcessId(), (void*)exe);
@@ -1063,7 +1064,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
         // is left as it is.
         const CinderLock lock = cinder_take_lock(dir / "core.lock");
         second = lock == CinderLock::others;
-        if (!second) open_log(dir.wstring(), lock == CinderLock::mine ? CinderLogUse::alone : CinderLogUse::unknown);
+        if (!second) open_log(cinder_wide(dir.native()), lock == CinderLock::mine ? CinderLogUse::alone : CinderLogUse::unknown);
     }
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();

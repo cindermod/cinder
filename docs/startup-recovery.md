@@ -103,9 +103,10 @@ Your settings stay ([install.md](install.md#modes)).
 | **Discord was open already, without Cinder,** for example because another program started it | The open one comes to the front | "Discord was open already, without Cinder", once for each time it runs. Quit Discord completely, also in the tray, then open it again |
 | **Others can open Cinder's data folder,** or it belongs to somebody else (only if you chose it with `CINDER_DATA_DIR`, or if it is a link) | Yes, without Cinder | The notice "Starting Discord without Cinder". `cinder --status` says what to do: make the folder private if only Cinder uses it, else choose another one. The normal folder is made private by itself |
 | **The data folder is a link to a folder that isn't there,** for example on a disk that isn't connected | Yes, without Cinder | The same notice. Connect the disk, or remove the link and install Cinder again |
+| **The path of the data folder isn't UTF-8,** for example on an old disk | Yes, without Cinder | `cinder --status` says so. Rename the folder or choose another one with `CINDER_DATA_DIR`, and install Cinder again |
 
 Without a program for notifications (`notify-send`) you see nothing of all that. The log has the reason, and `cinder --status` what still applies.
-**The last two rows are only in `cinder --status`:** the folder is checked before anything is written to the log. Discord's own output (start `cinder` in a terminal) and a notification say it too when the folder turns out wrong only after the start.
+**The last three rows are only in `cinder --status`:** the folder is checked before anything is written to the log. Discord's own output (start `cinder` in a terminal) and a notification say it too when the folder turns out wrong only after the start.
 
 ## Damaged settings
 
