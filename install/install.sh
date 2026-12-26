@@ -2486,16 +2486,29 @@ remove_parts() {
    return 0
 }
 
+# way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py put in, and
+# that one is still tried, or its swap isn't finished. Also yes when its state is there and can't be read: a folder too many is
+# better than no way back. The next look writes the state anew.
+way_back() {
+   cinders_phoenix "$1" && [ -n "${prev_owned:-}" ] && same_folder "$1" "$prev_owned" && there "${state_dir:-}/discord.json" || return 1
+   wb_rc=0
+   python3 -I -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8-sig") as f:
+    state = json.load(f)
+sys.exit(3 if isinstance(state, dict) and state.get("state") not in ("trial", "swapping") else 0)' "$state_dir/discord.json" 2>/dev/null || wb_rc=$?
+   [ "$wb_rc" != 3 ]
+}
+
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
 # Stopped between the swap's two renames, the old app is aside (phoenix_aside) and the new one still in
 # the unpack folder: the old one goes back first, so there is always a Phoenix. Only one of Cinder's
-# (its .cinder-phoenix marker) is moved in. Stopped after them, the old one is only left over. Runs
-# before find_phoenix, which looks at the folder itself.
+# (its .cinder-phoenix marker) is moved in. Stopped after them, the old one is only left over, unless it is the
+# way_back (an uninstall deletes that one later: remove_phoenix_spares). Runs before find_phoenix, which looks at the folder itself.
 phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
    pl_old=$(phoenix_aside "$pl_t")
-   if there "$pl_t"; then clear_old "$pl_old" || :
+   if there "$pl_t"; then way_back "$pl_t" || clear_old "$pl_old" || :
    elif cinders_phoenix "$pl_old"; then mv "$pl_old" "$pl_t"
    elif cinders_phoenix "$pl_t.old" && [ -f "$(phoenix_stage "$pl_t")/.cinder-phoenix" ]; then
       mv "$pl_t.old" "$pl_t"   # (an older installer's name. It wrote that file right before its first rename: an unpack that was only stopped has none)
@@ -3220,13 +3233,16 @@ pinned_newer() {
 
 # maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
 # --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
-# On Linux --update and an install over Cinder's own app look on every channel once that app is about to end.
+# On Linux --update and an install over Cinder's own app look on every channel once that app is about to end or crashes.
 maybe_newer() {
    pinned_newer && return 0
    renews && return 0
    [ "$action" = update ] && [ "$(own_channel)" != stable ]
 }
-renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && discord_ends_soon; }
+renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && { discord_ends_soon || discord_crashes; }; }
+
+# discord_crashes: Cinder's own Discord closed right after its starts, and no older one could go back in (linux_discord.py ran).
+discord_crashes() { [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] && [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ]; }
 
 # newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
 # newer than VERSION, else $keep.
