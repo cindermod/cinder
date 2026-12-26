@@ -6,6 +6,7 @@ import release from '../../components/release.json';
 import plugins from '../../generated/plugins.json';
 import notes from '../../generated/notes.json';
 import { pageMetadata } from '../../components/metadata';
+import { out } from '../../components/systems';
 export const metadata = pageMetadata('/library');
 
 export default function Library() {
@@ -36,8 +37,9 @@ export default function Library() {
             without a progress entry is “Unrated”.
           </p>
           <p>
-            On Linux, some plugins lack something that Cinder can’t do there yet. They are “Partial” or “Unavailable”. The
-            others have the same rating as on Windows, but not each of them has been tried on Linux.{' '}
+            {!out('linux') && 'Cinder isn’t out for Linux yet. '}On Linux, some plugins lack something that Cinder can’t do
+            there yet. They are “Partial” or “Unavailable”. The others have the same rating as on Windows, but not each of
+            them has been tried on Linux.{' '}
             <a href="https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md">What each plugin lacks on Linux</a>.
           </p>
         </details>
