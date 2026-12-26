@@ -617,7 +617,8 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 - after a power cut: a file is written beside the old one under a name of its own, and takes its place only when it is on the
   disk (`whole` in `patcher/keep.py`). One that never got its place, and the notes that the launcher's helpers leave when they are
   killed, are deleted by the background check a day later.
-- take back: a release that goes in over one that ran is on trial. If Discord then crashes twice in a
+- take back: a release that goes in over one that ran is on trial. After the first crash one notification says to open Discord
+  again and what happens if it crashes once more (`"told"` in the trial, so it comes once for each update). If Discord crashes twice in a
   row, the release before it comes back the same way (`app.prev`, `linux.json`, launcher and menu
   entries; the saved `install.sh` stays the newer one), and Discord starts with it at once. `update.json` `last` is
   `"rolled-back"` with `"crashed": true`, and the release is given up until a newer one or another

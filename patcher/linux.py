@@ -1390,6 +1390,9 @@ def exited(root, key, rc, secs, tell=None, safe=False):
     now, since = time.time(), trial.get("since", 0)
     ours = bool(trial) and not now - secs < since <= now   # (a map can come in while Discord runs)
     act, n = linux_crash.decide(kind, old, safe=safe, trial=ours)
+    first = act == linux_crash.COUNT and ours and "version" in trial and not trial.get("told")   # the first crash after an update of Cinder
+    if first:
+        trial["told"] = True
     st["crashes"] = {key: {"count": n, **({"at": int(time.time())} if kind == "crash" else {})}} if n else {}
     st["failed"] = {}   # Discord started with Cinder for key: its scan worked
     if trial and not (ours and kind == "good" and not safe):   # (a start that lasts, plugins and all, is what it waits for)
@@ -1412,10 +1415,13 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         f"{n} in a row); see cindercore.log")
     if act == linux_crash.COUNT and not saved:   # (every later crash would be the first one again)
         act = linux_crash.STOCK if safe else linux_crash.SAFE
+    tell = tell or notify
     if act == linux_crash.COUNT:
+        if first:   # (a new Discord on trial goes first: linux_discord.ran. "The version before" is true for both)
+            tell("Discord closed right after Cinder's update",
+                 "Open Discord again. If that happens once more, Cinder goes back to the version before, and Discord opens with that.")
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
-    tell = tell or notify
     if act == linux_crash.UNDO:
         me, back = sys.modules[__name__], None
         try:
