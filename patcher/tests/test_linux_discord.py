@@ -1158,6 +1158,97 @@ def test_but_not_to_one_that_no_longer_connects():
         assert linux.exited(h.root, "k", 139, 2) == linux.EXIT_SAFE and h.here() == NEW      # (plugins off comes first)
 
 
+@contextlib.contextmanager
+def crashing(crashes=3, **kw):
+    """The new one went in after the end of the old one, and crashes at its start."""
+    with home(**{"mode": "auto", "left": -1, **kw}) as h, mock.patch.object(LD.time, "time", lambda: NOW), \
+            mock.patch.object(LD, "tell", lambda *a: h.said.append(a)):
+        swapped(h)
+        for _ in range(crashes):
+            assert linux.exited(h.root, "k", 139, 2) != linux.EXIT_RELAUNCH and h.here() == NEW
+        yield h
+
+
+def due(h):
+    """As the launcher's check_due: was the state file made as old as the time between two looks?"""
+    return abs(os.path.getmtime(LD.state_path(h.root)) - (NOW - LD.CHECK_EVERY)) < 2
+
+
+def test_one_that_crashes_with_no_way_back_gives_way_to_the_next():
+    with crashing() as h:
+        assert h.state["crashed"] == NEW and due(h)
+        h.server.offer(NEWER, fresh(NEWER))
+        h.look()                                                    # (13 days before its own end)
+        assert h.state["state"] == LD.READY and "yours doesn't work with Cinder" in h.said[-1][1], (h.state, h.said)
+        assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEWER and "crashed" not in h.state
+        for _ in range(3):                                          # neither does this one, and the one before it is no way back
+            assert linux.exited(h.root, "another", 139, 2) != linux.EXIT_RELAUNCH and h.here() == NEWER
+        assert h.state["crashed"] == NEWER and due(h)
+        h.look()
+        assert h.state["state"] == LD.TRIAL and h.state["error"] == LD.NO_NEWER, h.state
+
+
+def test_one_that_crashes_is_replaced_by_a_tested_one_also_an_older_one():
+    with crashing() as h:
+        h.compat({"2.0.150": {**h.server.offer("2.0.150", fresh("2.0.150"), latest=False), "status": "ok", "built": NOW - DAY, "cinder": "1.0.0"}})
+        h.look()
+        assert h.start() == linux.EXIT_RELAUNCH and h.here() == "2.0.150"
+        h.look()                                                    # not back to the one that crashed
+        assert h.state["state"] == LD.TRIAL and h.here() == "2.0.150"
+
+
+def test_plugins_may_be_at_fault_after_two_crashes():
+    with crashing(crashes=2) as h:
+        assert "crashed" not in h.state and not due(h)
+        assert linux.exited(h.root, "k", 0, linux.CRASH_SECS, safe=True) == 0      # with plugins off it runs
+        assert h.state["state"] == "" and "crashed" not in h.state and h.beside() == []
+
+
+def test_a_crash_with_plugins_off_that_was_said_once_is_not_looked_after_each_time():
+    with crashing() as h:
+        h.look()
+        assert h.state["error"] == LD.NO_NEWER and not due(h)
+        linux.exited(h.root, "k", 139, 2)
+        assert not due(h)
+
+
+def test_one_that_crashed_counts_again_once_it_runs_or_cinder_changes():
+    for how in ("runs", "after the trial", "cinder"):
+        with crashing() as h:
+            h.server.offer(NEWER, fresh(NEWER))
+            if how == "after the trial":                            # (it ran without Cinder meanwhile: the old one is gone)
+                settled_state = h.state
+                LD.settle(h.root, settled_state, h.folder, lambda *a: None)
+                LD.save(h.root, settled_state)
+            if how == "cinder":
+                with mock.patch.object(linux, "patcher_hash", lambda: "another"):
+                    h.look()
+            else:
+                linux.exited(h.root, "k", 0, linux.CRASH_SECS)
+                assert NEW not in h.state["refused"], how
+                h.look()
+            assert "crashed" not in h.state and h.state["state"] != LD.READY, (how, h.state)
+
+
+def test_notify_and_off_with_one_that_crashes():
+    with crashing() as h:
+        h.server.offer(NEWER, fresh(NEWER))
+        h.mode("off")
+        n = len(h.server.asked)
+        h.look()
+        assert len(h.server.asked) == n
+        h.mode("notify")
+        h.look()
+        assert h.questions[-1][0] == "This Discord doesn't work with Cinder" and h.state["state"] == LD.READY, (h.questions, h.state)
+
+
+def test_status_says_that_it_crashes():
+    with crashing() as h:
+        text = said_by(linux.status, h.root)
+        assert "it closes right after its start" in text and "--update" in text, text
+        assert "warn  Discord" in said_by(linux.doctor, h.root)
+
+
 def test_an_exit_does_not_wait_for_a_download():
     with home() as h, LD.lock(h.root):
         LD.save(h.root, {"state": ""})

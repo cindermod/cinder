@@ -100,6 +100,20 @@ def test_stable_is_looked_for_once_the_app_is_about_to_end(tmp_path):
     assert dated(tmp_path, 14.5, phx_owned="", phx_channel="", **new) == ("Up to date", [])
 
 
+def test_stable_is_looked_for_when_the_app_crashes_at_its_start(tmp_path):
+    state = tmp_path / "data" / "discord.json"
+    state.parent.mkdir()
+    new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}, "state_dir": str(state.parent)}
+    for text, looks in ((None, False), ('{"state": "trial", "crashed": "2.0.200", "schema": 1}', True), ('{\n "crashed": "2.0.200"\n}', True),
+                        ('{"crashed": "2.0.199"}', False), ('{"state": "", "trial": {"version": "2.0.200", "crashes": 1}}', False), ("damaged", False)):
+        if text is not None:
+            state.write_text(text)
+        assert (dated(tmp_path, 1, **new)[0] == "2.0.250 stable") == looks, text
+    state.write_text('{"crashed": "2.0.200"}')
+    assert dated(tmp_path, 1, phx_owned="", phx_channel="", **new) == ("Up to date", [])
+    assert dated(tmp_path, 1, latest={"stable": "2.0.200"}, state_dir=str(state.parent))[0] == "Up to date"
+
+
 @gnu_date
 def test_the_date_can_also_be_there_only_as_text(tmp_path):
     new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}, "late": " -dev.20270115080000.gc0d8104"}

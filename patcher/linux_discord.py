@@ -19,7 +19,8 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
 2. start(), before Discord starts (linux.py --discord-start): two renames, only while no program runs
    from the app's folder. The old app stays aside (.<folder>.cinder-old) until the new one has run for a while.
 3. ran(), after Discord ended (linux.py --exited): the new one crashing at its start CRASH_LIMIT times
-   puts the old one back, unless that one has ended.
+   puts the old one back. When there is none that still works, and it crashed with plugins off too, the next look
+   gets another build as soon as there is one ("crashed" in the state; install.sh --update reads it too).
 
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
 "swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
@@ -59,6 +60,7 @@ FILES = ".cinder-phoenix-files"   # and what the download put into the folder (c
 READY, SWAPPING, TRIAL = "ready", "swapping", "trial"
 NO_NEWER = "there is no newer Discord yet"
 CLOCK = ", or this computer's clock is wrong"
+CRASHED = "it closed right after its start"
 USER_AGENT = "curl/8.5.0"    # what install.sh's downloads of the same files say (Discord refuses Python's own)
 
 _log = LU._log
@@ -405,6 +407,11 @@ def refuse(st, version, patcher, why, lacks=()):
     st.setdefault("refused", {})[version] = {"why": why, "patcher": patcher, **({"less": less(lacks)} if lacks else {})}
 
 
+def crashed(st, version, patcher):
+    """Whether that build, the installed one, crashes at its start with this Cinder and nothing could go back in for it."""
+    return st.get("crashed") == version and refused(st, version, patcher, False) is not None
+
+
 def skipped(st, now):
     """The builds not to download again for now: {version: why}. One that has ended by this computer's clock, until the
     clock says otherwise, and one that would have to be downloaded whole again, for CHECK_EVERY or its pause. Forgets the others."""
@@ -413,10 +420,10 @@ def skipped(st, now):
     return {v: str(e.get("why")) for v, e in st["skip"].items()}
 
 
-def pick(root, st, now, current, channel, due, ended, patcher, opener):
-    """The build to put in place of current, or None. due: the installed one ends soon, has ended or doesn't work."""
+def pick(root, st, now, current, channel, due, ended, bad, patcher, opener):
+    """The build to put in place of current, or None. due: the installed one ends soon, has ended or doesn't work (bad)."""
     info, have = release_info(root), U.parse_version(LU.installed_build(root)) or (0, 0, 0)
-    bad, skip = status_of(info, (current,)).get("status") == "bad", skipped(st, now)
+    skip = skipped(st, now)
 
     def fits(v):
         return v != current and v not in skip and refused(st, v, patcher, ended) is None and (bad or _version(v) > _version(current))
@@ -854,7 +861,11 @@ def _refresh(root, lx, opener, now, say, question):
             settle(root, st, folder, say)
         st.update(checked_at=now, error=None)
         left = end - now if end else None
-        if st.get("state") == TRIAL and folder and left is not None and left > WARN:   # (the old one is still needed)
+        patcher = lx.patcher_hash()
+        broken = bool(there) and crashed(st, there[0], patcher)
+        if not broken:   # (another Discord or another Cinder is here since)
+            st.pop("crashed", None)
+        if st.get("state") == TRIAL and folder and left is not None and left > WARN and not broken:   # (the old one is still needed)
             save(root, st)
             return 0
         if not folder or not there or mode == "off":
@@ -864,11 +875,10 @@ def _refresh(root, lx, opener, now, say, question):
             save(root, st)
             return 0
         current, channel = there
-        bad = status_of(info, (current,)).get("status") == "bad"
+        bad = broken or status_of(info, (current,)).get("status") == "bad"
         if left is None:   # its end is unknown: go by when it was downloaded
             left = os.path.getmtime(os.path.join(folder, MARKER)) + LIFE - now
         due, ended = left <= WARN or bad, left <= 0
-        patcher = lx.patcher_hash()
         if st.get("state") == READY:
             if _still_ready(root, lx, st, folder, current, now, patcher):
                 if left <= 0:
@@ -877,7 +887,7 @@ def _refresh(root, lx, opener, now, say, question):
                 return 0
             _forget(st, folder)
         try:
-            offer = pick(root, st, now, current, channel, due, ended, patcher, opener)
+            offer = pick(root, st, now, current, channel, due, ended, bad, patcher, opener)
         except Exception as e:   # (the network, the answer, the disk)
             return _failed(root, lx, st, end, now, say, due, f"could not look for a new Discord: {e}")
         if offer is None:
@@ -886,7 +896,7 @@ def _refresh(root, lx, opener, now, say, question):
             if not skip:   # (else a yes still counts)
                 st.pop("wanted", None)
             if due:
-                why = next(filter(None, (refused(st, v, patcher, ended) for v in st.get("refused") or {})), None)
+                why = next(filter(None, (refused(st, v, patcher, ended) for v in st.get("refused") or {} if _version(v) > _version(current))), None)
                 return _failed(root, lx, st, end, now, say, due, f"the new Discord doesn't work with this Cinder ({why})" if why else
                                next(iter(skip.values()), NO_NEWER + ("" if left > 0 else CLOCK)), every=CHECK_EVERY)
             save(root, st)
@@ -1148,6 +1158,7 @@ def _swapped(root, lx, st, folder, now, say):
     r = st.pop("ready")
     st.update(state=TRIAL, trial={"version": r["version"], "from": r.get("from"), "old_end": r.get("old_end") or 0, "crashes": 0}, error=None)
     st.pop("warned_at", None)
+    st.pop("crashed", None)
     _point_at(root, lx, folder)
     save(root, st)
     write_end(root, r.get("end"))
@@ -1187,18 +1198,22 @@ def settle(root, st, folder, say):
 def ran(root, lx, rc, secs, now=None, say=None):
     """--exited, while a new Discord is on trial. True when the old one is back: start again."""
     now = time.time() if now is None else now
-    if load(root).get("state") != TRIAL:   # (without the lock, which a download may hold for minutes)
+    st, good = load(root), secs >= lx.CRASH_SECS
+    if st.get("state") != TRIAL and not (good and st.get("crashed")):   # (without the lock, which a download may hold for minutes)
         return False
     try:
         with lock(root, timeout=15):
             st = load(root)
+            if good and st.get("crashed"):   # it works after all
+                (st.get("refused") or {}).pop(st.pop("crashed"), None)
+                save(root, st)
             t, folder = st.get("trial"), lx.install_conf(root).get("phoenix_owned")
             if st.get("state") != TRIAL or not t or not folder or lx.exit_kind(rc) == "killed":
                 return False
             if not own_folder(root, lx, lx.load_conf(root).get("phoenix")):   # (`cinder --phoenix`: another one ran)
                 return False
             have = marker(folder)
-            if not have or have[0] != t.get("version") or secs >= lx.CRASH_SECS:
+            if not have or have[0] != t.get("version") or good:
                 settle(root, st, folder, say or tell)
                 save(root, st)
                 return False
@@ -1206,8 +1221,20 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 return False
             t["crashes"] = t.get("crashes", 0) + 1
             save(root, st)
-            old, bad = aside(folder), beside(folder, ".bad")
-            if t["crashes"] < lx.CRASH_LIMIT or not marker(old) or 0 < t.get("old_end", 0) <= now or in_use(folder, old):
+            old, bad, patcher = aside(folder), beside(folder, ".bad"), lx.patcher_hash()
+            if t["crashes"] < lx.CRASH_LIMIT:
+                return False
+            if not marker(old) or 0 < t.get("old_end", 0) <= now or refused(st, t.get("from"), patcher, False):
+                # Nothing works that could go back in. (The start after CRASH_LIMIT crashes has plugins off: they may be at fault.)
+                if t["crashes"] > lx.CRASH_LIMIT and st.get("crashed") != t["version"]:
+                    refuse(st, t["version"], patcher, CRASHED)
+                    st["crashed"] = t["version"]
+                    save(root, st)
+                    _again_in(root, 0)
+                    _log(f"Discord {t['version']} closed {t['crashes']} times right after its start, and the one before it doesn't work "
+                         "any more: the next look gets another one")
+                return False
+            if in_use(folder, old):
                 return False
             os.rename(folder, bad)
             try:
@@ -1216,7 +1243,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 os.rename(bad, folder)
                 raise
             _point_at(root, lx, folder)
-            st.setdefault("refused", {})[t["version"]] = {"why": "it closed right after its start", "patcher": lx.patcher_hash()}
+            refuse(st, t["version"], patcher, CRASHED)
             st.pop("trial")
             st["state"] = ""
             save(root, st)
@@ -1235,14 +1262,17 @@ def ran(root, lx, rc, secs, now=None, say=None):
 # ---------------------------------------------------------------- cinder --status, cinder --doctor
 
 def describe(root, lx, binary, now=None):
-    """(True when this Discord ends within WARN or has ended, lines about its end and its replacement)."""
+    """(True when this Discord ends within WARN, has ended or crashes at its start, lines about its end and its replacement)."""
     now = time.time() if now is None else now
     st = load(root)
     end, folder = end_of(binary, st), own_folder(root, lx, binary)
     lines = []
-    soon = bool(end) and end - now <= WARN
+    broken = bool(folder) and st.get("crashed") == (marker(folder) or ("",))[0]
+    soon = broken or bool(end) and end - now <= WARN
     if end:
         lines.append(f"ENDED on {day(end)}: it no longer connects" if end <= now else f"works until {day(end)} ({in_days(end - now)} it stops connecting)")
+    if broken:
+        lines.append("it closes right after its start")
     if folder and st.get("state") == READY:
         r = st.get("ready") or {}
         lines.append(f"Discord {r.get('version')} is ready: it goes in the next time Discord starts" + (f". {r['less'][:-1]}" if r.get("less") else ""))

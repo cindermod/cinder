@@ -3198,13 +3198,16 @@ pinned_newer() {
 
 # maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
 # --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
-# On Linux --update and an install over Cinder's own app look on every channel once that app is about to end.
+# On Linux --update and an install over Cinder's own app look on every channel once that app is about to end or crashes.
 maybe_newer() {
    pinned_newer && return 0
    renews && return 0
    [ "$action" = update ] && [ "$(own_channel)" != stable ]
 }
-renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && discord_ends_soon; }
+renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && { discord_ends_soon || discord_crashes; }; }
+
+# discord_crashes: Cinder's own Discord closed right after its starts, and no older one could go back in (linux_discord.py ran).
+discord_crashes() { [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] && [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ]; }
 
 # newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
 # newer than VERSION, else $keep.
