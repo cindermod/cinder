@@ -401,9 +401,12 @@ std::string g_desktop_id = "com.discord.libdiscord";
 // The icon of Cinder's entries (CINDER_DESKTOP_ICON: Cinder's own where the system has none of Discord's).
 std::string g_desktop_icon;
 
-// Quoted only where it has to be: xdg-open 1.2.1 finds no program with quotes (linux_desktop.py exec_path).
+// Quoted only where it has to be: xdg-open 1.2.1 finds no program with quotes (linux_desktop.py exec_path). A letter outside
+// ASCII needs none.
 std::string exec_path(const std::string& path) {
-    const bool plain = path.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+:@-") == std::string::npos;
+    std::string ascii = path;
+    std::erase_if(ascii, [](char c) { return ((unsigned char)c & 0x80) != 0; });
+    const bool plain = ascii.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+:@-") == std::string::npos;
     return plain ? path : "\"" + path + "\"";
 }
 

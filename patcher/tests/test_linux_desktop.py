@@ -215,9 +215,10 @@ def test_a_path_is_quoted_only_where_it_has_to_be():
     """What the lists of plain characters here and in platform/linux/os.cpp hold is the same."""
     assert ld.exec_path("/home/you/.local/bin/cinder") == "/home/you/.local/bin/cinder"
     assert ld.exec_path("/home/you too/cinder") == '"/home/you too/cinder"'
+    assert ld.exec_path("/home/you/\u00f6\u65e5/cinder") == "/home/you/\u00f6\u65e5/cinder"   # (as url_handler_test.cpp)
     with open(os.path.join(REPO, "runtime", "platform", "linux", "os.cpp"), encoding="utf-8") as f:
         plain = re.search(r'find_first_not_of\("([^"]+)"\)', f.read())
-    assert plain and set(plain[1]) == {chr(c) for c in range(1, 256) if ld.exec_path(chr(c)) == chr(c)}
+    assert plain and set(plain[1]) == {chr(c) for c in range(1, 128) if ld.exec_path(chr(c)) == chr(c)}
 
 
 def test_next_to_another_discord_the_links_stay(h):
