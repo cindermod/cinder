@@ -99,6 +99,19 @@ change, make and sign the osx maps again before the release.
 
 The check before a release (`tools/mapbehind.py`) says when a published Mac map comes from other finders than the release has, and `allmaps.py` makes a new one then, also when it finds the same.
 
+### Plan update checks
+
+Run `python tools/update_levels.py --base v1.0.1` from the repository to compare a previous release with HEAD.
+For files outside Git, pass their names instead, for example `python tools/update_levels.py maps/stable-win-x64-2.0.7.json`.
+Use `--urgent` to flag a time-sensitive fix at any level.
+
+The highest level wins. A release list change is L0, a patch map is L1, a runtime change is L2 and a launcher,
+patcher or bundle change is L3. Changes to the Windows installer download alone need an installer check.
+Unknown paths get the full set of checks. If a map changes, the report lists the exact Discord builds to try.
+
+This is a planning aid. It cannot tell which bytes are already installed on a particular PC.
+Keep the usual CI, signing and release checks in place.
+
 ### Before a release
 
 A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
