@@ -77,13 +77,19 @@ const work = d => { Date.now(); let n = 0; for (let i = 0; i < 100000; i++) n +=
 const forever = () => { for (;;); };
 export default definePlugin({ name: "Busy", description: "d", authors: [], enabledByDefault: true,
     httpRequest: { "PUT /busy/work": work, "PUT /busy/forever": forever },
+    httpResponse: { "GET /busy/forever": forever },
     gateway: { BUSY_WORK: work, BUSY_FOREVER: forever },
     gatewaySend: { VOICE_STATE_UPDATE: work } });
 )";
-    std::ofstream(dir / "settings.json") << R"({"plugins": {"Busy": {"enabled": true}}})";
+    // (a protecting plugin comes before the others, and what it left is sent when one of them is cut off)
+    std::ofstream(dir / "userplugins" / "Guard.js") << R"(import definePlugin from "@utils/types";
+export default definePlugin({ name: "Guard", description: "d", authors: [], enabledByDefault: true, protects: "names",
+    httpResponse: { "GET /busy/forever": d => ({ ...d, name: "Al\0ice", path: "\\u0000" }) } });
+)";
+    std::ofstream(dir / "settings.json") << R"({"plugins": {"Busy": {"enabled": true}, "Guard": {"enabled": true}}})";
     cinder_settings_init(dir / "settings.json");
     if (!cinder_js_init(dir / "userplugins")) { std::printf("FAIL  JavaScript didn't start\n"); return 1; }
-    for (const char* f : {"http.request", "gateway.rewrite", "gateway.send"}) cinder_feature_try(f, [] { return true; });
+    for (const char* f : {"http.request", "http.response", "gateway.rewrite", "gateway.send"}) cinder_feature_try(f, [] { return true; });
     cinder_js_start();
 
     // Each limit is passed by half.
@@ -98,6 +104,8 @@ export default definePlugin({ name: "Busy", description: "d", authors: [], enabl
 
     w = request("/busy/forever", 0);
     check(w.text.empty() && w.ms >= 140 && w.ms < 5000, "a request handler that never ends is cut off");
+    w = run(0, [] { return cinder_js_http("res:GET /busy/forever", "/busy/forever", 200, R"({"a":1})", ""); });
+    check(w.text == R"({"a":1,"name":"Alice","path":"\\u0000"})", "an answer from Discord then goes on as a protecting plugin left it, without its NUL");
     w = event("BUSY_FOREVER", 0);
     check(w.text.empty() && w.ms >= 90 && w.ms < 5000, "and an event handler");
     w = request("/busy/work", 600);
