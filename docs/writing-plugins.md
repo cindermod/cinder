@@ -239,7 +239,12 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
   code is gone after a restart;
 - can import files that it names in quotes (`"./helper"`). A path put together while it runs
   (`import("./" + name)`) is refused, because nobody was asked about that file;
-- can't use the name of a built-in plugin, nor one that is empty or has a control character in it;
+- replaces a built-in plugin of the same name only with a higher `version: "1.2.0"` (compared number by number; a built-in one
+  without a version has 1.0.0). Name and version have to stand in `definePlugin({ ... })` as plain text, and the question
+  names what is replaced; without both, `definePlugin` refuses the name. Settings, Updater, NoTrack and what is `required` can't be
+  replaced. The two share their settings, the page says all the time which one runs, and Cinder's comes back with an update that
+  has the same version or a higher one. The C++ of a built-in plugin stays;
+- can't have a name that is empty or has a control character in it;
 - is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
 - shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
   [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
@@ -638,6 +643,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   It shows its first 20 authors, 60 characters of each name.
 
 ### definePlugin fields
+- `version`: `"1.2.0"`, for a user plugin that replaces a built-in one ([above](#where-plugins-live)).
 - `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with
   Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
 - `authors`: `Devs.Name`, `{ name: "Name" }` or, with [an ID](#your-discord-id), `{ name: "Name", id: 100000000000000001n }`.

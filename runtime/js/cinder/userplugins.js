@@ -33,6 +33,11 @@ export const POWERS = [
     "write, change and delete things in your name",
     "send what it sees to anybody on the internet",
 ];
+// What it takes the place of. A plugin of Cinder's that protects something no longer does.
+export const replacing = q => (q.replaces ?? []).map(r => {
+    const what = C.protects?.(r.name);
+    return `This replaces Cinder's own ${r.name} (${r.ours}) with ${r.version}.` + (what ? ` It protects ${what}. That protection then comes from this file.` : "");
+});
 export const TRUST = "Only allow it if you trust the person who made it. Nobody from Cinder has checked it.";
 
 // Not questions: why something in the folder doesn't run.
@@ -63,6 +68,7 @@ function Question({ q, ready, reply }) {
         h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, t.title)),
         h(ModalContent, { style: { gap: 12 } },
             h("span", {}, t.intro),
+            ...replacing(q).map(r => h("span", { style: { fontWeight: 600 } }, r)),
             h("div", { style: { display: "flex", flexDirection: "column", gap: 4, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } },
                 h("span", { style: { fontWeight: 600 } }, "Plugins from outside Cinder can"),
                 ...POWERS.map(p => h("span", {}, "• " + p))),
@@ -108,7 +114,7 @@ function askWithoutWindow(q) {
         const mayAllow = shownLongEnough();
         showNotification({
             title: `Allow ${q.name}?`,
-            body: `Click here to allow it. If you don't, it stays off. ${TRUST}`,
+            body: `Click here to allow it. If you don't, it stays off. ${[...replacing(q), TRUST].join(" ")}`,
             permanent: true,
             onClick() {
                 if (replied) return;
@@ -126,7 +132,7 @@ function askWithoutWindow(q) {
         replied = true;
         let mayAllow = () => false, allowed = false;
         showNotice({
-            message: `Allow ${q.name}? ${TRUST}`,
+            message: `Allow ${q.name}? ${[...replacing(q), TRUST].join(" ")}`,
             color: NoticeColors.BRAND,
             onShown() { mayAllow = shownLongEnough(); },
             // The bar turned out to be one Cinder can't use: it is a notification now, and a click on that is no yes yet.
