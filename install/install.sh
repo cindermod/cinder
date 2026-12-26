@@ -4003,18 +4003,33 @@ keep_same() {   # A B: the same file content, or links with the same text
 keep_once() {
    if [ -n "$dry_run" ]; then vlog "would save $1 as $2 (never over another backup)"; return 0; fi
    mkdir -p "$(dirname "$2")" || return 1
-   ko_n=0
+   ko_n=0 ko_part=
    while [ "$ko_n" -lt 1000 ]; do
       ko=$2; [ "$ko_n" = 0 ] || ko=$2.kept-$ko_n
       ko_n=$((ko_n + 1))
-      if there "$ko"; then keep_same "$1" "$ko" && return 0; continue; fi
-      # With its mode (this very file goes back), and under another name until it is whole: one that was
-      # cut short never looks like a backup.
-      rm -f "$2.part"
-      (umask 077; cp -pP "$1" "$2.part") && keep_same "$1" "$2.part" && mv "$2.part" "$ko" && return 0
-      rm -f "$2.part"
-      return 1
+      if there "$ko"; then
+         keep_same "$1" "$ko" || continue
+         [ -z "$ko_part" ] || rm -f "$ko_part"
+         return 0
+      fi
+      # Keep the mode and the link itself. Each installer writes its own copy, then
+      # publishes it only if the name is still free.
+      if [ -z "$ko_part" ]; then
+         ko_id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n') && [ "${#ko_id}" = 8 ] || return 1
+         case $ko_id in *[!0-9a-f]*) return 1 ;; esac
+         ko_part=$2.$ko_id.part
+         there "$ko_part" && return 1
+         (umask 077; cp -pP "$1" "$ko_part") && keep_same "$1" "$ko_part" || { rm -f "$ko_part"; return 1; }
+      fi
+      if ln -T "$ko_part" "$ko" 2>/dev/null; then rm -f "$ko_part"; return 0; fi
+      if ! there "$ko"; then
+         # Filesystem without hard links. A skipped move can also return success.
+         mv -nT "$ko_part" "$ko" && ! there "$ko_part" && return 0
+         there "$ko" || break
+      fi
+      if keep_same "$1" "$ko"; then rm -f "$ko_part"; return 0; fi
    done
+   [ -z "$ko_part" ] || rm -f "$ko_part"
    return 1
 }
 
@@ -4626,7 +4641,15 @@ remove_installer_files() {
       if [ -f "$f" ] && [ ! -L "$f" ]; then act rm -f "$f" || { fail_step; return 1; }; fi
    done
    # (keep_once, cut short: never a backup)
-   if own_backup && { [ -f "$state_dir/backup/bin/discord.part" ] || [ -L "$state_dir/backup/bin/discord.part" ]; }; then act rm -f "$state_dir/backup/bin/discord.part"; fi
+   if own_backup; then
+      for f in "$state_dir"/backup/bin/discord.part "$state_dir"/backup/bin/discord.????????.part; do
+         if [ "$f" != "$state_dir/backup/bin/discord.part" ]; then
+            part_id=${f%.part}
+            case ${part_id##*.} in *[!0-9a-f]*) continue ;; esac
+         fi
+         if [ -f "$f" ] || [ -L "$f" ]; then act rm -f "$f" || { fail_step; return 1; }; fi
+      done
+   fi
    if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ] && own_backup; then rmdir "$state_dir/backup/bin" "$state_dir/backup" 2>/dev/null; fi
    # a second try, after the first one removed the app: only empty folders are left
    # (as at the end of linux.py's uninstall: with a file still there, the folder has to be known the next time)
