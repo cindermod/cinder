@@ -63,6 +63,7 @@ function meetings(lines, { wide, takes }) {
             String.raw`\b${PATH}\s*(?:&?\s+\w+\s*)?[({=]\s*${text}`,                     // path(text), path p(text), path p = text
             String.raw`(?<![\w.>:]|${WIDE}&?\s+)${names("path")}\s*(?:\+=|\/=|\/|=)\s*${text}`,   // p += text, p / text, p = text
             String.raw`(?<![\w.>])${oneOf(takes)}\s*\(\s*${text}`,                       // read_file(text)
+            String.raw`\b(?:(?:std::)?filesystem|fs)::\w+\s*\(\s*${text}`,                // std::filesystem::exists(text)
         ];
         return rules.some(r => new RegExp(r).test(l)) ? [`${i + 1}: ${l.trim()}`] : [];
     });
@@ -78,9 +79,9 @@ const bad = [
     "g_dir = linux_dir().wstring();", "auto w = p.generic_wstring();", "const std::filesystem::path dir(g_dir);", "fs::path a = folder();",
     "auto b = std::filesystem::path(g_dir) / \"x\";", "open_it(g_dir);", "fs::path old = path;", "old += L\".old\";", "return dir / L\"x\";",
     "std::ifstream f(plat::fs::path(folder()));", "old = g_dir;", "const std::wstring& s = x; fs::path q{s};",
-    "std::wstring old = folder();", "old += L\"x\";", "open_it(s);", "fs::path r = q / (L\"x\" + s);",
+    "std::wstring old = folder();", "old += L\"x\";", "open_it(s);", "fs::path r = q / (L\"x\" + s);", "if (fs::exists(g_dir, ec)) {}", "fs::rename(r, q);",
 ].join("\n");
-check("every way from a path to wide text and back is found", look(bad), [5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 19, 20]);
+check("every way from a path to wide text and back is found", look(bad), [5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 19, 20, 21]);
 check("what goes through Cinder's own, or isn't built for Linux, is fine", look([
     "std::wstring g_dir, native(); // p.wstring()", "/* path(g_dir)\n   p.wstring() */ const char* s = \"p.wstring()\";", "fs::path a = wpath(g_dir), b(cinder_utf8(g_dir));",
     "g_dir = cinder_wide(p.native());", "std::string utf8(const std::wstring& w); std::string utf8(const fs::path& p);", "utf8(g_dir);", "g_dir += L\"/x\"; std::wstring w = g_dir + L\"x\";", "#ifdef _WIN32", "g_dir = p.wstring();", "#elif defined(__APPLE__)", "g_dir = p.wstring();", "#endif",
