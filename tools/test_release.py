@@ -670,7 +670,7 @@ def test_missing_and_wrong_names(tmp_path):
     r = run_release("--dist", dist, "--compat", compat, "--out", os.path.join(root, "out-a"),
                     "--version", VERSION, "--build", BUILD)
     assert r.returncode == 0, r.stderr
-    assert "linux" not in r.stdout
+    assert "linux" not in r.stdout.split("\nRelease notes (")[0]     # (commit titles name it)
     assert re.search(r"CinderInstaller-macos-arm64\.zip +MISSING", r.stdout)
     assert sorted(os.listdir(os.path.join(root, "out-a", "assets"))) == sorted(NAMES[:3] + ["SHA256SUMS"])
 
