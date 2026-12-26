@@ -11,11 +11,12 @@ import time
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_found_discord import record, sh  # noqa: E402
+from test_found_discord import INSTALL, record, running, sh  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux" or not shutil.which("cc"), reason="needs Linux and cc")
 STOP = "Discord is open. Quit Discord completely (also in the tray), then run this again. Nothing was changed."
 ASKS = "Discord is open. Close it, and open it again when this is done? If you are in a call, it ends. [y/N]"
+CLOSE, FORCE, OURS, UNUSED = "Discord is open. Close it", "End it by force?", "was installed by Cinder", "no longer uses it"
 
 # Its main program saves at a SIGTERM and ends. The helper program it starts ends with it, and writes down when it was told to.
 PROGRAM = r"""
@@ -70,7 +71,9 @@ class Home:
         self.home, self.program, self.began = home, program, []
         self.own = home / ".local" / "opt" / "cinder-phoenix"
         self.exe = self.copy(self.own)
+        time.sleep(0.05)   # (the marker is the last file of an install: clearly later than the others, however coarse the clock)
         (self.own / ".cinder-phoenix").write_text("2.0.100\npinned\n")
+        time.sleep(0.05)
         record(home, self.exe)
         self.data = home / ".local" / "share" / "cinder"
         with open(self.data / "install.conf", "a") as f:
@@ -130,7 +133,7 @@ def test_nobody_to_ask(h):
 
 def test_a_yes_closes_it_and_opens_it_again(h):
     p = h.open()
-    code, said = h.run(NEWER + "do_install", keys=[b"y\r"])
+    code, said = h.run(NEWER + "do_install", keys=[(CLOSE, b"y\r")])
     assert code == 0 and ASKS in said and "Close Discord" in said, said
     assert p.wait(5) == 0 and h.there("saved") and not h.there("helper-told"), said     # (only its main program was told)
     assert h.new() and "Discord opens again now, with Cinder." in said and "as always" not in said, said
@@ -141,14 +144,14 @@ def test_a_yes_closes_it_and_opens_it_again(h):
 
 def test_a_no_changes_nothing(h):
     p = h.open()
-    code, said = h.run(NEWER + "do_install", keys=[b"\r"])
+    code, said = h.run(NEWER + "do_install", keys=[(CLOSE, b"\r")])
     assert code == 1 and ASKS in said and "cancelled" in said and p.poll() is None, said
     assert not h.there("downloads") and not h.new() and not h.there("opened")
 
 
 def test_without_a_desktop_it_promises_no_opening(h):
     h.open()
-    code, said = h.run(NEWER + "do_install", keys=[b"y\r"], DISPLAY="", WAYLAND_DISPLAY="")
+    code, said = h.run(NEWER + "do_install", keys=[(CLOSE, b"y\r")], DISPLAY="", WAYLAND_DISPLAY="")
     assert code == 0 and "Discord is open. Close it to go on?" in said and "Open Discord from your app menu, as always." in said, said
     time.sleep(0.3)
     assert h.new() and not h.there("opened")
@@ -160,7 +163,7 @@ def test_opened_again_during_the_download(h):
     again = f"""unpack_phoenix() {{ mkdir -p "$2/bin"; printf '\\177ELF' >"$2/bin/discord-phoenix"; rm "$HOME/runs"
 '{h.exe}' "$HOME" >/dev/null 2>&1 & while [ ! -e "$HOME/runs" ]; do sleep 0.1; done; }}
 """
-    code, said = h.run(NEWER + again + "do_install", keys=[b"y\r"])
+    code, said = h.run(NEWER + again + "do_install", keys=[(CLOSE, b"y\r")])
     try:
         assert code == 1 and STOP in said and not h.new() and h.exe.exists(), said
         assert list(h.own.parent.iterdir()) == [h.own]
@@ -171,7 +174,7 @@ def test_opened_again_during_the_download(h):
 def test_opened_during_the_download_and_somebody_to_ask(h):
     """Not open at first, so the question comes after the download. The new one is only put in after a yes."""
     opens = f"""download() {{ [ -e "$HOME/runs" ] || {{ '{h.exe}' "$HOME" >/dev/null 2>&1 & while [ ! -e "$HOME/runs" ]; do sleep 0.1; done; }}; }}\n"""
-    code, said = h.run(NEWER + opens + "do_install", keys=[b"y\r"])
+    code, said = h.run(NEWER + opens + "do_install", keys=[(CLOSE, b"y\r")])
     assert code == 0 and ASKS in said and h.there("saved") and h.new(), said
 
 
@@ -179,16 +182,16 @@ def test_one_that_does_not_close(h):
     """Nothing is ended by force without a further yes."""
     p = h.open(None, "stubborn")
     quick = NEWER + "QUIT_SECS=1\n"
-    code, said = h.run(quick + "do_install", keys=[b"y\r", b"\r"])
+    code, said = h.run(quick + "do_install", keys=[(CLOSE, b"y\r"), (FORCE, b"\r")])
     assert code == 1 and "Discord is still open. End it by force?" in said and STOP in said and p.poll() is None and not h.new(), said
-    code, said = h.run(quick + "do_install", keys=[b"y\r", b"y\r"])
+    code, said = h.run(quick + "do_install", keys=[(CLOSE, b"y\r"), (FORCE, b"y\r")])
     assert code == 0 and p.wait(5) == -9 and h.new(), said
 
 
 def test_a_run_that_stops_after_it_closed_discord(h):
     p = h.open()
     fails = 'unpack_phoenix() { echo "a full disk"; return 1; }\n'
-    code, said = h.run(NEWER + fails + "do_install", keys=[b"y\r"])
+    code, said = h.run(NEWER + fails + "do_install", keys=[(CLOSE, b"y\r")])
     assert code == 1 and "a full disk" in said and p.wait(5) == 0 and not h.new(), said
     h.wait("opened")
 
@@ -236,7 +239,7 @@ def test_in_a_window(h, answer):
 def test_the_launchers_check_opens_nothing_itself(h):
     """It runs before the launcher opens Discord."""
     h.open()
-    code, said = h.run(NEWER + "do_install", keys=[b"y\r"], CINDERLAUNCH_CHECKED="1")
+    code, said = h.run(NEWER + "do_install", keys=[(CLOSE, b"y\r")], CINDERLAUNCH_CHECKED="1")
     time.sleep(0.3)
     assert code == 0 and h.new() and not h.there("opened"), said
 
@@ -245,7 +248,7 @@ def test_an_unsupported_discord_that_would_be_downloaded(h):
     """--check-update: asked before Cinder is paused for it."""
     p = h.open()
     tail = 'offers=$work/offers; echo "Latest|2.0.200|u|s|5|0|stable" >"$offers"; offered=2.0.200 current=2.0.100; find_phoenix; ask_unsupported 2.0.200'
-    code, said = h.run(tail, keys=[b"\r", b"\r"], action="check")
+    code, said = h.run(tail, keys=[("What now?", b"\r"), (CLOSE, b"\r")], action="check")
     assert code == 1 and "cancelled" in said and p.poll() is None and not (h.data / "paused").exists(), said
 
 
@@ -256,19 +259,19 @@ do_uninstall"""
 
 def test_an_uninstall_with_the_download(h):
     p = h.open()
-    code, said = h.run(UNINSTALL, action="uninstall", keys=[b"\r", b"\r"])
+    code, said = h.run(UNINSTALL, action="uninstall", keys=[(OURS, b"\r"), (CLOSE, b"\r")])
     assert code == 1 and "Discord is open. Close it to go on?" in said and p.poll() is None and h.exe.exists(), said
-    code, said = h.run(UNINSTALL, action="uninstall", keys=[b"\r", b"y\r"])
+    code, said = h.run(UNINSTALL, action="uninstall", keys=[(OURS, b"\r"), (CLOSE, b"y\r")])
     assert code == 0 and p.wait(5) == 0 and h.there("saved") and not h.own.exists() and not h.there("opened"), said
 
 
 def test_an_uninstall_that_keeps_discord(h):
     """Cinder in it would go on writing its link handler, so it is closed too, where somebody can say yes. It opens again."""
     p = h.open()
-    code, said = h.run("do_uninstall", action="uninstall", keep_phoenix="1", keys=[b"\r"])
+    code, said = h.run("do_uninstall", action="uninstall", keep_phoenix="1", keys=[(CLOSE, b"\r")])
     assert code == 1 and ASKS in said and p.poll() is None, said
     code, said = h.run('linux_uninstall() { rm "$bindir/cinder"; }\nopen_detached() { echo "opens $1"; }\nremove_installer_files() { :; }\ndo_uninstall',
-                       action="uninstall", keep_phoenix="1", keys=[b"y\r"])
+                       action="uninstall", keep_phoenix="1", keys=[(CLOSE, b"y\r")])
     assert code == 0 and p.wait(5) == 0 and f"opens {h.exe}" in said, said
     p = h.open()
     code, said = h.run(UNINSTALL, action="uninstall")
@@ -278,7 +281,7 @@ def test_an_uninstall_that_keeps_discord(h):
 def test_an_uninstall_and_discord_is_opened_again(h):
     """Its folder stays, and so do the record and the script for the next try."""
     opens = f"linux_uninstall() {{ '{h.exe}' \"$HOME\" >/dev/null 2>&1 & while [ ! -e \"$HOME/runs\" ]; do sleep 0.1; done; }}\n"
-    code, said = h.run(opens + 'remove_installer_files() { echo "removes the record"; }\ndo_uninstall', action="uninstall", keys=[b"\r"])
+    code, said = h.run(opens + 'remove_installer_files() { echo "removes the record"; }\ndo_uninstall', action="uninstall", keys=[(OURS, b"\r")])
     try:
         assert code == 1 and "Discord was opened again, so its files are still there." in said and "install.sh' --uninstall" in said, said
         assert h.exe.exists() and "removes the record" not in said, said
@@ -295,10 +298,10 @@ def test_another_program_beside_discord(h):
         shutil.copy(h.program, tools / name)
     record(h.home, tools / "discord-phoenix")
     other = h.open(tools / "other")
-    code, said = h.run(UNINSTALL, action="uninstall", keys=[b"y\r"])
+    code, said = h.run(UNINSTALL, action="uninstall", keys=[])
     assert code == 0 and "is open" not in said and other.poll() is None, said
     p = h.open(tools / "discord-phoenix")
-    code, said = h.run(UNINSTALL, action="uninstall", keys=[b"y\r"])
+    code, said = h.run(UNINSTALL, action="uninstall", keys=[(CLOSE, b"y\r")])
     assert code == 0 and ASKS in said and p.wait(5) == 0 and other.poll() is None, said
 
 
@@ -307,7 +310,7 @@ def test_a_folder_that_is_not_cinders(h):
     mine = h.home / "programs"
     p = h.open(h.copy(mine))
     (mine / "discord-packaging.json").unlink()
-    code, said = h.run(NEWER + "do_install", action="install", channel="stable", dir_arg=mine, keys=[b"\r"] * 3 + [b"y\r"] * 3)
+    code, said = h.run(NEWER + "do_install", action="install", channel="stable", dir_arg=mine, keys=[(UNUSED, b"\r"), (INSTALL, b"\r")])
     assert code == 1 and "has files Cinder did not put there" in said and "is open" not in said and p.poll() is None, said
 
 
@@ -317,7 +320,7 @@ def test_the_copy_that_is_no_longer_used(h):
     h.copy(other)
     code, said = h.run(action="repair", yes="1", phoenix_arg=other)
     assert code == 1 and STOP in said and h.exe.exists() and p.poll() is None, said
-    code, said = h.run(action="repair", phoenix_arg=other, keys=[b"\r", b"y\r"])
+    code, said = h.run(action="repair", phoenix_arg=other, keys=[(UNUSED, b"\r"), (CLOSE, b"y\r")])
     assert code == 0 and not h.own.exists() and p.wait(5) == 0, said
 
 
@@ -333,6 +336,10 @@ def test_the_old_app_that_somebody_still_uses(h):
     assert code == 1 and STOP in said and exe.exists(), said
     p.kill()
     p.wait()
+    end = time.monotonic() + 20
+    while running(h.home):   # (its helper program ends a moment later)
+        assert time.monotonic() < end, running(h.home)
+        time.sleep(0.02)
     assert h.run("phoenix_leftovers")[0] == 0 and not old.exists()
 
 

@@ -172,6 +172,12 @@ Cinder loads its shared library with `LD_PRELOAD` in the main process only. The 
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
 
+What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. The
+plugins are loaded and started after that, on a thread of Cinder's. The events that carry the account's data (`READY`,
+`INITIAL_GUILD`) wait 10 seconds for them, and on a very busy computer some more until the plugin that is starting then is
+done; others that come earlier are kept (up to 64 MB) and handed on in order. When these hooks can't go in, `cindercore.log`
+says that Discord's session is `NOT hooked`, the lines above it say why, and `cinder --status` names what is missing.
+
 A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
 seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the
 same build fail, Cinder stays off until an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. A Phoenix build outside
@@ -187,6 +193,14 @@ Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that s
 The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
 through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus
 (`dbus.cpp`); `zenity` or `kdialog` is only used where the desktop portal has no file dialog.
+
+A call into Discord belongs in `SEH_TRY { ... } SEH_EXCEPT(...) { ... }` ([seh.h](../runtime/core/seh.h)). A bad
+memory access, a C++ exception or a panic of Discord's Rust code in it ends that block, not Discord, and
+`cindercore.log` has a line that starts with `guard:` for the last two. A panic on Discord's main thread is
+different: Discord's own panic hook runs first, opens its crash window and ends Discord (exit code 101). No guard can
+stop that, so check what a call needs before you make it. Make no guarded call from inside a `catch` block. After a bad access nothing in the block is
+cleaned up: a lock it took stays taken, except the JavaScript one, which is given back and JavaScript stays off
+until the next start. So keep the block small and take no lock in it.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
 clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text

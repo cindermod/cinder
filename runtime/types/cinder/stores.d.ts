@@ -46,6 +46,16 @@ export const GuildStore: FluxStore & {
     getRole(guildId: string, roleId: string): Role | undefined;
 };
 
+/** Which of your servers Discord can't reach at the moment (an outage). You are still in them. */
+export const GuildAvailabilityStore: FluxStore & {
+    /** All servers you are in, with the unavailable ones. */
+    readonly totalGuilds: number;
+    readonly totalUnavailableGuilds: number;
+    /** Their ids. */
+    readonly unavailableGuilds: string[];
+    isUnavailable(guildId: string): boolean;
+};
+
 /** People in a server. Discord sends only some members of a big server. */
 export const GuildMemberStore: FluxStore & {
     getMember(guildId: string, userId: string): GuildMember | undefined;

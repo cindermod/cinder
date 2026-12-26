@@ -24,6 +24,7 @@
 #endif
 #include "core/platform.h"
 #include "core/data_dir.h"
+#include "core/notify.h"
 #include "core/health.h"
 #include <cstdio>
 #include <cstring>
@@ -231,21 +232,31 @@ static void* utf8_hook(void* out, const uint8_t* ptr, size_t len) {
 
 // Both gateway parse paths through from_utf8's GOT slot (symbol gateway_utf8_got: the slot, its
 // "head" the bytes it holds, i.e. from_utf8's rva) and the two call sites' return addresses.
-static void utf8_install(uint8_t* exe) {
+static bool utf8_install(uint8_t* exe) {   // whether it is in; tried once
+    static bool done = false, ok = false;
+    if (done) return ok;
+    done = true;
+    auto off = [](const char* why) {
+        vp_log("hook gateway_utf8: %s", why);
+        cinder_health("hook", "gateway_utf8", false, why);
+        return false;
+    };
     uint8_t* slot = cinder_symbol_unchecked("gateway_utf8_got");
     uint8_t* ra = cinder_symbol_opt("gateway_utf8_ret_a");
     uint8_t* rb = cinder_symbol_opt("gateway_utf8_ret_b");
     std::string head = cinder_symbol_head("gateway_utf8_got");
-    if (!slot || !ra || !rb || head.size() < 16) { vp_log("hook gateway_utf8: not in symbol map or bytes changed"); return; }
+    if (!slot || !ra || !rb || head.size() < 16) return off("not in symbol map or bytes changed");
     uint64_t want = __builtin_bswap64(strtoull(head.substr(0, 16).c_str(), nullptr, 16));   // little-endian rva
     void** p = (void**)slot;
-    if ((uint8_t*)*p != exe + want) { vp_log("hook gateway_utf8: GOT slot does not hold from_utf8, skipped"); return; }
+    if ((uint8_t*)*p != exe + want) return off("GOT slot does not hold from_utf8, skipped");
     extern bool cinder_got_swap(void** slot, void* value, void** old);
     g_utf8_ret_a = ra; g_utf8_ret_b = rb;
     g_utf8_orig = (gateway_parse_t)*p;
-    bool ok = cinder_got_swap(p, (void*)&utf8_hook, (void**)&g_utf8_orig);
-    vp_log("hook gateway_utf8 (GOT +%#llx): %s", (unsigned long long)(slot - exe), ok ? "MH_OK" : "FAILED");
+    ok = cinder_got_swap(p, (void*)&utf8_hook, (void**)&g_utf8_orig);
+    vp_log("hook gateway_utf8 @ +%#llx: %s (a GOT slot)", (unsigned long long)(slot - exe), ok ? "MH_OK" : "FAILED");
+    cinder_health("hook", "gateway_utf8", ok, ok ? "" : "its GOT slot can't be written");
     g_events_on = ok;
+    return ok;
 }
 #endif
 
@@ -458,11 +469,12 @@ static void load_map_early() {
 }
 #endif
 
-static uint64_t g_started_ms = 0;   // vp_main's start, for the log's timings
+static uint64_t g_started_ms = 0;   // vp_main's start (Linux: session_hooks'), for the log's timings
 
 // The hooks through which Discord's session passes go in first, before anything else is looked up
 // or hooked. Batch "gateway": inbound events (parse_a/parse_b, Linux: from_utf8), outgoing commands
-// (ws_buffer_frame_a/b: IDENTIFY and presence) and injection (on_message, ws_next). Phoenix
+// (ws_buffer_frame_a/b: IDENTIFY and presence) and injection (on_message, ws_next). Linux has the first two in already
+// (session_hooks below); this puts them in if that didn't come to it. Phoenix
 // identifies about a second after Cinder's start on a slow machine: an IDENTIFY that leaves before
 // ws_buffer_frame is in keeps the client's cached versions (the hook makes it ask for everything:
 // core/identify_state.h identify_full), and Discord answers with a READY without most channels; a READY handled before parse_a/_b is lost to the
@@ -575,6 +587,51 @@ static const std::filesystem::path& linux_data_dir() {
 }
 #endif
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+// Whether hooks may go in, with the hook library up. (The conditions are those for every hook, in vp_main.)
+static bool hooks_allowed() {
+    if (!g_map_early || !g_crash_off) return false;
+    const MH_STATUS st = MH_Initialize();   // (already done: here, or by platform/linux/keys.cpp on Wayland)
+    return g_mh_ready = st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED;
+}
+
+// What Discord's session passes through, both ways, before Phoenix's main() runs: from the library's last constructor, on
+// Phoenix's own thread. On a thread of Cinder's this was a race: a READY that Phoenix read first was lost to the plugins
+// until the next session, and an IDENTIFY sent first asked for less. Only what the hooks need to be right is read before
+// them, all of it small (the settings, which plugins protect a presence; what is off for this Discord): a few
+// milliseconds, in the log. JS isn't there yet: READY waits for it, and other events are kept (core/js.cpp).
+static void session_hooks(const std::filesystem::path& dir) {
+    if (dir.empty()) return;
+    const uint64_t t0 = plat::now_ms();
+    // One that fails (no thread to be had for the settings' backup) doesn't keep the others from being done: vp_main doesn't
+    // do them again, and hooks mustn't go in without the list of those that are off.
+    auto step = [](const char* what, auto&& run) {
+        try { run(); }
+        catch (const std::exception& e) { vp_log("start: %s: %s", what, cinder_error_kind(e).c_str()); }   // (never what(): it can have a path)
+        catch (...) { vp_log("start: %s: failed", what); }
+    };
+    cinder_js_expect();
+    step("settings", [&] { cinder_settings_init(dir / "settings.json"); });
+    step("message log", [&] { msglog_open(dir / "msglog.jsonl"); });
+    extern void crashlog_install();
+    crashlog_install();   // before the hooks: a crash in one leaves its trace
+    vp_log("vpcore: crash log on");
+    cinder_broken_apply(dir);   // (load_map_early read the map)
+    if (!hooks_allowed()) return;
+    bool in = false;
+    int out = 0;
+    step("incoming events", [&] { in = utf8_install(cinder_exe_lo()); });
+    cinder_hooks_begin("session");
+    step("outgoing events", [] { gateway_out_install(); });
+    step("outgoing events", [&] { out = cinder_hooks_apply(); });
+    const uint64_t t1 = plat::now_ms();
+    cinder_gateway_hooks_in(t1);
+    if (in && out == 2) vp_log("hooks: Discord's session is hooked before its main() runs, in %llu ms", (unsigned long long)(t1 - t0));
+    else vp_log("hooks: Discord's session is NOT hooked as it should be (what it gets: %s, what it sends: %s; %llu ms): the lines above say why",
+                in ? "yes" : "no", out == 2 ? "yes" : "no", (unsigned long long)(t1 - t0));
+}
+#endif
+
 // The features whose installers put in several, once the hooks are written (core/features.h; the others say so where they
 // are installed). needs: the functions they stand on, for the reason when one is off. all: without any one of them the
 // feature is off; else `on` has looked at them.
@@ -634,8 +691,8 @@ static void record_features() {
 }
 
 static DWORD WINAPI vp_main(LPVOID self) {
-    g_started_ms = plat::now_ms();
 #ifdef _WIN32
+    g_started_ms = plat::now_ms();
     // %LOCALAPPDATA%\Cinder, or CINDER_DATA_DIR (plat::data_dir)
     if (std::wstring dir = plat::data_dir().wstring(); !dir.empty()) {
         g_dir = dir;
@@ -682,11 +739,17 @@ static DWORD WINAPI vp_main(LPVOID self) {
             MessageBoxW(nullptr, (std::wstring(L"Cinder cannot use the folder that CINDER_DATA_DIR names:\n\n") + set +
                                   L"\n\nIt has to be the full path of a folder that Cinder can write to, and not a whole drive. Discord runs without Cinder.").c_str(),
                         L"Cinder", MB_OK | MB_ICONWARNING);
+#elif defined(__linux__)
+        // The log would be in that folder.
+        const std::string why = plat::data_dir_problem();
+        fprintf(stderr, "%s Discord runs without Cinder.\n", why.c_str());
+        cinder_notify("Discord runs without Cinder", why, nullptr);
 #endif
         return 0;
     }
     {
         const std::filesystem::path dir(g_dir);
+#ifdef _WIN32
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
         {
@@ -697,21 +760,15 @@ static DWORD WINAPI vp_main(LPVOID self) {
             vp_log("vpcore: crash log on in %llu ms", (unsigned long long)(plat::now_ms() - c0));
         }
         cinder_js_expect();   // a READY that comes before the plugins have started waits for them
-#ifdef _WIN32
         // The gateway hooks go in first, then the connecting screen's tip, while JS and the plugins
         // below still start: the tip shows the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
 #else
-        cinder_broken_apply(dir);   // (the constructor loaded the map)
 #ifndef __APPLE__
         // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
-        // filtered) and what it receives. Every plugin is compiled below, and a READY that came before the hook
-        // would be lost to them until the next session. (The conditions are those for every hook, below.)
-        if (g_map_early && g_crash_off) {
-            const MH_STATUS st = MH_Initialize();   // (something hooked even earlier can have done it)
-            g_mh_ready = st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED;
-            if (g_mh_ready) gateway_hooks(exe);
-        }
+        // filtered) and what it receives (session_hooks has both in already), then the rest. Every plugin is compiled
+        // below, and a READY that came before the hook would be lost to them until the next session.
+        if (hooks_allowed()) gateway_hooks(exe);
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
@@ -736,7 +793,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_broken_apply(g_dir);
     }
 #endif
-    if (!g_mh_ready) {   // Linux: platform/linux/keys.cpp may have done it already
+    if (!g_mh_ready) {
         MH_STATUS st = MH_Initialize();
         if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return 0; }
     }
@@ -946,15 +1003,22 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
 #else
 // cinder_linux_init below runs before the globals of every file linked after this one are constructed. vp_main must not
 // start there: on a thread of its own it raced them, and when it won, Discord crashed at start (msglog_open filled a path
-// that didn't exist yet), or an initialiser could reset what it had just loaded. platform/linux/init_last.cpp starts it.
+// that didn't exist yet), or an initialiser could reset what it had just loaded. platform/linux/init_last.cpp starts it,
+// after session_hooks.
 static bool g_start_main = false;   // constant-initialised
 
 void cinder_linux_start_main() {
     if (!g_start_main) return;
     g_start_main = false;
+    g_started_ms = plat::now_ms();
+    try { session_hooks(linux_data_dir()); }   // (an exception that leaves a constructor ends Discord before it began)
+    catch (...) { vp_log("hooks: Discord's session couldn't be hooked before its main(), Cinder's thread goes on with it"); }
     HANDLE t = CreateThread(nullptr, 0, vp_start, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
-    else vp_log("cinder: its thread could not be started; Discord runs without Cinder");
+    else {
+        vp_log("cinder: its thread could not be started; Discord runs without Cinder");
+        cinder_js_start();   // JS that was never set up: a READY doesn't wait for it, and no event is kept
+    }
     // The log's thread too, for the same reason. After the other one: test/init_last_test.sh holds the first thread made.
     if (g_log) log_q().start();
 }
@@ -1004,6 +1068,8 @@ __attribute__((constructor)) static void cinder_linux_init() {
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
     if (second) return;
+    // (absent in an older map: a stopped panic of Phoenix's then leaves its memory behind)
+    if (uint8_t* fn = cinder_symbol_opt("rust_panic_cleanup")) cinder_panic_cleanup(fn, cinder_exe_base(), cinder_exe_end());
     { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
     g_start_main = true;
 }
