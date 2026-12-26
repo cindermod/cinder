@@ -7,6 +7,18 @@ Read this first: what Cinder is, what is in scope, where things are and how to c
 - [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)
 - [All docs in one file](https://cinder.inimi.dev/llms-full.txt)
 
+## MCP server
+
+https://cinder.inimi.dev/mcp lets AI tools read these docs. It is read-only and doesn't need a login.
+Before you write a plugin, call `start_here`.
+
+- `start_here`: walks you from an empty folder to a tested plugin, with a complete example. Read it before you write a plugin.
+- `search_docs`: searches all of Cinder's docs for your words.
+- `read_doc`: returns a page of the docs, or one section of it.
+- `get_api`: describes one export, field or module that a plugin can use. If it isn't listed, Cinder doesn't have it.
+- `list_plugins`: lists the plugins that come with Cinder and how well each one works on every system.
+- `get_plugin`: tells you what a plugin does, what it says about privacy and security, and where to find its source.
+
 ## Write a plugin
 
 In this order:
@@ -23,6 +35,7 @@ In this order:
 
 ## Documentation
 
+- [Cinder's docs for AI tools](https://raw.githubusercontent.com/cindermod/cinder/main/docs/mcp.md)
 - [Security policy](https://raw.githubusercontent.com/cindermod/cinder/main/SECURITY.md)
 - [Prebuilt patch maps](https://raw.githubusercontent.com/cindermod/cinder/main/docs/patch-maps.md)
 - [Writing Cinder plugins](https://raw.githubusercontent.com/cindermod/cinder/main/docs/writing-plugins.md)
