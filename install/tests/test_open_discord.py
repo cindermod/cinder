@@ -152,7 +152,7 @@ def test_a_no_changes_nothing(h):
 def test_without_a_desktop_it_promises_no_opening(h):
     h.open()
     code, said = h.run(NEWER + "do_install", keys=[(CLOSE, b"y\r")], DISPLAY="", WAYLAND_DISPLAY="")
-    assert code == 0 and "Discord is open. Close it to go on?" in said and "Open Discord from your app menu, as always." in said, said
+    assert code == 0 and "Discord is open. Close it to go on?" in said and "Open Discord from your app menu." in said, said
     time.sleep(0.3)
     assert h.new() and not h.there("opened")
 
@@ -213,7 +213,7 @@ def test_a_first_install_for_a_discord_that_is_open(h):
     mine = h.home / "Downloads" / "phx"
     p = h.open(h.copy(mine))
     code, said = h.run(action="install", yes="1", phoenix_arg=mine)
-    assert code == 0 and "Quit Discord first, also in the tray. Open Discord from your app menu, as always." in said and p.poll() is None, said
+    assert code == 0 and "Quit Discord first, also in the tray. Open Discord from your app menu." in said and p.poll() is None, said
 
 
 @pytest.mark.parametrize("answer", ["yes", "no", "none"])
@@ -341,6 +341,42 @@ def test_the_old_app_that_somebody_still_uses(h):
         assert time.monotonic() < end, running(h.home)
         time.sleep(0.02)
     assert h.run("phoenix_leftovers")[0] == 0 and not old.exists()
+
+
+def test_the_old_app_stays_while_the_new_one_is_tried(h):
+    """patcher/linux_discord.py put a new Discord in and needs the old one, should the new one crash. When its state can't be read, it stays too."""
+    old, state = h.own.parent / ".cinder-phoenix.cinder-old", h.data / "discord.json"
+
+    def stays(text, tail="phoenix_leftovers", **how):
+        if not old.exists():
+            h.copy(old)
+            (old / ".cinder-phoenix").write_text("2.0.99\npinned\n")
+        state.unlink(missing_ok=True)
+        if text is not None:
+            state.write_bytes(text)
+        code, said = h.run(tail, **how)
+        assert code == 0 and h.exe.exists(), said
+        return old.exists()
+    trial = b'{"schema": 1, "state": "trial", "trial": {"version": "2.0.100", "from": "2.0.99", "crashes": 1}}'
+    for text in (trial, b"\xef\xbb\xbf" + trial, trial.replace(b": ", b":"), b'{"state": "swapping"}', b"", trial[:40], b"\xff\xfe", b"[]", b"null"):
+        assert stays(text) and stays(text, action="check-update") and stays(text, action="install"), text
+    for text in (None, b"{}", b'{"state": ""}', b'{"state": "ready", "error": "\\"state\\": \\"trial\\""}', b'{"state": null}'):
+        assert not stays(text), text
+    # without a Python that works nobody can tell
+    assert stays(b'{"state": ""}', "python3() { return 127; }\nphoenix_leftovers")
+    # the trial is about the app that Cinder downloaded: not about another folder, nor about one that is none of its own
+    assert not stays(trial, f"dir_arg='{h.own}' prev_owned=$HOME/other\nphoenix_leftovers")
+    assert not stays(trial, "prev_owned=\nphoenix_leftovers")
+
+
+def test_a_newer_one_by_hand_takes_the_place_of_both(h):
+    """The installer replaces an app that is still tried: nothing of the two older ones stays."""
+    old = h.own.parent / ".cinder-phoenix.cinder-old"
+    h.copy(old)
+    (old / ".cinder-phoenix").write_text("2.0.99\npinned\n")
+    (h.data / "discord.json").write_text('{"state": "trial", "trial": {"version": "2.0.100", "from": "2.0.99"}}')
+    code, said = h.run("phoenix_leftovers\n" + NEWER + "do_install", yes="1")
+    assert code == 0 and h.new() and list(h.own.parent.iterdir()) == [h.own], said
 
 
 def test_a_dry_run_only_says_it(h):

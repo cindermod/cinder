@@ -38,6 +38,7 @@
 #include "core/settings.h"
 #include "core/hook_batch.h"
 #include "core/symbols.h"
+#include "core/wpath.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
 #include "core/log.h"
 
@@ -257,7 +258,7 @@ uint8_t* hook_header(uint8_t* out, const uint8_t* category) {
 // Settings (opening it included) go to that Cinder tab, then the file is removed. For checking the
 // pages without clicking (screenshots); without the file nothing changes.
 int take_dev_page() {
-    const std::filesystem::path base = native_page_cinder_dir();
+    const std::filesystem::path base = wpath(native_page_cinder_dir());
     if (base.empty()) return -1;
     std::filesystem::path f = base / "dev-page";
     std::error_code ec;

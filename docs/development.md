@@ -161,7 +161,7 @@ if Phoenix changes it.
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
-| `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
+| `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking (the default), say them once and wait, or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 | `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |

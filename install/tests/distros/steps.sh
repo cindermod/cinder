@@ -228,7 +228,7 @@ uninstall) # what it promises to leave is all that is left
    ok "$([ -f "$data/settings.json" ] && [ -x "$app/bin/discord-phoenix" ]; echo $?)" "the settings and the downloaded Discord are there"
    LC_ALL=C ls -A "$data" >$t/left
    # (.json.tmp.: Discord ended while Cinder wrote that file. It goes with --purge)
-   ok "$(! grep -vxE '\.cinder-folder|settings\.json(\.last-good\.json)?|datastore\.json|userplugins|themes|.*\.log(\.1)?|health\.json|user-plugins\.json|errors\.json|msglog\.jsonl|notification-log\.json|core\.lock|cinder\.lock|[a-z-]*\.json\.tmp\.[0-9A-Za-z]{6}' $t/left >&2; echo $?)" \
+   ok "$(! grep -vxE '\.cinder-folder|settings\.json(\.last-good\.json)?|datastore\.json|userplugins|themes|.*\.log(\.1)?|health\.json|user-plugins(-running)?\.json|errors\.json|msglog\.jsonl|notification-log\.json|core\.lock|cinder\.lock|[a-z-]*\.json\.tmp\.[0-9A-Za-z]{6}' $t/left >&2; echo $?)" \
       "in Cinder's folder only the user's data is left: $(tr '\n' ' ' <$t/left)"
    ok "$(! grep -rlE 'X-Cinder|cinder-install|cinder' "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.config" >&2 2>/dev/null; echo $?)" "no command, menu entry or link of Cinder's is left"
    ok "$(! ls -d /tmp/cinder-install.* /tmp/cinder-scan-* >&2 2>/dev/null; echo $?)" "no temporary folder is left" ;;
@@ -250,8 +250,8 @@ unpack)    # Python is there, brotli isn't, and nothing is installed or download
       silent venv "it asks for nothing else"
    fi ;;
 
-elsewhere) # started in a virtual environment, for a folder with a space in its path, when Discord opened at login already
-   default=$data data="$HOME/my disk/cinder" login=$HOME/.config/autostart/com.discord.libdiscord.desktop
+elsewhere) # started in a virtual environment, for a folder with a space and letters outside ASCII in its path, when Discord opened at login already
+   default=$data data="$HOME/my disk/Jörg 日本/cinder" login=$HOME/.config/autostart/com.discord.libdiscord.desktop
    at_login() { rm -f "$HOME/discord-was-started"; try timeout 180 sh -c "$(sed -n 's/^Exec=//p' "$login")"; is "$(cat "$HOME/discord-was-started" 2>/dev/null)" "$1 Cinder" "Discord opened at login"; }
    rm -rf "$default"       # (the log of the step before)
    mkdir -p "${login%/*}"

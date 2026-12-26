@@ -18,6 +18,19 @@ for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.
                 p = os.path.join(d, n)
                 files.append((os.path.relpath(p, base).replace("\\", "/"), open(p, "rb").read()))
 
+# The translator for the user's own plugins (tools/build_translator.mjs), outside js/: no plugin can import it.
+files.append(("translator.js", open(os.path.join(root, "out", "gen", "translator.js"), "rb").read()))
+
+# What Cinder writes for the editor of a plugin's author (core/dev_files.h): the types of all that a plugin can import, a
+# tsconfig.json and a first plugin. Not under js/ either.
+types = os.path.join(root, "types")
+for d, dirs, names in os.walk(types):
+    dirs.sort()
+    for n in sorted(names):
+        rel = os.path.relpath(os.path.join(d, n), types).replace("\\", "/")
+        if n.endswith(".d.ts") or rel.startswith("user/"):
+            files.append((("" if rel.startswith("user/") else "types/") + rel, open(os.path.join(d, n), "rb").read().replace(b"\r\n", b"\n")))
+
 # js/cinder/version.js: Cinder's version and the commit it was built from (the settings footer's
 # "Cinder <version> (<hash>)" line, as Vencord's).
 import subprocess

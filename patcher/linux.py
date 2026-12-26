@@ -32,7 +32,8 @@ downloaded (mode auto, or asked for) is installed before Discord starts, with th
 put back if it fails.
 
 Discord's builds stop connecting 14 days after they were made. The launcher warns before, and renews
-the copy the one-line installer downloaded (linux_discord.py, docs/updater.md).
+the copy the one-line installer downloaded, by itself or after a yes, as --updates says (linux_discord.py,
+docs/updater.md).
 
 At each start the launcher compares Phoenix and the runtime with the last scan (a stamp file) and
 starts Discord right away when nothing changed. After a Discord update it scans the new binary once
@@ -65,7 +66,7 @@ import linux_crash  # noqa: E402  (what a crash at start leads to: a small table
 import linux_desktop  # noqa: E402  (Cinder's icon, and who opens discord:// links)
 import linux_official  # noqa: E402  (the Phoenix of Discord's own package)
 import linux_start  # noqa: E402  (what the launcher needs of the system)
-from keep import PART, drop_left  # noqa: E402
+from keep import drop_left  # noqa: E402
 from buildinfo import mounted_in, sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # The modules here that only the Windows and macOS scans, or work in the repo, use. They are not part
@@ -79,6 +80,7 @@ NOT_LINUX = frozenset(name + ".py" for name in (
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
 # long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
 SCAN_TIMEOUT = 120
+NOTIFY_SECS = 5   # how long a notification may take
 START_WAIT = 30   # and how long a second start waits for the one that is getting Cinder ready
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
@@ -106,7 +108,7 @@ Commands:
   cinder --phoenix FOLDER      use the Discord in this folder from now on, and open it
   cinder --update              install the newest Cinder (in a source checkout: pull and rebuild)
   cinder --update-now          download the newest Cinder; it goes in at the next start
-  cinder --updates MODE        new versions: auto (install), notify (only say so) or off
+  cinder --updates MODE        new versions: auto (the default: install), notify (only say) or off
   cinder --links on            open discord:// links with Cinder (off: no longer)
   cinder --uninstall           remove Cinder and keep your settings
   cinder --uninstall --purge   remove Cinder, your settings, themes and own plugins
@@ -195,8 +197,9 @@ def log(msg):
 
 def notify(title, body):
     if shutil.which("notify-send"):
-        # (many desktops read the text as markup)
-        subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL)
+        # (many desktops read the text as markup. A start waits for this, and nothing may show notifications yet at a login.)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
 
 
 @contextlib.contextmanager
@@ -249,6 +252,17 @@ def unsafe_base(root):
     real = os.path.realpath(root)
     if os.path.dirname(real) == real or any((home + os.sep).startswith(real + os.sep) for home in home_folders()):
         return f"CINDER_DATA_DIR has to be a folder of its own, not {root} (your home folder or one above it)."
+    return None
+
+
+def not_utf8(*folders):
+    """Why Cinder can't run with these folders, or None. Any bytes can be a name on Linux, but the launcher, the menu entries
+    and the runtime have these paths as text. platform_linux.cpp's data_dir() and install.sh's check_state_dir agree."""
+    for folder in folders:
+        try:
+            os.fsencode(folder).decode("utf-8")
+        except UnicodeDecodeError:
+            return f"Cinder needs the paths of its data folder (CINDER_DATA_DIR) and of your home folder in UTF-8, and {folder!r} is not."
     return None
 
 
@@ -2715,13 +2729,13 @@ SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, onc
 DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MILLIS}-[0-9]", f"settings.json.damaged-{MILLIS}-[1-9][0-9]",
               "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
               "msglog.jsonl", "msglog.jsonl.old", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
-              "errors.json", "user-plugins.json", "user-plugins.json.tmp", "import-vencord.json", "import-vencord.imported.json",
+              "errors.json", "user-plugins.json", "user-plugins.json.tmp", "user-plugins-running.json", "import-vencord.json", "import-vencord.imported.json",
               "import-vencord.read.json", *(f"cinder-settings-before-import-{SECONDS}{n}.json{tmp}" for n in ("", "-[1-9]", "-[1-9][0-9]") for tmp in ("", ".tmp", f".tmp.{SIX}")),
               "cindercore.log", "cindercore.log.1", "vpcore.log", "vpcore.log.1", "launcher.log.1",
               "install.log", "install.log.1",
               *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
-DATA_FOLDERS = ("userplugins", "themes")
+DATA_FOLDERS = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
 
 
 def is_menu_entry(path):
@@ -3065,8 +3079,8 @@ def remove_parts(root, entries):
     use, for these menu entries and the two commands. Never through a link."""
     for folder, names in ("applications", [n for n in entries if n.endswith(".desktop")]), ("bin", ["cinder", "discord"]):
         for n in names:
-            with contextlib.suppress(OSError):   # (behind a link, a folder, or not there)
-                os.remove(os.path.join(own_backup(root, folder), n + PART))
+            with contextlib.suppress(OSError):   # (behind a link)
+                keep.drop_parts(own_backup(root, folder), n)
 
 
 def uninstall(root, purge, force):
@@ -3354,18 +3368,17 @@ def status(root):
         except (OSError, ValueError):
             u = {}
         if isinstance(u, dict) and u:
-            mode = "notify"
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                mode = json.load(open(os.path.join(root, "launcher.json"))).get("updates") or "notify"
+            import linux_update
+            mode = linux_update.mode_now(linux_update.config(linux_update.U.Paths(root)))
+            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
             line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
-                    "staged": f"Cinder {u.get('latest')} is downloaded: it goes in at the next start",
+                    "staged": f"Cinder {u.get('latest')} is downloaded" + (": it goes in at the next start" if goes_in else
+                              f" ({cinder_command(conf)} --update-now installs it)" if mode != "off" else ", and updates are off"),
                     "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
             last = u.get("last")
             last = last if isinstance(last, dict) else {}
             error, undone = str(u.get("error") or ""), str(last.get("why") or "") if last.get("result") in ("retry", "rolled-back") else ""
-            import linux_update
-            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
             if u.get("state") == "staged" and goes_in and linux_update.U.held_off(u, u.get("latest"), time.time()):
                 line = f"Cinder {u.get('latest')} is tried again at the first start after {time.strftime('%H:%M', time.localtime(float(u['retry_after'])))}"
             if undone and undone in error and last.get("result") == "retry":
@@ -3625,6 +3638,8 @@ def main():
 
     root = data_dir()
     problem = unsafe_base(root)   # before anything is written or deleted
+    if not problem and not a.uninstall:
+        problem = not_utf8(root, *([os.path.expanduser("~")] if a.install else []))
     if problem:
         sys.exit(f"cinder: {problem}")
     if a.check_phoenix:

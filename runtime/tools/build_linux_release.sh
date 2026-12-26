@@ -19,7 +19,7 @@ IMAGE=${CINDER_BUILD_IMAGE:-ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050
 if [ "${CINDER_SKIP_JS:-}" = 1 ]; then
   [ -f out/gen/js_bundle.cpp ] || { echo "CINDER_SKIP_JS=1 but out/gen/js_bundle.cpp is missing" >&2; exit 1; }
 else
-  [ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
+  [ -d tools/node_modules/esbuild ] && [ -d tools/node_modules/sucrase ] || (cd tools && npm install --silent)
   node tools/build_plugins.mjs
   python3 tools/embed_js.py
 fi
@@ -44,7 +44,8 @@ python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
   # The debug file knows where a function of the finished library is from
   at=$(nm -D libcinder.so | sed -n "s/ T vp_init$//p")
   addr2line -e libcinder.so.debug "0x$at" | grep "core/vpcore\.cpp:[0-9]"
-  # It starts in a stand-in for Phoenix, with every plugin
+  # It starts in a stand-in for Phoenix, with every plugin and with an "ö" in its folders: this compiler is older than
+  # that of the other checks, and can do less with such paths
   sh ../test/linux_start_test.sh >start.log 2>&1 || { cat start.log; exit 1; }
   tail -1 start.log
   for f in libcinder.so libcinder.so.debug; do

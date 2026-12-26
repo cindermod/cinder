@@ -92,7 +92,8 @@ Discord's app or Cinder can't run on some systems, whatever you install. The ins
 Cinder keeps using Python later. It takes the system's own (`/usr/bin/python3`) when that one is new enough, also when you run
 the installer in a virtual environment.
 
-`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that. With neither, the
+installer offers to install the packages it needs first, Python among them, and then checks the release.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment: one version, checked against hashes that Cinder has. It asks for `brotli`
@@ -140,11 +141,13 @@ The installer with `--yes` stops there and shows the command to run.
 ### Update and remove
 
 - **In Discord**, open **User Settings → Cinder Settings → Plugins → Updater**. **Check for Updates** looks for a new Cinder,
-  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again. With **Automatically update**
-  on, new versions go in by themselves when Discord starts.
-- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once.
-- In a terminal, `cinder --updates auto` is the same as **Automatically update**, and `cinder --updates notify` is the normal
-  setting: Cinder tells you and waits. `cinder --updates off` stops looking, and the Updater page then can't update either.
+  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again.
+- **Cinder updates itself.** It looks for a new release every 6 hours when you open or use Discord, downloads it in the background and
+  puts it in the next time Discord starts. That takes a few seconds, and a notification says so. Cinder never closes your
+  Discord for it. If a new release doesn't work, the one before comes back and Discord opens with that.
+- To be asked first, turn **Automatically update** off, or run `cinder --updates notify` in a terminal: Cinder then tells you about a new
+  release and waits. `cinder --updates auto` turns it on again. `cinder --updates off` stops looking, and the Updater page then
+  can't update either. What you chose stays, also after an update. If Cinder can't read its settings file, it asks.
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
@@ -155,13 +158,15 @@ The installer with `--yes` stops there and shows the command to run.
   version once you quit Discord and open it again.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
-  - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
-    on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
-    doesn't ask. With `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
+  - If Cinder's installer downloaded your Discord, Cinder also gets the new one by itself. It downloads it (about 340 MB) while you go
+    on using Discord, tells you, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates notify` it
+    asks before the download; Cinder can't tell whether your connection is metered, so choose that if yours is. With
+    `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
     again also gets a new one when yours is about to end.
   - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
-    work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
+    work with Cinder, your Discord stays as it is. Once yours has ended, Cinder also takes a new version in which only some
+    of Cinder's parts don't work, and tells you which are off until a Cinder update. If the new one crashes twice at its start, the old one comes back,
     as long as that one still connects.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. It asks whether the downloaded Discord goes too,
   and whether to close Discord when it is open. It keeps your Cinder settings. `cinder --purge` deletes those as well, with your
@@ -266,7 +271,9 @@ When a compatible Cinder release becomes available, the question changes.
 
 - **Windows** asks **Install Cinder [version] now?** while paused, unless you turned on **Automatically update** yourself. **Yes** approves the release and build shown for that Discord build. **No** is the
   default and leaves Cinder paused. Run the installer to update later.
-- **Linux and macOS shell installs** may ask **Update Cinder to [release] for Discord [build]?**
+- **Linux** downloads that release by itself and puts it in the next time Discord starts. Until then Discord opens without
+  Cinder, and a notification says so. After `cinder --updates notify` it asks **Update Cinder to [release] for Discord [build]?** first.
+- **macOS shell installs**, and a check by hand in a terminal, may ask the same question.
   Choose **Update** to proceed or **Not now** to wait. In a terminal, press Enter to wait.
   If Discord needs the newer release, it opens without Cinder until you update.
 
@@ -471,6 +478,8 @@ Some apps from Snap and Flatpak set `XDG_DATA_HOME` to a folder of their own in 
 
 The path of the data folder can have spaces and colons in it. `LD_PRELOAD` can't name such a path, so at each start the
 launcher makes a link to `<data>/runtime` in `$XDG_RUNTIME_DIR` (else in `/tmp`) and names the library through that.
+Letters of any language are fine too, as long as the path is UTF-8, as it is on every current system. An old disk can have
+folders with names in another encoding: an install stops there before it changes anything, and Discord starts without Cinder.
 
 The step that scans Discord shows which of Discord's functions Cinder looks for and finds. A
 headline names how many and in which parts of Discord ("Looking for 205 Discord functions:
@@ -678,7 +687,7 @@ half done:
   doesn't update or remove it until `--dir` names it. A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
 - The package is deleted once unpacked. Both are deleted when a step fails (but for the part above) or the run is stopped
-  (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete. The same goes for
+  (Ctrl-C, or the terminal is closed), and a run that was killed outright leaves them for the next real run to delete. The same goes for
   `.cinder-brotli.<6 characters>` beside them, the folder with Python's `brotli` module.
 - A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
 
@@ -702,8 +711,11 @@ Before the download, `install.sh` checks the free space on that folder's filesys
 nearest folder that exists). It needs room for the package plus the app, about 4 times the package
 (the app is about 3 times its size: `PHOENIX_UNPACKED`). With less, it stops before downloading
 anything and says how much is needed and free ("Free some space, or pick another folder with
-`--dir`"). A dry run says the same as a warning and goes on. The check is skipped when the size is
+`--dir`"). A dry run says the same as a warning and goes on. It unpacks in its temp folder, so on Linux it looks there too, and leaves
+Discord's package out when that has no room. The check is skipped when the size is
 unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
+A step or a download that fails on a full disk says so in one sentence on Linux (`full_disk`), instead of the end of the log.
+
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
@@ -853,6 +865,8 @@ launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new bui
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
+  When Cinder's launcher on Linux runs the check and updates are automatic, as they are by default, it doesn't ask: it leaves
+  the release to [Cinder's updater](updater.md#linux).
   Passing `--yes` without `--gui` confirms the update in advance.
   On Windows, `-Gui` asks the watcher to check. The watcher follows the
   [Windows update setting](updater.md#states). While Cinder is paused, it asks in a

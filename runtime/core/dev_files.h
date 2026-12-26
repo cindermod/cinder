@@ -1,0 +1,143 @@
+#pragma once
+// Development mode: what Cinder writes for the editor of somebody who makes a plugin. The types of everything a plugin can
+// import go to Cinder/plugin-types, beside the user plugins folder, and a tsconfig.json that points at them into that folder
+// and into each plugin's own. No Phoenix and no JS in here: test/dev_files_test.cpp runs it.
+#include <cctype>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <utility>
+#include <vector>
+#include "json.hpp"
+#include "core/json_get.h"
+#include "core/user_plugins.h"
+
+namespace dev_files {
+namespace fs = std::filesystem;
+
+struct File { std::string path, text; };   // path: "@utils/types.d.ts"
+using Write = std::function<bool(const fs::path&, const std::string&)>;
+
+inline fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+inline bool read(const fs::path& p, std::string& out) {
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec)) return false;
+    std::ifstream f(p, std::ios::binary);
+    out.assign(std::istreambuf_iterator<char>(f), {});
+    return !f.bad();
+}
+
+// The first line of a file that Cinder may write again: the checksum of the rest. After any change it doesn't fit any more,
+// and the file is the user's.
+inline std::string sign(const std::string& text, const std::string& comment = "// ") {
+    return comment + "Written by Cinder (" + userplugins::sha256(text).substr(0, 16) + "). If you change this file, Cinder leaves it alone.\n" + text;
+}
+inline bool still_ours(const std::string& file, const std::string& comment = "// ") {
+    const size_t end = file.find('\n');
+    return end != std::string::npos && file == sign(file.substr(end + 1), comment);
+}
+
+inline std::string replaced(std::string s, const std::string& from, const std::string& to) {
+    for (size_t at = 0; (at = s.find(from, at)) != std::string::npos; at += to.size()) s.replace(at, from.size(), to);
+    return s;
+}
+// tsconfig.json of the user plugins folder -> the one in a plugin's own folder: one folder deeper, with everything in it, and
+// a library is a file beside the plugin's (core/user_plugins.h library()).
+inline std::string for_folder(std::string s) {
+    s = replaced(std::move(s), "\"../plugin-types/", "\"../../plugin-types/");
+    for (const char* e : {"ts", "tsx", "js", "jsx"}) s = replaced(std::move(s), std::string("\"*.") + e + "\"", std::string("\"**/*.") + e + "\"");
+    s = replaced(std::move(s), "It is for the plugins that are a single file in this folder.", "It is for the plugin in this folder.");
+    return replaced(std::move(s), "\"paths\": {", "\"paths\": {\n            \"*\": [\"./*\"],");
+}
+
+// Writes it when it isn't there (unless renew) or still is what Cinder wrote.
+inline bool put(const fs::path& p, const std::string& text, const Write& write, bool renew) {
+    std::string now;
+    std::error_code ec;
+    if (!fs::exists(fs::symlink_status(p, ec))) return renew || write(p, sign(text));
+    if (!read(p, now) || !still_ours(now) || now == sign(text)) return true;
+    return write(p, sign(text));
+}
+
+// A name from files.json, which anybody can have changed: a types file in the folder and nothing else.
+inline bool types_name(const std::string& s) {
+    if (s.size() < 6 || s.compare(s.size() - 5, 5, ".d.ts") != 0 || s[0] == '/' || s.find("..") != std::string::npos) return false;
+    for (const char c : s) if (!(isalnum((unsigned char)c) || strchr("@/_-.", c))) return false;
+    return true;
+}
+
+// The types, into Cinder/plugin-types. files.json there: which ones Cinder wrote, so that those of a module that is gone go too.
+inline bool write_types(const fs::path& cinder, const std::vector<File>& types, const Write& write) {
+    const fs::path dir = cinder / "plugin-types";
+    std::error_code ec;
+    if (fs::exists(dir, ec) && fs::symlink_status(dir, ec).type() != fs::file_type::directory) return false;   // (a link to somewhere else)
+    bool ok = true;
+    nlohmann::json names = nlohmann::json::array();
+    for (const File& f : types) {
+        const fs::path to = dir / from_utf8(f.path);
+        std::string now;
+        names.push_back(f.path);
+        if (read(to, now) && now == f.text) continue;
+        fs::create_directories(to.parent_path(), ec);
+        ok = write(to, f.text) && ok;
+    }
+    std::string text;
+    read(dir / "files.json", text);
+    const nlohmann::json was = json_file(text);
+    if (was.is_array()) for (const auto& n : was) {
+        if (!n.is_string() || !types_name(n.get<std::string>()) || std::find(names.begin(), names.end(), n) != names.end()) continue;
+        fs::remove(dir / from_utf8(n.get<std::string>()), ec);
+    }
+    if (!was.is_array() || was != names) ok = write(dir / "files.json", names.dump(1) + "\n") && ok;
+    return ok;
+}
+
+// The folders in the user plugins folder that are a plugin. Not a link: what it leads to is somewhere else, where
+// "../../plugin-types" means nothing.
+inline std::vector<fs::path> plugin_folders(const fs::path& plugins) {
+    std::vector<fs::path> out;
+    std::error_code ec;
+    fs::directory_iterator it(plugins, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code ec2;
+        if (fs::symlink_status(it->path(), ec2).type() != fs::file_type::directory) continue;
+        for (const char* e : userplugins::kEndings)
+            if (fs::is_regular_file(it->path() / (std::string("index") + e), ec2)) { out.push_back(it->path()); break; }
+    }
+    return out;
+}
+
+// renew: after an update of Cinder. Only what is there already is brought up to date.
+inline bool write_all(const fs::path& cinder, const std::vector<File>& types, const std::string& tsconfig, const Write& write, bool renew) {
+    std::error_code ec;
+    if (cinder.empty() || (renew && !fs::is_directory(cinder / "plugin-types", ec))) return cinder.empty() ? false : true;
+    const fs::path plugins = cinder / "userplugins";
+    if (!renew) fs::create_directories(plugins, ec);
+    bool ok = write_types(cinder, types, write);
+    ok = put(plugins / "tsconfig.json", tsconfig, write, renew) && ok;
+    for (const fs::path& p : plugin_folders(plugins)) ok = put(p / "tsconfig.json", for_folder(tsconfig), write, renew) && ok;
+    return ok;
+}
+
+// A plugin to begin with: userplugins/MyPlugin/index.tsx, or MyPlugin2 and so on. Its name, or "".
+inline std::string new_plugin(const fs::path& cinder, const std::string& source, const std::string& tsconfig, const Write& write) {
+    const fs::path plugins = cinder / "userplugins";
+    std::error_code ec;
+    if (cinder.empty()) return "";
+    fs::create_directories(plugins, ec);
+    for (int i = 1; i < 100; i++) {
+        const std::string name = "MyPlugin" + (i > 1 ? std::to_string(i) : "");
+        bool taken = false;
+        for (const char* e : {".tsx", ".ts", ".jsx", ".js", ".zip"}) taken = taken || fs::exists(plugins / (name + e), ec);
+        if (taken || !fs::create_directory(plugins / name, ec)) continue;   // (there already)
+        if (!write(plugins / name / "index.tsx", replaced(source, "NEW_PLUGIN", name))) return "";
+        write(plugins / name / "tsconfig.json", sign(for_folder(tsconfig)));
+        return name;
+    }
+    return "";
+}
+
+}  // namespace dev_files

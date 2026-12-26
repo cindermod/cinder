@@ -150,7 +150,7 @@ one() {
    step "uninstall with the settings" user purge
    step "without brotli" user unpack
    step "Python's venv" root venv
-   step "a folder with a space" user elsewhere
+   step "a folder with a space and other letters" user elsewhere
    case $want in *debian* | *ubuntu*)      # (last: it brings programs that the steps before do without)
       step "the package for Debian and Ubuntu" root package install
       step "its menu entry" user package

@@ -29,10 +29,11 @@ RUN = {T + n for n in """
     fetch_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
-    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_table_test token_guard_test tree_window_test typing_runs_test user_plugins_test
+    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test user_plugins_test user_zips_test
 """.split()}
 # Only with --vm, and why.
 VM = {
+    T + "dev_files_test": "makes and deletes a folder in the temporary folder",
     T + "data_dir_test": "makes and deletes folders and a junction in the temporary folder",
     T + "display_name_test": "makes and deletes a folder in the temporary folder",
     T + "minhook_detours_test": "a stress test: changes its own code while other threads run it",
@@ -76,6 +77,7 @@ ELSEWHERE = {T + n for n in """
     js_message_menu_test
     linux_start_test
     linux_links_test
+    update_mode_test
     nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
     overrideforumdefaults_native_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     owned_body_test

@@ -6,7 +6,7 @@ list is read. On Linux the launcher script's two calls are run too, with a stand
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import base64, contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import base64, contextlib, hashlib, io, json, os, re, shutil, signal, subprocess, sys, tarfile, tempfile, threading, time, types, unittest
 from typing import Any
 from unittest import mock
 
@@ -80,15 +80,15 @@ class Web:
 
 def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb" if isinstance(data, bytes) else "w") as f:
-        f.write(data)
+    with open(path, "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
     return path
 
 
 class Home:
     """A release install of OLD (the one-line installer's), its files in a temp folder."""
 
-    def __init__(self, mode="notify", source=None, desktop_id="none"):
+    def __init__(self, mode: "str | None" = "notify", source=None, desktop_id="none"):
         self.t = tempfile.mkdtemp()
         self.root = os.path.join(self.t, "data")
         self.paths = U.Paths(self.root)
@@ -109,7 +109,8 @@ class Home:
         write(os.path.join(self.root, "install.sh"), "#!/bin/sh\n# install.sh old\n")
         write(os.path.join(self.root, "install.conf"),
               f"version={OLD}\nmode=replace\nbase_url={BASE}\ndiscord_build={DISCORD}\nchannel=stable\n")
-        U.write_json(self.paths.config, {"updates": mode})
+        if mode is not None:   # (None: the user chose nothing, and the installer writes no launcher.json)
+            U.write_json(self.paths.config, {"updates": mode})
         self.told, self.runs, self.wrote = [], [], []   # (wrote: take_back)
         self.install_rc = 0
 
@@ -270,6 +271,127 @@ def test_auto_mode_stages_the_bundle():
     assert not os.path.exists(os.path.join(d, "files", "cinder-linux-x86_64.tar.gz"))   # unpacked, gone
 
 
+# Settings that say nothing: cut short, not JSON, not an object, a mode nobody knows.
+DAMAGED = ("", '{"updates": "au', "auto", "[]", "null", '{"updates": null}', '{"updates": "sometimes"}', '{"updates": ["auto"]}', "\0" * 20, "[" * 100000)
+
+
+def test_without_a_choice_a_new_release_goes_in_by_itself():
+    for text in (None, "{}", json.dumps({"update_base": BASE})):
+        h = Home(None)
+        assert not os.path.exists(h.paths.config)
+        if text:
+            write(h.paths.config, text)
+        h.tick(Web(), now=1000)
+        st = h.state()
+        assert (st["state"], st["mode"]) == ("staged", "auto") and not st.get("wanted") and not h.told, text      # quietly,
+        assert h.read("app", "VERSION").strip() == OLD and not h.runs                                             # and nothing changes yet
+        assert h.apply(running=True, now=1500) == 0 and not h.runs and h.state()["state"] == "staged"             # nor while Discord runs
+        order = []
+        install, h.install = h.install, lambda cmd, env: (order.append(len(h.told)), install(cmd, env))[1]
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == NEW
+        # what this start does is said before it does it, and what came of it afterwards
+        assert order == [1] and h.told[0][0] == "Cinder is updating to 0.15.0" and "Discord opens when that is done" in h.told[0][1]
+        assert len(h.told) == 2 and "0.15.0" in h.told[1][0], h.told
+
+
+def test_a_choice_is_kept():
+    for choice in ("notify", "off"):
+        h = Home(None)
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert LU.set_mode(h.root, choice) == 0
+        w = Web()
+        h.tick(w, now=1000)
+        assert not os.path.isdir(h.paths.updates) and h.apply(now=2000) == 0 and not h.runs, choice
+        assert (bool(h.told), bool(w.asked)) == ((True, True) if choice == "notify" else (False, False))
+        # also when it is made after the download
+        h = staged_home(None)
+        with contextlib.redirect_stderr(io.StringIO()):
+            LU.set_mode(h.root, choice)
+        assert h.apply(now=2000) == 0 and not h.runs and h.read("app", "VERSION").strip() == OLD, choice
+
+
+def test_damaged_settings_ask():
+    """Such a file may have been an "off": it is never taken for "nothing chosen"."""
+    def unreadable(h):
+        write(h.paths.config, "{}")
+        os.chmod(h.paths.config, 0)
+        return hasattr(os, "geteuid") and os.geteuid() != 0      # (Windows and root read it all the same)
+
+    def nowhere(h):
+        os.symlink(os.path.join(h.t, "gone", "launcher.json"), h.paths.config)
+        return True
+    for how in (*DAMAGED, unreadable, nowhere):
+        h = Home(None)
+        if not isinstance(how, str):
+            if not how(h):
+                continue
+        else:
+            write(h.paths.config, how)
+        h.tick(Web(), now=1000)
+        name = how[:30] if isinstance(how, str) else how.__name__
+        st = h.state()
+        assert (st["state"], st["mode"]) == ("available", "notify") and not os.path.isdir(h.paths.updates) and len(h.told) == 1, name
+    h = staged_home(None)
+    write(h.paths.config, '{"upd')
+    assert h.apply(now=2000) == 0 and not h.runs
+
+
+def test_install_sh_reads_the_same_choice():
+    if sys.platform == "win32":
+        raise unittest.SkipTest("install.sh runs on Linux and macOS")
+    with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
+        text = f.read()
+    theirs = text[text.index("\nupdates_mode() {"):]
+    theirs = theirs[:theirs.index("\n}\n") + 3]
+    for text in (None, "{}", '{"updates": "auto"}', '{"updates": "notify"}', '{\n "updates" :\n "off"}', '\ufeff{"updates": "off"}',
+                 '{"x": {"updates": "off"}}', '{"updates": 1}', *DAMAGED):
+        h = Home(None)
+        if text is not None:
+            write(h.paths.config, text)
+        r = subprocess.run(["sh", "-c", theirs + "updates_mode", "sh"], env={**os.environ, "state_dir": h.root}, stdout=subprocess.PIPE, text=True)
+        assert r.stdout == LU.mode_now(LU.config(h.paths)) + "\n", (text and text[:30], r.stdout)
+
+
+def test_a_paused_discord_gets_the_release_that_fixes_it():
+    """Without a choice, also while Cinder is paused. Only a release that says this Discord works ends the pause."""
+    def web(**build):
+        w = Web(builds=(), unlisted=build.pop("unlisted", "pause"))
+        if build:
+            w.manifest["discord"]["linux-x86_64"]["builds"][DISCORD] = build
+        return w
+    for w, goes_in, lifted in ((web(status="ok"), True, True), (web(status="partial"), True, True), (web(unlisted="try"), True, True),
+                               (web(status="bad"), False, False), (web(status="bad", unlisted="try"), False, False), (web(), False, False)):
+        h = Home(None)
+        write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
+        h.tick(w, now=1000)
+        assert os.path.exists(os.path.join(h.root, "paused"))                    # (a download alone changes nothing)
+        assert (h.apply(now=2000) == LU.EXIT_RELAUNCH) == goes_in and os.path.exists(os.path.join(h.root, "paused")) != lifted, w.manifest
+    # a release that was downloaded for the Discord before this one, and calls this one bad: it may go in, the pause stays
+    h = Home(None)
+    LU.set_install_conf(h.root, discord_build="2.0.5")
+    h.tick(web(status="bad", unlisted="try"), now=1000)
+    assert h.state()["state"] == "staged"
+    LU.set_install_conf(h.root, discord_build=DISCORD)
+    write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
+    h.apply(now=2000)
+    assert os.path.exists(os.path.join(h.root, "paused"))
+    LU._unpause(h.root, {"version": "0.15.0", "discord_builds": [DISCORD], "discord_bad": [DISCORD], "unlisted": "try"})     # (both: bad counts)
+    assert os.path.exists(os.path.join(h.root, "paused"))
+
+
+def test_no_network():
+    h = Home(None)
+
+    def none(url, timeout=60):
+        raise OSError(101, "Network is unreachable")
+    LU.tick(h.root, h.lx(), opener=none, now=1000, tell=lambda *a: h.told.append(a))
+    assert h.state()["error"] and not h.told and h.apply(now=1100) == 0 and not h.runs and h.read("app", "VERSION").strip() == OLD
+    h.tick(Web(), now=1000 + LU.CHECK_EVERY)
+    LU.tick(h.root, h.lx(), opener=none, now=1000 + 3 * LU.CHECK_EVERY, tell=lambda *a: h.told.append(a))
+    # what is downloaded needs none
+    assert h.apply(now=1000 + 4 * LU.CHECK_EVERY) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == NEW
+
+
 def test_an_install_request_stages_in_notify_mode():
     h = Home("notify")
     U.write_json(h.paths.request, {"action": "install"})   # names no release: a check, no yes
@@ -342,7 +464,7 @@ def test_a_bundle_without_the_scanner_is_refused():
 
 # ---------------------------------------------------------------- apply and roll back
 
-def staged_home(mode="auto", **kw):
+def staged_home(mode: "str | None" = "auto", **kw):
     h = Home(mode, **kw)
     h.tick(Web(), now=1000)
     assert h.state()["state"] == "staged"
@@ -485,6 +607,139 @@ def test_a_failed_install_puts_the_old_release_back_and_tries_again_later():
     # and for the same reason as before: its install failed, it never started
     assert "could not be installed" in h.state()["error"] and "exited with 1" in h.state()["error"]
     assert "could not start" not in h.state()["error"]
+
+
+def test_a_release_that_never_goes_in_is_not_tried_for_ever():
+    """Nobody asked for it, so nobody would stop it: a start every hour for 30 days, with a look every 6 hours."""
+    h, w = Home(None), Web()
+    h.install_rc = 1
+    for hour in range(30 * 24):
+        now = 1000 + hour * 3600
+        if hour % 6 == 0:
+            h.tick(w, now=now)
+        assert h.apply(now=now + 60) == 0 and h.read("app", "VERSION").strip() == OLD
+    bundles = [u for u in w.asked if u.endswith(".tar.gz")]
+    assert len(h.runs) == LU.APPLY_TRIES and len(bundles) == 1, (len(h.runs), w.asked)
+    # each of those starts says what it does and what came of it; the last one that it waits now
+    assert [t for t, _ in h.told[:6]] == ["Cinder is updating to 0.15.0", "Cinder 0.15.0 was not installed"] * 3 and len(h.told) == 6, h.told
+    ends = [body for _, body in h.told[1:6:2]]
+    assert all("you still have Cinder 0.14.0" in b and "--status" in b for b in ends)
+    assert ["tries again later" in b for b in ends] == [True, True, False] and "waits for a newer version of itself or of Discord" in ends[2]
+    newer = Web(version="0.16.0", build="0.16.0+x", tar=bundle_tar("0.16.0+x"))
+    h.install_rc = 0
+    h.tick(newer, now=10**7)
+    assert h.apply(now=10**7 + 60) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == "0.16.0+x"
+
+
+def test_an_install_that_hangs_is_stopped_with_everything_it_started():
+    if sys.platform != "linux":
+        raise unittest.SkipTest("Linux")
+    h = staged_home(None)
+    pids = os.path.join(h.t, "pids")
+    script = write(os.path.join(h.t, "hang.sh"), f'echo $$ >>"{pids}"; sh -c \'echo $$ >>"{pids}"; exec tail -f /dev/null\' & wait\n')
+    took = time.monotonic()
+    with mock.patch.object(LU, "INSTALL_TIMEOUT", 2):
+        assert LU.apply_staged(h.root, h.lx(), run=lambda cmd, env: LU._run(["sh", script], env), now=2000, tell=lambda *a: h.told.append(a)) == 0
+    assert time.monotonic() - took < 20 and h.read("app", "VERSION").strip() == OLD and h.state()["last"]["result"] == "retry"
+    assert h.told[-1][0] == "Cinder 0.15.0 was not installed"
+    with open(pids) as f:
+        started = f.read().split()
+    end = time.monotonic() + 10
+    while time.monotonic() < end and any(map(_alive, started)):
+        time.sleep(0.05)
+    assert len(started) == 2 and not any(map(_alive, started))
+    assert LU.INSTALL_TIMEOUT > linux.SCAN_TIMEOUT      # (a slow scan is not a hang)
+
+
+def test_an_install_ends_with_the_start_it_belongs_to():
+    """A terminal that is closed: nothing may go on writing to app/ when the next start puts the old release back."""
+    if sys.platform != "linux":
+        raise unittest.SkipTest("Linux")
+    h = staged_home(None)
+    pids = os.path.join(h.t, "pids")
+    script = write(os.path.join(h.t, "slow.sh"), f'echo $$ >>"{pids}"; sh -c \'echo $$ >>"{pids}"; exec tail -f /dev/null\' & wait\n')
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        write(pids, "")
+
+        def end():
+            for _ in range(200):
+                if len(h.read("..", "pids").split()) == 2:
+                    break
+                time.sleep(0.05)
+            os.kill(os.getpid(), sig)
+        before = signal.signal(sig, signal.SIG_DFL)
+        try:
+            threading.Thread(target=end).start()
+            try:
+                LU._run(["sh", script], dict(os.environ))
+                raise AssertionError("the install went on")
+            except SystemExit as e:
+                assert e.code == 128 + sig
+            assert signal.getsignal(sig) == signal.SIG_DFL
+        finally:
+            signal.signal(sig, before)
+        started, end_by = h.read("..", "pids").split(), time.monotonic() + 10
+        while time.monotonic() < end_by and any(map(_alive, started)):
+            time.sleep(0.05)
+        assert len(started) == 2 and not any(map(_alive, started)), sig
+
+
+def test_a_full_disk_costs_no_download_and_no_try():
+    full = shutil._ntuple_diskusage(10**9, 10**9 - 1, 1)
+    h, w = Home(None), Web()
+    with mock.patch.object(LU.shutil, "disk_usage", return_value=full):
+        for n in range(20):                               # (nobody asked for it, so nobody would stop it)
+            h.tick(w, now=1000 + n * LU.RETRY_EVERY)
+    assert set(w.asked) == {BASE + "/manifest.json"} and "not enough free space" in h.state()["error"] and h.state()["state"] == "failed"
+    h.tick(w, now=10**6)
+    assert h.state()["state"] == "staged"
+    # it filled up later: every start opens Discord with the old one, and the release is not given up for that
+    with mock.patch.object(LU.shutil, "disk_usage", return_value=full):
+        for n in range(LU.APPLY_TRIES + 2):
+            assert h.apply(now=10**6 + n * 3600) == 0 and not h.runs and not h.told
+    st = h.state()
+    assert st["state"] == "staged" and not st.get("attempts") and "not enough free space" in st["error"]
+    assert h.apply(now=2 * 10**6) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == NEW and not h.state().get("error")
+
+
+def test_a_release_goes_in_for_the_discord_that_has_to_come_after_it():
+    """It calls the installed Discord bad, and the one to take its place needs this release: without it neither would come."""
+    def web(**new):
+        w = Web(builds=(), unlisted="try")
+        w.manifest["discord"]["linux-x86_64"]["builds"] = {DISCORD: {"status": "bad"}, "2.0.9": {"status": "ok", "cinder": "0.15.0", **new}}
+        return w
+    for own, new, goes_in in ((True, {}, True), (True, {"cinder": "0.14.0"}, False), (True, {"status": "bad"}, False), (False, {}, False)):
+        h = Home(None)
+        if own:
+            LU.set_install_conf(h.root, phoenix_owned="/opt/cinder-phoenix")
+        write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
+        h.tick(web(**new), now=1000)
+        assert (h.apply(now=2000) == LU.EXIT_RELAUNCH) == goes_in, (own, new)
+        assert os.path.exists(os.path.join(h.root, "paused"))      # (the bad one stays without Cinder)
+
+
+def test_the_message_says_when_discord_still_starts_without_cinder():
+    """A pause holds for exactly this file: size, time and number, as the start script compares them."""
+    for stamp, off in ((lambda s: f"{s.st_size} {int(s.st_mtime)} {s.st_ino}", True), (lambda s: "1 2 3", False), (None, False)):
+        h = Home(None)
+        LU.set_install_conf(h.root, phoenix_owned="/opt/cinder-phoenix")
+        w = Web(builds=(), unlisted="try")
+        w.manifest["discord"]["linux-x86_64"]["builds"] = {DISCORD: {"status": "bad"}, "2.0.9": {"status": "ok", "cinder": "0.15.0"}}
+        if stamp:
+            write(os.path.join(h.root, "paused"), f"{DISCORD}\n{stamp(os.stat(h.conf['phoenix']))}\n")
+        h.tick(w, now=1000)
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+        assert h.told[-1] == ("Cinder 0.15.0 is installed", LU.STILL_OFF if off else "Discord starts with it now."), h.told
+    with open(linux.__file__, encoding="utf-8") as f:
+        assert """[ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)" ]""" in f.read()
+
+
+def _alive(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rpartition(")")[2].split()[0] not in ("Z", "X")   # (it ended; X: it is being cleared away)
+    except OSError:
+        return False
 
 
 def restarted(h, now, version="0.15.0", build=NEW):
@@ -1116,7 +1371,7 @@ def test_a_release_that_crashes_is_taken_back_once_and_skipped():
     assert_revoked_maps_stay_away(h)
     st = h.state()
     assert st["state"] == "idle" and "applying" not in st and st["current"] == OLD and "0.15.0 was taken back: " + WHY in st["error"], st
-    assert h.told == [("Cinder 0.15.0 was taken back", WHY + ". Cinder 0.14.0 is back and waits for a newer release.")]
+    assert h.told == [("Cinder 0.15.0 was taken back", WHY + ". Cinder 0.14.0 is back. It updates again when there is a newer version of Cinder or of Discord.")]
     # not offered again, also when asked for; a newer release is
     h.told.clear()
     h.tick(Web(), now=10**6)
@@ -1303,6 +1558,25 @@ def test_update_now_and_the_mode_from_the_command_line():
     with contextlib.suppress(SystemExit):
         LU.want(c.root, c.lx(), opener=Web().open)
         raise AssertionError("a checkout install was offered a release")
+
+
+def test_status_says_the_mode_that_counts():
+    for text, mode, rest in ((None, "auto", "it goes in at the next start"), ('{"updates": "auto"}', "auto", "it goes in at the next start"),
+                             ('{"updates": "notify"}', "notify", "--update-now installs it"), ('{"upd', "notify", "--update-now installs it"),
+                             ('{"updates": "off"}', "off", "updates are off")):
+        h = staged_home(None)
+        if text:
+            write(h.paths.config, text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.multiple(linux, phoenix_sha256=lambda p, r: "0" * 64, phoenix_release=lambda p: DISCORD, phoenix_expired=lambda p: False,
+                                    discord_running=lambda p: False, runtime_load_problem=lambda p: None, folder_problem=lambda r: None):
+            linux.status(h.root)
+        line, = (x for x in out.getvalue().splitlines() if x.strip().startswith("updates "))
+        assert line.split()[1] == mode + ":" and "0.15.0 is downloaded" in line and rest in line, line
+        assert rest.startswith("it goes") or "at the next start" not in line, line
+    r = subprocess.run([sys.executable, os.path.join(PATCHER, "linux.py"), "--help"], env={**os.environ, "HOME": h.t}, stdout=subprocess.PIPE, text=True)
+    assert "auto (the default: install)" in " ".join(r.stdout.split())
 
 
 def test_one_round_at_a_time():

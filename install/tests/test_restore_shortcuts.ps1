@@ -186,8 +186,8 @@ try {
     Check 'something of the user''s that is gone: the original' (State) 'Discord tools\mine.exe before | kept 0 | 0 not back'
 
     # what Cinder.exe saved beside the original goes with it, and nothing else does
-    $later = 'shortcut-1.lnk.kept-1', 'shortcut-1.lnk.kept-12', 'shortcut-1.lnk.new-4711', 'shortcut-1.lnk.part'
-    $others = 'shortcut-1.lnk.kept-1.txt', 'shortcut-1.lnk.kept-x', 'shortcut-11.lnk.kept-1', 'shortcut-2.lnk.kept-1', 'xshortcut-1.lnk.kept-1', 'shortcut-1xlnk.kept-1'
+    $later = 'shortcut-1.lnk.kept-1', 'shortcut-1.lnk.kept-12', 'shortcut-1.lnk.new-4711', 'shortcut-1.lnk.part', 'shortcut-1.lnk.0a1b2c3d.part'
+    $others = 'shortcut-1.lnk.kept-1.txt', 'shortcut-1.lnk.kept-x', 'shortcut-11.lnk.kept-1', 'shortcut-2.lnk.kept-1', 'xshortcut-1.lnk.kept-1', 'shortcut-1xlnk.kept-1', 'shortcut-1.lnk.mine.part'
     function Saved { return @(Get-ChildItem -LiteralPath "$script:CinderHome\takeover" -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' ' }
     foreach ($how in 'restored', 'its own now', 'not possible') {
         Taken @('Discord.exe') $true; foreach ($n in $later + $others) { Put "$script:CinderHome\takeover\$n" }

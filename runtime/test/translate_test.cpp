@@ -1,0 +1,256 @@
+// The user's own plugins as TypeScript and JSX: core/translate.h with Cinder's translator, and every plugin in plugins/ copied
+// unchanged into a userplugins folder. There it has to define the same as the one the build made: the same description
+// (__cinder.describe()), and the same fields, commands, menus and settings. In Cinder's real JS engine, with its limits.
+// Build and run: test\translate_test.cmd (after build.cmd), test/translate_test.sh (after build.sh). It opens nothing.
+#include "core/translate.h"
+#include "core/user_modules.h"
+#include "core/user_plugins.h"
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
+namespace fs = std::filesystem;
+void vp_log(const char*, ...) {}
+static int bad = 0, all = 0;
+static void check(const std::string& what, bool pass, const std::string& got = "") {
+    all++;
+    if (!pass) { bad++; printf("FAIL %s%s%s\n", what.c_str(), got.empty() ? "" : ": ", got.substr(0, 600).c_str()); }
+}
+static std::string root;
+static bool read_file(const std::string& p, std::string& out) {
+    std::error_code ec;
+    if (!fs::is_regular_file(p, ec)) return false;
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    out = s.str();
+    return true;
+}
+// plat::start_thread (core/platform_win.cpp, platform/linux/platform_linux.cpp)
+static void start_thread(size_t stack, std::function<void()> fn) {
+    auto* job = new std::function<void()>(std::move(fn));
+#ifdef _WIN32
+    HANDLE t = CreateThread(nullptr, stack, [](LPVOID p) -> DWORD { auto* f = (std::function<void()>*)p; (*f)(); delete f; return 0; }, job, 0, nullptr);
+    if (t) CloseHandle(t);
+#else
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, stack);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_t t;
+    pthread_create(&t, &a, [](void* p) -> void* { auto* f = (std::function<void()>*)p; (*f)(); delete f; return nullptr; }, job);
+    pthread_attr_destroy(&a);
+#endif
+}
+
+// ---- Cinder's engine, as core/js.cpp sets it up, without Discord
+static UserModules modules;
+static std::map<std::string, std::string> user_files;
+static char* normalize(JSContext* ctx, const char* base, const char* name, void*) {
+    std::string n = name, b = base ? base : "", out;
+    if (const std::string* p = modules.path(b)) b = "user:" + *p;
+    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) out = "js/" + n + (n.size() > 3 && n.compare(n.size() - 3, 3, ".js") == 0 ? "" : ".js");
+    else if (userplugins::relative(n)) {
+        std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
+        if (p.rfind("user:", 0) == 0) {
+            p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
+            const std::string f = userplugins::resolve(p, [](const std::string& x) { return user_files.count(x) > 0; });
+            out = modules.name(f.empty() ? p : f);
+        } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
+    } else out = n;
+    if (std::string text; b.rfind("user:", 0) == 0 && out == n) {
+        const std::string own = modules.own_folder(b.substr(5)), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
+        if (f.empty()) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
+        out = modules.name(f);
+    }
+    char* r = (char*)js_malloc(ctx, out.size() + 1);
+    memcpy(r, out.c_str(), out.size() + 1);
+    return r;
+}
+static JSModuleDef* loader(JSContext* ctx, const char* name, void*) {
+    std::string src;
+    const std::string* p = modules.path(name);
+    if (p && user_files.count(*p)) src = user_files[*p];
+    else if (!strcmp(name, "js/cinder/version.js")) src = "export const version = \"0.0.0\"; export const gitHash = \"test\";";
+    else if (p || !read_file(root + name, src)) { JS_ThrowReferenceError(ctx, "no module '%s'", name); return nullptr; }
+    JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(v)) return nullptr;
+    JSModuleDef* m = (JSModuleDef*)JS_VALUE_GET_PTR(v);
+    JS_FreeValue(ctx, v);
+    return m;
+}
+struct Engine {
+    JSRuntime* rt = JS_NewRuntime();
+    JSContext* ctx = nullptr;
+    Engine() {
+        JS_SetMaxStackSize(rt, 256 * 1024);
+        JS_SetModuleLoaderFunc(rt, normalize, loader, nullptr);
+        ctx = JS_NewContext(rt);
+        eval("globalThis.__native = new Proxy({ now: () => 1, pluginSettings: () => '{}', settingGet: () => undefined, pluginEnabled: () => false, dataLoad: () => '{}', nativeHelpers: () => '[]' },"
+             " { get: (t, k) => k in t ? t[k] : () => undefined });");
+        std::string core;
+        read_file(root + "js/cinder.js", core);
+        check("cinder.js runs", eval(core).rfind("!", 0) != 0);
+        check("the boot modules run", module("js/boot.js", "import 'cinder/collate'; import 'cinder/url'; import 'cinder/stores'; import 'cinder/ui'; import '@api/MessageEvents'; import '@api/MessageAccessories'; import '@api/ChatButtons';").empty());
+        // What a plugin gave definePlugin, as text. Functions only as "fn": the build turns async ones into others.
+        eval(R"JS((() => {
+            const seen = globalThis.__shapes = {}, define = __cinder.definePlugin;
+            const shape = (v, d) => typeof v === "function" ? "fn" : typeof v === "bigint" ? v + "n" : v === null || typeof v !== "object" ? String(v) + ":" + typeof v :
+                d > 6 ? "..." : v instanceof RegExp ? String(v) : Array.isArray(v) ? "[" + v.map(x => shape(x, d + 1)).join() + "]" :
+                v instanceof Map || v instanceof Set ? v.constructor.name + v.size : "{" + Object.keys(v).sort().map(k => { try { return k + "=" + shape(v[k], d + 1); } catch (e) { return k + "!" + e.name; } }).join() + "}";
+            globalThis.__shape = p => { seen[p.name] = shape(p, 0); };
+        })();)JS");
+    }
+    ~Engine() {}   // (never freed: qjs_smoke.cpp says why)
+    std::string error() {
+        JSValue e = JS_GetException(ctx), st = JS_GetPropertyStr(ctx, e, "stack");
+        std::string out = "!";
+        for (JSValue v : {e, st}) if (const char* s = JS_ToCString(ctx, v)) { out += std::string(s) + "\n"; JS_FreeCString(ctx, s); }
+        JS_FreeValue(ctx, st);
+        JS_FreeValue(ctx, e);
+        return out;
+    }
+    std::string eval(const std::string& code) {
+        JSValue v = JS_Eval(ctx, code.c_str(), code.size(), "test.js", JS_EVAL_TYPE_GLOBAL);
+        std::string out;
+        if (JS_IsException(v)) return error();
+        if (const char* s = JS_ToCString(ctx, v)) { out = s; JS_FreeCString(ctx, s); }
+        JS_FreeValue(ctx, v);
+        return out;
+    }
+    std::string module(const std::string& name, const std::string& src) {
+        JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
+        if (JS_IsException(v)) return error();
+        JSContext* c;
+        for (int i = 0; i < 10000 && JS_ExecutePendingJob(rt, &c) > 0; i++) {}
+        std::string out;
+        if (JS_PromiseState(ctx, v) == JS_PROMISE_REJECTED) { JS_Throw(ctx, JS_PromiseResult(ctx, v)); out = error(); }
+        JS_FreeValue(ctx, v);
+        return out;
+    }
+};
+
+int main(int argc, char** argv) {
+    root = argc > 1 ? argv[1] : ".";
+    if (root.back() != '/') root += "/";
+    std::string script;
+    if (!read_file(root + "out/gen/translator.js", script)) { puts("no out/gen/translator.js: run the build first"); return 2; }
+    printf("translator: %zu bytes\n", script.size());
+    using Clock = std::chrono::steady_clock;
+    auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+
+    // ---- one file
+    {
+        translate::Translator t(script, start_thread);
+        auto t0 = Clock::now();
+        translate::Result r = t.file("const a: number = 1;\ninterface X {\n  y: string\n}\nexport default <div a={a as any}>{...[1]}</div>;\n", "/u/a.tsx");
+        printf("the first file, engine included: %.0f ms\n", ms(t0));
+        check("types go, JSX becomes __cinder.h", r.ok && r.code.find("number") == std::string::npos && r.code.find("__cinder.h('div'") != std::string::npos, r.error + r.code);
+        check("every line stays where it was", std::count(r.code.begin(), r.code.end(), '\n') == 5 && r.code.rfind("\nexport default") == r.code.find("export default") - 1, r.code);
+        r = t.file("const f = <T>(x: T) => x;\nconst n = <number>f(1);\nexport default n;", "/u/a.ts");
+        check("in a .ts file <T> is a type and no element", r.ok && r.code.find("__cinder") == std::string::npos, r.error + r.code);
+        r = t.file("export default <>{1}</>;", "/u/a.jsx");
+        check("a fragment in a .jsx file", r.ok && r.code.find("__cinder.Fragment") != std::string::npos, r.error + r.code);
+        r = t.file("import { type A, b } from './x';\nimport type { C } from './y';\nexport const c = b as C;\nexport enum E { X = 1, Y }\nexport const enum F { Z = 'z' }", "/u/a.ts");
+        check("imports of types go, enums work", r.ok && r.code.find("./y") == std::string::npos && r.code.find("'./x'") != std::string::npos && r.code.find("F") != std::string::npos, r.error + r.code);
+        r = t.file("const a = 1;\n\nconst b = = 2;\n", "/u/a.ts");
+        check("a mistake: what and in which line", !r.ok && r.line == 3 && !r.error.empty() && r.error.find('(') == std::string::npos, std::to_string(r.line) + " " + r.error);
+        r = t.file("export default " + std::string(200000, '['), "/u/a.ts");
+        check("200,000 brackets end in an error", !r.ok && !r.error.empty(), r.error);
+        r = t.file("let a: number = 1;", "/u/a.ts");
+        check("... and the next file works", r.ok, r.error);
+        r = t.file("", "/u/a.ts");
+        check("an empty file", r.ok && r.code.empty(), r.error + r.code);
+        r = t.file("export default typeof __native + typeof __cinder + typeof require;", "/u/a.ts");
+        check("text in, text out: nothing of the file runs", r.ok && r.code.find("typeof __native") != std::string::npos);
+        translate::Translator none("throw new Error('x')", start_thread);
+        check("a translator that doesn't start is an error, not a wait", !none.file("a", "/u/a.ts").ok);
+    }
+
+    // ---- every plugin of Cinder's as one of the user's
+    const std::string dir = "/userplugins";
+    std::vector<std::string> names, entries;
+    std::error_code ec;
+    for (const auto& d : fs::directory_iterator(root + "plugins", ec)) {
+        std::string x;
+        for (const char* e : userplugins::kEndings) if (x.empty() && fs::exists(d.path() / (std::string("index") + e), ec)) x = std::string("index") + e;
+        if (x.empty()) continue;   // C++ only
+        names.push_back(d.path().filename().string());
+        entries.push_back(dir + "/" + names.back() + "/" + x);
+    }
+    check("there are plugins", names.size() > 100);
+    modules.plugins(entries, dir);
+    // petpet's library, where its author would put it for others: a file beside index.tsx
+    const std::map<std::string, std::string> added{{dir + "/petpet/gifenc.js", root + "tools/node_modules/gifenc/dist/gifenc.esm.js"}};
+    auto read = [&](const std::string& p, std::string& out) {
+        if (auto it = added.find(p); it != added.end()) return read_file(it->second, out);
+        return p.rfind(dir + "/", 0) == 0 && read_file(root + "plugins" + p.substr(dir.size()), out);
+    };
+
+    Engine built, user;
+    translate::Translator t(script, start_thread);
+    double spent = 0;
+    size_t lines = 0;
+    int files = 0, same = 0;
+    for (Engine* e : {&built, &user}) e->eval("__cinder.beginUser()");
+    for (const std::string& entry : modules.plugins()) {
+        const std::string key = entry.substr(dir.size() + 1), name = key.substr(0, key.find('/'));
+        std::string src;
+        if (!read_file(root + "out/gen/plugins/" + name + "/index.js", src)) { check(name + ": the build made it", false); continue; }
+        auto before = [](Engine& e) { return e.eval("globalThis.__n = __cinder.plugins.length"); };
+        auto shapes = [](Engine& e) { return e.eval("__cinder.plugins.slice(__n).forEach(__shape); JSON.stringify(__cinder.plugins.slice(__n).map(p => [p.name, __shapes[p.name]])).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'uuid')"); };
+        before(built); before(user);
+        std::string err = built.module("plugins/" + name + "/index.js", src);
+        check(name + ": the built one loads", err.empty(), err);
+        const userplugins::Plugin p = userplugins::collect(dir, key, read);
+        bool ok = !p.hash.empty();
+        for (const auto& [path, text] : p.files) {
+            files++;
+            lines += std::count(text.begin(), text.end(), '\n');
+            if (translate::ending(path).empty()) { user_files[path] = text; continue; }
+            const auto t0 = Clock::now();
+            translate::Result r = t.file(text, path);
+            spent += ms(t0);
+            check(name + ": " + path.substr(path.rfind('/') + 1) + " is translated", r.ok, std::to_string(r.line) + " " + r.error);
+            ok = ok && r.ok;
+            user_files[path] = r.code;
+        }
+        if (!ok) continue;
+        err = user.module(modules.name(entry), user_files[entry]);
+        check(name + ": the copy loads", err.empty(), modules.readable(err));
+        if (!err.empty()) continue;
+        const std::string a = shapes(built), b = shapes(user);
+        size_t at = 0;
+        while (at < a.size() && at < b.size() && a[at] == b[at]) at++;
+        at = at > 60 ? at - 60 : 0;
+        check(name + ": the copy defines the same", a == b, "built " + a.substr(at, 200) + "\n     copy  " + b.substr(at, 200));
+        same += a == b;
+    }
+    {
+        // ... and without that file
+        Engine e;
+        const std::string petpet = dir + "/petpet/index.ts";
+        user_files.erase(dir + "/petpet/gifenc.js");
+        const std::string err = e.module(modules.name(petpet), user_files[petpet]);
+        check("a library that isn't there: its name, and where it belongs", err.find("the library \"gifenc\"") != std::string::npos && err.find("into the plugin's folder as gifenc.js") != std::string::npos, err);
+    }
+    const char* described = "JSON.stringify(JSON.parse(__cinder.endUser()).map(p => [p.name, p])).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'uuid')";   // (a new id is made each time)
+    nlohmann::json a = nlohmann::json::parse(built.eval(described), nullptr, false), b = nlohmann::json::parse(user.eval(described), nullptr, false);
+    check("both can be described", a.is_array() && b.is_array() && a.size() > 100);
+    std::map<std::string, nlohmann::json> theirs;
+    if (b.is_array()) for (const auto& p : b) theirs[p[0]] = p[1];
+    if (a.is_array()) for (const auto& p : a) if (theirs.count(p[0])) check(p[0].get<std::string>() + ": the same on the Plugins page", theirs[p[0]] == p[1], theirs[p[0]].dump() + "\n  " + p[1].dump());
+    printf("%zu plugins, %d define the same; %d files, %zu lines, translated in %.0f ms (%.1f ms per 1,000 lines)\n", names.size(), same, files, lines, spent, lines ? spent * 1000 / lines : 0);
+    printf("%d/%d passed\n", all - bad, all);
+    fflush(stdout);
+    std::_Exit(bad ? 1 : 0);
+}

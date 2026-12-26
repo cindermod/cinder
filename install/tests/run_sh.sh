@@ -113,8 +113,13 @@ lacks linux-no-phoenix "at 0x"
 has linux-no-phoenix "Discord shows \"No Access\" after you log in"
 has linux-no-phoenix "can put your account at risk"
 lacks linux-no-phoenix "DiscordPhoenixPatcher"
-has linux-no-phoenix "Open Discord from your app menu, as always."
+has linux-no-phoenix "Open Discord from your app menu."
 has linux-no-phoenix "Log in once in Discord's new app"
+has linux-no-phoenix "need about 6.0 MB on your disk for it"
+has linux-no-phoenix "Some plugins don't work on Linux yet. Cinder's Plugins page shows which."
+lacks macos-no-phoenix "on your disk"
+lacks macos-no-phoenix "Some plugins don't work on Linux yet"
+lacks linux-update "Some plugins don't work on Linux yet"
 lacks linux-no-phoenix "SHA-256"
 has macos-no-phoenix "Cinder works with this version of Discord"
 # A regular Discord app installed: Cinder becomes its own app, so that Discord opens as before.
@@ -290,16 +295,35 @@ done
 # A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
 sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/share/cinder/install.conf" >"$out/su.conf" &&
    mv "$out/su.conf" "$out/home-linux-paused-su-old/.local/share/cinder/install.conf"
+su_data="$out/home-linux-paused-su-old/.local/share/cinder"
 lrun linux-selfupdate-old linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
 has linux-selfupdate-old "paused until the launcher's updater installs it"
 has linux-selfupdate-old "would write $log_out/home-linux-paused-su-old/.local/share/cinder/update-request.json"
 # for that release and exactly its build (the updater installs no other one with this request)
 has linux-selfupdate-old '"action": "install", "at": '
 has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
-# asked first (a dry run takes yes)
-has linux-selfupdate-old "would ask: Update Cinder to 0.9.0 for Discord"
-before linux-selfupdate-old "would ask: Update Cinder to 0.9.0" "asking the updater:"
+lacks linux-selfupdate-old "would ask"   # (automatic: nobody chose anything)
 lacks linux-selfupdate-old "Updating Cinder"
+# asked first in notify, and with settings that say nothing (a dry run takes yes)
+su_n=0
+for su in '{"updates": "notify"}' '{"updates": "sometimes"}' '{"updates": "au' '[]' ''; do
+   su_n=$((su_n + 1))
+   printf '%s' "$su" >"$su_data/launcher.json"
+   lrun linux-selfupdate-ask-$su_n linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+   has linux-selfupdate-ask-$su_n "would ask: Update Cinder to 0.9.0 for Discord"
+   before linux-selfupdate-ask-$su_n "would ask: Update Cinder to 0.9.0" "asking the updater:"
+done
+for su in '{"updates": "auto"}' '{"update_base": "https://example.com"}'; do
+   su_n=$((su_n + 1))
+   printf '%s' "$su" >"$su_data/launcher.json"
+   lrun linux-selfupdate-auto-$su_n linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+   lacks linux-selfupdate-auto-$su_n "would ask"
+   has linux-selfupdate-auto-$su_n "asking the updater:"
+done
+printf '{"updates":\n "off"}' >"$su_data/launcher.json"
+lrun linux-selfupdate-off linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+has linux-selfupdate-off "Cinder updates are off"
+lacks linux-selfupdate-off "asking the updater:"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
 lrun linux-paused-file    linux x86_64  home-linux-paused-file 0 --check-update --verbose
@@ -723,6 +747,9 @@ dfpath=$(cd "$out/dfbin" && pwd):$PATH
 with_env PATH="$dfpath" run linux-no-room linux x86_64 home-linux-empty 0 --yes
 has linux-no-room "not enough free space for Discord's app in ~/.local/opt/cinder-phoenix: it needs about 8.0 MB, 1.0 MB is free"
 has linux-no-room "(a real run would stop here)"
+# (stands for the temporary folder too, where the dry run would unpack it)
+has linux-no-room "this dry run leaves out Discord's app: it needs about 8.0 MB in "
+lacks linux-no-room "and Discord's app ("
 nr_out=$(PATH=$dfpath sh -c '. "$1"; os=linux dry_run= verbose= log=/dev/null home=/nonexistent dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
    pick_size=300000000 c_bad= c_reset= g_bad=x; phoenix_room; echo went on' sh "$out/install-lib.sh" "$out" 2>&1)
 case $nr_out in
@@ -856,23 +883,28 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 
 # Ctrl-C while a step runs (a slowed-down download): the terminal sends SIGINT to the whole process
-# group, and the step, a background job of a script, ignores it. Nothing of the run may be left.
+# group, and the step, a background job of a script, ignores it. Closing the terminal sends SIGHUP. Nothing of the run may be left.
 if command -v pgrep >/dev/null 2>&1; then
-   # its own process group (pgrep -g), with SIGINT as at a terminal (a job of this script has it ignored)
-   CINDER_TEST_SLOW=1 CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$fix/home-linux-empty" \
-      python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setpgid(0, 0); os.execvp("sh", ["sh"] + sys.argv[1:])' \
-      "$script" --dry-run --yes >"$out/linux-ctrl-c.sh.txt" 2>&1 &
-   cc_pid=$!
-   cc_i=0   # until the first download runs
-   while [ $cc_i -lt 300 ] && ! grep -q '^Installing' "$out/linux-ctrl-c.sh.txt"; do sleep 0.1; cc_i=$((cc_i + 1)); done
-   sleep 0.3
-   kill -s INT -- "-$cc_pid" 2>/dev/null
-   wait "$cc_pid"; cc_rc=$?
-   sleep 0.1
-   cc_left=$(pgrep -g "$cc_pid" | tr '\n' ' ')
-   if [ "$cc_rc" = 130 ] && [ -z "$cc_left" ]; then printf 'ok    %-26s exit 130, nothing left running\n' linux-ctrl-c
-   else printf 'FAIL  %-26s exit %s, still running: %s\n' linux-ctrl-c "$cc_rc" "$cc_left"; fail=$((fail + 1)); fi
-   [ -n "$cc_left" ] && kill -KILL $cc_left 2>/dev/null
+   for cc_sig in INT:130:linux-ctrl-c HUP:129:linux-terminal-closed; do
+      cc_name=${cc_sig#*:*:} cc_want=${cc_sig#*:} cc_want=${cc_want%%:*} cc_sig=${cc_sig%%:*}
+      mkdir "$out/$cc_name.tmp"
+      # its own process group (pgrep -g), with the signals as at a terminal (a job of this script has SIGINT ignored)
+      TMPDIR=$out/$cc_name.tmp CINDER_TEST_SLOW=1 CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME="$fix/home-linux-empty" \
+         python3 -c 'import os, signal, sys; [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGINT, signal.SIGHUP)]; os.setpgid(0, 0); os.execvp("sh", ["sh"] + sys.argv[1:])' \
+         "$script" --dry-run --yes >"$out/$cc_name.sh.txt" 2>&1 &
+      cc_pid=$!
+      cc_i=0   # until the first download runs
+      while [ $cc_i -lt 300 ] && ! grep -q '^Installing' "$out/$cc_name.sh.txt"; do sleep 0.1; cc_i=$((cc_i + 1)); done
+      sleep 0.3
+      kill -s "$cc_sig" -- "-$cc_pid" 2>/dev/null
+      wait "$cc_pid"; cc_rc=$?
+      sleep 0.1
+      cc_left=$(pgrep -g "$cc_pid" | tr '\n' ' ')
+      cc_tmp=$(cd "$out/$cc_name.tmp" && ls -d cinder-install.?????? 2>/dev/null)   # (the log of the dry run stays)
+      if [ "$cc_rc" = "$cc_want" ] && [ -z "$cc_left$cc_tmp" ]; then printf 'ok    %-26s exit %s, nothing left\n' "$cc_name" "$cc_want"
+      else printf 'FAIL  %-26s exit %s, still running: %s, left: %s\n' "$cc_name" "$cc_rc" "$cc_left" "$cc_tmp"; fail=$((fail + 1)); fi
+      [ -n "$cc_left" ] && kill -KILL $cc_left 2>/dev/null
+   done
 fi
 
 # --window (the cinder-setup package's menu entry): a stand-in zenity on PATH writes what each window
