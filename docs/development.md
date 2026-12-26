@@ -195,6 +195,14 @@ The doctor checks notification, dialog, URL and network support. Copying needs n
 through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus
 (`dbus.cpp`); `zenity` or `kdialog` is only used where the desktop portal has no file dialog.
 
+A call into Discord belongs in `SEH_TRY { ... } SEH_EXCEPT(...) { ... }` ([seh.h](../runtime/core/seh.h)). A bad
+memory access, a C++ exception or a panic of Discord's Rust code in it ends that block, not Discord, and
+`cindercore.log` has a line that starts with `guard:` for the last two. A panic on Discord's main thread is
+different: Discord's own panic hook runs first, opens its crash window and ends Discord (exit code 101). No guard can
+stop that, so check what a call needs before you make it. Make no guarded call from inside a `catch` block. After a bad access nothing in the block is
+cleaned up: a lock it took stays taken, except the JavaScript one, which is given back and JavaScript stays off
+until the next start. So keep the block small and take no lock in it.
+
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
 clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
 takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
