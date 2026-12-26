@@ -195,12 +195,21 @@ pokes after `style_mut`:
     exactly this shape for static ids. `SharedString::as_str` (0x2eed70, 6217 callers) maps
     tag 0x18 to kind 1 and returns `(ptr@+8, len@+16)`. [H]
   - 0x19: `Arc<str>`, refcounted and freed via 0xa4d01f2 on the last ref. [H]
-- **For Cinder, always use tag 0x18 (static).**
+- **Cinder's own pages use tag 0x18 (static).**
   - For literals, point at DLL .rdata.
   - For dynamic text (plugin names, descriptions, option labels), intern the UTF-8 into a
-    never-freed pool, e.g. a `std::deque<std::string>` that is only appended to, and keyed by
-    content so it does not grow per frame. Then pass static.
-  - Never build tag 0x19 ourselves.
+    never-freed pool, keyed by content so it does not grow per frame. Then pass static.
+- **Plugins' texts come from Phoenix's own `from(&str)`** (`SmolStr::new`: symbol `smolstr_new`, on Linux
+  `smol_str_new`): a clock or a counter is another text every second, and a pool would keep them all. Up to 23 bytes are
+  inside the value, a longer text is an `Arc<str>` of Phoenix's. The builder it is given to owns it: gpui's line cache
+  takes a clone for two frames, and the last one dropped frees it. So a text costs one allocation each time its element is
+  built, and nothing stays. It is only made where it is handed over at once.
+  - Linux 2.0.101686, 2.0.101989 and 2.0.102204: `child(SharedString)`, `TextInput::placeholder` and the label of an
+    `Interactivity` (a11y_label) move the 24 bytes, and their drops release the count (`lock dec`, then the weak one, then
+    `dealloc(ptr, (len + 0x17) & ~7, 8)`).
+  - Where the constructor isn't found, a text of up to 23 bytes is put inside by Cinder, and longer ones go into a pool of
+    their own with a limit (`runtime/ui/text_pool.h`).
+- Never build tag 0x19 ourselves.
 
 ### 2.4 Text (Mana label) [M]
 
@@ -724,8 +733,7 @@ For each plugin, in a stable order (sorted by name):
    separate window. Posting to all of them in-process covers both.
 6. **Closure drop.** After closing settings, confirm no crash once Discord drops our Rc boxes.
    That proves they came from the right allocator and that the NULL drop_in_place is fine.
-7. **String lifetime.** Grow the interned pool only on new content. Log its size every 100
-   renders to catch per-frame growth.
+7. **String lifetime.** Grow the interned pool only on new content, and only for Cinder's own pages (section 2.3).
 8. **Click while switching pages.** The callback may fire after the page has changed. It must
    only touch Cinder state, never cached elements.
 9. **Scroll.** Render 40 dummy rows and confirm the body scrolls (section 2.9).
