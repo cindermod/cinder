@@ -8,6 +8,9 @@ Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDAT
 
 - `myPlugin.tsx` is a plugin in a single file.
 - `myPlugin\index.tsx` is a plugin in its own folder, for when it has several files.
+- `myPlugin.zip` is that folder as a zip. It holds one plugin, and Cinder unpacks nothing onto your disk.
+
+If there is a folder and a zip with the same name, Cinder uses the folder.
 
 The file can end in `.tsx`, `.ts`, `.jsx` or `.js`. Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
 

@@ -259,6 +259,8 @@ the page says that too. Translating takes about 70 ms for 1,000 lines, once per 
 tens of thousands of lines in one go it gets slower, up to about 180 ms. It never holds Discord's window up: at the start
 nothing of the window's waits for it, and a plugin that is switched on later is translated before JavaScript is asked for
 its turn (`translate_ahead` in `runtime/core/js.cpp`). `runtime/test/translate_test.cpp` copies every built-in plugin into a folder of user plugins.
+`<name>.zip` works like the folder `<name>`, with `index.tsx` at its top or in the one folder around everything. Cinder
+reads it in memory (`runtime/core/zip_read.cpp`), and a folder with the same name wins.
 The folder `runtime` open in an editor that knows TypeScript (VS Code does by itself) shows the parts of `definePlugin`, the
 settings with the type of each value, Discord's objects and events, and what every module that you can import has, with a
 sentence about each. What Vencord has and Cinder doesn't is crossed out. All of it comes from `runtime/types`. The
