@@ -254,7 +254,7 @@ View view(const std::string& key) {
     if (e.file.empty()) return {"Its C++ code isn't built yet.", "Build"};
     if (i.loaded == e.file) return {"Its C++ code runs.", ""};
     if (!i.not_loaded.empty()) return {"Its C++ code isn't loaded. " + i.not_loaded, "Build", true};
-    return {"Its C++ code is built. It is loaded when you restart Discord with the plugin switched on." + std::string(i.loaded.empty() ? "" : " Until then the version from before runs."), ""};
+    return {"Its C++ code is built. It is loaded when you restart Discord with the plugin switched on." + std::string(i.loaded.empty() ? "" : " Until then the version from before runs.") + " A restart ends a call that you are in.", ""};
 }
 
 void ask(const std::string& key) {

@@ -2,7 +2,7 @@
 // The user plugins folder: which files a plugin is made of, and whether the user has allowed them.
 // core/js.cpp runs a user plugin only when user-plugins.json says yes to exactly these files, and
 // only while the plugin is on. A plugin's code can do anything the user can do in Discord, so a file
-// that turns up in the folder, or changes there, is asked about first (js/cinder/userplugins.js).
+// that turns up in the folder, or changes there, is asked about first, on Cinder's own page (core/user_questions.h).
 // No Phoenix and no JS in here: test/user_plugins_test.cpp runs it.
 #include <algorithm>
 #include <cctype>

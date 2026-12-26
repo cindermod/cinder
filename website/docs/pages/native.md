@@ -47,7 +47,7 @@ This works on Windows and Linux with an x64 processor. It only works for a plugi
 1. Turn on **Development mode** in Cinder's settings, then **Native code (C++)** below it.
 2. The switch needs a compiler and says what is missing. On Windows, that's Visual Studio or its Build Tools with "Desktop development with C++", on Linux `g++` or `clang++`. Cinder never installs one.
 3. Click **Build** on your plugin's page. Cinder shows the files and asks, and it asks again after every change.
-4. Restart Discord. C++ is only loaded when Discord starts, and only while the plugin is switched on.
+4. Restart Discord. C++ is only loaded when Discord starts, and only while the plugin is switched on. A restart ends a call that you are in.
 
 > This code can do anything on your PC, not only in Discord, and Cinder can't stop it. Only build what you wrote or trust.
 
