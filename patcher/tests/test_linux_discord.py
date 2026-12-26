@@ -1242,6 +1242,19 @@ def test_notify_and_off_with_one_that_crashes():
         assert h.questions[-1][0] == "This Discord doesn't work with Cinder" and h.state["state"] == LD.READY, (h.questions, h.state)
 
 
+def test_ninety_seconds_of_another_discord_prove_nothing_about_this_one():
+    """`cinder --phoenix DIR` once, and back: how that one ran, and the look at its start, leave the note as it is."""
+    with crashing() as h:
+        other = h.put("Downloads/phx/bin/discord-phoenix", program(NEWER, NOW), 0o755)
+        linux.save_conf(h.root, dict(linux.load_conf(h.root), phoenix=other))
+        linux.exited(h.root, "k", 0, linux.CRASH_SECS)
+        assert h.state["crashed"] == NEW and NEW in h.state["refused"]
+        h.look()
+        assert h.state["crashed"] == NEW
+        linux.save_conf(h.root, dict(linux.load_conf(h.root), phoenix=h.binary))
+        assert "it closes right after its start" in said_by(linux.status, h.root)
+
+
 def test_status_says_that_it_crashes():
     with crashing() as h:
         text = said_by(linux.status, h.root)

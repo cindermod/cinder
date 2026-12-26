@@ -863,7 +863,9 @@ def _refresh(root, lx, opener, now, say, question):
         left = end - now if end else None
         patcher = lx.patcher_hash()
         broken = bool(there) and crashed(st, there[0], patcher)
-        if not broken:   # (another Discord or another Cinder is here since)
+        # The note goes when another Discord is in Cinder's folder or another Cinder is here, not because `cinder --phoenix` took one elsewhere.
+        installed = there or marker(lx.install_conf(root).get("phoenix_owned") or "")
+        if not installed or not crashed(st, installed[0], patcher):
             st.pop("crashed", None)
         if st.get("state") == TRIAL and folder and left is not None and left > WARN and not broken:   # (the old one is still needed)
             save(root, st)
@@ -1204,13 +1206,14 @@ def ran(root, lx, rc, secs, now=None, say=None):
     try:
         with lock(root, timeout=15):
             st = load(root)
-            if good and st.get("crashed"):   # it works after all
+            mine = own_folder(root, lx, lx.load_conf(root).get("phoenix"))   # (None after `cinder --phoenix`: another one ran)
+            if good and mine and st.get("crashed") == (marker(mine) or ("",))[0]:   # it works after all
                 (st.get("refused") or {}).pop(st.pop("crashed"), None)
                 save(root, st)
             t, folder = st.get("trial"), lx.install_conf(root).get("phoenix_owned")
             if st.get("state") != TRIAL or not t or not folder or lx.exit_kind(rc) == "killed":
                 return False
-            if not own_folder(root, lx, lx.load_conf(root).get("phoenix")):   # (`cinder --phoenix`: another one ran)
+            if not mine:
                 return False
             have = marker(folder)
             if not have or have[0] != t.get("version") or good:
