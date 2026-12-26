@@ -23,12 +23,12 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
    gets another build as soon as there is one ("crashed" in the state; install.sh --update reads it too).
 
 `cinder --update` is install.sh --update: it puts a new Discord in by itself, and put_in() then does for that one what
-start() does.
+start() does. While the installed one crashes at its start, instead() comes first.
 
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
 "swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
 is in, the old one still there)."""
-import calendar, contextlib, errno, glob, hashlib, html, json, os, re, shutil, subprocess, sys, tarfile, time
+import calendar, contextlib, errno, glob, hashlib, html, io, json, os, re, shutil, subprocess, sys, tarfile, time
 import urllib.error
 import urllib.request
 
@@ -833,11 +833,12 @@ def _warning(end, now):
 
 # ---------------------------------------------------------------- the background look
 
-def refresh(root, lx, opener=None, now=None, say=None, question=None):
-    """--update-check: what the top of this file says under 1. Never touches the installed app."""
+def refresh(root, lx, opener=None, now=None, say=None, question=None, by_hand=False):
+    """--update-check: what the top of this file says under 1. Never touches the installed app. by_hand: the person asked for it in
+    a terminal (instead). Then the mode doesn't count, and nobody is asked again."""
     now = time.time() if now is None else now
     try:
-        return _refresh(root, lx, opener or open_url, now, say or tell, question or ask)
+        return _refresh(root, lx, opener or open_url, now, say or tell, question or ask, by_hand)
     except TimeoutError:      # another one is at it
         return 0
     except OSError as e:      # (a full disk, say: the state can't be saved either)
@@ -845,7 +846,9 @@ def refresh(root, lx, opener=None, now=None, say=None, question=None):
         return 1
 
 
-def _refresh(root, lx, opener, now, say, question):
+def _refresh(root, lx, opener, now, say, question, by_hand):
+    def chosen():
+        return "auto" if by_hand else LU.mode_now(LU.config(U.Paths(root)))
     with lock(root):
         st = load(root)
         if st.get("state") == SWAPPING:   # the next start finishes it
@@ -858,7 +861,7 @@ def _refresh(root, lx, opener, now, say, question):
         write_end(root, end)
         folder = own_folder(root, lx, binary)
         there = marker(folder) if folder else None
-        info, mode = release_info(root), LU.mode_now(LU.config(U.Paths(root)))
+        info, mode = release_info(root), chosen()
         mind_pause(root, lx, info, binary, folder, say)
         if st.get("state") == TRIAL and folder and running_for(folder) >= lx.CRASH_SECS:
             settle(root, st, folder, say)
@@ -927,13 +930,13 @@ def _refresh(root, lx, opener, now, say, question):
         if not _wanted(root, lx, offer, end, now, bad, say, question, off):
             return 0
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
-    elif left > 0:
+    elif left > 0 and not by_hand:
         time.sleep(max(0, LET_START - running_for(folder)))
     with lock(root, timeout=60):   # (a yes isn't lost to another look, which takes a moment)
         st = load(root)
         if st.get("state") in (READY, SWAPPING) or marker(folder) != (current, channel):   # changed while the question was open
             return 0
-        if LU.mode_now(LU.config(U.Paths(root))) != mode:   # (another choice by now: the next look goes by that)
+        if chosen() != mode:   # (another choice by now: the next look goes by that)
             return 0
         if question:   # (without one nobody said yes, and a later "notify" asks)
             st["wanted"] = offer["version"]
@@ -951,7 +954,7 @@ def _refresh(root, lx, opener, now, say, question):
         def goes_on():
             if marker(folder) != (current, channel):
                 raise Gone
-            if LU.mode_now(LU.config(U.Paths(root))) == "off":
+            if chosen() == "off":
                 raise TurnedOff
         try:
             why, new_end, lacks = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), ended, begins, goes_on)
@@ -1107,23 +1110,23 @@ def mind_pause(root, lx, info, binary, folder, say):
 
 # ---------------------------------------------------------------- the swap, at a start
 
-def start(root, lx, now=None, say=None):
+def start(root, lx, now=None, say=None, by_hand=False):
     """--discord-start: puts a Discord that is ready in place of the old one, or finishes a swap that was cut short.
-    EXIT_RELAUNCH when the app changed. Whatever goes wrong, an app is there afterwards."""
+    EXIT_RELAUNCH when the app changed. Whatever goes wrong, an app is there afterwards. by_hand: as in refresh."""
     try:
         with lock(root, timeout=15):
-            return _start(root, lx, time.time() if now is None else now, say or tell)
+            return _start(root, lx, time.time() if now is None else now, say or tell, by_hand)
     except (TimeoutError, OSError, ValueError) as e:
         _log(f"the new Discord was not put in: {e}")
         return 0
 
 
-def _start(root, lx, now, say):
+def _start(root, lx, now, say, by_hand):
     st = load(root)
     folder = lx.install_conf(root).get("phoenix_owned")
     if st.get("state") not in (READY, SWAPPING) or not folder or not os.path.isabs(folder):
         return 0
-    if st["state"] == READY and LU.mode_now(LU.config(U.Paths(root))) == "off":   # (the next look deletes it)
+    if st["state"] == READY and not by_hand and LU.mode_now(LU.config(U.Paths(root))) == "off":   # (the next look deletes it)
         return 0
     old, new, r = aside(folder), beside(folder), st.get("ready") or {}
     if st["state"] == SWAPPING:
@@ -1171,6 +1174,7 @@ def _swapped(root, lx, st, folder, now, say):
         + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else ".") + (" " + r["less"] if r.get("less") else ""))
     return lx.EXIT_RELAUNCH
 
+
 def _on_trial(st, version, before, old_end):
     st.update(state=TRIAL, trial={"version": version, "from": before, "old_end": old_end, "crashes": 0}, error=None)
     st.pop("warned_at", None)
@@ -1201,6 +1205,44 @@ def put_in(root, lx, binary, say=None):
     except (TimeoutError, OSError, ValueError) as e:   # (install.sh deletes the old one at its next look)
         _log(f"the Discord before this one can't be the way back: {e}")
 
+
+def instead(root, lx, opener=None, manifest=None, now=None, say=None):
+    """`cinder --update`, before install.sh: that one only takes a newer Discord. While the installed one crashes at its
+    start, an older one that Cinder was tested with goes in here, as at a start of Discord, whatever the mode is: the person
+    asked. False when Discord has to be closed first."""
+    now = time.time() if now is None else now
+    say = say or (lambda text: print(text, flush=True))   # (now: install.sh takes this program's place next)
+    st, binary, patcher = load(root), lx.load_conf(root).get("phoenix"), lx.patcher_hash()
+    folder = own_folder(root, lx, binary)
+    there = marker(folder) if folder else None
+    if not folder or not there or not crashed(st, there[0], patcher):
+        return True
+    if LU.release_install(root, lx):   # (which builds are tested; with updates off nobody has looked lately)
+        paths = U.Paths(root)
+        with contextlib.suppress(U.StateUnreadable, OSError):
+            LU.check(paths, root, lx, LU.config(paths), LU.discord_build(root, lx), opener=manifest or U.open_url)
+    end, ready = end_of(binary, st), st.get("state") == READY
+    # (not due: Discord isn't asked)
+    offer = None if ready else pick(root, st, now, *there, False, bool(end) and end <= now, True, patcher, opener)
+    if not ready and (not offer or _version(offer["version"]) > _version(there[0])):
+        return True
+    if in_use(folder, aside(folder)):
+        say("Discord is open. Quit Discord completely (also in the tray), then run this again. Nothing was changed.")
+        return False
+    if U.lock_held(os.path.join(root, LOCK)):
+        say("Cinder is looking for another Discord already. Start Discord in a few minutes, or run this again then.")
+        return True
+    if offer:
+        say(f"Discord {there[0]} closes right after its start. Cinder gets Discord {offer['version']} now, which it was tested with "
+            "(about 340 MB). This takes a few minutes.")
+    with contextlib.redirect_stderr(io.StringIO()):   # (all of the scan; what went wrong is in the state)
+        refresh(root, lx, opener, now, lambda *a: None, by_hand=True)
+        put = start(root, lx, now, lambda title, body, *a: say(body), by_hand=True)
+    if put != lx.EXIT_RELAUNCH:
+        st = load(root)
+        say("Discord was opened meanwhile. Quit it completely, then run this again." if st.get("state") == READY and in_use(folder, aside(folder))
+            else f"Discord {there[0]} is still in: {st.get('error') or 'the other one could not be put in'}.")
+    return True
 
 
 def _point_at(root, lx, folder):

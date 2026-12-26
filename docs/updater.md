@@ -688,7 +688,9 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **A new one from `cinder --update`** has the same way back: `install.sh` leaves the old one aside after its swap, and `linux.py --install`
   writes the trial into `discord.json` (`put_in`). So does an install over the app that Cinder downloaded.
 - **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
-  (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
+  (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well. Both also
+  take an older one that Cinder was tested with. `install.sh` only takes newer ones, so `linux.py` puts an older one in before
+  it starts that script (`instead`), whatever the mode is. Discord has to be closed for it.
   `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. A run of another copy (`cinder --phoenix`) doesn't.
 
 **On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.

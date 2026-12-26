@@ -3273,6 +3273,9 @@ def update(root):
     if not src and os.path.isfile(one_line):
         if not is_cinders(root):   # (it could be another program's install.sh)
             sys.exit(f"cinder: nothing in {root} shows that it is Cinder's, so its install.sh was not started. {mark_advice(root)}")
+        import linux_discord
+        if not linux_discord.instead(root, sys.modules[__name__]):
+            return 1
         with usual_sigpipe():
             os.execvp("sh", ["sh", one_line, "--update"])
     if not src or not os.path.isfile(script):

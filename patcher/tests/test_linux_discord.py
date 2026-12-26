@@ -1325,6 +1325,81 @@ def test_what_else_is_there_when_cinder_update_puts_one_in():
         assert h.state.get("state") != LD.TRIAL
 
 
+OLDER = "2.0.150"
+
+
+def offers(h, version, **kw):
+    return {version: listed(h.server.offer(version, fresh(version), latest=False), **kw)}
+
+
+def instead(h, manifest=None):
+    told = []
+    with mock.patch.object(LD.LU, "check", lambda *a, **kw: manifest and h.compat(manifest)):
+        go_on = LD.instead(h.root, linux, now=h.now, say=told.append)
+    return go_on, told
+
+
+def test_cinder_update_gets_an_older_tested_one_for_one_that_crashes():
+    """install.sh only takes a newer one. The next start of Discord would get this one, and so does the command."""
+    for mode in (*U.MODES, None):
+        with crashing() as h:
+            if mode:
+                h.mode(mode)
+            h.put("data/install.sh", "")
+            go_on, told = instead(h, offers(h, OLDER))   # (the list of tested builds is read again first)
+            assert go_on and h.here() == OLDER and h.state["state"] == LD.TRIAL and "crashed" not in h.state, (mode, told, h.state)
+            assert not h.questions and len(told) == 2 and f"Cinder gets Discord {OLDER} now" in told[0] and f"Cinder put Discord {OLDER}" in told[1], told
+            assert instead(h) == (True, []) and h.here() == OLDER
+
+
+def test_cinder_update_leaves_the_rest_to_install_sh():
+    with crashing() as h:
+        n = len(h.server.asked)
+        assert instead(h) == (True, []) and len(h.server.asked) == n                # nothing tested: Discord isn't asked here
+        h.compat(offers(h, NEWER))
+        assert instead(h) == (True, []) and h.here() == NEW                          # a newer one
+        h.compat(offers(h, OLDER, cinder="1.1.0"))
+        assert instead(h) == (True, []) and h.here() == NEW                          # one for a newer Cinder
+        h.compat(offers(h, OLDER))
+        with mock.patch.object(linux, "patcher_hash", lambda: "another"):
+            assert instead(h) == (True, []) and h.here() == NEW                      # another Cinder: that one isn't known to crash
+    with home(mode="auto") as h:
+        h.compat(offers(h, "2.0.50"))
+        assert instead(h) == (True, []) and h.here() == OLD                          # one that works
+
+
+def test_cinder_update_replaces_no_discord_that_is_open():
+    with crashing() as h:
+        h.compat(offers(h, OLDER))
+        n = len(h.server.asked)
+        with mock.patch.object(LD, "in_use", lambda *a: True):
+            go_on, told = instead(h)
+        assert not go_on and "Quit Discord completely" in told[0] and len(told) == 1 and len(h.server.asked) == n and h.here() == NEW
+
+
+def test_cinder_update_says_why_the_other_one_did_not_go_in():
+    with crashing() as h:
+        h.compat({OLDER: {**offers(h, OLDER)[OLDER], "sha256": "0" * 64}})
+        go_on, told = instead(h)
+        assert go_on and h.here() == NEW and f"Discord {NEW} is still in" in told[-1] and "wrong SHA-256" in told[-1], told
+
+
+def test_the_command_does_it_before_install_sh():
+    with home() as h:
+        h.put("data/install.sh", "")
+        h.put("data/.cinder-folder", "")
+        for go_on in (True, False):
+            ran = []
+
+            def install_sh(_, args):
+                ran.append(args[-1])
+                raise SystemExit(0)
+            with mock.patch.object(LD, "instead", lambda root, lx: ran.append("instead") or go_on), \
+                    mock.patch.object(linux.os, "execvp", install_sh), contextlib.suppress(SystemExit):
+                assert linux.update(h.root) == 1
+            assert ran == (["instead", "--update"] if go_on else ["instead"])
+
+
 def test_status_names_no_command_when_there_is_no_newer_discord():
     with mock.patch.object(LD.time, "time", lambda: NOW):
         for left in (2, -1):
