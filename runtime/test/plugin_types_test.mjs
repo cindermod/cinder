@@ -19,7 +19,7 @@ const modules = names("js", ".js"), typed = names("types", ".d.ts").map(n => n.r
 
 // What a .d.ts exports, by reading our own way of writing it. A line that begins with "export" and isn't understood is an error.
 function exportsOf(file) {
-    const values = new Map(), strange = [], written = fs.readFileSync(file, "utf8");
+    const values = new Map(), strange = [], written = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
     const text = written.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     const parts = text.split(/^(?=export\b)/m).filter(part => part.startsWith("export"));
     for (const part of parts) {
