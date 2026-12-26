@@ -8,6 +8,7 @@ struct FetchResult {
     std::string error;
     std::string headers;          // raw "Name: value\r\n..." lines
     std::string body;
+    size_t most = 64u << 20;      // a longer body is an error ("response too large")
 };
 
 // A plugin can put credentials in any header or body. Return the redirect to
@@ -23,7 +24,10 @@ inline bool fetch_can_follow(const std::string& method, const std::string& url,
 void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                   std::string body, std::function<void(FetchResult)> done);
 
-// The same without following redirects (fetch's redirect: "manual"): a 3xx comes back as it is,
+// GET, whose answer ends with "response too large" as soon as it has more than `most` bytes.
+void cinder_fetch_limited(std::string url, size_t most, std::function<void(FetchResult)> done);
+
+// The same as cinder_fetch without following redirects (fetch's redirect: "manual"): a 3xx comes back as it is,
 // with its status and Location header. Windows and Linux; macOS has none (core/js.cpp refuses it).
 void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                               std::string body, std::function<void(FetchResult)> done);
