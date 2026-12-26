@@ -1,4 +1,4 @@
-// How high a plugin's window may be, which background it gets and its scrollbars (ui/tree_window.h). Run from runtime/:
+// How high a plugin's window may be, and its scrollbars (ui/tree_window.h). Run from runtime/:
 // sh test/tree_window_test.sh  or  test\tree_window_test.cmd
 #include <cstdio>
 #include "ui/tree_window.h"
@@ -15,14 +15,7 @@ int main() {
     check("never less than 240 px", window_max_height(300) == 240);
     check("Discord's height isn't known: no limit", window_max_height(0) == 0);
 
-    const uint32_t own = 0x313338ff;
-    check("a black theme", window_background(0x000000ff, own) == 0x000000ff);
-    check("the dark theme", window_background(0x393a41ff, own) == 0x393a41ff);
-    check("a light theme: its own", window_background(0xffffffff, own) == own);
-    check("a light grey: its own", window_background(0xe3e5e8ff, own) == own);
-    check("a see-through colour: its own", window_background(0x00000080, own) == own);
-
-    for (const char* k : {"w", "fullWidth", "h", "minh", "maxh", "fit", "fixed", "m", "pos", "inset", "bg", "themeBg", "radius"})
+    for (const char* k : {"w", "fullWidth", "h", "minh", "maxh", "fit", "fixed", "m", "pos", "inset", "bg", "radius"})
         check(k, scroll_outer_style(k));
     for (const char* k : {"p", "gap", "scroll", "sid", "justify", "align", "center", "color", "size", "pointer", "layer", ""})
         check(k, !scroll_outer_style(k));

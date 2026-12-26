@@ -30,7 +30,7 @@ export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAux
         props: {
             ...buttonProps,
             "aria-label": tooltip,
-            style: { padding: 4, borderRadius: 4, color: "#b5bac1", ...buttonProps?.style },
+            style: { padding: 4, borderRadius: 4, color: "var(--interactive-normal, #b5bac1)", ...buttonProps?.style },
             onMouseEnter: tp.onMouseEnter,
             onMouseLeave: tp.onMouseLeave,
             onClick: e => { tp.onClick(); onClick?.(e); },
