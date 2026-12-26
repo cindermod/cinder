@@ -1782,7 +1782,7 @@ constexpr const wchar_t* kOurData[] = {
     L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
     L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
     L"msglog.jsonl", L"msglog.jsonl.old", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
-    L"user-plugins.json", L"user-plugins.json.tmp", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",
+    L"user-plugins.json", L"user-plugins.json.tmp", L"user-plugins-running.json", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",
     L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json",
     L"cinder-settings-before-import-<seconds>.json.tmp", L"cinder-settings-before-import-<seconds>-<nn>.json.tmp", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};

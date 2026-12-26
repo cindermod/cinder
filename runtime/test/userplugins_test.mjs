@@ -9,7 +9,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
 async function session(questions, { modal = true, draws = true, bar = true, saves = true, missed = () => false, errors } = {}) {
-    const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [];
+    const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [], cuts = [];
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
@@ -22,6 +22,7 @@ async function session(questions, { modal = true, draws = true, bar = true, save
         notify: (title, body, id) => { notifications.push({ title, body, id }); return true; },
         toast: text => { toasts.push(text); return true; },
         readyMissed: () => missed(),
+        userPluginCut: (name, text) => { if (!settings.get(name + ".enabled")) return false; cuts.push([name, text]); settings.set(name + ".enabled", false); return true; },
         userPluginQuestions: () => JSON.stringify(questions),
         userPluginAnswer: (key, sha, yes) => {
             if (!questions.some(q => q.key === key)) return false;   // as core/js.cpp: no such question any more
@@ -36,7 +37,7 @@ async function session(questions, { modal = true, draws = true, bar = true, save
     const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
     const long = async () => { for (const ms of [100, 1600, 100]) await wait(ms); };   // the window is drawn, may be answered, is drawn again
     const pass = async ms => { for (const end = clock + ms; clock < end;) await wait(50); };   // time passes in steps
-    return { long, pass, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
+    return { cuts, long, pass, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join(" ");
@@ -304,6 +305,52 @@ s = await session([], { errors: /Broken/ });
 s.C.beginUser();
 s.C.definePlugin({ name: "Broken", required: true, enabledByDefault: true, get description() { throw new Error("no"); } });
 check("one that can't be described isn't on by itself either", JSON.parse(s.C.endUser()).map(p => [p.name, p.required, p.enabledByDefault, p.security]), [["Broken", false, false, [UNCHECKED]]]);
+
+// ---- 5 errors or timeouts within a minute: core/user_plugins.h (cut) switches that plugin off
+{
+    s = await session([], { errors: /./ });
+    const C = s.C, boom = () => { throw new Error("no such thing"); };
+    let how = boom;
+    s.C.definePlugin({ name: "Ours", authors: [], flux: { TICK() { how(); } } });
+    C.beginUser();
+    C.definePlugin({ name: "Clumsy", authors: [], flux: { TICK() { how(); }, async LATER() { await null; how(); } } });
+    C.definePlugin({ name: "Neighbour", authors: [], flux: { TICK() { } } });
+    C.endUser();
+    for (const n of ["Ours", "Clumsy", "Neighbour"]) settings.set(n + ".enabled", true);
+    C.sync();
+    const tick = async (n, type = "TICK") => { for (let i = 0; i < n; i++) C.flux(type, "{}"); await s.wait(0); };
+    await tick(4);
+    check("4 errors: nothing happens", s.cuts, []);
+    await s.wait(61000);
+    await tick(4);
+    check("... nor with 4 more a minute later", s.cuts, []);
+    await tick(1);
+    check("the fifth within a minute: that plugin, with its last error, and a toast", [s.cuts, s.toasts.length], [[["Clumsy", "no such thing"]], 1]);
+    await tick(9);
+    check("... once, and never one of Cinder's own", s.cuts.length, 1);
+    C.sync();
+    const again = async () => { s.cuts.length = 0; settings.set("Clumsy.enabled", false); C.sync(); settings.set("Clumsy.enabled", true); C.sync(); };
+    await again(); await tick(5, "LATER");
+    check("rejected promises count", s.cuts.map(c => c[0]), ["Clumsy"]);
+    how = () => { throw "text"; }; await again(); await tick(5);
+    check("... and what isn't an Error", s.cuts, [["Clumsy", "text"]]);
+    how = () => { throw null; }; await again(); await tick(5);
+    check("... also null", s.cuts, [["Clumsy", "null"]]);
+    // One plugin's error that goes through another one's call is that plugin's.
+    how = () => C.runAs("Neighbour", boom); await again(); await tick(5);
+    check("an error belongs to the innermost plugin", [...new Set(s.cuts.map(c => c[0]))], ["Neighbour"]);
+    settings.set("Neighbour.enabled", true); await again();
+    // A call cut off by its time budget: no finally runs, so the owner is still there (core/js.cpp after_interrupt).
+    for (let i = 0; i < 5; i++) { const it = (function* () { C.runAs("Clumsy", () => { throw new Error("stands for the cut"); }); })(); try { it.next(); } catch { } C.afterInterrupt(); }
+    check("no owner is left: a cut that no plugin had", s.cuts, []);
+    settings.delete("Neighbour.enabled"); settings.delete("Clumsy.enabled"); settings.delete("Ours.enabled");
+}
+// Discord crashed with one: said, not asked.
+for (const [problem, when] of [["start", "while"], ["soon", "soon after"]]) {
+    s = await session([{ ...fresh, problem }]);
+    s.ready(); await s.pass(1000);
+    check(`a crash ${when} it started: a notice, no window`, [s.dialogs, s.notices.map(n => /crashed (while|soon after)/.exec(n.message)?.[1])], [[], [when]]);
+}
 
 // ---- core/js.cpp: a user plugin's code comes from what the user allowed, and the engine never gets its path
 const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n");
