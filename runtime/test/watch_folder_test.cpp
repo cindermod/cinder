@@ -8,6 +8,7 @@
 #include <thread>
 #include "core/platform.h"
 void vp_log(const char*, ...) {}
+void cinder_exception_stopped(const void*) noexcept {}   // platform/linux/win32.cpp, which this test does without
 
 static int all = 0, bad = 0;
 static void check(const char* what, bool ok) {
