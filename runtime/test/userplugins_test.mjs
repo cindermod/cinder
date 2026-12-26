@@ -486,10 +486,14 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
     Object.assign(globalThis.__native, {
-        pluginData: (what, plugin, name, data) => {
+        pluginData: (what, plugin, name, data, id) => {
             calls.push([what, plugin, name]);
             if (what === "read") return disk.has(name) ? new TextEncoder().encode(disk.get(name)).buffer : null;
-            if (what === "write") { if (name === "full") return "all files of a plugin can have up to 50 MB"; disk.set(name, data); return ""; }
+            if (what === "write") {
+                if (name !== "full") disk.set(name, data);
+                queueMicrotask(() => C.dataWritten(id, name === "full" ? "all files of a plugin can have up to 50 MB" : ""));
+                return true;
+            }
             if (what === "remove") return disk.delete(name);
             return JSON.stringify([...disk].map(([n, d]) => [n, d.length]));
         },

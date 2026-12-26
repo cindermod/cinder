@@ -22,10 +22,14 @@ export async function readText(name) {
     const bytes = await readBytes(name);
     return bytes && new TextDecoder().decode(bytes);
 }
+let writing = Promise.resolve();
 /** Writes a file into the plugin's own folder. */
 export async function writeFile(name, data) {
-    const problem = N.pluginData("write", plugin, nameOf(name), typeof data === "string" || data instanceof ArrayBuffer || ArrayBuffer.isView(data) ? data : String(data));
-    if (problem !== "") throw new Error(`${name}: ${problem || "the file could not be written"}`);
+    nameOf(name);
+    const bytes = typeof data === "string" || data instanceof ArrayBuffer || ArrayBuffer.isView(data) ? data : String(data);
+    // (one after the other: the last one is what stays)
+    const problem = await (writing = writing.then(() => globalThis.__cinder.writeData(plugin, name, bytes)));
+    if (problem) throw new Error(`${name}: ${problem}`);
 }
 /** Deletes one of the plugin's files. Whether it was there. */
 export async function deleteFile(name) { return !!N.pluginData("remove", plugin, nameOf(name)); }

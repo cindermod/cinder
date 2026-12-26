@@ -1329,7 +1329,8 @@ JSValue n_save_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 }
 
 // pluginData(what, plugin, name, bytes): the files a plugin keeps for itself (core/plugin_data.h).
-// "read": an ArrayBuffer or null. "write": "" or why not. "remove": whether. "list": [[name, size]] as JSON.
+// "read": an ArrayBuffer or null. "remove": whether. "list": [[name, size]] as JSON.
+// "write" (with an id after the bytes): on a thread, it waits for the disk; then __cinder.dataWritten(id, "" or why not).
 JSValue n_plugin_data(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2 || g_user_dir.empty()) return JS_NULL;
     const std::string what = arg_str(ctx, argv[0]), name = argc > 2 ? arg_str(ctx, argv[2]) : "";
@@ -1339,7 +1340,16 @@ JSValue n_plugin_data(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
         return plugin_data::read(own, name, bytes) ? JS_NewArrayBufferCopy(ctx, (const uint8_t*)bytes.data(), bytes.size()) : JS_NULL;
     }
     if (what == "remove") return JS_NewBool(ctx, plugin_data::remove(own, name));
-    const std::string said = what == "write" ? plugin_data::write(own, name, argc > 3 ? arg_bytes(ctx, argv[3]) : "", [](const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); }) : json(plugin_data::list(own)).dump();
+    if (what == "write") {
+        if (argc < 5) return JS_FALSE;
+        plat::start_thread(256 << 10, [own, name, bytes = arg_bytes(ctx, argv[3]), id = arg_str(ctx, argv[4])] {
+            std::string said = "the file could not be written";
+            cinder_no_throw("pluginData", [&] { said = plugin_data::write(own, name, bytes, [](const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); }); });
+            post([id, said] { call_cinder("dataWritten", {id, said}); });
+        });
+        return JS_TRUE;
+    }
+    const std::string said = json(plugin_data::list(own)).dump();
     return JS_NewStringLen(ctx, said.data(), said.size());
 }
 

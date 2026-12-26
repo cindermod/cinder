@@ -107,6 +107,8 @@
     const wrongs = new Map();       // a plugin -> when it went wrong
     const throwers = new WeakMap();   // an error -> the plugin whose code threw it (runAs)
     let thrown = null;              // the last one: also for what is no object
+    let dataTurn = 0;
+    const dataWaits = new Map();     // files of plugins that are being written: id -> what is called then
     const throwerOf = e => e !== null && typeof e === "object" ? throwers.get(e) : thrown?.e === e ? thrown.by : undefined;
     function wentWrong(name, e) {
         if (!name || !fromUser.has(name) || !byName.get(name)?.started) return;
@@ -3560,6 +3562,13 @@
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         fileSaved: (...a) => globalThis.__cinderFileSaved?.(...a),
+        // A file of a plugin's own (cinder/native): "" or why it isn't written.
+        writeData: (plugin, name, data) => new Promise(done => {
+            const id = String(++dataTurn);
+            dataWaits.set(id, done);
+            if (!N.pluginData("write", plugin, name, data, id)) dataWaits.delete(id), done("the file could not be written");
+        }),
+        dataWritten(id, problem) { const done = dataWaits.get(id); dataWaits.delete(id); done?.(problem); },
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
         themeChanged,
