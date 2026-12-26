@@ -1,5 +1,7 @@
-:HL["/_next/static/css/cc8ce0e8c8ba227c.css","style"]
+:HL["/_next/static/css/ec86b9974cc132e6.css","style"]
+:HL["/static/camp.svg","image"]
+:HL["/static/404.svg","image"]
 :HL["/static/spark.svg","image"]
 :HL["/static/cinder.svg","image"]
-1:[["children",{"s":"__PAGE__","h":160}]]
-0:{"b":"cbc23008bc8e5a44865f","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+1:[["children",{"s":"__PAGE__","h":128}]]
+0:{"b":"53c426d5cda470ccf258","t":{"t":{"s":"","h":16,"c":"$Q1"}}}

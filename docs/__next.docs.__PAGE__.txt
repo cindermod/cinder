@@ -1,27 +1,20 @@
-1:"$Sreact.fragment"
-2:"static/chunks/app/page-196cea6f14e80f7c.js"
-3:I[2486,["974","$2"],"Site"]
-4:"static/chunks/app/layout-26e9ca66d3ebec3c.js"
-5:I[3786,["177","$4"],"default"]
-6:I[2486,["974","$2"],"PageContent"]
-7:I[7121,[],""]
-8:I[4581,[],""]
-9:I[5953,["974","$2"],"ShownPage"]
-10:"static/chunks/75-07eb7ddc4ee27da8.js"
-11:"static/chunks/app/docs/page-802b70a064f23319.js"
-12:I[7310,["75","$10","40","$11"],"default"]
-13:I[5577,["75","$10","40","$11"],"default"]
-19:"ViewportBoundary"
-1a:I[484,[],"$19"]
-1b:"MetadataBoundary"
-1c:I[484,[],"$1b"]
-1d:"$Sreact.suspense"
-:HL["/_next/static/css/cc8ce0e8c8ba227c.css","style"]
-:HL["/static/spark.svg","image"]
-b:X
-e:X
-e:C
-14:T106b,<h1>Plugin reference</h1><p class="lead">Everything a Cinder plugin can use, with a short example for each part. New to this? <a href="/developers">Learn it step by step</a> in your browser.</p><section id="what-are-you-looking-for"><h2>What are you looking for?</h2><ul><li><strong>Where does my file go, and why doesn’t it load?</strong> See <a href="/docs-files">files and logs</a>.</li><li><strong>Which fields can a plugin have?</strong> See <a href="/docs-fields">plugin fields</a>.</li><li><strong>How do I add a setting?</strong> See <a href="/docs-settings">settings</a>.</li><li><strong>How do I change, send or cancel a message, or add a command?</strong> See <a href="/docs-messages">messages and commands</a>.</li><li><strong>How do I show a button, a menu item, a window or a notice?</strong> See <a href="/docs-interface">things on screen</a>.</li><li><strong>How do I get events, servers and people, use the web or save something?</strong> See <a href="/docs-data">events and data</a>.</li><li><strong>What can I import?</strong> See <a href="/docs-imports">all imports</a>.</li><li><strong>Can I use C++?</strong> See <a href="/docs-native">native C++</a>.</li><li><strong>How do I test it?</strong> See <a href="/docs-testing">tests</a>.</li><li><strong>How do I bring a Vencord plugin over?</strong> See <a href="/docs-vencord">Vencord plugins</a>.</li></ul></section>
+2:"$Sreact.fragment"
+3:I[7121,[],""]
+4:I[4581,[],""]
+9:"static/chunks/75-2b2a69fd978f600a.js"
+a:"static/chunks/app/docs/page-802b70a064f23319.js"
+b:I[7310,["75","$9","40","$a"],"default"]
+c:I[5577,["75","$9","40","$a"],"default"]
+12:"ViewportBoundary"
+13:I[484,[],"$12"]
+14:"MetadataBoundary"
+15:I[484,[],"$14"]
+16:"$Sreact.suspense"
+17:I[6869,[],"IconMark"]
+6:X
+6:C
+7:X
+d:T106b,<h1>Plugin reference</h1><p class="lead">Everything a Cinder plugin can use, with a short example for each part. New to this? <a href="/developers">Learn it step by step</a> in your browser.</p><section id="what-are-you-looking-for"><h2>What are you looking for?</h2><ul><li><strong>Where does my file go, and why doesn’t it load?</strong> See <a href="/docs-files">files and logs</a>.</li><li><strong>Which fields can a plugin have?</strong> See <a href="/docs-fields">plugin fields</a>.</li><li><strong>How do I add a setting?</strong> See <a href="/docs-settings">settings</a>.</li><li><strong>How do I change, send or cancel a message, or add a command?</strong> See <a href="/docs-messages">messages and commands</a>.</li><li><strong>How do I show a button, a menu item, a window or a notice?</strong> See <a href="/docs-interface">things on screen</a>.</li><li><strong>How do I get events, servers and people, use the web or save something?</strong> See <a href="/docs-data">events and data</a>.</li><li><strong>What can I import?</strong> See <a href="/docs-imports">all imports</a>.</li><li><strong>Can I use C++?</strong> See <a href="/docs-native">native C++</a>.</li><li><strong>How do I test it?</strong> See <a href="/docs-testing">tests</a>.</li><li><strong>How do I bring a Vencord plugin over?</strong> See <a href="/docs-vencord">Vencord plugins</a>.</li></ul></section>
 <section id="a-whole-plugin"><h2>A whole plugin</h2><p>This one adds a wave to every message you send. It has the fields every plugin needs, one setting and one hook.</p><figure class="listing"><figcaption>wave.ts</figcaption><pre tabindex="0"><code><span class="tok-keyword">import</span> { definePluginSettings } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Settings&quot;</span>;
 <span class="tok-keyword">import</span> definePlugin, { OptionType } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
 
@@ -45,36 +38,18 @@ e:C
     }
 });</code></pre></figure></section>
 <section id="two-kinds-of-plugins"><h2>Two kinds of plugins</h2><ul><li><strong>A user plugin</strong> is a file in a folder on your computer. It has to be plain JavaScript, and it’s only for you and the people you give it to.</li><li><strong>A built-in plugin</strong> is part of Cinder’s source. It can be TypeScript with JSX, and it can have C++ next to it.</li></ul><p>Both use the same fields and imports. The examples here are TypeScript, and <a href="/docs-files">files and logs</a> says what to change for a user plugin.</p></section>
-<section id="how-to-read-an-entry"><h2>How to read an entry</h2><ul><li>A mark such as <code>Windows only</code> says where something is limited. Without a mark, the code and the plugin guide name no limit.</li><li><strong>From the next version</strong> means that it isn’t in the version you can download yet. It is on the <code>develop</code> branch.</li><li><strong>Does nothing here</strong> means that the name only exists so that a Vencord plugin loads.</li><li><strong>All details</strong> opens the full text of the <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">plugin guide on GitHub</a>.</li></ul><p>Cinder is out for Windows. Marks for other systems describe what the source can do there today.</p></section>f:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","div",null,{"className":"rail inner docs","children":[["$","$L12",null,{}],["$","$L13",null,{"pages":[["/docs","Plugin reference"],["/docs-files","Files, reloading and logs"],["/docs-fields","Plugin fields"],["/docs-settings","Settings"],["/docs-messages","Messages and commands"],["/docs-interface","Things on screen"],["/docs-data","Events and data"],["/docs-imports","All imports"],["/docs-native","Native C++"],["/docs-testing","Tests"],["/docs-vencord","Vencord plugins"]],"current":"/docs","sections":[["what-are-you-looking-for","What are you looking for?"],["a-whole-plugin","A whole plugin"],["two-kinds-of-plugins","Two kinds of plugins"],["how-to-read-an-entry","How to read an entry"]]}],["$","article",null,{"className":"lesson","children":[["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$14"}}],"$L15"]}]]}],["$L16"],"$L17"]}],"p":"$@18","v":null,"s":"$b"}}]]
-c:[["children",{"s":"docs","h":96,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}]}]]}],"p":"$@d","v":"$e","s":"$b"},"c":"$Qf"}]]
-0:{"t":{"t":{"s":"","h":80,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/cc8ce0e8c8ba227c.css","precedence":"next"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":[["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}],"notFound":[["$","section",null,{"className":"rail inner","children":[["$","h1",null,{"children":"Page not found"}],["$","p",null,{"className":"lead","children":"There’s nothing at this address."}],["$","a",null,{"href":"/","children":"Go to the home page"}]]}],[]]}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/contributing","children":"Contribute"}],["$","$L9",null,{"page":"docs","children":["$","a",null,{"href":"/docs","children":"Docs"}]}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/library","children":"Plugins"}],["$","a",null,{"href":"/vencord","children":"Coming from Vencord"}],["$","a",null,{"href":"/security","children":"Security"}],["$","a",null,{"href":"/privacy","children":"Privacy"}],["$","a",null,{"href":"https://discord.gg/qjFwxh7JRA","children":"Discord"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}],["$","p",null,{"children":["The only official places for Cinder are ",["$","a",null,{"href":"/","children":"cinder.inimi.dev"}]," and"," ",["$","a",null,{"href":"https://github.com/cindermod/cinder","children":"github.com/cindermod/cinder"}],". Don’t download it from any other site."]}]]}]}]]}],["$","script",null,{"type":"application/ld+json","dangerouslySetInnerHTML":{"__html":"{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebSite\",\"@id\":\"https://cinder.inimi.dev/#site\",\"name\":\"Cinder\",\"alternateName\":\"Cinder for Discord Phoenix\",\"url\":\"https://cinder.inimi.dev/\",\"inLanguage\":\"en\",\"about\":{\"@id\":\"https://cinder.inimi.dev/#app\"}},{\"@type\":\"SoftwareApplication\",\"@id\":\"https://cinder.inimi.dev/#app\",\"name\":\"Cinder\",\"description\":\"Cinder is a free mod for Discord Phoenix, Discord’s new native desktop app. It adds plugins and themes and is based on Vencord.\",\"url\":\"https://cinder.inimi.dev/\",\"image\":\"https://cinder.inimi.dev/static/og.png\",\"applicationCategory\":\"CommunicationApplication\",\"operatingSystem\":\"Windows (x64)\",\"softwareRequirements\":\"Discord Phoenix\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"softwareVersion\":\"1.0.0\"},{\"@type\":\"SoftwareSourceCode\",\"name\":\"Cinder\",\"codeRepository\":\"https://github.com/cindermod/cinder\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"targetProduct\":{\"@id\":\"https://cinder.inimi.dev/#app\"}}]}"}}]]}]}]]}],"p":"$@a","v":null,"s":"$b"},"c":"$Qc"},"h":{"r":["$","$1","h",{"children":[null,["$","$L1a",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#ffb078"}]]}],["$","$L1c",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$1d",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Plugin reference · Cinder"}],["$","meta","1",{"name":"description","content":"Look up everything a Cinder plugin for Discord Phoenix can use: fields, settings, menus, events, imports and native C++."}],["$","link","2",{"rel":"canonical","href":"https://cinder.inimi.dev/docs"}],["$","meta","3",{"property":"og:title","content":"Plugin reference"}],["$","meta","4",{"property":"og:description","content":"Look up everything a Cinder plugin for Discord Phoenix can use: fields, settings, menus, events, imports and native C++."}],["$","meta","5",{"property":"og:url","content":"https://cinder.inimi.dev/docs"}],["$","meta","6",{"property":"og:site_name","content":"Cinder"}],["$","meta","7",{"property":"og:locale","content":"en_US"}],"$L1e","$L1f","$L20","$L21","$L22","$L23","$L24","$L25","$L26","$L27","$L28","$L29","$L2a","$L2b","$L2c","$L2d"]}]}],null]}],null]}],"p":"$@2e","v":null,"s":"$b"}},"u":"$@2f","b":"cbc23008bc8e5a44865f"}
-30:I[484,[],"OutletBoundary"]
-32:I[6869,[],"IconMark"]
+<section id="how-to-read-an-entry"><h2>How to read an entry</h2><ul><li>A mark such as <code>Windows only</code> says where something is limited. Without a mark, the code and the plugin guide name no limit.</li><li><strong>From the next version</strong> means that it isn’t in the version you can download yet. It is on the <code>develop</code> branch.</li><li><strong>Does nothing here</strong> means that the name only exists so that a Vencord plugin loads.</li><li><strong>All details</strong> opens the full text of the <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">plugin guide on GitHub</a>.</li></ul><p>Cinder is out for Windows. Marks for other systems describe what the source can do there today.</p></section>8:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$2","c",{"children":[["$","div",null,{"className":"rail inner docs","children":[["$","$Lb",null,{}],["$","$Lc",null,{"pages":[["/docs","Plugin reference"],["/docs-files","Files, reloading and logs"],["/docs-fields","Plugin fields"],["/docs-settings","Settings"],["/docs-messages","Messages and commands"],["/docs-interface","Things on screen"],["/docs-data","Events and data"],["/docs-imports","All imports"],["/docs-native","Native C++"],["/docs-testing","Tests"],["/docs-vencord","Vencord plugins"]],"current":"/docs","sections":[["what-are-you-looking-for","What are you looking for?"],["a-whole-plugin","A whole plugin"],["two-kinds-of-plugins","Two kinds of plugins"],["how-to-read-an-entry","How to read an entry"]]}],["$","article",null,{"className":"lesson","children":[["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$d"}}],"$Le"]}]]}],["$Lf"],"$L10"]}],"p":"$@11","v":null,"s":"$7"}}]]
+1:[["children",{"s":"docs","h":64,"d":{"r":["$","$2","c",{"children":[null,["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]}],"p":"$@5","v":"$6","s":"$7"},"c":"$Q8"}]]
+0:{"t":{"t":{"s":"","h":16,"c":"$Q1"},"h":{"r":["$","$2","h",{"children":[null,["$","$L13",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#ffb078"}]]}],["$","$L15",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$16",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Plugin reference · Cinder"}],["$","meta","1",{"name":"description","content":"Look up everything a Cinder plugin for Discord Phoenix can use: fields, settings, menus, events, imports and native C++."}],["$","link","2",{"rel":"canonical","href":"https://cinder.inimi.dev/docs"}],["$","meta","3",{"property":"og:title","content":"Plugin reference"}],["$","meta","4",{"property":"og:description","content":"Look up everything a Cinder plugin for Discord Phoenix can use: fields, settings, menus, events, imports and native C++."}],["$","meta","5",{"property":"og:url","content":"https://cinder.inimi.dev/docs"}],["$","meta","6",{"property":"og:site_name","content":"Cinder"}],["$","meta","7",{"property":"og:locale","content":"en_US"}],["$","meta","8",{"property":"og:image","content":"https://cinder.inimi.dev/static/og-developers.png"}],["$","meta","9",{"property":"og:image:type","content":"image/png"}],["$","meta","10",{"property":"og:image:width","content":"1200"}],["$","meta","11",{"property":"og:image:height","content":"630"}],["$","meta","12",{"property":"og:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}],["$","meta","13",{"property":"og:type","content":"website"}],["$","meta","14",{"name":"twitter:card","content":"summary_large_image"}],["$","meta","15",{"name":"twitter:title","content":"Plugin reference"}],["$","meta","16",{"name":"twitter:description","content":"Look up everything a Cinder plugin for Discord Phoenix can use: fields, settings, menus, events, imports and native C++."}],["$","meta","17",{"name":"twitter:image","content":"https://cinder.inimi.dev/static/og-developers.png"}],["$","meta","18",{"name":"twitter:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}],["$","meta","19",{"name":"twitter:image:type","content":"image/png"}],["$","meta","20",{"name":"twitter:image:width","content":"1200"}],["$","meta","21",{"name":"twitter:image:height","content":"630"}],["$","link","22",{"rel":"icon","href":"/static/spark.svg"}],["$","$L17","23",{}]]}]}],null]}],null]}],"p":"$@18","v":null,"s":"$7"}},"u":"$@19","b":"53c426d5cda470ccf258"}
+1a:I[484,[],"OutletBoundary"]
 :HL["/_next/static/css/d25bc087180c5541.css","style"]
-15:["$","div",null,{"className":"chapter-links","children":["$undefined",["$","a",null,{"href":"/docs-files","children":["Files, reloading and logs"," →"]}]]}]
-16:["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/d25bc087180c5541.css","precedence":"next"}]
-17:["$","$L30",null,{"children":["$","$1d",null,{"name":"Next.MetadataOutlet","children":"$@31"}]}]
-1e:["$","meta","8",{"property":"og:image","content":"https://cinder.inimi.dev/static/og-developers.png"}]
-1f:["$","meta","9",{"property":"og:image:type","content":"image/png"}]
-20:["$","meta","10",{"property":"og:image:width","content":"1200"}]
-21:["$","meta","11",{"property":"og:image:height","content":"630"}]
-22:["$","meta","12",{"property":"og:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}]
-23:["$","meta","13",{"property":"og:type","content":"website"}]
-24:["$","meta","14",{"name":"twitter:card","content":"summary_large_image"}]
-25:["$","meta","15",{"name":"twitter:title","content":"Plugin reference"}]
-26:["$","meta","16",{"name":"twitter:description","content":"Look up everything a Cinder plugin for Discord Phoenix can use: fields, settings, menus, events, imports and native C++."}]
-27:["$","meta","17",{"name":"twitter:image","content":"https://cinder.inimi.dev/static/og-developers.png"}]
-28:["$","meta","18",{"name":"twitter:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}]
-29:["$","meta","19",{"name":"twitter:image:type","content":"image/png"}]
-2a:["$","meta","20",{"name":"twitter:image:width","content":"1200"}]
-2b:["$","meta","21",{"name":"twitter:image:height","content":"630"}]
-2c:["$","link","22",{"rel":"icon","href":"/static/spark.svg"}]
-2d:["$","$L32","23",{}]
-b:300
-31:null
-2f:true
-b:C
-d:"$undefined"
-a:"$undefined"
-2e:"$undefined"
+e:["$","div",null,{"className":"chapter-links","children":["$undefined",["$","a",null,{"href":"/docs-files","children":["Files, reloading and logs"," →"]}]]}]
+f:["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/d25bc087180c5541.css","precedence":"next"}]
+10:["$","$L1a",null,{"children":["$","$16",null,{"name":"Next.MetadataOutlet","children":"$@1b"}]}]
+19:true
+7:300
+1b:null
+7:C
+5:"$undefined"
 18:"$undefined"
+11:"$undefined"
