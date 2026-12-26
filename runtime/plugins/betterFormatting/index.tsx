@@ -175,7 +175,7 @@ export function FormatMenu() {
 }
 
 const FormatIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
-    <svg width={width} height={height} viewBox="0 0 24 24" color="#b5bac1">
+    <svg width={width} height={height} viewBox="0 0 24 24" color="var(--interactive-normal, #b5bac1)">
         <path fill="currentColor" d="M5 4h14v3h-2V6h-4v12h2v2H9v-2h2V6H7v1H5V4Z" />
     </svg>
 );

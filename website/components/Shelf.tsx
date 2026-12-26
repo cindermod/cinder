@@ -68,7 +68,7 @@ export default function Shelf({ plugins }: { plugins: string[][] }) {
         </div>
       ))}
       <button type="button" className="replay" data-ready={moving === undefined ? undefined : ''} onClick={moving ? stop : start}>
-        {moving ? 'Pause' : 'Move again'}
+        {moving ? 'Pause' : 'Play'}
       </button>
     </div>
   );

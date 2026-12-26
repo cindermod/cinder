@@ -47,7 +47,7 @@ int main() {
     };
     Plugin one = collect("/p", "one.js", read);
     check("a file and all it imports", one.files.size() == 3 && one.files.count("/p/lib/b.js") && one.entry == "/p/one.js");
-    check("a circle of imports ends", reads == 4);
+    check("a circle of imports ends, and nothing is read twice", reads == 3 + 6 + 8);   // each missing name before a .js, and all of "./gone"
     check("a folder's index.js", collect("/p", "two/index.js", read).files.size() == 2);
     disk["/p/lib/unused.js"] = "changed";
     check("a file it doesn't import doesn't matter", collect("/p", "one.js", read).hash == one.hash);
@@ -62,6 +62,49 @@ int main() {
     check("no such file", collect("/p", "none.js", read).hash.empty() && collect("/p", "none.js", read).files.empty());
     disk["/p/big.js"] = std::string(kMaxBytes + 1, 'x');
     check("too big: no hash, so never allowed by it", collect("/p", "big.js", read).hash.empty());
+
+    {
+        // The same files as the build finds (tools/build_plugins.mjs): TypeScript, JSX, and folders with an index file.
+        std::map<std::string, std::string> d{
+            {"/u/w/index.tsx", "import './utils'; import './ui/Button.js'; import './lib'; import './types.d'; import './style'; import './data.json';"},
+            {"/u/w/utils.ts", "import '../shared'"}, {"/u/w/ui/Button.tsx", ""}, {"/u/w/lib/index.jsx", ""}, {"/u/w/style.js", ""}, {"/u/w/style.tsx", ""},
+            {"/u/w/types.d.ts", ""}, {"/u/w/data.json", "{}"}, {"/u/shared.js", ""}, {"/u/w/native.cpp", ""}, {"/u/w/other.ts", ""}};
+        const Reader from_d = [&](const std::string& p, std::string& out) { auto it = d.find(p); if (it == d.end()) return false; out = it->second; return true; };
+        const Plugin w = collect("/u", "w/index.tsx", from_d);
+        std::string got;
+        for (const auto& [p, src] : w.files) got += p.substr(3) + " ";
+        check("TypeScript, JSX and index files are found", got == "shared.js w/index.tsx w/lib/index.jsx w/style.tsx w/types.d.ts w/ui/Button.tsx w/utils.ts ");
+        d["/u/w/index.tsx"] += "import {a} from 'gif'; import \"deep/lib\"; await import( 'late' ); import 'none'; const from = 'word'; x.from \"no\"; import '../w/../../out'; import '.'; import '..'; import './sub/'; import b from \"@utils/types\";";
+        for (const char* f : {"gif.js", "deep/lib/index.js", "late.ts", "word.js", "no.js", "sub/index.ts", "sub/deep/index.ts"}) d[std::string("/u/w/") + f] = "";
+        d["/u/gif.js"] = d["/out.js"] = "";
+        auto lib = [&](const char* key) {
+            std::string out;
+            const Plugin with = collect("/u", key, from_d);
+            for (const auto& [p, src] : with.files)
+                for (const char* f : {"/gif.js", "/deep/lib/index.js", "/late.ts", "/word.js", "/no.js"}) if (p.size() > strlen(f) && p.compare(p.size() - strlen(f), std::string::npos, f) == 0) out += p + " ";
+            return out;
+        };
+        d["/u/w/sub/deep/index.ts"] = "import '..'";
+        const Plugin dots = collect("/u", "w/sub/deep/index.ts", from_d);
+        check("'..' is the index file of the folder above", dots.files.size() == 2 && dots.files.count("/u/w/sub/index.ts"));
+        check("... as '.' is of its own, never a file beside the folder", neighbour("/u/w/", ".") == "/u/w/index" && neighbour("/u/w/", "..") == "/u/index" && neighbour("/u/w/", "./sub/") == "/u/w/sub/index" && neighbour("/u/w/", "./x.y") == "/u/w/x.y" && !relative(".x") && !relative("@a/b"));
+        check("a library is a file in the plugin's folder", lib("w/index.tsx") == "/u/w/deep/lib/index.js /u/w/gif.js /u/w/late.ts ");
+        d["/u/one.ts"] = "import 'gif'";
+        check("... and a plugin without a folder has none", lib("one.ts").empty() && library_missing("", "gif").find("Make a folder") != std::string::npos);
+        for (const char* i : {"index.tsx", "index.ts", "index.jsx", "index.js"}) {
+            d[std::string("/u/") + i] = "import 'gif'; import 'w'";
+            check("... nor has an index file directly in the folder: others' files are no library of its", collect("/u", i, from_d).files.size() == 1);
+            d.erase(std::string("/u/") + i);
+        }
+        check("... nor is anything outside of it one", library("/u/w", "x/../../gif", [](const std::string&) { return true; }).empty() && library("/u/w", "../gif", [](const std::string&) { return true; }).empty());
+        d["/u/w/index.tsx"] = "import './utils'";
+        const std::string before = collect("/u", "w/index.tsx", from_d).hash;
+        d["/u/w/utils.ts"] += " ";
+        check("a change in any of them is a new question", collect("/u", "w/index.tsx", from_d).hash != before);
+        check("which files are plugins", plugin_file("a.tsx") && plugin_file("a.ts") && plugin_file("a.jsx") && plugin_file("a.js") && !plugin_file("a.d.ts") && !plugin_file("a.json") && !plugin_file("a.cpp") && !plugin_file("a.dll") && !plugin_file(".ts"));
+        auto only = [](std::string f) { return [f](const std::string& p) { return p == f; }; };
+        check("a file with .js in its name that is TypeScript", resolve("/a/x.js", only("/a/x.ts")) == "/a/x.ts" && resolve("/a/x.jsx", only("/a/x.ts")).empty() && resolve("/a/x.web", only("/a/x.web.ts")) == "/a/x.web.ts");
+    }
 
     std::set<std::string> enabled;
     auto on = [&](const std::string& n) { return enabled.count(n) > 0; };
@@ -136,11 +179,12 @@ int main() {
             l = Loader();
             l.own = own;
             now = disk; log.clear(); loaded = failed = 0;
-            l.host.run = [this](const Plugin& p, json& about) {
+            l.host.run = [this](const Plugin& p, json& about, std::string& problem) {
                 log.push_back("run " + p.key);
+                if (cut.count(p.key)) problem = "index.tsx, line 12: x is not defined";
                 if (dead) return false;
                 about = json::array();
-                for (const std::string& n : defines[p.key]) about.push_back({{"name", n}, {"enabledByDefault", true}, {"off", "x"}});
+                for (const std::string& n : defines[p.key]) about.push_back({{"name", n}, {"enabledByDefault", true}, {"off", "x"}, {"patches", n == "Web"}});
                 return !cut.count(p.key);
             };
             l.host.loaded = [](const std::string&) {};
@@ -168,6 +212,22 @@ int main() {
         bool say(const char* key, bool yes) { for (const json& q : l.questions()) if (q["key"] == key) return l.answer(key, q["sha256"], yes); return false; }
         json stub(const char* n) const { for (const json& s : l.stubs) if (s["name"] == n) return s; return nullptr; }
     };
+
+    {
+        Machine t;
+        t.files = {{"/u/web.tsx", "w"}, {"/u/broken.tsx", "b"}, {"/u/fine.js", "f"}};
+        t.defines = {{"web.tsx", {"Web"}}, {"fine.js", {"Fine"}}};
+        t.cut = {"broken.tsx"};
+        t.start();
+        for (const char* k : {"web.tsx", "broken.tsx", "fine.js"}) t.say(k, true);
+        t.end(); t.start();
+        check("one that can't start: its page says where and why", t.ran("broken.tsx") && t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
+        check("one with patches for the web app: its page says so", t.l.page_note("Web").find("They do nothing") != std::string::npos);
+        check("any other: nothing", t.l.page_note("Fine").empty() && t.l.page_note("None").empty());
+        for (const char* n : {"Web", "broken.tsx"}) t.flip(n, false);
+        t.end(); t.cut.clear(); t.start();
+        check("... also while it is off, and an error is gone with the next start", !t.ran("web.tsx") && !t.l.page_note("Web").empty() && t.l.page_note("broken.tsx").empty());
+    }
 
     Machine m;
     m.start();
@@ -284,6 +344,17 @@ int main() {
     check("the answer can't be saved: says so", !m.say("a.js", true) && !m.asks("a.js"));
     m.record_full = false; m.end(); m.start();
     check("... it doesn't run, and is asked about again", !m.ran("a.js") && m.asks("a.js"));
+
+    // What is translated ahead when a plugin is switched on (js.cpp translate_ahead)
+    m = Machine(); m.start(); m.now["a.js"] = true;
+    check("not allowed: nothing of it is prepared", !m.l.runs_next("a.js"));
+    m = Machine(); m.start(); m.say("a.js", true); m.end(); m.start(); m.flip("A", false); m.end(); m.start();
+    check("allowed and off: nothing yet", !m.ran("a.js") && !m.l.runs_next("A"));
+    m.now["A"] = true;
+    const Plugin* next = m.l.runs_next("A");
+    check("switched on: its files are what runs next", next && next->files.count("/u/a.js") && !m.ran("a.js"));
+    m.l.sync("A");
+    check("... and only once", m.ran("a.js") && !m.l.runs_next("A"));
 
     // Cinder's list of what this version of Discord broke
     m = Machine(); m.start(); m.say("a.js", true); m.end();

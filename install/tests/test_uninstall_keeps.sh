@@ -234,6 +234,16 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    [ -f "$app/.cinder-phoenix" ] && [ -z "$(find "$h/opt" -name '.app.cinder-old' -o -name '.app.cinder-next*')" ]; ok $? "$case: the download that waited and the last one go"
    [ -d "$h/opt/.app2.cinder-next" ] && [ -d "$h/opt/other.old" ] && [ -f "$app.old/.cinder-phoenix" ]; ok $? "$case: another app's stay, and a copy of the app"
 
+   # A new Discord that is still tried: its way back goes with an uninstall and a purge all the same
+   for how in "" --purge --keep-phoenix; do for state in '{"state": "trial", "trial": {"version": "2.0.2"}}' '{"state": "tri'; do
+      case="uninstall $how during a trial (${#state})"; home_with trial; app=$h/opt/app; mkdir -p "$app" "$h/opt/.app.cinder-old"
+      : >"$app/.cinder-phoenix"; : >"$h/opt/.app.cinder-old/.cinder-phoenix"; echo "phoenix_owned=$app" >>"$d/install.conf"; printf %s "$state" >"$d/discord.json"
+      # shellcheck disable=SC2086
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --yes $how >"$tmp/out" 2>&1
+      [ $? = 0 ] && [ "$(ls -A "$h/opt")" = app ]; ok $? "$case: the old Discord goes"
+      rm -rf "$h"
+   done; done
+
    case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
    rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
 mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
@@ -314,10 +324,10 @@ case="macOS, no record but the login item opens Cinder"; mac "$h"; [ $? != 0 ]; 
 # The installer's own files there, also those a run left that was cut short; names close to them are somebody's.
 left() { sh -c '. "$1"; os=macos home=$2 state_dir=$2/leftovers work=$3 purge= dry_run= verbose= log=$3/log; remove_installer_files' sh "$tmp/lib.sh" "$h" "$tmp/leftwork" >"$tmp/out" 2>&1; }
 s=$h/leftovers; mkdir -p "$s/app" "$s/install.sh.new" "$tmp/leftwork"
-for f in install.conf install.conf.new install.conf.tmp install.sh install.sh.tmp installer-undo.new; do echo x >"$s/$f"; done
-for f in install.conf.bak install.conf.new.bak install.sh.mine install.sh.tmp.mine installer-undo.mine; do echo mine >"$s/$f"; done
+for f in install.conf install.conf.new install.conf.tmp .install.conf.aB3xY9 install.sh install.sh.tmp .install.sh.aB3xY9 installer-undo.new; do echo x >"$s/$f"; done
+for f in install.conf.bak install.conf.new.bak install.sh.mine install.sh.tmp.mine installer-undo.mine .install.sh.my-own .install.conf.mine; do echo mine >"$s/$f"; done
 case="macOS, the installer's own files"; left; ok $? "$case: the step works"
-[ "$(LC_ALL=C; cd "$s" && echo *)" = "app install.conf.bak install.conf.new.bak install.sh.mine install.sh.new install.sh.tmp.mine installer-undo.mine" ]; ok $? "$case: they are gone, what is somebody's stays"
+[ "$(LC_ALL=C; cd "$s" && echo .i* *)" = ".install.conf.mine .install.sh.my-own app install.conf.bak install.conf.new.bak install.sh.mine install.sh.new install.sh.tmp.mine installer-undo.mine" ]; ok $? "$case: they are gone, what is somebody's stays"
 : >"$tmp/leftwork/undo.failed"; for f in install.conf install.conf.tmp install.sh install.sh.tmp; do echo x >"$s/$f"; done
 case="something could not be put back"; left
 [ -f "$s/install.conf" ] && [ -f "$s/install.sh" ] && [ ! -e "$s/install.conf.tmp" ] && [ ! -e "$s/install.sh.tmp" ]; ok $? "$case: what a second try needs stays"

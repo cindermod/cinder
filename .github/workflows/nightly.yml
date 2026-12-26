@@ -1,6 +1,7 @@
 # Every night on the default branch: every test that a GitHub runner can run, on Windows x64, Windows on ARM, Linux and a Mac.
 # GitHub starts schedules nowhere else; by hand it runs on any branch. What can't run here (Discord's own files, a signed-in Discord, power
 # cuts) is printed as "not run"; docs/building.md says where those are tested. The same rules as in checks.yml: no secrets.
+# cargo: the tests of cinder-scan (scanner/), which makes the maps for Linux. The computer that makes them may run Windows x64.
 name: nightly
 
 on:
@@ -25,7 +26,7 @@ jobs:
       matrix:
         include:
           - { name: linux-x64, os: ubuntu-24.04, only: "js,py,sh,cargo", within: 85, limit: 120 }
-          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1", within: 85, limit: 120 }
+          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1,cargo", within: 85, limit: 120 }
           - { name: windows-arm64, os: windows-11-vs2026-arm, only: "js,py,native,ps1", within: 110, limit: 150 }
           - { name: mac-arm64, os: macos-15, only: "js,py,sh", within: 85, limit: 120 }
     name: ${{ matrix.name }}
@@ -141,3 +142,22 @@ jobs:
           sh runtime/build.sh
           ldd runtime/out/libcinder.so | grep -q 'libasan\.so'
           python3 tools/checks.py run --all --only sh --within 40
+
+  linux-release:   # every other Linux job compiles with a newer compiler than the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Build Linux's release files as for a release
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          sh runtime/tools/build_linux_release.sh
+          sh scanner/build_release.sh
+          python3 install/make_manifest.py --collect dist

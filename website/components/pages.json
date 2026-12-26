@@ -1,23 +1,28 @@
 {
   "/": {
-    "title": "Cinder for Discord Phoenix",
+    "title": "Cinder, a Discord Phoenix mod with plugins and themes",
     "description": "An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app. It’s still in testing.",
     "picture": "og",
     "released": {
-      "description": "An open-source mod that adds plugins and themes to Discord Phoenix, Discord’s native desktop app."
+      "description": "Cinder is a free mod for Discord Phoenix, Discord’s new native desktop app. It adds plugins and themes and is based on Vencord."
     }
   },
   "/install": {
-    "title": "How to install Cinder",
+    "title": "Download and install Cinder for Discord",
     "description": "How setting up Cinder, the plugin mod for Discord Phoenix, will work. Public installers aren’t available yet.",
     "picture": "og-install",
     "released": {
-      "description": "Set up Cinder, the plugin mod for Discord Phoenix: check your system, install it and fix common problems."
+      "description": "Get Cinder for Discord Phoenix on Windows 11 (x64): how to install it, update it, fix common problems and uninstall it."
     }
   },
   "/library": {
     "title": "Plugins for Discord Phoenix",
-    "description": "Search the plugins that come with Cinder, the Discord Phoenix mod, and see how well each one works on your system.",
+    "description": "Every plugin of Cinder, the Discord Phoenix mod, from FakeNitro to MessageLogger: what each one does and how well it works.",
+    "picture": "og-plugins"
+  },
+  "/vencord": {
+    "title": "Vencord plugins on Discord Phoenix with Cinder",
+    "description": "Vencord is made for Discord’s usual app. Cinder, a separate mod, brings many of its plugins to Discord Phoenix. What works and what doesn’t.",
     "picture": "og-plugins"
   },
   "/builds": {
@@ -32,7 +37,7 @@
   },
   "/learn": {
     "title": "Make your first Discord plugin",
-    "description": "Build your own Cinder plugin for Discord Phoenix step by step in your browser. You can start without knowing how to program.",
+    "description": "A free tutorial in your browser: make a Discord plugin for Cinder step by step. You don’t need to know how to code to start.",
     "picture": "og-developers"
   },
   "/dev-first-plugin": {
@@ -120,14 +125,24 @@
     "description": "Bring a Vencord plugin to Discord Phoenix: what works as it is, what to use instead and what isn’t possible.",
     "picture": "og-developers"
   },
+  "/contributing": {
+    "title": "Contribute to Cinder for Discord",
+    "description": "Help improve Cinder, the plugin mod for Discord Phoenix. Report bugs, share ideas, write a plugin or work on the code. Anyone can join in.",
+    "picture": "og-developers"
+  },
   "/project": {
     "title": "About Cinder",
     "description": "Meet the team behind Cinder, see how Vencord plugins get to Discord Phoenix and find the projects it builds on.",
     "picture": "og"
   },
+  "/changelog": {
+    "title": "Cinder changelog",
+    "description": "What’s new and what’s fixed in each version of Cinder, the mod for Discord Phoenix, and what is planned for the next one.",
+    "picture": "og"
+  },
   "/security": {
-    "title": "Security of Cinder",
-    "description": "What the Cinder mod changes on your computer, what plugins can access in Discord Phoenix and how to report a problem.",
+    "title": "Is Cinder for Discord safe?",
+    "description": "The risks of a Discord client mod, bans included: what Cinder changes on your computer, what plugins can access and how to report problems.",
     "picture": "og"
   },
   "/privacy": {

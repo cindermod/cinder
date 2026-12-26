@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the release runtime/out/libcinder.so so that it loads wherever Phoenix runs: JS is
-# bundled here (node), the C/C++ is compiled in Ubuntu 22.04 (glibc 2.35, gcc 12), Phoenix's own
+# bundled here (node), the C/C++ is compiled in Ubuntu 22.04 (glibc 2.35, g++ 11.4), Phoenix's own
 # floor, and the result is checked with check_linux_abi.py. A plain ./build.sh on a newer distro
 # binds symbols to that distro's glibc, and older systems then refuse to load the lib.
 # The debug data, nine tenths of a build, goes into runtime/out/libcinder.so.debug: it is kept with the
@@ -44,7 +44,8 @@ python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
   # The debug file knows where a function of the finished library is from
   at=$(nm -D libcinder.so | sed -n "s/ T vp_init$//p")
   addr2line -e libcinder.so.debug "0x$at" | grep "core/vpcore\.cpp:[0-9]"
-  # It starts in a stand-in for Phoenix, with every plugin
+  # It starts in a stand-in for Phoenix, with every plugin and with an "ö" in its folders: this compiler is older than
+  # that of the other checks, and can do less with such paths
   sh ../test/linux_start_test.sh >start.log 2>&1 || { cat start.log; exit 1; }
   tail -1 start.log
   for f in libcinder.so libcinder.so.debug; do

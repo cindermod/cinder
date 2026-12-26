@@ -3,11 +3,13 @@
 #include "core/features.h"
 #include "core/platform.h"
 #include "core/symbols.h"
+#include "core/thread_name.h"
 #include "json.hpp"
 #include <chrono>
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 namespace {
@@ -48,6 +50,7 @@ std::string report_locked(State& s) {
 // Writes the report a second after the last change, so the burst of records at start-up is one
 // write. Runs for the life of the process; idle, it waits on the condition variable.
 void writer() {
+    cinder_thread_name("cinder-health");
     State& s = st();
     for (;;) {
         std::string text;
@@ -67,8 +70,10 @@ void writer() {
 static void write_soon(State& s) {
     s.dirty = true;
     if (!s.writer) {
-        s.writer = true;
-        std::thread(writer).detach();
+        // (No thread to be had: the next one tries again. A record comes from installers and from Phoenix's threads, where
+        // nothing may be thrown.)
+        try { std::thread(writer).detach(); s.writer = true; }
+        catch (const std::system_error&) {}
     }
     s.cv.notify_one();
 }

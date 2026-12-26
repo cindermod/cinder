@@ -17,6 +17,7 @@ lx is linux.py, running as the main program.
 """
 import contextlib, copy, hashlib, json, os, platform, time, types
 
+import keep
 import mapapply
 
 REFUSED = "map-refused"   # <root>/runtime: the maps Discord crashed with, one checksum (map_id) a line
@@ -60,7 +61,7 @@ def _change(root, exe_sha, was, **new):
     if cache.get(exe_sha) != was:
         return False
     cache[exe_sha] = {**was, **new}
-    mapapply._write_atomic(path, json.dumps(cache).encode())
+    keep.put(path, json.dumps(cache))
     return True
 
 

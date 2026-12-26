@@ -1,0 +1,6 @@
+# Planned for 1.0.2
+- **Plugins written like Vencord's.** Drop in a `.tsx` file, without building it first.
+- **A broken plugin is switched off** instead of taking Discord down.
+- **The campfire** on Cinder's settings page.
+- **Copy all versions** with one click, for bug reports.
+- **The installer shows** whether your Discord is supported.

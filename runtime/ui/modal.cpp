@@ -632,7 +632,10 @@ void redraw_modal(void* app) {
 }
 
 // The detour on App::notify (g_notify is the original once hooked).
+void* g_notify_app = nullptr;   // UI thread only, as g_drew
+bool g_drew = false;            // Phoenix asked for a frame
 void notify_hook(void* app, uint32_t lo, uint32_t hi) {
+    g_notify_app = app;
     g_notify(app, lo, hi);
     if (g_frame_diag) g_notifies++;
     int n = g_nfields;
@@ -734,6 +737,11 @@ void frame_hook(void* self, void* opts) {
     g_redraw_asked = false;
     if (g_frame_diag) g_ticks++;
     g_wake.frame(GetTickCount64());
+    // Before a chat or Cinder's own page was drawn, the App is known from App::notify; asked from the second frame on, as
+    // the first has drawn with the theme then.
+    void* shown = g_app.load(std::memory_order_relaxed);
+    themes_look(shown ? shown : g_drew ? g_notify_app : nullptr);
+    g_drew = true;
     if (RedrawFrame f = g_redraw.next(); f.any()) {
         if (f.window && g_force_off >= 0 && opts) {
             ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call

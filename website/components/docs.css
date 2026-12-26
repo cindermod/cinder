@@ -1,6 +1,7 @@
 /* The plugin reference, /docs. The text itself looks like a lesson of the guide (night.css). */
 .docs { display:grid; align-items:start; grid-template-columns:270px minmax(0,1fr); gap:5% }
 .docs-side { position:sticky; top:24px; max-height:calc(100vh - 48px); overflow:auto; padding:4px; scrollbar-width:thin; scrollbar-color:var(--line) transparent }
+.docs-back { display:inline-flex; align-items:center; min-height:40px; margin-bottom:6px; font-size:.95rem; font-weight:600; text-decoration:none }
 .docs-side form { display:flex; gap:8px; margin-bottom:12px }
 .docs-side input {
   width:100%; min-height:46px; padding:8px 14px; font:inherit; color:var(--text);
@@ -65,6 +66,7 @@
     display:block; min-height:46px; padding:8px 16px; font:600 .95rem system-ui; color:var(--peach);
     background:var(--panel); border:1px solid var(--line); border-radius:10px;
   }
+  .docs-back { min-height:44px }
   .docs-menu { display:none }
   .docs-menu.open { display:block }
   .docs-menu a { min-height:44px }

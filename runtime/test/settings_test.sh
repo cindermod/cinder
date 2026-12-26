@@ -25,6 +25,11 @@ for mode in snapshot broken dismissed; do
 done
 "$out" "$dir/unsaved" unsaved
 "$out" "$dir/unsaved" unsaved
+for mode in first "first at exit" damaged "damaged changed" "damaged at exit"; do "$out" "$dir/$mode" "$mode"; done
+if ! grep -q '"name": "image"' "$dir/first at exit/settings.json" ||
+    ! cmp "$dir/damaged at exit/settings.json" "$dir/damaged at exit"/settings.json.damaged-*; then
+    echo "FAIL: a Discord that ended at once lost what the start had to write"; exit 1
+fi
 "$out" "$dir/gone" snapshot
 "$out" "$dir/gone" gone
 "$out" "$dir/gone" "gone again"

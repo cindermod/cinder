@@ -430,7 +430,7 @@ function Header({ c }: { c: any; }) {
     const tags = obfuscated ? [] : channelTags(c);
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "8px 0" }}>
-            <PhoenixIcon name="Lock" size={48} color="#b5bac1" />
+            <PhoenixIcon name="Lock" size={48} color="var(--interactive-normal, #b5bac1)" />
             <div style={{ fontSize: 22, fontWeight: 700, color: "var(--header-primary)", textAlign: "center" }}>
                 {obfuscated ? `Hidden ${typeName} channel` : c.name}
             </div>

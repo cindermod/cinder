@@ -12,10 +12,27 @@
 namespace theme_table {
 
 inline bool writable(const void* p, size_t n) {
-    MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
-    DWORD w = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;   // (Linux: see VirtualQuery in platform/linux)
-    return (mi.Protect & w) && (const uint8_t*)p + n <= (const uint8_t*)mi.BaseAddress + mi.RegionSize;
+    constexpr DWORD w = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;   // (Linux: see VirtualQuery in platform/linux)
+    const uintptr_t from = (uintptr_t)p;
+    if (from + n < from) return false;
+    // What lies in one piece can be more than one region: the system splits memory where anything about its pages differs.
+    for (uintptr_t at = from; at < from + n;) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery((const void*)at, &mi, sizeof mi) || mi.State != MEM_COMMIT || !(mi.Protect & w)) return false;
+        at = (uintptr_t)mi.BaseAddress + mi.RegionSize;
+    }
+    return true;
+}
+
+// A handle can lead to another one: tag 3 = Arc<handle> (Linux, since 2.0.102220). Puts the last one into tag and p. It
+// reads what p points to, so call it under a guard. Still tag 3 afterwards, also after a fault: not followed to its end, and
+// nobody's table.
+inline void follow(uint64_t& tag, uint8_t*& p) {
+    for (int i = 0; i < 8 && tag == 3 && p; i++) {
+        const uint64_t next = *(uint64_t*)(p + 0x10);
+        p = *(uint8_t**)(p + 0x18);   // both are read before either changes
+        tag = next;
+    }
 }
 
 // The table: tag 0 = the table itself, 1 = Arc<ThemeDef> (the table is table_off into it), 2 = Arc<Tokens>.

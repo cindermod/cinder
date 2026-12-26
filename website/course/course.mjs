@@ -23,17 +23,17 @@ const all = [plan, start, name, credit, send, setting, api, condition, button, e
 export const levels = {
   first: {
     answer: 'I’ve barely written code',
-    make: 'You make a plugin that changes what you write, has a button and a setting, and counts what others write. Every new word is explained.',
+    make: 'You’ll make a plugin that changes your messages, has a button and a setting, and counts other people’s messages. We explain every new word.',
     words: { from: 'o/', to: '👋' },
   },
   some: {
     answer: 'I know some programming',
-    make: 'You make a message helper with settings, a menu button and an eye on new messages. We skip what a function is and look at how Cinder works.',
+    make: 'You’ll make a message helper that has settings and a menu button and watches for new messages. We skip the basics, such as functions, and look at how Cinder works.',
     words: { from: '->', to: '→' },
   },
   often: {
     answer: 'I write code often',
-    make: 'You get goals and the reference: hold back unfinished messages, port a plugin from Vencord and test one. It is about what is different in Discord Phoenix.',
+    make: 'You’ll get goals and the reference: hold back unfinished messages, port a plugin from Vencord and test one. The focus is on what’s different in Discord Phoenix.',
     words: { from: 'o/', to: '👋' },
   },
 };
@@ -157,24 +157,24 @@ export function shownCode(level, i, start, words = levels[level].words, idea = u
 }
 
 const SYNTAX = [
-  [/['"]<['"]/, 'A file of your own can’t have JSX, so write Menu.MenuItem({ }) instead of code in < >.'],
-  [/unterminated|invalid or unexpected token|string literal contains/i, 'A quotation mark may be missing: each text needs one before it and one after it.'],
-  [/missing \) after argument|unexpected end|missing \}|end of (input|script)/i, 'A closing bracket may be missing: each { needs a } and each ( needs a ).'],
-  [/unexpected string/i, 'Something is missing before the text in quotation marks: a colon, or a comma at the end of the line above.'],
-  [/(?:)/, 'Often a comma is missing at the end of the line above, or there is a bracket too many or too few.'],
+  [/['"]<['"]/, 'Your own plugin file can’t use JSX, so write Menu.MenuItem({ }) instead of code in < >.'],
+  [/unterminated|invalid or unexpected token|string literal contains/i, 'A quotation mark may be missing, because text needs one before it and one after it.'],
+  [/missing \) after argument|unexpected end|missing \}|end of (input|script)/i, 'A closing bracket may be missing. Each { needs a }, and each ( needs a ).'],
+  [/unexpected string/i, 'Something is missing before the text in quotation marks, maybe a colon, or a comma at the end of the line above.'],
+  [/(?:)/, 'The line above may be missing a comma at the end, or there may be one bracket too many or too few.'],
 ];
 // What went wrong, in words. `line` is the line to look at, if it is known.
 export function troubleText({ kind, text = '', line }) {
   const where = line ? `Look at line ${line}. ` : '';
-  if (kind === 'stopped') return 'It never stops, so we ended it after 2 seconds. Look at your loop.';
-  if (kind === 'memory') return 'The browser ran out of memory. Reload the page, your code is saved.';
-  if (kind === 'slow') return 'The practice Discord didn’t start in time. Reload the page, your code is saved.';
-  if (kind === 'empty') return 'There is no plugin in the code yet. It has to start with export default definePlugin({ and end with }).';
-  if (kind === 'kept') return 'The plugin isn’t handed over. Write export default in front of definePlugin({.';
-  if (kind === 'syntax') return `The code can’t be read yet. ${where}${SYNTAX.find(([pattern]) => pattern.test(text))[1]}`;
+  if (kind === 'stopped') return 'Your code didn’t finish, so we stopped it after 2 seconds. Check your loop.';
+  if (kind === 'memory') return 'The browser ran out of memory. Reload the page. Your code is saved.';
+  if (kind === 'slow') return 'The practice Discord didn’t start in time. Reload the page. Your code is saved.';
+  if (kind === 'empty') return 'There’s no plugin in the code yet. It has to start with export default definePlugin({ and end with }).';
+  if (kind === 'kept') return 'Cinder can’t see your plugin yet. Write export default in front of definePlugin({.';
+  if (kind === 'syntax') return `We can’t read the code yet. ${where}${SYNTAX.find(([pattern]) => pattern.test(text))[1]}`;
   if (/name required/.test(text)) return 'The plugin has no name. Cinder needs a line that starts with name:.';
   const unknown = text.match(/^(\S+) is not defined$/)?.[1] ?? text.match(/Can't find variable: (\S+)/)?.[1];
-  if (unknown) return `${where}Nothing here is called ${unknown}. Is it spelled right? If it is meant as text, it needs quotation marks.`;
+  if (unknown) return `${where}Nothing here is called ${unknown}. Is it spelled correctly? If it’s meant to be text, it needs quotation marks.`;
   return `${where}The computer says: ${text || 'something went wrong'}`;
 }
 

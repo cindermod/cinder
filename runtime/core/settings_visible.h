@@ -41,3 +41,7 @@ constexpr bool settings_pages_drawn(const int32_t* jump, const uint8_t* pages, i
 constexpr bool settings_visible_answer(bool borrowed, bool cinder_on, bool for_sidebar, bool real) {
     return borrowed && cinder_on && for_sidebar ? true : real;
 }
+
+// Linux: Discord asks whether a page has a view of its own, and calls the dispatcher, where Cinder draws, only if not.
+// The answer to it. cinders: the page is Cinder's now; real: Discord's own answer.
+constexpr bool settings_view_answer(bool cinders, bool real) { return !cinders && real; }

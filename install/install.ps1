@@ -2768,7 +2768,7 @@ function Remove-Backup([string]$Path) {
 # and what an ended Cinder left unfinished.
 function Remove-Later([string]$Backup) {
     if (-not $Backup -or -not (Is-OurBackup $Backup)) { return }
-    $names = '^' + [regex]::Escape((Split-Path -Leaf $Backup)) + '\.(kept-\d+|new-\d+|part)$'
+    $names = '^' + [regex]::Escape((Split-Path -Leaf $Backup)) + '\.(kept-\d+|new-\d+|([0-9a-f]{8}\.)?part)$'
     foreach ($later in @(Get-ChildItem -LiteralPath (Split-Path $Backup) -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $names })) {
         try { Act "remove $($later.FullName)" { Remove-Backup $later.FullName } } catch { "$($later.FullName) could not be removed: $($_.Exception.Message)" }
     }
@@ -3718,12 +3718,12 @@ $CinderApps = 'app', 'app.prev', 'app.old', 'app.failed', 'app.new-2'
 $CinderAppFiles = 'Cinder.exe', 'cindercore.dll', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'install-unfinished', 'cinder-files.txt'
 $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'check.lock', 'open.lock', 'waiting.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
-    'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
+    'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico', 'discord-end.json', 'discord-request.json',
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'shortcut.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
     'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
-    '.log-<guid>',
+    'discord-end.json.<mkstemp>.tmp', 'discord-request.json.tmp', '.log-<guid>',
     # one that could not be read, kept beside the new one
     'launcher.json.broken', 'launcher.json.broken-<n>', 'install.json.broken', 'install.json.broken-<n>'
 # What the runtime keeps there, removed with -Purge (as patcher/linux.py's DATA_NAMES). Anything else stays,

@@ -404,6 +404,6 @@ panic when the guard's first word is `-1`. Cinder calls it directly and turns Re
 
 **Two smaller differences.** The waker's `clone` returns two words in `rax:rdx`, which is how a C
 function returns a 16-byte struct here, so it needs no generated code. A Rust panic arrives in
-Cinder's thread as a C++ foreign exception instead of a structured one. Rust aborts the process if a
-caught one is released, so the thread never leaves the `catch`: it goes on from inside it and refuses
-every later request.
+Cinder's thread as a C++ foreign exception instead of a structured one. Rust aborts the process if
+somebody else's `catch` releases one, so the guards end it with Rust's own function for that
+(`core/seh.h`, symbol `rust_panic_cleanup`). Every later request is refused.

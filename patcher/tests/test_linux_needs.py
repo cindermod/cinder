@@ -116,6 +116,22 @@ def rows(state, checked):
 
 # ------------------------------------------------------------------ the two lists
 
+# What libcef.so, Discord's web engine, is linked with (readelf -d, builds 2.0.101989 and 2.0.102204) and no row of LIBS names,
+# because a package of another row depends on it on Debian, Ubuntu, Fedora, Arch and openSUSE, or every system has it (glibc, udev).
+COMES_ALONG = {"libasound.so.2", "libatk-1.0.so.0", "libatspi.so.0", "libdbus-1.so.3", "libexpat.so.1", "libgio-2.0.so.0", "libglib-2.0.so.0",
+               "libgobject-2.0.so.0", "libnssutil3.so", "libsmime3.so", "libudev.so.1", "libX11.so.6", "libxcb.so.1", "libXext.so.6"}
+WEB_ENGINE = {"libatk-bridge-2.0.so.0", "libcairo.so.2", "libcups.so.2", "libgbm.so.1", "libnspr4.so", "libnss3.so", "libpango-1.0.so.0",
+              "libXcomposite.so.1", "libXdamage.so.1", "libXfixes.so.3", "libXrandr.so.2", "libxkbcommon.so.0"} | COMES_ALONG
+
+
+def test_what_the_web_engine_needs_is_looked_for(system):
+    assert WEB_ENGINE - COMES_ALONG <= set(LIBRARIES) and not COMES_ALONG & set(LIBRARIES)
+    system.libs([n for n in LIBRARIES if n not in ("libcairo.so.2", "libXrandr.so.2")])
+    assert system.missing() == (["cairo", "xrandr"], [])
+    for pm, names in {"apt": "libcairo2 libxrandr2", "dnf": "cairo libXrandr", "pacman": "cairo libxrandr", "zypper": "libcairo2 libXrandr2"}.items():
+        assert system.sh(f"pkg_names {pm} cairo xrandr")[1].startswith(names), pm
+
+
 def test_the_installer_and_the_doctor_have_one_list(system):
     out = system.sh("discord_libs; echo \"$PHOENIX_GLIBC $PHOENIX_LOADER\"")[1].splitlines()
     assert [tuple(line.split("|")) for line in out[:len(ln.LIBS)]] == list(ln.LIBS)
@@ -188,6 +204,19 @@ def test_the_driver_is_the_one_for_the_graphics_card(system):
     assert ln.packages("pacman", "vulkan-driver") == ["nvidia-utils"]
 
 
+@pytest.mark.parametrize("who,nvidia", [('"opensuse-tumbleweed"', "libvulkan_nouveau"), ("opensuse-slowroll", "libvulkan_nouveau"),
+                                        ('"opensuse-leap"', "libvulkan_lvp"), ('"sles"', "libvulkan_lvp")])
+def test_only_tumbleweed_has_the_driver_for_nvidia(system, who, nvidia):
+    """zypper installs nothing at all when it doesn't know one of the names."""
+    system.tool("zypper", "exit 0")
+    system.file("etc/os-release", f'NAME="openSUSE"\nID={who}\nID_LIKE="suse opensuse"\n')
+    for cards, want in ((("0x10de",), nvidia), (("0x10de", "0x8086"), " ".join(p for p in (nvidia, "libvulkan_intel") if p != "libvulkan_lvp"))):
+        for i, card in enumerate(cards):
+            system.file(f"sys/class/drm/card{i}/device/vendor", card + "\n")
+        assert linux.install_hint(["vulkan-driver"]) == "sudo zypper install " + want
+        assert system.sh("is_linux_here; pkg_hint vulkan-driver; echo")[1].splitlines()[0] == "sudo zypper install " + want
+
+
 def test_the_deb_brings_what_discord_needs():
     """apt then says what is missing, or that the system is too old, before anything is installed."""
     sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))
@@ -202,7 +231,16 @@ def test_the_deb_brings_what_discord_needs():
             assert set(ln.packages("apt", feature)) <= {d.split()[0] for d in depends}, feature
     control = make_deb.control("1.0.0", 1)
     assert f"Depends: {make_deb.DEPENDS}, {make_deb.DISCORD_DEPENDS}\n" in control
-    assert f"Recommends: {make_deb.DISCORD_RECOMMENDS}\n" in control
+    assert f"Recommends: {make_deb.CINDER_RECOMMENDS}, {make_deb.DISCORD_RECOMMENDS}\n" in control
+    assert make_deb.CINDER_RECOMMENDS == linux.PKGS["apt"]["notify"]      # (notify-send: without it nobody sees why Cinder is off)
+
+
+def test_the_deb_names_its_license():
+    sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))
+    import make_deb
+    path, mode, text = make_deb.files("1.0.0")[-1]
+    assert (path, mode) == ("usr/share/doc/cinder-setup/copyright", 0o644)
+    assert b"\nLicense: GPL-3.0-or-later\n" in text
 
 
 # ------------------------------------------------------------------ what Discord can't run without

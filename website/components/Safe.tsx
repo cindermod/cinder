@@ -8,7 +8,7 @@ export default function Safe() {
         <dl className="promises">
           <dt>No tracking</dt>
           <dd>
-            Cinder has no accounts and no ads either. Your messages, your settings and your Discord account never
+            Cinder has no accounts or ads. Your messages, your settings and your Discord account never
             reach us.
           </dd>
           <dt>Your login stays yours</dt>
@@ -24,10 +24,10 @@ export default function Safe() {
           <dd>The window that installs Cinder also uninstalls it.</dd>
         </dl>
         <div className="contacts">
-          <h3>Who Cinder talks to by itself</h3>
+          <h3>Who Cinder contacts on its own</h3>
           <ul>
             <li>
-              <b>Our server</b> for new Cinder versions and for the notes that fit your version of Discord.
+              <b>Our server</b> for new Cinder versions and for the notes that match your version of Discord.
             </li>
             <li>
               <b>GitHub</b> when you open the Windows installer, to look for a newer version.
@@ -53,7 +53,7 @@ export default function Safe() {
       </div>
       <p className="get-more">
         <a className="textlink" href="/privacy">
-          Privacy, in full
+          Full privacy details
         </a>
         <a className="textlink" href="/security">
           What changes on your computer

@@ -5,7 +5,7 @@ phoenix.toml, a copy that is not complete, a folder that is deleted. Running pro
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_official.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, os, shutil, subprocess, sys, tempfile, types, unittest
+import contextlib, io, os, shutil, subprocess, sys, tempfile, types, unittest, unittest.mock
 
 import pytest
 
@@ -259,6 +259,24 @@ def test_an_update_while_discord_runs():
         h.exes = set()
         assert "running    no\n" in printed(linux.status, h.root)
         linux.uninstall(h.root, False, False)
+
+
+def test_an_uninstall_while_discord_runs():
+    """In a terminal install.sh asks whether to close Discord. Without one, or when it isn't there, linux.py stops as before."""
+    def handed():
+        with unittest.mock.patch.object(os, "execvpe", side_effect=lambda file, args, env: sys.exit(" ".join(args[1:]))):
+            return exits(linux.uninstall, h.root, False, False)
+    with official() as (h, b):
+        installed(h, b[NEW])
+        h.exes = {b[NEW]}
+        with unittest.mock.patch.object(linux, "has_terminal", return_value=True):
+            assert "quit Discord first" in handed()
+            script = write(os.path.join(h.root, "install.sh"), "")
+            assert handed() == f"{script} --uninstall"
+        with unittest.mock.patch.object(linux, "has_terminal", return_value=False):
+            assert "quit Discord first" in handed()
+        h.exes = set()
+        assert handed() == f"{script} --uninstall"
 
 
 def test_an_update_when_cinder_phoenix_names_discords_folder():
