@@ -222,9 +222,9 @@ def reaches(path, mentions):
             if not is_path:
                 hits = meant(hits, [line for line in body.splitlines() if base in line])
         # In code, a comment or a message often names a page or another source file, also behind a word like "import" or "from".
-        # A page counts there only as a string of its own (a path that is opened). So does a source file in Python and JS, or as
-        # ../name in a command; Python's imports, which have no quotes, were found above.
-        if hits and not mentions and (code and lang in ("js", "py") or base.endswith(".md")) and not word.startswith("..") and not \
+        # A page or a stylesheet counts there only as a string of its own (a path that is opened or imported). So does a source
+        # file in Python and JS, or as ../name in a command; Python's imports, which have no quotes, were found above.
+        if hits and not mentions and (code and lang in ("js", "py") or base.endswith((".md", ".css"))) and not word.startswith("..") and not \
                 re.search(r"""["'`][^"'`\s]*""" + re.escape(base) + r"""["'`]""", body):
             continue
         # in C++ and Rust: a line with an include or the like that has its name (or its header's)

@@ -70,12 +70,14 @@ def test_a_sentence_is_no_import(monkeypatch):
     """Words like "import" and "from" in a comment or a docstring connect nothing; what a file really uses does, however it names it."""
     said = {"tools/a.py": '"""It imports from next to itself. tools/release.py checks it, docs/install.md says how."""\n# from tools/version.py\n',
             "tools/b.py": 'def f():\n    import release\n    run([sys.executable, "tools/version.py"])\n    open(os.path.join(REPO, "docs", "install.md"))\n'
+                          '    open(SITE + "/static/night.css")\n'
                           'CL = "cl /nologo ..\\\\installer\\\\installer.cpp"\n',
-            "runtime/tools/a.mjs": '// import it from tools/progress-counts.mjs, see PROGRESS.md\nimport { x } from "./core_facts";\n'}
+            "runtime/tools/a.mjs": '// import it from tools/progress-counts.mjs, see PROGRESS.md (and night.css)\nimport { x } from "./core_facts";\n'}
     real = checks.text
     monkeypatch.setattr(checks, "text", lambda path: said.get(path) or real(path))
     found = {f: set(checks.reaches.__wrapped__(f, False)) for f in said}
-    assert found == {"tools/a.py": set(), "tools/b.py": {"tools/release.py", "tools/version.py", "docs/install.md", "installer/installer.cpp"},
+    assert found == {"tools/a.py": set(), "tools/b.py": {"tools/release.py", "tools/version.py", "docs/install.md", "installer/installer.cpp",
+                                                         "website/static/night.css"},
                      "runtime/tools/a.mjs": {"runtime/tools/core_facts.mjs"}}
 
 
