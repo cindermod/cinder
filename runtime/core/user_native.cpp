@@ -331,6 +331,11 @@ State::State(fs::path dir, Write write) : dir_(std::move(dir)), write_(std::move
     if (dev_files::read(dir_ / "state.json", text)) all_ = nlohmann::json::parse(text, nullptr, false);
     if (!all_.is_object()) all_ = nlohmann::json::object();
 }
+std::vector<std::string> State::keys() const {
+    std::vector<std::string> out;
+    for (const auto& [k, v] : all_.items()) out.push_back(k);
+    return out;
+}
 Entry State::of(const std::string& key) const {
     Entry e;
     const auto it = all_.find(key);

@@ -14,6 +14,7 @@
 #include "core/arm64_reasons.h"
 #include "core/broken.h"
 #include "core/js.h"
+#include "core/native_plugins.h"
 #include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
@@ -1358,6 +1359,7 @@ JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_live(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_remove(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_native(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_fetch(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_text(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_take(JSContext*, JSValueConst, int, JSValueConst*);
@@ -1387,7 +1389,7 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginLive", n_user_plugin_live, 2}, {"userPluginRemove", n_user_plugin_remove, 1}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginTake", n_user_plugin_take, 0}, {"readyMissed", n_ready_missed, 0},
+        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginLive", n_user_plugin_live, 2}, {"userPluginRemove", n_user_plugin_remove, 1}, {"userPluginNative", n_user_plugin_native, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginTake", n_user_plugin_take, 0}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1883,6 +1885,24 @@ JSValue n_user_plugin_remove(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_NewBool(ctx, ok);
 }
 
+// ---- their C++ (core/native_plugins.h) ----
+std::vector<native_plugins::Plugin> native_wants(bool ran) {
+    std::vector<native_plugins::Plugin> all;
+    for (const auto& u : g_user_plugins.items) {
+        if (u.gone || (ran && !u.ran) || u.files.item.empty()) continue;
+        native_plugins::Plugin p{u.files.item, {u.defined.begin(), u.defined.end()}, false};
+        for (const std::string& n : p.names) p.on = p.on || cinder_plugin_enabled(n.c_str(), false);
+        const auto same = std::find_if(all.begin(), all.end(), [&](const auto& a) { return a.key == p.key; });
+        if (same == all.end()) all.push_back(std::move(p));
+        else same->names.insert(same->names.end(), p.names.begin(), p.names.end()), same->on = same->on || p.on;
+    }
+    return all;
+}
+// userPluginNative(folder, hash): the user said yes to building its C++. False: its files are others by now.
+JSValue n_user_plugin_native(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return JS_NewBool(ctx, argc >= 2 && native_plugins::allow(arg_str(ctx, argv[0]), arg_str(ctx, argv[1])));
+}
+
 // userPluginLive(name, on): the user's answer about live reload.
 JSValue n_user_plugin_live(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const bool ok = argc >= 2 && g_user_plugins.set_live(arg_str(ctx, argv[0]), JS_ToBool(ctx, argv[1]) > 0);
@@ -1948,6 +1968,7 @@ void show_user_note(const std::string& name) {
 // The plugins on the page and for the hooks, from describe(): all of them at the start, later those that are other ones now.
 std::map<std::string, std::string> g_listed;   // name -> what it was described as
 bool g_page_dev = false;
+bool g_page_cpp = false;
 void list_plugins(bool start);
 void register_plugins() {
     // A plugin keybind pressed in Phoenix (already swallowed there): the plugins' onKeyDown in JS.
@@ -1981,6 +2002,7 @@ void list_plugins(bool start) {
     const json list = g_user_plugins.page(g_own_plugins, now);
     g_user_plugins.refreshed = false;
     g_page_dev = cinder_dev_mode();
+    g_page_cpp = native_plugins::on();
     // One plugin whose description has a type not expected here is left out, the others go on: this
     // runs on Cinder's start thread, where an exception nobody catches ends Discord at every start.
     // Filled apart and put in place under g_flux_mu: the gateway and REST hooks are in by now, and
@@ -1994,13 +2016,16 @@ void list_plugins(bool start) {
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
         const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
         const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
-        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link;
+        const native_plugins::View cpp = file.empty() ? native_plugins::View{} : native_plugins::view(file);
+        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link + "\n" + cpp.text + "\n" + cpp.button;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
         d.live = live;
         if (!link.empty()) d.link = keep(plugin_notes::short_name(user_link::host_of(link)));
         if (!file.empty()) d.file = keep(plugin_notes::short_name(file));
+        if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad;
+        if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         const bool user = p.value("user", true);
         ShownAuthors authors = read_authors(p, user);
@@ -2190,6 +2215,7 @@ void tell_step(const userplugins::Loader::Step& s) {
 // How long until it wants to be asked again, in ms, or more than that.
 uint32_t user_plugins_turn() {
     if (cinder_dev_mode() != g_page_dev) g_user_work = true;   // (the page has another switch now)
+    if (native_plugins::on() != g_page_cpp) { g_user_work = true; native_plugins::look(native_wants(false)); }
     const uint64_t at = g_folder_changed;
     const uint64_t since = plat::now_ms() - at;
     if (at && since < kFolderQuietMs) return (uint32_t)(kFolderQuietMs - since);
@@ -2204,6 +2230,7 @@ uint32_t user_plugins_turn() {
         userplugins::Start s = userplugins::begin(d, [](const std::string&) { return false; });
         JsScope js(5000);
         news = g_user_plugins.refresh(std::move(s), d);
+        native_plugins::look(native_wants(false));
     }
     bool fresh = false;   // a plugin with other code runs
     if (g_user_work.exchange(false)) news = true;
@@ -2365,6 +2392,7 @@ bool cinder_dev_files(bool renew) try {
     if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig)) return false;
     for (const EmbeddedJs* e = cinder_js_files; e->path; e++)
         if (strncmp(e->path, "types/", 6) == 0) types.push_back({e->path + 6, std::string(e->data, e->size)});
+    for (auto& [path, text] : native_plugins::headers()) types.push_back({"native/" + path, std::move(text)});
     std::lock_guard<std::mutex> lk(g_dev_files_mu);
     const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, kDevWrite, renew);
     if (!ok) vp_log("js: not all of the files for plugin authors could be written");
@@ -2396,6 +2424,22 @@ void cinder_user_plugin_remove(const std::string& name) {
         for (const std::string& n : g_user_plugins.beside(name)) others.push_back(plugin_notes::short_name(n));
         call_cinder("askRemove", {name, plugin_notes::short_name(name), others.dump(-1, ' ', false, json::error_handler_t::replace)});
     });
+}
+void cinder_user_plugin_native(const std::string& name) {
+    post([name] {
+        const std::string item = g_user_plugins.item_of(name);
+        const native_plugins::Question q = native_plugins::question(item);
+        if (q.hash.empty()) return;
+        json files = json::array();
+        for (const auto& [file, size] : q.files) files.push_back({plugin_notes::short_text(file, 200, 0), size});
+        call_cinder("askNative", {item, plugin_notes::short_name(name), q.hash, files.dump(-1, ' ', false, json::error_handler_t::replace)});
+    });
+}
+void cinder_user_native_start() {
+    if (!g_plugins_loaded) return;
+    native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); });
+    native_plugins::start(native_wants(true));
+    native_plugins::look(native_wants(false));
 }
 void cinder_user_plugin_live(const std::string& name, bool on) {
     post([name, on] {

@@ -74,6 +74,7 @@ class State {
 public:
     State(fs::path dir, Write write);
     Entry of(const std::string& key) const;
+    std::vector<std::string> keys() const;
     bool set(const std::string& key, const Entry& e);
     // running.json of the start before, read and taken away: the plugins of it that are cut now.
     std::vector<std::string> crashed();

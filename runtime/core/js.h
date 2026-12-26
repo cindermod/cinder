@@ -24,6 +24,10 @@ void cinder_watch_user_plugins();
 void cinder_user_plugin_live(const std::string& name, bool on);
 // "Remove" on a user plugin's page: asks, then moves its files to userplugins-removed.
 void cinder_user_plugin_remove(const std::string& name);
+// The button of a user plugin with C++ on its page: asks, then builds it (core/native_plugins.h).
+void cinder_user_plugin_native(const std::string& name);
+// Before cinder_install_native_patches: loads what was built of the C++ of the user's plugins.
+void cinder_user_native_start();
 // "Add Plugin": the system's file window, then the file is in the plugins folder and Cinder asks about it.
 void cinder_add_plugin();
 // "Add from a Link", and "Check for an Update" of a plugin that came from one (name).

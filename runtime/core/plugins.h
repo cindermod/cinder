@@ -81,6 +81,9 @@ struct PluginDef {
     bool gone = false;
     const char* link = nullptr;   // ... the server that it was downloaded from
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
+    const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
+    const char* cpp_button = nullptr;
+    bool cpp_bad = false;
     int live = -1;   // live reload of a user plugin: -1 it can't have it, 0 off, 1 on
 };
 

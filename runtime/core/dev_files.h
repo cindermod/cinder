@@ -2,6 +2,7 @@
 // Development mode: what Cinder writes for the editor of somebody who makes a plugin. The types of everything a plugin can
 // import go to Cinder/plugin-types, beside the user plugins folder, and a tsconfig.json that points at them into that folder
 // and into each plugin's own. No Phoenix and no JS in here: test/dev_files_test.cpp runs it.
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -110,6 +111,38 @@ inline std::vector<fs::path> plugin_folders(const fs::path& plugins) {
     return out;
 }
 
+// For the editors that know C++: VS Code reads the first, clangd (in every other one) the second. up: from the folder to
+// plugin-types. They only say where Cinder's headers are, so the editor finds the same errors as the build does.
+inline std::string cpp_properties(const std::string& up) {
+    std::string paths = "\"${workspaceFolder}/" + up + "plugin-types/native\"";
+#ifdef __linux__
+    paths += ", \"${workspaceFolder}/" + up + "plugin-types/native/linux\"";
+#endif
+    return "{\n    \"version\": 4,\n    \"configurations\": [{\n        \"name\": \"Cinder\",\n        \"includePath\": [" + paths + "],\n        \"cppStandard\": \"c++20\"\n    }]\n}\n";
+}
+inline std::string compile_flags(const std::string& up) {
+    std::string s = "-xc++\n-std=c++20\n-I" + up + "plugin-types/native\n";
+#ifdef __linux__
+    s += "-I" + up + "plugin-types/native/linux\n";
+#endif
+    return s;
+}
+inline bool has_cpp(const fs::path& folder) {
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+        if (const auto e = it->path().extension(); e == ".cpp" || e == ".cc" || e == ".cxx") return true;
+    return false;
+}
+inline bool put_cpp(const fs::path& folder, const std::string& up, const Write& write, bool renew) {
+    std::error_code ec;
+    const fs::path code = folder / ".vscode", flags = folder / "compile_flags.txt";
+    if (!renew && !fs::exists(fs::symlink_status(code, ec))) fs::create_directory(code, ec);
+    bool ok = fs::symlink_status(code, ec).type() != fs::file_type::directory || put(code / "c_cpp_properties.json", cpp_properties(up), write, renew);
+    // (it can't have a comment that says whose it is, so one that is there stays as it is)
+    if (!renew && !fs::exists(fs::symlink_status(flags, ec))) ok = write(flags, compile_flags(up)) && ok;
+    return ok;
+}
+
 // renew: after an update of Cinder. Only what is there already is brought up to date.
 inline bool write_all(const fs::path& cinder, const std::vector<File>& types, const std::string& tsconfig, const Write& write, bool renew) {
     std::error_code ec;
@@ -118,7 +151,15 @@ inline bool write_all(const fs::path& cinder, const std::vector<File>& types, co
     if (!renew) fs::create_directories(plugins, ec);
     bool ok = write_types(cinder, types, write);
     ok = put(plugins / "tsconfig.json", tsconfig, write, renew) && ok;
-    for (const fs::path& p : plugin_folders(plugins)) ok = put(p / "tsconfig.json", for_folder(tsconfig), write, renew) && ok;
+    const bool cpp = std::any_of(types.begin(), types.end(), [](const File& f) { return f.path == "native/core/plugins.h"; });   // (not where plugins can't have C++)
+    bool some = false;
+    for (const fs::path& p : plugin_folders(plugins)) {
+        ok = put(p / "tsconfig.json", for_folder(tsconfig), write, renew) && ok;
+        if (!cpp || !has_cpp(p)) continue;
+        some = true;
+        ok = put_cpp(p, "../../", write, renew) && ok;
+    }
+    if (some) ok = put_cpp(plugins, "../", write, renew) && ok;
     return ok;
 }
 

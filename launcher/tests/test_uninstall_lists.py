@@ -580,7 +580,7 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     dev = ROOT / "runtime/core/dev_files.h"
     assert 'dir = cinder / "plugin-types"' in sources[dev] and 'plugins = cinder / "userplugins"' in sources[dev]
     assert gone("plugin-types", purge=True)
-    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'plugin_folders(plugins)) ok = put(p / "tsconfig.json"',
+    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'ok = put(p / "tsconfig.json"',
                    'plugins / name / "index.tsx"', 'plugins / name / "tsconfig.json"'):
         assert deeper in sources[dev], deeper
         sources[dev] = sources[dev].replace(deeper, "")

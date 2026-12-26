@@ -84,6 +84,8 @@ extern char** environ;
 #include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/js.h"
+#include "core/native_plugins.h"
+#include "core/user_native.h"
 #include "core/smolstr.h"
 #include "core/utf8_text.h"
 
@@ -267,7 +269,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (a plugin keeps its place in the registry), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_ADD, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_ADD, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -364,6 +366,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     }
     if (kind_of(a) == K_DEV_MODE) {
         cinder_setting_set_bool("Cinder", "developmentMode", checked != 0);
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_NATIVE_CODE) {   // (on only when everything for it is there; off always)
+        if (!checked || native_plugins::checks().ready) cinder_setting_set_bool("Cinder", "nativeCode", checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -1049,6 +1056,11 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (opt_of(a) == 0) cinder_add_plugin();
         else if (opt_of(a) == 1) cinder_add_plugin_link();
         else if (p && p->link) cinder_add_plugin_link(p->name);
+        return;
+    }
+    if (kind_of(a) == K_CPP) {   // opt 1: "Check Again" in the settings
+        if (opt_of(a) == 1) { native_plugins::check_again(); native_page_request_redraw(); }
+        else if (p && p->file) cinder_user_plugin_native(p->name);
         return;
     }
     if (kind_of(a) == K_REMOVE) {
@@ -2088,6 +2100,28 @@ void build_backup(DivBuf& root, const std::string& warning) {
 std::atomic<bool> g_themes_inline{false};
 std::atomic<bool> g_staff_visible{false};
 
+// The second switch of Development mode, and what it needs.
+void add_native_code(DivBuf& sec) {
+    space(sec, 8);
+    rule(sec);
+    space(sec, 8);
+    if (user_native::kUnavailable) return add_label(sec, user_native::kUnavailable, 14, 0, g_look.muted);
+    const native_plugins::Checks c = native_plugins::checks();
+    add_switch(sec, "cinder-native-code", native_plugins::wanted(), "Native code (C++)",
+               "Plugins in your plugins folder can have C++ code. Cinder builds it on your computer and asks before it does. Such code can do anything on your PC, not only in Discord, and Cinder can't stop it.",
+               action(K_NATIVE_CODE));
+    if (c.running) add_label(sec, "Looking for a compiler...", 14, 0, g_look.muted);
+    for (const auto& k : c.list) add_label(sec, pooled(k.name + ": " + k.text), 14, k.found ? 0 : 600, k.found ? g_look.muted : g_look.text);
+    if (!c.running && !c.ready) add_label(sec, "This can be turned on when everything is there.", 14, 0, g_look.muted);
+    if (!c.running) {
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, "cinder-native-check", "Check Again", action(K_CPP, 0, 1), {BV_SECONDARY, BS_SMALL});
+        space(sec, 4);
+        add_div(sec, row);
+    }
+}
+
 // Vencord's "Settings" section: its core switches, as rows (title and description on the left,
 // the switch on the right) with a thin line between them. Cinder's core settings: NoTrack's
 // "Block Discord Analytics" (Vencord shows the same option here) and, for accounts that see
@@ -2114,7 +2148,7 @@ void build_core_settings(DivBuf& root) {
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
     rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
-                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it. When you turn this off, live reload stops.",
+                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it. When you turn this off, live reload stops and plugins with their own C++ aren't loaded at the next start.",
                     action(K_DEV_MODE)});
     DivBuf sec;
     section(sec, "Settings");
@@ -2124,6 +2158,7 @@ void build_core_settings(DivBuf& root) {
         if (r) { space(sec, 8); rule(sec); space(sec, 8); }
         add_switch(sec, rows[r].id, rows[r].on, rows[r].title, rows[r].desc, rows[r].act);
     }
+    if (cinder_dev_mode()) add_native_code(sec);
     add_div(root, sec);
 }
 
@@ -2654,6 +2689,21 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         for (const char* t : plugin_notes::kPowers) add_label(can, t, 14, 0, g_look.muted);
         if (p.authors.empty()) add_label(can, "It doesn't say who made it.", 14, 0, g_look.muted);
         add_div(c, can);
+    }
+    if (p.cpp) {
+        DivBuf box;
+        stack(box, 4);
+        add_label(box, "C++ code", 16, 600, g_look.text);
+        std::istringstream lines(p.cpp);
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 14, 0, p.cpp_bad ? g_look.text : g_look.muted);
+        if (p.cpp_button) {
+            DivBuf row;
+            hrow(row, 8);
+            space(box, 4);
+            add_button(row, pooled(std::string("cinder-cpp-") + p.name), p.cpp_button, action(K_CPP, i), {BV_SECONDARY, BS_SMALL});
+            add_div(box, row);
+        }
+        add_div(c, box);
     }
     if (!p.options.empty() || !p.components.empty()) {
         DivBuf box;

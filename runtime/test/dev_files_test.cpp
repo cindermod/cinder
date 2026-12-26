@@ -78,6 +78,16 @@ int main() {
     save(plugins / "MyPlugin2.zip", "z");
     check("... another one: a name that is free", new_plugin(cinder, "NEW_PLUGIN", config, save) == "MyPlugin3" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"");
     full = true;
+    std::vector<dev_files::File> with = files;
+    with.push_back({"native/core/plugins.h", "// h"});
+    check("C++ of no plugin: no files for it", write_all(cinder, with, config, save, false) && at(types / "native" / "core" / "plugins.h") == "// h" && !fs::exists(plugins / ".vscode"));
+    save(plugins / "own" / "native.cpp", "x");
+    check("a plugin with C++: the editor finds Cinder's headers from both folders", write_all(cinder, with, config, save, false) &&
+        at(plugins / "own" / ".vscode" / "c_cpp_properties.json").find("/../../plugin-types/native\"") != std::string::npos && still_ours(at(plugins / ".vscode" / "c_cpp_properties.json")) &&
+        at(plugins / "own" / "compile_flags.txt").find("-I../../plugin-types/native\n") != std::string::npos && at(plugins / "compile_flags.txt").find("-I../plugin-types/native\n") != std::string::npos &&
+        !fs::exists(plugins / "mine" / "compile_flags.txt"));
+    save(plugins / "own" / "compile_flags.txt", "-Wall\n"); save(plugins / "own" / ".vscode" / "c_cpp_properties.json", "{}");
+    check("... and the user's own stay", write_all(cinder, with, config, save, false) && at(plugins / "own" / "compile_flags.txt") == "-Wall\n" && at(plugins / "own" / ".vscode" / "c_cpp_properties.json") == "{}");
     check("the disk is full: said", new_plugin(cinder, "x", config, save).empty() && !write_all(cinder, {{"new.d.ts", "n"}}, config, save, false));
     full = false;
     check("no folder of Cinder's: nothing", !write_all({}, files, config, save, false) && new_plugin({}, "x", config, save).empty());

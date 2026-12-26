@@ -1,0 +1,300 @@
+#include "core/native_plugins.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include "core/dev_files.h"
+#include "core/js_bundle.h"
+#include "core/log.h"
+#include "core/no_throw.h"
+#include "core/platform.h"
+#include "core/user_native.h"
+#include "core/zip_read.h"
+#ifndef __APPLE__
+#include "core/plugin_api.h"
+#endif
+
+namespace native_plugins {
+namespace {
+using user_native::Entry;
+using user_native::Header;
+using user_native::Sources;
+using user_native::Tools;
+namespace fs = std::filesystem;
+
+struct Item {
+    std::vector<std::string> names;
+    std::string problem, hash;             // Sources::problem and ::hash of what is in the folder now
+    std::vector<std::pair<std::string, size_t>> files;
+    bool building = false, missed = false;   // missed: it wasn't loaded at the start and could have been
+    std::string errors, failed;            // of the last build, and the hash it was of
+    std::string loaded, not_loaded;        // the library that runs; or why it doesn't
+};
+
+std::mutex g_mu;                           // the rest
+std::map<std::string, Item> g_items;
+std::optional<user_native::State> g_state;
+std::optional<Tools> g_tools;
+bool g_checking = false, g_safe = false;
+fs::path g_plugins;
+std::function<void()> g_changed;
+std::mutex g_build_mu;                     // one compiler at a time
+std::atomic<int> g_look{0};
+
+void changed() { if (g_changed) g_changed(); }
+
+const std::vector<Header>& packed() {
+    static const std::vector<Header> all = [] {
+        std::vector<Header> v;
+        for (const EmbeddedJs* e = cinder_js_files; e->path; e++) {
+            if (strncmp(e->path, "native/", 7) != 0) continue;
+            std::string text;
+            if (e->size < 4) continue;
+            const auto* b = (const unsigned char*)e->data;
+            if (userplugins::inflate(std::string(e->data + 4, e->size - 4), (size_t)b[0] | (size_t)b[1] << 8 | (size_t)b[2] << 16, text)) v.push_back({e->path + 7, std::move(text)});
+            else vp_log("plugins: a header for C++ can't be unpacked");
+        }
+        return v;
+    }();
+    return all;
+}
+
+fs::path folder_of(const std::string& key) { return g_plugins / dev_files::from_utf8(key); }
+
+void find_tools(bool again) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (user_native::kUnavailable || g_checking || (g_tools && !again) || !g_state) return;
+        g_checking = true;
+    }
+    plat::start_thread(1 << 20, [] {
+        Tools t;
+        cinder_no_throw("plugins: the look for a compiler", [&] {
+            std::lock_guard<std::mutex> one(g_build_mu);
+            t = user_native::find_tools(g_state->dir(), packed());
+        });
+        vp_log("plugins: C++: compiler %s, SDK %s, test file %s", t.compiler ? "found" : "missing", t.sdk ? "found" : "missing", t.headers ? "works" : "doesn't work");
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_tools = t;
+            g_checking = false;
+        }
+        changed();
+    });
+}
+
+// On a thread of its own. The files are read again: only what the user said yes to is built.
+void build(const std::string& key) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        Item& i = g_items[key];
+        if (i.building || !g_state) return;
+        i.building = true;
+        i.errors = i.failed = "";
+    }
+    changed();
+    plat::start_thread(2 << 20, [key] {
+        user_native::Built b;
+        std::string hash, input;
+        bool late = false;
+        cinder_no_throw("plugins: a build", [&] {
+            std::lock_guard<std::mutex> one(g_build_mu);
+            Tools tools;
+            bool known = false;
+            { std::lock_guard<std::mutex> lk(g_mu); if (g_tools) tools = *g_tools, known = true; }
+            if (!known || !tools.ready()) {
+                tools = user_native::find_tools(g_state->dir(), packed());
+                std::lock_guard<std::mutex> lk(g_mu);
+                g_tools = tools;
+            }
+            const Sources s = user_native::sources_in(folder_of(key));
+            hash = s.hash, input = user_native::input(s, packed());
+            { std::lock_guard<std::mutex> lk(g_mu); late = s.hash.empty() || g_state->of(key).allowed != s.hash; }
+            if (late) return;
+            if (!tools.ready()) b.errors = "There is no compiler that works. Look at \"Native code (C++)\" in Cinder's settings.";
+            else b = user_native::build(g_state->dir(), packed(), tools, key, s);
+        });
+        vp_log("plugins: the C++ of a user plugin %s", late ? "changed before it was built" : b.ok ? "is built" : "can't be built, its page says why");
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            Item& i = g_items[key];
+            i.building = false;
+            if (b.ok) {
+                Entry e = g_state->of(key);
+                e.built = input, e.file = b.file, e.sha = b.sha, e.cut = false;
+                if (e.allowed == hash && !g_state->set(key, e)) i.errors = "What was built couldn't be saved. Check if your disk is full.", i.failed = hash;
+            } else if (!late) i.errors = b.errors.empty() ? "It couldn't be built." : b.errors, i.failed = hash;
+        }
+        changed();
+    });
+}
+
+}  // namespace
+
+void init(const fs::path& plugins, bool safe, std::function<void()> on_change) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_state || plugins.empty()) return;
+    g_plugins = plugins, g_safe = safe, g_changed = std::move(on_change);
+    g_state.emplace(plugins.parent_path() / "plugin-builds", [](const fs::path& p, const std::string& s) { return plat::write_file_atomic(p, s); });
+}
+
+void start(const std::vector<Plugin>& all) {
+#ifndef __APPLE__
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::error_code ec;
+    if (!g_state || !fs::exists(g_state->dir(), ec)) return;
+    const std::vector<std::string> cut = g_state->crashed();   // (first of all: also when nothing is loaded now)
+    if (!cut.empty()) vp_log("plugins: Discord crashed soon after the C++ of %d user plugin(s) was loaded: left out", (int)cut.size());
+    g_state->tidy();
+    if (g_safe || !on() || user_native::kUnavailable) return;
+    std::vector<std::pair<const Plugin*, Entry>> run;
+    for (const Plugin& p : all)
+        if (Entry e = g_state->of(p.key); p.on && !e.file.empty() && !e.cut && user_native::sources_in(folder_of(p.key)).any()) run.push_back({&p, std::move(e)});
+    if (run.empty()) return;
+    // Before the first of them: there after a crash, taken away when Discord closes as usual or when a minute is over.
+    std::vector<std::string> keys;
+    for (const auto& [p, e] : run) keys.push_back(p->key);
+    if (!g_state->running(keys)) { vp_log("plugins: the note about a crash can't be written, so no C++ of user plugins is loaded"); return; }
+    atexit([] { std::error_code none; if (g_state) fs::remove(g_state->dir() / "running.json", none); });
+    int fine = 0;
+    for (const auto& [p, e] : run) {
+        Item& i = g_items[p->key];
+        const user_native::Loaded l = user_native::load(g_state->dir() / e.file, e.sha, p->names, cinder_native_api());
+        if (l.problem.empty()) i.loaded = e.file, fine++;
+        else i.not_loaded = l.problem;
+    }
+    vp_log("plugins: C++ of user plugins: %d loaded, %d not", fine, (int)run.size() - fine);
+    plat::start_thread(256 << 10, [] {
+        std::this_thread::sleep_for(std::chrono::seconds(60));
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_state->running({});
+    });
+#else
+    (void)all;
+#endif
+}
+
+void look(std::vector<Plugin> all) {
+    if (!g_state) return;
+    const int turn = ++g_look;
+    plat::start_thread(1 << 20, [all = std::move(all), turn] {
+        cinder_no_throw("plugins: a look at their C++", [&] {
+            std::vector<std::string> again;
+            bool news = false, any = false;
+            std::map<std::string, Sources> found;
+            for (const Plugin& p : all) found[p.key] = user_native::sources_in(folder_of(p.key));
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                if (turn != g_look) return;   // (a newer look is on its way)
+                for (auto& [key, s] : found) {
+                    if (!s.any() && !g_items.count(key)) continue;
+                    Item& i = g_items[key];
+                    news = news || i.hash != s.hash || i.problem != s.problem;
+                    any = any || s.any();
+                    i.hash = s.hash, i.problem = s.problem;
+                    i.files.clear();
+                    for (const auto& [name, text] : s.files) i.files.push_back({name, text.size()});
+                    // The same files, but Cinder's headers are others now: no question, nothing of the plugin's is new.
+                    const Entry e = g_state->of(key);
+                    if (on() && !g_safe && !s.hash.empty() && e.allowed == s.hash && !e.cut && i.failed != s.hash && e.built != user_native::input(s, packed())) again.push_back(key);
+                }
+                for (auto it = g_items.begin(); it != g_items.end();) {
+                    if (found.count(it->first) || it->second.building) { ++it; continue; }
+                    it = g_items.erase(it);
+                    news = true;
+                }
+                for (const std::string& key : g_state->keys())   // its folder is gone, or its C++ is, and so is the yes
+                    if (const auto f = found.find(key); (f == found.end() || !f->second.any()) && !g_items[key].building) g_state->set(key, {});
+            }
+            for (const std::string& key : again) build(key);
+            if (any && on()) find_tools(false);
+            if (news) changed();
+        });
+    });
+}
+
+std::vector<std::pair<std::string, std::string>> headers() {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!user_native::kUnavailable) for (const Header& h : packed()) if (h.path != "native/glue.cpp") out.push_back({h.path, h.text});
+    return out;
+}
+
+View view(const std::string& key) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    const auto it = g_items.find(key);
+    if (it == g_items.end() || !g_state) return {};
+    const Item& i = it->second;
+    if (i.hash.empty() && i.problem.empty()) return i.loaded.empty() ? View{} : View{"Its C++ files are gone. What was built from them runs until Discord is closed.", ""};
+    if (user_native::kUnavailable) return {user_native::kUnavailable, ""};
+    if (!cinder_dev_mode()) return {"It has C++ code, which isn't loaded: that needs Development mode and \"Native code (C++)\" in Cinder's settings.", ""};
+    if (!wanted()) return {"It has C++ code, which isn't loaded: turn on \"Native code (C++)\" in Cinder's settings.", ""};
+    if (g_safe) return {"Its C++ code isn't loaded in this start: every plugin is off.", ""};
+    if (i.building) return {"Its C++ code is being built. This can take a minute.", ""};
+    const Entry e = g_state->of(key);
+    const std::string runs = i.loaded.empty() ? "" : " Until then the version from before runs.";
+    if (!i.problem.empty()) return {"Its C++ code can't be built. " + i.problem, "", true};
+    if (i.failed == i.hash) return {"Its C++ code can't be built." + std::string(i.loaded.empty() ? "" : " The version from before runs.") + "\n" + i.errors, "Try Again", true};
+    if (e.cut) return {"Discord crashed within a minute after its C++ code was loaded, so it isn't loaded any more. You can build it again and try once more.", "Build", true};
+    if (e.allowed != i.hash) return {(e.allowed.empty() ? "It has C++ code that isn't built yet." : "Its C++ code has changed.") + runs, "Build"};
+    if (e.file.empty()) return {"Its C++ code isn't built yet.", "Build"};
+    if (i.loaded == e.file) return {"Its C++ code runs.", ""};
+    if (!i.not_loaded.empty()) return {"Its C++ code isn't loaded. " + i.not_loaded, "Build", true};
+    return {"Its C++ code is built. It is loaded when you restart Discord with the plugin switched on." + std::string(i.loaded.empty() ? "" : " Until then the version from before runs."), ""};
+}
+
+Question question(const std::string& key) {
+    bool begin = false;
+    Question q;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const auto it = g_items.find(key);
+        if (it == g_items.end() || !g_state || !on() || it->second.building || it->second.hash.empty()) return q;
+        const Entry e = g_state->of(key);
+        begin = e.allowed == it->second.hash && !e.cut;
+        if (begin) it->second.not_loaded = "";
+        else q.hash = it->second.hash, q.files = it->second.files;
+    }
+    if (begin) build(key);
+    return q;
+}
+
+bool allow(const std::string& key, const std::string& hash) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const auto it = g_items.find(key);
+        if (it == g_items.end() || !g_state || !on() || hash.empty() || it->second.hash != hash) return false;
+        Entry e = g_state->of(key);   // (its old library stays until the new one is there)
+        e.allowed = hash;
+        if (!g_state->set(key, e)) return false;
+        it->second.not_loaded = "";
+    }
+    build(key);
+    return true;
+}
+
+Checks checks() {
+    find_tools(false);
+    std::lock_guard<std::mutex> lk(g_mu);
+    Checks c;
+    c.running = g_checking || !g_tools;
+    if (!g_tools) return c;
+    const Tools& t = *g_tools;
+    c.ready = t.ready();
+#ifdef _WIN32
+    c.list.push_back({"Compiler", t.compiler ? t.name : "Missing. Get the Build Tools for Visual Studio from visualstudio.microsoft.com/downloads and pick \"Desktop development with C++\". "
+                                                        "That is several GB, under Microsoft's licence. Cinder doesn't install it.", t.compiler});
+    if (t.compiler) c.list.push_back({"Windows SDK", t.sdk ? "Found" : "Missing. Add a Windows 11 SDK in the Visual Studio Installer.", t.sdk});
+#else
+    c.list.push_back({"Compiler", t.compiler ? t.name : "Missing. Install g++ or clang++ with your system's package manager.", t.compiler});
+#endif
+    if (t.compiler && t.sdk) c.list.push_back({"Cinder's headers", t.headers ? "A test file was built and loaded." : "A test file doesn't work. " + t.why, t.headers});
+    return c;
+}
+void check_again() { find_tools(true); changed(); }
+
+}  // namespace native_plugins
