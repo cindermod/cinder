@@ -148,7 +148,7 @@ export default function Install() {
                     <h3>Open Discord</h3>
                     <p>
                       Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Discord</strong> in the
-                      Start menu. If Discord’s new app is new to you, log in there once.
+                      Start menu. If you haven’t used Discord’s new app before, log in there once.
                     </p>
                     <p className="note">
                       <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
