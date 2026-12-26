@@ -1,9 +1,10 @@
 {
   "released": true,
   "version": "1.0.0",
+  "linuxVersion": "",
   "systems": ["windows"],
   "installer": "https://cinder.inimi.dev/dl/1.0.0/CinderInstaller-windows-x86_64.exe",
   "github": "https://github.com/cindermod/cinder/releases",
   "powershell": "irm https://cinder.inimi.dev/dl/install.ps1 | iex",
-  "shell": "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"
+  "shell": "curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh"
 }

@@ -358,6 +358,9 @@ GROUPS = [
     ("Links: opening them the way Phoenix does (platform/linux/open.cpp)", [
         ("open_url", "l", ""),
     ]),
+    ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
+        ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -419,6 +422,7 @@ LINUX_RUST_ONLY = (
     "member_row_c",
     "dm_row_render",
     "list_rows_outdate",
+    "rust_panic_cleanup",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

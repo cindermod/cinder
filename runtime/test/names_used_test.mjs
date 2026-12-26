@@ -94,6 +94,9 @@ const asks = ms => { globalThis.asked.length = 0; run(ms); return globalThis.ask
 C.decorationsOld();
 check("asking all of them again and again: once a second", [asks(0), (C.decorationsOld(), asks(900)), asks(100)], [3, 0, 3]);
 run(1000);
+const member = (id, nick) => C.flux("GUILD_MEMBER_UPDATE", JSON.stringify({ op: 0, t: "GUILD_MEMBER_UPDATE", d: { guild_id: "10", user: user(id), nick, roles: [] } }));
+check("a member's nickname or timeout: only that person's are asked", [news(() => member("3", "Al")), news(() => member("4", "Al"))], [[[], ["3"]], [[], []]]);
+check("a friend's nickname too", news(() => C.flux("RELATIONSHIP_UPDATE", JSON.stringify({ op: 0, t: "RELATIONSHIP_UPDATE", d: { id: "2", type: 1, nickname: "Al" } }))), [[], ["2", "2"]]);
 check("two soon after each other: the second a second later", [
     after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[24], [], [24]]);
 turn("Status", false);

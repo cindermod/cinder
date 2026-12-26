@@ -57,6 +57,7 @@ bool show_one(void* app, Item& it) {
 
 void drain(void* app) {
     if (g_draining.exchange(true)) return;   // toast_show may call theme_current itself
+    struct Done { ~Done() { g_draining = false; } } done;   // however this is left: toasts must not stay off
     std::deque<Item> items;
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -67,7 +68,6 @@ void drain(void* app) {
         if (!show_one(app, it)) vp_log("toast: could not show one (kind %d, %zu bytes)", it.kind, it.text.size());
         else vp_log("toast: shown (kind %d, %zu bytes)", it.kind, it.text.size());
     }
-    g_draining = false;
 }
 
 uint8_t* hook_current(void* app) {

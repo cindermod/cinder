@@ -28,7 +28,7 @@ int main(int argc, char** argv) {
     const std::filesystem::path data = argv[1];
     std::filesystem::create_directories(data / "themes");
     for (const char* name : {"on.css", "off.css"}) std::ofstream(data / "themes" / name) << ":root { --a-000: #112233; }";
-    g_data = data.wstring();
+    g_data = cinder_wide(data.native());
     std::string blob = "{\"colors\": {";
     for (int i = 0; i < 120; i++) {
         char b[40];

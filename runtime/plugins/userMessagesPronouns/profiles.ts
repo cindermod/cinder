@@ -4,8 +4,11 @@
 /*
  * The pronouns of Discord's UserProfileStore, which is not on Cinder: kept from the profiles Discord
  * fetches itself, as its store keeps them (USER_PROFILE_FETCH_SUCCESS and, for your own profile,
- * USER_PROFILE_UPDATE_SUCCESS). No profile is fetched for this plugin.
+ * USER_PROFILE_UPDATE_SUCCESS). No profile is fetched for this plugin. Names that are on screen are
+ * drawn again when somebody's pronouns are new, as Discord's store tells its users.
  */
+
+declare const __native: { decorationsChanged?(): void; };
 
 const userProfiles = new Map<string, { pronouns: string; }>();
 const guildMemberProfiles = new Map<string, Map<string, { pronouns: string; }>>();
@@ -16,16 +19,22 @@ export const ProfilePronouns = {
         guildId == null ? null : guildMemberProfiles.get(userId)?.get(guildId) ?? null,
 };
 
+function keep(kept: Map<string, { pronouns: string; }>, id: string, profile: { pronouns: string; }) {
+    const isNew = (kept.get(id)?.pronouns || "") !== (profile.pronouns || "");
+    kept.set(id, profile);
+    if (isNew) __native.decorationsChanged?.();
+}
+
 // GET /users/:id/profile, as USER_PROFILE_FETCH_SUCCESS stores it.
 export function profileFetched(profile: any) {
     const userId = profile?.user?.id;
     if (!userId) return;
-    userProfiles.set(userId, { pronouns: profile.user_profile?.pronouns ?? "" });
+    keep(userProfiles, userId, { pronouns: profile.user_profile?.pronouns ?? "" });
     const member = profile.guild_member_profile;
     if (member != null && member.guild_id != null) {
         let byGuild = guildMemberProfiles.get(userId);
         if (!byGuild) guildMemberProfiles.set(userId, byGuild = new Map());
-        byGuild.set(member.guild_id, { pronouns: member.pronouns });
+        keep(byGuild, member.guild_id, { pronouns: member.pronouns });
     }
 }
 
@@ -34,11 +43,11 @@ export function profileSaved(userId: string, guildId: string | null, profile: an
     if (!profile || typeof profile !== "object" || !("pronouns" in profile)) return;
     if (guildId == null) {
         const kept = userProfiles.get(userId);
-        if (kept) userProfiles.set(userId, { ...kept, pronouns: profile.pronouns });
+        if (kept) keep(userProfiles, userId, { ...kept, pronouns: profile.pronouns });
     } else {
         const byGuild = guildMemberProfiles.get(userId);
         const kept = byGuild?.get(guildId);
-        if (byGuild && kept) byGuild.set(guildId, { ...kept, pronouns: profile.pronouns });
+        if (byGuild && kept) keep(byGuild, guildId, { ...kept, pronouns: profile.pronouns });
     }
 }
 

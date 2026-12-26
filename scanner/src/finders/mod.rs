@@ -16,6 +16,7 @@ pub mod native;
 pub mod navigation;
 pub mod navmenus;
 pub mod net;
+pub mod panics;
 pub mod pictures;
 pub mod rail;
 pub mod rest;
@@ -183,6 +184,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("member_row_c", "names", names::symbol),
     ("dm_row_render", "names", names::symbol),
     ("list_rows_outdate", "themes", themes::symbol),
+    ("rust_panic_cleanup", "panics", panics::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -561,11 +563,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_143() {
+    fn symbols_are_unique_and_144() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 143);
+        assert_eq!(n.len(), 144);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 143);
+        assert_eq!(n.len(), 144);
     }
 }

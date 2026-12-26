@@ -3,6 +3,7 @@
 #include "core/health.h"
 #include "core/log.h"
 #include "core/platform.h"
+#include "core/thread_name.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -59,6 +60,7 @@ void write_one(std::unique_lock<std::mutex>& lk, State& s, const std::filesystem
 }
 
 void writer() {
+    cinder_thread_name("cinder-files");
     State& s = st();
     std::unique_lock<std::mutex> lk(s.mu);
     for (;;) {

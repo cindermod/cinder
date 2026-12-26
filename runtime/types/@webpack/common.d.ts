@@ -135,7 +135,7 @@ export const NavigationRouter: {
     getHistory(): { location: { pathname: string; }; };
 };
 export {
-    UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
+    UserStore, ChannelStore, GuildStore, GuildAvailabilityStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
     VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore,
     PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,

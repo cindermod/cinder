@@ -38,6 +38,8 @@ export const TRUST = "Only allow it if you trust the person who made it. Nobody 
 // Not questions: why something in the folder doesn't run.
 export const PROBLEMS = {
     big: q => `${q.name} is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run.`,
+    start: q => `${q.name} is switched off: Discord crashed while it was starting. You can switch it on again in Cinder's settings.`,
+    soon: q => `${q.name} is switched off: Discord crashed soon after it started, so it may be the reason. You can switch it on again in Cinder's settings.`,
 };
 
 function answer(q, yes) {

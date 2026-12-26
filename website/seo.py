@@ -51,7 +51,8 @@ def facts(home, systems, state):
     if state['released']:
         app['softwareVersion'] = state['version']
     return {'@context': 'https://schema.org', '@graph': [
-        {'@type': 'WebSite', '@id': SITE + '/#site', 'name': 'Cinder', 'url': SITE + '/', 'inLanguage': 'en',
+        {'@type': 'WebSite', '@id': SITE + '/#site', 'name': 'Cinder',
+         'alternateName': 'Cinder for Discord Phoenix', 'url': SITE + '/', 'inLanguage': 'en',
          'about': {'@id': SITE + '/#app'}},
         app,
         {'@type': 'SoftwareSourceCode', 'name': 'Cinder', 'codeRepository': repository, 'license': licence,
@@ -80,6 +81,7 @@ class Head(HTMLParser):
         self.found = {}   # name of the tag or its property -> every value
         self.no_alt = []
         self.lang = self.into = None
+        self.in_h1 = False
         self.svg = 0
         self.feed(text)
         self.close()
@@ -99,6 +101,7 @@ class Head(HTMLParser):
             self.add('canonical', values.get('href'))
         elif tag == 'h1':
             self.add('h1', '')
+            self.in_h1 = True
         elif tag == 'img' and 'alt' not in values:
             self.no_alt.append(values.get('src'))
         elif tag == 'title' and not self.svg or tag == 'script' and values.get('type') == 'application/ld+json':
@@ -108,8 +111,11 @@ class Head(HTMLParser):
     def handle_endtag(self, tag):
         self.svg -= tag == 'svg'
         self.into = None
+        self.in_h1 &= tag != 'h1'
 
     def handle_data(self, data):
+        if self.in_h1:
+            self.found['h1'][-1] += data
         if self.into:
             self.found[self.into][-1] += data
 
@@ -143,8 +149,7 @@ def check_page(name, text, output):
         if extra:
             raise ValueError(f'{name}: has the {min(extra)} of another page')
         return None
-    page.found['h1'] = [str(n) for n, _ in enumerate(page.found.get('h1', []), 1)]
-    one('h1')
+    one('h1')   # as text: a picture alone isn't enough
     if 'robots' in page.found:
         raise ValueError(f'{name}: search engines may not list it')
     address = '/' if name == 'index.html' else '/' + name.removesuffix('.html')

@@ -13,7 +13,7 @@ import linux, sign_release  # noqa: E402
 
 LINK = "discord://-/channels/1/2"
 SECS = 4        # the deadline here (CHECK_NET_SECS)
-MANIFEST = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
+MANIFEST = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\nsystem\tlinux\n" + "".join(
     f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nunlisted\tlinux-{a}\tpause\n" for a in ("x86_64", "aarch64"))
 SEED = os.urandom(32)       # a made-up release key
 KEY = "ssh-ed25519 " + base64.b64encode(b"".join(len(x).to_bytes(4, "big") + x for x in (

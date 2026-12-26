@@ -90,13 +90,13 @@ def test_the_server_answers_for_the_newest_release(made, tmp_path):
         api = "/api/updates/distributions/phoenix/manifests/latest?platform=linux&arch=x64&channel="
         for online, version, discord in (("one", "9.0.0", [2, 0, 101652]), ("four", "9.3.0", [2, 0, 101700])):
             (state / "online").write_text(online + "\n")
-            manifest = json.loads(get("cinder.inimi.dev", "/dl/manifest.json")[1])
+            manifest = json.loads(get("cinder.inimi.dev", "/dl/linux/manifest.json")[1])
             assert manifest["version"] == version
             feed = json.loads(get("discord.com", api + "stable")[1])["full"]
             assert feed["host_version"] == discord
             package = get("stable.dl2.discordapp.net", feed["url"].split("discordapp.net", 1)[1])
             assert package[0] == 200 and hashlib.sha256(package[1]).hexdigest() == feed["package_sha256"]
-        assert get("discord.com", api + "ptb")[0] == get("cinder.inimi.dev", "/maps/index.json")[0] == get("cinder.inimi.dev", "/../../ca.crt")[0] == 404
+        assert get("cinder.inimi.dev", "/dl/manifest.json")[0] == get("discord.com", api + "ptb")[0] == get("cinder.inimi.dev", "/maps/index.json")[0] == get("cinder.inimi.dev", "/../../ca.crt")[0] == 404
         assert "404 discord.com" + api + "ptb" in (state / "asked").read_text()
     finally:
         server.kill()

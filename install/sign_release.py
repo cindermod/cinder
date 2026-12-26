@@ -10,10 +10,15 @@
 pasted, shows nothing of it and writes it nowhere. It has to be the other half of the public key that the
 launcher and both installers know. What it signs are manifest.json and manifest.txt: they hold the size and
 SHA-256 of every file. docs/maintaining.md, "Signing a release", has the order of the steps.
+
+Before it asks for the key it looks at the release that FOLDER takes the place of: the one that is online at /dl, or at
+/dl/linux for a Linux release (--online: at a copy of it). It stops when a system that can be installed from there is
+missing in FOLDER. --drop SYSTEM is for when that is meant.
 """
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -24,9 +29,11 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "install"), str(ROOT / "launcher"), str(ROOT / "patcher")]
+import dl_page  # noqa: E402
 import ed25519  # noqa: E402
 import make_manifest  # noqa: E402
 import updater  # noqa: E402
@@ -134,6 +141,59 @@ def same(root, folder, tested):
     if code != tested.strip().lower():
         raise ValueError(f"this is a whole release, but not the one that was tested (its code is {code})")
     return manifests
+
+
+# ---- the release that is online
+
+def online_manifest(where, opener=updater.open_url):
+    """The manifest at this address, or in this folder with a copy of what is there. None when the address has no
+    release yet. ValueError when nobody can tell."""
+    try:
+        if str(where).lower().startswith("https://"):
+            return updater.read_manifest(str(where).rstrip("/"), opener)[0]
+        return json.loads((Path(where) / "manifest.json").read_bytes().decode("utf-8"))
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        if isinstance(e, urllib.error.HTTPError) and e.code == 404 and str(e.url).endswith("/manifest.json"):   # (not its signature)
+            return None
+        raise ValueError(f"could not read which release is online ({where}: {e})") from e
+
+
+def left_out(new, online, drop=()):
+    """What this release would do to people when it takes the place of the one that is online: a line for each system
+    that can be installed from there and not from here. drop: the ones that are meant to go."""
+    if dl_page.for_linux(new) != dl_page.for_linux(online):
+        kinds = "Windows and macOS", "Linux"
+        return [f"the release that is online there, Cinder {online['version']}, is the one for {kinds[dl_page.for_linux(online)]}, and this one is for "
+                f"{kinds[dl_page.for_linux(new)]}. Either this is the wrong address or copy, or somebody uploaded a release to the wrong "
+                "folder: then put the right one back first (docs/maintaining.md)"]
+    def whole(m):
+        roles = {}
+        for f in m["files"]:
+            roles.setdefault(f"{f['os']}-{f['arch']}", set()).add(f["role"])
+        return {s for s, there in roles.items() if s in make_manifest.OS_ARCHES and dl_page.NEEDED[s.split("-")[0]] <= there}
+    return [f"{s}: Cinder {online['version']}, which is online, has the files for it, and this release doesn't. Everybody with "
+            "Cinder on such a system would be offered an update that fails, and new installs there would stop with \"not available "
+            f"yet\". Add the files, or say --drop {s} if that is meant"
+            for s in sorted(whole(online) - whole(new) - set(drop))]
+
+
+def belongs(folder):
+    """The address that this folder is uploaded to."""
+    return dl_page.address(json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8")))
+
+
+def keeps_every_system(folder, where=None, drop=()):
+    """ValueError when the folder would take a system away that is online. where: not at the address the folder is for."""
+    new = json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8"))
+    try:
+        online = online_manifest(where or dl_page.address(new))
+    except ValueError as e:
+        raise ValueError(f"{e}. Without a connection, say --online FOLDER with a copy of what is online") from e
+    if not online:
+        print(f"There is no release at {where or dl_page.address(new)} yet, so this one takes nothing away.")
+    lost = online and left_out(new, online, drop)
+    if lost:
+        raise ValueError(". ".join(lost))
 
 
 # ---- the private key
@@ -345,6 +405,11 @@ def main(argv=None):
         p.add_argument("folder", type=Path)
         if action != "look":
             p.add_argument("--tested", required=True, metavar="CODE", help="what `look` printed for the tested folder")
+        if action == "sign":
+            p.add_argument("--online", metavar="WHERE", help="the release that this one replaces: an address, or "
+                           f"a folder with a copy of it (default: {dl_page.BASE}, or {dl_page.LINUX_BASE} for a Linux release)")
+            p.add_argument("--drop", metavar="SYSTEM", action="append", default=[], choices=make_manifest.OS_ARCHES,
+                           help="sign although this system can be installed now and not from this release (such as windows-x86_64)")
     a = parser.parse_args(argv)
     try:
         if a.action == "pin":
@@ -355,11 +420,13 @@ def main(argv=None):
         elif a.action == "look":
             print(f"The folder is whole. Its code: {look(ROOT, a.folder)}")
         elif a.action == "sign":
+            same(ROOT, a.folder, a.tested)
+            keeps_every_system(a.folder, a.online, a.drop)
             sign(ROOT, a.folder, a.tested)
-            print("ALL GOOD: signed with Cinder's release key, and checked.")
+            print(f"ALL GOOD: signed with Cinder's release key, and checked. It belongs at {belongs(a.folder)}.")
         else:
             check(ROOT, a.folder, a.tested)
-            print("ALL GOOD: the tested release, signed with Cinder's release key.")
+            print(f"ALL GOOD: the tested release, signed with Cinder's release key. It belongs at {belongs(a.folder)}.")
     except KeyboardInterrupt:
         print("\nSTOP: cancelled. Nothing was signed.")
         return 1

@@ -4,11 +4,11 @@ const steps = [
   ['Discord updates', 'A new version moves things around inside the app.', 'M8 2v8m-3-3 3 3 3-3M3 13h10'],
   [
     'Cinder checks it',
-    'It looks for our signed notes about exactly this version, or goes through the app on your computer.',
+    'It looks for our signed notes on this exact version, or scans the app on your computer.',
     'M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8m3 7 4 4',
   ],
-  ['It fits', 'Cinder gets ready for the new version. Your plugins and settings stay.', 'm3 8 3 4 7-8'],
-  ['Discord opens', 'With Cinder in it, like yesterday. The first start can take a little longer.', 'M5 3v10l8-5z'],
+  ['It’s ready', 'Cinder is set up for the new version. You keep your plugins and settings.', 'm3 8 3 4 7-8'],
+  ['Discord opens', 'Cinder is still there, just like before. The first start can take a little longer.', 'M5 3v10l8-5z'],
 ];
 
 export default function Updates() {
@@ -29,13 +29,13 @@ export default function Updates() {
         </ol>
       </Demo>
       <div className="aside">
-        <h3>And if it doesn’t fit yet?</h3>
+        <h3>What if it isn’t supported yet?</h3>
         <p>
-          Then Discord still opens, without Cinder if necessary. Pause Cinder, use regular Discord, and come back a
-          little later. Your settings wait for you.
+          Discord will still open, without Cinder if necessary. You can pause Cinder, use regular Discord and come back
+          a little later. Your settings will still be there.
         </p>
         <a className="textlink" href="/install#discord">
-          What you can choose then
+          See your options
         </a>
       </div>
     </section>

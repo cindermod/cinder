@@ -3,6 +3,7 @@
 #include "core/features.h"
 #include "core/platform.h"
 #include "core/symbols.h"
+#include "core/thread_name.h"
 #include "json.hpp"
 #include <chrono>
 #include <condition_variable>
@@ -49,6 +50,7 @@ std::string report_locked(State& s) {
 // Writes the report a second after the last change, so the burst of records at start-up is one
 // write. Runs for the life of the process; idle, it waits on the condition variable.
 void writer() {
+    cinder_thread_name("cinder-health");
     State& s = st();
     for (;;) {
         std::string text;

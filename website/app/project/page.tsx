@@ -31,11 +31,11 @@ export default function About() {
           <h2>Meet the team</h2>
           <ul className="team" dangerouslySetInnerHTML={{ __html: content.team }} />
         </section>
-        <section className="beginnings">
+        <section className="beginnings" id="beginnings">
           <div>
             <h2>From plugin to port</h2>
             <p>
-              Take CharacterCounter. The idea is simple. Show how much space is left as you type. In
+              Take CharacterCounter. The idea is simple: it shows how much space is left as you type. In
               Phoenix, drawing the count means working with a native text box instead of a web page.
             </p>
             <p>
@@ -45,6 +45,9 @@ export default function About() {
             </p>
             <a className="textlink" href="/#try">
               Try the counter example
+            </a>{' '}
+            <a className="textlink" href="/changelog">
+              What’s new in each version
             </a>
           </div>
           <ol className="milestones" aria-label="Project milestones">
@@ -71,7 +74,8 @@ export default function About() {
               <dt>Vencord</dt>
               <dd>
                 Most of Cinder’s plugins started here. The ports carry over plugin definitions, settings,
-                descriptions and original author credits.
+                descriptions and original author credits.{' '}
+                <a href="/vencord">How Cinder differs from Vencord</a>.
               </dd>
             </div>
             <div>
@@ -116,6 +120,13 @@ export default function About() {
               <dd>Connects the Windows x64 runtime to native client functions.</dd>
             </div>
             <div>
+              <dt>Sucrase</dt>
+              <dd>
+                <a href="https://github.com/alangpierce/sucrase">Sucrase</a> 3.35.1, MIT, translates the
+                TypeScript of plugins you add yourself.
+              </dd>
+            </div>
+            <div>
               <dt>QuickJS-ng</dt>
               <dd>Runs the JavaScript plugin code inside the desktop client.</dd>
             </div>
@@ -142,15 +153,15 @@ export default function About() {
           </dl>
           <p>
             The <a href="/static/THIRD_PARTY_NOTICES.txt">full third-party notices</a> include the
-            scanner’s Rust dependencies, LLVM, mimalloc and their license terms.
+            scanner’s Rust dependencies, LLVM, mimalloc and their licence terms.
           </p>
         </section>
         <section id="license">
-          <h2>License and contact</h2>
+          <h2>Licence and contact</h2>
           <p>
             Cinder is free software under the{' '}
             <a href="/static/LICENSE.txt">GNU General Public License, version 3 or later</a>. Individual
-            dependencies retain their own licenses.
+            dependencies retain their own licences.
           </p>
           <p>
             You can{' '}

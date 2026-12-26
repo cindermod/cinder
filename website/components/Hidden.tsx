@@ -12,6 +12,12 @@ export function Shown({ plugins, children }: { plugins: string[]; children: Reac
   return plugins.some(useShown()) ? children : null;
 }
 
+// The same for a page that the owner paused or took out of the navigation: nothing leads to it then.
+export function ShownPage({ page, children }: { page: string; children: React.ReactNode }) {
+  const { hiddenPages, hiddenNav } = useSite();
+  return new Set<string>([...hiddenPages, ...hiddenNav]).has(page) ? null : children;
+}
+
 export function PluginLink({ name }: { name: string }) {
   return (
     <Shown plugins={[name]}>

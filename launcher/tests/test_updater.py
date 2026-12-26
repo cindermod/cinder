@@ -991,7 +991,7 @@ def test_updates_are_automatic_unless_told_otherwise():
     for odd in ("bogus", "", "AUTO", None, True, 1, ["auto"], {"mode": "auto"}):
         assert mode({"updates": odd}) == "notify"
     assert mode(updater.Damaged()) == "notify"
-    assert updater.mode_of({}) == "notify"                            # Linux (patcher/linux_update.py) asks first
+    assert updater.mode_of({}) == "notify" and updater.mode_of({}, "auto") == "auto"      # (Linux: patcher/linux_update.py mode_now)
 
 
 def test_a_downloaded_release_waits_when_the_mode_changes():

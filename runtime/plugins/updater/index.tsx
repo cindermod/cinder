@@ -45,7 +45,7 @@ export interface UpdateInfo {
     installed: boolean;      // an installed Cinder (app\Cinder.exe; Linux: a one-line installer install), not a dev build
     build: string;           // the running Discord build ("phoenix-2.0.101321")
     pagesReady: boolean;     // Cinder's settings pages work on this build
-    mode: string;            // launcher.json "updates": auto | notify | off (without one: auto on Windows, notify on Linux)
+    mode: string;            // launcher.json "updates": auto | notify | off (without one: auto on Windows and Linux)
     chosen?: boolean;        // whether launcher.json has one
     requested: boolean;      // a request is waiting for the launcher
     requestedSince?: number; // when this page first saw it waiting (ms; readInfo)
@@ -322,9 +322,8 @@ export function UpdaterPage() {
                     title="Automatically update"
                     description={info?.mode === "off"
                         ? "Updates are off in launcher.json (\"updates\": \"off\")."
-                        : info?.platform === "linux"
-                        ? "Download and install updates automatically. With this off, as it is by default, Cinder tells you about an update and installs it only after you select Update now."
-                        : "Download updates in the background and install them when you close Discord. With this off, Cinder tells you about an update and installs it only after you select Update now."}
+                        : `Download updates in the background and install them ${installsWhen(info)}. With this off, Cinder tells you about an update and installs it only after you select Update now.` +
+                          (info?.platform === "linux" ? " If Cinder downloaded your Discord, the same goes for its new versions (about 340 MB, at least every two weeks)." : "")}
                     value={info?.mode === "auto"}
                     disabled={!canSwitch}
                     onChange={(v: boolean) => {
@@ -408,15 +407,14 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
     if (view.action === "restart" && view.latest) {
         const key = `staged|${view.build}`;
         // One that goes in by itself is told once, whatever the user does with the notice (quiet): when Discord closes, or, when
-        // Windows was shut down with Discord open, before Discord's next start (launcher/cinder.py install_before_start).
-        const byItself = info.mode === "auto" || !!st.wanted, quiet = byItself && info.platform !== "linux";
+        // Windows was shut down with Discord open, before Discord's next start (launcher/cinder.py install_before_start). On Linux
+        // always before Discord's next start.
+        const byItself = info.mode === "auto" || !!st.wanted;
         if (seen.notice !== key) {
             out.seen.notice = key;
             out.notice = { key, text: !byItself
                 ? `Cinder ${view.latest} is ready. Click Restart now to install it.`
-                : quiet
-                ? `Cinder ${view.latest} is ready. You don’t need to do anything: it installs ${installsWhen(info)}.${info.pagesReady && (view.notes || view.notesUrl) ? " What’s new: Plugins → Updater." : ""}`
-                : `Cinder ${view.latest} is ready. It installs ${installsWhen(info)}.`, button: "Restart now", action: "restart", offer: offerOf(view), quiet };
+                : `Cinder ${view.latest} is ready. You don’t need to do anything: it installs ${installsWhen(info)}.${info.pagesReady && (view.notes || view.notesUrl) ? " What’s new: Plugins → Updater." : ""}`, button: "Restart now", action: "restart", offer: offerOf(view), quiet: byItself };
         }
     } else if (view.action === "install" && info.mode === "notify" && view.latest) {
         const key = `available|${view.build}`;
@@ -502,7 +500,7 @@ export default definePlugin({
     description: "Shows Cinder's version and updates, with the changelog; Cinder updates itself from its launcher",
     authors: [Devs.Ven, Devs.Inimi],
     privacy: [
-        { text: "Cinder gets patch maps and updates from its own server, on Windows by itself. launcher.json can turn updates off.",
+        { text: "Cinder gets patch maps and updates from its own server, on Windows and Linux by itself. launcher.json can turn updates off.",
           contacts: ["cinder.inimi.dev"] },
     ],
     security: [],

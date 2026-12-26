@@ -258,7 +258,7 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
             ".phoenix-hash.json.ab_d3fgh.cinder-new", ".launcher-state.json.ab_d3fgh.cinder-new", ".install.conf.ab_d3fgh.cinder-new",
             ".install.sh.ab_d3fgh.cinder-new", ".linux.json.prev.ab_d3fgh.cinder-new", ".install.conf.aB3xY9", ".install.sh.aB3xY9")
     data = ("settings.json", "settings.json.tmp", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-12",
-            "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "notification-log.json.tmp",
+            "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins-running.json", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "notification-log.json.tmp",
             "health.json.tmp", "settings.json.tmp.aB3xY9", "datastore.json.tmp.aB3xY9", "notification-log.json.tmp.aB3xY9",
             "health.json.tmp.aB3xY9", "cindercore.log.1", "vpcore.log.1", "launcher.log.1", "install.log.1",
             "import-vencord.read.json", "cinder-settings-before-import-1700000000.json", "cinder-settings-before-import-1700000000-12.json",
