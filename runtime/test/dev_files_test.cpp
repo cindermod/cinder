@@ -116,7 +116,7 @@ int main() {
     // "Add Plugin": into the folder, and nothing that was there is lost.
     {
         const fs::path me = dir / "Add", in = me / "userplugins", away = me / "userplugins-removed";
-        auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, write); };
+        auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, save); };
         auto files = [&](const fs::path& p) { int n = 0; std::error_code e; for (auto i = fs::directory_iterator(p, e); !e && i != fs::directory_iterator(); i.increment(e)) n++; return n; };
         const user_add::Added first = add("one.tsx", "1");
         check("a file is in the folder", first.ok && !first.replaced && first.text.empty() && at(in / "one.tsx") == "1" && files(away) == 0);
