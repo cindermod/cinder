@@ -222,11 +222,11 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 | | Vencord | Cinder |
 |---|---|---|
 | Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `cindercore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
-| User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.js` or `<name>\index.js` (plain JS, ES module) |
+| User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.tsx` or `<name>\index.tsx` (or `.ts`, `.jsx`, `.js`; ES module) |
 
 People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An
 error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
-`at user plugin 3 of 5:12`. The number counts the `.js` files and the folders with an `index.js` by name; on Windows
+`at user plugin 3 of 5:12`. The number counts the plugin files and the folders with an index file by name; on Windows
 `dir /b` lists them that way (Explorer puts folders first and sorts numbers its own way). It belongs to that start of
 Discord: after you add or remove a file, an older log counts differently. A plugin that didn't load is
 also the one that is missing on the Plugins page.
@@ -237,7 +237,7 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
 - is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
 - is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
   code is gone after a restart;
-- can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
+- can import files that it names in quotes (`"./helper"`). A path put together while it runs
   (`import("./" + name)`) is refused, because nobody was asked about that file;
 - can't use the name of a built-in plugin, nor one that is empty or has a control character in it;
 - is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
@@ -250,8 +250,15 @@ checks neither. That is what the line on the Plugins page means.
 With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
 you can change your plugin and just restart.
 
-Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
-are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
+Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. Cinder translates user plugins itself
+when it loads them (`runtime/core/translate.h`, with Sucrase), so the source is the same for both. Imports find the same files:
+`./x` is `x.tsx`, `.ts`, `.jsx`, `.js` or the index file of the folder `x`. A library (`"gifenc"`) is a file of that name
+beside the plugin's index file, an ES module; the build looks there first too, then in `tools/node_modules`. Types are only removed, not checked. A plugin
+that can't start says on its page in which file and line, and what is wrong. `patches` for Discord's web app do nothing;
+the page says that too. Translating takes about 70 ms for 1,000 lines, once per start and only for plugins that are on. After
+tens of thousands of lines in one go it gets slower, up to about 180 ms. It never holds Discord's window up: at the start
+nothing of the window's waits for it, and a plugin that is switched on later is translated before JavaScript is asked for
+its turn (`translate_ahead` in `runtime/core/js.cpp`). `runtime/test/translate_test.cpp` copies every built-in plugin into a folder of user plugins.
 The folder `runtime` open in an editor that knows TypeScript (VS Code does by itself) shows the parts of `definePlugin`, the
 settings with the type of each value, Discord's objects and events, and what every module that you can import has, with a
 sentence about each. What Vencord has and Cinder doesn't is crossed out. All of it comes from `runtime/types`. The
@@ -477,8 +484,8 @@ no plugin, and a debounced save on the settings page still happens.
 
 Timers made in these places belong to no plugin and are not cleared, so clear them in `stop()`:
 - code that runs at import time, outside `start()`, and callbacks registered there;
-- code after a native `await`, which `.then` never sees. This applies to user plugins loaded as plain
-  JS from the `userplugins` folder, which are not run through `build_plugins.mjs`. It also applies
+- code after a native `await`, which `.then` never sees. This applies to user plugins
+  from the `userplugins` folder, which are not run through `build_plugins.mjs`. It also applies
   inside Cinder's own `js/` modules, which keep native `async`. The test harness's `bundle()`
   compiles plugin code the way `build_plugins.mjs` does (files under `runtime/plugins/` and a test's
   own `{ ts }` plugins, with `tools/plugin_syntax.mjs`) and leaves the `js/` modules native, so a

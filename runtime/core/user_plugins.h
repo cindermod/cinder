@@ -5,6 +5,7 @@
 // that turns up in the folder, or changes there, is asked about first (js/cinder/userplugins.js).
 // No Phoenix and no JS in here: test/user_plugins_test.cpp runs it.
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -75,30 +76,105 @@ inline std::string collapse(const std::string& p) {
     return out;
 }
 
-inline std::string with_js(std::string p) {
-    if (p.size() < 3 || p.compare(p.size() - 3, 3, ".js") != 0) p += ".js";
-    return p;
+// What a plugin's file can end in, in the order esbuild looks for them (tools/build_plugins.mjs): a plugin finds the
+// same files here as in runtime/plugins.
+inline constexpr const char* kEndings[] = {".tsx", ".ts", ".jsx", ".js"};
+inline std::string ending_of(const std::string& path) {
+    for (const char* e : kEndings)
+        if (const size_t n = strlen(e); path.size() > n && path.compare(path.size() - n, n, e) == 0) return e;
+    return "";
+}
+// A file of the folder that is a plugin of its own. (name.d.ts only has types in it)
+inline bool plugin_file(const std::string& name) {
+    return !ending_of(name).empty() && !(name.size() > 5 && name.compare(name.size() - 5, 5, ".d.ts") == 0);
 }
 
-// Every "./x" or "../x" in quotes: what the file may import. Too many is harmless (a name that is no
+// The file that an import of `path` ("<folder>/x", collapsed) means, or "": the file itself, its TypeScript when it says
+// ".js", the name with an ending, or the index file of the folder.
+inline std::string resolve(const std::string& path, const std::function<bool(const std::string&)>& is_file) {
+    const std::string e = ending_of(path);
+    if (!e.empty() && is_file(path)) return path;
+    if (e == ".js" || e == ".jsx")
+        for (const char* ts : {".ts", ".tsx"})
+            if (std::string p = path.substr(0, path.size() - e.size()) + ts; (e == ".js" || !strcmp(ts, ".tsx")) && is_file(p)) return p;
+    for (const char* add : {"", "/index"})
+        for (const char* x : kEndings)
+            if (std::string p = path + add + x; is_file(p)) return p;
+    return "";
+}
+
+// "./x", "../x", "." and "..": a file's own neighbours. Every other name is a module of Cinder's or a library.
+inline bool relative(const std::string& name) {
+    return name == "." || name == ".." || name.compare(0, 2, "./") == 0 || name.compare(0, 3, "../") == 0;
+}
+// The path of such a name in a file of `dir` (with its slash), for resolve(). One that ends in a folder means its index file.
+inline std::string neighbour(const std::string& dir, const std::string& name) {
+    const std::string last = name.substr(name.rfind('/') + 1);
+    return collapse(dir + name + (last.empty() || last == "." || last == ".." ? "/index" : ""));
+}
+
+// Every "./x", "../x", "." or ".." in quotes: what the file may import. Too many is harmless (a name that is no
 // file is left out), one too few is an import that fails.
 inline std::vector<std::string> relative_names(const std::string& src) {
     std::vector<std::string> out;
     for (size_t i = 0; i + 2 < src.size(); i++) {
         char q = src[i];
         if ((q != '"' && q != '\'' && q != '`') || src[i + 1] != '.') continue;
-        if (src.compare(i + 1, 2, "./") != 0 && src.compare(i + 1, 3, "../") != 0) continue;
         size_t e = src.find_first_of(std::string("\n") + q, i + 1);
         if (e == std::string::npos || src[e] != q || e - i > 1024) continue;
+        if (std::string name = src.substr(i + 1, e - i - 1); relative(name)) out.push_back(std::move(name));
+    }
+    return out;
+}
+
+// The names of the libraries it imports: `from "x"`, `import "x"` and `import("x")`, no "./x". Cinder's own modules are
+// named like that too ("@utils/types").
+inline std::vector<std::string> library_names(const std::string& src) {
+    std::vector<std::string> out;
+    auto word_before = [&](size_t end, const char* word) {
+        const size_t n = strlen(word);
+        if (end < n || src.compare(end - n, n, word) != 0) return false;
+        const char c = end > n ? src[end - n - 1] : ' ';
+        return !(isalnum((unsigned char)c) || c == '_' || c == '$' || c == '.');
+    };
+    auto trimmed = [&](size_t end) { while (end && isspace((unsigned char)src[end - 1])) end--; return end; };
+    for (size_t i = 0; i + 2 < src.size(); i++) {
+        const char q = src[i];
+        if ((q != '"' && q != '\'') || src[i + 1] == '.' || src[i + 1] == '/' || src[i + 1] == q) continue;
+        size_t b = trimmed(i);
+        if (b && src[b - 1] == '(') { if (!word_before(trimmed(b - 1), "import")) continue; }
+        else if (!word_before(b, "from") && !word_before(b, "import")) continue;
+        const size_t e = src.find_first_of(std::string("\n") + q, i + 1);
+        if (e == std::string::npos || src[e] != q || e - i > 200) continue;
         out.push_back(src.substr(i + 1, e - i - 1));
     }
     return out;
 }
 
+// The folder of a plugin that has one ("<folder>/name" of ".../name/index.tsx"), else "". entry: its main file.
+inline std::string own_folder(const std::string& entry) {
+    const size_t slash = entry.rfind('/');
+    if (slash == std::string::npos) return "";
+    const std::string file = entry.substr(slash + 1);
+    return "index" + ending_of(file) == file && file != "index" ? entry.substr(0, slash) : "";
+}
+// The file of a library that a plugin imports by its name, or "": it lies beside the plugin's index file, as gifenc.js or
+// gifenc/index.js. Cinder has none of its own for people's plugins. (tools/plugin_syntax.mjs does the same for the build)
+inline std::string library(const std::string& own, const std::string& name, const std::function<bool(const std::string&)>& is_file) {
+    if (own.empty() || name.empty()) return "";
+    const std::string path = collapse(own + "/" + name);
+    return path.rfind(own + "/", 0) == 0 ? resolve(path, is_file) : "";
+}
+inline std::string library_missing(const std::string& own, const std::string& name) {
+    return "it needs the library \"" + name + "\", which isn't there. " +
+        (own.empty() ? "Make a folder for the plugin with its file as index.tsx, and put the library's file beside it as "
+                     : "Put the library's file into the plugin's folder as ") + name + ".js";
+}
+
 using Reader = std::function<bool(const std::string& path, std::string& out)>;
 
 struct Plugin {
-    std::string key;     // "name.js" or "name/index.js": its place in the folder
+    std::string key;     // "name.tsx" or "name/index.tsx" (or .ts, .jsx, .js): its place in the folder
     std::string entry;   // the path of that file, "/" between folders
     std::map<std::string, std::string> files;   // path -> contents: the entry and everything it imports
     std::string hash;    // over all of them, "" when it has more files than are looked at
@@ -111,19 +187,32 @@ inline constexpr size_t kMaxFiles = 4000, kMaxBytes = 64u << 20;
 // what runs.
 inline Plugin collect(const std::string& folder, const std::string& key, const Reader& read) {
     Plugin p{key, folder + "/" + key, {}, ""};
-    std::vector<std::string> todo{p.entry};
+    std::vector<std::string> todo;
+    std::map<std::string, std::string> found;   // read, and not in p.files yet
+    std::set<std::string> gone;
+    auto is_file = [&](const std::string& path) {
+        if (p.files.count(path) || found.count(path)) return true;
+        if (gone.count(path)) return false;
+        std::string src;
+        if (!read(path, src)) { gone.insert(path); return false; }
+        found.emplace(path, std::move(src));
+        todo.push_back(path);
+        return true;
+    };
+    is_file(p.entry);
     size_t bytes = 0;
     while (!todo.empty()) {
         std::string path = todo.back();
         todo.pop_back();
-        if (p.files.count(path)) continue;
-        std::string src;
-        if (!read(path, src)) continue;
+        std::string src = std::move(found[path]);
+        found.erase(path);
         bytes += src.size();
         if (p.files.size() >= kMaxFiles || bytes > kMaxBytes) return p;
         std::string dir = path.substr(0, path.rfind('/') + 1);
-        for (const std::string& n : relative_names(src)) todo.push_back(collapse(with_js(dir + n)));
+        const std::vector<std::string> names = relative_names(src), libraries = library_names(src);
         p.files.emplace(path, std::move(src));
+        for (const std::string& n : names) resolve(neighbour(dir, n), is_file);
+        for (const std::string& n : libraries) library(own_folder(p.entry), n, is_file);
     }
     if (!p.files.count(p.entry)) return p;
     std::string all;
@@ -172,7 +261,7 @@ inline bool valid_about(const nlohmann::json& a) {
     auto texts = [&](const char* k) {
         return !a.contains(k) || (a[k].is_array() && std::all_of(a[k].begin(), a[k].end(), [](const json& x) { return x.is_string(); }));
     };
-    for (const char* k : {"enabledByDefault", "required", "hidden", "protects"}) if (!is(a, k, &json::is_boolean)) return false;
+    for (const char* k : {"enabledByDefault", "required", "hidden", "protects", "patches"}) if (!is(a, k, &json::is_boolean)) return false;
     for (const char* k : {"authors", "authorIds", "menus", "flux", "gateway", "privacy", "security"}) if (!texts(k)) return false;
     if (!is(a, "description", &json::is_string) || !is(a, "options", &json::is_array)) return false;
     if (a.contains("options")) for (const json& o : a["options"]) {
@@ -330,7 +419,8 @@ inline std::vector<std::string> written_names(const Plugin& p) {
 
 // What the loader needs from Cinder (core/js.cpp; a stand-in in the test).
 struct Host {
-    std::function<bool(const Plugin&, nlohmann::json& about)> run;   // runs the code; about: what describe() says of what it defined
+    // Runs the code. about: what describe() says of what it defined; problem: why it can't start, for the plugin's page.
+    std::function<bool(const Plugin&, nlohmann::json& about, std::string& problem)> run;
     std::function<void(const std::string& name)> loaded;             // that plugin's code has run
     std::function<bool(const std::string& name)> on, has_switch;     // switched on; switched on or off by anybody
     std::function<bool(const std::string& name, bool on)> set_switch;   // false: can't be saved now
@@ -355,6 +445,7 @@ public:
         Question question;
         bool ran = false, allowed_now = false;   // allowed_now: in this session, so it runs from the next start
         std::set<std::string> defined;           // the plugins its code defined in this session
+        std::string problem;                     // why its code didn't get to its end, for its page only: it can have names in it
     };
     Host host;
     Record record;
@@ -485,6 +576,20 @@ public:
         return out;
     }
 
+    // What the page says about a plugin of the user's besides its own words, or "": why its file can't start, and that Cinder
+    // doesn't do what it declares for Discord's web app.
+    std::string page_note(const std::string& name) const {
+        auto it = by_name.find(name);
+        if (it == by_name.end()) return "";
+        const Item& u = items[it->second];
+        if (!u.problem.empty()) return plugin_notes::short_name(name) + " can't start: " + u.problem;
+        const nlohmann::json e = entry_of(record, u.files.key);
+        if (e.is_object() && e.contains("about") && e["about"].is_array()) for (const auto& a : e["about"])
+            if (text_of(a, "name") == name && flag_of(a, "patches"))
+                return "Parts of this plugin change Discord's web app. They do nothing in Discord's new app.";
+        return "";
+    }
+
     // Before the plugin of this name starts or stops: one whose code has not run is loaded or asked about when it is switched on.
     void sync(const std::string& name) {
         auto it = by_name.find(name);
@@ -505,6 +610,14 @@ public:
             vp_log("js: user plugin %d: switched on, loading it", number(u));
             if (run(u)) save();
         } else if (now_on) ask(u);
+    }
+
+    // The files sync(name) would run now, else nullptr: what can be done ahead without holding anything up is.
+    const Plugin* runs_next(const std::string& name) const {
+        auto it = by_name.find(name);
+        if (it == by_name.end() || host.safe || !host.on(name)) return nullptr;
+        const Item& u = items[it->second];
+        return u.ran || u.allowed_now || u.what != Load::Off ? nullptr : &u.files;
     }
 
     // The user's answer for exactly these files. A yes counts from the next start: the Plugins page and the
@@ -607,7 +720,7 @@ private:
     bool run(Item& u) {
         u.ran = true;
         nlohmann::json about;
-        const bool ok = host.run(u.files, about) && about.is_array();
+        const bool ok = host.run(u.files, about, u.problem) && about.is_array();
         const nlohmann::json was = entry_of(record, u.files.key);
         const std::vector<std::string> before = names_of(was);
         const size_t me = &u - items.data();

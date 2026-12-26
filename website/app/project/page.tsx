@@ -116,6 +116,13 @@ export default function About() {
               <dd>Connects the Windows x64 runtime to native client functions.</dd>
             </div>
             <div>
+              <dt>Sucrase</dt>
+              <dd>
+                <a href="https://github.com/alangpierce/sucrase">Sucrase</a> 3.35.1, MIT, translates the
+                TypeScript of plugins you add yourself.
+              </dd>
+            </div>
+            <div>
               <dt>QuickJS-ng</dt>
               <dd>Runs the JavaScript plugin code inside the desktop client.</dd>
             </div>

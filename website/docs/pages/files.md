@@ -6,10 +6,12 @@ Where a plugin's file goes, how Cinder loads it and where to look when it doesn'
 
 Put your file into Cinder's `userplugins` folder. On Windows that is `%LOCALAPPDATA%\Cinder\userplugins`. You don't need Cinder's source for this.
 
-- `myPlugin.js` is a plugin in a single file.
-- `myPlugin\index.js` is a plugin in its own folder, for when it has more files.
+- `myPlugin.tsx` is a plugin in a single file.
+- `myPlugin\index.tsx` is a plugin in its own folder, for when it has more files.
 
-```js myPlugin.js
+The file can end in `.tsx`, `.ts`, `.jsx` or `.js`. Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
+
+```ts myPlugin.ts
 import definePlugin from "@utils/types";
 
 export default definePlugin({
@@ -26,11 +28,12 @@ Restart Discord. Cinder asks if you want to allow the file, and your answer coun
 
 ### What a user plugin can't do
 
-- It can't be TypeScript or JSX, because nothing compiles it. Write `Menu.MenuItem({ id, label, action })` instead of `<Menu.MenuItem … />`.
+- Its types aren't checked. Your editor does that.
+- `patches` for Discord's web app do nothing in Discord's new app. The plugin's page says so.
 - It can't contain C++. See [native C++](/docs-native).
 - It can't have the name of a built-in plugin.
 - `enabledByDefault`, `required` and `hidden` do nothing in it. Only the user switches it on.
-- It can only import files that it names in quotes, such as `"./helper.js"`.
+- It can only import files that it names in quotes, such as `"./helper"`.
 
 Cinder asks again whenever your file, or one that it imports, has changed.
 
@@ -48,7 +51,7 @@ The second line makes the plugin and a test for it. The chapter about [your firs
 
 ### Libraries from npm
 
-A built-in plugin can import a library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`. A user plugin can't: it would have to bring the library along as its own `.js` file.
+A built-in plugin can import a library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`. For a user plugin, put the library's file beside `index.tsx`: `import … from "gifenc"` finds `gifenc.js` or `gifenc\index.js` in the plugin's own folder. It has to be the version with `import` and `export` (ES module), often called `.esm.js` or `.mjs`. The build looks there first too, so the code is the same in both places.
 
 ## Reload while Discord runs
 
@@ -76,6 +79,7 @@ People share this file when they ask for help. Never log what somebody wrote or 
 ### My plugin doesn't show up
 
 - It isn't in the list: Cinder hasn't been allowed to run it yet, or it has an error that keeps it from loading. The log has the line.
+- Its card says "Can't start": its page has the file, the line and what is wrong. The log only has the line.
 - The log says that it imports a module Cinder doesn’t have: the import doesn't exist here. See [all imports](/docs-imports).
 - It is in the list but can't be switched on: something it needs is missing in this version of Discord. Its settings say what.
 

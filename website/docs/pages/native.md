@@ -4,7 +4,7 @@ Some plugins that come with Cinder have a part in C++. This page says when that 
 
 ## Who can use it
 
-**Only plugins that are built into Cinder.** A plugin that comes as a file, for the `userplugins` folder, can't contain C++. That is also true for one in its own folder: Cinder only loads JavaScript from there.
+**Only plugins that are built into Cinder.** A plugin that comes as a file, for the `userplugins` folder, can't contain C++. That is also true for one in its own folder: Cinder only loads TypeScript and JavaScript from there.
 
 The C++ of a plugin becomes a part of Cinder itself when Cinder is built. So you have two ways:
 

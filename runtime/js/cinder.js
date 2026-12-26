@@ -2813,6 +2813,8 @@
                 return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
                     security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
             };
+            // Vencord's webpack patches: a plugin made for Discord's web app can have them, and nothing here applies them.
+            const patchesWeb = p => { try { return Array.isArray(p.patches) && p.patches.length > 0; } catch { return false; } };
             const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
@@ -2826,6 +2828,7 @@
                 ...authorsOf(p),
                 ...saysOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
+                ...(fromUser.has(p.name) && patchesWeb(p) ? { patches: true } : {}),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),

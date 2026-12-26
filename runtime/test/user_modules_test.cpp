@@ -30,6 +30,12 @@ int main() {
         check("the core finds the file again", back ? *back : "nothing", f);
     }
     check("any other name is no user plugin's", m.path("js/cinder.js") || m.path(d + "foo.js") ? "found" : "null", "null");
+    m.plugins({d + "foo/index.tsx", d + "bar.ts"});
+    check("TypeScript in a folder", m.name(d + "foo/index.tsx"), "user plugin 2 of 2");
+    check("... and what it imports", m.name(d + "foo/ui/Button.tsx"), "user plugin 2 of 2, file 2");
+    for (int i = 0; i < 12; i++) m.name(d + "foo/" + std::to_string(i) + ".ts");
+    check("an error with the files' names, for the plugin's page", m.readable("user plugin 2 of 2, file 2 has no x; user plugin 2 of 2; user plugin 1 of 2:3; user plugin 2 of 2, file 13"),
+          "ui/Button.tsx has no x; index.tsx; bar.ts:3; 10.ts");
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;
 }

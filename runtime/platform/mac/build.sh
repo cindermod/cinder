@@ -22,7 +22,7 @@ fi
 # The QuickJS commit, for core/js.cpp's log line and tools/release.py's check.
 python3 tools/qjs_stamp.py header out/gen/qjs_commit.h --objects "$OUT/qjs" --ext .o
 
-[ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
+[ -d tools/node_modules/esbuild ] && [ -d tools/node_modules/sucrase ] || (cd tools && npm install --silent)
 node tools/build_plugins.mjs
 python3 tools/embed_js.py
 
