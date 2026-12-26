@@ -498,7 +498,12 @@ RefreshGate g_refresh_gate;
 void refresh_open_modal(HWND hwnd);   // below
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
-    if (m == kMsgRefresh) { refresh_open_modal(hwnd); return 0; }
+    if (m == kMsgRefresh) {
+        // Posted refreshes can keep the lower priority poll timer from running.
+        poll();
+        refresh_open_modal(hwnd);
+        return 0;
+    }
     if (m == WM_TIMER && wp == kRefreshTimer) { KillTimer(hwnd, kRefreshTimer); refresh_open_modal(hwnd); return 0; }
     if (m == kMsgWheel) { g_wheel_pending = false; native_page_request_redraw(); return 0; }
     if (m == kMsgClick) {   // a new click starts the while again
@@ -904,11 +909,13 @@ void modal_refresh_from_event(void* app) {
 }
 // From any thread: something shown in the open modal changed with no input (a picture arrived, a
 // component's tree is new). native_page_request_redraw alone forces a frame, in which the modal's
-// cached view is drawn as it was, so it stayed old until a scroll or a hover. False: no modal is
-// open, nothing is done.
+// cached view is drawn as it was, so it stayed old until a scroll or a hover. False when none is open or the UI thread could not be notified.
 bool modal_refresh_soon() {
     const bool open = g_msg_hwnd && g_modal_open.load(std::memory_order_relaxed);
-    if (g_refresh_gate.ask(open) && !PostMessageW(g_msg_hwnd, kMsgRefresh, 0, 0)) g_refresh_gate.drop();
+    if (g_refresh_gate.ask(open) && !PostMessageW(g_msg_hwnd, kMsgRefresh, 0, 0)) {
+        g_refresh_gate.drop();
+        return false;
+    }
     return open;
 }
 #endif
