@@ -342,6 +342,7 @@ def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, 
     assert capsys.readouterr().out.startswith("STOP: ") and unsigned(r.folder)
     assert S.main(["sign", str(r.folder), "--tested", code]) == 0
     out = capsys.readouterr()
+    assert out.out.startswith("There is no release at https://cinder.inimi.dev/dl yet")     # (said, not only passed over)
     assert out.out.splitlines()[-1].startswith("ALL GOOD: signed") and not out.err
     # what stands in for a release there has files for two systems, so it is no Linux release
     assert asked == ["https://cinder.inimi.dev/dl"] and out.out.endswith(" It belongs at https://cinder.inimi.dev/dl.\n")

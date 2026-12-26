@@ -399,7 +399,7 @@ installer offers the new build.
 4. **Its patch map**: made in the tag's checkout, signed and published ([before a release](#before-a-release)). Without it
    everybody's own scan does the work, and Cinder says "experimental" until the map is there.
 5. **Make the folder again**, in the tag's checkout, with the release's own `../rel/dist` and notes, and its `min_updater` if it has one. (Without that
-   folder: copy the files of `../rel/online/<version>/` into one, all but `manifest.json`.)
+   folder: take the files from the release on GitHub, all but `SHA256SUMS`, the manifests and their signatures.)
 
    ```
    python tools/release.py --linux --released "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" --notes ../rel/notes.txt --older ../rel/online \

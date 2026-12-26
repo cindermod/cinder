@@ -179,6 +179,8 @@ def keeps_every_system(folder, where=None, drop=()):
         online = online_manifest(where or dl_page.address(new))
     except ValueError as e:
         raise ValueError(f"{e}. Without a connection, say --online FOLDER with a copy of what is online") from e
+    if not online:
+        print(f"There is no release at {where or dl_page.address(new)} yet, so this one takes nothing away.")
     lost = online and left_out(new, online, drop)
     if lost:
         raise ValueError(". ".join(lost))
