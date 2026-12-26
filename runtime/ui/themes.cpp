@@ -310,7 +310,8 @@ int plugin_token(const std::string& name) {
     return t.empty() ? -1 : t[0];
 }
 
-std::atomic<bool> g_look{true};    // Discord made a theme, or Cinder wrote to one, since themes_look read it
+constexpr int kLooks = 100;        // frames in which themes_look tries again when the theme can't be read
+std::atomic<int> g_look{kLooks};   // tries left. Not 0: Discord made a theme, or Cinder wrote to one, since themes_look read it
 std::mutex g_seen_mu;              // its own: JS asks for colours, and must not wait for what g_mu is held for
 std::vector<uint32_t> g_seen;      // the table on screen, as read last (g_seen_mu)
 constexpr int kListeners = 4;
@@ -740,7 +741,7 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     g_screen = live_table(tag, p);
     patch_table(g_screen, base);
     tell_colors(g_screen ? g_screen : tag ? table_of(tag, p) : nullptr);
-    g_look = true;
+    g_look = kLooks;
     return r;
 }
 
@@ -856,13 +857,14 @@ void themes_look(void* app) {
     static std::vector<uint32_t> now;   // UI thread only
     {
         std::lock_guard<std::mutex> lk(g_mu);   // nobody writes to the table meanwhile
-        g_look = false;
+        g_look--;
         uint64_t tag = 0;
         uint8_t* p = nullptr;
         if (!tables_sure() || !current_handle(app, tag, p)) return;
         const uint32_t* t = table_of(tag, p);
         now.resize(g_tokens.size());
         if (!t || !read_table(now.data(), t, now.size())) return;
+        g_look = 0;
     }
     {
         std::lock_guard<std::mutex> lk(g_seen_mu);
@@ -896,7 +898,7 @@ void themes_reload() {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_builtins_done) patch_builtins();
             for (auto& [t, p] : g_tables) patch_table(t, p.base);
-            g_look = true;
+            g_look = kLooks;
         }
         native_page_request_redraw();
     });
@@ -935,7 +937,7 @@ void themes_first_frame(void* app) {
         bool written = patch_table(g_screen, base);
         tell_colors(g_screen ? g_screen : tag ? t : nullptr);
         g_start = written && !g_over[base].empty() ? S_REPAINT : S_DONE;
-        g_look = true;
+        g_look = kLooks;
         if (!written) {
             vp_log("themes: start: Discord made its theme before the hook, and its colours can't be written");
             return;
@@ -974,7 +976,7 @@ void themes_apply(void* app) {
         } else {
             vp_log("themes: reading the current theme faulted");
         }
-        g_look = true;
+        g_look = kLooks;
     }
     if (!repaint(app)) vp_log("themes: repaint faulted");
     themes_look(app);
@@ -1072,7 +1074,7 @@ int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::p
         if (g_builtins_done) patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);
         tell_colors(g_screen);
-        g_look = true;
+        g_look = kLooks;
     }
     bool ui = modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });
     native_page_request_redraw();
