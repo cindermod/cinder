@@ -33,6 +33,13 @@ MH_STATUS WINAPI MH_CreateHook(void*, void*, void**) { return MH_OK; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 void native_page_request_redraw() {}
+static uint32_t g_muted = 0;   // the theme's text-muted, 0: the theme can't be read
+bool themes_colour(const std::string& name, uint32_t* rgba) {
+    if (!g_muted || name != "text-muted") return false;
+    *rgba = g_muted;
+    return true;
+}
+void themes_on_colours(void (*)()) {}
 void* modal_app() { return nullptr; }
 void cinder_tooltip_region(const float*, const std::string&, const void*, void*) {}
 void cinder_fetch_no_redirect(std::string, std::string, std::vector<std::pair<std::string, std::string>>, std::string, std::function<void(FetchResult)>) {}
@@ -71,6 +78,28 @@ int main() {
     const std::string tip = inline_icon_marker_tip("icons/Screen.svg", "", 0, 16, "Desktop: online");
     const std::string longer = inline_icon_marker_tip("icons/Screen.svg", "", 0, 16, std::string(97, 'a') + "\xC3\xA4\xC3\xA4");
     check(plain.size() > 90 && tip.size() > plain.size(), "the markers are made");
+
+    // An icon with one of the theme's colours: its mark in the texts stays the same, its colour follows (docs/writing-plugins.md).
+    auto muted = [] { return inline_icon_marker_tip("icons/Fire.svg", "", 0x00ff00ff, 16, "", "text-muted"); };
+    const std::string themed = muted();
+    const Slot* slot = g_slots[g_count - 1];
+    auto grey = [&](float l) { return slot->hsla[1] == 0 && slot->hsla[2] > l - 0.01f && slot->hsla[2] < l + 0.01f && slot->hsla[3] == 1; };
+    follow_theme();
+    check(slot->theme == "text-muted" && slot->hsla[1] == 1, "no theme known: the colour that came with it");
+    const int slots = g_count;
+    for (uint32_t c : {0x333333ffu, 0xccccccffu, 0x333333ffu}) {
+        g_muted = c;
+        follow_theme();
+        check(grey(c == 0x333333ff ? 0.2f : 0.8f), "the theme's, and after a change the new one");
+        check(muted() == themed && g_count == slots, "the same mark in every theme: no slot is used up");
+    }
+    inline_icon_marker_tip("icons/Star.svg", "", 0x00ff00ff, 16, "", "text-muted");
+    slot = g_slots[g_count - 1];
+    check(grey(0.2f), "one made later has the theme's at once");
+    inline_icon_marker_tip("icons/Star.svg", "", 0x00ff00ff, 16, "", "no-such-colour");
+    slot = g_slots[g_count - 1];
+    follow_theme();
+    check(slot->hsla[1] == 1, "a name the theme doesn't have: the colour that came with it");
 
     set(3, "Alice");
     check(g_got == "Alice", "a plain text stays");
