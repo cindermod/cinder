@@ -1494,8 +1494,43 @@ def test_the_look_leaves_nothing_behind():
             assert not in_session(p.pid), killed
 
 
+def with_installer(h):
+    """install.sh as an install leaves it in the data folder, and a release it can ask: curl reads the signed manifest from a
+    file. Returns the folder with that curl."""
+    from test_linux_check_deadline import KEY, SEED, sign_release   # (a made-up release key)
+    with open(os.path.join(os.path.dirname(PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+        text = f.read()
+    pinned = sign_release.pin_in(text, "release_key")
+    h.put("data/install.sh", text[:pinned.start(1)] + KEY + text[pinned.end(1):])
+    h.put("data/.cinder-folder", "")
+    with open(os.path.join(h.root, "install.conf"), "a") as f:
+        f.write(f"version=1.0.0+abc\nphoenix={h.binary}\n")
+    manifest = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0+abc\n" + "".join(
+        f"compat\tlinux-{a}\t{v}\tok\t1.0.0\n" for a in ("x86_64", "aarch64") for v in (OLD, NEW))
+    h.put("manifest", manifest)
+    h.put("manifest.sig", sign_release.signature(SEED, manifest.encode(), b"cinder-release-text"))
+    h.put("bin/curl", """#!/bin/sh
+case " $* " in *" --version "*) exit 0 ;; esac
+f=manifest
+for x; do case $x in *.sig) f=manifest.sig ;; esac; done
+while [ $# -gt 1 ]; do case $1 in -o) out=$2 ;; esac; shift; done
+echo "$f" >>"$T/asked"
+cat "$T/$f" >"${out:-/dev/stdout}"
+""", 0o755)
+    return os.path.join(h.t, "bin")
+
+
 def test_swap_crash_and_way_back_with_the_real_programs():
     """The real launcher and linux.py: a new Discord goes in, ends with an error twice, and the old one starts again."""
+    swap_crash_and_way_back()
+
+
+def test_the_check_before_a_start_keeps_the_way_back():
+    """The same with the installer's copy there: the launcher asks it about the new Discord (--check-update) before its first start."""
+    swap_crash_and_way_back(installer=True)
+
+
+def swap_crash_and_way_back(installer=False):
     with open(program_of("sh"), "rb") as f:                # (ends at once: nothing to read)
         good = f.read()
     with open(program_of("false"), "rb") as f:
@@ -1513,13 +1548,20 @@ def test_swap_crash_and_way_back_with_the_real_programs():
             launcher = linux.write_launcher(linux.load_conf(h.root), h.root)
             env = {**os.environ, "CINDER_DATA_DIR": h.root, "PATH": os.environ["PATH"], "https_proxy": "http://127.0.0.1:9", "DISPLAY": "",
                    "WAYLAND_DISPLAY": "", "XDG_DATA_HOME": os.path.join(h.t, "xdg")}
+            if installer:
+                env.update(T=h.t, HOME=h.t, PATH=with_installer(h) + ":" + env["PATH"])
 
             def start():
                 return subprocess.run(["sh", launcher], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
             first = start()
             assert first.returncode == 1 and h.here() == NEW and h.state["state"] == LD.TRIAL, (first, h.state)
+            assert h.here(LD.aside(h.folder)) == OLD, (first, h.beside())
+            if installer:
+                with open(os.path.join(h.root, "launcher.log")) as f:
+                    assert f"Discord {NEW} is supported by Cinder 1.0.0" in f.read()
             second = start()
             assert second.returncode == 0 and h.here() == OLD and h.beside() == [], (second, h.state)
+            assert list(h.state["refused"]) == [NEW] and h.state["state"] == "", h.state
 
 
 if __name__ == "__main__":
