@@ -143,6 +143,7 @@ bool http_arm64_response_on();
 bool rest_arm64_on();
 #endif
 
+static void plugins_lack(bool later);
 namespace {
 
 // For the log line: "97251ae", "97251ae-dirty" or "unknown".
@@ -2107,7 +2108,6 @@ std::atomic<bool> g_folder_watched{false};
 constexpr uint64_t kFolderQuietMs = 500;     // whoever saves, copies or unpacks something is done then
 
 // A toast for what live reload did, and for what an answer led to only when that went wrong.
-void plugins_lack(bool later);
 void tell_step(const userplugins::Loader::Step& s) {
     if ((s.ok && !s.live) || !toast_available()) return;
     if (s.ok) return toast_show(s.name + " reloaded", 1);
