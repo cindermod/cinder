@@ -1180,6 +1180,9 @@ def test_a_persons_files_in_the_old_app_are_kept():
 
 def test_an_old_app_without_a_list_goes_when_nothing_was_changed():
     with home(mode="auto") as h:
+        time.sleep(0.05)   # the marker is the last file of an install: clearly later than the others, however coarse the clock
+        os.utime(os.path.join(h.folder, LD.MARKER))
+        time.sleep(0.05)
         swapped(h)
         assert not os.path.exists(os.path.join(LD.aside(h.folder), LD.FILES))
         settled(h)
@@ -1306,6 +1309,20 @@ def test_status_and_doctor_say_when_it_ends():
         with home(left=2, own=False) as h:
             text = said_by(linux.status, h.root)
             assert "where you got it" in text and "get a new one: quit" not in text
+
+
+def test_status_has_the_version_of_a_discord_that_cinder_downloaded():
+    """The program itself only has a release id."""
+    with home() as h:
+        only_id = "Discord build 2.0.20270101000000.100\n"
+        assert only_id in said_by(linux.status, h.root)      # no list says that this is the downloaded one
+        with open(os.path.join(h.folder, LD.FILES), "wb") as f:
+            f.writelines(sorted(LD.contents(h.folder)))
+        assert f"Discord build {OLD} (2.0.20270101000000.100)\n" in said_by(linux.status, h.root)
+        h.put("opt/cinder-phoenix/bin/discord-phoenix", program(OLD, h.built) + b"another", 0o755)
+        assert only_id in said_by(linux.status, h.root)
+    with home(own=False) as h:
+        assert "Discord build 2.0.20270101000000.100\n" in said_by(linux.status, h.root)
 
 
 def test_what_to_do_without_an_install():

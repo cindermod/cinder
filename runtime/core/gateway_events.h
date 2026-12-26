@@ -9,7 +9,7 @@
 const std::string* cinder_gateway_frame(const uint8_t* ptr, size_t len);
 // Event name ("t") of a frame, "(no t)" if none.
 std::string cinder_gateway_event_name(const uint8_t* p, size_t len);
-// When the gateway hooks went in (plat::now_ms()): the log says how long before READY.
+// When the gateway hooks went in (plat::now_ms()), the first time: the log says how long before READY.
 void cinder_gateway_hooks_in(uint64_t now_ms);
 // True while the session's READY was missed (the first event seen was a later one) and no new READY came.
 bool cinder_gateway_ready_missed();
