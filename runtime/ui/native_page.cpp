@@ -3961,9 +3961,10 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
-        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id))
-            if (scroll) { outer["bg"] = *h; outer.erase("themeBg"); }
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id)) {
+            if (scroll) outer["bg"] = *h;
             else tree_style(out, nlohmann::json{{"bg", *h}});
+        }
 #endif
     }
     if (!scroll) return;
@@ -4012,9 +4013,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "h", v)) put_len(S + kHeight, 0, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
-        uint32_t bg = st["bg"].get<uint32_t>();
-        if (st.value("themeBg", 0)) bg = window_background(themes_token(g_tree_app, "background-surface-high", bg), bg);
-        put_hsla(S + kBackground + 8, bg);
+        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
     if (st.value("center", 0)) {

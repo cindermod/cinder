@@ -61,6 +61,7 @@
 #include "core/log.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/themes.h"
 #include "ui/ui_inject.h"
 
 bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app));
@@ -78,8 +79,8 @@ constexpr size_t kRegions = 1024;
 constexpr ULONGLONG kMinGapMs = 50, kWatchMs = 200, kSettleMs = 400, kDwellMs = 250, kWarmMs = 600, kLeaveMs = 100;
 constexpr int kMaxMismatch = 3;
 constexpr size_t kEvPosition = 0x00, kHitboxBounds = 0x08;
-// The bubble, as the JS Tooltip's: #111214 on #dbdee1, 14px, weight 500, radius 4, 7/12 padding,
-// 32 tall, 8 above the icon. Centred in a row kTipRow wide (so its text keeps to one line).
+// The bubble, as the JS Tooltip's: the theme's colours of a Discord tooltip (#dbdee1 on #111214 where the
+// theme can't be read), a one pixel edge, 14px, weight 500, radius 4, 7/12 padding, 32 tall, 8 above the icon. Centred in a row kTipRow wide (so its text keeps to one line).
 constexpr float kTipH = 32, kTipGap = 8, kTipRow = 600;
 // The host's marker: small and fixed, so nothing it is over changes.
 constexpr float kHostSize = 4;
@@ -419,10 +420,15 @@ bool bubble(nlohmann::json& node) {
     if (!g_target_set || g_state != State::SHOWN || !g_host_known || g_off) return false;
     if (!window_ok() || g_menu_open.load(std::memory_order_relaxed)) { drop_target(); return false; }   // this render hides it
     float left = g_target.b[0] + g_target.b[2] / 2 - g_host[0] - kTipRow / 2, top = g_target.b[1] - g_host[1];
-    nlohmann::json b = {
-        {"st", {{"bg", 0x111214ffu}, {"color", 0xdbdee1ffu}, {"size", 14}, {"weight", 500}, {"radius", 4},
-                {"p", {7, 12, 7, 12}}, {"h", kTipH}, {"m", {-(kTipH + kTipGap), 0, 0, 0}}}},
+    uint32_t edge = 0x111214ff, bg = 0x111214ff, text = 0xdbdee1ff;
+    if (themes_colour("background-surface-high", &bg)) { themes_colour("border-normal", &edge); themes_colour("text-default", &text); }
+    nlohmann::json in = {
+        {"st", {{"bg", bg}, {"color", text}, {"size", 14}, {"weight", 500}, {"radius", 3}, {"p", {6, 11, 6, 11}}, {"h", kTipH - 2}}},
         {"c", nlohmann::json::array({{{"t", "text"}, {"s", g_target.tip}}})},
+    };
+    nlohmann::json b = {
+        {"st", {{"bg", edge}, {"radius", 4}, {"p", {1, 1, 1, 1}}, {"h", kTipH}, {"m", {-(kTipH + kTipGap), 0, 0, 0}}}},
+        {"c", nlohmann::json::array({in})},
     };
     nlohmann::json layer = {{"dir", "row"}, {"st", {{"justify", 4}, {"w", kTipRow}, {"h", 0}, {"layer", 1000}}},
                             {"c", nlohmann::json::array({b})}};

@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 #include "core/log.h"
@@ -49,8 +50,10 @@ void worker() {
 void cinder_defer(std::function<void()> job) {
     std::lock_guard<std::mutex> lk(st().mu);
     if (!st().started) {
-        st().started = true;
-        std::thread(worker).detach();
+        // (No thread to be had: this job is left out and the next one tries again. Phoenix's threads call this, where nothing
+        // may be thrown.)
+        try { std::thread(worker).detach(); st().started = true; }
+        catch (const std::system_error&) { return; }
     }
     st().jobs.push_back(std::move(job));
     st().queued++;

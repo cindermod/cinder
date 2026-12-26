@@ -116,13 +116,13 @@ check("a small window isn't made higher", place(little.c[1], natural(little.c[1]
 const ids = Object.values(odd.shapes).map(make => { const all = []; (function walk(n) { if (n.st?.sid) all.push(n.st.sid); n.c?.forEach(walk); })(describe(make())); return all; });
 ok("each scrolling box has an id of its own", ids.every(a => a.length > 1 && new Set(a).size === a.length));
 
-// The background is the theme's (tree_window.h), but a window with one of its own keeps that.
+// The background is the theme's (theme_colours_test.mjs), #313338 where it can't be read, but a window with one of its own keeps that.
 const { own, none } = await bundle({ ts: `
     import { ModalRoot } from "@utils/modal";
     export const own = () => ModalRoot({ style: { background: "#123456" }, children: "x" });
     export const none = () => ModalRoot({ style: { background: "transparent" }, children: "x" });
 ` });
-check("the background: the theme's, #313338 without one", [root.st.themeBg, root.st.bg >>> 0], [1, 0x313338ff]);
-check("one of its own", [describe(own()).st.themeBg, describe(own()).st.bg >>> 0], [undefined, 0x123456ff]);
-check("none", [describe(none()).st.themeBg, describe(none()).st.bg], [undefined, undefined]);
+check("the background without a theme", root.st.bg >>> 0, 0x313338ff);
+check("one of its own", describe(own()).st.bg >>> 0, 0x123456ff);
+check("none", describe(none()).st.bg, undefined);
 done();
